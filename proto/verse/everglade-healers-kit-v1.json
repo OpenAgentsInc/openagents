@@ -6,7 +6,7 @@
   "request": "U1 SEQ",
   "accepted": "u1 SEQ LEFT",
   "refused": "r SEQ kit",
-  "codec": "everglade/server/kit-wire.coax",
+  "codec": "metaverse/everglade/server/kit-wire.coax",
   "max_left": 9,
   "admission": "Positive increasing request sequence per connection. The room selects the nearest dying ally in contact, checks world line of sight, and spends the shared Action and one use.",
   "frames": [

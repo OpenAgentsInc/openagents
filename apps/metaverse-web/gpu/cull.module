@@ -1,2 +1,0 @@
---computes cl_cull_one,cl_cull_two,cl_hiz_depth,cl_hiz_down,cl_cull_shadow
---bindings apps/metaverse-web/gpu/cull.bindings --strip cl_

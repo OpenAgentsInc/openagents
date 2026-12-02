@@ -2,7 +2,7 @@
  "profile": "realm-script-v1",
  "version": 1,
  "title": "Realm scripts v1: the module, the manifest (realm.script.v1), the frame and the result",
- "check": "coax/web/tool.sh metaverse-engine/tools/script-profile.coax proto/world/script-v1.json",
+ "check": "coax/web/tool.sh metaverse/engine/tools/script-profile.coax proto/world/script-v1.json",
  "spec": "docs/protocol/realm-script-v1.md",
  "schema": "realm.script.v1",
  "rule": "A number is never changed and never used again. A script API row keeps its number, name and signature; new rows are added at the end.",

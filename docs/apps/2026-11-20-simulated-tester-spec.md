@@ -2,7 +2,7 @@
 
 **Date:** 2026-11-20 (updated 2026-11-20: proto-first custom agents, Agents sidebar page, composable & multiplayer testers)  
 **Status:** Proposed specification (ready for Phase 0/1 implementation)  
-**Scope:** `proto/openagents/agent/v1alpha1/`, `proto/openagents/tester/v1alpha1/`, `apps/openagents-desktop/`, `apps/ios/`, `apps/metaverse-web/` (Phase 3), `apps/shared/tester/`, `coax/lib/agent/device/`  
+**Scope:** `proto/openagents/agent/v1alpha1/`, `proto/openagents/tester/v1alpha1/`, `apps/openagents-desktop/`, `apps/ios/`, `metaverse/web/` (Phase 3), `apps/shared/tester/`, `coax/lib/agent/device/`  
 **Related docs:**
 - [`../audits/2026-11-20-gamebuilder-monorepo-migration-audit.md`](../audits/2026-11-20-gamebuilder-monorepo-migration-audit.md) (one Desktop app, one Mobile app, one Web app)
 - [`../desktop/2026-11-20-gamebuilder-3d-worlds-audit.md`](../desktop/2026-11-20-gamebuilder-3d-worlds-audit.md) (GameBuilder CLI/MCP and 3D views in OpenAgents Desktop)
@@ -15,13 +15,13 @@
 
 ## 1. Purpose and Lineage
 
-Following the 2026-11-20 monorepo consolidation, OpenAgents ships **one Desktop app** (`apps/openagents-desktop/`), **one Mobile app** (`apps/ios/`), and **one Web app** (`apps/metaverse-web/`), with GameBuilder, Everglade, and Metaverse Engine capabilities folded into those canonical surfaces.
+Following the 2026-11-20 monorepo consolidation, OpenAgents ships **one Desktop app** (`apps/openagents-desktop/`), **one Mobile app** (`apps/ios/`), and **one Web app** (`metaverse/web/`), with GameBuilder, Everglade, and Metaverse Engine capabilities folded into those canonical surfaces.
 
 In the GameBuilder repository, we built two complementary simulated-user systems:
-- **The automated player** (`gamebuilder/docs/player-testing.md`, `gamebuilder/tests/player/`, `gamebuilder/tools/player-test.coax`): a Coax coordinator driving the real shipped product through real input, separating *tester perception* from *read-only diagnostics*, enforcing input leases and a release watchdog, running both deterministic journeys and a bounded vision-exploration policy, and publishing machine verdicts with video/screenshot/JSONL evidence against a maintained surface register.
-- **The automated user** (`gamebuilder/docs/user-testing.md`, `gamebuilder/tests/user/`): end-to-end product-loop journeys with both a hermetic `--local` lane and a `--live` production lane, verified against product source tables so coverage cannot drift.
+- **The automated player** (`gamebuilder/docs/player-testing.md`, `metaverse/gamebuilder/tests/player/`, `metaverse/gamebuilder/tools/player-test.coax`): a Coax coordinator driving the real shipped product through real input, separating *tester perception* from *read-only diagnostics*, enforcing input leases and a release watchdog, running both deterministic journeys and a bounded vision-exploration policy, and publishing machine verdicts with video/screenshot/JSONL evidence against a maintained surface register.
+- **The automated user** (`gamebuilder/docs/user-testing.md`, `metaverse/gamebuilder/tests/user/`): end-to-end product-loop journeys with both a hermetic `--local` lane and a `--live` production lane, verified against product source tables so coverage cannot drift.
 
-This specification generalizes and adapts that architecture into **one unified Simulated App Tester** for the OpenAgents apps — starting with **Desktop (`apps/openagents-desktop/`)** and **Mobile (`apps/ios/`)**, including **paired Desktop ↔ Mobile scenarios**, and extending cleanly to **Web (`apps/metaverse-web/`)** in Phase 3.
+This specification generalizes and adapts that architecture into **one unified Simulated App Tester** for the OpenAgents apps — starting with **Desktop (`apps/openagents-desktop/`)** and **Mobile (`apps/ios/`)**, including **paired Desktop ↔ Mobile scenarios**, and extending cleanly to **Web (`metaverse/web/`)** in Phase 3.
 
 ### 1.1 The Result We Want
 
@@ -60,7 +60,7 @@ Per `docs/reuse.md`, the simulated tester builds on existing OpenAgents and migr
 | **macOS Drive & Capture** | `apps/shared/host/drive.c`, `apps/shared/host/apple/ui-host.m`, `docs/desktop/macos-drive-and-screenshots.md` | AF_UNIX `0600` drive socket, `tree`, `ax`, `ax-press`, `ax-key`, `tap`, `drag`, `type`, `key`, `menu`, `choose`, isolated `NSPasteboard`, Tier 0/1/2 PNG capture | Wire `--drive SOCKET`, `--real-time`, Tier 1 composite capture (covering native `NSView` + Metal/Simulator/3D overlays), and continuous frame/video capture into `apps/openagents-desktop/` |
 | **iOS Simulator Host (`oasim`)** | `coax/lib/agent/device/`, `coder/tui/oasim.coax`, `docs/desktop/ios-simulator-spec.md` | Headless CoreSimulator boot, `IOSurface` frames, HID tap/swipe/multi-touch/keys/buttons, `describe` AX tree, device logs, video recording, contested-device etiquette | Expose a dedicated tester session mode (isolated simulator UDID, `OA_IOS_BUNDLE_ID`, lease/watchdog, structured `tester.observation.v1` emission) |
 | **Web CDP & WebDriver Clients** | `coax/web/player-browser.coax`, `coax/web/player-webdriver.coax`, `coax/lib/net/cdp.coax` | Headless hardware-GPU Chrome over CDP (`chrome-mac`, phone/tablet touch emulation), W3C WebDriver HTTP client | Reuse `player-webdriver.coax` for physical iOS devices via WebDriverAgent/XCUITest; unify `player-browser.coax` under the shared tester adapter interface in Phase 3 |
-| **GameBuilder Player & User Harness** | `gamebuilder/tests/player/`, `gamebuilder/tests/user/`, `gamebuilder/tools/player-test.coax` | Coordinator patterns, `mail.coax` paced test-inbox reader, `matrix.coax` merger, `provenance.coax`, `artifacts.coax`, `policy.coax` bounded vision exploration, `report.html`/`report.json`/JUnit writers | Extract generic runner, evidence, mail-lease, matrix, and vision-policy modules into `apps/shared/tester/` so Desktop, iOS, Web, and GameBuilder share one implementation |
+| **GameBuilder Player & User Harness** | `metaverse/gamebuilder/tests/player/`, `metaverse/gamebuilder/tests/user/`, `metaverse/gamebuilder/tools/player-test.coax` | Coordinator patterns, `mail.coax` paced test-inbox reader, `matrix.coax` merger, `provenance.coax`, `artifacts.coax`, `policy.coax` bounded vision exploration, `report.html`/`report.json`/JUnit writers | Extract generic runner, evidence, mail-lease, matrix, and vision-policy modules into `apps/shared/tester/` so Desktop, iOS, Web, and GameBuilder share one implementation |
 | **Shared App Cases & Fakes** | `apps/shared/app/cases/` (`drive.coax`, `fakes.coax`, `run.coax`) | Typed case runner and deterministic local fakes for `apps/shared/app/` | Keep for fast Tier 0/1 local regression; never allow fakes in `--mode live` |
 | **Desktop Evals Spec** | `docs/coder/desktop-evals-spec.md` | Tier 1 scripted `mcworker-wire` mock worker (`MWW_READY`, `MWW_REPLY`, `MWW_THOUGHT`, `MWW_COMMAND`, `MWW_DELEGATE`, `MWW_ATTEMPT`, `MWW_ENDED`) | Reuse the scripted mock worker as the backend for Desktop `--mode local` scenarios so UI flows run deterministically in seconds with zero LLM spend |
 | **iOS UI Tests** | `apps/ios/UITests/SidebarTests.swift`, `apps/ios/dev.sh` | Reference accessibility identifiers and isolated-bundle launch flags (`OA_IOS_BUNDLE_ID`) | Keep `SidebarTests.swift` as fast Xcode smoke; route full scenario suites and cross-device journeys through `oasim` / WDA |
@@ -305,7 +305,7 @@ flowchart TD
 | `apps/shared/tester/controller.coax` | Action resolution, hit-test/occlusion guards, input leases, watchdog |
 | `apps/shared/tester/judge.coax` | Hard assertions, relational/visual predicates, verdict classification |
 | `apps/shared/tester/evidence.coax` | JSONL writers, screenshot/video capture hooks, redaction, `report.json`, `report.html`, JUnit XML |
-| `apps/shared/tester/explore.coax` | Bounded vision-exploration & hybrid decision policy adapter (extracted from `gamebuilder/tests/player/policy.coax`) |
+| `apps/shared/tester/explore.coax` | Bounded vision-exploration & hybrid decision policy adapter (extracted from `metaverse/gamebuilder/tests/player/policy.coax`) |
 | `apps/shared/tester/mail.coax` | Dedicated test-inbox reader & persistent code-request pacing lease |
 | `apps/shared/tester/adapter-desktop.coax` | macOS Desktop adapter (`--drive SOCKET`, process/daemon lifecycle, Tier 1 composite capture) |
 | `apps/shared/tester/adapter-ios-sim.coax` | iOS Simulator adapter over `oasim` (`simhost-lines-v1`) |
@@ -314,7 +314,7 @@ flowchart TD
 | `apps/shared/tester/cli.coax` | CLI entrypoint (`coax/web/tool.sh apps/shared/tester/cli.coax ...`) |
 | `apps/openagents-desktop/tests/tester/` | Desktop `catalog.coax`, `journeys/*.coax`, local scripted-worker fixtures |
 | `apps/ios/tests/tester/` | iOS `catalog.coax`, `journeys/*.coax`, paired Desktop↔iOS & multiplayer journeys |
-| `apps/metaverse-web/tests/tester/` | Phase 3 Web `catalog.coax`, `journeys/*.coax` |
+| `metaverse/web/tests/tester/` | Phase 3 Web `catalog.coax`, `journeys/*.coax` |
 
 `contexts.txt` permits `apps/shared/tester/` to load `coax/lib/`, `coax/lib/agent/registry/`, `coax/lib/agent/device/`, `coax/web/` (browser/webdriver), and `proto/`; it never loads app-private mutation internals.
 
@@ -413,10 +413,10 @@ Mobile has two explicit sub-lanes with distinct qualification roles:
 - **Coverage:** Real Apple GPU Metal rendering, genuine multi-touch concurrency, real iOS software keyboard & dictation/IME behavior, notch/Dynamic Island safe areas, real background/foreground suspension, real Tailscale pairing to a Mac running `openagents-desktop`, and real TestFlight/signed-build provenance.
 - **Android path:** When Android support lands (`docs/desktop/android-emulator-vision.md`), it plugs into the same `coax/lib/agent/device/` wire and `adapter-ios-sim.coax` pattern as `android-emu` / `android-device` with zero changes to the coordinator or scenarios.
 
-### 7.3 Phase 3 — Web Adapter (`apps/metaverse-web/` & `gamebuilder/web/`)
+### 7.3 Phase 3 — Web Adapter (`metaverse/web/` & `metaverse/gamebuilder/web/`)
 
 - Reuses `coax/web/player-browser.coax` (headless hardware-GPU Chrome over CDP, muted audio, no visible window) across `web-chrome-mac` (`1440×900`), `web-chrome-phone` (`412×915`, DPR 2, touch), and `web-chrome-tablet` (`1024×1366`, DPR 2, touch).
-- Migrates GameBuilder's existing `gamebuilder/tests/player/` and `gamebuilder/tests/user/` onto the shared `apps/shared/tester/` coordinator and `tester.*.v1` schema so there is one runner, one report format, and one coverage matrix across Desktop, Mobile, and Web.
+- Migrates GameBuilder's existing `metaverse/gamebuilder/tests/player/` and `metaverse/gamebuilder/tests/user/` onto the shared `apps/shared/tester/` coordinator and `tester.*.v1` schema so there is one runner, one report format, and one coverage matrix across Desktop, Mobile, and Web.
 
 ---
 
@@ -485,7 +485,7 @@ Every app maintains a `catalog.coax` surface register enumerating its screens, p
 
 ## 9. Bounded Exploration Policy
 
-Alongside deterministic journeys, the **Exploration Tester** (`apps/shared/tester/explore.coax`, ported from `gamebuilder/tests/player/policy.coax`) catches unforeseen UX bugs:
+Alongside deterministic journeys, the **Exploration Tester** (`apps/shared/tester/explore.coax`, ported from `metaverse/gamebuilder/tests/player/policy.coax`) catches unforeseen UX bugs:
 
 - **Inputs:** Only the Tester Perception channel — the current screenshot (downscaled to `<= 1,280 px` longest edge for token efficiency while full-res PNG stays in evidence), compact visible AX/element list, recent action history, current coverage frontier (unvisited screens/controls from `catalog.coax`), and remaining step/time/token budget.
 - **Outputs:** One typed `tester.action.v1` from the allowed vocabulary plus an optional candidate defect note (`"send button clipped on right edge"`). Never emits code, shell commands, or verdict overrides.
@@ -571,7 +571,7 @@ Build in small vertical slices, starting **proto-first** and landing Coax `#test
 | **Phase 1B: Full Desktop Matrix & Agents Page Integration** | `apps/openagents-desktop/tests/tester/`, Desktop **Agents** sidebar page | All required Desktop scenarios (streaming, steer/queue/stop, background chats, worktrees, sub-agents, file pane, `/goal`/budget, local Inkling model, embedded iOS Simulator pane, zoom/resize, relaunch recall, crash recovery); expose built-in & custom Tester agents on the top-left **Agents** page and allow chat/Microcoder delegation to them | Full local suite passes in `< 3 min`; 3 consecutive clean live critical runs pass on a dedicated Mac; invoking `desktop-journey-tester` from the Agents page or chat displays live status & verdict |
 | **Phase 2A: iOS Simulator, Paired & Multi-Seat** | `coax/lib/agent/device/`, `apps/ios/`, `adapter-ios-sim.coax` | Dedicated tester simulator lease over `oasim`; `describe` AX tree + `IOSurface` capture + video; iOS `catalog.coax`; `AgentBarrier`-coordinated paired Desktop↔iOS and multi-seat concurrent tester scenarios | `--selftest --target ios-sim` passes without opening `Simulator.app`; `ios.paired.send-and-observe` and `paired.desktop-ios.live-chat` pass end-to-end with recordings |
 | **Phase 2B: Physical iOS Devices** | `adapter-ios-device.coax` | WDA / XCUITest HTTP adapter reusing `coax/web/player-webdriver.coax`; tethered iPhone/iPad preflight, signed TestFlight provenance, real keyboard/safe-area/Metal/Tailscale pairing scenarios | Physical iPhone completes the critical & paired journeys against a signed build with non-blank capture and verified provenance |
-| **Phase 3: Web, Multiplayer & Exploration** | `apps/metaverse-web/`, `gamebuilder/tests/`, `explore.coax` | Unify `coax/web/player-browser.coax` and GameBuilder's `tests/player/` + `tests/user/` under `apps/shared/tester/`; multi-seat multiplayer simulation coordinators (2–4 concurrent mixed deterministic/hybrid testers across Desktop, iOS, and Web); bounded vision exploration; optional Android emulator adapter | One `openagents tester` / Agents-page runtime drives Desktop, Mobile, Web, and multiplayer simulations into one merged qualification matrix |
+| **Phase 3: Web, Multiplayer & Exploration** | `metaverse/web/`, `metaverse/gamebuilder/tests/`, `explore.coax` | Unify `coax/web/player-browser.coax` and GameBuilder's `tests/player/` + `tests/user/` under `apps/shared/tester/`; multi-seat multiplayer simulation coordinators (2–4 concurrent mixed deterministic/hybrid testers across Desktop, iOS, and Web); bounded vision exploration; optional Android emulator adapter | One `openagents tester` / Agents-page runtime drives Desktop, Mobile, Web, and multiplayer simulations into one merged qualification matrix |
 
 ---
 
@@ -592,7 +592,7 @@ Implemented across `coax/lib/agent/tester/sync-policy.coax` (`#authority`, zero 
 ### 14.1 Policy & Scenarios
 - **`sync-policy.coax` (`#authority`):** Enforces 3-seat admission (`ts_three_seat_admit` with pairwise disjoint `ArBinding` leases), cross-surface conversation convergence (`ts_sync_converged` including strict `$0` local compute provenance), SSE delivery latency SLA (`ts_fanout_sla_ok`), idempotent offline outbox replay + `409` conflict + gapless `Last-Event-ID` catch-up (`ts_replay_ok`), strict cross-account isolation (`ts_isolation_ok`), and `AgentBarrier` release (`ts_barrier_ok`).
 - **8 required cross-surface sync scenarios (`SYNC_SCENARIO_COUNT = 8`):**
-  1. `sync.identity.three-client-login` — Shared real Postgres 16 + `oa-api` + `apps/metaverse-web` (`--mode local` via `serve.sh --fresh`, or `--origin` in `--mode live`); boots Web (headless WebGPU Chrome), isolated macOS Desktop (`OpenAgents.app` with `OPENAGENTS_API_ORIGIN`, zero focus steal), and Cloud-mode iOS Simulator (`OpenAgents.app` via isolated `oasim` with `OA_API_BASE`, zero `Simulator.app` window), proving identical `acct_` identity and disjoint leases.
+  1. `sync.identity.three-client-login` — Shared real Postgres 16 + `oa-api` + `metaverse/web` (`--mode local` via `serve.sh --fresh`, or `--origin` in `--mode live`); boots Web (headless WebGPU Chrome), isolated macOS Desktop (`OpenAgents.app` with `OPENAGENTS_API_ORIGIN`, zero focus steal), and Cloud-mode iOS Simulator (`OpenAgents.app` via isolated `oasim` with `OA_API_BASE`, zero `Simulator.app` window), proving identical `acct_` identity and disjoint leases.
   2. `sync.chat.web-to-desktop-and-ios` — Web creates conversation & turn on `/chat` -> Postgres `LISTEN/NOTIFY` SSE fanout -> Desktop materializes in `CoderStore` & iOS converges; side-by-side screenshots captured.
   3. `sync.chat.desktop-to-web-and-ios` — Desktop syncs a local `$0` compute turn (`inkling-2-mini`, thought + `tool_call` + reply) with negative `cost_msat > 0` refusal (`400`) -> Web & iOS converge at strict `$0`.
   4. `sync.chat.ios-to-web-and-desktop` — iOS Simulator posts mobile follow-up turn -> Web & Desktop receive live SSE in monotonic chronological order with zero duplicates.

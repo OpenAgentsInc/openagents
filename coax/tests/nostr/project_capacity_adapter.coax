@@ -1,6 +1,6 @@
 // Native-only capacity assertions over the real application. The C harness
 // owns these large buffers; the authority kernel is linked as a separate unit.
-#load "../../../apps/metaverse-web/project.coax";
+#load "../../../metaverse/web/project.coax";
 project_capacity_choose_refused :: (t:[]Tree,w:[]Work,lv:[]Live,items:string)->bool #export_c #effects(all) {
   w[0].baked=4;w[0].read=true;w[0].n=1;w[0].text="old-items";
   w[0].plans="old-plans";w[0].plan_info="old-info";w[0].details="old-details";w[0].log="old-log";

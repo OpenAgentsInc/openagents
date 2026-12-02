@@ -1,12 +1,12 @@
 // The local API stand-in's profile check (Protocol E11, GitHub #13250):
 // proto/verse/api-routes-v1alpha1.json holds what a --dev room's stand-in (room-dev.coax) answered
 // (the rows whose "fn" is rm_dev_api), byte for byte. Each answer's members are read and it is
-// written again through metaverse-engine/session/player-answers.coax, the stand-in's one writer,
+// written again through metaverse/engine/session/player-answers.coax, the stand-in's one writer,
 // for the same bytes. The members' names are held to the API's own messages by
 // coax/web/api/routes-goldens.coax.
 //   coax/web/tool.sh coax/web/room/dev-api-profile.coax [proto/verse/api-routes-v1alpha1.json]
 #import "Basic";
-#load "../../../metaverse-engine/session/player-answers.coax";
+#load "../../../metaverse/engine/session/player-answers.coax";
 #load "../../lib/json/json.coax";
 #load "../../lib/sys/tool.coax";
 #load "../../lib/sys/args.coax";

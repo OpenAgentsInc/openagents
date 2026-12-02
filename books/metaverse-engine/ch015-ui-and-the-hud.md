@@ -1,13 +1,13 @@
 # 15. UI and the HUD
 
 > **Status: partly implemented.** The UI tree is
-> [metaverse-engine/ui/tree.coax](../../metaverse-engine/ui/tree.coax): elements with a role, a label, a
+> [metaverse/engine/ui/tree.coax](../../metaverse/engine/ui/tree.coax): elements with a role, a label, a
 > state and an action, drawn, tapped and focused from the same rectangles.
 > It refuses an interactive element without a label, moves focus in reading
 > order, traps it in a dialog and never moves it to nothing. The hotbar
-> layout (`metaverse/hud.coax`) and frame (`metaverse-engine/ui/hud-frame.coax`) remain shared
-> Coax, and [metaverse-engine/ui/hud.coax](../../metaverse-engine/ui/hud.coax) and
-> [metaverse-engine/ui/draw.coax](../../metaverse-engine/ui/draw.coax) hold the rectangles and the
+> layout (`metaverse/worlds/hud.coax`) and frame (`metaverse/engine/ui/hud-frame.coax`) remain shared
+> Coax, and [metaverse/engine/ui/hud.coax](../../metaverse/engine/ui/hud.coax) and
+> [metaverse/engine/ui/draw.coax](../../metaverse/engine/ui/draw.coax) hold the rectangles and the
 > eighteen drawing components. No realm builds its HUD as a tree yet, and the
 > platform accessibility mirror and the complete keyboard and screen-reader
 > journey remain a design (see [Still to do](#still-to-do)).
@@ -39,10 +39,10 @@ slot_i.x = (width − total) / 2 + i · (size + gap)
 slot_i.y = height − bottom − size − 12
 ```
 
-`metaverse_hud_slot` in [metaverse/hud.coax](../../metaverse/hud.coax) is this layout.
+`metaverse_hud_slot` in [metaverse/worlds/hud.coax](../../metaverse/worlds/hud.coax) is this layout.
 The HUD frame is a faint outline with 45° cuts on two corners and bright L
 brackets on the other two, its arm at most a quarter of the box's width
-([metaverse-engine/ui/hud-frame.coax](../../metaverse-engine/ui/hud-frame.coax)).
+([metaverse/engine/ui/hud-frame.coax](../../metaverse/engine/ui/hud-frame.coax)).
 
 ## The UI tree
 
@@ -51,7 +51,7 @@ buttons and slots, each with a rectangle from a layout function. The same
 table is drawn, hit-tested and focused, so no realm keeps separate touch
 geometry. It is also the accessibility tree.
 
-<!-- source: metaverse-engine/ui/tree.coax node -->
+<!-- source: metaverse/engine/ui/tree.coax node -->
 ```jai
 UI_TEXT :: 0; UI_IMAGE :: 1;                       // not interactive
 UI_BUTTON :: 2; UI_TOGGLE :: 3; UI_SLIDER :: 4;    // interactive
@@ -89,7 +89,7 @@ dialog names the dialog as its `parent`.
 
 ### A tree that can't be read is refused
 
-<!-- source: metaverse-engine/ui/tree.coax check -->
+<!-- source: metaverse/engine/ui/tree.coax check -->
 ```jai
 UI_OK :: 0;
 UI_ROLE :: 1;       // a role that isn't one
@@ -147,7 +147,7 @@ duplicating an earlier sibling's rank). A decorative image is marked
 
 ### Focus
 
-<!-- source: metaverse-engine/ui/tree.coax focus -->
+<!-- source: metaverse/engine/ui/tree.coax focus -->
 ```jai
 // Whether element a comes before b in focus order: explicit `focus_order` when set, otherwise
 // reading order (top to bottom by their top edges, then start to end along the line, then the
@@ -213,7 +213,7 @@ interactive element can be skipped. These rules apply:
 
 ### Taps and keys
 
-<!-- source: metaverse-engine/ui/tree.coax act -->
+<!-- source: metaverse/engine/ui/tree.coax act -->
 ```jai
 // A tap at (x, y): the action of the last reachable element whose drawn rectangle holds it, the
 // one drawn on top; 0 for none. The same rectangles were drawn, so what you see is what you touch.
@@ -253,11 +253,11 @@ slots. Work these out by hand:
 5. **The same action.** A tap inside slot 2's rectangle and `activate` with
    slot 2 focused both give action 2.
 
-The example [metaverse-engine/examples/focus-a-menu.coax](../../metaverse-engine/examples/focus-a-menu.coax)
+The example [metaverse/engine/examples/focus-a-menu.coax](../../metaverse/engine/examples/focus-a-menu.coax)
 places the slots with `metaverse_hud_slot`, the function that draws them, and
 runs the keyboard through the settings:
 
-<!-- source: metaverse-engine/examples/focus-a-menu.coax example -->
+<!-- source: metaverse/engine/examples/focus-a-menu.coax example -->
 ```jai
 // Action IDs; labels are the realm's text IDs.
 SLOT_1 :: 1; SETTINGS :: 10; TEXT_SCALE :: 11; REDUCED_MOTION :: 12; CLOSE :: 13;
@@ -313,7 +313,7 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run metaverse-engine/examples/focus-a-menu.coax
+coax/bin/coax run metaverse/engine/examples/focus-a-menu.coax
 ```
 
 ```text
@@ -337,13 +337,13 @@ the dialog's opener.
 ## Checks
 
 ```shell
-coax/bin/coax test metaverse-engine/ui/tree.coax --library
-coax/bin/coax mutate metaverse-engine/ui/tree.coax --library --root-only
-coax/bin/coax test metaverse-engine/ui/hud.coax --library
+coax/bin/coax test metaverse/engine/ui/tree.coax --library
+coax/bin/coax mutate metaverse/engine/ui/tree.coax --library --root-only
+coax/bin/coax test metaverse/engine/ui/hud.coax --library
 ```
 
-`metaverse-engine/ui/tree.coax` has seven checks of its own (it loads
-`metaverse-engine/ui/hud.coax`, whose six also run). They cover:
+`metaverse/engine/ui/tree.coax` has seven checks of its own (it loads
+`metaverse/engine/ui/hud.coax`, whose six also run). They cover:
 
 - each refusal at its first element, every interactive role needing a label
   and an action, a dialog first in the table, a dialog that names itself,
@@ -360,46 +360,46 @@ coax/bin/coax test metaverse-engine/ui/hud.coax --library
 
 ## What exists today
 
-- [metaverse/hud.coax](../../metaverse/hud.coax): the `verse.hud` module,
+- [metaverse/worlds/hud.coax](../../metaverse/worlds/hud.coax): the `verse.hud` module,
   `metaverse_hud_slot`, with checks that the hotbar fits a 320-point phone above
   the home indicator and that slots stay separate in landscape.
-- [metaverse-engine/ui/hud-frame.coax](../../metaverse-engine/ui/hud-frame.coax): the frame's points,
+- [metaverse/engine/ui/hud-frame.coax](../../metaverse/engine/ui/hud-frame.coax): the frame's points,
   arms, cuts and greys, shared by the web landing and the iOS app.
-- [metaverse-engine/ui/hud.coax](../../metaverse-engine/ui/hud.coax): logical screen rectangles,
+- [metaverse/engine/ui/hud.coax](../../metaverse/engine/ui/hud.coax): logical screen rectangles,
   half-open hit areas, labelled/enabled controls, keyboard focus traversal,
   responsive catalog cells and arc/segment geometry.
-- [metaverse-engine/ui/tree.coax](../../metaverse-engine/ui/tree.coax): the UI tree above.
-- [metaverse-engine/ui/draw.coax](../../metaverse-engine/ui/draw.coax): eighteen callable visual
+- [metaverse/engine/ui/tree.coax](../../metaverse/engine/ui/tree.coax): the UI tree above.
+- [metaverse/engine/ui/draw.coax](../../metaverse/engine/ui/draw.coax): eighteen callable visual
   components using the existing frame and font, plus typed row, meter,
   message and advisory inputs. Drawing uses the existing twelve-float
   stroke/sans vertex convention; it does not own live measurements or
   authorize commands.
-- [HUD laboratory](../../apps/metaverse-web/demos/hud/README.md): a
+- [HUD laboratory](../../metaverse/web/demos/hud/README.md): a
   component catalog with inspectors and Grid command, navigation,
   engineering and communications scenes. Their explicit local actions
   demonstrate shared drawn/hit boxes, focus, contact selection, route/range
   previews, event acknowledgment and command feedback. The
   [reference study and reuse contract](../../docs/metaverse/2026-11-01-hud-library.md)
   distinguish these foundations from the full UI tree planned here.
-- The [ARWES Coax ports](../../metaverse-engine/ui/arwes/SOURCES.md): all nine frame families,
+- The [ARWES Coax ports](../../metaverse/engine/ui/arwes/SOURCES.md): all nine frame families,
   31 easing curves, lifecycle and child timing, text reveal/decipher, typed
   theme/style patterns, backgrounds, pointer lighting and a silent cue model.
   The [porting report](../../docs/metaverse/2026-11-01-arwes-coax.md) records exact
   sources, the MIT notice and the boundary between reusable algorithms and
   DOM/framework/audio effects owned by hosts.
-- [metaverse/light.coax](../../metaverse/light.coax): the slot and bar shading
+- [metaverse/worlds/light.coax](../../metaverse/worlds/light.coax): the slot and bar shading
   (`metaverse_slot_light`, `metaverse_slot_cover`, `metaverse_bar`, `metaverse_slot_icon`).
-- Filament, the stroke font in `metaverse-engine/ui/font.coax`
+- Filament, the stroke font in `metaverse/engine/ui/font.coax`
   ([coax/font.md](../../coax/font.md)), and GPUI's atlas for Geist in
   `coax/web/gpui.js`.
-- [metaverse-engine/cam/arrange.coax](../../metaverse-engine/cam/arrange.coax): a close-up view where
+- [metaverse/engine/cam/arrange.coax](../../metaverse/engine/cam/arrange.coax): a close-up view where
   point and click place or take out objects.
 
 ## A HUD survives area retirement
 
-The bounded streaming corridor uses [stream-hud.coax](../../metaverse-engine/world/stream-hud.coax)
+The bounded streaming corridor uses [stream-hud.coax](../../metaverse/engine/world/stream-hud.coax)
 to draw Filament text, a panel and twelve progress segments into one
-2,048-vertex span. [stream-walk-presentation.coax](../../metaverse-engine/world/stream-walk-presentation.coax)
+2,048-vertex span. [stream-walk-presentation.coax](../../metaverse/engine/world/stream-walk-presentation.coax)
 reads the player's distance without advancing the clock or borrowing a
 cell. Its host retains the CPU span and granted GPU buffers independently
 of the area. Closing a cell cannot remove the HUD, and physical GPU
@@ -452,8 +452,8 @@ tree itself; the journey runs them through a realm and its host.
   sampling.
 - **The platform mirror and the complete journey** above.
 - **Text layout** over the stroke font's advance widths
-  (`metaverse-engine/ui/text.coax`), and moving the hotbar and frame from `metaverse/hud`
-  into `metaverse-engine/ui/layout.coax`. `metaverse/hud.coax` is also the Coax compiler's
+  (`metaverse/engine/ui/text.coax`), and moving the hotbar and frame from `metaverse/hud`
+  into `metaverse/engine/ui/layout.coax`. `metaverse/worlds/hud.coax` is also the Coax compiler's
   public-module fixture, so the move has to keep `verse.hud`'s exports.
 
 ## Dependencies

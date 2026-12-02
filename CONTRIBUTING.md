@@ -54,14 +54,14 @@ change does.
 
 ## What an engine change must include
 
-The OpenAgents Metaverse Engine lives in [`metaverse-engine/`](metaverse-engine/README.md).
+The OpenAgents Metaverse Engine lives in [`metaverse/engine/`](metaverse/engine/README.md).
 It is written in [Coax](coax/start-here.md). A new engine primitive, the
 smallest piece of the engine that any world can use, has three parts:
 
 1. **A module.** One `.coax` file in the engine folder it belongs to, such
-   as `metaverse-engine/physics/` or `metaverse-engine/render/`. It loads
+   as `metaverse/engine/physics/` or `metaverse/engine/render/`. It loads
    only the engine and `coax/`, never `metaverse/`, `apps/`, `everglade/` or
-   `coax/web/` ([layers](metaverse-engine/README.md#layers)). It works for
+   `coax/web/` ([layers](metaverse/engine/README.md#layers)). It works for
    any world, not only the one you are building.
 2. **Checks.** `#test` or `#forall` checks for what the module does,
    written before the code. Load them from the module with
@@ -75,7 +75,7 @@ smallest piece of the engine that any world can use, has three parts:
    ([Contributed chapters](books/metaverse-engine/README.md#contributed-chapters)).
 
 A new engine module also needs a user: a product file that loads it in the
-same change, or a line in [`metaverse-engine/consumers.txt`](metaverse-engine/consumers.txt)
+same change, or a line in [`metaverse/engine/consumers.txt`](metaverse/engine/consumers.txt)
 that says why it is kept. Before you write something new, look for the
 shared module that already does it in [docs/reuse.md](docs/reuse.md), and
 extend that one instead.

@@ -3,7 +3,7 @@
 > **Status: unimplemented — design draft.** Today water is a complete
 > private system in `metaverse/`: phases W1–W11 of
 > [docs/metaverse/water.md](../../docs/metaverse/water.md) are done in
-> [`metaverse/water.coax`](../../metaverse/water.coax) and its sibling modules, and
+> [`metaverse/worlds/water.coax`](../../metaverse/worlds/water.coax) and its sibling modules, and
 > Everglade and the water lab (`/realms/waterlab`) use them. No other realm
 > can load water through the OpenAgents Metaverse Engine. This chapter plans water as a Metaverse Engine
 > module with the same formulas and checks. The Metaverse Engine now has the bounded
@@ -53,27 +53,27 @@ module that any realm declares, instead of code that belongs to Everglade.
    depth factor, finite-depth dispersion, and directional spreading. Mode
    amplitudes come from the spectrum integrated over each cell, and a
    radix-2 inverse FFT makes height, choppy displacement, slopes and the
-   Jacobian per tile ([`metaverse/water-spectrum.coax`](../../metaverse/water-spectrum.coax)).
+   Jacobian per tile ([`metaverse/worlds/water-spectrum.coax`](../../metaverse/worlds/water-spectrum.coax)).
 7. **The ocean at scale.** A clipmap of nested grids whose levels snap to
    twice their spacing, with no cracks at level seams, a skirt to 40 km,
    and streamed 8 m cells in a pool of 48 slots
-   ([`metaverse/water-ocean.coax`](../../metaverse/water-ocean.coax)). Streaming
+   ([`metaverse/worlds/water-ocean.coax`](../../metaverse/worlds/water-ocean.coax)). Streaming
    changes cost, never what is drawn.
 8. **The look and under the water.** Seven presets (Jerlov absorption,
    in-scatter, foam, roughness, shore band, crest scattering), phone and
    desktop tiers (6 against 16 detail waves), the waterline across the near
    plane, and Beer–Lambert fog per channel
-   ([`metaverse/water-look.coax`](../../metaverse/water-look.coax),
-   [`metaverse/water-under.coax`](../../metaverse/water-under.coax)).
+   ([`metaverse/worlds/water-look.coax`](../../metaverse/worlds/water-look.coax),
+   [`metaverse/worlds/water-under.coax`](../../metaverse/worlds/water-under.coax)).
 9. **People in the water.** Wading, swimming, diving and rowing as media
    the character controller of [chapter 9](ch009-a-character-moves.md)
    switches between (`MEDIUM_BOAT` and the wade rules in
-   [`metaverse/water-wade.coax`](../../metaverse/water-wade.coax)); ripples, wakes
+   [`metaverse/worlds/water-wade.coax`](../../metaverse/worlds/water-wade.coax)); ripples, wakes
    and spray as effects from [chapter 72](ch072-effects-made-of-particles.md).
 
 ## What exists today
 
-- [`metaverse-engine/physics/query-fluid.coax`](../../metaverse-engine/physics/query-fluid.coax): checked box/capsule
+- [`metaverse/engine/physics/query-fluid.coax`](../../metaverse/engine/physics/query-fluid.coax): checked box/capsule
   trigger containment and gameplay fluid boxes with no surface, a flat
   surface or an existing heightfield sampler. Explicit rectangular holes
   remove fluid occupancy. Samples carry body identity, surface/depth, flow,
@@ -85,22 +85,22 @@ module that any realm declares, instead of code that belongs to Everglade.
 
 - [docs/metaverse/water.md](../../docs/metaverse/water.md): phases W1–W11, each with
   its port notes and differences from the previous Rust engine.
-- [metaverse/water.coax](../../metaverse/water.coax) and
-  [metaverse-engine/physics/sim/rigid.coax](../../metaverse-engine/physics/sim/rigid.coax): the W1 physics, with all
+- [metaverse/worlds/water.coax](../../metaverse/worlds/water.coax) and
+  [metaverse/engine/physics/sim/rigid.coax](../../metaverse/engine/physics/sim/rigid.coax): the W1 physics, with all
   fifteen of the old tests as `#test` checks.
-- [everglade/world/river.coax](../../everglade/world/river.coax): Everglade's
+- [metaverse/everglade/world/river.coax](../../metaverse/everglade/world/river.coax): Everglade's
   4 m river, its current round the bridge piles, and its rowboats.
-- [metaverse-engine/world/water-weather.coax](../../metaverse-engine/world/water-weather.coax) and
+- [metaverse/engine/world/water-weather.coax](../../metaverse/engine/world/water-weather.coax) and
   everglade/legacy/v1/water-spells.coax: rising water in
   rain, and spells that act on water.
 
 ## What it builds
 
-- `metaverse-engine/water/body.coax`: bodies, wave sets, sets and point queries.
-- `metaverse-engine/water/force.coax`: submersion, buoyancy, drag and ledger terms
+- `metaverse/engine/water/body.coax`: bodies, wave sets, sets and point queries.
+- `metaverse/engine/water/force.coax`: submersion, buoyancy, drag and ledger terms
   over Part IV's rigid bodies.
-- `metaverse-engine/water/sea.coax`: the spectrum, synthesis and the clipmap.
-- `metaverse-engine/render/water.coax`: presets, tiers and the underwater pass, as
+- `metaverse/engine/water/sea.coax`: the spectrum, synthesis and the clipmap.
+- `metaverse/engine/render/water.coax`: presets, tiers and the underwater pass, as
   Coax shaders emitted by [chapter 11](ch011-the-wgsl-renderer.md)'s
   renderer.
 

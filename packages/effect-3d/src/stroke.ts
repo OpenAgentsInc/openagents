@@ -3,9 +3,9 @@ import type { RgbaTuple, Vec3Tuple } from "./math.ts"
 /**
  * Analytical SDF glowing stroke & wireframe renderer primitives for `@openagentsinc/effect-3d`.
  *
- * Mirrors the exact capsule SDF core + Gaussian halo formulas from `apps/metaverse-web/projects.wgsl`
+ * Mirrors the exact capsule SDF core + Gaussian halo formulas from `metaverse/web/projects.wgsl`
  * (`core = 1 - smoothstep(coreR - 0.5, coreR + 0.6, d)`, `halo = exp(-5 * (d/glowR)^2) * 0.28`)
- * and near-plane clipping (`z >= near`) from `metaverse/grid.coax`, generalized for GPU-instanced
+ * and near-plane clipping (`z >= near`) from `metaverse/worlds/grid.coax`, generalized for GPU-instanced
  * 3D world strokes and 2D HUD strokes (up to 65,536 segments in a single instanced draw call).
  */
 
@@ -307,7 +307,7 @@ export const clipSegmentToNearPlane = (
 }
 
 /**
- * View-space near-plane clipper (`z >= near` where `+z` is forward depth, matching `metaverse/grid.coax`).
+ * View-space near-plane clipper (`z >= near` where `+z` is forward depth, matching `metaverse/worlds/grid.coax`).
  */
 export const clipViewSegmentToNearPlane = (
   ax: number,

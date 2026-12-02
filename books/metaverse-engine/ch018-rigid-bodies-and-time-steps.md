@@ -1,12 +1,12 @@
 # 18. Rigid bodies and time steps
 
-> **Status: partly implemented.** [`metaverse-engine/physics/sim/rigid.coax`](../../metaverse-engine/physics/sim/rigid.coax)
+> **Status: partly implemented.** [`metaverse/engine/physics/sim/rigid.coax`](../../metaverse/engine/physics/sim/rigid.coax)
 > (122 mutants: 119 killed, 3 marked equivalent with their reason) steps a
 > batch of free rigid bodies on the CPU in f64 under three named
 > profiles: explicit Euler, semi-implicit Euler and an implicit gyroscopic
 > step. Its checks measure each profile on free fall, a symmetric top, the
 > intermediate-axis flip against the Jacobi elliptic solution, energy and
-> momentum, and step halving, and agree with [`metaverse-engine/physics/sim/rigid.coax`](../../metaverse-engine/physics/sim/rigid.coax).
+> momentum, and step halving, and agree with [`metaverse/engine/physics/sim/rigid.coax`](../../metaverse/engine/physics/sim/rigid.coax).
 > Device kernels, f32 profiles, sleeping and moving chapter 17's scene onto
 > these arrays are not built yet.
 
@@ -62,7 +62,7 @@ The attitude update multiplies by the exponential of the rotation
 
 ## What runs today
 
-[`metaverse-engine/physics/sim/rigid.coax`](../../metaverse-engine/physics/sim/rigid.coax) holds up to 1,024
+[`metaverse/engine/physics/sim/rigid.coax`](../../metaverse/engine/physics/sim/rigid.coax) holds up to 1,024
 bodies as a `Rigid_Set`: arrays of position, attitude, linear velocity,
 body-frame angular velocity, mass and inverse mass, principal moments and
 their inverses, and a world-frame force and torque that each step clears.
@@ -73,10 +73,10 @@ profile takes one Newton step on
 `f(ω') = (ω' − ω) + Δt I⁻¹(ω' × Iω' − τ)`; with `I⁻¹` on the left, a static
 body's Jacobian is the identity and its step is zero.
 
-The example [`spin-rigid-bodies.coax`](../../metaverse-engine/examples/spin-rigid-bodies.coax)
+The example [`spin-rigid-bodies.coax`](../../metaverse/engine/examples/spin-rigid-bodies.coax)
 runs each profile on the chapter's cases:
 
-<!-- source: metaverse-engine/examples/spin-rigid-bodies.coax example -->
+<!-- source: metaverse/engine/examples/spin-rigid-bodies.coax example -->
 ```jai
 // A body thrown at (3, 4) m/s from 100 m, after 2 s at dt 0.01.
 throw :: (p: Rigid_Profile) -> f64 {
@@ -130,7 +130,7 @@ main :: () {
 Run it with:
 
 ```shell
-coax/bin/coax run metaverse-engine/examples/spin-rigid-bodies.coax
+coax/bin/coax run metaverse/engine/examples/spin-rigid-bodies.coax
 ```
 
 ```text
@@ -164,14 +164,14 @@ damping it; the implicit step's flip interval is 7×10⁻⁸ s from
 The checks run with:
 
 ```shell
-coax/bin/coax test metaverse-engine/physics/sim/rigid.coax --library
+coax/bin/coax test metaverse/engine/physics/sim/rigid.coax --library
 ```
 
 They pin free fall to `x₀ + v₀t + ½gt² ± ½gΔt t` per profile, keep static
 bodies still, match momentum changes to impulses, measure precession and the
 flip interval, show explicit energy growth against implicit dissipation,
 halve the energy error by halving the step (all three profiles are first
-order), and match `metaverse-engine/physics/sim/rigid.coax`'s RK4 attitude to 10⁻⁶ after 1,000
+order), and match `metaverse/engine/physics/sim/rigid.coax`'s RK4 attitude to 10⁻⁶ after 1,000
 steps.
 
 ## The design in the Metaverse Engine
@@ -196,7 +196,7 @@ reports its own error budget rather than inheriting the CPU's.
 
 ## Bodies that touch
 
-[`metaverse-engine/physics/sim/bodies.coax`](../../metaverse-engine/physics/sim/bodies.coax)
+[`metaverse/engine/physics/sim/bodies.coax`](../../metaverse/engine/physics/sim/bodies.coax)
 (2,095 mutants on its first pass, 2026-11-17: 1,814 killed, 281 survive, 272 of them in the module and 9 in its checks' helpers; they are not yet killed or marked, most of them in `bd_snapshot_read`, `bd_rest`, `bd_keep`, `bd_swap`, `bd_collide`, `bd_prepare` and `bd_step`, so the engine's zero-survivor standard is not met for this module yet) is the first solver here that holds a world of things
 together: boxes and balls on a ground plane that fall, land, stack, tip,
 roll and sleep, pushed by characters, at a fixed step, in a form a second
@@ -218,7 +218,7 @@ consumer (its blocks and its ball).
 | Shared and local | A body is shared (consequential: what a server replicates) unless marked local (decoration). A local body is moved by shared ones and never moves, wakes or keeps awake a shared one, and has its own share of the contact room: the shared bodies' state is the same bits with any local bodies or none. |
 | Snapshot | `bd_snapshot_write` and `bd_snapshot_read`: a 32-byte header (`BDS1`, version 2, record size, step, count, the scene's gravity) and a 112-byte record a shared body (id, sleep group, position, attitude, velocity, body-frame spin, as little-endian f64), in id order. Reading clears what a step keeps between steps, so every scene that reads one snapshot goes on bit for bit the same. |
 | Gravity | `bd_gravity`: the scene's gravity is a setting a game may change as it runs. A change wakes every body. It is in the digest, the snapshot's header and each stored step of the history, so a run with a change in it repeats bit for bit and a rewind puts it back (gamebuilder.org's world settings: a slider from a tenth to five times the normal) |
-| Scale | 1,024 bodies (gamebuilder.org's world holds a thousand things). Sleepers are static to the broad phase, so a sleeping pair costs no contact; up to 2,048 manifolds a step. Measured by `metaverse-engine/tools/bodies-bench.coax` on an Apple M-series Mac, native release: a step of 1,000 resting bodies 0.32 ms, with 50 of them awake 0.36 ms, a pile of 200 all awake 2.2 ms (most 803 manifolds); keeping each step in the history adds under 0.01 ms. A `Bodies` is 3.8 MB and a `Bd_History` 9.3 MB. |
+| Scale | 1,024 bodies (gamebuilder.org's world holds a thousand things). Sleepers are static to the broad phase, so a sleeping pair costs no contact; up to 2,048 manifolds a step. Measured by `metaverse/engine/tools/bodies-bench.coax` on an Apple M-series Mac, native release: a step of 1,000 resting bodies 0.32 ms, with 50 of them awake 0.36 ms, a pile of 200 all awake 2.2 ms (most 803 manifolds); keeping each step in the history adds under 0.01 ms. A `Bodies` is 3.8 MB and a `Bd_History` 9.3 MB. |
 | History | `Bd_History` keeps the last 64 steps of every body (`bd_at`, `bd_between`), and for the newest 16 the contact impulses too: `bd_rewind` to one of those and stepping again with the same movers repeats the first run bit for bit. |
 
 What it measures, in its checks: a box dropped 4 m lands without entering
@@ -296,7 +296,7 @@ way.
 - Intermediate-axis spin: the flip period against the Jacobi elliptic
   solution, and `|L|` and energy drift reported per profile over 10⁵ steps.
 - Momentum ledger: total momentum changes only by named external impulses.
-- Agreement with `metaverse-engine/physics/sim/rigid.coax` on shared cases within a stated
+- Agreement with `metaverse/engine/physics/sim/rigid.coax` on shared cases within a stated
   tolerance; device kernels against the CPU profile within theirs.
 - Step-halving: error falls at the integrator's stated order.
 

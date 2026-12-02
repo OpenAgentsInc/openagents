@@ -53,7 +53,7 @@ The audit inspected the full object graph reachable across all local and remote 
 
 To avoid polluting the audit with homonyms, the following matches in git history and `origin/main` were verified and excluded as non-Terminal-Bench:
 
-- **Nautical "harbor" assets and prose:** 3D coastal meshes (`assets/verse/coast/source/harbor/*`, `assets/verse/generated/coast/harbor/*`, commit `4c752bc73e` "Add the tidal coast zone and harbor shelter"), SLAB ocean/port docs (`metaverse/slab-build.coax`, `metaverse/slab-where.coax`, `docs/research/ocean/*`), transcript `docs/transcripts/010.md` ("floating harbors"), and test fixture slug `"harbor"` in `metaverse-engine/editor/doc.coax:1054-1056`.
+- **Nautical "harbor" assets and prose:** 3D coastal meshes (`assets/verse/coast/source/harbor/*`, `assets/verse/generated/coast/harbor/*`, commit `4c752bc73e` "Add the tidal coast zone and harbor shelter"), SLAB ocean/port docs (`metaverse/worlds/slab-build.coax`, `metaverse/worlds/slab-where.coax`, `docs/research/ocean/*`), transcript `docs/transcripts/010.md` ("floating harbors"), and test fixture slug `"harbor"` in `metaverse/engine/editor/doc.coax:1054-1056`.
 - **Legal/economic "safe-harbor":** Commit `46adab4382` (`2026-03-05`, economy certification gating).
 - **Unrelated `testbench` / `bench` / wordlists:** Laravel vendor `testbench.yaml`, `bip39` English wordlist (`"harbor"`), `coax/web/fast-edit-bench.coax`, `psionic/tests/bench_elephant.sh`, `crates/autopilot`'s internal `B-001`..`B-013` benchmark system deleted in `839a317bba` (`2025-12-25`).
 

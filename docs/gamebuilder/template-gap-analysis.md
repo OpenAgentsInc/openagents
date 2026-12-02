@@ -165,7 +165,7 @@ This is the gap between "tune SPLICEBOTS" and "build SPLICEBOTS".
 #### The engine already has this: realm scripts
 
 The pinned openagents tree has a complete script system
-(`metaverse-engine/script/`, openagents #13467; the design is
+(`metaverse/engine/script/`, openagents #13467; the design is
 `docs/research/2026-11-13-realm-scripts.md` and the contract is
 `docs/protocol/realm-script-v1.md` there). The parts:
 
@@ -194,7 +194,7 @@ The pinned openagents tree has a complete script system
   job for other authors (built, not yet deployed), and the web editor's
   Scripts pane (write, build, run, swap, publish).
 - **SPLICEBOTS already uses it.** Its raider and Imperial robot are scripts
-  (`metaverse/splice-bots/scripts/`), checked to play the same as their
+  (`metaverse/worlds/splice-bots/scripts/`), checked to play the same as their
   plan data. Everglade's room runs its monsters' scripts.
 
 So the answer is realm scripts. We don't need a separate rule language, and

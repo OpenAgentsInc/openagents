@@ -2,12 +2,12 @@
 
 > **Status: unimplemented — design draft.** This chapter's complete teaching
 > and broader large-world host qualification remain unfinished. Historical
-> #12847 already implemented [cells](../../metaverse-engine/world/cells.coax): residency rings,
+> #12847 already implemented [cells](../../metaverse/engine/world/cells.coax): residency rings,
 > hysteresis, fixed-tick completion admission, sleeping bodies, stable IDs,
 > edge checks, persistence and floating origin. It did not qualify an
 > activated large-world realm. #12990 adds resource-cost manifests and actual
 > shared-loader adoption; current component evidence is linked from
-> [world ownership](../../metaverse-engine/world/README.md). Existing code is not absent merely
+> [world ownership](../../metaverse/engine/world/README.md). Existing code is not absent merely
 > because this chapter remains a draft.
 
 A realm the size of a town fits in memory; a realm the size of a continent,
@@ -58,33 +58,33 @@ order.
 
 ## What exists today
 
-- apps/metaverse-web/old/v1/everglade-lod.coax:
+- metaverse/web/old/v1/everglade-lod.coax:
   small props drawn within `LOD_NEAR` 52 m, shrubs within `LOD_FAR` 72 m, a
   phone at 0.7 of those, re-chosen only after the eye moves `LOD_STEP`
   2.5 m.
-- [metaverse-engine/cam/spacecam.coax](../../metaverse-engine/cam/spacecam.coax): a floating-origin
+- [metaverse/engine/cam/spacecam.coax](../../metaverse/engine/cam/spacecam.coax): a floating-origin
   camera in f64 with zoom over twelve decades, checked by "a hull at 5 AU
   draws to the pixel".
-- [metaverse-engine/physics/sim/rigid.coax](../../metaverse-engine/physics/sim/rigid.coax): island sleep (`SLEEP_LINEAR`,
+- [metaverse/engine/physics/sim/rigid.coax](../../metaverse/engine/physics/sim/rigid.coax): island sleep (`SLEEP_LINEAR`,
   `SLEEP_TIME`) that streaming reuses at cell edges.
 - [coax/web/host.js](../../coax/web/host.js): one streamed pack per page with
   progress messages (605), and later assets (sounds, particles, fonts)
   fetched after the first frame.
-- [metaverse-engine/world/cells.coax](../../metaverse-engine/world/cells.coax): the existing streamed-cell
+- [metaverse/engine/world/cells.coax](../../metaverse/engine/world/cells.coax): the existing streamed-cell
   policy, stable sleeping stores and edge/save checks from #12847.
-- [Resource-cost components](../../metaverse-engine/world/README.md): source-derived RCM1 plans,
+- [Resource-cost components](../../metaverse/engine/world/README.md): source-derived RCM1 plans,
   dependency closure and named admission. The actual corridor consumer
   walks 768 m and back using HTTP sources, browser WebGPU and native CPU
   replay. Its versioned state observer compares every paid step; see the
   [current verification scope](../../docs/verification/aethyr-streaming-12990/README.md).
-  [Recorded retained-source bytes](../../metaverse-engine/host/recorded-source.md) also replay
+  [Recorded retained-source bytes](../../metaverse/engine/host/recorded-source.md) also replay
   measured corrupt, oversized, cancelled and reordered receive histories;
   recording a failed span does not admit it as an asset.
-- [Named stream profiles](../../metaverse-engine/world/stream-profile.coax): checked cell rings,
+- [Named stream profiles](../../metaverse/engine/world/stream-profile.coax): checked cell rings,
   independent media collection, paid-tick update cadence and neighbor
   placement hints, adopted by that bounded consumer. Prefetch readiness
   grants no spawn/simulation authority. A separate [native
-  carrier](../../metaverse-engine/host/stream-native.md) now exercises both tiers through actual
+  carrier](../../metaverse/engine/host/stream-native.md) now exercises both tiers through actual
   Vulkan loads, retirement and controlled device replacement. The native
   [backing record](../../docs/verification/aethyr-streaming-12990/walk-native-backing.md)
   qualifies device-bound allocation plans and leases. The [HTP1 browser
@@ -93,7 +93,7 @@ order.
   tickets, concurrent allocation peaks and joined release. The additive
   [diagnostic/capture record](../../docs/verification/aethyr-streaming-12990/walk-diagnostic-capture.md)
   qualifies safe trace exhaustion and prepaid readback/encoding temporaries.
-  The [adapter inventory](../../metaverse-engine/host/stream-adoption.md) separates remaining
+  The [adapter inventory](../../metaverse/engine/host/stream-adoption.md) separates remaining
   consumers and opaque SDK memory. This chapter's complete teaching proof
   remains open.
   Native persistent rescue is a separate unqualified profile. The [native draw-result profile](../../docs/verification/aethyr-streaming-12990/walk-native-loss.md)
@@ -105,13 +105,13 @@ order.
   replay includes the admission refusal before the next paid step. This
   qualifies the measured category boundary; the later backing record qualifies
   its physical allocation boundary separately.
-- The [persistent corridor HUD](../../metaverse-engine/world/stream-hud.coax) stays live before
+- The [persistent corridor HUD](../../metaverse/engine/world/stream-hud.coax) stays live before
   any area resources, after the first cell unloads and across controlled
   physical device replacement. Its display adapter changes no canonical
   simulation step. Browser rasters 320×180/640×360 and native hardware/
   sanitizer routes have separate [full-pixel receipts](../../docs/verification/aethyr-streaming-12990/walk-persistent-hud.md).
   This component evidence does not complete the chapter's teaching proof.
-- [Checked wall-clock loss admission](../../metaverse-engine/render/loss-policy.coax) now drives
+- [Checked wall-clock loss admission](../../metaverse/engine/render/loss-policy.coax) now drives
   actual browser device-loss callbacks, an unchanged ten-second deadline
   and a fourth-loss stop. Paid frames are gated in Coax even if a caller
   supplies the SDK's cleanup argument. The [loss record](../../docs/verification/aethyr-streaming-12990/walk-automatic-loss.md)
@@ -135,9 +135,9 @@ cells, with batched worlds (chapter 31) unaffected.
 
 ## What it builds
 
-- `metaverse-engine/world/cells.coax`: cell keys, manifests and states.
-- `metaverse-engine/world/stream.coax`: interest rings, hysteresis and load requests.
-- `metaverse-engine/world/origin.coax`: floating-origin positions shared by
+- `metaverse/engine/world/cells.coax`: cell keys, manifests and states.
+- `metaverse/engine/world/stream.coax`: interest rings, hysteresis and load requests.
+- `metaverse/engine/world/origin.coax`: floating-origin positions shared by
   rendering, physics and queries.
 
 ## Acceptance checks and oracles

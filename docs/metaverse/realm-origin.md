@@ -39,7 +39,7 @@ The frame stays cross-origin isolated: the realm origin answers with
 
 ## The messages
 
-`metaverse-engine/host/realm-frame.coax` is the one codec (`#authority`).
+`metaverse/engine/host/realm-frame.coax` is the one codec (`#authority`).
 `proto/verse/realm-frame-v1.json` pins the bytes.
 
 | Message | From | Means |
@@ -72,7 +72,7 @@ The glue carries text and decides nothing:
 ```sh
 coax/web/serve.sh --help >/dev/null            # builds coax/web/build/serve
 coax/web/tool.sh realm-frame-check             # headless Chrome: the site frames Splice Bots from the realm origin
-coax/web/tool.sh metaverse-engine/tools/realm-frame-profile.coax proto/verse/realm-frame-v1.json
+coax/web/tool.sh metaverse/engine/tools/realm-frame-profile.coax proto/verse/realm-frame-v1.json
 ```
 
 The check starts one dev server with `--realm-host localhost:PORT`. The site

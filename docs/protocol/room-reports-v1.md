@@ -3,7 +3,7 @@
 A room shard and the API talk to each other outside the session wire. The
 shard posts what it knows, and the API answers with a receipt. One file
 writes and reads these shapes:
-[`metaverse-engine/session/room-report.coax`](../../metaverse-engine/session/room-report.coax).
+[`metaverse/engine/session/room-report.coax`](../../metaverse/engine/session/room-report.coax).
 
 - Profile and fixtures: [`proto/verse/room-reports-v1.json`](../../proto/verse/room-reports-v1.json)
 - Check: `coax/web/tool.sh coax/web/room/report-profile.coax proto/verse/room-reports-v1.json`

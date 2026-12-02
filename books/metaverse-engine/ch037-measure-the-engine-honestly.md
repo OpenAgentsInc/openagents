@@ -53,7 +53,7 @@ on the same hardware, or are not made.
 
 ## What it builds
 
-- `metaverse-engine/physics/sim/matrix.json` (generated tables), the suite runner, the
+- `metaverse/engine/physics/sim/matrix.json` (generated tables), the suite runner, the
   benchmark scenes and a results ledger.
 
 ## Acceptance checks and oracles

@@ -1,9 +1,9 @@
 # 57. Made realms
 
 > **Status: unimplemented — design draft.** Made realms run today on their
-> own private code: [myrealm.coax](../../apps/metaverse-web/myrealm.coax)
+> own private code: [myrealm.coax](../../metaverse/web/myrealm.coax)
 > plays any realm made at `/realms/new`, and
-> [droprealm.coax](../../apps/metaverse-web/droprealm.coax) a project's first
+> [droprealm.coax](../../metaverse/web/droprealm.coax) a project's first
 > realm from its dropped models. This chapter plans rebuilding both as one
 > player of chapter 51's document over the OpenAgents Metaverse Engine's chapters. Nothing here runs
 > yet.
@@ -49,32 +49,32 @@ them, and every engine improvement reaches all of them at once.
 
 ## What exists today
 
-- [myrealm.coax](../../apps/metaverse-web/myrealm.coax),
-  [myrealm-shapes.coax](../../apps/metaverse-web/myrealm/myrealm-shapes.coax)
+- [myrealm.coax](../../metaverse/web/myrealm.coax),
+  [myrealm-shapes.coax](../../metaverse/web/myrealm/myrealm-shapes.coax)
   (`SLOT_A`, `NEAR_A`, `owl_home`, `roofs_out`, `wood`) and
-  [myrealm-things.coax](../../apps/metaverse-web/myrealm/myrealm-things.coax), drawn
-  by `myrealm.wgsl` with [metaverse/style-preset.coax](../../metaverse/style-preset.coax).
+  [myrealm-things.coax](../../metaverse/web/myrealm/myrealm-things.coax), drawn
+  by `myrealm.wgsl` with [metaverse/worlds/style-preset.coax](../../metaverse/worlds/style-preset.coax).
 - The catalogue, cameras and palettes in
   [realm-builder.md](../../docs/metaverse/realm-builder.md); figures from
-  [metaverse-engine/anim/figure.coax](../../metaverse-engine/anim/figure.coax).
+  [metaverse/engine/anim/figure.coax](../../metaverse/engine/anim/figure.coax).
 - Talk through the character chat Everglade's people use
   (`POST /api/playtest/npc/ask`), refused for visitors with TALK off.
-- [droprealm.coax](../../apps/metaverse-web/droprealm.coax) (`MIN_SIZE`,
+- [droprealm.coax](../../metaverse/web/droprealm.coax) (`MIN_SIZE`,
   `MAX_SIZE`, a carried lamp) and `/realms/drop` on the fixture pack.
 - `/realms/built` and `/realms/drop` have goldens.
 - **Embedded Desktop GameBuilder & Metaverse Pane (`#14040`–`#14045`):**
-  OpenAgents Desktop embeds [`gamebuilder/core/desktop-bridge.coax`](../../gamebuilder/core/desktop-bridge.coax)
+  OpenAgents Desktop embeds [`metaverse/gamebuilder/core/desktop-bridge.coax`](../../metaverse/gamebuilder/core/desktop-bridge.coax)
   inside `apps/openagents-desktop/page/metaversepane.coax`
   with live `--attach` editing, `TK_WORLD` round-trips, a Studio drawer
   (Agents, Claims, Replay Scrubber, Publish, and Nostr Lobby), and the
-  universal pure-Coax 3D/realm viewer ([`metaverse-engine/content/model-view.coax`](../../metaverse-engine/content/model-view.coax)).
+  universal pure-Coax 3D/realm viewer ([`metaverse/engine/content/model-view.coax`](../../metaverse/engine/content/model-view.coax)).
 
 Each module carries its own controller wiring, camera modes and ground; the
 side camera's collision is separate from the 3D ones.
 
 ## What it builds
 
-- One made-realm player on `metaverse-engine/` and `metaverse-engine/editor/`, replacing the
+- One made-realm player on `metaverse/engine/` and `metaverse/engine/editor/`, replacing the
   private loop, cameras and ground in `myrealm.coax` and `droprealm.coax`.
 
 ## Acceptance checks and oracles

@@ -25,7 +25,7 @@
 // The writers: coder/tui/coder.coax, daemon.coax, credential.coax, plugins.coax, host.coax, route.coax,
 // router.coax, gate.coax and memory.coax.
 // The readers: coder/tui/mcp.coax (MCP resources), mcp_http.coax (the local sessions route),
-// remote.coax (a remote status line), router.coax (its own log) and apps/metaverse-web/chat-web.coax
+// remote.coax (a remote status line), router.coax (its own log) and metaverse/web/chat-web.coax
 // (the chat's session list).
 // `coder run --json`, `log --json` and `attach --json` print session log lines (openagents.session.v1,
 // coax/lib/agent/session/log.coax); `coder route --json` prints coder.route.v2 (session/stream.coax);

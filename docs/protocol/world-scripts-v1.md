@@ -2,7 +2,7 @@
 
 A world in the OpenAgents Metaverse names a realm script by the SHA-256 of
 its module, in a row of its content tables
-([realm-script-v1.md](realm-script-v1.md), `metaverse-engine/script/rows.coax`).
+([realm-script-v1.md](realm-script-v1.md), `metaverse/engine/script/rows.coax`).
 This page is the server's side: how the API stores a module behind the
 module check, serves it, compiles a source into one, and how a script is
 published, reported and switched off. The design is
@@ -13,10 +13,10 @@ is written from the code and pins the limits, the codes and a fixture of
 each shape:
 
 ```sh
-coax/web/tool.sh metaverse-engine/tools/script-store-profile.coax proto/world/script-store-v1.json
+coax/web/tool.sh metaverse/engine/tools/script-store-profile.coax proto/world/script-store-v1.json
 ```
 
-The one codec is `metaverse-engine/script/store.coax`. The rules are
+The one codec is `metaverse/engine/script/store.coax`. The rules are
 `coax/web/api/script-policy.coax` (`#authority`, zero surviving mutants),
 applied by `coax/web/api/script-store.coax`. The routes are
 `coax/web/api/scripts.c`; the rows are migration `0186_world_scripts.sql`.
@@ -40,7 +40,7 @@ applied by `coax/web/api/script-store.coax`. The routes are
 ### Storing a module
 
 The server runs the module check and a load on the bytes
-(`metaverse-engine/script/host.coax`, `sh_load`), the same check a page and a
+(`metaverse/engine/script/host.coax`, `sh_load`), the same check a page and a
 room run. It writes the manifest from the checked module. From the author it
 takes two things only: the name (`?name=`, lowercase letters, digits and
 hyphens, a letter first) and the state record's fields, which decide how a
@@ -68,9 +68,9 @@ answers 503 and the page says compiling is not available here.
 `openagents realm world-scripts`, `world-script-put` and `world-script-compile`
 work with `--origin http://127.0.0.1:PORT`, and the page fetches the modules
 its rows name, before anything is deployed (#13485). The checks, the manifest
-and every refusal are the API's (`metaverse/splice-bots/tools/script-local.coax`
+and every refusal are the API's (`metaverse/worlds/splice-bots/tools/script-local.coax`
 loads `coax/web/api/script-store.coax`). The modules are files under
-`apps/metaverse-web/build/.worlds/ID.scripts/`: `HASH.wasm`, `HASH.json` (its
+`metaverse/web/build/.worlds/ID.scripts/`: `HASH.wasm`, `HASH.json` (its
 manifest) and `HASH.coax` (the source, for a compiled one). The dev server runs
 `coax/web/script-job.sh` for a compile, keeps no day's counts, and treats
 everyone on the computer as an admin, since it listens on 127.0.0.1 only.
@@ -209,12 +209,12 @@ is the world routes' plain `{"error":WORDS}` (401, 403, 404).
 | 9 | `refused-source` | 422 | no | The compile job refused the source; the words are its own. |
 | 10 | `bad-request` | 400 | no | A name, a hash, a reason or a body that does not read. |
 
-Codes 1 and 2 are the script host's own (`metaverse-engine/script/frame.coax`).
+Codes 1 and 2 are the script host's own (`metaverse/engine/script/frame.coax`).
 
 ## The compile job
 
 The compiler, clang and the linker are not a sandbox, so a source we did not
-write is compiled in a job (`metaverse-engine/tools/script-job.coax`, through
+write is compiled in a job (`metaverse/engine/tools/script-job.coax`, through
 `coax/web/script-job.sh SOURCE NAME OUTDIR`). The API runs it one of two
 ways:
 
@@ -233,7 +233,7 @@ The URL wins when both are set. With neither the API compiles nothing.
   no `#import`, `#import_proto`, `#foreign` or `#export`. The scan does not
   parse: a `#word` in a comment or a string counts too.
 - **An empty directory.** The build runs in a new temporary directory that
-  holds only the source and copies of `metaverse-engine/script/api.coax`.
+  holds only the source and copies of `metaverse/engine/script/api.coax`.
 - **Limits**, stated in the tool and said in every refusal: a source of
   65,536 bytes, 60 seconds for the whole job, 60 CPU seconds a process, files
   of 16 MiB, and 2 GiB of address space where the platform enforces it.
@@ -301,7 +301,7 @@ Where each column was run:
 - **Linux, with a namespace:** `script-job-check.coax` passes all 8 cases on
   a build host (Debian, kernel 6.1, `unshare -rn` allowed), with
   `OA_SCRIPT_JOB_SANDBOX=required`:
-  `coax/remote/remote.sh run -- env OA_SCRIPT_JOB_SANDBOX=required coax/web/tool.sh metaverse-engine/tools/script-job-check.coax`.
+  `coax/remote/remote.sh run -- env OA_SCRIPT_JOB_SANDBOX=required coax/web/tool.sh metaverse/engine/tools/script-job-check.coax`.
 - **Linux, the compile service's image** (2026-11-13, a build host, Docker):
   `deploy.sh --stage DIR`, then `docker build DIR`. Docker's default seccomp
   profile allows no `unshare -rn`, so the `closed` check holds the network.
@@ -314,10 +314,10 @@ Where each column was run:
 Whether Cloud Run allows `unshare -rn` is not known yet; either way the
 `closed` check runs before each job.
 
-Checks: `coax/web/tool.sh metaverse-engine/tools/script-job-check.coax`
+Checks: `coax/web/tool.sh metaverse/engine/tools/script-job-check.coax`
 (compiles the sample script; refuses a second `#load`, a `#foreign`, an
 `#import`, an `#import_proto`, an oversize source, a `#run` that never ends,
 and a script that names itself otherwise);
-`coax/bin/coax test metaverse-engine/tools/script-job.coax --library`;
+`coax/bin/coax test metaverse/engine/tools/script-job.coax --library`;
 `coax/web/api/tests/script_checks.coax`, whose compile checks go through the
 compile service (`coax/web/api/test.sh` starts it in front of the job).

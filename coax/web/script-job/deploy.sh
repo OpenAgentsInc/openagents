@@ -42,12 +42,12 @@ stage() {
   # every Coax file the job's tools and the sample script read (coax deps), with nothing else of the repository
   {
     printf '%s\n' coax/web/script-job.sh coax/web/tool.sh coax/web/toolchain.sh coax/lib/crypto/entropy.coax
-    (cd "$repo" && find coax/platform metaverse-engine/script/rt -type f)
-    for f in metaverse-engine/tools/script-job.coax metaverse-engine/tools/script-build.coax metaverse-engine/script/examples/pacer.coax coax/lib/crypto/entropy.coax; do
+    (cd "$repo" && find coax/platform metaverse/engine/script/rt -type f)
+    for f in metaverse/engine/tools/script-job.coax metaverse/engine/tools/script-build.coax metaverse/engine/script/examples/pacer.coax coax/lib/crypto/entropy.coax; do
       "$coax" deps "$repo/$f" 2> /dev/null | grep -o '"sources":\[[^]]*\]' | grep -o '"/[^"]*"' | tr -d '"' | sed "s|^$repo/||"
     done
   } | sort -u > "$out/files"
-  grep -q '^metaverse-engine/tools/script-build.coax$' "$out/files" || { echo "script-job: coax deps named no files" >&2; exit 1; }
+  grep -q '^metaverse/engine/tools/script-build.coax$' "$out/files" || { echo "script-job: coax deps named no files" >&2; exit 1; }
   (cd "$repo" && tar -cf - -T "$out/files") | tar -xf - -C "$out/repo"
   rm "$out/files"
 }
@@ -59,7 +59,7 @@ project=openagentsgemini region=us-central1 service=oa-script-job network=oa-scr
 sa="oa-script-job@$project.iam.gserviceaccount.com"
 api_sa=157437760789-compute@developer.gserviceaccount.com
 export CLOUDSDK_CONFIG="${CLOUDSDK_CONFIG:-$HOME/work/.secrets/gcloud-sa-config}"
-[[ -z "$(git -C "$repo" status --porcelain --untracked-files=normal -- coax/web/script-job coax/web/api/script-job-run.c coax/web/api/script-job-run.h coax/web/script-job.sh metaverse-engine/tools metaverse-engine/script)" ]] ||
+[[ -z "$(git -C "$repo" status --porcelain --untracked-files=normal -- coax/web/script-job coax/web/api/script-job-run.c coax/web/api/script-job-run.h coax/web/script-job.sh metaverse/engine/tools metaverse/engine/script)" ]] ||
   { echo 'script-job: commit the job'"'"'s changes before deployment' >&2; exit 1; }
 gcloud iam service-accounts describe "$sa" --project "$project" > /dev/null 2>&1 || {
   echo "script-job: no account $sa. Someone who may make accounts runs, once:" >&2
@@ -98,7 +98,7 @@ url="$(gcloud run services describe "$service" --project "$project" --region "$r
 # The smoke: the sample script compiles; a source with a #foreign is refused with the job's words.
 tok="$(gcloud auth print-identity-token --audiences "$url")"
 code="$(curl -sS -m 90 -o "$work/pacer.wasm" -D "$work/pacer.head" -w '%{http_code}' -H "Authorization: Bearer $tok" \
-  --data-binary @"$repo/metaverse-engine/script/examples/pacer.coax" "$url/compile/pacer")"
+  --data-binary @"$repo/metaverse/engine/script/examples/pacer.coax" "$url/compile/pacer")"
 [[ "$code" == 200 ]] && grep -qi '^x-script-manifest: {' "$work/pacer.head" ||
   { echo "script-job: $url answered $code for the sample script:" >&2; head -c 600 "$work/pacer.wasm" >&2; exit 1; }
 code="$(curl -sS -m 90 -o "$work/refused" -w '%{http_code}' -H "Authorization: Bearer $tok" \

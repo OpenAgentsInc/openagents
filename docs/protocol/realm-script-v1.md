@@ -11,13 +11,13 @@ The profile [proto/world/script-v1.json](../../proto/world/script-v1.json)
 is written from the code and pins every number on this page:
 
 ```sh
-coax/web/tool.sh metaverse-engine/tools/script-profile.coax proto/world/script-v1.json
+coax/web/tool.sh metaverse/engine/tools/script-profile.coax proto/world/script-v1.json
 ```
 
 ## The module
 
 A server, a page and a room each run the same check on the bytes they are
-handed (`metaverse-engine/script/wasm.coax`, `wm_check`). The check trusts
+handed (`metaverse/engine/script/wasm.coax`, `wm_check`). The check trusts
 neither the source nor the compiler. A module passes only when:
 
 - It is at most 65,536 bytes, and every section, count and immediate decodes
@@ -68,8 +68,8 @@ are the same in both.
 
 ## Running a script
 
-`metaverse-engine/script/interp.coax` runs the module and
-`metaverse-engine/script/host.coax` runs a world's scripts for a tick. The
+`metaverse/engine/script/interp.coax` runs the module and
+`metaverse/engine/script/host.coax` runs a world's scripts for a tick. The
 page and a room run the same two files over the same bytes.
 
 Every handler call is a transaction:
@@ -118,7 +118,7 @@ tick and the instructions spent.
 
 ## The manifest, `realm.script.v1`
 
-One line of JSON in one form (`metaverse-engine/script/manifest.coax`): a
+One line of JSON in one form (`metaverse/engine/script/manifest.coax`): a
 reader refuses a text that is not exactly what the writer writes.
 
 ```json
@@ -145,7 +145,7 @@ visible change the publisher confirms.
 ## The frame and the result
 
 A realm fills a frame each tick and reads back a result
-(`metaverse-engine/script/frame.coax`). Both are little-endian with fixed
+(`metaverse/engine/script/frame.coax`). Both are little-endian with fixed
 rows.
 
 `script.frame.v1`, at most 32,324 bytes:
@@ -169,7 +169,7 @@ A reader refuses bytes that are not exactly one frame or one result.
 ## The status, `world.script-status.v1`
 
 A world reports its scripts as one line of JSON
-(`metaverse-engine/script/world.coax`, `sw_status`), for the editor's script
+(`metaverse/engine/script/world.coax`, `sw_status`), for the editor's script
 pane and `coax drive`:
 
 ```json
@@ -186,7 +186,7 @@ source line and the interpreter's status.
 ## Building a script
 
 ```sh
-coax/web/script.sh metaverse-engine/script/examples/pacer.coax --out /tmp/scripts
+coax/web/script.sh metaverse/engine/script/examples/pacer.coax --out /tmp/scripts
 ```
 
 writes `pacer.wasm` and `pacer.json` and prints the manifest. The last step

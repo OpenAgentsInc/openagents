@@ -161,7 +161,7 @@ psionic/platform/fleet-build.sh /tmp/psionic-fleet plain
 ```
 
 Omit `--fallback` to refuse when no remote Pylon can answer. Start a toy
-engine and a Pylon using the [join instructions](../../apps/metaverse-web/pylon/index.md).
+engine and a Pylon using the [join instructions](../../metaverse/web/pylon/index.md).
 Use the same JSON body above with `curl -H 'content-type: application/json'
 --data-binary @request.json http://127.0.0.1:8798/v1/systemone`.
 Ctrl-C stops the adapter. Its buyer key is regenerated on restart.

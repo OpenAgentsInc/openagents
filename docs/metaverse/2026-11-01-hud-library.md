@@ -6,9 +6,9 @@ demonstration compositions. This record explains the design and reuse
 boundary. The implementation's final check results belong in its separate
 verification record.
 
-The implementation is [metaverse-engine/ui/hud.coax](../../metaverse-engine/ui/hud.coax),
-[metaverse-engine/ui/draw.coax](../../metaverse-engine/ui/draw.coax), and the standalone
-[HUD demo](../../apps/metaverse-web/demos/hud/README.md). All new application
+The implementation is [metaverse/engine/ui/hud.coax](../../metaverse/engine/ui/hud.coax),
+[metaverse/engine/ui/draw.coax](../../metaverse/engine/ui/draw.coax), and the standalone
+[HUD demo](../../metaverse/web/demos/hud/README.md). All new application
 and build logic is Coax. The demo uses the existing browser host, C buffer
 adapter, font atlas and Coax-authored projects shader.
 
@@ -26,10 +26,10 @@ The current implementation already supplies reusable parts:
 
 | Source | Existing responsibility | Consequence for this library |
 | --- | --- | --- |
-| [metaverse/hud.coax](../../metaverse/hud.coax) | Logical module `verse.hud`, exported packet types and HUD procedures; safe-area-aware hotbar slots | Preserve existing consumers and their geometry. A new instrument library does not need to replace the hotbar. |
+| [metaverse/worlds/hud.coax](../../metaverse/worlds/hud.coax) | Logical module `verse.hud`, exported packet types and HUD procedures; safe-area-aware hotbar slots | Preserve existing consumers and their geometry. A new instrument library does not need to replace the hotbar. |
 | [metaverse/hud/frame.coax](../../metaverse/hud/frame.coax) | Six-edge outline, 45-degree cuts at top right/bottom left, bright arms at the other corners, shared greys and cyan | Load the original geometry and palette instead of approximating a second frame. |
-| [newland.coax](../../apps/metaverse-web/newland.coax) | The current interactive Grid homepage, project labels, lists, frame drawing, stroke output and live observation presentation | Keep the world primary; use its twelve-float vertex convention and preserve its verified-data boundary. |
-| [font.coax](../../apps/metaverse-web/font.coax) and [font specification](../../coax/font.md) | Filament stroke text, advance widths, small-text treatment and the system sans atlas path | Reuse text layout and rendering. Do not add a second font system or rasterize labels in the application host. |
+| [newland.coax](../../metaverse/web/newland.coax) | The current interactive Grid homepage, project labels, lists, frame drawing, stroke output and live observation presentation | Keep the world primary; use its twelve-float vertex convention and preserve its verified-data boundary. |
+| [font.coax](../../metaverse/web/font.coax) and [font specification](../../coax/font.md) | Filament stroke text, advance widths, small-text treatment and the system sans atlas path | Reuse text layout and rendering. Do not add a second font system or rasterize labels in the application host. |
 
 The frame's source values are white `0.94`, light grey `0.78`, mid grey
 `0.60`, dim grey `0.42`, and cyan `(0.216, 0.851, 0.851)`. The faint outline
@@ -186,7 +186,7 @@ continuous flashing is unnecessary for this style.
 
 ## Eighteen callable visual components
 
-All functions live in [draw.coax](../../metaverse-engine/ui/draw.coax), with
+All functions live in [draw.coax](../../metaverse/engine/ui/draw.coax), with
 `hd_component` dispatching the catalog's zero-based index. Each writes into a
 caller-owned vertex slice and returns the next vertex index. The `time` and
 `value` arguments are demonstration inputs; several functions keep fixture
@@ -295,7 +295,7 @@ layout engine.
 For a root-level Coax entry, the basic calling pattern is:
 
 ```jai
-#load "metaverse-engine/ui/draw.coax";
+#load "metaverse/engine/ui/draw.coax";
 
 draw_example :: (out:[]f32,device_scale:f32,time:f32)->int {
   pen:=HdPen.{d=device_scale,cyan=false,top=0,bottom=900};

@@ -7,12 +7,12 @@
 // stress-control runs the identical workload against the pre-observer baseline;
 // it requires the older report and cannot qualify the new observations.
 // tool.sh: tls
-#run_steps 250000000;   // secp256k1's tables: the seat ticket's v5 check (metaverse-engine/session/seat-ticket.coax, #13260)
+#run_steps 250000000;   // secp256k1's tables: the seat ticket's v5 check (metaverse/engine/session/seat-ticket.coax, #13260)
 #load "room-socket.coax";
-#load "../../../everglade/shared/pins-own.coax";   // this build's pins, from the one place a room reads them (the carried content tables)
+#load "../../../metaverse/everglade/shared/pins-own.coax";   // this build's pins, from the one place a room reads them (the carried content tables)
 #load "../../lib/sys/fs.coax";
 #load "../../lib/net/http.coax";
-#load "../../../everglade/world/town-points.coax";   // the South Gate the casts aim at, by name (#13078)
+#load "../../../metaverse/everglade/world/town-points.coax";   // the South Gate the casts aim at, by name (#13078)
 #load "../map-points.coax";
 // The casts' aims, from Everglade's map: the South Gate's wall (gate-south, z -56 on 11-09), and the road
 // BC_ROAD_OUT m out past it (z -84 on 11-09, the old spawn the workload was taken at).

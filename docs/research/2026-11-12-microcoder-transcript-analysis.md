@@ -347,9 +347,9 @@ re-ask). Antigravity: 9–15 calls, 98–248 s. All six pass.
 - `mcnext/aaa/carbon1/` (seed, read budget, economy, 120 s): 28 calls, 10 of
   them with a shrunken context, 141 file reads of which 98 re-read a file
   already read. Its rationales from call 6 say so: "Let's check all files we
-  viewed in compacted steps (everglade/README.md, ...)", "Let's read the
+  viewed in compacted steps (metaverse/everglade/README.md, ...)", "Let's read the
   files that were viewed in earlier compacted steps", "Read ... without
-  truncation". `everglade/README.md` is read at calls 1, 6, 9, 11, 13, 15
+  truncation". `metaverse/everglade/README.md` is read at calls 1, 6, 9, 11, 13, 15
   and 20. It batches 5–9 `cat`/`sed` reads a call, so one step fills the
   144 KB window by itself. The economy prompt's advice (search first, read
   ranges, write findings in the rationale) did not change this on Carbon.
@@ -531,12 +531,12 @@ files) and was cut at 900 s. Its v2 passed in 654 s, also running mutate.
 ### N3: both failed round 1, both passed round 2
 
 The task changes six JSON readers in six files (seven with the CLI test
-file). Every failing run edited only `metaverse-engine/editor/doc.coax`, the first
+file). Every failing run edited only `metaverse/engine/editor/doc.coax`, the first
 item, so the hidden check could not build (`seat_num` not declared).
 
 - **Microcoder v1** (`next-n3-mc-argon-v1.txt`): 33 calls of reading before
   the first edit (75 reads, 62 re-reads, 7 shrinks); rationales like "Let's
-  read lines 75-165 of metaverse-engine/editor/doc.coax completely (using smaller sed
+  read lines 75-165 of metaverse/engine/editor/doc.coax completely (using smaller sed
   ranges so nothing is cut)" and "read lines 1-165 ... in smaller slices so
   we see every single line": cut outputs drove re-reads in narrower slices.
   Three calls were silent for 90 s and retried (270 s). Then it worked item

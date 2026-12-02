@@ -10,7 +10,7 @@
 // --build first builds the units these pages need (LB_BUILDS: the host modules, Everglade II's
 // pack, everglade2.wasm and fivelab.wasm; never the whole site); later lighting steps pass it.
 // --serve PORT starts the static page server on 127.0.0.1:PORT for the run (coax/web/serve.sh
-// apps/metaverse-web --static) and stops it after;
+// metaverse/web --static) and stops it after;
 // --base URL uses a server already running. The default is --serve 8977.
 //
 // What is pinned: each page loads in a new headless, muted Chrome with a fresh profile, in clip
@@ -26,7 +26,7 @@
 // page's GPU device at fixed world points and directions, with one measurement entry point added
 // to that module: key, ambient, sky, haze, cloud shade and output, in linear light.
 // Since #13066 the glade functions read the frame's resolved environment from the page's uniforms
-// (metaverse-engine/render/shade/painterly.coax PAINT_ENV_U), so the GPU probes bind the page's own last uniform
+// (metaverse/engine/render/shade/painterly.coax PAINT_ENV_U), so the GPU probes bind the page's own last uniform
 // block. "E" reads back what the page wrote there every frame of the load (host.js's uniform writes,
 // kept by the setup script): OUTDIR/env.tsv has each load's frames, how many distinct light records
 // they held, the largest step of any light word between two frames, the time of day at the first and
@@ -38,9 +38,9 @@
 #load "../lib/media/media.coax";   // cdp, json, fs, proc, args; media_size, media_value
 #load "../lib/image/jpeg.coax";
 #load "../lib/image/jpeg_enc.coax";
-#load "../../metaverse-engine/render/shade/environment-frame.coax" as envf;   // the glade's noon, as a page writes it (#13066)
-#load "../../metaverse/style-preset.coax";   // painterly's compatibility night, for e2-night (#13067)
-#load "../../everglade/world/points.coax";   // where down Everglade II's path each capture stands, by name (#13078)
+#load "../../metaverse/engine/render/shade/environment-frame.coax" as envf;   // the glade's noon, as a page writes it (#13066)
+#load "../../metaverse/worlds/style-preset.coax";   // painterly's compatibility night, for e2-night (#13067)
+#load "../../metaverse/everglade/world/points.coax";   // where down Everglade II's path each capture stands, by name (#13078)
 #load "map-points.coax";
 
 // ---- the bounds of the identity check (declared before any later step runs it) --------------
@@ -80,14 +80,14 @@ LB_SETTLE_MS :: 120000;
 // record the page writes (LB_STUBS "night": the setup script's uniform hook puts those words at the
 // record's place in every frame block the page sends), so the real renderer draws the whole frame,
 // its painted sky plate included, from a night record.
-// e2-view-* (#13067): the developer's light views (?light=VIEW, metaverse-engine/render/shade/environment-debug.coax).
+// e2-view-* (#13067): the developer's light views (?light=VIEW, metaverse/engine/render/shade/environment-debug.coax).
 // Loads after exp-combat are new in #13067: the P1.1 baseline has no image of them (LB_FRESH).
 LB_LOADS :: 13;
 LB_FRESH :: 7;   // loads from here on are new captures
 LB_NAMES :: [13] string.["cc", "cc-phone", "handover", "e2-arrival", "e2-sunlit-path", "e2-deep-canopy", "exp-combat", "made-glade",
   "e2-night", "e2-view-ambient", "e2-view-direct", "e2-view-pregrade", "e2-view-regions"];
 // A load's address: LB_PATHS, then for an Everglade II load ?at= the metres down the path of its
-// named point (LB_AT, everglade/world/points.coax, #13078) and LB_AT_PAST more, then LB_AFTER:
+// named point (LB_AT, metaverse/everglade/world/points.coax, #13078) and LB_AT_PAST more, then LB_AFTER:
 // at=1 (a metre past the spawn), 60 (sunlit-path) and 300 (deep-canopy) on 11-09 (lb_path).
 LB_PATHS :: [13] string.["/worlds/character-creator", "/worlds/character-creator", "/worlds/character-creator",
   "/worlds/everglade2", "/worlds/everglade2", "/worlds/everglade2", "/worlds/everglade-experimental", "/worlds/built#quiet-glade",
@@ -480,7 +480,7 @@ lb_gpu_probes :: (c: [] Cdp, s: [] Lb, name: string) -> bool {
 // distinct light records, the largest change of any light word (4 on) between two frames, the
 // largest change since the first frame, and the day. Across the hand-over no frame may change a light
 // word by more than LB_ENV_JUMP: the walk out of the glade enters the sunlit path's band
-// (everglade/world/environment.coax, 44 m), whose ramp moves a word at most about 0.01 a frame at a
+// (metaverse/everglade/world/environment.coax, 44 m), whose ramp moves a word at most about 0.01 a frame at a
 // run; a seam would move it by the whole delta at once.
 LB_ENV_JUMP :: 0.02;
 LB_ENV :: "(()=>{const L=__lbEnv;return L.frames+' '+L.distinct+' '+L.step+' '+L.span+' '+L.t0+' '+L.t1+' '+(L.last?Array.from(L.last,x=>x.toPrecision(9)).join(' '):'')})()";
@@ -498,7 +498,7 @@ lb_env :: (c: [] Cdp, s: [] Lb, name: string) -> bool {
 }
 
 // The made realm's style block against the glade's resolved noon, word by word (G, into env.tsv): the
-// words the made realm's shader reads as light (metaverse/style-preset.coax SU_*: the key's colour, its
+// words the made realm's shader reads as light (metaverse/worlds/style-preset.coax SU_*: the key's colour, its
 // direction, the sky and ground ambient, the haze's air and sun tint, the zenith, the horizon and the
 // saturation), read back from the page (myrealm.coax realm_probe 6000 + i, millionths) and computed
 // here from env_glade_profile independently of the page's own metaverse_style_glade_env.
@@ -670,17 +670,17 @@ lb_compare :: (s: [] Lb, baseline: string, px: [] u8, other: [] u8, jpg: [] u8, 
 // Each runs in one of the machine's heavy-build slots when ~/.openagents/build-slots/heavy.sh exists.
 // Fields: the command and its arguments, '|' between them; ROOT is the repository's absolute path.
 LB_BUILDS :: [11] string.[
-  "coax/web/tool.sh|ROOT/coax/web/build-audio.coax|ROOT|ROOT/apps/metaverse-web/build/host-audio.wasm|ROOT/apps/metaverse-web/build/host-audio-timeline.wasm",
-  "coax/web/tool.sh|ROOT/coax/web/build-layers.coax|ROOT|ROOT/apps/metaverse-web/build/host-layers.wasm",
-  "coax/web/tool.sh|ROOT/coax/web/build-media.coax|ROOT|ROOT/apps/metaverse-web/build/host-media.wasm",
-  "coax/web/tool.sh|ROOT/coax/web/build-services.coax|ROOT|ROOT/apps/metaverse-web/build/host-services.wasm",
-  "coax/web/tool.sh|ROOT/coax/web/build-sockets.coax|ROOT|ROOT/apps/metaverse-web/build/host-sockets.wasm",
-  "coax/web/tool.sh|ROOT/coax/web/build-packs.coax|ROOT|ROOT/apps/metaverse-web/build/host-packs.wasm",
-  "coax/web/tool.sh|ROOT/coax/web/build-latency.coax|ROOT|ROOT/apps/metaverse-web/build/latency-client.wasm",
-  "coax/web/tool.sh|ROOT/metaverse-engine/tools/page-pack.coax|ROOT/apps/metaverse-web/realms/everglade2/assets/everglade2.pack|ROOT/apps/metaverse-web/realms/everglade2/assets/everglade2.vpk3",
-  "coax/web/wasm.sh|ROOT/everglade/client/client.coax|ROOT/apps/metaverse-web/everglade2-face.c|ROOT/apps/metaverse-web/build/everglade2.wasm|ROOT/everglade/client/everglade-step.coax|ROOT/metaverse-engine/core/sticks.coax",
-  "coax/web/wasm.sh|ROOT/apps/metaverse-web/old/experimental/fivelab.coax|ROOT/apps/metaverse-web/old/experimental/fivelab-face.c|ROOT/apps/metaverse-web/build/fivelab.wasm|ROOT/everglade/shared/everglade-step.coax|ROOT/metaverse-engine/core/sticks.coax",
-  "coax/web/wasm.sh|ROOT/apps/metaverse-web/myrealm.coax|ROOT/apps/metaverse-web/myrealm-face.c|ROOT/apps/metaverse-web/build/myrealm.wasm"];
+  "coax/web/tool.sh|ROOT/coax/web/build-audio.coax|ROOT|ROOT/metaverse/web/build/host-audio.wasm|ROOT/metaverse/web/build/host-audio-timeline.wasm",
+  "coax/web/tool.sh|ROOT/coax/web/build-layers.coax|ROOT|ROOT/metaverse/web/build/host-layers.wasm",
+  "coax/web/tool.sh|ROOT/coax/web/build-media.coax|ROOT|ROOT/metaverse/web/build/host-media.wasm",
+  "coax/web/tool.sh|ROOT/coax/web/build-services.coax|ROOT|ROOT/metaverse/web/build/host-services.wasm",
+  "coax/web/tool.sh|ROOT/coax/web/build-sockets.coax|ROOT|ROOT/metaverse/web/build/host-sockets.wasm",
+  "coax/web/tool.sh|ROOT/coax/web/build-packs.coax|ROOT|ROOT/metaverse/web/build/host-packs.wasm",
+  "coax/web/tool.sh|ROOT/coax/web/build-latency.coax|ROOT|ROOT/metaverse/web/build/latency-client.wasm",
+  "coax/web/tool.sh|ROOT/metaverse/engine/tools/page-pack.coax|ROOT/metaverse/web/realms/everglade2/assets/everglade2.pack|ROOT/metaverse/web/realms/everglade2/assets/everglade2.vpk3",
+  "coax/web/wasm.sh|ROOT/metaverse/everglade/client/client.coax|ROOT/metaverse/web/everglade2-face.c|ROOT/metaverse/web/build/everglade2.wasm|ROOT/metaverse/everglade/client/everglade-step.coax|ROOT/metaverse/engine/core/sticks.coax",
+  "coax/web/wasm.sh|ROOT/metaverse/web/old/experimental/fivelab.coax|ROOT/metaverse/web/old/experimental/fivelab-face.c|ROOT/metaverse/web/build/fivelab.wasm|ROOT/metaverse/everglade/shared/everglade-step.coax|ROOT/metaverse/engine/core/sticks.coax",
+  "coax/web/wasm.sh|ROOT/metaverse/web/myrealm.coax|ROOT/metaverse/web/myrealm-face.c|ROOT/metaverse/web/build/myrealm.wasm"];
 LB_BUILD_MS :: 900000;
 // a build line's field i with ROOT replaced by root
 lb_build_arg :: (line: string, i: int, root: string, o: [] LbBuf) -> string {
@@ -690,9 +690,9 @@ lb_build_arg :: (line: string, i: int, root: string, o: [] LbBuf) -> string {
 }
 #test "build lines name only these pages' units, rooted" {
   o: [1] LbBuf;
-  #assert lb_build_arg(LB_BUILDS[8], 0, "/r", o[..]) == "coax/web/wasm.sh" && lb_build_arg(LB_BUILDS[8], 3, "/r", o[..]) == "/r/apps/metaverse-web/build/everglade2.wasm";
+  #assert lb_build_arg(LB_BUILDS[8], 0, "/r", o[..]) == "coax/web/wasm.sh" && lb_build_arg(LB_BUILDS[8], 3, "/r", o[..]) == "/r/metaverse/web/build/everglade2.wasm";
   for i: 0..<LB_BUILDS.count { #assert lb_fields(LB_BUILDS[i], '|') >= 3 && lb_fields(LB_BUILDS[i], '|') <= 8; }
-  #assert lb_build_arg(LB_BUILDS[10], 0, "/r", o[..]) == "coax/web/wasm.sh" && lb_build_arg(LB_BUILDS[10], 1, "/r", o[..]) == "/r/apps/metaverse-web/myrealm.coax" && lb_build_arg(LB_BUILDS[10], 3, "/r", o[..]) == "/r/apps/metaverse-web/build/myrealm.wasm";
+  #assert lb_build_arg(LB_BUILDS[10], 0, "/r", o[..]) == "coax/web/wasm.sh" && lb_build_arg(LB_BUILDS[10], 1, "/r", o[..]) == "/r/metaverse/web/myrealm.coax" && lb_build_arg(LB_BUILDS[10], 3, "/r", o[..]) == "/r/metaverse/web/build/myrealm.wasm";
 }
 lb_build :: () -> bool {
   rb: [4096] u8; root := fs_realpath(".", rb[..]);
@@ -742,12 +742,12 @@ tool_main :: () -> int #export_c #effects(all) {
   server := -1; addr: [1] LbBuf; ub: [1] LbBuf;
   if base.count == 0 {
     lb_put(addr[..], "127.0.0.1:"); lb_put(addr[..], port); lb_put(ub[..], "http://"); lb_put(ub[..], lb_text(addr[..])); base = lb_text(ub[..]);
-    server = proc_new(); argv := [5] string.["coax/web/serve.sh", "apps/metaverse-web", "--static", "--listen", lb_text(addr[..])];
+    server = proc_new(); argv := [5] string.["coax/web/serve.sh", "metaverse/web", "--static", "--listen", lb_text(addr[..])];
     started := true; for x: argv { started = started && proc_arg(server, x); }
     started = started && proc_quiet(server) && proc_start(server) == 0;
     if !started { tool_errln("lighting-baseline: could not start coax/web/serve.sh"); return 1; }
     proc_sleep(800);
-    print("serving apps/metaverse-web on % (pid %)\n", base, proc_pid(server));
+    print("serving metaverse/web on % (pid %)\n", base, proc_pid(server));
   }
   ok := true;
   for l: 0..<LB_LOADS {

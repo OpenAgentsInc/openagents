@@ -4,7 +4,7 @@
   "title": "Everglade character v1",
   "profile": "everglade-character-v1",
   "version": 1,
-  "check": "coax/web/tool.sh everglade/model/tools/character-profile.coax proto/verse/everglade-character-v1.schema.json",
+  "check": "coax/web/tool.sh metaverse/everglade/model/tools/character-profile.coax proto/verse/everglade-character-v1.schema.json",
   "migration": "docs/protocol/everglade-character-v1.md#versions-and-migration",
   "type": "object",
   "additionalProperties": false,

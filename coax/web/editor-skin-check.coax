@@ -9,7 +9,7 @@
 //     .style, className or classList, a style attribute), or
 //   - loads a skin other than mono.
 // What the editor's stylesheet is, and that every class it uses is one the skin has, is checked
-// where the tree is built (metaverse-engine/editor/shell.coax, its checks).
+// where the tree is built (metaverse/engine/editor/shell.coax, its checks).
 //   coax/web/tool.sh editor-skin-check            (from the repository root)
 //   coax/bin/coax test coax/web/editor-skin-check.coax --library
 // A new editor UI file goes in ESC_FILES in the change that adds it.
@@ -18,32 +18,32 @@
 #load "../lib/sys/fs.coax";
 
 ESC_FILES :: [26] string.[
-  "apps/metaverse-web/site-side.coax",       // the site's side: its rules only; its look is the kit's (#13471)
-  "apps/metaverse-web/crew-pane.coax",       // Crew's pane has no look of its own either (#13462)
-  "apps/metaverse-web/crew-pane-face.c",
-  "apps/metaverse-web/scene-pane.coax",      // a scene's HUD: the kit's scene set, in plain words (#13685)
-  "apps/metaverse-web/scene-pane-face.c",
-  "apps/metaverse-web/range-pane.coax",      // the Archery Range's pane: the kit's dock, facts and buttons (#13519)
-  "apps/metaverse-web/range-pane-face.c",
-  "apps/metaverse-web/play-bar.coax",        // a play page's Fullscreen: the kit's button and nothing else
-  "apps/metaverse-web/play-bar-face.c",
-  "apps/metaverse-web/view-menu.coax",       // a page's inspection menu: the kit's menu button and rows, nothing else
-  "apps/metaverse-web/view-menu-face.c",
-  "metaverse-engine/editor/shell.coax",
-  "metaverse-engine/editor/shell-assets.coax",
-  "metaverse-engine/editor/shell-actors.coax",   // the actors: the time of day, the Actors list and a plan (#13466)
-  "metaverse-engine/editor/shell-files.coax",    // the Files pane: a world's and its project's attachments (#13468)
-  "metaverse-engine/editor/shell-scripts.coax",  // the Scripts pane: a realm script written, built, run and reported (#13467)
-  "metaverse-engine/editor/shell-lists.coax",    // lists of switches: a realm's board and its tools (#13478)
-  "metaverse-engine/editor/shell-chars.coax",    // a realm's characters: the lore and the quest of the one the player is by (#13526)
-  "metaverse-engine/editor/file-wire.coax",
-  "metaverse-engine/editor/asset-wire.coax",
-  "metaverse-engine/editor/code-wire.coax",
-  "metaverse-engine/editor/place.coax",
-  "metaverse-engine/editor/viewport.coax",
-  "metaverse-engine/editor/shell-model.coax",
-  "apps/metaverse-web/editor-shell.coax",
-  "apps/metaverse-web/editor-shell-face.c"];
+  "metaverse/web/site-side.coax",       // the site's side: its rules only; its look is the kit's (#13471)
+  "metaverse/web/crew-pane.coax",       // Crew's pane has no look of its own either (#13462)
+  "metaverse/web/crew-pane-face.c",
+  "metaverse/web/scene-pane.coax",      // a scene's HUD: the kit's scene set, in plain words (#13685)
+  "metaverse/web/scene-pane-face.c",
+  "metaverse/web/range-pane.coax",      // the Archery Range's pane: the kit's dock, facts and buttons (#13519)
+  "metaverse/web/range-pane-face.c",
+  "metaverse/web/play-bar.coax",        // a play page's Fullscreen: the kit's button and nothing else
+  "metaverse/web/play-bar-face.c",
+  "metaverse/web/view-menu.coax",       // a page's inspection menu: the kit's menu button and rows, nothing else
+  "metaverse/web/view-menu-face.c",
+  "metaverse/engine/editor/shell.coax",
+  "metaverse/engine/editor/shell-assets.coax",
+  "metaverse/engine/editor/shell-actors.coax",   // the actors: the time of day, the Actors list and a plan (#13466)
+  "metaverse/engine/editor/shell-files.coax",    // the Files pane: a world's and its project's attachments (#13468)
+  "metaverse/engine/editor/shell-scripts.coax",  // the Scripts pane: a realm script written, built, run and reported (#13467)
+  "metaverse/engine/editor/shell-lists.coax",    // lists of switches: a realm's board and its tools (#13478)
+  "metaverse/engine/editor/shell-chars.coax",    // a realm's characters: the lore and the quest of the one the player is by (#13526)
+  "metaverse/engine/editor/file-wire.coax",
+  "metaverse/engine/editor/asset-wire.coax",
+  "metaverse/engine/editor/code-wire.coax",
+  "metaverse/engine/editor/place.coax",
+  "metaverse/engine/editor/viewport.coax",
+  "metaverse/engine/editor/shell-model.coax",
+  "metaverse/web/editor-shell.coax",
+  "metaverse/web/editor-shell-face.c"];
 // The host's part: the lines of coax/web/host.js that open the shell and carry bytes to and from it.
 ESC_HOST :: "coax/web/host.js";
 ESC_HOST_FROM :: "// The editor shell (?edit";

@@ -2,7 +2,7 @@
 
 How a realm keeps a player's progress. Profile:
 [`realm-save-aesv-v1.json`](../../proto/verse/realm-save-aesv-v1.json).
-Codec: `metaverse-engine/state/save.coax`, which every realm page loads. The
+Codec: `metaverse/engine/state/save.coax`, which every realm page loads. The
 OpenAgents Metaverse Engine book's [chapter 81](../../books/metaverse-engine/ch081-save-and-come-back.md)
 explains the design.
 
@@ -59,7 +59,7 @@ knows no revision leaves `rev` out.
 ## Check
 
 ```sh
-coax/web/tool.sh apps/metaverse-web/save-profile.coax proto/verse/realm-save-aesv-v1.json
+coax/web/tool.sh metaverse/web/save-profile.coax proto/verse/realm-save-aesv-v1.json
 ```
 
 The golden containers were made with zlib's CRC-32, not with the codec. The

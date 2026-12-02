@@ -2,7 +2,7 @@
 // The in-page half of coax/web/everglade2-latency.coax: added before the page's own scripts in each
 // headless Chrome. It changes nothing the page does. It notes when each input reached the engine
 // (a key, a mouse button, the mouse's travel) and, each frame, when the frame ended and what the
-// engine's probes said then (everglade/client/client.coax e2_probe). since(name, column, from) is the time from
+// engine's probes said then (metaverse/everglade/client/client.coax e2_probe). since(name, column, from) is the time from
 // the first input called `name` at or after `from` to the end of the first frame whose probe in
 // `column` differs from what it was before that input.
 (() => {
@@ -20,7 +20,7 @@
   // what the room says and what the page sends, on either transport: a WebSocket's frames (wrapped
   // here) or WebTransport's (coax/web/room-wt.js calls globalThis.__netTap), payload bytes alike
   const net = () => (E.net = E.net || { in_b: 0, in_n: 0, out_b: 0, out_n: 0, keys: 0, t0: performance.now() });
-  // A binary state frame (#13278, everglade/shared/wire-table.coax): a keyframe by its header's F and PART, its
+  // A binary state frame (#13278, metaverse/everglade/shared/wire-table.coax): a keyframe by its header's F and PART, its
   // runs of rows by their bytes and count, and the first few refusals as text for the report.
   const heardBinary = (n, u8) => {
     if (!u8 || !u8.length) return;
@@ -123,7 +123,7 @@
   // The drift check's (coax/web/everglade2-drift.coax, #13277). From watch(SEAT) to watch(-1) each frame
   // notes the moment of the room it draws the others at (thousandths of a tick), where it draws that
   // seat's player (mm), and that player's states in the engine's buffer, by tick (the room's rows as
-  // this page heard them: everglade/client/net.coax e2n_drift_probe).
+  // this page heard them: metaverse/everglade/client/net.coax e2n_drift_probe).
   E.dseat = -1; E.dr = []; E.dst = new Map();
   E.watch = (seat) => { if (seat >= 0) { E.dr = []; E.dst = new Map(); } E.dseat = seat; return 1; };
   // those states, oldest first: [[TICK, X, Z], ...]

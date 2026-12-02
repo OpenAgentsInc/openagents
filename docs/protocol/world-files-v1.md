@@ -7,12 +7,12 @@ The editor's Files pane, the realm commands and the agent read them. They are
 never game assets: no pack, no player and no page outside the editor reads
 them, and only the project's members and the site's admins get their bytes.
 
-One codec writes and reads every shape here: `metaverse-engine/editor/file-wire.coax`.
+One codec writes and reads every shape here: `metaverse/engine/editor/file-wire.coax`.
 The pinned bytes are in [proto/world/files-v1.json](../../proto/world/files-v1.json).
 Check them with:
 
 ```sh
-coax/web/tool.sh metaverse-engine/tools/files-profile.coax proto/world/files-v1.json
+coax/web/tool.sh metaverse/engine/tools/files-profile.coax proto/world/files-v1.json
 ```
 
 ## The routes

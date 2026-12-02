@@ -218,7 +218,7 @@ new claim.
   /api/lightning/address/proof` hands the wallet the exact message to sign,
   so the app never rebuilds it; every route answers `?as=lines` for the web
   page.
-- **The web card:** `/settings/lightning` (`apps/metaverse-web/lightning.coax`):
+- **The web card:** `/settings/lightning` (`metaverse/web/lightning.coax`):
   the suggested name, live availability, "Send to an address I already
   have", the app link, the limits line, CLAIM, then the address with its QR,
   COPY, SHARE (where the browser has a share sheet), TURN OFF / TURN ON,

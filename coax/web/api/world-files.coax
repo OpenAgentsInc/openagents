@@ -2,7 +2,7 @@
 // coax/web/api/worlds.c asks for /api/worlds/ID/files and /api/projects/SLUG/files. worlds.c reads
 // the facts (migrations/0184_world_attachments.sql: each scope's list, and who is a member), asks
 // here, and stores what these answers say; every byte it answers is file-wire.coax's, written by
-// the shared store code the dev server runs too (metaverse-engine/editor/file-store.coax).
+// the shared store code the dev server runs too (metaverse/engine/editor/file-store.coax).
 //
 //   who may read or write   the project's members and the site's admins, from this site or signed
 //                           (wf_may); a world with no project, its admins only
@@ -12,7 +12,7 @@
 //                           deleted
 //   the bytes               never logged; served as the type its extension names, never a browser's
 // Loaded by world-policy.coax, the API's unit for the world routes.
-#load "../../../metaverse-engine/editor/file-store.coax";
+#load "../../../metaverse/engine/editor/file-store.coax";
 
 WF_NOT_MEMBER :: 12;   // logged in, but not a member of the project nor an admin
 // Who may list, read or change a world's attachments and its project's.

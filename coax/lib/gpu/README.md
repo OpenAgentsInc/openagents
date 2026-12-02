@@ -2,7 +2,7 @@
 
 The generic GPU ledger and frame/range checks live here so the engine and
 Coax Native use one implementation without a framework dependency on a world
-or engine host. They moved from `metaverse-engine/render/` in #13645.
+or engine host. They moved from `metaverse/engine/render/` in #13645.
 
 `frame.coax`, `types.coax` and `registry.coax` keep their original logical
 module IDs (`metaverse.engine.render.*`), declaration names, field layouts and

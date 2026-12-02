@@ -40,7 +40,7 @@ pnpm --dir web verify
 apps/ios/build.sh
 ```
 
-**Coax Compiler, CLI & Game Engine (`metaverse-engine/`, `everglade/`, `gamebuilder/`, `apps/metaverse-web/`):**
+**Coax Compiler, CLI & Game Engine (`metaverse/engine/`, `everglade/`, `gamebuilder/`, `metaverse/web/`):**
 
 ```sh
 coax/build.sh
@@ -132,7 +132,7 @@ small model or sign and verify a Nostr event), see
   - The [selected library contracts](coax/LIBRARIES.md) and
     [offline recipes](books/coax/ch26-library-recipes.md) show how to reuse
     bounded Coax, the Metaverse and Psionic APIs.
-- **Metaverse** ([`metaverse/`](metaverse/)) holds the first engine and realm code. The home scene, its
+- **Metaverse** ([`metaverse/`](metaverse/worlds/)) holds the first engine and realm code. The home scene, its
   graph, its HUD and its resource admission are Coax (`home.coax`), and so is
   its shader math (`light.coax`). Start opens the Grid (`grid.coax`), where
   you walk (`player.coax`) as an animated character among patrolling robots
@@ -143,7 +143,7 @@ small model or sign and verify a Nostr event), see
   [engine notes](docs/metaverse/engine.md)). It is web-first, so a realm is a
   link you can drop anywhere, and it is moving onto native GPUs too
   ([native GPU plan](docs/metaverse/native-gpu.md)). The engine is the **OpenAgents Metaverse Engine**
-  ([`metaverse-engine/`](metaverse-engine/)); its [book](books/metaverse-engine/README.md) builds it from
+  ([`metaverse/engine/`](metaverse/engine/)); its [book](books/metaverse-engine/README.md) builds it from
   its smallest primitives, one checked piece per chapter.
 - **The OpenAgents Protocol**
   ([spec](docs/protocol/openagents-protocol-spec.md), schemas in
@@ -161,7 +161,7 @@ small model or sign and verify a Nostr event), see
   cryptography Nostr also uses to transactions, Taproot, wallets and channels.
 - **Coder** ([`coder/`](coder/)) is our coding agent; its
   [book](books/coder/README.md) builds the harness in Coax.
-- **openagents.com** ([`apps/metaverse-web/`](apps/metaverse-web/README.md))
+- **openagents.com** ([`metaverse/web/`](metaverse/web/README.md))
   runs on **Coax Native Web** (formerly Coaxial), the browser target of
   [Coax Native](coax/native.md) ([design](coax/web.md),
   tools in [`coax/web/`](coax/web/)). Coax compiles to WebAssembly, a small
@@ -188,7 +188,7 @@ small model or sign and verify a Nostr event), see
     ([makers](docs/metaverse/makers.md)).
   - To build a realm with Claude Code, clone the repo one level deep
     (`git clone --depth 1`), point your agent at
-    [`metaverse/SKILL.md`](metaverse/SKILL.md), and open a pull request.
+    [`metaverse/worlds/SKILL.md`](metaverse/worlds/SKILL.md), and open a pull request.
   - [`/projects`](https://openagents.com/projects) lists projects.
     [`/projects/coax`](https://openagents.com/projects/coax) shows the Coax
     roadmap and Nostr work as signed Nostr events: the queue, who is on what,
@@ -248,7 +248,7 @@ coax/bin/coax run coax/examples/mandelbrot.coax
 coax/bin/coax test coax/examples/money.coax     # checks written before the code
 coax/bin/coax mutate coax/examples/money.coax   # every mutant must fail a check
 apps/ios/build.sh                    # the iOS app, for the simulator
-coax/web/serve.sh apps/metaverse-web          # openagents.com locally, with hot reload
+coax/web/serve.sh metaverse/web          # openagents.com locally, with hot reload
 ```
 
 Agents working here start with [AGENTS.md](AGENTS.md) and

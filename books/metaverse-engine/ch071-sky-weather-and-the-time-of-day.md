@@ -5,13 +5,13 @@
 > design draft. Today each realm keeps its own
 > clock of the day and its own sky: Everglade's 48-minute day and weather
 > schedule, Fairy Forest's day and night in
-> [`metaverse/fairy-forest/night.coax`](../../metaverse/fairy-forest/night.coax),
+> [`metaverse/worlds/fairy-forest/night.coax`](../../metaverse/worlds/fairy-forest/night.coax),
 > Hecate's Cemetery's moon in
-> [`apps/metaverse-web/villa.coax`](../../apps/metaverse-web/villa.coax),
-> and the space realms' starfield in [`metaverse/stars.coax`](../../metaverse/stars.coax).
+> [`metaverse/web/villa.coax`](../../metaverse/web/villa.coax),
+> and the space realms' starfield in [`metaverse/worlds/stars.coax`](../../metaverse/worlds/stars.coax).
 > This chapter plans one realm environment clock that drives the sky, the
 > weather and [chapter 13](ch013-light-and-shadow.md)'s lighting record.
-> Shared sky and cloud rendering lives in `metaverse-engine/render/shade/sky.coax`;
+> Shared sky and cloud rendering lives in `metaverse/engine/render/shade/sky.coax`;
 > this chapter's environment clock and unified weather schedule remain unbuilt.
 
 The time of day and the weather change how every surface looks and some of
@@ -39,7 +39,7 @@ messages.
    it never owns time.
 2. **Sun and moon.** The sun's elevation runs from `sun_low` at midnight to
    `sun_high` at noon as `0.5 (low + high) − 0.5 (high − low) cos(2π clock)`
-   (`metaverse_style_sun_elevation` in [`metaverse/style-preset.coax`](../../metaverse/style-preset.coax)).
+   (`metaverse_style_sun_elevation` in [`metaverse/worlds/style-preset.coax`](../../metaverse/worlds/style-preset.coax)).
    The moon's phase is the age since the mean new moon of 6 January 2000
    18:14 UTC over the mean synodic month, 29.530588853 days
    (`villa_moon_phase`); the lit share of the disc is `(1 − cos 2π phase) / 2`.
@@ -47,14 +47,14 @@ messages.
 3. **Palette through the day.** Style keys at four clock keys (midnight,
    dawn, noon, dusk) mix by the clock. Dusk warms a palette and night takes
    it to a blue dusk (`metaverse_style_flat_time` in
-   [`metaverse/style.coax`](../../metaverse/style.coax)).
+   [`metaverse/worlds/style.coax`](../../metaverse/worlds/style.coax)).
 4. **The sky.** A painted sky and haze per style; for space, star layers in
    screen cells picked by a hash, with twinkle, and a Sun of disc, corona
    and halo (`metaverse_star_layer`, `metaverse_sun_disc`, `metaverse_sun_corona`).
 5. **The weather schedule.** Ten-minute blocks draw clear, overcast, fog,
    rain or storm from a climate's weights (`weather_temperate`,
    `weather_coastal`), blend over 60 s, and vary rain and wind with seeded
-   smooth noise ([`metaverse-engine/world/water-weather.coax`](../../metaverse-engine/world/water-weather.coax)).
+   smooth noise ([`metaverse/engine/world/water-weather.coax`](../../metaverse/engine/world/water-weather.coax)).
    Strong wind starts at 9 m/s and disperses fog.
 6. **Weather on the ground.** Wetness and puddles integrate over the last
    hour on a 30 s grid fixed to the tick. Water rises by the mean rain over
@@ -72,24 +72,24 @@ messages.
 
 ## What exists today
 
-- [metaverse/style-preset.coax](../../metaverse/style-preset.coax) and
-  [metaverse/style.coax](../../metaverse/style.coax): style keys per clock key, sun
+- [metaverse/worlds/style-preset.coax](../../metaverse/worlds/style-preset.coax) and
+  [metaverse/worlds/style.coax](../../metaverse/worlds/style.coax): style keys per clock key, sun
   elevation, haze and light shafts.
-- [metaverse-engine/world/water-weather.coax](../../metaverse-engine/world/water-weather.coax): the weather
+- [metaverse/engine/world/water-weather.coax](../../metaverse/engine/world/water-weather.coax): the weather
   schedule, SRD effects, overlays, ground wetness and rising water.
-- [metaverse/fairy-forest/night.coax](../../metaverse/fairy-forest/night.coax): the
+- [metaverse/worlds/fairy-forest/night.coax](../../metaverse/worlds/fairy-forest/night.coax): the
   three clock modes and resting to night or morning.
-- [apps/metaverse-web/villa.coax](../../apps/metaverse-web/villa.coax):
+- [metaverse/web/villa.coax](../../metaverse/web/villa.coax):
   the moon's phase and its fixed direction, about 33 degrees up.
-- [metaverse/stars.coax](../../metaverse/stars.coax): the starfield and the Sun for
+- [metaverse/worlds/stars.coax](../../metaverse/worlds/stars.coax): the starfield and the Sun for
   space backgrounds.
 
 ## What it builds
 
-- `metaverse-engine/world/day.coax`: the day clock, its modes and pinning.
-- `metaverse-engine/world/sky.coax`: sun elevation, moon phase and the sky inputs to
+- `metaverse/engine/world/day.coax`: the day clock, its modes and pinning.
+- `metaverse/engine/world/sky.coax`: sun elevation, moon phase and the sky inputs to
   the lighting record.
-- `metaverse-engine/world/weather.coax`: the schedule, overlays and ground state.
+- `metaverse/engine/world/weather.coax`: the schedule, overlays and ground state.
 
 ## Acceptance checks and oracles
 
@@ -115,7 +115,7 @@ and simulation time.
 
 ## Declared-state adoption (#12991)
 
-Declared-state profile 1 implements day plus phase from the existing paid clock, recorded jumps, day reset masks and a separate visual-only override. It does not implement the complete shared sky/weather renderer planned here; that broader design remains draft. See [the runtime guide](../../metaverse-engine/state/README.md) and [qualification](../../docs/verification/declared-state-12991/README.md). This addition does not promote the chapter’s remaining teaching or qualification scope.
+Declared-state profile 1 implements day plus phase from the existing paid clock, recorded jumps, day reset masks and a separate visual-only override. It does not implement the complete shared sky/weather renderer planned here; that broader design remains draft. See [the runtime guide](../../metaverse/engine/state/README.md) and [qualification](../../docs/verification/declared-state-12991/README.md). This addition does not promote the chapter’s remaining teaching or qualification scope.
 
 For the bounded profile, declare `day_ticks` on `StateSchema`, and set the NPC
 field’s reset mask to include `STATE_DAY`. At each step paid by `FrameClock`,

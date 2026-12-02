@@ -54,9 +54,9 @@ runs a tool or compiles something gets a machine of its own.
 
 **Built.** The typed edits an agent sends (`world.edit.v1`), the level as a
 model reads it (`world.turn.v1`) and the plan it returns (`world.plan.v1`)
-are in the engine (`metaverse-engine/editor/world-edit.coax`,
+are in the engine (`metaverse/engine/editor/world-edit.coax`,
 `coax/lib/agent/world/turn.coax`). The driver a playtest agent uses to walk
-and act in a running game is `metaverse-engine/agent/drive.coax`. A batch
+and act in a running game is `metaverse/engine/agent/drive.coax`. A batch
 of edits names the revision it was made against and is refused whole when
 that revision has moved on.
 

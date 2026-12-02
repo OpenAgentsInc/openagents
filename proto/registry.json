@@ -2,13 +2,13 @@
   "about": "Every wire and stored shape: its id, its owning context, its schema, the one codec file that may write it, and the command that checks it. coax/web/tool.sh wire-check holds the tree to this file. How to add a row: proto/README.md, \"Register a wire shape\". Plan: docs/protocol/2026-11-11-compliance-plan.md.",
   "no_frames": [
     "coax/web/room/room-casts.coax",
-    "everglade/server/arrows.coax",
-    "everglade/server/rest.coax",
-    "everglade/server/battle.coax",
-    "everglade/shared/mount-rules.coax",
-    "everglade/server/nav.coax",
-    "everglade/server/nav-checks.coax",
-    "everglade/server/zone-checks.coax",
+    "metaverse/everglade/server/arrows.coax",
+    "metaverse/everglade/server/rest.coax",
+    "metaverse/everglade/server/battle.coax",
+    "metaverse/everglade/shared/mount-rules.coax",
+    "metaverse/everglade/server/nav.coax",
+    "metaverse/everglade/server/nav-checks.coax",
+    "metaverse/everglade/server/zone-checks.coax",
     "coax/web/room/room-everglade.coax",
     "coax/web/room/room-fleet.coax",
     "coax/web/room/room-games.coax",
@@ -25,8 +25,8 @@
     "coax/web/room/room-travel.coax",
     "coax/web/room/room-work.coax",
     "coax/web/room/room-wt.coax",
-    "metaverse/orbit-league/server/room.coax",
-    "metaverse/orbit-league/server/room-checks.coax"
+    "metaverse/worlds/orbit-league/server/room.coax",
+    "metaverse/worlds/orbit-league/server/room-checks.coax"
   ],
   "shapes": [
     {
@@ -116,10 +116,10 @@
       "id": "splice.run.v1",
       "kind": "local",
       "owner": "splice",
-      "codec": "metaverse/splice-bots/front.coax",
+      "codec": "metaverse/worlds/splice-bots/front.coax",
       "step": "unaudited",
       "tests": [
-        "metaverse/splice-bots/front-checks.coax"
+        "metaverse/worlds/splice-bots/front-checks.coax"
       ],
       "note": "Original browser checkpoint. Project saves are read from the same IndexedDB slot and carry their own version header."
     },
@@ -128,11 +128,11 @@
       "kind": "local",
       "owner": "splice",
       "schema": "proto/metaverse/splice-run-v2.json",
-      "codec": "metaverse/splice-bots/front.coax",
-      "check": "coax/bin/coax test metaverse/splice-bots/splice-jam.coax --only 'saved checkpoint'",
+      "codec": "metaverse/worlds/splice-bots/front.coax",
+      "check": "coax/bin/coax test metaverse/worlds/splice-bots/splice-jam.coax --only 'saved checkpoint'",
       "step": "new",
       "tests": [
-        "metaverse/splice-bots/front-checks.coax"
+        "metaverse/worlds/splice-bots/front-checks.coax"
       ],
       "note": "Single browser checkpoint for the project inventory and crafted Microduck roster."
     },
@@ -248,17 +248,17 @@
       "kind": "profile",
       "owner": "engine",
       "schema": "proto/world/document-effect-v1.json",
-      "codec": "metaverse-engine/host/document-wire.coax",
-      "check": "coax/bin/coax test metaverse-engine/host/document-wire.coax",
+      "codec": "metaverse/engine/host/document-wire.coax",
+      "check": "coax/bin/coax test metaverse/engine/host/document-wire.coax",
       "step": "new",
       "files": [
-        "metaverse/microduck/microduck-files.coax",
+        "metaverse/worlds/microduck/microduck-files.coax",
         "coax/web/host.js",
-        "metaverse-engine/host/apple/PageHost.m",
-        "apps/metaverse-web/microduck-face.c"
+        "metaverse/engine/host/apple/PageHost.m",
+        "metaverse/web/microduck-face.c"
       ],
       "tests": [
-        "apps/metaverse-web/microduck-checks.coax"
+        "metaverse/web/microduck-checks.coax"
       ],
       "note": "Consented bounded opaque document open/share over existing action/inbox; no account or hardware authority."
     },
@@ -267,14 +267,14 @@
       "kind": "profile",
       "owner": "engine",
       "schema": "proto/verse/aethyr-host-v2.json",
-      "codec": "metaverse-engine/host/aethyr-host-v2.coax",
-      "check": "coax/bin/coax test metaverse-engine/host/aethyr-host-v2.coax --library",
+      "codec": "metaverse/engine/host/aethyr-host-v2.coax",
+      "check": "coax/bin/coax test metaverse/engine/host/aethyr-host-v2.coax --library",
       "step": "new",
       "files": [
-        "metaverse-engine/host/aethyr-host-v2.h",
-        "metaverse-engine/host/apple/PageHost.m",
-        "metaverse-engine/host/apple/page-host.h",
-        "metaverse-engine/host/metal/MetalRealm.m"
+        "metaverse/engine/host/aethyr-host-v2.h",
+        "metaverse/engine/host/apple/PageHost.m",
+        "metaverse/engine/host/apple/page-host.h",
+        "metaverse/engine/host/metal/MetalRealm.m"
       ],
       "note": "Context-safe multi-instance native host ABI and aggregate GPU VRAM / LRU eviction / thermal refresh / inline-card deduplication policy (#14042)."
     },
@@ -287,9 +287,9 @@
       "check": "coax/bin/coax test psionic/lib/robotics/servo-run-wire.coax",
       "step": "new",
       "files": [
-        "metaverse/microduck/microduck-lab.coax",
-        "apps/metaverse-web/microduck.coax",
-        "apps/metaverse-web/microduck-face.c"
+        "metaverse/worlds/microduck/microduck-lab.coax",
+        "metaverse/web/microduck.coax",
+        "metaverse/web/microduck-face.c"
       ],
       "tests": [
         "psionic/tests/servo_run_oracle.py",
@@ -336,10 +336,10 @@
       "check": "coax/bin/coax test psionic/lib/robotics/servo-lab-wire.coax",
       "step": "new",
       "files": [
-        "metaverse/microduck/microduck-lab.coax",
-        "apps/metaverse-web/microduck.coax",
-        "apps/metaverse-web/microduck-face.c",
-        "metaverse-engine/host/apple/PageHost.m",
+        "metaverse/worlds/microduck/microduck-lab.coax",
+        "metaverse/web/microduck.coax",
+        "metaverse/web/microduck-face.c",
+        "metaverse/engine/host/apple/PageHost.m",
         "coax/web/host.js"
       ],
       "tests": [
@@ -394,19 +394,19 @@
       "kind": "profile",
       "owner": "engine",
       "schema": "proto/metaverse-engine/view-menu-v1.json",
-      "codec": "metaverse-engine/ui/menu-wire.coax",
-      "check": "coax/bin/coax test metaverse-engine/ui/menu-wire.coax --library",
+      "codec": "metaverse/engine/ui/menu-wire.coax",
+      "check": "coax/bin/coax test metaverse/engine/ui/menu-wire.coax --library",
       "step": "13639",
       "files": [
         "coax/web/host.js",
-        "metaverse-engine/host/apple/PageHost.m",
-        "apps/metaverse-web/microduck-face.c",
-        "metaverse-engine/host/apple/PageHost.m",
+        "metaverse/engine/host/apple/PageHost.m",
+        "metaverse/web/microduck-face.c",
+        "metaverse/engine/host/apple/PageHost.m",
         "coax/web/host.js",
-        "apps/metaverse-web/view-menu.coax"
+        "metaverse/web/view-menu.coax"
       ],
       "tests": [
-        "metaverse-engine/ui/menu-wire.coax"
+        "metaverse/engine/ui/menu-wire.coax"
       ]
     },
     {
@@ -414,15 +414,15 @@
       "kind": "external",
       "owner": "realm-authoring",
       "schema": "",
-      "codec": "metaverse-engine/editor/components-assembly.coax",
-      "check": "coax/bin/coax test metaverse-engine/editor/components-assembly.coax --library",
+      "codec": "metaverse/engine/editor/components-assembly.coax",
+      "check": "coax/bin/coax test metaverse/engine/editor/components-assembly.coax --library",
       "step": "13639",
       "files": [
-        "metaverse/microduck/source.coax",
-        "metaverse/tools/assets/microduck-pack.coax"
+        "metaverse/worlds/microduck/source.coax",
+        "metaverse/worlds/tools/assets/microduck-pack.coax"
       ],
       "tests": [
-        "metaverse-engine/editor/components-assembly.coax"
+        "metaverse/engine/editor/components-assembly.coax"
       ]
     },
     {
@@ -430,14 +430,14 @@
       "kind": "profile",
       "owner": "engine",
       "schema": "proto/metaverse-engine/rigid-assembly-v1.json",
-      "codec": "metaverse-engine/anim/assembly-wire.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/assembly-profile.coax",
+      "codec": "metaverse/engine/anim/assembly-wire.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/assembly-profile.coax",
       "step": "13639",
       "files": [
-        "metaverse/tools/assets/microduck-pack.coax"
+        "metaverse/worlds/tools/assets/microduck-pack.coax"
       ],
       "tests": [
-        "metaverse-engine/tools/assembly-profile.coax"
+        "metaverse/engine/tools/assembly-profile.coax"
       ],
       "note": "RBA1 rigid visual assembly and canonical catalogue carrier; no dynamics or hardware authority."
     },
@@ -730,7 +730,7 @@
       ],
       "tests": [
         "coax/web/api/gamebuilder-agent-profile.coax",
-        "gamebuilder/web/chat.coax"
+        "metaverse/gamebuilder/web/chat.coax"
       ],
       "note": "First-party start adapter; the durable-turn request and replies retain their existing shared codecs."
     },
@@ -1261,7 +1261,7 @@
       "tests": [
         "coax/web/api/tests/history_checks.coax",
         "coax/web/api/tests/projects_checks.coax",
-        "gamebuilder/web/chat.coax"
+        "metaverse/gamebuilder/web/chat.coax"
       ],
       "note": "Bounded email-account transcripts. Uses the existing gateway codec for inference; no synthetic authenticators or legacy admin grant."
     },
@@ -1313,21 +1313,21 @@
       "kind": "profile",
       "owner": "room-session",
       "schema": "proto/verse/everglade-session-v7.json",
-      "codec": "everglade/shared/everglade-wire.coax",
+      "codec": "metaverse/everglade/shared/everglade-wire.coax",
       "files": [
-        "everglade/server/admin.coax",
-        "everglade/server/casts.coax",
-        "everglade/server/input.coax",
-        "everglade/server/pins-prev.coax",
-        "everglade/server/progress.coax",
-        "everglade/server/room-checks.coax",
-        "everglade/server/seat.coax",
-        "everglade/server/seats.coax",
-        "everglade/server/send.coax",
-        "everglade/server/tick.coax",
+        "metaverse/everglade/server/admin.coax",
+        "metaverse/everglade/server/casts.coax",
+        "metaverse/everglade/server/input.coax",
+        "metaverse/everglade/server/pins-prev.coax",
+        "metaverse/everglade/server/progress.coax",
+        "metaverse/everglade/server/room-checks.coax",
+        "metaverse/everglade/server/seat.coax",
+        "metaverse/everglade/server/seats.coax",
+        "metaverse/everglade/server/send.coax",
+        "metaverse/everglade/server/tick.coax",
         "coax/web/room/room-blocks.coax"
       ],
-      "check": "coax/web/tool.sh apps/metaverse-web/everglade-wire-profile.coax proto/verse/everglade-session-v7.json",
+      "check": "coax/web/tool.sh metaverse/web/everglade-wire-profile.coax proto/verse/everglade-session-v7.json",
       "step": "S1",
       "note": "Everglade's session text frames, hand-packed (30 Hz). Page and room load the same codec file; since E3b (#13364) that holds e xp, e level, e rc, e wm, e mend, e pburn, e pgone, g, v, w, L, V, X and the K reader too."
     },
@@ -1336,7 +1336,7 @@
       "kind": "profile",
       "owner": "room-session",
       "schema": "proto/verse/everglade-session-binary-v1.json",
-      "codec": "everglade/shared/wire-table.coax",
+      "codec": "metaverse/everglade/shared/wire-table.coax",
       "check": "coax/web/tool.sh coax/web/room/wire-table-profile.coax proto/verse/everglade-session-binary-v1.json",
       "step": "E2",
       "tests": [
@@ -1349,8 +1349,8 @@
       "kind": "profile",
       "owner": "room-session",
       "schema": "proto/verse/everglade-link-input-v1.json",
-      "codec": "everglade/shared/everglade-link-wire.coax",
-      "check": "coax/web/tool.sh apps/metaverse-web/everglade-link-profile.coax proto/verse/everglade-link-input-v1.json",
+      "codec": "metaverse/everglade/shared/everglade-link-wire.coax",
+      "check": "coax/web/tool.sh metaverse/web/everglade-link-profile.coax proto/verse/everglade-link-input-v1.json",
       "step": "E1",
       "note": "Everglade's additive J1 mounted-joust input frame (#13244). Page and room load the same codec file."
     },
@@ -1359,7 +1359,7 @@
       "kind": "profile",
       "owner": "world",
       "schema": "proto/verse/everglade-familiar-v1.json",
-      "codec": "everglade/server/wire-prev-wire.coax",
+      "codec": "metaverse/everglade/server/wire-prev-wire.coax",
       "check": "coax/web/tool.sh coax/web/room/familiar-profile.coax proto/verse/everglade-familiar-v1.json",
       "step": "E1",
       "tests": [
@@ -1372,7 +1372,7 @@
       "kind": "profile",
       "owner": "world",
       "schema": "proto/verse/everglade-find-familiar-v1.json",
-      "codec": "everglade/server/wire-prev-wire.coax",
+      "codec": "metaverse/everglade/server/wire-prev-wire.coax",
       "check": "coax/web/tool.sh coax/web/room/familiar-profile.coax proto/verse/everglade-find-familiar-v1.json",
       "step": "E1",
       "tests": [
@@ -1385,7 +1385,7 @@
       "kind": "profile",
       "owner": "world",
       "schema": "proto/verse/everglade-familiar-lifecycle-v1.json",
-      "codec": "everglade/server/wire-prev-wire.coax",
+      "codec": "metaverse/everglade/server/wire-prev-wire.coax",
       "check": "coax/web/tool.sh coax/web/room/familiar-profile.coax proto/verse/everglade-familiar-lifecycle-v1.json",
       "step": "E1",
       "tests": [
@@ -1398,7 +1398,7 @@
       "kind": "profile",
       "owner": "world",
       "schema": "proto/verse/everglade-familiar-step-v1.json",
-      "codec": "everglade/server/wire-prev-wire.coax",
+      "codec": "metaverse/everglade/server/wire-prev-wire.coax",
       "check": "coax/web/tool.sh coax/web/room/familiar-profile.coax proto/verse/everglade-familiar-step-v1.json",
       "step": "E1",
       "tests": [
@@ -1411,7 +1411,7 @@
       "kind": "profile",
       "owner": "world",
       "schema": "proto/verse/everglade-familiar-cure-v1.json",
-      "codec": "everglade/server/wire-prev-wire.coax",
+      "codec": "metaverse/everglade/server/wire-prev-wire.coax",
       "check": "coax/web/tool.sh coax/web/room/familiar-profile.coax proto/verse/everglade-familiar-cure-v1.json",
       "step": "E1",
       "tests": [
@@ -1424,7 +1424,7 @@
       "kind": "profile",
       "owner": "world",
       "schema": "proto/verse/everglade-familiar-senses-v1.json",
-      "codec": "everglade/server/wire-prev-wire.coax",
+      "codec": "metaverse/everglade/server/wire-prev-wire.coax",
       "check": "coax/web/tool.sh coax/web/room/familiar-profile.coax proto/verse/everglade-familiar-senses-v1.json",
       "step": "E1",
       "tests": [
@@ -1437,7 +1437,7 @@
       "kind": "profile",
       "owner": "world",
       "schema": "proto/verse/everglade-familiar-state-v1.json",
-      "codec": "everglade/server/wire-prev-wire.coax",
+      "codec": "metaverse/everglade/server/wire-prev-wire.coax",
       "check": "coax/web/tool.sh coax/web/room/familiar-profile.coax proto/verse/everglade-familiar-state-v1.json",
       "step": "E1",
       "tests": [
@@ -1450,28 +1450,28 @@
       "kind": "profile",
       "owner": "world",
       "schema": "proto/verse/everglade-healers-kit-v1.json",
-      "codec": "everglade/server/kit-wire.coax",
+      "codec": "metaverse/everglade/server/kit-wire.coax",
       "files": [
-        "everglade/server/wire-prev-wire.coax",
-        "everglade/server/wire-prev.coax"
+        "metaverse/everglade/server/wire-prev-wire.coax",
+        "metaverse/everglade/server/wire-prev.coax"
       ],
       "check": "coax/web/tool.sh coax/web/room/familiar-profile.coax proto/verse/everglade-healers-kit-v1.json",
       "step": "E2",
       "tests": [
         "coax/web/room/familiar-profile.coax"
       ],
-      "note": "Everglade II Healer's Kit before wire 7: U1 SEQ, u1 SEQ LEFT, r SEQ kit. The room still reads U1 and writes u1 with it for a wire 6 page, behind the previous wire's hooks (everglade/server/wire-prev.coax, #13398); since wire 7 the ask and the answer are everglade2-familiar-v2's (#13245); docs/protocol/everglade-healers-kit-v1.md."
+      "note": "Everglade II Healer's Kit before wire 7: U1 SEQ, u1 SEQ LEFT, r SEQ kit. The room still reads U1 and writes u1 with it for a wire 6 page, behind the previous wire's hooks (metaverse/everglade/server/wire-prev.coax, #13398); since wire 7 the ask and the answer are everglade2-familiar-v2's (#13245); docs/protocol/everglade-healers-kit-v1.md."
     },
     {
       "id": "everglade2-familiar-v2",
       "kind": "profile",
       "owner": "world",
       "schema": "proto/verse/everglade2-familiar-v2.json",
-      "codec": "everglade/server/familiar-wire.coax",
+      "codec": "metaverse/everglade/server/familiar-wire.coax",
       "files": [
-        "everglade/server/familiar.coax",
-        "everglade/server/aid.coax",
-        "everglade/client/net.coax"
+        "metaverse/everglade/server/familiar.coax",
+        "metaverse/everglade/server/aid.coax",
+        "metaverse/everglade/client/net.coax"
       ],
       "check": "coax/web/tool.sh coax/web/room/familiar-profile.coax proto/verse/everglade2-familiar-v2.json",
       "step": "E2",
@@ -1485,12 +1485,12 @@
       "kind": "profile",
       "owner": "world",
       "schema": "proto/verse/everglade2-riding-v1.json",
-      "codec": "everglade/server/mount-wire.coax",
+      "codec": "metaverse/everglade/server/mount-wire.coax",
       "files": [
-        "everglade/server/riding.coax",
-        "everglade/server/riding-checks.coax",
-        "everglade/client/ride.coax",
-        "everglade/client/ride-view.coax"
+        "metaverse/everglade/server/riding.coax",
+        "metaverse/everglade/server/riding-checks.coax",
+        "metaverse/everglade/client/ride.coax",
+        "metaverse/everglade/client/ride-view.coax"
       ],
       "check": "coax/web/tool.sh coax/web/room/riding-profile.coax proto/verse/everglade2-riding-v1.json",
       "step": "E2",
@@ -1504,11 +1504,11 @@
       "kind": "profile",
       "owner": "world",
       "schema": "proto/verse/everglade2-range-v1.json",
-      "codec": "everglade/server/range-wire.coax",
+      "codec": "metaverse/everglade/server/range-wire.coax",
       "files": [
-        "everglade/server/arrows.coax",
-        "everglade/client/range.coax",
-        "apps/metaverse-web/range-pane.coax",
+        "metaverse/everglade/server/arrows.coax",
+        "metaverse/everglade/client/range.coax",
+        "metaverse/web/range-pane.coax",
         "coax/web/room/room-items.coax"
       ],
       "check": "coax/web/tool.sh coax/web/room/range-profile.coax proto/verse/everglade2-range-v1.json",
@@ -1523,17 +1523,17 @@
       "kind": "profile",
       "owner": "world",
       "schema": "proto/verse/everglade2-dragon-frames-v1.json",
-      "codec": "everglade/client/dragon-frames.coax",
+      "codec": "metaverse/everglade/client/dragon-frames.coax",
       "files": [
-        "metaverse/tools/assets/dragon_frames.coax",
-        "everglade/client/ride-view.coax",
-        "apps/metaverse-web/everglade2-face.c"
+        "metaverse/worlds/tools/assets/dragon_frames.coax",
+        "metaverse/everglade/client/ride-view.coax",
+        "metaverse/web/everglade2-face.c"
       ],
-      "check": "coax/web/tool.sh metaverse/tools/assets/dragon_frames.coax --profile proto/verse/everglade2-dragon-frames-v1.json",
+      "check": "coax/web/tool.sh metaverse/worlds/tools/assets/dragon_frames.coax --profile proto/verse/everglade2-dragon-frames-v1.json",
       "step": "E2",
       "tests": [
-        "everglade/client/dragon-frames.coax",
-        "metaverse/tools/assets/dragon_frames.coax"
+        "metaverse/everglade/client/dragon-frames.coax",
+        "metaverse/worlds/tools/assets/dragon_frames.coax"
       ],
       "note": "EDF1: Everglade II's dragon frames as one file beside its pack (#13519), since the browser's pack reader holds the whole pack image in 64 MiB and the image is within 4.2 MB of that, less than the frames need as pack meshes. The triangles' corners are held once as vertex numbers, then each frame's vertices. The page fetches it as an optional data asset after its world is up, admits it with edf_read, copies it into its baked-clips store past the bakes and draws each frame without an index buffer. One codec: dragon_frames.coax writes it and the page reads it."
     },
@@ -1542,23 +1542,23 @@
       "kind": "profile",
       "owner": "room-session",
       "schema": "proto/verse/room-relay-v2.json",
-      "codec": "metaverse-engine/net/relay-wire.coax",
+      "codec": "metaverse/engine/net/relay-wire.coax",
       "check": "coax/web/tool.sh coax/web/room/relay-profile.coax proto/verse/room-relay-v2.json",
       "step": "E2",
       "tests": [
         "coax/web/room/relay-profile.coax"
       ],
-      "note": "The relay room's own frames (#13245): y SEAT N T [G], j SEAT, l SEAT, m SEAT TEXT, the clock ping t MS and its pong t MS T. The room (coax/web/room/room-relay.coax) writes them with this file and every page in a relay room reads them with it: everglade/client/net.coax, apps/metaverse-web/old/v1/everglade-net.coax, lockroom.coax and oneshot.coax; docs/protocol/room-relay-v2.md. The rooms list JSON (rm_rooms) is not in it."
+      "note": "The relay room's own frames (#13245): y SEAT N T [G], j SEAT, l SEAT, m SEAT TEXT, the clock ping t MS and its pong t MS T. The room (coax/web/room/room-relay.coax) writes them with this file and every page in a relay room reads them with it: metaverse/everglade/client/net.coax, metaverse/web/old/v1/everglade-net.coax, lockroom.coax and oneshot.coax; docs/protocol/room-relay-v2.md. The rooms list JSON (rm_rooms) is not in it."
     },
     {
       "id": "everglade2-combat-v2",
       "kind": "profile",
       "owner": "creatures",
       "schema": "proto/verse/everglade2-combat-v2.json",
-      "codec": "everglade/server/creature-wire.coax",
+      "codec": "metaverse/everglade/server/creature-wire.coax",
       "files": [
-        "everglade/server/guard.coax",
-        "everglade/server/creatures.coax"
+        "metaverse/everglade/server/guard.coax",
+        "metaverse/everglade/server/creatures.coax"
       ],
       "check": "coax/web/tool.sh coax/web/room/combat-profile.coax proto/verse/everglade2-combat-v2.json",
       "step": "E3",
@@ -1572,9 +1572,9 @@
       "kind": "profile",
       "owner": "creatures",
       "schema": "proto/verse/everglade-wire-prev-v5.json",
-      "codec": "everglade/server/wire-prev-wire.coax",
+      "codec": "metaverse/everglade/server/wire-prev-wire.coax",
       "files": [
-        "everglade/server/wire-prev.coax"
+        "metaverse/everglade/server/wire-prev.coax"
       ],
       "check": "coax/web/tool.sh coax/web/room/wire-prev-profile.coax proto/verse/everglade-wire-prev-v5.json",
       "step": "E3",
@@ -1588,9 +1588,9 @@
       "kind": "profile",
       "owner": "world",
       "schema": "proto/verse/everglade-wire-prev-v6.json",
-      "codec": "everglade/server/wire-prev-wire.coax",
+      "codec": "metaverse/everglade/server/wire-prev-wire.coax",
       "files": [
-        "everglade/server/wire-prev.coax"
+        "metaverse/everglade/server/wire-prev.coax"
       ],
       "check": "coax/web/tool.sh coax/web/room/wire-prev-profile.coax proto/verse/everglade-wire-prev-v6.json",
       "step": "E2",
@@ -1604,7 +1604,7 @@
       "kind": "profile",
       "owner": "room-session",
       "schema": "proto/verse/everglade2-combat-v2.json",
-      "codec": "metaverse-engine/net/projectile.coax",
+      "codec": "metaverse/engine/net/projectile.coax",
       "check": "coax/web/tool.sh coax/web/room/combat-profile.coax proto/verse/everglade2-combat-v2.json",
       "step": "E3",
       "tests": [
@@ -1617,7 +1617,7 @@
       "kind": "profile",
       "owner": "room-session",
       "schema": "proto/verse/aethyr-transport-v1.json",
-      "codec": "metaverse-engine/net/transport.coax",
+      "codec": "metaverse/engine/net/transport.coax",
       "check": "coax/web/tool.sh coax/web/room/transport-profile.coax proto/verse/aethyr-transport-v1.json",
       "step": "E3",
       "tests": [
@@ -1630,7 +1630,7 @@
       "kind": "profile",
       "owner": "room-session",
       "schema": "proto/verse/everglade-latency-v1.json",
-      "codec": "metaverse-engine/net/latency.coax",
+      "codec": "metaverse/engine/net/latency.coax",
       "check": "coax/web/tool.sh coax/web/room/latency-profile.coax proto/verse/everglade-latency-v1.json",
       "step": "S1",
       "note": "The optional latency observation frame @1."
@@ -1640,8 +1640,8 @@
       "kind": "profile",
       "owner": "room-session",
       "schema": "proto/verse/orbit-session-v2.json",
-      "codec": "metaverse-engine/net/orbit-session.coax",
-      "check": "coax/web/tool.sh apps/metaverse-web/orbitleague/orbit-wire-profile.coax proto/verse/orbit-session-v2.json",
+      "codec": "metaverse/engine/net/orbit-session.coax",
+      "check": "coax/web/tool.sh metaverse/web/orbitleague/orbit-wire-profile.coax proto/verse/orbit-session-v2.json",
       "step": "S1",
       "note": "Orbit League's session frames."
     },
@@ -1650,7 +1650,7 @@
       "kind": "profile",
       "owner": "room-session",
       "schema": "proto/verse/seat-ticket-v5.json",
-      "codec": "metaverse-engine/session/seat-ticket.coax",
+      "codec": "metaverse/engine/session/seat-ticket.coax",
       "check": "coax/web/tool.sh coax/web/room/seat-ticket-profile.coax proto/verse/seat-ticket-v5.json",
       "step": "E5",
       "note": "Seat ticket v5 (#13260): signed by the API's private key (BIP-340), checked by rooms with public keys only. The API calls the codec through coax/web/api/ticket-sign-unit.c; rooms through room-ticket.coax tk_check_keys."
@@ -1660,10 +1660,10 @@
       "kind": "profile",
       "owner": "room-session",
       "schema": "proto/verse/seat-ticket-hmac-v1.json",
-      "codec": "metaverse-engine/session/seat-ticket.coax",
+      "codec": "metaverse/engine/session/seat-ticket.coax",
       "check": "coax/web/tool.sh coax/web/room/seat-ticket-hmac-profile.coax proto/verse/seat-ticket-hmac-v1.json",
       "step": "E5",
-      "note": "Seat ticket HMAC v2, v3 and v4 (#13248): written by metaverse-engine/session/seat-ticket.coax seat_ticket_hmac_write (the API calls it) and checked by coax/web/room/room-ticket.coax tk_check, whose signers for dev rooms and checks (tk_sign and the rest) all call seat_ticket_hmac_write. The v4 envelope (resume_ticket_wrap, metaverse-engine/session/resume-envelope.coax) is pinned here too: the fixture's v4 ticket with its durable capture.",
+      "note": "Seat ticket HMAC v2, v3 and v4 (#13248): written by metaverse/engine/session/seat-ticket.coax seat_ticket_hmac_write (the API calls it) and checked by coax/web/room/room-ticket.coax tk_check, whose signers for dev rooms and checks (tk_sign and the rest) all call seat_ticket_hmac_write. The v4 envelope (resume_ticket_wrap, metaverse/engine/session/resume-envelope.coax) is pinned here too: the fixture's v4 ticket with its durable capture.",
       "files": [
         "coax/web/room/room-ticket.coax"
       ]
@@ -1673,7 +1673,7 @@
       "kind": "profile",
       "owner": "room-session",
       "schema": "proto/verse/room-reports-v1.json",
-      "codec": "metaverse-engine/session/room-report.coax",
+      "codec": "metaverse/engine/session/room-report.coax",
       "check": "coax/web/tool.sh coax/web/room/report-profile.coax proto/verse/room-reports-v1.json",
       "step": "E8",
       "files": [
@@ -1692,8 +1692,8 @@
       "kind": "profile",
       "owner": "room-session",
       "schema": "proto/verse/character-checkpoint-v2.schema.json",
-      "codec": "metaverse-engine/session/character-checkpoint.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/character-checkpoint-profile.coax proto/verse/character-checkpoint-v2.schema.json",
+      "codec": "metaverse/engine/session/character-checkpoint.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/character-checkpoint-profile.coax proto/verse/character-checkpoint-v2.schema.json",
       "step": "E1",
       "note": "Durable character resume profile 2 (ingress with sent and stored without sent; #13244)."
     },
@@ -1702,13 +1702,13 @@
       "kind": "profile",
       "owner": "characters",
       "schema": "proto/verse/everglade-character-v1.schema.json",
-      "codec": "everglade/model/character.coax",
-      "check": "coax/web/tool.sh everglade/model/tools/character-profile.coax proto/verse/everglade-character-v1.schema.json",
+      "codec": "metaverse/everglade/model/character.coax",
+      "check": "coax/web/tool.sh metaverse/everglade/model/tools/character-profile.coax proto/verse/everglade-character-v1.schema.json",
       "step": "new",
       "tests": [
         "proto/verse/everglade-character-v1.schema.json",
-        "everglade/model/tools/character-profile.coax",
-        "everglade/model/character-checks.coax"
+        "metaverse/everglade/model/tools/character-profile.coax",
+        "metaverse/everglade/model/character-checks.coax"
       ],
       "note": "The Character aggregate (#13290, AAA P4.1; docs/protocol/everglade-character-v1.md): class, XP, the floor level, known abilities, the ledger's bag and version by item ID, equipment, coin and quests, the record the server owns for each character. character.coax writes and reads it and owns its rules (char_level, char_class_set, char_fits, char_accept)."
     },
@@ -1717,13 +1717,13 @@
       "kind": "profile",
       "owner": "characters",
       "schema": "proto/verse/everglade-character-v2.schema.json",
-      "codec": "everglade/model/character.coax",
-      "check": "coax/web/tool.sh everglade/model/tools/character-profile.coax proto/verse/everglade-character-v2.schema.json",
+      "codec": "metaverse/everglade/model/character.coax",
+      "check": "coax/web/tool.sh metaverse/everglade/model/tools/character-profile.coax proto/verse/everglade-character-v2.schema.json",
       "step": "new",
       "tests": [
         "proto/verse/everglade-character-v2.schema.json",
-        "everglade/model/tools/character-profile.coax",
-        "everglade/model/character-checks.coax"
+        "metaverse/everglade/model/tools/character-profile.coax",
+        "metaverse/everglade/model/character-checks.coax"
       ],
       "note": "The Character aggregate's v2 (#13519; docs/protocol/everglade-character-v2.md): v1 and the Archery Range's lasting tally (range, 61 whole numbers: the best run, then each way of shooting's and band's shots, hits, points and golds), added to by an arrow's claim and cleared by RESET's. A record with no tally is written as v1, byte for byte; v1 reads as v2 with an empty tally (the upgrade). character.coax writes and reads both.",
       "files": [
@@ -1735,74 +1735,74 @@
       "kind": "profile",
       "owner": "engine",
       "schema": "proto/aethyr/content-v1.json",
-      "codec": "metaverse-engine/content/tables.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/content-profile.coax proto/aethyr/content-v1.json",
+      "codec": "metaverse/engine/content/tables.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/content-profile.coax proto/aethyr/content-v1.json",
       "step": "new",
       "files": [
-        "metaverse-engine/editor/content-edit.coax",
-        "metaverse-engine/tools/content-edit.coax",
-        "everglade/model/content.coax",
-        "everglade/model/tools/content-check.coax"
+        "metaverse/engine/editor/content-edit.coax",
+        "metaverse/engine/tools/content-edit.coax",
+        "metaverse/everglade/model/content.coax",
+        "metaverse/everglade/model/tools/content-check.coax"
       ],
       "tests": [
-        "metaverse-engine/content/tables-checks.coax",
-        "metaverse-engine/tools/content-profile.coax",
-        "everglade/model/content-checks.coax",
-        "everglade/content/everglade.content"
+        "metaverse/engine/content/tables-checks.coax",
+        "metaverse/engine/tools/content-profile.coax",
+        "metaverse/everglade/model/content-checks.coax",
+        "metaverse/everglade/content/everglade.content"
       ],
-      "note": "Content tables v1 (#13294, AAA P4.5; docs/protocol/aethyr-content-v1.md): a game's data as versioned tables of rows in one text document, which a room loads at start and Aethyrforge edits on its edit log. tables.coax reads and writes it and refuses a dangling ID, a place out of reach, a sum that is wrong and any bytes but the document's one form. Everglade's tables (creatures, spawns, abilities, items, loot, quests, dialogue, points) are everglade/content/everglade.content, bound by everglade/model/content.coax."
+      "note": "Content tables v1 (#13294, AAA P4.5; docs/protocol/aethyr-content-v1.md): a game's data as versioned tables of rows in one text document, which a room loads at start and Aethyrforge edits on its edit log. tables.coax reads and writes it and refuses a dangling ID, a place out of reach, a sum that is wrong and any bytes but the document's one form. Everglade's tables (creatures, spawns, abilities, items, loot, quests, dialogue, points) are metaverse/everglade/content/everglade.content, bound by metaverse/everglade/model/content.coax."
     },
     {
       "id": "everglade.item-op.v1",
       "kind": "profile",
       "owner": "items",
       "schema": "proto/verse/everglade-item-op-v1.json",
-      "codec": "everglade/model/item-op.coax",
-      "check": "coax/web/tool.sh everglade/model/tools/item-op-profile.coax proto/verse/everglade-item-op-v1.json",
+      "codec": "metaverse/everglade/model/item-op.coax",
+      "check": "coax/web/tool.sh metaverse/everglade/model/tools/item-op-profile.coax proto/verse/everglade-item-op-v1.json",
       "step": "new",
       "files": [
         "coax/web/room/room-items.coax",
         "coax/web/api/item-policy.coax"
       ],
       "tests": [
-        "everglade/model/item-op-checks.coax",
-        "everglade/model/tools/item-op-profile.coax",
+        "metaverse/everglade/model/item-op-checks.coax",
+        "metaverse/everglade/model/tools/item-op-profile.coax",
         "coax/web/api/tests/room_checks.coax"
       ],
-      "note": "A room's ledger operation and the store's answer (#13291, AAA P4.2; docs/protocol/everglade-item-op-v1.md): loot, quest stages and rewards, and what a character wears, each one operation with an ID (read, grant, consume, claim) and a claim on the character's record applied with it once; the answer is the ledger's status and the character as the store has it (the record, the kinds of its bag, the inventory version). The room posts it to POST /api/playtest/room-items under room-write purpose items; player.c answers through io_answer. The ledger's rules are metaverse-engine/session/ledger.coax's and the record's are everglade/model/character.coax's."
+      "note": "A room's ledger operation and the store's answer (#13291, AAA P4.2; docs/protocol/everglade-item-op-v1.md): loot, quest stages and rewards, and what a character wears, each one operation with an ID (read, grant, consume, claim) and a claim on the character's record applied with it once; the answer is the ledger's status and the character as the store has it (the record, the kinds of its bag, the inventory version). The room posts it to POST /api/playtest/room-items under room-write purpose items; player.c answers through io_answer. The ledger's rules are metaverse/engine/session/ledger.coax's and the record's are metaverse/everglade/model/character.coax's."
     },
     {
       "id": "items.item.granted.v1",
       "kind": "event",
       "owner": "items",
       "schema": "proto/verse/everglade-events-v1.json",
-      "codec": "everglade/model/events.coax",
-      "check": "coax/web/tool.sh everglade/model/tools/events-profile.coax proto/verse/everglade-events-v1.json",
+      "codec": "metaverse/everglade/model/events.coax",
+      "check": "coax/web/tool.sh metaverse/everglade/model/tools/events-profile.coax proto/verse/everglade-events-v1.json",
       "step": "new",
       "tests": [
-        "everglade/model/events-checks.coax",
-        "everglade/model/tools/events-profile.coax",
+        "metaverse/everglade/model/events-checks.coax",
+        "metaverse/everglade/model/tools/events-profile.coax",
         "coax/web/api/tests/room_checks.coax"
       ],
       "sql": [
         "coax/web/api/migrations/0130_item_ledger.sql"
       ],
-      "note": "Domain event (#13319, DDD.8): an item was granted to a character. Published by the item ledger's outbox in the grant's transaction (verse.item_outbox, op grant; LedgerEntry in metaverse-engine/session/ledger.coax); a reader takes rows after the last sequence it took (verse.item_outbox_since). Typed IDs only: the sequence, the character, the item, its content kind, the time."
+      "note": "Domain event (#13319, DDD.8): an item was granted to a character. Published by the item ledger's outbox in the grant's transaction (verse.item_outbox, op grant; LedgerEntry in metaverse/engine/session/ledger.coax); a reader takes rows after the last sequence it took (verse.item_outbox_since). Typed IDs only: the sequence, the character, the item, its content kind, the time."
     },
     {
       "id": "characters.character.levelled.v1",
       "kind": "event",
       "owner": "characters",
       "schema": "proto/verse/everglade-events-v1.json",
-      "codec": "everglade/model/events.coax",
-      "check": "coax/web/tool.sh everglade/model/tools/events-profile.coax proto/verse/everglade-events-v1.json",
+      "codec": "metaverse/everglade/model/events.coax",
+      "check": "coax/web/tool.sh metaverse/everglade/model/tools/events-profile.coax proto/verse/everglade-events-v1.json",
       "step": "new",
       "files": [
         "coax/web/api/character-policy.coax"
       ],
       "tests": [
-        "everglade/model/events-checks.coax",
-        "everglade/model/tools/events-profile.coax",
+        "metaverse/everglade/model/events-checks.coax",
+        "metaverse/everglade/model/tools/events-profile.coax",
         "coax/web/api/tests/room_checks.coax"
       ],
       "sql": [
@@ -1815,11 +1815,11 @@
       "kind": "diagnostic",
       "owner": "engine",
       "schema": "proto/verse/engine-diagnostics-v1.json",
-      "codec": "metaverse-engine/agent/why.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/why-profile.coax proto/verse/engine-diagnostics-v1.json",
+      "codec": "metaverse/engine/agent/why.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/why-profile.coax proto/verse/engine-diagnostics-v1.json",
       "step": "new",
       "tests": [
-        "metaverse-engine/tools/why-profile.coax"
+        "metaverse/engine/tools/why-profile.coax"
       ],
       "note": "Diagnostic code 1 (#13429, proto/README.md \"Diagnostic codes\"): link state, retry no. Nothing in the realm's state or content has this id. Fix the id, or author the thing."
     },
@@ -1828,11 +1828,11 @@
       "kind": "diagnostic",
       "owner": "engine",
       "schema": "proto/verse/engine-diagnostics-v1.json",
-      "codec": "metaverse-engine/agent/why.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/why-profile.coax proto/verse/engine-diagnostics-v1.json",
+      "codec": "metaverse/engine/agent/why.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/why-profile.coax proto/verse/engine-diagnostics-v1.json",
       "step": "new",
       "tests": [
-        "metaverse-engine/tools/why-profile.coax"
+        "metaverse/engine/tools/why-profile.coax"
       ],
       "note": "Diagnostic code 2 (#13429, proto/README.md \"Diagnostic codes\"): link spawned, retry yes. It is in the state, and the world builds it at its next commit. Ask again after a frame."
     },
@@ -1841,11 +1841,11 @@
       "kind": "diagnostic",
       "owner": "engine",
       "schema": "proto/verse/engine-diagnostics-v1.json",
-      "codec": "metaverse-engine/agent/why.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/why-profile.coax proto/verse/engine-diagnostics-v1.json",
+      "codec": "metaverse/engine/agent/why.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/why-profile.coax proto/verse/engine-diagnostics-v1.json",
       "step": "new",
       "tests": [
-        "metaverse-engine/tools/why-profile.coax"
+        "metaverse/engine/tools/why-profile.coax"
       ],
       "note": "Diagnostic code 3 (#13429, proto/README.md \"Diagnostic codes\"): link spawned, retry no. The world had no free slot for it. Remove something or raise the world's capacity."
     },
@@ -1854,11 +1854,11 @@
       "kind": "diagnostic",
       "owner": "engine",
       "schema": "proto/verse/engine-diagnostics-v1.json",
-      "codec": "metaverse-engine/agent/why.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/why-profile.coax proto/verse/engine-diagnostics-v1.json",
+      "codec": "metaverse/engine/agent/why.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/why-profile.coax proto/verse/engine-diagnostics-v1.json",
       "step": "new",
       "tests": [
-        "metaverse-engine/tools/why-profile.coax"
+        "metaverse/engine/tools/why-profile.coax"
       ],
       "note": "Diagnostic code 4 (#13429, proto/README.md \"Diagnostic codes\"): link spawned, retry no. It was in the world and was removed: defeated, opened or deleted. It comes back only by a reset or an edit."
     },
@@ -1867,11 +1867,11 @@
       "kind": "diagnostic",
       "owner": "engine",
       "schema": "proto/verse/engine-diagnostics-v1.json",
-      "codec": "metaverse-engine/agent/why.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/why-profile.coax proto/verse/engine-diagnostics-v1.json",
+      "codec": "metaverse/engine/agent/why.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/why-profile.coax proto/verse/engine-diagnostics-v1.json",
       "step": "new",
       "tests": [
-        "metaverse-engine/tools/why-profile.coax"
+        "metaverse/engine/tools/why-profile.coax"
       ],
       "note": "Diagnostic code 5 (#13429, proto/README.md \"Diagnostic codes\"): link view, retry no. It stands outside what the camera sees. Move or turn the camera."
     },
@@ -1880,11 +1880,11 @@
       "kind": "diagnostic",
       "owner": "engine",
       "schema": "proto/verse/engine-diagnostics-v1.json",
-      "codec": "metaverse-engine/agent/why.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/why-profile.coax proto/verse/engine-diagnostics-v1.json",
+      "codec": "metaverse/engine/agent/why.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/why-profile.coax proto/verse/engine-diagnostics-v1.json",
       "step": "new",
       "tests": [
-        "metaverse-engine/tools/why-profile.coax"
+        "metaverse/engine/tools/why-profile.coax"
       ],
       "note": "Diagnostic code 6 (#13429, proto/README.md \"Diagnostic codes\"): link drawn, retry yes. Its draw rows are older than the state. The next frame writes them."
     },
@@ -1893,11 +1893,11 @@
       "kind": "diagnostic",
       "owner": "engine",
       "schema": "proto/verse/engine-diagnostics-v1.json",
-      "codec": "metaverse-engine/agent/why.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/why-profile.coax proto/verse/engine-diagnostics-v1.json",
+      "codec": "metaverse/engine/agent/why.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/why-profile.coax proto/verse/engine-diagnostics-v1.json",
       "step": "new",
       "tests": [
-        "metaverse-engine/tools/why-profile.coax"
+        "metaverse/engine/tools/why-profile.coax"
       ],
       "note": "Diagnostic code 7 (#13429, proto/README.md \"Diagnostic codes\"): link drawn, retry no. The draw list or its store was full, and it was left out. Draw fewer things or raise the limit."
     },
@@ -1906,11 +1906,11 @@
       "kind": "diagnostic",
       "owner": "engine",
       "schema": "proto/verse/engine-diagnostics-v1.json",
-      "codec": "metaverse-engine/agent/why.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/why-profile.coax proto/verse/engine-diagnostics-v1.json",
+      "codec": "metaverse/engine/agent/why.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/why-profile.coax proto/verse/engine-diagnostics-v1.json",
       "step": "new",
       "tests": [
-        "metaverse-engine/tools/why-profile.coax"
+        "metaverse/engine/tools/why-profile.coax"
       ],
       "note": "Diagnostic code 8 (#13429, proto/README.md \"Diagnostic codes\"): link drawn, retry no. The realm or its host hides it now: a mode that doesn't show it, or a host that draws this kind itself."
     },
@@ -1919,11 +1919,11 @@
       "kind": "diagnostic",
       "owner": "engine",
       "schema": "proto/verse/engine-diagnostics-v1.json",
-      "codec": "metaverse-engine/agent/why.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/why-profile.coax proto/verse/engine-diagnostics-v1.json",
+      "codec": "metaverse/engine/agent/why.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/why-profile.coax proto/verse/engine-diagnostics-v1.json",
       "step": "new",
       "tests": [
-        "metaverse-engine/tools/why-profile.coax"
+        "metaverse/engine/tools/why-profile.coax"
       ],
       "note": "Diagnostic code 9 (#13429, proto/README.md \"Diagnostic codes\"): link asset, retry yes. Its mesh, texture or pack is still arriving."
     },
@@ -1932,11 +1932,11 @@
       "kind": "diagnostic",
       "owner": "engine",
       "schema": "proto/verse/engine-diagnostics-v1.json",
-      "codec": "metaverse-engine/agent/why.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/why-profile.coax proto/verse/engine-diagnostics-v1.json",
+      "codec": "metaverse/engine/agent/why.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/why-profile.coax proto/verse/engine-diagnostics-v1.json",
       "step": "new",
       "tests": [
-        "metaverse-engine/tools/why-profile.coax"
+        "metaverse/engine/tools/why-profile.coax"
       ],
       "note": "Diagnostic code 10 (#13429, proto/README.md \"Diagnostic codes\"): link asset, retry no. Its asset was fetched and refused, or the fetch failed."
     },
@@ -1945,11 +1945,11 @@
       "kind": "diagnostic",
       "owner": "engine",
       "schema": "proto/verse/engine-diagnostics-v1.json",
-      "codec": "metaverse-engine/agent/why.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/why-profile.coax proto/verse/engine-diagnostics-v1.json",
+      "codec": "metaverse/engine/agent/why.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/why-profile.coax proto/verse/engine-diagnostics-v1.json",
       "step": "new",
       "tests": [
-        "metaverse-engine/tools/why-profile.coax"
+        "metaverse/engine/tools/why-profile.coax"
       ],
       "note": "Diagnostic code 11 (#13429, proto/README.md \"Diagnostic codes\"): link asset, retry no. Its kind names no asset."
     },
@@ -1958,11 +1958,11 @@
       "kind": "diagnostic",
       "owner": "engine",
       "schema": "proto/verse/engine-diagnostics-v1.json",
-      "codec": "metaverse-engine/agent/why.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/why-profile.coax proto/verse/engine-diagnostics-v1.json",
+      "codec": "metaverse/engine/agent/why.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/why-profile.coax proto/verse/engine-diagnostics-v1.json",
       "step": "new",
       "tests": [
-        "metaverse-engine/tools/why-profile.coax"
+        "metaverse/engine/tools/why-profile.coax"
       ],
       "note": "Diagnostic code 12 (#13429, proto/README.md \"Diagnostic codes\"): link collider, retry no. It should block or be touched, and has no collider."
     },
@@ -1971,11 +1971,11 @@
       "kind": "diagnostic",
       "owner": "engine",
       "schema": "proto/verse/engine-diagnostics-v1.json",
-      "codec": "metaverse-engine/agent/why.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/why-profile.coax proto/verse/engine-diagnostics-v1.json",
+      "codec": "metaverse/engine/agent/why.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/why-profile.coax proto/verse/engine-diagnostics-v1.json",
       "step": "new",
       "tests": [
-        "metaverse-engine/tools/why-profile.coax"
+        "metaverse/engine/tools/why-profile.coax"
       ],
       "note": "Diagnostic code 13 (#13429, proto/README.md \"Diagnostic codes\"): link collider, retry no. It has a collider that doesn't block now."
     },
@@ -1984,11 +1984,11 @@
       "kind": "diagnostic",
       "owner": "engine",
       "schema": "proto/verse/engine-diagnostics-v1.json",
-      "codec": "metaverse-engine/agent/why.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/why-profile.coax proto/verse/engine-diagnostics-v1.json",
+      "codec": "metaverse/engine/agent/why.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/why-profile.coax proto/verse/engine-diagnostics-v1.json",
       "step": "new",
       "tests": [
-        "metaverse-engine/tools/why-profile.coax"
+        "metaverse/engine/tools/why-profile.coax"
       ],
       "note": "Diagnostic code 14 (#13429, proto/README.md \"Diagnostic codes\"): link system, retry yes. The system that moves it hasn't run since it spawned."
     },
@@ -1997,11 +1997,11 @@
       "kind": "diagnostic",
       "owner": "engine",
       "schema": "proto/verse/engine-diagnostics-v1.json",
-      "codec": "metaverse-engine/agent/why.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/why-profile.coax proto/verse/engine-diagnostics-v1.json",
+      "codec": "metaverse/engine/agent/why.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/why-profile.coax proto/verse/engine-diagnostics-v1.json",
       "step": "new",
       "tests": [
-        "metaverse-engine/tools/why-profile.coax"
+        "metaverse/engine/tools/why-profile.coax"
       ],
       "note": "Diagnostic code 15 (#13429, proto/README.md \"Diagnostic codes\"): link system, retry no. The system that moves it is stopped: a mode, a pause or a budget."
     },
@@ -2010,11 +2010,11 @@
       "kind": "diagnostic",
       "owner": "engine",
       "schema": "proto/verse/engine-diagnostics-v1.json",
-      "codec": "metaverse-engine/agent/why.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/why-profile.coax proto/verse/engine-diagnostics-v1.json",
+      "codec": "metaverse/engine/agent/why.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/why-profile.coax proto/verse/engine-diagnostics-v1.json",
       "step": "new",
       "tests": [
-        "metaverse-engine/tools/why-profile.coax"
+        "metaverse/engine/tools/why-profile.coax"
       ],
       "note": "Diagnostic code 16 (#13429, proto/README.md \"Diagnostic codes\"): link runtime, retry no. A budget was reached and work was dropped. The line names the limit and how much was dropped."
     },
@@ -2023,11 +2023,11 @@
       "kind": "diagnostic",
       "owner": "engine",
       "schema": "proto/verse/engine-diagnostics-v1.json",
-      "codec": "metaverse-engine/agent/why.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/why-profile.coax proto/verse/engine-diagnostics-v1.json",
+      "codec": "metaverse/engine/agent/why.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/why-profile.coax proto/verse/engine-diagnostics-v1.json",
       "step": "new",
       "tests": [
-        "metaverse-engine/tools/why-profile.coax"
+        "metaverse/engine/tools/why-profile.coax"
       ],
       "note": "Diagnostic code 17 (#13429, proto/README.md \"Diagnostic codes\"): link runtime, retry no. A pack was read and refused."
     },
@@ -2036,14 +2036,14 @@
       "kind": "profile",
       "owner": "engine",
       "schema": "proto/verse/realm-frame-v1.json",
-      "codec": "metaverse-engine/host/realm-frame.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/realm-frame-profile.coax proto/verse/realm-frame-v1.json",
+      "codec": "metaverse/engine/host/realm-frame.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/realm-frame-profile.coax proto/verse/realm-frame-v1.json",
       "step": "new",
       "files": [
-        "metaverse/splice-bots/splice-bots.coax"
+        "metaverse/worlds/splice-bots/splice-bots.coax"
       ],
       "tests": [
-        "metaverse-engine/tools/realm-frame-profile.coax",
+        "metaverse/engine/tools/realm-frame-profile.coax",
         "coax/web/realm-frame-check.coax"
       ],
       "note": "Realm frame messages v1 (#13432, docs/metaverse/realm-origin.md): what the site's page and a realm in its sandboxed frame post to each other (window.postMessage): hello and ask from the site, ready, answer and refused from the realm. A realm that runs someone else's code is served from the realm origin with no origin of its own, and these are the only words between the two. The browser glue (coax/web/realm-frame.js, host.js coaxial.framed) carries the text and judges nothing; a realm's module reads and writes it through the codec (Splice: splice_framed)."
@@ -2053,8 +2053,8 @@
       "kind": "profile",
       "owner": "room-session",
       "schema": "proto/verse/character-checkpoint-v3.schema.json",
-      "codec": "metaverse-engine/session/character-checkpoint.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/character-checkpoint-profile.coax proto/verse/character-checkpoint-v3.schema.json",
+      "codec": "metaverse/engine/session/character-checkpoint.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/character-checkpoint-profile.coax proto/verse/character-checkpoint-v3.schema.json",
       "step": "E1",
       "note": "Durable character resume profile 3 (adds rest and optional uses; #13244)."
     },
@@ -2077,7 +2077,7 @@
       "kind": "profile",
       "owner": "characters",
       "schema": "proto/verse/everglade-content-ids-v1.json",
-      "codec": "everglade/model/content-ids.coax",
+      "codec": "metaverse/everglade/model/content-ids.coax",
       "files": [
         "coax/web/room/content-profile.coax"
       ],
@@ -2093,7 +2093,7 @@
       "kind": "profile",
       "owner": "room-session",
       "schema": "proto/verse/moderation-v1.json",
-      "codec": "metaverse-engine/session/moderation.coax",
+      "codec": "metaverse/engine/session/moderation.coax",
       "files": [
         "coax/web/room/room-mod.coax",
         "coax/web/room/moderation-profile.coax",
@@ -2188,35 +2188,35 @@
       "kind": "profile",
       "owner": "realm-authoring",
       "schema": "proto/world/edit-v1.json",
-      "codec": "metaverse-engine/editor/world-edit.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/world-edit-profile.coax proto/world/edit-v1.json",
+      "codec": "metaverse/engine/editor/world-edit.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/world-edit-profile.coax proto/world/edit-v1.json",
       "step": "new",
       "files": [
         "coax/web/api/worlds.c",
         "coax/web/api/world-policy.coax",
-        "metaverse/splice-bots/world.coax",
-        "metaverse/splice-bots/world-api.coax"
+        "metaverse/worlds/splice-bots/world.coax",
+        "metaverse/worlds/splice-bots/world-api.coax"
       ],
       "tests": [
         "proto/world/edit-v1.json",
-        "metaverse-engine/tools/world-edit-profile.coax",
-        "metaverse-engine/editor/world-edit-checks.coax",
-        "metaverse/splice-bots/world-checks.coax",
+        "metaverse/engine/tools/world-edit-profile.coax",
+        "metaverse/engine/editor/world-edit-checks.coax",
+        "metaverse/worlds/splice-bots/world-checks.coax",
         "coax/web/api/tests/world_checks.coax",
         "coax/web/world-tabs.coax",
-        "gamebuilder/core/agents.coax",
-        "gamebuilder/core/commands.coax",
-        "gamebuilder/core/mcp.coax"
+        "metaverse/gamebuilder/core/agents.coax",
+        "metaverse/gamebuilder/core/commands.coax",
+        "metaverse/gamebuilder/core/mcp.coax"
       ],
-      "note": "A world's edits v1 (#13412, the browser editor's E3; docs/protocol/world-edit-v1.md): one typed edit (spawn, despawn, set a column, move, rotate, scale, set a content cell, shape the land) and the batch that names the revision it was made from (apply, undo, redo, original, publish-now, publish-next). world-edit.coax writes and reads both and carries an entity edit out on the engine's edit log with its inverse. POST /api/worlds/ID takes a batch (worlds.c reads its head through world-policy.coax); a world's own Coax carries it out (Splice: metaverse/splice-bots/world.coax)."
+      "note": "A world's edits v1 (#13412, the browser editor's E3; docs/protocol/world-edit-v1.md): one typed edit (spawn, despawn, set a column, move, rotate, scale, set a content cell, shape the land) and the batch that names the revision it was made from (apply, undo, redo, original, publish-now, publish-next). world-edit.coax writes and reads both and carries an entity edit out on the engine's edit log with its inverse. POST /api/worlds/ID takes a batch (worlds.c reads its head through world-policy.coax); a world's own Coax carries it out (Splice: metaverse/worlds/splice-bots/world.coax)."
     },
     {
       "id": "world.state.v1",
       "kind": "profile",
       "owner": "realm-authoring",
       "schema": "proto/world/edit-v1.json",
-      "codec": "metaverse-engine/editor/world-edit.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/world-edit-profile.coax proto/world/edit-v1.json",
+      "codec": "metaverse/engine/editor/world-edit.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/world-edit-profile.coax proto/world/edit-v1.json",
       "step": "new",
       "files": [
         "coax/web/api/worlds.c",
@@ -2224,9 +2224,9 @@
       ],
       "tests": [
         "proto/world/edit-v1.json",
-        "metaverse-engine/editor/world-edit-checks.coax",
+        "metaverse/engine/editor/world-edit-checks.coax",
         "coax/web/api/tests/world_checks.coax",
-        "gamebuilder/core/commands.coax"
+        "metaverse/gamebuilder/core/commands.coax"
       ],
       "note": "What /api/worlds/ID answers (#13412): a lane's revision, the dev and live revisions, when live's last update reaches sessions, the undo log's steps, and the lane's document (a read) or the batch as it was taken (a write); or a refusal in words naming the edit refused. Pinned in the edit profile beside the batch."
     },
@@ -2235,29 +2235,29 @@
       "kind": "profile",
       "owner": "realm-authoring",
       "schema": "proto/world/doc-v1.json",
-      "codec": "metaverse-engine/editor/world-doc.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/world-doc-profile.coax proto/world/doc-v1.json",
+      "codec": "metaverse/engine/editor/world-doc.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/world-doc-profile.coax proto/world/doc-v1.json",
       "step": "new",
       "files": [
-        "metaverse/splice-bots/world.coax"
+        "metaverse/worlds/splice-bots/world.coax"
       ],
       "tests": [
         "proto/world/doc-v1.json",
-        "metaverse-engine/tools/world-doc-profile.coax",
-        "metaverse/splice-bots/world-checks.coax"
+        "metaverse/engine/tools/world-doc-profile.coax",
+        "metaverse/worlds/splice-bots/world-checks.coax"
       ],
       "sql": [
         "coax/web/api/migrations/0181_worlds.sql"
       ],
-      "note": "A world's document v1 (#13412; docs/protocol/world-doc-v1.md): the World saved whole (entities, every column, the realm's own columns), the content revision, the edit log's head and the next entity number, with a digest. world-doc.coax writes it (world_save) and loads it (world_load), refusing a document that does not give its own digest. The API stores it as text (verse.world_docs, migration 0181) and carries it unread; Splice's is the game's World (metaverse/splice-bots/world.coax)."
+      "note": "A world's document v1 (#13412; docs/protocol/world-doc-v1.md): the World saved whole (entities, every column, the realm's own columns), the content revision, the edit log's head and the next entity number, with a digest. world-doc.coax writes it (world_save) and loads it (world_load), refusing a document that does not give its own digest. The API stores it as text (verse.world_docs, migration 0181) and carries it unread; Splice's is the game's World (metaverse/worlds/splice-bots/world.coax)."
     },
     {
       "id": "realm-authoring.world.edited.v1",
       "kind": "event",
       "owner": "realm-authoring",
       "schema": "proto/world/edit-v1.json",
-      "codec": "metaverse-engine/editor/world-edit.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/world-edit-profile.coax proto/world/edit-v1.json",
+      "codec": "metaverse/engine/editor/world-edit.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/world-edit-profile.coax proto/world/edit-v1.json",
       "step": "new",
       "files": [
         "coax/web/api/worlds.c",
@@ -2265,7 +2265,7 @@
       ],
       "tests": [
         "proto/world/edit-v1.json",
-        "metaverse-engine/editor/world-edit-checks.coax",
+        "metaverse/engine/editor/world-edit-checks.coax",
         "coax/web/api/tests/world_checks.coax"
       ],
       "sql": [
@@ -2278,8 +2278,8 @@
       "kind": "event",
       "owner": "realm-authoring",
       "schema": "proto/world/edit-v1.json",
-      "codec": "metaverse-engine/editor/world-edit.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/world-edit-profile.coax proto/world/edit-v1.json",
+      "codec": "metaverse/engine/editor/world-edit.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/world-edit-profile.coax proto/world/edit-v1.json",
       "step": "new",
       "files": [
         "coax/web/api/worlds.c",
@@ -2287,21 +2287,21 @@
       ],
       "tests": [
         "proto/world/edit-v1.json",
-        "metaverse-engine/editor/world-edit-checks.coax",
+        "metaverse/engine/editor/world-edit-checks.coax",
         "coax/web/api/tests/world_checks.coax"
       ],
       "sql": [
         "coax/web/api/migrations/0181_worlds.sql"
       ],
-      "note": "Domain event (#13412): a world's dev revision became live. Published by the same outbox on the live lane, with the dev revision it was made from, when it reaches open sessions (now or next) and the pins of the build that reads it (engine, rules, content, wire); metaverse-engine/editor/world-live.coax decides what a session does with it."
+      "note": "Domain event (#13412): a world's dev revision became live. Published by the same outbox on the live lane, with the dev revision it was made from, when it reaches open sessions (now or next) and the pins of the build that reads it (engine, rules, content, wire); metaverse/engine/editor/world-live.coax decides what a session does with it."
     },
     {
       "id": "realm.result.v1",
       "kind": "profile",
       "owner": "realm-authoring",
       "schema": "proto/world/result-v1.json",
-      "codec": "metaverse-engine/editor/op-result.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/op-result-profile.coax proto/world/result-v1.json",
+      "codec": "metaverse/engine/editor/op-result.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/op-result-profile.coax proto/world/result-v1.json",
       "step": "new",
       "files": [
         "apps/cli/realm-world.coax",
@@ -2310,8 +2310,8 @@
       ],
       "tests": [
         "proto/world/result-v1.json",
-        "metaverse-engine/tools/op-result-profile.coax",
-        "gamebuilder/core/commands.coax"
+        "metaverse/engine/tools/op-result-profile.coax",
+        "metaverse/gamebuilder/core/commands.coax"
       ],
       "note": "One result for every realm operation (#13436; docs/protocol/realm-result-v1.md): done with the new revision, running, needs approval, a dry run with its level, refused with a code and whether a retry can help, or unknown. Every result names the realm, the revision, the build and the page it touched (#13437). The CLI's realm commands answer it (--json: the report's \"result\"), the realm_* MCP tools carry it, and coax drive prints it for a world's edits."
     },
@@ -2320,17 +2320,17 @@
       "kind": "profile",
       "owner": "realm-authoring",
       "schema": "proto/world/model-v1.json",
-      "codec": "metaverse-engine/editor/shell-model.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/editor-model-profile.coax proto/world/model-v1.json",
+      "codec": "metaverse/engine/editor/shell-model.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/editor-model-profile.coax proto/world/model-v1.json",
       "step": "new",
       "files": [
-        "metaverse-engine/editor/shell.coax",
-        "metaverse/splice-bots/world.coax",
-        "metaverse/edit/realm-page.coax"
+        "metaverse/engine/editor/shell.coax",
+        "metaverse/worlds/splice-bots/world.coax",
+        "metaverse/worlds/edit/realm-page.coax"
       ],
       "tests": [
         "proto/world/model-v1.json",
-        "metaverse-engine/tools/editor-model-profile.coax"
+        "metaverse/engine/tools/editor-model-profile.coax"
       ],
       "note": "What an engine page tells the editor shell that ?edit opens over it (#13416; docs/protocol/editor-model-v1.md): the world, its lane and revision, what can be undone and redone, the selection, the columns an edit may set, the kinds, the entities and the last refusal. The realm writes it, the shell reads it, and it never leaves the page. A realm's world adds its visitors' proposals waiting for the owner as `card` and `from` lines (#13527): the realm's page writes them from the proposals it reads, and the shell tells them to the conversation in its foot. A realm's world adds its asks too (`asks`, `q`; #13528), for the conversation's realm tools."
     },
@@ -2339,29 +2339,29 @@
       "kind": "profile",
       "owner": "engine",
       "schema": "proto/world/script-v1.json",
-      "codec": "metaverse-engine/script/manifest.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/script-profile.coax proto/world/script-v1.json",
+      "codec": "metaverse/engine/script/manifest.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/script-profile.coax proto/world/script-v1.json",
       "step": "new",
       "files": [
-        "metaverse-engine/tools/script-build.coax"
+        "metaverse/engine/tools/script-build.coax"
       ],
       "tests": [
         "proto/world/script-v1.json",
-        "metaverse-engine/tools/script-profile.coax"
+        "metaverse/engine/tools/script-profile.coax"
       ],
-      "note": "A realm script's manifest (#13467; docs/protocol/realm-script-v1.md): what a script module is and may do, as one line of JSON in one form. Its hash, size, memory, state, handlers, powers and calls are facts of the bytes, read from the module the check passed (metaverse-engine/script/wasm.coax), never from what an author sent. The name and the state fields are the author's."
+      "note": "A realm script's manifest (#13467; docs/protocol/realm-script-v1.md): what a script module is and may do, as one line of JSON in one form. Its hash, size, memory, state, handlers, powers and calls are facts of the bytes, read from the module the check passed (metaverse/engine/script/wasm.coax), never from what an author sent. The name and the state fields are the author's."
     },
     {
       "id": "world.script-status.v1",
       "kind": "profile",
       "owner": "engine",
       "schema": "proto/world/script-v1.json",
-      "codec": "metaverse-engine/script/world.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/script-profile.coax proto/world/script-v1.json",
+      "codec": "metaverse/engine/script/world.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/script-profile.coax proto/world/script-v1.json",
       "step": "new",
       "tests": [
         "proto/world/script-v1.json",
-        "metaverse-engine/tools/script-profile.coax"
+        "metaverse/engine/tools/script-profile.coax"
       ],
       "note": "A world's script status (#13467; docs/protocol/realm-script-v1.md): one line of JSON for the editor's script pane and coax drive. For each loaded script: its place, name and hash, whether it is switched off, how many things it drives, its calls and failures, the instructions it spent this tick and the most one call has spent, and its last diagnostic by id; with the call and tick budgets."
     },
@@ -2370,18 +2370,18 @@
       "kind": "profile",
       "owner": "engine",
       "schema": "proto/world/script-v1.json",
-      "codec": "metaverse-engine/script/frame.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/script-profile.coax proto/world/script-v1.json",
+      "codec": "metaverse/engine/script/frame.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/script-profile.coax proto/world/script-v1.json",
       "step": "new",
       "files": [
         "coax/web/room/room-scripts.coax",
         "coax/web/room/room-scripts-check.coax",
-        "everglade/server/scripts.coax",
-        "everglade/server/scripts-checks.coax"
+        "metaverse/everglade/server/scripts.coax",
+        "metaverse/everglade/server/scripts-checks.coax"
       ],
       "tests": [
         "proto/world/script-v1.json",
-        "metaverse-engine/tools/script-profile.coax"
+        "metaverse/engine/tools/script-profile.coax"
       ],
       "note": "A script frame (#13467; docs/protocol/realm-script-v1.md): what a realm hands the script host for one tick, as fixed little-endian rows after the magic SFR1: the things a script may see, the events, the time and a seed. The page passes it to its script module as bytes and a room passes the same bytes to the host it links."
     },
@@ -2390,12 +2390,12 @@
       "kind": "profile",
       "owner": "engine",
       "schema": "proto/world/script-v1.json",
-      "codec": "metaverse-engine/script/frame.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/script-profile.coax proto/world/script-v1.json",
+      "codec": "metaverse/engine/script/frame.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/script-profile.coax proto/world/script-v1.json",
       "step": "new",
       "tests": [
         "proto/world/script-v1.json",
-        "metaverse-engine/tools/script-profile.coax"
+        "metaverse/engine/tools/script-profile.coax"
       ],
       "note": "A script tick's result (#13467; docs/protocol/realm-script-v1.md): the commands a realm applies to its own running state and the diagnostics it shows, as fixed little-endian rows after the magic SRS1, with the instruction budget left and the calls made and failed."
     },
@@ -2404,11 +2404,11 @@
       "kind": "diagnostic",
       "owner": "engine",
       "schema": "proto/world/script-v1.json",
-      "codec": "metaverse-engine/script/frame.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/script-profile.coax proto/world/script-v1.json",
+      "codec": "metaverse/engine/script/frame.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/script-profile.coax proto/world/script-v1.json",
       "step": "new",
       "tests": [
-        "metaverse-engine/tools/script-profile.coax"
+        "metaverse/engine/tools/script-profile.coax"
       ],
       "note": "Realm-script diagnostic code 1 (#13467, proto/README.md \"Diagnostic codes\"): A handler call spent its instruction budget and was undone."
     },
@@ -2417,11 +2417,11 @@
       "kind": "diagnostic",
       "owner": "engine",
       "schema": "proto/world/script-v1.json",
-      "codec": "metaverse-engine/script/frame.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/script-profile.coax proto/world/script-v1.json",
+      "codec": "metaverse/engine/script/frame.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/script-profile.coax proto/world/script-v1.json",
       "step": "new",
       "tests": [
-        "metaverse-engine/tools/script-profile.coax"
+        "metaverse/engine/tools/script-profile.coax"
       ],
       "note": "Realm-script diagnostic code 2 (#13467, proto/README.md \"Diagnostic codes\"): The script's module trapped and the call was undone; the line is the script's source line when it knows it."
     },
@@ -2430,11 +2430,11 @@
       "kind": "diagnostic",
       "owner": "engine",
       "schema": "proto/world/script-v1.json",
-      "codec": "metaverse-engine/script/frame.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/script-profile.coax proto/world/script-v1.json",
+      "codec": "metaverse/engine/script/frame.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/script-profile.coax proto/world/script-v1.json",
       "step": "new",
       "tests": [
-        "metaverse-engine/tools/script-profile.coax"
+        "metaverse/engine/tools/script-profile.coax"
       ],
       "note": "Realm-script diagnostic code 3 (#13467, proto/README.md \"Diagnostic codes\"): A write or an engine call named a thing other than the one the handler was called for; the call was undone."
     },
@@ -2443,11 +2443,11 @@
       "kind": "diagnostic",
       "owner": "engine",
       "schema": "proto/world/script-v1.json",
-      "codec": "metaverse-engine/script/frame.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/script-profile.coax proto/world/script-v1.json",
+      "codec": "metaverse/engine/script/frame.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/script-profile.coax proto/world/script-v1.json",
       "step": "new",
       "tests": [
-        "metaverse-engine/tools/script-profile.coax"
+        "metaverse/engine/tools/script-profile.coax"
       ],
       "note": "Realm-script diagnostic code 4 (#13467, proto/README.md \"Diagnostic codes\"): The tick's command list was full; the call was undone."
     },
@@ -2456,11 +2456,11 @@
       "kind": "diagnostic",
       "owner": "engine",
       "schema": "proto/world/script-v1.json",
-      "codec": "metaverse-engine/script/frame.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/script-profile.coax proto/world/script-v1.json",
+      "codec": "metaverse/engine/script/frame.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/script-profile.coax proto/world/script-v1.json",
       "step": "new",
       "tests": [
-        "metaverse-engine/tools/script-profile.coax"
+        "metaverse/engine/tools/script-profile.coax"
       ],
       "note": "Realm-script diagnostic code 5 (#13467, proto/README.md \"Diagnostic codes\"): The world's instruction budget for the tick was spent; the script's remaining calls were skipped."
     },
@@ -2469,11 +2469,11 @@
       "kind": "diagnostic",
       "owner": "engine",
       "schema": "proto/world/script-v1.json",
-      "codec": "metaverse-engine/script/frame.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/script-profile.coax proto/world/script-v1.json",
+      "codec": "metaverse/engine/script/frame.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/script-profile.coax proto/world/script-v1.json",
       "step": "new",
       "tests": [
-        "metaverse-engine/tools/script-profile.coax"
+        "metaverse/engine/tools/script-profile.coax"
       ],
       "note": "Realm-script diagnostic code 6 (#13467, proto/README.md \"Diagnostic codes\"): The script failed several calls in a row and is off until it is loaded again."
     },
@@ -2482,11 +2482,11 @@
       "kind": "diagnostic",
       "owner": "engine",
       "schema": "proto/world/script-v1.json",
-      "codec": "metaverse-engine/script/frame.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/script-profile.coax proto/world/script-v1.json",
+      "codec": "metaverse/engine/script/frame.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/script-profile.coax proto/world/script-v1.json",
       "step": "new",
       "tests": [
-        "metaverse-engine/tools/script-profile.coax"
+        "metaverse/engine/tools/script-profile.coax"
       ],
       "note": "Realm-script diagnostic code 7 (#13467, proto/README.md \"Diagnostic codes\"): A number that is not finite, or a slot, timer or point that does not exist; the call was undone."
     },
@@ -2495,11 +2495,11 @@
       "kind": "diagnostic",
       "owner": "engine",
       "schema": "proto/world/script-v1.json",
-      "codec": "metaverse-engine/script/frame.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/script-profile.coax proto/world/script-v1.json",
+      "codec": "metaverse/engine/script/frame.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/script-profile.coax proto/world/script-v1.json",
       "step": "new",
       "tests": [
-        "metaverse-engine/tools/script-profile.coax"
+        "metaverse/engine/tools/script-profile.coax"
       ],
       "note": "Realm-script diagnostic code 8 (#13467, proto/README.md \"Diagnostic codes\"): The module check refused the bytes; the detail is the refusal and the line the byte."
     },
@@ -2508,11 +2508,11 @@
       "kind": "diagnostic",
       "owner": "engine",
       "schema": "proto/world/script-v1.json",
-      "codec": "metaverse-engine/script/frame.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/script-profile.coax proto/world/script-v1.json",
+      "codec": "metaverse/engine/script/frame.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/script-profile.coax proto/world/script-v1.json",
       "step": "new",
       "tests": [
-        "metaverse-engine/tools/script-profile.coax"
+        "metaverse/engine/tools/script-profile.coax"
       ],
       "note": "Realm-script diagnostic code 9 (#13467, proto/README.md \"Diagnostic codes\"): More things use the script than it has state slots."
     },
@@ -2521,11 +2521,11 @@
       "kind": "diagnostic",
       "owner": "engine",
       "schema": "proto/world/script-v1.json",
-      "codec": "metaverse-engine/script/frame.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/script-profile.coax proto/world/script-v1.json",
+      "codec": "metaverse/engine/script/frame.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/script-profile.coax proto/world/script-v1.json",
       "step": "new",
       "tests": [
-        "metaverse-engine/tools/script-profile.coax"
+        "metaverse/engine/tools/script-profile.coax"
       ],
       "note": "Realm-script diagnostic code 10 (#13467, proto/README.md \"Diagnostic codes\"): The module's face answered out of range."
     },
@@ -2534,18 +2534,18 @@
       "kind": "profile",
       "owner": "engine",
       "schema": "proto/world/script-store-v1.json",
-      "codec": "metaverse-engine/script/store.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/script-store-profile.coax proto/world/script-store-v1.json",
+      "codec": "metaverse/engine/script/store.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/script-store-profile.coax proto/world/script-store-v1.json",
       "step": "new",
       "files": [
         "coax/web/api/scripts.c",
         "coax/web/api/script-store.coax",
-        "metaverse/splice-bots/tools/script-local.coax"
+        "metaverse/worlds/splice-bots/tools/script-local.coax"
       ],
       "tests": [
         "proto/world/script-store-v1.json",
-        "metaverse-engine/tools/script-store-profile.coax",
-        "metaverse-engine/script/store-checks.coax",
+        "metaverse/engine/tools/script-store-profile.coax",
+        "metaverse/engine/script/store-checks.coax",
         "coax/web/api/script-store-checks.coax",
         "coax/web/api/tests/script_checks.coax"
       ],
@@ -2556,8 +2556,8 @@
       "kind": "profile",
       "owner": "engine",
       "schema": "proto/world/script-store-v1.json",
-      "codec": "metaverse-engine/script/store.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/script-store-profile.coax proto/world/script-store-v1.json",
+      "codec": "metaverse/engine/script/store.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/script-store-profile.coax proto/world/script-store-v1.json",
       "step": "new",
       "files": [
         "coax/web/api/scripts.c",
@@ -2566,8 +2566,8 @@
       ],
       "tests": [
         "proto/world/script-store-v1.json",
-        "metaverse-engine/tools/script-store-profile.coax",
-        "metaverse-engine/script/store-checks.coax",
+        "metaverse/engine/tools/script-store-profile.coax",
+        "metaverse/engine/script/store-checks.coax",
         "coax/web/api/script-store-checks.coax",
         "coax/web/api/tests/script_checks.coax"
       ],
@@ -2578,8 +2578,8 @@
       "kind": "profile",
       "owner": "engine",
       "schema": "proto/world/script-store-v1.json",
-      "codec": "metaverse-engine/script/store.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/script-store-profile.coax proto/world/script-store-v1.json",
+      "codec": "metaverse/engine/script/store.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/script-store-profile.coax proto/world/script-store-v1.json",
       "step": "new",
       "files": [
         "coax/web/api/scripts.c",
@@ -2587,8 +2587,8 @@
       ],
       "tests": [
         "proto/world/script-store-v1.json",
-        "metaverse-engine/tools/script-store-profile.coax",
-        "metaverse-engine/script/store-checks.coax",
+        "metaverse/engine/tools/script-store-profile.coax",
+        "metaverse/engine/script/store-checks.coax",
         "coax/web/api/script-store-checks.coax",
         "coax/web/api/tests/script_checks.coax"
       ],
@@ -2599,8 +2599,8 @@
       "kind": "profile",
       "owner": "engine",
       "schema": "proto/world/script-store-v1.json",
-      "codec": "metaverse-engine/script/store.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/script-store-profile.coax proto/world/script-store-v1.json",
+      "codec": "metaverse/engine/script/store.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/script-store-profile.coax proto/world/script-store-v1.json",
       "step": "new",
       "files": [
         "coax/web/api/scripts.c",
@@ -2608,8 +2608,8 @@
       ],
       "tests": [
         "proto/world/script-store-v1.json",
-        "metaverse-engine/tools/script-store-profile.coax",
-        "metaverse-engine/script/store-checks.coax",
+        "metaverse/engine/tools/script-store-profile.coax",
+        "metaverse/engine/script/store-checks.coax",
         "coax/web/api/script-store-checks.coax",
         "coax/web/api/tests/script_checks.coax"
       ],
@@ -2620,11 +2620,11 @@
       "kind": "diagnostic",
       "owner": "engine",
       "schema": "proto/world/script-store-v1.json",
-      "codec": "metaverse-engine/script/store.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/script-store-profile.coax proto/world/script-store-v1.json",
+      "codec": "metaverse/engine/script/store.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/script-store-profile.coax proto/world/script-store-v1.json",
       "step": "new",
       "tests": [
-        "metaverse-engine/tools/script-store-profile.coax"
+        "metaverse/engine/tools/script-store-profile.coax"
       ],
       "note": "Stored-script refusal code 3 (#13467, proto/README.md \"Diagnostic codes\"): The world has stored no module of this hash."
     },
@@ -2633,11 +2633,11 @@
       "kind": "diagnostic",
       "owner": "engine",
       "schema": "proto/world/script-store-v1.json",
-      "codec": "metaverse-engine/script/store.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/script-store-profile.coax proto/world/script-store-v1.json",
+      "codec": "metaverse/engine/script/store.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/script-store-profile.coax proto/world/script-store-v1.json",
       "step": "new",
       "tests": [
-        "metaverse-engine/tools/script-store-profile.coax"
+        "metaverse/engine/tools/script-store-profile.coax"
       ],
       "note": "Stored-script refusal code 4 (#13467, proto/README.md \"Diagnostic codes\"): The module is switched off everywhere: it is not served and no new edit names it."
     },
@@ -2646,11 +2646,11 @@
       "kind": "diagnostic",
       "owner": "engine",
       "schema": "proto/world/script-store-v1.json",
-      "codec": "metaverse-engine/script/store.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/script-store-profile.coax proto/world/script-store-v1.json",
+      "codec": "metaverse/engine/script/store.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/script-store-profile.coax proto/world/script-store-v1.json",
       "step": "new",
       "tests": [
-        "metaverse-engine/tools/script-store-profile.coax"
+        "metaverse/engine/tools/script-store-profile.coax"
       ],
       "note": "Stored-script refusal code 5 (#13467, proto/README.md \"Diagnostic codes\"): A publish adds a script or lets one do more; nothing was published until the publisher confirms each by hash."
     },
@@ -2659,11 +2659,11 @@
       "kind": "diagnostic",
       "owner": "engine",
       "schema": "proto/world/script-store-v1.json",
-      "codec": "metaverse-engine/script/store.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/script-store-profile.coax proto/world/script-store-v1.json",
+      "codec": "metaverse/engine/script/store.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/script-store-profile.coax proto/world/script-store-v1.json",
       "step": "new",
       "tests": [
-        "metaverse-engine/tools/script-store-profile.coax"
+        "metaverse/engine/tools/script-store-profile.coax"
       ],
       "note": "Stored-script refusal code 6 (#13467, proto/README.md \"Diagnostic codes\"): The world stores as many modules as it may."
     },
@@ -2672,11 +2672,11 @@
       "kind": "diagnostic",
       "owner": "engine",
       "schema": "proto/world/script-store-v1.json",
-      "codec": "metaverse-engine/script/store.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/script-store-profile.coax proto/world/script-store-v1.json",
+      "codec": "metaverse/engine/script/store.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/script-store-profile.coax proto/world/script-store-v1.json",
       "step": "new",
       "tests": [
-        "metaverse-engine/tools/script-store-profile.coax"
+        "metaverse/engine/tools/script-store-profile.coax"
       ],
       "note": "Stored-script refusal code 7 (#13467, proto/README.md \"Diagnostic codes\"): The author's daily limit is spent; the answer says the limit and when it lifts."
     },
@@ -2685,11 +2685,11 @@
       "kind": "diagnostic",
       "owner": "engine",
       "schema": "proto/world/script-store-v1.json",
-      "codec": "metaverse-engine/script/store.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/script-store-profile.coax proto/world/script-store-v1.json",
+      "codec": "metaverse/engine/script/store.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/script-store-profile.coax proto/world/script-store-v1.json",
       "step": "new",
       "tests": [
-        "metaverse-engine/tools/script-store-profile.coax"
+        "metaverse/engine/tools/script-store-profile.coax"
       ],
       "note": "Stored-script refusal code 8 (#13467, proto/README.md \"Diagnostic codes\"): This server compiles no source."
     },
@@ -2698,11 +2698,11 @@
       "kind": "diagnostic",
       "owner": "engine",
       "schema": "proto/world/script-store-v1.json",
-      "codec": "metaverse-engine/script/store.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/script-store-profile.coax proto/world/script-store-v1.json",
+      "codec": "metaverse/engine/script/store.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/script-store-profile.coax proto/world/script-store-v1.json",
       "step": "new",
       "tests": [
-        "metaverse-engine/tools/script-store-profile.coax"
+        "metaverse/engine/tools/script-store-profile.coax"
       ],
       "note": "Stored-script refusal code 9 (#13467, proto/README.md \"Diagnostic codes\"): The compile job refused the source; the words are the compiler's or the job's."
     },
@@ -2711,11 +2711,11 @@
       "kind": "diagnostic",
       "owner": "engine",
       "schema": "proto/world/script-store-v1.json",
-      "codec": "metaverse-engine/script/store.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/script-store-profile.coax proto/world/script-store-v1.json",
+      "codec": "metaverse/engine/script/store.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/script-store-profile.coax proto/world/script-store-v1.json",
       "step": "new",
       "tests": [
-        "metaverse-engine/tools/script-store-profile.coax"
+        "metaverse/engine/tools/script-store-profile.coax"
       ],
       "note": "Stored-script refusal code 10 (#13467, proto/README.md \"Diagnostic codes\"): The request is not one the route takes."
     },
@@ -2724,17 +2724,17 @@
       "kind": "profile",
       "owner": "realm-authoring",
       "schema": "proto/world/code-v1.json",
-      "codec": "metaverse-engine/editor/code-wire.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/code-profile.coax proto/world/code-v1.json",
+      "codec": "metaverse/engine/editor/code-wire.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/code-profile.coax proto/world/code-v1.json",
       "step": "new",
       "files": [
-        "metaverse-engine/editor/shell.coax",
+        "metaverse/engine/editor/shell.coax",
         "coax/web/serve.c",
         "coax/web/code-route-check.coax"
       ],
       "tests": [
         "proto/world/code-v1.json",
-        "metaverse-engine/tools/code-profile.coax"
+        "metaverse/engine/tools/code-profile.coax"
       ],
       "note": "A realm's code from the browser, on the dev server only (#13421; docs/protocol/realm-code-v1.md): the editor shell asks coax serve for the realm's own source files, one file's text, or a save, and a save is answered with the compiler's check. Only serve.c while it watches answers POST /coaxial/code; --static, the API and the realm origin have no such route, and a path that is not the page's own realm source is refused."
     },
@@ -2743,42 +2743,42 @@
       "kind": "profile",
       "owner": "realm-authoring",
       "schema": "proto/world/assets-v1.json",
-      "codec": "metaverse-engine/editor/asset-wire.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/assets-profile.coax proto/world/assets-v1.json",
+      "codec": "metaverse/engine/editor/asset-wire.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/assets-profile.coax proto/world/assets-v1.json",
       "step": "new",
       "files": [
-        "metaverse-engine/editor/shell-assets.coax",
-        "metaverse/splice-bots/world-assets.coax",
-        "metaverse/splice-bots/tools/asset-local.coax",
+        "metaverse/engine/editor/shell-assets.coax",
+        "metaverse/worlds/splice-bots/world-assets.coax",
+        "metaverse/worlds/splice-bots/tools/asset-local.coax",
         "coax/web/serve.c",
         "coax/web/api/worlds.c"
       ],
       "tests": [
         "proto/world/assets-v1.json",
-        "metaverse-engine/tools/assets-profile.coax",
-        "metaverse-engine/editor/shell-assets-checks.coax",
-        "metaverse/splice-bots/world-assets-checks.coax",
+        "metaverse/engine/tools/assets-profile.coax",
+        "metaverse/engine/editor/shell-assets-checks.coax",
+        "metaverse/worlds/splice-bots/world-assets-checks.coax",
         "coax/web/api/tests/world_checks.coax"
       ],
-      "note": "A world's imported assets as the editor's asset browser lists them and as an import answers (#13420; docs/protocol/world-assets-v1.md): the import pack's SHA-256 and size, the limits shown before a file is sent, the licences an import may declare, each asset with the file it came from, and what the last import did. The route that packs an import writes it (the dev server's tool and the API, both through metaverse/splice-bots/world-assets.coax); the editor shell reads it."
+      "note": "A world's imported assets as the editor's asset browser lists them and as an import answers (#13420; docs/protocol/world-assets-v1.md): the import pack's SHA-256 and size, the limits shown before a file is sent, the licences an import may declare, each asset with the file it came from, and what the last import did. The route that packs an import writes it (the dev server's tool and the API, both through metaverse/worlds/splice-bots/world-assets.coax); the editor shell reads it."
     },
     {
       "id": "world.asset.import.v1",
       "kind": "profile",
       "owner": "realm-authoring",
       "schema": "proto/world/assets-v1.json",
-      "codec": "metaverse-engine/editor/asset-wire.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/assets-profile.coax proto/world/assets-v1.json",
+      "codec": "metaverse/engine/editor/asset-wire.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/assets-profile.coax proto/world/assets-v1.json",
       "step": "new",
       "files": [
-        "metaverse-engine/editor/shell-assets.coax",
-        "metaverse/splice-bots/tools/asset-local.coax",
+        "metaverse/engine/editor/shell-assets.coax",
+        "metaverse/worlds/splice-bots/tools/asset-local.coax",
         "coax/web/serve.c"
       ],
       "tests": [
         "proto/world/assets-v1.json",
-        "metaverse-engine/tools/assets-profile.coax",
-        "metaverse-engine/editor/shell-assets-checks.coax"
+        "metaverse/engine/tools/assets-profile.coax",
+        "metaverse/engine/editor/shell-assets-checks.coax"
       ],
       "note": "An import's body (#13420): a line that names the licence, by its number, and the file as it was dropped, then the file's bytes as they are. The editor shell writes the line; the page's host sends it with the file (coax/web/dom-host.js, dom_file_send); the route that packs the import reads it."
     },
@@ -2787,20 +2787,20 @@
       "kind": "profile",
       "owner": "realm-authoring",
       "schema": "proto/world/assets-v1.json",
-      "codec": "metaverse-engine/editor/asset-wire.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/assets-profile.coax proto/world/assets-v1.json",
+      "codec": "metaverse/engine/editor/asset-wire.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/assets-profile.coax proto/world/assets-v1.json",
       "step": "new",
       "files": [
-        "metaverse-engine/editor/shell-assets.coax",
-        "metaverse/splice-bots/world-assets.coax",
+        "metaverse/engine/editor/shell-assets.coax",
+        "metaverse/worlds/splice-bots/world-assets.coax",
         "coax/web/api/worlds.c",
         "coax/web/dom-host.js"
       ],
       "tests": [
         "proto/world/assets-v1.json",
-        "metaverse-engine/tools/assets-profile.coax",
-        "metaverse-engine/editor/shell-assets-checks.coax",
-        "metaverse/splice-bots/world-assets-checks.coax",
+        "metaverse/engine/tools/assets-profile.coax",
+        "metaverse/engine/editor/shell-assets-checks.coax",
+        "metaverse/worlds/splice-bots/world-assets-checks.coax",
         "coax/web/api/tests/world_checks.coax"
       ],
       "note": "A file named by its content before it is sent (#13420; docs/protocol/world-assets-v1.md): where a world's server takes a file by direct upload (the API), the ask is the licence, the file's bytes and name, and its SHA-256; the answer says where exactly that many bytes go (an upload the API opened in its private bucket) or that storage has the file. The same ask says the upload is done, and the API then reads the object back, checks it against its name and imports it. The editor shell writes the ask and the page's host adds the hash (coax/web/dom-host.js, dom_file_step)."
@@ -2810,12 +2810,12 @@
       "kind": "profile",
       "owner": "realm-authoring",
       "schema": "proto/world/files-v1.json",
-      "codec": "metaverse-engine/editor/file-wire.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/files-profile.coax proto/world/files-v1.json",
+      "codec": "metaverse/engine/editor/file-wire.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/files-profile.coax proto/world/files-v1.json",
       "step": "new",
       "tests": [
         "proto/world/files-v1.json",
-        "metaverse-engine/tools/files-profile.coax"
+        "metaverse/engine/tools/files-profile.coax"
       ],
       "note": "The attachments on a project and its worlds (#13468; docs/protocol/world-files-v1.md): the world, its project, what the project holds and the limits, then each attachment with its scope, kind, size, hash, name, link, note and tags, and what the last write did. The dev server's store and the API write it; the editor's Files pane, the realm commands and the agent read it. It never reaches a player or a pack."
     },
@@ -2824,12 +2824,12 @@
       "kind": "profile",
       "owner": "realm-authoring",
       "schema": "proto/world/files-v1.json",
-      "codec": "metaverse-engine/editor/file-wire.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/files-profile.coax proto/world/files-v1.json",
+      "codec": "metaverse/engine/editor/file-wire.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/files-profile.coax proto/world/files-v1.json",
       "step": "new",
       "tests": [
         "proto/world/files-v1.json",
-        "metaverse-engine/tools/files-profile.coax"
+        "metaverse/engine/tools/files-profile.coax"
       ],
       "note": "(#13468; docs/protocol/world-files-v1.md) A file attached whole or in parts: its scope, size, the byte its part starts at and its name, then its note, tags and SHA-256, then the bytes."
     },
@@ -2838,12 +2838,12 @@
       "kind": "profile",
       "owner": "realm-authoring",
       "schema": "proto/world/files-v1.json",
-      "codec": "metaverse-engine/editor/file-wire.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/files-profile.coax proto/world/files-v1.json",
+      "codec": "metaverse/engine/editor/file-wire.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/files-profile.coax proto/world/files-v1.json",
       "step": "new",
       "tests": [
         "proto/world/files-v1.json",
-        "metaverse-engine/tools/files-profile.coax"
+        "metaverse/engine/tools/files-profile.coax"
       ],
       "note": "(#13468; docs/protocol/world-files-v1.md) On the API, a file named by its SHA-256 before it goes to the private bucket by direct upload, and the answer that says where the bytes go or that storage has them."
     },
@@ -2852,12 +2852,12 @@
       "kind": "profile",
       "owner": "realm-authoring",
       "schema": "proto/world/files-v1.json",
-      "codec": "metaverse-engine/editor/file-wire.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/files-profile.coax proto/world/files-v1.json",
+      "codec": "metaverse/engine/editor/file-wire.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/files-profile.coax proto/world/files-v1.json",
       "step": "new",
       "tests": [
         "proto/world/files-v1.json",
-        "metaverse-engine/tools/files-profile.coax"
+        "metaverse/engine/tools/files-profile.coax"
       ],
       "note": "(#13468; docs/protocol/world-files-v1.md) A link attached: its scope and address, then its title, note and tags."
     },
@@ -2866,12 +2866,12 @@
       "kind": "profile",
       "owner": "realm-authoring",
       "schema": "proto/world/files-v1.json",
-      "codec": "metaverse-engine/editor/file-wire.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/files-profile.coax proto/world/files-v1.json",
+      "codec": "metaverse/engine/editor/file-wire.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/files-profile.coax proto/world/files-v1.json",
       "step": "new",
       "tests": [
         "proto/world/files-v1.json",
-        "metaverse-engine/tools/files-profile.coax"
+        "metaverse/engine/tools/files-profile.coax"
       ],
       "note": "(#13468; docs/protocol/world-files-v1.md) An attachment's new name, note, tags and scope, all of them."
     },
@@ -2880,12 +2880,12 @@
       "kind": "profile",
       "owner": "realm-authoring",
       "schema": "proto/world/files-v1.json",
-      "codec": "metaverse-engine/editor/file-wire.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/files-profile.coax proto/world/files-v1.json",
+      "codec": "metaverse/engine/editor/file-wire.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/files-profile.coax proto/world/files-v1.json",
       "step": "new",
       "tests": [
         "proto/world/files-v1.json",
-        "metaverse-engine/tools/files-profile.coax"
+        "metaverse/engine/tools/files-profile.coax"
       ],
       "note": "(#13468; docs/protocol/world-files-v1.md) An attachment removed, with its stored file when nothing else names it."
     },
@@ -2894,12 +2894,12 @@
       "kind": "profile",
       "owner": "realm-authoring",
       "schema": "proto/world/files-v1.json",
-      "codec": "metaverse-engine/editor/file-wire.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/files-profile.coax proto/world/files-v1.json",
+      "codec": "metaverse/engine/editor/file-wire.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/files-profile.coax proto/world/files-v1.json",
       "step": "new",
       "tests": [
         "proto/world/files-v1.json",
-        "metaverse-engine/tools/files-profile.coax"
+        "metaverse/engine/tools/files-profile.coax"
       ],
       "note": "(#13468; docs/protocol/world-files-v1.md) The answer to a part of a file that is not its last: the file's SHA-256 and the bytes held so far."
     },
@@ -2912,7 +2912,7 @@
       "check": "coax/web/tool.sh coax/lib/agent/world/turn-profile.coax proto/world/turn-v1.json",
       "step": "new",
       "files": [
-        "metaverse-engine/editor/shell.coax"
+        "metaverse/engine/editor/shell.coax"
       ],
       "tests": [
         "proto/world/turn-v1.json",
@@ -2929,7 +2929,7 @@
       "check": "coax/web/tool.sh coax/lib/agent/world/turn-profile.coax proto/world/turn-v1.json",
       "step": "new",
       "files": [
-        "metaverse-engine/editor/shell.coax"
+        "metaverse/engine/editor/shell.coax"
       ],
       "tests": [
         "proto/world/turn-v1.json",
@@ -2942,17 +2942,17 @@
       "kind": "profile",
       "owner": "engine",
       "schema": "proto/aethyr/crew-character-v1.json",
-      "codec": "metaverse-engine/kit/crew-doc.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/crew-character-profile.coax proto/aethyr/crew-character-v1.json",
+      "codec": "metaverse/engine/kit/crew-doc.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/crew-character-profile.coax proto/aethyr/crew-character-v1.json",
       "step": "new",
       "files": [
-        "apps/metaverse-web/crew.coax",
-        "apps/metaverse-web/crew-pane.coax",
-        "apps/metaverse-web/crew/crew-show.coax"
+        "metaverse/web/crew.coax",
+        "metaverse/web/crew-pane.coax",
+        "metaverse/web/crew/crew-show.coax"
       ],
       "tests": [
         "proto/aethyr/crew-character-v1.json",
-        "metaverse-engine/tools/crew-character-profile.coax"
+        "metaverse/engine/tools/crew-character-profile.coax"
       ],
       "note": "A crew member as a document (#13462; docs/protocol/crew-character-v1.md): a name, the body's record of clamped numbers, the face and hair choices and one wardrobe piece a slot, as lines of text. The creation page at /worlds/crew writes it, keeps it in the browser's storage and takes one from its address or a message; its pane and the page pass it between them. A document out of range, with an unknown or doubled key or a missing part is refused with a reason, never clamped."
     },
@@ -2967,7 +2967,7 @@
       "files": [
         "coax/web/api/worlds.c",
         "coax/web/api/world-policy.coax",
-        "metaverse/splice-bots/tools/world-local.coax"
+        "metaverse/worlds/splice-bots/tools/world-local.coax"
       ],
       "tests": [
         "proto/world/card-v1.json",
@@ -2981,11 +2981,11 @@
       "kind": "diagnostic",
       "owner": "realm-authoring",
       "schema": "proto/world/result-v1.json",
-      "codec": "metaverse-engine/editor/op-result.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/op-result-profile.coax proto/world/result-v1.json",
+      "codec": "metaverse/engine/editor/op-result.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/op-result-profile.coax proto/world/result-v1.json",
       "step": "new",
       "tests": [
-        "metaverse-engine/tools/op-result-profile.coax"
+        "metaverse/engine/tools/op-result-profile.coax"
       ],
       "note": "Diagnostic code 1 of a realm operation's result (#13436, proto/README.md \"Diagnostic codes\"): retry yes. Made from another revision than the realm's. Read the realm again, then repeat."
     },
@@ -2994,11 +2994,11 @@
       "kind": "diagnostic",
       "owner": "realm-authoring",
       "schema": "proto/world/result-v1.json",
-      "codec": "metaverse-engine/editor/op-result.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/op-result-profile.coax proto/world/result-v1.json",
+      "codec": "metaverse/engine/editor/op-result.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/op-result-profile.coax proto/world/result-v1.json",
       "step": "new",
       "tests": [
-        "metaverse-engine/tools/op-result-profile.coax"
+        "metaverse/engine/tools/op-result-profile.coax"
       ],
       "note": "Diagnostic code 2 of a realm operation's result (#13436, proto/README.md \"Diagnostic codes\"): retry no. The realm's own check refused an edit. The words name the rule or the zone."
     },
@@ -3007,11 +3007,11 @@
       "kind": "diagnostic",
       "owner": "realm-authoring",
       "schema": "proto/world/result-v1.json",
-      "codec": "metaverse-engine/editor/op-result.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/op-result-profile.coax proto/world/result-v1.json",
+      "codec": "metaverse/engine/editor/op-result.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/op-result-profile.coax proto/world/result-v1.json",
       "step": "new",
       "tests": [
-        "metaverse-engine/tools/op-result-profile.coax"
+        "metaverse/engine/tools/op-result-profile.coax"
       ],
       "note": "Diagnostic code 3 of a realm operation's result (#13436, proto/README.md \"Diagnostic codes\"): retry no. The caller may not do this to this realm."
     },
@@ -3020,11 +3020,11 @@
       "kind": "diagnostic",
       "owner": "realm-authoring",
       "schema": "proto/world/result-v1.json",
-      "codec": "metaverse-engine/editor/op-result.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/op-result-profile.coax proto/world/result-v1.json",
+      "codec": "metaverse/engine/editor/op-result.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/op-result-profile.coax proto/world/result-v1.json",
       "step": "new",
       "tests": [
-        "metaverse-engine/tools/op-result-profile.coax"
+        "metaverse/engine/tools/op-result-profile.coax"
       ],
       "note": "Diagnostic code 4 of a realm operation's result (#13436, proto/README.md \"Diagnostic codes\"): retry no. No realm, entity or step has this name."
     },
@@ -3033,11 +3033,11 @@
       "kind": "diagnostic",
       "owner": "realm-authoring",
       "schema": "proto/world/result-v1.json",
-      "codec": "metaverse-engine/editor/op-result.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/op-result-profile.coax proto/world/result-v1.json",
+      "codec": "metaverse/engine/editor/op-result.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/op-result-profile.coax proto/world/result-v1.json",
       "step": "new",
       "tests": [
-        "metaverse-engine/tools/op-result-profile.coax"
+        "metaverse/engine/tools/op-result-profile.coax"
       ],
       "note": "Diagnostic code 5 of a realm operation's result (#13436, proto/README.md \"Diagnostic codes\"): retry no. The arguments are not a request this operation takes."
     },
@@ -3046,11 +3046,11 @@
       "kind": "diagnostic",
       "owner": "realm-authoring",
       "schema": "proto/world/result-v1.json",
-      "codec": "metaverse-engine/editor/op-result.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/op-result-profile.coax proto/world/result-v1.json",
+      "codec": "metaverse/engine/editor/op-result.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/op-result-profile.coax proto/world/result-v1.json",
       "step": "new",
       "tests": [
-        "metaverse-engine/tools/op-result-profile.coax"
+        "metaverse/engine/tools/op-result-profile.coax"
       ],
       "note": "Diagnostic code 6 of a realm operation's result (#13436, proto/README.md \"Diagnostic codes\"): retry no. There was nothing to do: nothing to undo, nothing new to publish."
     },
@@ -3059,11 +3059,11 @@
       "kind": "diagnostic",
       "owner": "realm-authoring",
       "schema": "proto/world/result-v1.json",
-      "codec": "metaverse-engine/editor/op-result.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/op-result-profile.coax proto/world/result-v1.json",
+      "codec": "metaverse/engine/editor/op-result.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/op-result-profile.coax proto/world/result-v1.json",
       "step": "new",
       "tests": [
-        "metaverse-engine/tools/op-result-profile.coax"
+        "metaverse/engine/tools/op-result-profile.coax"
       ],
       "note": "Diagnostic code 7 of a realm operation's result (#13436, proto/README.md \"Diagnostic codes\"): retry yes. The request was sent and no answer came. It may have been saved: read the realm's revision before repeating it."
     },
@@ -3072,11 +3072,11 @@
       "kind": "diagnostic",
       "owner": "realm-authoring",
       "schema": "proto/world/result-v1.json",
-      "codec": "metaverse-engine/editor/op-result.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/op-result-profile.coax proto/world/result-v1.json",
+      "codec": "metaverse/engine/editor/op-result.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/op-result-profile.coax proto/world/result-v1.json",
       "step": "new",
       "tests": [
-        "metaverse-engine/tools/op-result-profile.coax"
+        "metaverse/engine/tools/op-result-profile.coax"
       ],
       "note": "Diagnostic code 8 of a realm operation's result (#13436, proto/README.md \"Diagnostic codes\"): retry yes. The server or the tool failed. Nothing was saved."
     },
@@ -3085,15 +3085,15 @@
       "kind": "profile",
       "owner": "realm-authoring",
       "schema": "proto/verse/asset-pack-v2.json",
-      "codec": "metaverse-engine/editor/pack.coax",
+      "codec": "metaverse/engine/editor/pack.coax",
       "files": [
-        "metaverse-engine/host/pack-table.coax",
-        "metaverse-engine/host/pack-table-face.coax",
-        "metaverse-engine/host/pack-cells.coax",
+        "metaverse/engine/host/pack-table.coax",
+        "metaverse/engine/host/pack-table-face.coax",
+        "metaverse/engine/host/pack-cells.coax",
         "coax/web/room/room-catalog.coax",
-        "metaverse/native/wasm-run.coax"
+        "metaverse/worlds/native/wasm-run.coax"
       ],
-      "check": "coax/web/tool.sh metaverse-engine/tools/pack-profile.coax proto/verse/asset-pack-v2.json",
+      "check": "coax/web/tool.sh metaverse/engine/tools/pack-profile.coax proto/verse/asset-pack-v2.json",
       "step": "E1",
       "note": "Aethyrforge VPK2 asset pack layout (128-entry table, 64 MiB stream bound, 64-slot atomic registry admission; #13244)."
     },
@@ -3102,12 +3102,12 @@
       "kind": "profile",
       "owner": "engine",
       "schema": "proto/verse/texture-block-layer-v1.json",
-      "codec": "metaverse-engine/render/block-layer.coax",
+      "codec": "metaverse/engine/render/block-layer.coax",
       "files": [
-        "metaverse-engine/tools/block-pack.coax",
+        "metaverse/engine/tools/block-pack.coax",
         "coax/web/layers-face.c"
       ],
-      "check": "coax/web/tool.sh metaverse-engine/tools/block-pack.coax profile proto/verse/texture-block-layer-v1.json",
+      "check": "coax/web/tool.sh metaverse/engine/tools/block-pack.coax profile proto/verse/texture-block-layer-v1.json",
       "step": "E1",
       "note": "A texture layer as GPU blocks with its mip chain (#13305): the layer entries of a pack's block build (NAME.TAG.vpk3), uploaded with writeTexture."
     },
@@ -3116,46 +3116,46 @@
       "kind": "profile",
       "owner": "engine",
       "schema": "proto/aethyr/rig-pack-v1.json",
-      "codec": "metaverse-engine/anim/rig-pack.coax",
+      "codec": "metaverse/engine/anim/rig-pack.coax",
       "files": [
-        "everglade/scene/rig-asset.coax",
-        "everglade/model/tools/rig-pack.coax"
+        "metaverse/everglade/scene/rig-asset.coax",
+        "metaverse/everglade/model/tools/rig-pack.coax"
       ],
-      "check": "coax/web/tool.sh metaverse-engine/tools/rig-pack-profile.coax proto/aethyr/rig-pack-v1.json",
+      "check": "coax/web/tool.sh metaverse/engine/tools/rig-pack-profile.coax proto/aethyr/rig-pack-v1.json",
       "step": "E1",
-      "note": "VRG1: skinned rigs as bytes (#13306): up to eight named sets, each two bodies' rests and binds and their clips' key tracks, as anim/skin.coax plays them. The rig entry (kind 7) of an asset pack; Everglade's people, preview and two-hand rigs are written by everglade/model/tools/rig-pack.coax and read by everglade/scene/rig-asset.coax."
+      "note": "VRG1: skinned rigs as bytes (#13306): up to eight named sets, each two bodies' rests and binds and their clips' key tracks, as anim/skin.coax plays them. The rig entry (kind 7) of an asset pack; Everglade's people, preview and two-hand rigs are written by metaverse/everglade/model/tools/rig-pack.coax and read by metaverse/everglade/scene/rig-asset.coax."
     },
     {
       "id": "rig-pack-v2",
       "kind": "profile",
       "owner": "engine",
       "schema": "proto/aethyr/rig-pack-v2.json",
-      "codec": "metaverse-engine/anim/rig-pack.coax",
+      "codec": "metaverse/engine/anim/rig-pack.coax",
       "files": [
-        "everglade/scene/rig-asset.coax",
-        "everglade/model/tools/rig-pack.coax"
+        "metaverse/everglade/scene/rig-asset.coax",
+        "metaverse/everglade/model/tools/rig-pack.coax"
       ],
-      "check": "coax/web/tool.sh metaverse-engine/tools/rig-pack-profile.coax proto/aethyr/rig-pack-v2.json",
+      "check": "coax/web/tool.sh metaverse/engine/tools/rig-pack-profile.coax proto/aethyr/rig-pack-v2.json",
       "step": "E1",
-      "note": "VRG1 version 2 (#13306): the same file with a rotation key in 12 bytes, its four components as signed 16-bit steps of 1 / 32767, so a component reads back within 0.0000154 and a key's time exactly. The codec reads versions 1 and 2 and hands a reader the same five floats a key. everglade/model/tools/rig-pack.coax writes it into the packs and holds Everglade's posed joints to within half a millimetre of the float keys."
+      "note": "VRG1 version 2 (#13306): the same file with a rotation key in 12 bytes, its four components as signed 16-bit steps of 1 / 32767, so a component reads back within 0.0000154 and a key's time exactly. The codec reads versions 1 and 2 and hands a reader the same five floats a key. metaverse/everglade/model/tools/rig-pack.coax writes it into the packs and holds Everglade's posed joints to within half a millimetre of the float keys."
     },
     {
       "id": "aethyr-echo-pack-ech1",
       "kind": "profile",
       "owner": "engine",
       "schema": "proto/aethyr/echo-pack-ech1.json",
-      "codec": "metaverse-engine/anim/echo-pack.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/format-profile.coax proto/aethyr/echo-pack-ech1.json",
+      "codec": "metaverse/engine/anim/echo-pack.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/format-profile.coax proto/aethyr/echo-pack-ech1.json",
       "step": "E1",
-      "note": "ECH1: a character's rig and source-local pose clips, kept byte for byte for Valley playback; read by metaverse-engine/character/rig.coax through this file. Its profile pins one fixture and the damage its reader refuses (#13304)."
+      "note": "ECH1: a character's rig and source-local pose clips, kept byte for byte for Valley playback; read by metaverse/engine/character/rig.coax through this file. Its profile pins one fixture and the damage its reader refuses (#13304)."
     },
     {
       "id": "aethyr-face-pack-efc1",
       "kind": "profile",
       "owner": "engine",
       "schema": "proto/aethyr/face-pack-efc1.json",
-      "codec": "metaverse-engine/anim/face-pack.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/format-profile.coax proto/aethyr/face-pack-efc1.json",
+      "codec": "metaverse/engine/anim/face-pack.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/format-profile.coax proto/aethyr/face-pack-efc1.json",
       "step": "E1",
       "note": "EFC1: named sparse morphs and source-rate facial curves and local bone samples. Its profile pins one fixture and the damage its reader refuses (#13304)."
     },
@@ -3164,8 +3164,8 @@
       "kind": "profile",
       "owner": "engine",
       "schema": "proto/aethyr/face-rig-frg1.json",
-      "codec": "metaverse-engine/anim/dna-pack.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/format-profile.coax proto/aethyr/face-rig-frg1.json",
+      "codec": "metaverse/engine/anim/dna-pack.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/format-profile.coax proto/aethyr/face-rig-frg1.json",
       "step": "E1",
       "note": "FRG1: a face rig block, admitted here before the face-rig evaluator sees it. Its profile pins one fixture and the damage its reader refuses (#13304)."
     },
@@ -3174,8 +3174,8 @@
       "kind": "profile",
       "owner": "engine",
       "schema": "proto/aethyr/resource-manifest-rcm1.json",
-      "codec": "metaverse-engine/world/resource-manifest.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/format-profile.coax proto/aethyr/resource-manifest-rcm1.json",
+      "codec": "metaverse/engine/world/resource-manifest.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/format-profile.coax proto/aethyr/resource-manifest-rcm1.json",
       "step": "E1",
       "note": "RCM1: the resource cost manifest of a streamed world's assets. Its profile pins one fixture and the damage its reader refuses (#13304)."
     },
@@ -3184,8 +3184,8 @@
       "kind": "profile",
       "owner": "engine",
       "schema": "proto/aethyr/fact-state-fst1.json",
-      "codec": "metaverse-engine/state/codec.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/format-profile.coax proto/aethyr/fact-state-fst1.json",
+      "codec": "metaverse/engine/state/codec.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/format-profile.coax proto/aethyr/fact-state-fst1.json",
       "step": "E1",
       "note": "FST1: the fact payload of a realm's state, carried inside AESV and ACK1 envelopes. Its profile pins one fixture and the damage its reader refuses (#13304)."
     },
@@ -3194,8 +3194,8 @@
       "kind": "profile",
       "owner": "engine",
       "schema": "proto/aethyr/checkpoint-ack1.json",
-      "codec": "metaverse-engine/core/checkpoint.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/format-profile.coax proto/aethyr/checkpoint-ack1.json",
+      "codec": "metaverse/engine/core/checkpoint.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/format-profile.coax proto/aethyr/checkpoint-ack1.json",
       "step": "E1",
       "note": "ACK1: the engine's checkpoint envelope. Its profile pins one fixture and the damage its reader refuses (#13304)."
     },
@@ -3204,8 +3204,8 @@
       "kind": "profile",
       "owner": "engine",
       "schema": "proto/aethyr/transport-manifest-htp1.json",
-      "codec": "metaverse-engine/host/transport-manifest.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/format-profile.coax proto/aethyr/transport-manifest-htp1.json",
+      "codec": "metaverse/engine/host/transport-manifest.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/format-profile.coax proto/aethyr/transport-manifest-htp1.json",
       "step": "E1",
       "note": "HTP1: the whole-container transport companion of a pack (source containers and spans). Its profile pins one fixture and the damage its reader refuses (#13304)."
     },
@@ -3214,18 +3214,18 @@
       "kind": "profile",
       "owner": "realm-authoring",
       "schema": "proto/aethyr/paged-pack-vpk3.json",
-      "codec": "metaverse-engine/editor/page-pack.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/format-profile.coax proto/aethyr/paged-pack-vpk3.json",
+      "codec": "metaverse/engine/editor/page-pack.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/format-profile.coax proto/aethyr/paged-pack-vpk3.json",
       "step": "E1",
-      "note": "VPK3: a pack's image as pages fetched by HTTP Range, each admitted by SHA-256 (#13001); read by hosts through metaverse-engine/host/page-stream.coax. Its profile pins one fixture and the damage its reader refuses (#13304)."
+      "note": "VPK3: a pack's image as pages fetched by HTTP Range, each admitted by SHA-256 (#13001); read by hosts through metaverse/engine/host/page-stream.coax. Its profile pins one fixture and the damage its reader refuses (#13304)."
     },
     {
       "id": "scene-command-v1",
       "kind": "profile",
       "owner": "realm-authoring",
       "schema": "proto/aethyrforge/scene-command-v1.schema.json",
-      "codec": "metaverse/aethyrforge/scene-policy.coax",
-      "check": "coax/web/tool.sh metaverse/aethyrforge/scene-command-profile.coax proto/aethyrforge/scene-command-v1.schema.json",
+      "codec": "metaverse/worlds/aethyrforge/scene-policy.coax",
+      "check": "coax/web/tool.sh metaverse/worlds/aethyrforge/scene-command-profile.coax proto/aethyrforge/scene-command-v1.schema.json",
       "step": "E1",
       "note": "Local Aethyrforge scene command v1 (place, move, remove; #13244)."
     },
@@ -3234,8 +3234,8 @@
       "kind": "profile",
       "owner": "realm-authoring",
       "schema": "proto/aethyrforge/scene-command-v2.schema.json",
-      "codec": "metaverse/aethyrforge/scene-resize.coax",
-      "check": "coax/web/tool.sh metaverse/aethyrforge/scene-command-profile.coax proto/aethyrforge/scene-command-v2.schema.json",
+      "codec": "metaverse/worlds/aethyrforge/scene-resize.coax",
+      "check": "coax/web/tool.sh metaverse/worlds/aethyrforge/scene-command-profile.coax proto/aethyrforge/scene-command-v2.schema.json",
       "step": "E1",
       "note": "Local Aethyrforge scene command v2 (retains v1 and adds versioned one-object resize; #13244)."
     },
@@ -3244,32 +3244,32 @@
       "kind": "proto",
       "owner": "engine",
       "schema": "proto/openagents/verse/npc/v1alpha1/ask.proto#NpcAsk",
-      "codec": "metaverse-engine/talk/wire.coax",
-      "check": "coax/web/tool.sh metaverse-engine/talk/wire-goldens.coax proto/verse/npc-ask-v1.json",
+      "codec": "metaverse/engine/talk/wire.coax",
+      "check": "coax/web/tool.sh metaverse/engine/talk/wire-goldens.coax proto/verse/npc-ask-v1.json",
       "step": "E4",
       "files": [
         "coax/web/api/npc.c"
       ],
       "tests": [
         "proto/verse/npc-ask-v1.json",
-        "metaverse-engine/talk/wire-goldens.coax",
+        "metaverse/engine/talk/wire-goldens.coax",
         "coax/web/api/test_npc.py"
       ],
       "sql": [
         "coax/web/api/migrations/0157_npc_ask_keyed.sql"
       ],
-      "note": "The NPC ask, POST /api/playtest/npc/ask, and its answer (#13261). wire.coax writes and reads both; Everglade (everglade/world/people.coax), Fairy Forest (metaverse/fairy-forest/talk.coax), the Haunted House (apps/metaverse-web/realm.coax) and made realms (apps/metaverse-web/myrealm.coax) call it. A hand codec: history is written even when empty and a control byte is written as a space. test_npc.py posts every fixture to the API and gets its status."
+      "note": "The NPC ask, POST /api/playtest/npc/ask, and its answer (#13261). wire.coax writes and reads both; Everglade (metaverse/everglade/world/people.coax), Fairy Forest (metaverse/worlds/fairy-forest/talk.coax), the Haunted House (metaverse/web/realm.coax) and made realms (metaverse/web/myrealm.coax) call it. A hand codec: history is written even when empty and a control byte is written as a space. test_npc.py posts every fixture to the API and gets its status."
     },
     {
       "id": "npc-ask-v1",
       "kind": "profile",
       "owner": "engine",
       "schema": "proto/verse/npc-ask-v1.json",
-      "codec": "metaverse-engine/talk/wire.coax",
-      "check": "coax/web/tool.sh metaverse-engine/talk/wire-goldens.coax proto/verse/npc-ask-v1.json",
+      "codec": "metaverse/engine/talk/wire.coax",
+      "check": "coax/web/tool.sh metaverse/engine/talk/wire-goldens.coax proto/verse/npc-ask-v1.json",
       "step": "E4",
       "tests": [
-        "metaverse-engine/talk/wire-goldens.coax",
+        "metaverse/engine/talk/wire-goldens.coax",
         "coax/web/api/test_npc.py"
       ],
       "note": "The NPC ask's fixtures (npc-ask above): the pages' asks, the bodies the API refuses and its answers, byte for byte."
@@ -3279,8 +3279,8 @@
       "kind": "profile",
       "owner": "realm-authoring",
       "schema": "proto/aethyrforge/npc-command-v1.schema.json",
-      "codec": "metaverse-engine/editor/npc-command.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/npc-command-profile.coax proto/aethyrforge/npc-command-v1.schema.json",
+      "codec": "metaverse/engine/editor/npc-command.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/npc-command-profile.coax proto/aethyrforge/npc-command-v1.schema.json",
       "step": "E1",
       "note": "Local Aethyrforge NPC command v1 (spawn, order, remove with bounded target classes; #13244)."
     },
@@ -3289,8 +3289,8 @@
       "kind": "profile",
       "owner": "realm-authoring",
       "schema": "proto/aethyrforge/raid-command-v1.schema.json",
-      "codec": "metaverse-engine/editor/raid-command.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/raid-command-profile.coax proto/aethyrforge/raid-command-v1.schema.json",
+      "codec": "metaverse/engine/editor/raid-command.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/raid-command-profile.coax proto/aethyrforge/raid-command-v1.schema.json",
       "step": "E1",
       "note": "Local Aethyrforge raid command v1 (start, stop, double, wave, set; #13244)."
     },
@@ -3299,11 +3299,11 @@
       "kind": "profile",
       "owner": "engine",
       "schema": "proto/verse/realm-save-aesv-v1.json",
-      "codec": "metaverse-engine/state/save.coax",
-      "check": "coax/web/tool.sh apps/metaverse-web/save-profile.coax proto/verse/realm-save-aesv-v1.json",
+      "codec": "metaverse/engine/state/save.coax",
+      "check": "coax/web/tool.sh metaverse/web/save-profile.coax proto/verse/realm-save-aesv-v1.json",
       "step": "E10",
       "tests": [
-        "apps/metaverse-web/save-profile.coax",
+        "metaverse/web/save-profile.coax",
         "coax/web/api/test_player.py"
       ],
       "note": "A realm's save (docs/protocol/realm-save-aesv-v1.md): the AESV container with its CRC-32, kept in IndexedDB and in verse.progress; the browser's record of two saves (verse-save 1); and the body that posts a save. save.coax packs and opens it for every realm page. The API checks a posted container in C (player.c container_ok: magic, version, layer, CRC-32); test_player.py posts every golden and malformed container to /api/playtest/progress and gets what the profile's \"server\" says."
@@ -3313,11 +3313,11 @@
       "kind": "profile",
       "owner": "world",
       "schema": "proto/verse/everglade-edits-v1.json",
-      "codec": "everglade/world/edits.coax",
-      "check": "coax/web/tool.sh everglade/world/edits-profile.coax proto/verse/everglade-edits-v1.json",
+      "codec": "metaverse/everglade/world/edits.coax",
+      "check": "coax/web/tool.sh metaverse/everglade/world/edits-profile.coax proto/verse/everglade-edits-v1.json",
       "step": "wave 2",
       "tests": [
-        "everglade/world/edits-profile.coax"
+        "metaverse/everglade/world/edits-profile.coax"
       ],
       "note": "Everglade's city edits, eg-edit 1 (docs/protocol/everglade-edits-v1.md): what an admin adds to the designed city, as text in doc.edits of the realm's published world. edits.coax writes and reads the list, the publish body and the API's answer for the pages (everglade-edit.coax, everglade-voice.coax), Aethyrforge (scene-cli.coax) and the guide (guide-route.coax). The room only notes that a list came (room-world.c) and the API stores the document unread."
     },
@@ -3326,17 +3326,17 @@
       "kind": "proto",
       "owner": "realm-authoring",
       "schema": "proto/openagents/verse/doc/v1alpha1/realm.proto#RealmDocument",
-      "codec": "metaverse-engine/editor/doc.coax",
-      "check": "coax/web/tool.sh metaverse-engine/editor/doc-goldens.coax proto/verse/realm-document-v1.json",
+      "codec": "metaverse/engine/editor/doc.coax",
+      "check": "coax/web/tool.sh metaverse/engine/editor/doc-goldens.coax proto/verse/realm-document-v1.json",
       "step": "E6",
       "files": [
         "proto/verse/realm-document-v1.json",
-        "apps/metaverse-web/myrealm.coax",
+        "metaverse/web/myrealm.coax",
         "apps/cli/realm.coax"
       ],
       "tests": [
         "proto/verse/realm-document-v1.json",
-        "metaverse-engine/editor/doc-goldens.coax",
+        "metaverse/engine/editor/doc-goldens.coax",
         "coax/web/api/tests/realm_doc_checks.coax",
         "coax/web/cli-journey-fixture.coax"
       ],
@@ -3353,18 +3353,18 @@
       "kind": "proto",
       "owner": "realm-authoring",
       "schema": "proto/openagents/verse/doc/v1alpha1/realm.proto#UndoStep",
-      "codec": "metaverse-engine/editor/edit.coax",
-      "check": "coax/web/tool.sh metaverse-engine/editor/doc-goldens.coax proto/verse/realm-document-v1.json",
+      "codec": "metaverse/engine/editor/edit.coax",
+      "check": "coax/web/tool.sh metaverse/engine/editor/doc-goldens.coax proto/verse/realm-document-v1.json",
       "step": "E6",
       "files": [
         "proto/verse/realm-document-v1.json",
-        "metaverse-engine/editor/doc.coax",
-        "apps/metaverse-web/myrealm.coax",
+        "metaverse/engine/editor/doc.coax",
+        "metaverse/web/myrealm.coax",
         "apps/cli/realm.coax"
       ],
       "tests": [
         "proto/verse/realm-document-v1.json",
-        "metaverse-engine/editor/doc-goldens.coax",
+        "metaverse/engine/editor/doc-goldens.coax",
         "coax/web/api/tests/realm_doc_checks.coax"
       ],
       "sql": [
@@ -3378,17 +3378,17 @@
       "kind": "proto",
       "owner": "realm-authoring",
       "schema": "proto/openagents/verse/doc/v1alpha1/record.proto",
-      "codec": "metaverse-engine/editor/record.coax",
-      "check": "coax/web/tool.sh metaverse-engine/editor/record-goldens.coax proto/verse/realm-record-v1.json",
+      "codec": "metaverse/engine/editor/record.coax",
+      "check": "coax/web/tool.sh metaverse/engine/editor/record-goldens.coax proto/verse/realm-record-v1.json",
       "step": "E11",
       "files": [
         "proto/verse/realm-record-v1.json",
         "apps/cli/realm.coax",
-        "apps/metaverse-web/myrealm.coax"
+        "metaverse/web/myrealm.coax"
       ],
       "tests": [
         "proto/verse/realm-record-v1.json",
-        "metaverse-engine/editor/record-goldens.coax",
+        "metaverse/engine/editor/record-goldens.coax",
         "coax/web/api/tests/realm_record_checks.coax"
       ],
       "sql": [
@@ -3415,41 +3415,41 @@
         "coax/web/api/test_realm_builder.py",
         "coax/web/api/tests/realm_record_checks.coax"
       ],
-      "note": "What coax/web/api/realms.c writes itself (#13250, E11 part 2; profile verse-doc): every refusal the route decides (the API's ErrorReply, through api-wire.coax), `page` added to an SQL answer (Paged: a visibility's as jsonb spells it, a make's and a fork's with no spaces), the card's answer (CardReply), a made realm's lines and a refusal's words for a caller that reads lines. realms.c calls the codec through realm-wire.generated.c and builds no body. The fixture holds the bytes the C wrote before. coax/web/api/realms.c is not in files yet: the bodies its SQL builds for the builder, the text lists and the edit routes have no row. realms.c is this row's route file since every reader is on a codec (#13250): coder realm play reads the spec's character lines through metaverse-engine/editor/spec.coax (coax/lib/media/realm_seat.coax, context realm-seat)."
+      "note": "What coax/web/api/realms.c writes itself (#13250, E11 part 2; profile verse-doc): every refusal the route decides (the API's ErrorReply, through api-wire.coax), `page` added to an SQL answer (Paged: a visibility's as jsonb spells it, a make's and a fork's with no spaces), the card's answer (CardReply), a made realm's lines and a refusal's words for a caller that reads lines. realms.c calls the codec through realm-wire.generated.c and builds no body. The fixture holds the bytes the C wrote before. coax/web/api/realms.c is not in files yet: the bodies its SQL builds for the builder, the text lists and the edit routes have no row. realms.c is this row's route file since every reader is on a codec (#13250): coder realm play reads the spec's character lines through metaverse/engine/editor/spec.coax (coax/lib/media/realm_seat.coax, context realm-seat)."
     },
     {
       "id": "realm-made-v1",
       "kind": "proto",
       "owner": "realm-authoring",
       "schema": "proto/openagents/verse/doc/v1alpha1/made.proto",
-      "codec": "metaverse-engine/editor/made.coax",
-      "check": "coax/web/tool.sh metaverse-engine/editor/made-goldens.coax proto/verse/realm-made-v1.json",
+      "codec": "metaverse/engine/editor/made.coax",
+      "check": "coax/web/tool.sh metaverse/engine/editor/made-goldens.coax proto/verse/realm-made-v1.json",
       "step": "E11",
       "files": [
         "proto/verse/realm-made-v1.json",
-        "apps/metaverse-web/builder.coax",
-        "apps/metaverse-web/myrealm.coax",
+        "metaverse/web/builder.coax",
+        "metaverse/web/myrealm.coax",
         "apps/cli/realm.coax"
       ],
       "tests": [
         "proto/verse/realm-made-v1.json",
-        "metaverse-engine/editor/made-goldens.coax",
+        "metaverse/engine/editor/made-goldens.coax",
         "coax/web/api/tests/realm_record_checks.coax"
       ],
-      "note": "A realm made or forked (#13250, E11 part 3; profile verse-doc): the answer of POST /api/playtest/realms and POST .../<slug>/fork as JSON (MadeReply: SQL's object and the page realms.c adds) and as ?as=lines text (written by coax/web/api/realm-wire.coax), and a fork's body (ForkRequest). made.coax reads both answers and writes the body; the builder (MAKE IT), My Realm (FORK) and the CLI (realm new, realm fork) call it. The fixture is a made realm's forks, held through the codec by made-goldens.coax, which also reads realm-wire.coax's lines goldens, and through the routes by realm_record_checks.coax. Since part 4 it also holds a built-in realm's fork pane: fork info's lines (GET .../<slug>/fork), a fork's publish (ForkPublishRequest, ForkPublishReply) and a built-in fork with its rules; Everglade's pane (apps/metaverse-web/old/v1/everglade-fork.coax) builds and reads all of them through made.coax."
+      "note": "A realm made or forked (#13250, E11 part 3; profile verse-doc): the answer of POST /api/playtest/realms and POST .../<slug>/fork as JSON (MadeReply: SQL's object and the page realms.c adds) and as ?as=lines text (written by coax/web/api/realm-wire.coax), and a fork's body (ForkRequest). made.coax reads both answers and writes the body; the builder (MAKE IT), My Realm (FORK) and the CLI (realm new, realm fork) call it. The fixture is a made realm's forks, held through the codec by made-goldens.coax, which also reads realm-wire.coax's lines goldens, and through the routes by realm_record_checks.coax. Since part 4 it also holds a built-in realm's fork pane: fork info's lines (GET .../<slug>/fork), a fork's publish (ForkPublishRequest, ForkPublishReply) and a built-in fork with its rules; Everglade's pane (metaverse/web/old/v1/everglade-fork.coax) builds and reads all of them through made.coax."
     },
     {
       "id": "realm-spec-v1",
       "kind": "profile",
       "owner": "realm-authoring",
       "schema": "proto/verse/realm-spec-v1.json",
-      "codec": "metaverse-engine/editor/spec.coax",
-      "check": "coax/web/tool.sh metaverse-engine/editor/spec-goldens.coax proto/verse/realm-spec-v1.json",
+      "codec": "metaverse/engine/editor/spec.coax",
+      "check": "coax/web/tool.sh metaverse/engine/editor/spec-goldens.coax proto/verse/realm-spec-v1.json",
       "step": "E11",
       "files": [
-        "apps/metaverse-web/myrealm.coax",
-        "apps/metaverse-web/myrealm/myrealm-site.coax",
-        "metaverse/edit/edit.coax",
+        "metaverse/web/myrealm.coax",
+        "metaverse/web/myrealm/myrealm-site.coax",
+        "metaverse/worlds/edit/edit.coax",
         "apps/cli/commands.coax",
         "apps/cli/realm.coax",
         "apps/cli/realm-play.coax",
@@ -3457,7 +3457,7 @@
       ],
       "tests": [
         "proto/verse/realm-spec-v1.json",
-        "metaverse-engine/editor/spec-goldens.coax",
+        "metaverse/engine/editor/spec-goldens.coax",
         "coax/web/api/tests/realm_record_checks.coax"
       ],
       "note": "A realm's spec (#13250, E11 part 5): GET /api/playtest/realms/<slug>, text a line each, written in SQL (verse.realm_edit_spec). The profile names all 28 lines. spec.coax is the one reader: it gives each line's kind and its fields, and My Realm (read_spec), the realm edit layer (redit_read, redit_read_rows) and the CLI (forge_spec_value, cli_edit_read_moves) take them from it; each kept its own line splitter before. The fixture holds seven specs as the server answers them (a made realm to its owner, after a save, to a visitor and to nobody, a fork, a hand-built realm); spec-goldens.coax reads every line through the reader and requires it back byte for byte from its fields, and realm_record_checks.coax asks the API for them. Two stand-ins write a spec for checks and are not products: coax/web/cli-journey-fixture.coax and coax/web/room/room-dev.coax."
@@ -3467,18 +3467,18 @@
       "kind": "profile",
       "owner": "realm-authoring",
       "schema": "proto/verse/realm-board-v1.json",
-      "codec": "metaverse-engine/editor/board.coax",
-      "check": "coax/web/tool.sh metaverse-engine/editor/board-goldens.coax proto/verse/realm-board-v1.json",
+      "codec": "metaverse/engine/editor/board.coax",
+      "check": "coax/web/tool.sh metaverse/engine/editor/board-goldens.coax proto/verse/realm-board-v1.json",
       "step": "E11",
       "files": [
         "proto/openagents/verse/doc/v1alpha1/builder.proto",
-        "apps/metaverse-web/builder.coax",
+        "metaverse/web/builder.coax",
         "apps/cli/commands.coax",
         "apps/cli/realm.coax"
       ],
       "tests": [
         "proto/verse/realm-board-v1.json",
-        "metaverse-engine/editor/board-goldens.coax",
+        "metaverse/engine/editor/board-goldens.coax",
         "coax/web/api/test_realm_builder.py"
       ],
       "note": "The realm builder (#13250, E11 part 6): the bodies of POST /api/playtest/realms/plan, /pick and /realms (MAKE IT) (builder.proto's PlanRequest, PickRequest, MakeRequest; profile verse-doc) and the board and the pick as ?as=lines answers them (SQL's verse.builder_lines; the profile names all 11 lines). board.coax writes every body and reads every line: the builder page (ask_plan, ask_pick, make_it, read_board, the pick's value, the setup a dropped document starts from) and the CLI (realm new's two bodies, cli_plan_board) call it; each built and split its own before. The fixture holds the requests as both send them and the answers as the server gives them; board-goldens.coax holds them through the codec and the descriptor, and test_realm_builder.py sends them to the API. The JSON answers (PlanReply, PickReply) have no reader in a product: every product asks for lines; the schema names them and the check holds their keys. plan/doc's body is finished by the page's host (browser glue: it adds the picked file's name and data to the setup board.coax wrote)."
@@ -3488,57 +3488,57 @@
       "kind": "proto",
       "owner": "realm-authoring",
       "schema": "proto/openagents/verse/doc/v1alpha1/edits.proto",
-      "codec": "metaverse-engine/editor/change.coax",
-      "check": "coax/web/tool.sh metaverse-engine/editor/change-goldens.coax proto/verse/realm-edits-v1.json",
+      "codec": "metaverse/engine/editor/change.coax",
+      "check": "coax/web/tool.sh metaverse/engine/editor/change-goldens.coax proto/verse/realm-edits-v1.json",
       "step": "E11",
       "files": [
         "proto/verse/realm-edits-v1.json",
-        "metaverse/edit/edit.coax",
-        "apps/metaverse-web/myrealm.coax",
+        "metaverse/worlds/edit/edit.coax",
+        "metaverse/web/myrealm.coax",
         "apps/cli/realm.coax"
       ],
       "tests": [
         "proto/verse/realm-edits-v1.json",
-        "metaverse-engine/editor/change-goldens.coax",
+        "metaverse/engine/editor/change-goldens.coax",
         "coax/web/api/tests/realm_record_checks.coax"
       ],
-      "note": "A realm's edits (#13250, E11 part 7; profile verse-doc): the bodies of POST .../<slug>/revise, /asks, /asks/<id>/done, /lore and /quest (and the same under .../edit-v1/ with the revision first), and what the server answers. /settings, /switch and /place went with #13514 (a row switched, the visitors' tools and a thing placed are world.edit.v1 edits); edits.proto keeps their messages, which no route takes now. change.coax writes every body: the realm edit layer (metaverse/edit/edit.coax), My Realm (a placed thing) and the CLI's edit verbs call it; each built its own before. The fixture holds the bodies as the pages and the CLI send them and the answers as the server gives them, held through the codec and the descriptor by change-goldens.coax and through the routes by realm_record_checks.coax. Three requests go to the planner's model (an ask, a revision, an ask marked done): the fixture holds their bodies only, and the lines an ask answers are the text lists' step. No product reads the JSON answers beyond their status, the revision (doc.coax's forge_read_reply) and whether a deletion deleted (forge_change_deleted). POST .../describe has no caller in a product (the builder sends the line with MAKE IT); the schema names it and the fixture holds it."
+      "note": "A realm's edits (#13250, E11 part 7; profile verse-doc): the bodies of POST .../<slug>/revise, /asks, /asks/<id>/done, /lore and /quest (and the same under .../edit-v1/ with the revision first), and what the server answers. /settings, /switch and /place went with #13514 (a row switched, the visitors' tools and a thing placed are world.edit.v1 edits); edits.proto keeps their messages, which no route takes now. change.coax writes every body: the realm edit layer (metaverse/worlds/edit/edit.coax), My Realm (a placed thing) and the CLI's edit verbs call it; each built its own before. The fixture holds the bodies as the pages and the CLI send them and the answers as the server gives them, held through the codec and the descriptor by change-goldens.coax and through the routes by realm_record_checks.coax. Three requests go to the planner's model (an ask, a revision, an ask marked done): the fixture holds their bodies only, and the lines an ask answers are the text lists' step. No product reads the JSON answers beyond their status, the revision (doc.coax's forge_read_reply) and whether a deletion deleted (forge_change_deleted). POST .../describe has no caller in a product (the builder sends the line with MAKE IT); the schema names it and the fixture holds it."
     },
     {
       "id": "realm-lists-v1",
       "kind": "profile",
       "owner": "realm-authoring",
       "schema": "proto/verse/realm-lists-v1.json",
-      "codec": "metaverse-engine/editor/lists.coax",
-      "check": "coax/web/tool.sh metaverse-engine/editor/lists-goldens.coax proto/verse/realm-lists-v1.json",
+      "codec": "metaverse/engine/editor/lists.coax",
+      "check": "coax/web/tool.sh metaverse/engine/editor/lists-goldens.coax proto/verse/realm-lists-v1.json",
       "step": "E11",
       "files": [
-        "metaverse-engine/editor/listed.coax",
-        "metaverse/edit/edit.coax",
-        "apps/metaverse-web/og.coax",
-        "metaverse/edit/realm-page.coax"
+        "metaverse/engine/editor/listed.coax",
+        "metaverse/worlds/edit/edit.coax",
+        "metaverse/web/og.coax",
+        "metaverse/worlds/edit/realm-page.coax"
       ],
       "tests": [
         "proto/verse/realm-lists-v1.json",
-        "metaverse-engine/editor/lists-goldens.coax",
+        "metaverse/engine/editor/lists-goldens.coax",
         "coax/web/api/tests/realm_record_checks.coax",
         "coax/web/api/test_realm_builder.py"
       ],
-      "note": "A realm's other text answers (#13250, E11 part 8), written in SQL: the feature list (GET .../asks), what an ask, a revision and a dropped document answer, the edit panes (lore, quests), the proposals, the listed realms (GET /realms/listed), the made realms' rows for /og (GET /realms/made) and the card's want. lists.coax reads the asks, the panes and the proposals for the realm edit layer (which read them itself before); listed.coax (moved from apps/metaverse-web/realms-listed.coax, its rules unchanged) reads the listed answer for the list page, and its listed_field reads a row's fields for the /og page's made rows; a board's rows are spec.coax's. The CLI prints these lists as they come and reads nothing from them. The fixture holds each as the server answers it; the ask's and the revision's answers need the planner's model and are made by test_realm_builder.py. Not on a codec: the card's want (\"want\" or \"no\") is read by coax/web/card.js, browser glue that then takes the picture and posts a JPEG. coax/web/card.js compares the card's want with the one word \"want\" in the browser: host glue, not a second parser; the word is pinned here."
+      "note": "A realm's other text answers (#13250, E11 part 8), written in SQL: the feature list (GET .../asks), what an ask, a revision and a dropped document answer, the edit panes (lore, quests), the proposals, the listed realms (GET /realms/listed), the made realms' rows for /og (GET /realms/made) and the card's want. lists.coax reads the asks, the panes and the proposals for the realm edit layer (which read them itself before); listed.coax (moved from metaverse/web/realms-listed.coax, its rules unchanged) reads the listed answer for the list page, and its listed_field reads a row's fields for the /og page's made rows; a board's rows are spec.coax's. The CLI prints these lists as they come and reads nothing from them. The fixture holds each as the server answers it; the ask's and the revision's answers need the planner's model and are made by test_realm_builder.py. Not on a codec: the card's want (\"want\" or \"no\") is read by coax/web/card.js, browser glue that then takes the picture and posts a JPEG. coax/web/card.js compares the card's want with the one word \"want\" in the browser: host glue, not a second parser; the word is pinned here."
     },
     {
       "id": "engine-pin-manifest-v1",
       "kind": "profile",
       "owner": "realm-authoring",
-      "schema": "metaverse-engine/editor/publish.coax#engine",
-      "codec": "metaverse-engine/editor/publish.coax",
-      "check": "coax/bin/coax test metaverse-engine/editor/publish.coax --library",
+      "schema": "metaverse/engine/editor/publish.coax#engine",
+      "codec": "metaverse/engine/editor/publish.coax",
+      "check": "coax/bin/coax test metaverse/engine/editor/publish.coax --library",
       "step": "E6",
       "files": [
         "coax/web/api/tests/realm_engine_pin.sql"
       ],
       "tests": [
-        "metaverse-engine/editor/publish.coax",
+        "metaverse/engine/editor/publish.coax",
         "coax/web/api/tests/realm_engine_pin.sql",
         "coax/web/api/tests/realm_engine_pin.coax"
       ],
@@ -3552,8 +3552,8 @@
       "kind": "profile",
       "owner": "engine",
       "schema": "proto/aethyr/physics-lab-v1.json",
-      "codec": "metaverse-engine/lab/physics-record.coax",
-      "check": "coax/web/tool.sh metaverse-engine/lab/physics-lab-profile.coax proto/aethyr/physics-lab-v1.json",
+      "codec": "metaverse/engine/lab/physics-record.coax",
+      "check": "coax/web/tool.sh metaverse/engine/lab/physics-lab-profile.coax proto/aethyr/physics-lab-v1.json",
       "step": "E1",
       "note": "Aethyr Physics Lab LABIN001/LABOUT01 binary records (160-byte input header, 104-byte body table, 180-step/30-sample output snapshots; #13244)."
     },
@@ -3569,7 +3569,7 @@
         "proto/verse/realm-seat-v1alpha1.json",
         "coax/web/api/seat-wire.coax",
         "apps/cli/realm-play.coax",
-        "metaverse/edit/agent.coax",
+        "metaverse/worlds/edit/agent.coax",
         "coax/web/agent/seat-runner-wire.coax",
         "coax/web/agent/seat-runner.c",
         "coax/web/agent/seat.coax",
@@ -3585,7 +3585,7 @@
       "sql": [
         "coax/web/api/migrations/0110_realm_seats.sql"
       ],
-      "note": "A seat in a running realm (#13250, E11; the feature is #12655; profile api-routes): the bodies of POST /api/playtest/seats (OpenRequest, Grant), GET /api/playtest/seats (SeatsReply), .../keep (Kept) and .../close (Closed), and what the API sends the runner that holds a hosted seat's page (RunnerOpen, RunnerAct, RunnerClose), and the first line the runner hands the seat's own process (SeatStart). The server builds the grant, the list and the act in SQL as jsonb's text; realm_seat_wire.coax writes and reads the same bytes. seats.c calls the codec through seat-wire.generated.c (coax/web/api/seat-wire.coax, which adds the API's ErrorReply from api-wire.coax) and builds no body. One fixture, taken from a running API: seat-wire-goldens.coax holds it through the codec, and test_room.py requires the API's bytes to be the fixture's and runs each through the same check (--read). A hand codec: jsonb's key order and spacing. The CLI (openagents realm play, apps/cli/realm-play.coax) and the realm's YOUR AGENT pane (metaverse/edit/agent.coax) write the open body and read the grant through the codec. The runner (coax/web/agent/seat-runner.c) reads its three bodies, writes the seat's first line, {\"closed\":true} and its refusals through seat-runner-wire.c (coax/web/agent/seat-runner-wire.coax) and parses nothing itself; oa-seat (coax/web/agent/seat.coax) reads the first line through the codec; test_room.py holds a running runner to the fixture too. The action of .../act (Action) and the observation it answers (Observation, Near) are the codec's as well: seatw_action_json and seatw_read_action, seatw_obs_json and seatw_read_obs. The CLI and the page write an action and read an observation through it, the seat (coax/lib/media/realm_seat.coax) reads the action and writes the observation, and the local stand-in runner (coax/web/local-origin.coax) does the same. The fixture's observations are lines a seat in a running realm printed in headless Chrome."
+      "note": "A seat in a running realm (#13250, E11; the feature is #12655; profile api-routes): the bodies of POST /api/playtest/seats (OpenRequest, Grant), GET /api/playtest/seats (SeatsReply), .../keep (Kept) and .../close (Closed), and what the API sends the runner that holds a hosted seat's page (RunnerOpen, RunnerAct, RunnerClose), and the first line the runner hands the seat's own process (SeatStart). The server builds the grant, the list and the act in SQL as jsonb's text; realm_seat_wire.coax writes and reads the same bytes. seats.c calls the codec through seat-wire.generated.c (coax/web/api/seat-wire.coax, which adds the API's ErrorReply from api-wire.coax) and builds no body. One fixture, taken from a running API: seat-wire-goldens.coax holds it through the codec, and test_room.py requires the API's bytes to be the fixture's and runs each through the same check (--read). A hand codec: jsonb's key order and spacing. The CLI (openagents realm play, apps/cli/realm-play.coax) and the realm's YOUR AGENT pane (metaverse/worlds/edit/agent.coax) write the open body and read the grant through the codec. The runner (coax/web/agent/seat-runner.c) reads its three bodies, writes the seat's first line, {\"closed\":true} and its refusals through seat-runner-wire.c (coax/web/agent/seat-runner-wire.coax) and parses nothing itself; oa-seat (coax/web/agent/seat.coax) reads the first line through the codec; test_room.py holds a running runner to the fixture too. The action of .../act (Action) and the observation it answers (Observation, Near) are the codec's as well: seatw_action_json and seatw_read_action, seatw_obs_json and seatw_read_obs. The CLI and the page write an action and read an observation through it, the seat (coax/lib/media/realm_seat.coax) reads the action and writes the observation, and the local stand-in runner (coax/web/local-origin.coax) does the same. The fixture's observations are lines a seat in a running realm printed in headless Chrome."
     },
     {
       "id": "api-error-v1alpha1",
@@ -3656,8 +3656,8 @@
       "kind": "proto",
       "owner": "realms",
       "schema": "proto/openagents/metareal/haunt/v1alpha1/haunt.proto",
-      "codec": "metaverse/haunt.coax",
-      "check": "metaverse/test_haunt.sh",
+      "codec": "metaverse/worlds/haunt.coax",
+      "check": "metaverse/worlds/test_haunt.sh",
       "step": "S1",
       "note": "Haunted House save and scene. Generated codec from proto/descriptors/haunt.pb."
     },
@@ -3666,8 +3666,8 @@
       "kind": "proto",
       "owner": "room-session",
       "schema": "proto/openagents/voice/v1alpha1/voice.proto#Frame",
-      "codec": "metaverse-engine/net/voice-wire.coax",
-      "check": "coax/bin/coax test metaverse-engine/net/voice-wire.coax",
+      "codec": "metaverse/engine/net/voice-wire.coax",
+      "check": "coax/bin/coax test metaverse/engine/net/voice-wire.coax",
       "step": "S1",
       "note": "One voice Frame per WebSocket binary message. Generated codec from proto/descriptors/voice.pb."
     },
@@ -3676,8 +3676,8 @@
       "kind": "proto",
       "owner": "realms",
       "schema": "proto/openagents/metareal/home/v1alpha1/home.proto#HomeConfiguration",
-      "codec": "metaverse/home.coax",
-      "check": "python3 metaverse/test_home.py",
+      "codec": "metaverse/worlds/home.coax",
+      "check": "python3 metaverse/worlds/test_home.py",
       "step": "S1",
       "files": [
         "proto/openagents/engine/v1/hud.proto"
@@ -3731,20 +3731,20 @@
       "kind": "proto",
       "owner": "room-session",
       "schema": "proto/openagents/api/v1alpha1/rooms.proto#RoomsList",
-      "codec": "metaverse-engine/net/rooms-list.coax",
+      "codec": "metaverse/engine/net/rooms-list.coax",
       "check": "coax/web/tool.sh coax/web/room/rooms-list-profile.coax proto/verse/api-routes-v1alpha1.json",
       "step": "E8",
       "files": [
         "coax/web/room/room-relay.coax"
       ],
-      "note": "GET /api/playtest/rooms/SLUG's answer. A room server writes it through the codec (rm_rooms) and the page reads join and with_full through it (apps/metaverse-web/old/v1/everglade-join.coax); the API builds the same members in SQL (verse.room_list). The fixture holds a --dev room's answers and the API's: the profile writes the room's again for the same bytes and reads both, and routes-goldens.coax holds both to RoomsList (#13250)."
+      "note": "GET /api/playtest/rooms/SLUG's answer. A room server writes it through the codec (rm_rooms) and the page reads join and with_full through it (metaverse/web/old/v1/everglade-join.coax); the API builds the same members in SQL (verse.room_list). The fixture holds a --dev room's answers and the API's: the profile writes the room's again for the same bytes and reads both, and routes-goldens.coax holds both to RoomsList (#13250)."
     },
     {
       "id": "dev-api-stand-in-v1",
       "kind": "proto",
       "owner": "room-session",
       "schema": "proto/openagents/api/v1alpha1/room_dev.proto",
-      "codec": "metaverse-engine/session/player-answers.coax",
+      "codec": "metaverse/engine/session/player-answers.coax",
       "check": "coax/web/tool.sh coax/web/room/dev-api-profile.coax proto/verse/api-routes-v1alpha1.json",
       "step": "E11",
       "files": [
@@ -4054,19 +4054,19 @@
       "kind": "profile",
       "owner": "engine",
       "schema": "proto/verse/anime-director-v1.json",
-      "codec": "metaverse-engine/anim/direction-select.coax",
+      "codec": "metaverse/engine/anim/direction-select.coax",
       "check": "coax/web/tool.sh coax/web/api/anime-director-profile.coax proto/verse/anime-director-v1.json",
       "step": "E11",
       "files": [
         "coax/web/api/anime-director-profile.coax",
-        "metaverse-engine/anim/direction.coax",
+        "metaverse/engine/anim/direction.coax",
         "apps/cli/labs-anim-direct.coax",
-        "metaverse/animlab/direct.coax",
-        "apps/metaverse-web/labs/animationlab-face.c"
+        "metaverse/worlds/animlab/direct.coax",
+        "metaverse/web/labs/animationlab-face.c"
       ],
       "tests": [
         "coax/web/api/anime-director-profile.coax",
-        "metaverse-engine/anim/direction-select-checks.coax"
+        "metaverse/engine/anim/direction-select-checks.coax"
       ],
       "note": "The animation director, POST /api/playtest/labs/anim/direct (#13250): anim.direct.request.v1 and anim.direct.reply.v1 (AnimeLabsAnimDirectPostRequest, AnimeLabsAnimDirectPost and AnimDirection in proto/openagents/api/v1alpha1/anime.proto). direction-select.coax reads the request (ads_input), writes the reply (ads_finish) and reads it (ads_reply_read); the CLI (openagents labs anim direct) and the old Animation Lab page (labs/animationlab-face.c, through al_direct_* and ads_reply) read through it. The fixture file also holds the anime director's real answers and requests. The request is still written in direction.coax (ad_request), which needs the scene project."
     },
@@ -4108,7 +4108,7 @@
         "proto/openagents/engine/v1/control.proto",
         "proto/openagents/engine/v1/state.proto"
       ],
-      "note": "Scene, agent, control, state and assets: tests and tools only. hud.proto is not here: metaverse/home.coax writes its HudInvocation."
+      "note": "Scene, agent, control, state and assets: tests and tools only. hud.proto is not here: metaverse/worlds/home.coax writes its HudInvocation."
     },
     {
       "id": "openagents.verse.presence.v1alpha1",
@@ -4273,7 +4273,7 @@
       "check": "coax/web/tool.sh coax/lib/agent/session/stream-goldens.coax proto/coder/stream-v1.json",
       "files": [
         "proto/coder/stream-v1.json",
-        "metaverse/aethyrforge/chat.coax"
+        "metaverse/worlds/aethyrforge/chat.coax"
       ],
       "tests": [
         "proto/coder/stream-v1.json",
@@ -4624,7 +4624,7 @@
       "files": [
         "proto/coder/local-inventory-v1.json",
         "coax/lib/agent/observe/processes.coax",
-        "metaverse/aethyrforge/setup.coax"
+        "metaverse/worlds/aethyrforge/setup.coax"
       ],
       "tests": [
         "proto/coder/local-inventory-v1.json",
@@ -4642,7 +4642,7 @@
       "step": "C7",
       "files": [
         "apps/cli/models.coax",
-        "metaverse/aethyrforge/setup.coax"
+        "metaverse/worlds/aethyrforge/setup.coax"
       ],
       "tests": [
         "proto/coder/local-inventory-v1.json",
@@ -5147,11 +5147,11 @@
       "kind": "profile",
       "owner": "realm-authoring",
       "schema": "proto/aethyrforge/scene-session-v1.schema.json",
-      "codec": "metaverse/aethyrforge/scene-session.coax",
-      "check": "coax/web/tool.sh metaverse/aethyrforge/scene-session-profile.coax proto/aethyrforge/scene-session-v1.schema.json",
+      "codec": "metaverse/worlds/aethyrforge/scene-session.coax",
+      "check": "coax/web/tool.sh metaverse/worlds/aethyrforge/scene-session-profile.coax proto/aethyrforge/scene-session-v1.schema.json",
       "step": "E1",
       "tests": [
-        "metaverse/aethyrforge/scene-session-profile.coax"
+        "metaverse/worlds/aethyrforge/scene-session-profile.coax"
       ],
       "note": "Sources/app.m writes it through fs_session_put (chat-face.c fgc_scene_session); scene-cli.coax reads it through fs_session (#13244)."
     },
@@ -5160,11 +5160,11 @@
       "kind": "profile",
       "owner": "realm-authoring",
       "schema": "proto/aethyrforge/npcs-v1.schema.json",
-      "codec": "metaverse-engine/editor/npc-document.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/npc-document-profile.coax proto/aethyrforge/npcs-v1.schema.json",
+      "codec": "metaverse/engine/editor/npc-document.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/npc-document-profile.coax proto/aethyrforge/npcs-v1.schema.json",
       "step": "E1",
       "tests": [
-        "metaverse-engine/tools/npc-document-profile.coax"
+        "metaverse/engine/tools/npc-document-profile.coax"
       ],
       "note": "The authored NPC document, written and read by fnd_write and fnd_read (#13244)."
     },
@@ -5173,8 +5173,8 @@
       "kind": "profile",
       "owner": "realm-authoring",
       "schema": "proto/coder/voice-input-v1.schema.json",
-      "codec": "metaverse/aethyrforge/voice-coder.coax",
-      "check": "coax/web/tool.sh metaverse/aethyrforge/voice-coder-profile.coax proto/coder/voice-input-v1.schema.json",
+      "codec": "metaverse/worlds/aethyrforge/voice-coder.coax",
+      "check": "coax/web/tool.sh metaverse/worlds/aethyrforge/voice-coder-profile.coax proto/coder/voice-input-v1.schema.json",
       "step": "E1",
       "note": "The voice page posts it through fv_page_script's functions (Sources/app.m injects them through chat-face.c fgv_page_script); fv_message reads it (#13244)."
     },
@@ -5183,8 +5183,8 @@
       "kind": "profile",
       "owner": "realm-authoring",
       "schema": "proto/coder/microphone-capture-v1.schema.json",
-      "codec": "metaverse/aethyrforge/app.m",
-      "check": "coax/web/tool.sh metaverse/aethyrforge/microphone-capture-profile.coax proto/coder/microphone-capture-v1.schema.json",
+      "codec": "metaverse/worlds/aethyrforge/app.m",
+      "check": "coax/web/tool.sh metaverse/worlds/aethyrforge/microphone-capture-profile.coax proto/coder/microphone-capture-v1.schema.json",
       "step": "E1"
     },
     {
@@ -5192,16 +5192,16 @@
       "kind": "profile",
       "owner": "engine",
       "schema": "proto/aethyr/player-appearance-v1.json",
-      "codec": "metaverse-engine/character/character-appearance.coax",
-      "check": "coax/web/tool.sh metaverse-engine/tools/appearance-profile.coax proto/aethyr/player-appearance-v1.json",
+      "codec": "metaverse/engine/character/character-appearance.coax",
+      "check": "coax/web/tool.sh metaverse/engine/tools/appearance-profile.coax proto/aethyr/player-appearance-v1.json",
       "step": "E9",
       "tests": [
-        "metaverse-engine/tools/appearance-profile.coax"
+        "metaverse/engine/tools/appearance-profile.coax"
       ],
-      "note": "A player's look, class and level as ASCII text: CC2 (56 bytes), CC3 (57, with a class) and CC4 (58, with a level); the reader also takes CC1 (docs/protocol/player-appearance-v1.md). ca_save and ca_restore are the one writer and reader; Character Create, Everglade's join and the room's hello profile call them. The page hosts (coax/web/host.js, metaverse-engine/host/apple/PageHost.m) keep the text under this id as a storage key and pass it unread.",
+      "note": "A player's look, class and level as ASCII text: CC2 (56 bytes), CC3 (57, with a class) and CC4 (58, with a level); the reader also takes CC1 (docs/protocol/player-appearance-v1.md). ca_save and ca_restore are the one writer and reader; Character Create, Everglade's join and the room's hello profile call them. The page hosts (coax/web/host.js, metaverse/engine/host/apple/PageHost.m) keep the text under this id as a storage key and pass it unread.",
       "keys": [
         "coax/web/host.js",
-        "metaverse-engine/host/apple/PageHost.m"
+        "metaverse/engine/host/apple/PageHost.m"
       ]
     },
     {
@@ -5209,7 +5209,7 @@
       "kind": "local",
       "owner": "engine",
       "schema": "",
-      "codec": "metaverse-engine/host/build-pcm-assets.coax",
+      "codec": "metaverse/engine/host/build-pcm-assets.coax",
       "check": "",
       "step": "unaudited",
       "note": "Outside the two areas the compliance plan audited (Coder, Everglade). Registered so a new file that carries it fails; not reviewed for compliance."
@@ -5229,7 +5229,7 @@
       "kind": "local",
       "owner": "realms",
       "schema": "",
-      "codec": "metaverse/icecream/check-mesh-band-controls.coax",
+      "codec": "metaverse/worlds/icecream/check-mesh-band-controls.coax",
       "check": "",
       "step": "unaudited",
       "note": "Outside the two areas the compliance plan audited (Coder, Everglade). Registered so a new file that carries it fails; not reviewed for compliance."
@@ -5239,7 +5239,7 @@
       "kind": "local",
       "owner": "realms",
       "schema": "",
-      "codec": "metaverse/icecream/check_mesh_bands.py",
+      "codec": "metaverse/worlds/icecream/check_mesh_bands.py",
       "check": "",
       "step": "unaudited",
       "note": "Outside the two areas the compliance plan audited (Coder, Everglade). Registered so a new file that carries it fails; not reviewed for compliance."
@@ -5249,11 +5249,11 @@
       "kind": "local",
       "owner": "realms",
       "schema": "",
-      "codec": "metaverse/icecream/check-mesh-band-tooling.coax",
+      "codec": "metaverse/worlds/icecream/check-mesh-band-tooling.coax",
       "check": "",
       "step": "unaudited",
       "tests": [
-        "metaverse/icecream/check_mesh_bands.py"
+        "metaverse/worlds/icecream/check_mesh_bands.py"
       ],
       "note": "Outside the two areas the compliance plan audited (Coder, Everglade). Registered so a new file that carries it fails; not reviewed for compliance."
     },
@@ -5272,13 +5272,13 @@
       "kind": "local",
       "owner": "engine",
       "schema": "",
-      "codec": "metaverse-engine/host/recorded-source.coax",
+      "codec": "metaverse/engine/host/recorded-source.coax",
       "check": "",
       "step": "unaudited",
       "tests": [
-        "metaverse-engine/tools/stream-callback-browser.coax",
-        "metaverse-engine/tools/stream-trace-browser.coax",
-        "metaverse-engine/tools/stream-walk-faults.coax"
+        "metaverse/engine/tools/stream-callback-browser.coax",
+        "metaverse/engine/tools/stream-trace-browser.coax",
+        "metaverse/engine/tools/stream-walk-faults.coax"
       ],
       "note": "Outside the two areas the compliance plan audited (Coder, Everglade). Registered so a new file that carries it fails; not reviewed for compliance."
     },
@@ -5287,7 +5287,7 @@
       "kind": "local",
       "owner": "engine",
       "schema": "",
-      "codec": "metaverse-engine/tools/stream-trace-browser.coax",
+      "codec": "metaverse/engine/tools/stream-trace-browser.coax",
       "check": "",
       "step": "unaudited",
       "note": "Outside the two areas the compliance plan audited (Coder, Everglade). Registered so a new file that carries it fails; not reviewed for compliance."
@@ -5297,7 +5297,7 @@
       "kind": "local",
       "owner": "realm-authoring",
       "schema": "",
-      "codec": "metaverse/aethyrforge/linux-policy.coax",
+      "codec": "metaverse/worlds/aethyrforge/linux-policy.coax",
       "check": "",
       "step": "unaudited",
       "note": "Outside the two areas the compliance plan audited (Coder, Everglade). Registered so a new file that carries it fails; not reviewed for compliance."
@@ -5307,7 +5307,7 @@
       "kind": "local",
       "owner": "engine",
       "schema": "",
-      "codec": "metaverse-engine/tools/anim-echo-documents.coax",
+      "codec": "metaverse/engine/tools/anim-echo-documents.coax",
       "check": "",
       "step": "unaudited",
       "note": "Outside the two areas the compliance plan audited (Coder, Everglade). Registered so a new file that carries it fails; not reviewed for compliance."
@@ -5317,7 +5317,7 @@
       "kind": "local",
       "owner": "engine",
       "schema": "",
-      "codec": "metaverse-engine/tools/anim-import-io.coax",
+      "codec": "metaverse/engine/tools/anim-import-io.coax",
       "check": "",
       "step": "unaudited",
       "note": "Outside the two areas the compliance plan audited (Coder, Everglade). Registered so a new file that carries it fails; not reviewed for compliance."
@@ -5327,7 +5327,7 @@
       "kind": "local",
       "owner": "engine",
       "schema": "",
-      "codec": "metaverse-engine/tools/anim-retarget-io.coax",
+      "codec": "metaverse/engine/tools/anim-retarget-io.coax",
       "check": "",
       "step": "unaudited",
       "note": "Outside the two areas the compliance plan audited (Coder, Everglade). Registered so a new file that carries it fails; not reviewed for compliance."
@@ -5337,7 +5337,7 @@
       "kind": "local",
       "owner": "engine",
       "schema": "",
-      "codec": "metaverse-engine/tools/anim-retarget-io.coax",
+      "codec": "metaverse/engine/tools/anim-retarget-io.coax",
       "check": "",
       "step": "unaudited",
       "note": "Outside the two areas the compliance plan audited (Coder, Everglade). Registered so a new file that carries it fails; not reviewed for compliance."
@@ -5357,7 +5357,7 @@
       "kind": "local",
       "owner": "engine",
       "schema": "",
-      "codec": "metaverse-engine/anim/cut-document.coax",
+      "codec": "metaverse/engine/anim/cut-document.coax",
       "check": "",
       "step": "unaudited",
       "note": "Outside the two areas the compliance plan audited (Coder, Everglade). Registered so a new file that carries it fails; not reviewed for compliance."
@@ -5377,7 +5377,7 @@
       "kind": "local",
       "owner": "realms",
       "schema": "",
-      "codec": "metaverse/gpu/vk-realm.c",
+      "codec": "metaverse/worlds/gpu/vk-realm.c",
       "check": "",
       "step": "unaudited",
       "note": "Outside the two areas the compliance plan audited (Coder, Everglade). Registered so a new file that carries it fails; not reviewed for compliance."
@@ -5397,7 +5397,7 @@
       "kind": "local",
       "owner": "engine",
       "schema": "",
-      "codec": "metaverse-engine/tools/film-frames.coax",
+      "codec": "metaverse/engine/tools/film-frames.coax",
       "check": "",
       "step": "unaudited",
       "note": "Outside the two areas the compliance plan audited (Coder, Everglade). Registered so a new file that carries it fails; not reviewed for compliance."
@@ -5407,7 +5407,7 @@
       "kind": "local",
       "owner": "realm-authoring",
       "schema": "",
-      "codec": "metaverse/aethyrforge/setup.coax",
+      "codec": "metaverse/worlds/aethyrforge/setup.coax",
       "check": "",
       "step": "unaudited",
       "note": "Outside the two areas the compliance plan audited (Coder, Everglade). Registered so a new file that carries it fails; not reviewed for compliance."
@@ -5531,12 +5531,12 @@
       "kind": "local",
       "owner": "engine",
       "schema": "",
-      "codec": "metaverse-engine/anim/rig-document.coax",
+      "codec": "metaverse/engine/anim/rig-document.coax",
       "check": "",
       "step": "unaudited",
       "tests": [
-        "metaverse-engine/anim/write.coax",
-        "metaverse-engine/tools/anim-echo-documents.coax"
+        "metaverse/engine/anim/write.coax",
+        "metaverse/engine/tools/anim-echo-documents.coax"
       ],
       "note": "Outside the two areas the compliance plan audited (Coder, Everglade). Registered so a new file that carries it fails; not reviewed for compliance."
     },
@@ -5545,7 +5545,7 @@
       "kind": "local",
       "owner": "engine",
       "schema": "",
-      "codec": "metaverse-engine/tools/anim-layer-demo.coax",
+      "codec": "metaverse/engine/tools/anim-layer-demo.coax",
       "check": "",
       "step": "unaudited",
       "note": "Outside the two areas the compliance plan audited (Coder, Everglade). Registered so a new file that carries it fails; not reviewed for compliance."
@@ -5570,7 +5570,7 @@
       "step": "unaudited",
       "tests": [
         "apps/cli/project-review.coax",
-        "apps/metaverse-web/.dev/nostr/test.py",
+        "metaverse/web/.dev/nostr/test.py",
         "nostr/coax-nostr/ecdh-owned-guards/",
         "nostr/coax-nostr/ecdh-owned/build.py",
         "nostr/coax-nostr/ecdh-public-guards/",
@@ -5588,8 +5588,8 @@
         "nostr/coax-nostr/timing/run.py",
         "nostr/coax-nostr/total-field/prove.py",
         "coax/tests/unicode-tools/tables.py",
-        "metaverse/benchmarks/",
-        "metaverse/gpu/"
+        "metaverse/worlds/benchmarks/",
+        "metaverse/worlds/gpu/"
       ],
       "note": "The compiler's and its audit tools' evidence records. A family: every id that starts this way. Outside the two areas the compliance plan audited (Coder, Everglade). Registered so a new file that carries it fails; not reviewed for compliance."
     },
@@ -5598,11 +5598,11 @@
       "kind": "local",
       "owner": "engine",
       "schema": "",
-      "codec": "metaverse-engine/host/",
+      "codec": "metaverse/engine/host/",
       "check": "",
       "step": "unaudited",
       "tests": [
-        "metaverse/aethyrforge/"
+        "metaverse/worlds/aethyrforge/"
       ],
       "note": "The Aethyr host's check and build records. A family: every id that starts this way. Outside the two areas the compliance plan audited (Coder, Everglade). Registered so a new file that carries it fails; not reviewed for compliance."
     },
@@ -5611,13 +5611,13 @@
       "kind": "local",
       "owner": "engine",
       "schema": "",
-      "codec": "metaverse-engine/render/",
+      "codec": "metaverse/engine/render/",
       "check": "",
       "step": "unaudited",
       "tests": [
-        "metaverse/aethyrforge/",
+        "metaverse/worlds/aethyrforge/",
         "coax/web/host.js",
-        "metaverse/native/render-assets.coax"
+        "metaverse/worlds/native/render-assets.coax"
       ],
       "note": "The Aethyr renderer's package, asset and evidence records. A family: every id that starts this way. Outside the two areas the compliance plan audited (Coder, Everglade). Registered so a new file that carries it fails; not reviewed for compliance."
     },
@@ -5626,7 +5626,7 @@
       "kind": "local",
       "owner": "realm-authoring",
       "schema": "",
-      "codec": "metaverse/aethyrforge/",
+      "codec": "metaverse/worlds/aethyrforge/",
       "check": "",
       "step": "unaudited",
       "note": "The Metal host's plans and evidence records. A family: every id that starts this way. Outside the two areas the compliance plan audited (Coder, Everglade). Registered so a new file that carries it fails; not reviewed for compliance."
@@ -5636,7 +5636,7 @@
       "kind": "local",
       "owner": "engine",
       "schema": "",
-      "codec": "metaverse-engine/",
+      "codec": "metaverse/engine/",
       "check": "",
       "step": "unaudited",
       "note": "The streaming world's check records. A family: every id that starts this way. Outside the two areas the compliance plan audited (Coder, Everglade). Registered so a new file that carries it fails; not reviewed for compliance."
@@ -5646,7 +5646,7 @@
       "kind": "local",
       "owner": "engine",
       "schema": "",
-      "codec": "metaverse-engine/import/unreal/rig-io.coax",
+      "codec": "metaverse/engine/import/unreal/rig-io.coax",
       "check": "",
       "step": "unaudited",
       "note": "The character rig import's report beside a character it fitted onto our skeleton (#13651): its clips by role, which are hers and which ours, frames, metres a loop and how each stands. Written by rig-io.coax into the owner's private ~/.openagents/ only; read by people and the importer (#13648)."
@@ -5656,7 +5656,7 @@
       "kind": "local",
       "owner": "engine",
       "schema": "",
-      "codec": "metaverse-engine/import/unreal/plan.coax",
+      "codec": "metaverse/engine/import/unreal/plan.coax",
       "check": "",
       "step": "unaudited",
       "note": "An Unreal import's plan (#13648, the importer's spec section 4.2): the project, its revision, the maps, which folders are the project's, the engine's or refused, the invisible blockers admitted, the budget and pinned files. Written by people beside a game's tools; read by plan.coax up_admit, which refuses it whole."
@@ -5666,7 +5666,7 @@
       "kind": "local",
       "owner": "engine",
       "schema": "",
-      "codec": "metaverse-engine/",
+      "codec": "metaverse/engine/",
       "check": "",
       "step": "unaudited",
       "tests": [
@@ -5679,7 +5679,7 @@
       "kind": "local",
       "owner": "engine",
       "schema": "",
-      "codec": "metaverse-engine/anime/",
+      "codec": "metaverse/engine/anime/",
       "check": "",
       "step": "unaudited",
       "tests": [
@@ -5693,7 +5693,7 @@
       "kind": "local",
       "owner": "realm-tools",
       "schema": "",
-      "codec": "metaverse/tools/",
+      "codec": "metaverse/worlds/tools/",
       "check": "",
       "step": "unaudited",
       "note": "The Valley import tools' records. A family: every id that starts this way. Outside the two areas the compliance plan audited (Coder, Everglade). Registered so a new file that carries it fails; not reviewed for compliance."
@@ -5787,7 +5787,7 @@
       "files": [
         "coax/web/api/verse_packs.c",
         "coax/web/api/packs-wire.coax",
-        "metaverse-engine/host/private-pack.coax",
+        "metaverse/engine/host/private-pack.coax",
         "proto/verse/pack-session-v1alpha1.json"
       ],
       "tests": [
@@ -5795,7 +5795,7 @@
         "coax/web/api/packs-wire-goldens.coax",
         "coax/web/api/tests/verse_packs.coax"
       ],
-      "note": "A private packs session (#13250, E11; profile api-routes): what POST /api/metaverse/packs/<name> answers (and /api/verse/packs/<name>, its first name). verse_packs.c calls the codec through packs-wire.generated.c and builds no body (a refusal is the APIs ErrorReply); the native host reads the session through the codec (metaverse-engine/host/private-pack.coax hpk_private) and holds it to its own bounds. The page host (coax/web/host.js) reads the same members in the browser to fetch and open the bytes: host glue. The fixture holds what a running API answered; tests/verse_packs.coax reads every answer of a run through the codec and requires the same bytes back."
+      "note": "A private packs session (#13250, E11; profile api-routes): what POST /api/metaverse/packs/<name> answers (and /api/verse/packs/<name>, its first name). verse_packs.c calls the codec through packs-wire.generated.c and builds no body (a refusal is the APIs ErrorReply); the native host reads the session through the codec (metaverse/engine/host/private-pack.coax hpk_private) and holds it to its own bounds. The page host (coax/web/host.js) reads the same members in the browser to fetch and open the bytes: host glue. The fixture holds what a running API answered; tests/verse_packs.coax reads every answer of a run through the codec and requires the same bytes back."
     },
     {
       "id": "host-environment-app-rpc-v1alpha1",
@@ -6341,13 +6341,13 @@
       "kind": "profile",
       "owner": "engine",
       "schema": "proto/world/native-byte-storage-v1.json",
-      "codec": "metaverse-engine/host/byte-storage.coax",
-      "check": "coax/bin/coax test metaverse-engine/host/byte-storage.coax --library",
+      "codec": "metaverse/engine/host/byte-storage.coax",
+      "check": "coax/bin/coax test metaverse/engine/host/byte-storage.coax --library",
       "step": "new",
       "files": [
-        "metaverse-engine/host/apple/PageHost.m",
-        "metaverse/microduck/microduck-files.coax",
-        "apps/metaverse-web/microduck.coax"
+        "metaverse/engine/host/apple/PageHost.m",
+        "metaverse/worlds/microduck/microduck-files.coax",
+        "metaverse/web/microduck.coax"
       ],
       "tests": [],
       "note": "Native-width calls with the browser byte storage exact 16-byte little-endian reply envelope."
@@ -6506,7 +6506,7 @@
       "kind": "local",
       "owner": "realm-authoring",
       "schema": "",
-      "codec": "gamebuilder/",
+      "codec": "metaverse/gamebuilder/",
       "check": "",
       "step": "unaudited",
       "note": "GameBuilder wire and local record schemas migrated from ~/work/gamebuilder (#13854, #13855)."
@@ -6516,20 +6516,20 @@
       "kind": "local",
       "owner": "splice",
       "schema": "",
-      "codec": "metaverse/splice-bots/gamebuilder-port/splicebots-port.coax",
+      "codec": "metaverse/worlds/splice-bots/gamebuilder-port/splicebots-port.coax",
       "check": "",
       "step": "unaudited",
-      "note": "SpliceBots GameBuilder port record migrated into metaverse/splice-bots/gamebuilder-port/ (#13854)."
+      "note": "SpliceBots GameBuilder port record migrated into metaverse/worlds/splice-bots/gamebuilder-port/ (#13854)."
     },
     {
       "id": "gamebuilder.splicebots-project-port.v1",
       "kind": "local",
       "owner": "splice",
       "schema": "",
-      "codec": "metaverse/splice-bots/gamebuilder-port/splicebots-project.coax",
+      "codec": "metaverse/worlds/splice-bots/gamebuilder-port/splicebots-project.coax",
       "check": "",
       "step": "unaudited",
-      "note": "SpliceBots GameBuilder port record migrated into metaverse/splice-bots/gamebuilder-port/ (#13854)."
+      "note": "SpliceBots GameBuilder port record migrated into metaverse/worlds/splice-bots/gamebuilder-port/ (#13854)."
     },
     {
       "id": "openagents.agent.spec.v1",

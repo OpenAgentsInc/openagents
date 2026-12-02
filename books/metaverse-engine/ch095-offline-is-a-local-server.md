@@ -88,7 +88,7 @@ next to the 60 FPS rule of chapter 83.
 
 - The drift check (chapter 100) compares the offline page and a room page
   probe by probe. With one simulation, every probe holds at local latency.
-- The number of branches on room state in `apps/metaverse-web` falls to the
+- The number of branches on room state in `metaverse/web` falls to the
   few that choose a host.
 - The worker's tick fits its step on the phone throttle, and the page keeps
   60 FPS.

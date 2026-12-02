@@ -21,10 +21,10 @@ fi
 source_prefix=""
 [[ -z "${COAX_FAST_EDIT:-}" ]] || source_prefix="$source_root/"
 (cd "$source_root" && "$coax" c "${source_prefix}coax/web/room/room.coax" --library --header "$work/room.h") > "$work/room.c"
-# The controller's unit beside the room's (everglade-step.coax, with metaverse-engine/move/player.coax): Everglade II's
+# The controller's unit beside the room's (everglade-step.coax, with metaverse/engine/move/player.coax): Everglade II's
 # rooms step every seat with it on their land (room-world.c world2_*), as the page does. v1's city and
-# its units are the frozen build's (everglade/server/legacy/v1.sh, docs/decisions/0005, #13267).
-units=(everglade/shared/everglade-step.coax)
+# its units are the frozen build's (metaverse/everglade/server/legacy/v1.sh, docs/decisions/0005, #13267).
+units=(metaverse/everglade/shared/everglade-step.coax)
 for u in "${units[@]}"; do
   n="$(basename "$u" .coax)"
   (cd "$source_root" && "$coax" c "${source_prefix}$u" --library --header "$work/$n.h" > "$work/$n.c")
@@ -81,7 +81,7 @@ T="$here/third_party"
 quic=(-DNGTCP2_STATICLIB -DNGHTTP3_STATICLIB -I"$T/ngtcp2/lib/includes" -I"$T/ngtcp2/crypto/includes" -I"$T/nghttp3/lib/includes" -I"$T/picotls/include")
 cc -std=c11 -O2 -Wall -Wextra -D_DEFAULT_SOURCE "${quic[@]}" -c "$here/wt.c" -o "$work/wt.o"
 cc -std=c11 -O2 -Wall -Wextra -c "$here/room-crash.c" -o "$work/room-crash.o"   # crash capture (#13298)
-cc -std=c11 -O2 "${strict[@]}" -Wall -Wextra -D_DEFAULT_SOURCE -I"$work" -I"$here" -I"$root/metaverse/voice-host" "$here/room-host.c" "$root/metaverse/voice-host/ws.c" \
+cc -std=c11 -O2 "${strict[@]}" -Wall -Wextra -D_DEFAULT_SOURCE -I"$work" -I"$here" -I"$root/metaverse/worlds/voice-host" "$here/room-host.c" "$root/metaverse/worlds/voice-host/ws.c" \
   "${fast_flags[@]}" "$work/room-crash.o" "$work/room-world.o" "$work/room-math.o" "$work/wt.o" "$here/build/quic/libquic.a" "${objs[@]}" "${fast_objects[@]}" -lm -lcurl "${fast_libs[@]}" -o "$out"
 # the simulation calls none of the C library's (room-math.c's in their place)
 if nm -u "$out" | grep -E '^_?_*(sin|cos|tan|exp|log|pow)f?$|sincos'; then echo "build.sh: $out calls the C library's math above (room-math.c, #12893)" >&2; exit 1; fi

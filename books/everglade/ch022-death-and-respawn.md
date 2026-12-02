@@ -3,10 +3,10 @@
 > **Status: partly implemented.** Server-authoritative 0 HP transitions,
 > death-save timing on the 6-second SRD round, Short/Long Rest recovery
 > (`Z`/`z`), seat reset, and progress persistence live in
-> [`everglade/server/battle.coax`](../../everglade/server/battle.coax),
-> [`everglade/server/rest.coax`](../../everglade/server/rest.coax),
-> [`everglade/server/seat.coax`](../../everglade/server/seat.coax), and
-> [`everglade/server/progress.coax`](../../everglade/server/progress.coax). A standalone
+> [`metaverse/everglade/server/battle.coax`](../../metaverse/everglade/server/battle.coax),
+> [`metaverse/everglade/server/rest.coax`](../../metaverse/everglade/server/rest.coax),
+> [`metaverse/everglade/server/seat.coax`](../../metaverse/everglade/server/seat.coax), and
+> [`metaverse/everglade/server/progress.coax`](../../metaverse/everglade/server/progress.coax). A standalone
 > runnable book example and dedicated fade-in respawn animation capture remain
 > to be extracted.
 
@@ -23,7 +23,7 @@ owns Short and Long Rests so recovering HP and Hit Dice obeys the SRD clock.
 - How 0 HP triggers `RS_UNCONSCIOUS`, breaks Concentration, dismounts riders
   immediately, and ticks death saves on the SRD 6-second round.
 - How allies stabilize or heal a downed player before three failures accumulate.
-- How Short and Long Rests (`everglade/server/rest.coax`) verify that a player
+- How Short and Long Rests (`metaverse/everglade/server/rest.coax`) verify that a player
   is grounded and motionless on the room's own step before admitting recovery.
 - How respawn resets position, clears transient combat conditions, and records
   durable vitals through the checkpoint path ([chapter 13](ch013-coming-back.md)).
@@ -32,10 +32,10 @@ owns Short and Long Rests so recovering HP and Hit Dice obeys the SRD clock.
 
 | Piece | Role | Where |
 | --- | --- | --- |
-| 0 HP & death-save rules | SRD Unconscious, instant-death overflow, 6-second death saves, Concentration drop | [`everglade/server/battle.coax`](../../everglade/server/battle.coax), `rules/srd/hit-points.coax` |
-| Authoritative rests | `e2_rest_step`, `e2_rest_settled`, `e2_heard_rest` (`Z SEQ REQ` → `z SEQ CODE DICE`) | [`everglade/server/rest.coax`](../../everglade/server/rest.coax) |
-| Seat lifecycle & respawn | Seat spawn, reset, and departure cleanup | [`everglade/server/seat.coax`](../../everglade/server/seat.coax), [`everglade/server/seats.coax`](../../everglade/server/seats.coax) |
-| Progress & vitals carry | Carries XP, HP, and rest history across reconnects and checkpoints | [`everglade/server/progress.coax`](../../everglade/server/progress.coax) |
+| 0 HP & death-save rules | SRD Unconscious, instant-death overflow, 6-second death saves, Concentration drop | [`metaverse/everglade/server/battle.coax`](../../metaverse/everglade/server/battle.coax), `metaverse/rules/srd/hit-points.coax` |
+| Authoritative rests | `e2_rest_step`, `e2_rest_settled`, `e2_heard_rest` (`Z SEQ REQ` → `z SEQ CODE DICE`) | [`metaverse/everglade/server/rest.coax`](../../metaverse/everglade/server/rest.coax) |
+| Seat lifecycle & respawn | Seat spawn, reset, and departure cleanup | [`metaverse/everglade/server/seat.coax`](../../metaverse/everglade/server/seat.coax), [`metaverse/everglade/server/seats.coax`](../../metaverse/everglade/server/seats.coax) |
+| Progress & vitals carry | Carries XP, HP, and rest history across reconnects and checkpoints | [`metaverse/everglade/server/progress.coax`](../../metaverse/everglade/server/progress.coax) |
 
 ## The method
 
@@ -45,7 +45,7 @@ Although action turns run every 1.5 seconds ([chapter 18](ch018-turns-become-tim
 death saving throws remain on the SRD's 6-second round so a downed player gives
 allies a real 18-second window to reach them with *Cure Wounds* or *Healing
 Word*. Falling to 0 HP immediately ends Concentration and removes the seat from
-any mount (`everglade/server/riding.coax`), preventing a dead rider from
+any mount (`metaverse/everglade/server/riding.coax`), preventing a dead rider from
 floating on a flying dragon.
 
 ### Rests require server-observed stillness
@@ -71,7 +71,7 @@ frames (`e2_heard_old_rest`) are explicitly refused (`eg_refuse(..., "rest")`).
 
 ```shell
 coax/bin/coax test coax/web/room/room.coax --only "e2 rest" --steps 4000000000
-coax/bin/coax test --library rules/srd/timing-checks.coax
+coax/bin/coax test --library metaverse/rules/srd/timing-checks.coax
 ```
 
 ## What comes next

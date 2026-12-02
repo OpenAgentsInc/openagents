@@ -5,11 +5,11 @@
 > GameBuilder (`gamebuilder/`), and GameBuilder embeds directly inside
 > OpenAgents Desktop's right-side Metaverse pane
 > (`apps/openagents-desktop/page/metaversepane.coax`,
-> `gamebuilder/core/desktop-bridge.coax`, `#14043`–`#14045`, gated for Desktop
+> `metaverse/gamebuilder/core/desktop-bridge.coax`, `#14043`–`#14045`, gated for Desktop
 > packaging via `OA_PACK_METAVERSE`, `#14057`). Five live worlds publish on
 > `gamebuilder.org` (*Fated Dragon*, *SPLICEBOTS*, *Ice Cream Man*, *Scrappers
 > Arena*, and *The Whispering Spring*). Everglade's custom Coax modules live in
-> `everglade/` and `rules/srd/`. This chapter walks through the GameBuilder
+> `everglade/` and `metaverse/rules/srd/`. This chapter walks through the GameBuilder
 > workflow from a bare world and shows where Everglade drops down into Coax and
 > the Metaverse Engine.
 
@@ -213,16 +213,16 @@ When Everglade needs a new engine primitive—something any world can reuse—ru
 with `#test` checks in `OpenAgentsInc/openagents`, and open a pull request.
 
 Part II of this book is where Everglade drops down to Coax and the Metaverse
-Engine to build the glade's ground tiles (`everglade/world/ground.coax`),
-procedural forest (`everglade/world/forest.coax`, `plant.coax`), lighting
-(`everglade/world/environment.coax`) and exact colliders
-(`everglade/shared/move.coax`), checking each with `coax/bin/coax test`:
+Engine to build the glade's ground tiles (`metaverse/everglade/world/ground.coax`),
+procedural forest (`metaverse/everglade/world/forest.coax`, `plant.coax`), lighting
+(`metaverse/everglade/world/environment.coax`) and exact colliders
+(`metaverse/everglade/shared/move.coax`), checking each with `coax/bin/coax test`:
 
 ```sh
 coax/build.sh
-coax/bin/coax test --library everglade/world/forest.coax
-coax/bin/coax test --library everglade/world/plant.coax
-coax/bin/coax test --library everglade/shared/move.coax
+coax/bin/coax test --library metaverse/everglade/world/forest.coax
+coax/bin/coax test --library metaverse/everglade/world/plant.coax
+coax/bin/coax test --library metaverse/everglade/shared/move.coax
 ```
 
 ## Mistakes

@@ -2,7 +2,7 @@
 
 This page describes what a new player does in Everglade's first hour, alone,
 and what the room does when they fall. Everything here is rows of
-`everglade/content/everglade.content` and rules the room owns. The page draws
+`metaverse/everglade/content/everglade.content` and rules the room owns. The page draws
 it and asks. It decides nothing.
 
 ## The quests
@@ -32,7 +32,7 @@ for, and that offers another quest, is a link:
 - Dialogue 3 offers quest 3 (The road south).
 
 The room takes the offer only once the first quest has come to that talk
-(`eq_offer_open` in `everglade/model/content.coax`). So one talk hands in the
+(`eq_offer_open` in `metaverse/everglade/model/content.coax`). So one talk hands in the
 first quest and takes the next, and no one takes a later quest early. The page
 uses the same rule to decide when to show the Warden's prompt.
 
@@ -101,13 +101,13 @@ You lose nothing: your quests, bag, coin and XP are as they were. Spell slots
 and limited uses are not restored. At most it takes about 40 seconds from the
 fall to the wake.
 
-The room owns all of it (`ev_rise` in `everglade/server/progress.coax`). The
+The room owns all of it (`ev_rise` in `metaverse/everglade/server/progress.coax`). The
 page moves you when the room says so, as it does for a moderator's move.
 
 ## Prove it
 
 ```sh
-coax/remote/remote.sh run -- everglade/tools/loop-proof.sh 4 900 full
+coax/remote/remote.sh run -- metaverse/everglade/tools/loop-proof.sh 4 900 full
 ```
 
 It runs these in local `--dev` rooms, each in its own room, and prints

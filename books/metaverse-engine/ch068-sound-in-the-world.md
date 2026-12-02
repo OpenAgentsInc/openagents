@@ -6,7 +6,7 @@
 > `name gain pan [delay [lowpass]]`, and the host plays at most 16 at once
 > through Web Audio gain and stereo-panner nodes, after a one-pole lowpass for a
 > far source. Sound in space is built:
-> [`metaverse-engine/audio/space.coax`](../../metaverse-engine/audio/space.coax) gives a source's gain, pan,
+> [`metaverse/engine/audio/space.coax`](../../metaverse/engine/audio/space.coax) gives a source's gain, pan,
 > delay and lowpass from the camera, and Everglade places every effect with it. Nothing in it uses the OpenAgents Metaverse Engine's synthesizer on
 > the audio clock. One thing is qualified: a score rendered offline by
 > chapter 67, played through the host's graph, reaches the live output
@@ -80,7 +80,7 @@ rendered stream stays the same.
 ### Sound in space
 
 The distance law is now shared in
-[`audio/attenuation.coax`](../../metaverse-engine/audio/attenuation.coax): gain, last-fifth fade,
+[`audio/attenuation.coax`](../../metaverse/engine/audio/attenuation.coax): gain, last-fifth fade,
 propagation delay and lowpass. `audio/space.coax` adds camera-space pan;
 `audio/everglade-mix.coax` adds its flat-field pan. Both call the same law,
 so the world and Audio Lab no longer duplicate attenuation arithmetic.
@@ -122,7 +122,7 @@ music replays with the session.
   differ between browsers.
 - One profile is qualified
   ([record](../../docs/verification/aethyr-live-audio-2026-11-03.md),
-  check [`metaverse-engine/tests/live-audio.coax`](../../metaverse-engine/tests/live-audio.coax)): a
+  check [`metaverse/engine/tests/live-audio.coax`](../../metaverse/engine/tests/live-audio.coax)): a
   `promo-epic` render (1 s, seed 11) as a 16-bit WAV at the context's own
   rate, in headless, muted Chromium 152. Decoded, then through the host's
   gain and pan, it matches the Web Audio formula on the offline samples within
@@ -133,7 +133,7 @@ music replays with the session.
   the frame the context reported at the play call, the browser reported
   42.7 ms of base and output latency, and a burst of 20 lines held 16 voices.
   Other rates, compressed files and other browsers are outside this profile.
-- [`metaverse-engine/audio/space.coax`](../../metaverse-engine/audio/space.coax) gives a source's gain
+- [`metaverse/engine/audio/space.coax`](../../metaverse/engine/audio/space.coax) gives a source's gain
   (`1 / max(1, d / d_ref)`, faded to zero over the last fifth before a
   cutoff), its pan (the sine of its bearing in the view's x–z plane) and its
   delay (`d / 343` s, which the host adds to the voice's start). Its checks
@@ -150,15 +150,15 @@ music replays with the session.
   host's voice offline: at 1 kHz it keeps a 100 Hz tone and passes about a
   sixth of a 6 kHz one, as the filter's response says (0.995 and 0.169 at
   48 kHz).
-- [`metaverse-engine/audio/sfx.coax`](../../metaverse-engine/audio/sfx.coax) renders a game's effects
+- [`metaverse/engine/audio/sfx.coax`](../../metaverse/engine/audio/sfx.coax) renders a game's effects
   from recipes of layers (an oscillator or noise, a pitch sweep, an envelope
   and sweeping filters) to 16-bit WAV bytes, in integers, once, when the
   page's audio starts. Everglade renders 46 that way and hands them to the
-  host as `coaxial_sound_bank` (sources: [`SOURCES.md`](../../metaverse-engine/audio/SOURCES.md)).
-- Everglade (`apps/metaverse-web/old/v1/everglade-sound.coax`) plays its spells,
+  host as `coaxial_sound_bank` (sources: [`SOURCES.md`](../../metaverse/engine/audio/SOURCES.md)).
+- Everglade (`metaverse/web/old/v1/everglade-sound.coax`) plays its spells,
   fights, raid and town from the events every page receives, so another
   player's cast plays where it happens. A headless check,
-  [`metaverse-engine/tests/everglade-sound.coax`](../../metaverse-engine/tests/everglade-sound.coax), plays
+  [`metaverse/engine/tests/everglade-sound.coax`](../../metaverse/engine/tests/everglade-sound.coax), plays
   each spell kind in the page and checks its sounds, the gain and lowpass at 5,
   10 and 20 m, the pan to each side, the host's output in each channel, and
   that a piece of the town broken offline plays a stone. Offline, the page's
@@ -169,14 +169,14 @@ music replays with the session.
   line with the game time of the frame that sent it and renders the clip's
   stretch of them afterwards in an `OfflineAudioContext` through the same
   voices, so the sound track is in step with the frames.
-- `metaverse/voice.coax` resamples, levels, and gates microphone audio for voice
+- `metaverse/worlds/voice.coax` resamples, levels, and gates microphone audio for voice
   chat. It is a separate path from game sound.
 - The Metaverse Engine's synthesizer renders whole scores offline only
   ([chapter 67](ch067-scores-mixing-and-a-soundtrack.md)).
 
 ## The design in the Metaverse Engine
 
-- An `metaverse-engine/audio/stream.coax` module renders one block into a caller's
+- An `metaverse/engine/audio/stream.coax` module renders one block into a caller's
   view from a score's state, and carries the score's state from block to
   block: phases, envelopes, filters, and the reverb's delay lines.
 - The browser host gets an `AudioWorkletProcessor` that calls the wasm's
@@ -186,15 +186,15 @@ music replays with the session.
   browser host.
 - The native hosts get the same block function through the C platform layer
   (Core Audio on Apple platforms).
-- An `metaverse-engine/audio/space.coax` module computes the gain, pan, delay, and
+- An `metaverse/engine/audio/space.coax` module computes the gain, pan, delay, and
   filter for each source from the lens.
 - A score gets sections and stems as data, with the selection function
   supplied by the realm.
 
 ## What it builds
 
-- `metaverse-engine/audio/stream.coax`, `metaverse-engine/audio/space.coax`, and the stem and
-  section data in `metaverse-engine/audio/score.coax`.
+- `metaverse/engine/audio/stream.coax`, `metaverse/engine/audio/space.coax`, and the stem and
+  section data in `metaverse/engine/audio/score.coax`.
 - A thin worklet beside `coax/web/host.js`, and the matching native hook.
 - A chapter example that renders a session's sound in blocks and prints the
   hash of the samples.

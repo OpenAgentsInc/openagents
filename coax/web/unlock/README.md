@@ -19,7 +19,7 @@ readable in the page.
   encrypted under PBKDF2-SHA-256 (210,000 rounds) of the phrase. The gate
   script is added; the opener module is a separate content-named file.
 - **In the page** (`gate.ts`, then `page.ts`): the page's Coax code draws
-  everything you see (`apps/metaverse-web/ui.coax`): the access terminal,
+  everything you see (`metaverse/web/ui.coax`): the access terminal,
   the key prompt and the slides. These scripts only answer it through the
   Coax Native Web host (`coaxial` events in, `coaxial.send` out). A code sent from
   the terminal is checked against the entries; a phrase that matches
@@ -41,7 +41,7 @@ bun seal.ts keygen ~/work/.secrets/NAME.key          # prints the public key
 bun seal.ts deck.md --author AUTHOR.key --to RECIPIENT_PUBKEY
 # prints RELAY,EVENT_ID,RECIPIENT; then, in a gitignored env file or the environment:
 COAXIAL_UNLOCKS="PHRASE=RELAY,EVENT_ID,RECIPIENT"     # several: newlines or ;
-../deploy.sh ../../../apps/metaverse-web SERVICE
+../deploy.sh ../../../metaverse/web SERVICE
 bun test                                             # unlock.test.ts
 ```
 

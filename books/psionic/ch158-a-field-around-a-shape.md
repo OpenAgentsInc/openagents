@@ -31,7 +31,7 @@ The samplers draw from the counter-based generator `cr_draw` in
 [chapter 53](ch053-choosing-the-next-token.md) samples tokens with, so a seed
 fixes every point. The OpenAgents Metaverse Engine's spatial
 queries ([Metaverse Engine chapter 7](../../books/metaverse-engine/ch007-ask-the-world-where-things-are.md),
-[`query.coax`](../../metaverse-engine/physics/query.coax)) answer related questions about
+[`query.coax`](../../metaverse/engine/physics/query.coax)) answer related questions about
 boxes and capsules, but in binary32 world units and with first-hit rather
 than nearest-point semantics, so this chapter writes its own binary64
 geometry and uses the Metaverse Engine's design only as a model.

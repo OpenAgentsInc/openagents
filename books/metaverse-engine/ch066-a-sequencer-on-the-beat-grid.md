@@ -1,10 +1,10 @@
 # 66. A sequencer on the beat grid
 
-> Module: [metaverse-engine/audio/score.coax](../../metaverse-engine/audio/score.coax) (the grid, keys,
+> Module: [metaverse/engine/audio/score.coax](../../metaverse/engine/audio/score.coax) (the grid, keys,
 > chords, and patterns). Checks:
-> `coax/bin/coax test metaverse-engine/audio/score.coax --library` (34 checks, with
+> `coax/bin/coax test metaverse/engine/audio/score.coax --library` (34 checks, with
 > `synth.coax`'s) and
-> `coax/bin/coax mutate metaverse-engine/audio/score.coax --library --root-only` (206
+> `coax/bin/coax mutate metaverse/engine/audio/score.coax --library --root-only` (206
 > mutants: 195 killed, 11 marked equivalent, 0 survivors).
 
 Music is written in beats, and sound is played in samples. At 120 BPM and
@@ -36,7 +36,7 @@ sample(tick) = origin + ⌊tick × rate × 60 / (bpm × 960)⌋
 sample is at or after a given sample. Because `au_grid_sample` rounds down,
 the inverse rounds up: first to a tick, then to a multiple of the step.
 
-<!-- source: metaverse-engine/audio/score.coax grid -->
+<!-- source: metaverse/engine/audio/score.coax grid -->
 ```jai
 au_grid_sample :: (g: Grid, tick: int) -> int {
   return g.origin + tick * g.rate * 60 / (g.bpm * AU_PPQ);
@@ -79,7 +79,7 @@ and `root_lo` 46, one rule gives the promo's four chords: Dm, B♭, F, and C
 (the minor key's i, VI, III, and VII). The same rule voices A minor's Am and
 F for the first, smaller bed.
 
-<!-- source: metaverse-engine/audio/score.coax triad -->
+<!-- source: metaverse/engine/audio/score.coax triad -->
 ```jai
 au_triad :: (k: Key, degree: int, lo: int, root_lo: int) -> Chord {
   c: Chord;
@@ -100,7 +100,7 @@ can be a note offset or an accent. The value `AU_REST` plays nothing.
 each step that plays as a `Step`: the tick, the sample, the index counted
 from the first step, and the value.
 
-<!-- source: metaverse-engine/audio/score.coax sequence -->
+<!-- source: metaverse/engine/audio/score.coax sequence -->
 ```jai
 au_sequence :: (g: Grid, p: Pattern, from: int, end: int, out: [] Step) -> int {
   if p.step <= 0 || p.length < 1 || p.length > AU_PATTERN_MAX { return 0; }
@@ -123,11 +123,11 @@ array is full, and it returns how many steps it wrote.
 
 ## Run it
 
-The example [`metaverse-engine/examples/beat-grid.coax`](../../metaverse-engine/examples/beat-grid.coax)
+The example [`metaverse/engine/examples/beat-grid.coax`](../../metaverse/engine/examples/beat-grid.coax)
 prints the promo's sections on its grid, the four chords, and the first eight
 steps of the string ostinato:
 
-<!-- source: metaverse-engine/examples/beat-grid.coax example -->
+<!-- source: metaverse/engine/examples/beat-grid.coax example -->
 ```jai
 // The promo's grid: 120 BPM with beat 0 at 0.138 s (sample 6086). Its sections snap to
 // beats, D minor's i VI III VII are voiced from one rule, and the ostinato's first steps
@@ -154,7 +154,7 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run metaverse-engine/examples/beat-grid.coax
+coax/bin/coax run metaverse/engine/examples/beat-grid.coax
 ```
 
 ```text

@@ -1,14 +1,14 @@
 # 16. Spells and slots
 
 > **Status: partly implemented.** The SRD's 339 spell descriptions are imported
-> into [`rules/srd/data/`](../../rules/srd/data/README.md). The
+> into [`metaverse/rules/srd/data/`](../../metaverse/rules/srd/data/README.md). The
 > spells that Everglade's levels 1 to 6 use, cantrips through 3rd level, run
 > as effect programs in the shared rules, and
-> [`rules/srd/spell-coverage.coax`](../../rules/srd/spell-coverage.coax)
+> [`metaverse/rules/srd/spell-coverage.coax`](../../metaverse/rules/srd/spell-coverage.coax)
 > counts which ones. Casting under latency shares its reach, sight and refusal
 > words between the room and the page in
-> [`everglade/shared/cast-limits.coax`](../../everglade/shared/cast-limits.coax)
-> and [`everglade/server/casts.coax`](../../everglade/server/casts.coax) (#12790, #13267,
+> [`metaverse/everglade/shared/cast-limits.coax`](../../metaverse/everglade/shared/cast-limits.coax)
+> and [`metaverse/everglade/server/casts.coax`](../../metaverse/everglade/server/casts.coax) (#12790, #13267,
 > #13346); the retired v1 cast-bar constants below are retained only as a
 > historical reference.
 
@@ -31,14 +31,14 @@ game tells you which, with a reason icon over the bar.
 
 | Rule | Where |
 | --- | --- |
-| The spell text, pinned to the SRD PDF | `rules/srd/data/spells.coax`, `rules/srd/data/class-lists.coax` |
-| Which spells have an effect program | `rules/srd/spell-coverage.coax` |
-| Spells prepared per class and level | `RS_PREP_*` in [`rules/srd/spell-limits.coax`](../../rules/srd/spell-limits.coax) |
-| Verbal, Somatic and Material components | [`rules/srd/cast-components.coax`](../../rules/srd/cast-components.coax) |
-| Concentration | [`rules/srd/concentration.coax`](../../rules/srd/concentration.coax); its damage DC in `rules/srd/hit-points.coax` |
-| Rituals | [`rules/srd/ritual.coax`](../../rules/srd/ritual.coax) |
-| Whether an area includes its caster | [`rules/srd/area-origin.coax`](../../rules/srd/area-origin.coax) |
-| A spell's attack bonus and save DC | `rs_spell_attack` and `rs_spell_dc` in `rules/srd/engine.coax` |
+| The spell text, pinned to the SRD PDF | `metaverse/rules/srd/data/spells.coax`, `metaverse/rules/srd/data/class-lists.coax` |
+| Which spells have an effect program | `metaverse/rules/srd/spell-coverage.coax` |
+| Spells prepared per class and level | `RS_PREP_*` in [`metaverse/rules/srd/spell-limits.coax`](../../metaverse/rules/srd/spell-limits.coax) |
+| Verbal, Somatic and Material components | [`metaverse/rules/srd/cast-components.coax`](../../metaverse/rules/srd/cast-components.coax) |
+| Concentration | [`metaverse/rules/srd/concentration.coax`](../../metaverse/rules/srd/concentration.coax); its damage DC in `metaverse/rules/srd/hit-points.coax` |
+| Rituals | [`metaverse/rules/srd/ritual.coax`](../../metaverse/rules/srd/ritual.coax) |
+| Whether an area includes its caster | [`metaverse/rules/srd/area-origin.coax`](../../metaverse/rules/srd/area-origin.coax) |
+| A spell's attack bonus and save DC | `rs_spell_attack` and `rs_spell_dc` in `metaverse/rules/srd/engine.coax` |
 
 The data folder holds the full text of every spell, with its page, school,
 range, components and duration. An imported spell is text until an effect
@@ -81,7 +81,7 @@ cantrips and 1st- to 3rd-level spells have one.
 
 The cast rules for range, sight and time are one block of constants:
 
-<!-- source: everglade/shared/cast-limits.coax cast-reach -->
+<!-- source: metaverse/everglade/shared/cast-limits.coax cast-reach -->
 ```jai
 // ---- range and sight
 CR_SLACK :: 3.0;          // m past a spell's range at its start: where the page and the server have you differ a little
@@ -94,7 +94,7 @@ CR_LOW :: 1.2;            // m: a piece lower than this (a crate, a fence, a ben
 CR_NEAR :: 2.5;           // m: an aim this close needs no line of sight (a press aims 2 m ahead of you; the rest is the wire's cm and your pose)
 ```
 
-<!-- historical excerpt: apps/metaverse-web/old/v1/everglade-cast-rules.coax cast-rules -->
+<!-- historical excerpt: metaverse/web/old/v1/everglade-cast-rules.coax cast-rules -->
 ```jai
 // ---- time
 CR_WAIT :: 15;            // ticks (0.5 s, the room's EG_BANK) a cast waits for the inputs sent before it
@@ -112,7 +112,7 @@ CR_REPAIR_MOVE :: 0.6;     // m you may shift on its bar
 // What a Repair names: a group of the town's pieces (a building, a house, a 16 m cell of the palisade or
 // the streets: everglade-spells.coax sp_group), or an admin's placed thing i as CR_REPAIR_PLACED0 + i.
 CR_REPAIR_PLACED0 :: 100000;
-CR_PLACED_MAX :: 64;       // an admin's placed things at most (everglade/world/edits.coax EG_EDIT_MAX)
+CR_PLACED_MAX :: 64;       // an admin's placed things at most (metaverse/everglade/world/edits.coax EG_EDIT_MAX)
 ```
 
 ## A worked example: a Fireball
@@ -137,31 +137,31 @@ and makes the save too. Under Everglade's world profile, the Wizard is spared.
 
 ## The checks
 
-- `rules/srd/kit-spells-high-checks.coax`, `#test "Fireball p.131: a
+- `metaverse/rules/srd/kit-spells-high-checks.coax`, `#test "Fireball p.131: a
   20-foot-radius Sphere at a point within 150 feet, a Dex save for half of 8d6
   Fire, 1d6 more a slot level"`.
-- `rules/srd/shared-damage-checks.coax`, `#test "Fireball shares one
+- `metaverse/rules/srd/shared-damage-checks.coax`, `#test "Fireball shares one
   damage roll while each recipient makes its own save"`.
-- `rules/srd/area-origin.coax`, `#test "strict areas leave out only a
+- `metaverse/rules/srd/area-origin.coax`, `#test "strict areas leave out only a
   caster at an origin or named 'other than you'; the declared house rule spares
   it everywhere"`.
-- `rules/srd/component-checks.coax`, `#test "a gagged caster cannot cast
+- `metaverse/rules/srd/component-checks.coax`, `#test "a gagged caster cannot cast
   Healing Word and refusal preserves every resource"`.
-- `rules/srd/concentration-checks.coax`, `#test "a retained Stunned
+- `metaverse/rules/srd/concentration-checks.coax`, `#test "a retained Stunned
   effect ends the target's concentration and releases only its owned benefits
   immediately"`.
-- `rules/srd/spell-coverage.coax`, `#test "a source entry has an
+- `metaverse/rules/srd/spell-coverage.coax`, `#test "a source entry has an
   executor only when a canonical effect program maps to it"`.
-- `rules/srd/turn-order-checks.coax`, `#test "every executable spell's
+- `metaverse/rules/srd/turn-order-checks.coax`, `#test "every executable spell's
   timed duration and Concentration match the pinned source"`.
-- `everglade/client/client.coax`, `#test "Everglade II shows a matching
+- `metaverse/everglade/client/client.coax`, `#test "Everglade II shows a matching
   cast refusal over the hotbar and retires it after four seconds"` and `#test
   "Everglade II lifts the cooldown it predicted for a cast the room refused; an
   older cast's refusal changes nothing (#13046)"`.
 
 ```sh
-coax/bin/coax test --library rules/srd/kit-spells-high-checks.coax
-coax/bin/coax test --library rules/srd/shared-damage-checks.coax
+coax/bin/coax test --library metaverse/rules/srd/kit-spells-high-checks.coax
+coax/bin/coax test --library metaverse/rules/srd/shared-damage-checks.coax
 ```
 
 ## Mistakes

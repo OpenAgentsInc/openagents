@@ -1,11 +1,11 @@
 # 8. If you can see it, you can walk to it
 
 > **Status: partly implemented.** Everglade II's colliders are built in
-> [`everglade/shared/move.coax`](../../everglade/shared/move.coax)
+> [`metaverse/everglade/shared/move.coax`](../../metaverse/everglade/shared/move.coax)
 > from the same item list as the drawn pieces. Rock hulls are baked into
-> [`everglade/world/rock-hulls.coax`](../../everglade/world/rock-hulls.coax),
-> and the OpenAgents Metaverse Engine's [`metaverse-engine/physics/query.coax`](../../metaverse-engine/physics/query.coax) and
-> [`metaverse-engine/physics/collide.coax`](../../metaverse-engine/physics/collide.coax) resolve them. The page
+> [`metaverse/everglade/world/rock-hulls.coax`](../../metaverse/everglade/world/rock-hulls.coax),
+> and the OpenAgents Metaverse Engine's [`metaverse/engine/physics/query.coax`](../../metaverse/engine/physics/query.coax) and
+> [`metaverse/engine/physics/collide.coax`](../../metaverse/engine/physics/collide.coax) resolve them. The page
 > and the room server step you on the same code. This chapter names functions
 > and has no source listings yet.
 
@@ -35,7 +35,7 @@ invisible wall is a bug, not a design choice.
 `e2m_world` gathers the colliders near you each step: up to 48 trunks
 (`E2_NEAR_BODIES`) and 16 rocks (`E2_NEAR_HULLS`). The shared step,
 `eg_step_advance_among` in
-[`everglade/shared/everglade-step.coax`](../../everglade/shared/everglade-step.coax),
+[`metaverse/everglade/shared/everglade-step.coax`](../../metaverse/everglade/shared/everglade-step.coax),
 moves you among them. The page, NPC first aid and the room server call the same
 step, so the server agrees with what you see.
 
@@ -48,13 +48,13 @@ Pebbles, a few centimetres high, don't stop you.
 Every collider comes from the same item list and the same transform as the
 piece that the GPU draws. If a piece is left out of the pack, it is left out
 of the colliders by the same test. `e2_glade_kept` in
-[`everglade/world/forest.coax`](../../everglade/world/forest.coax) is that
+[`metaverse/everglade/world/forest.coax`](../../metaverse/everglade/world/forest.coax) is that
 test for the glade's own pieces. Both the pack tool and the colliders call it.
 
 ### A rock is its hull
 
 A rock's collider is the convex hull of its own mesh.
-`metaverse/tools/assets/everglade2_rock_hulls.coax` bakes the hulls from the
+`metaverse/worlds/tools/assets/everglade2_rock_hulls.coax` bakes the hulls from the
 Stylized Nature meshes into `rock-hulls.coax` (`E2_HULL_V`, `E2_HULL_F`). The
 page scales and turns each hull with its placed piece.
 
@@ -81,7 +81,7 @@ go.
 `collide_hulls` tests three slices, from your step height to your height. The
 walk test measures your distance from a hull's sides at the same heights
 (`e2t_side` in
-[`everglade/client/walk-test.coax`](../../everglade/client/walk-test.coax)):
+[`metaverse/everglade/client/walk-test.coax`](../../metaverse/everglade/client/walk-test.coax)):
 
 ```text
 slice i      height above your feet
@@ -102,7 +102,7 @@ across its top.
 
 ## The checks
 
-In `everglade/client/walk-test.coax`, through the real controller
+In `metaverse/everglade/client/walk-test.coax`, through the real controller
 step:
 
 - `#test "walking into the glade's mossy rock from three sides stops you at its
@@ -116,7 +116,7 @@ step:
 - `#test "you run the whole path, glade to clearing, down its middle, and nothing
   stops you"`, and the same a metre left and a metre right of the middle.
 
-In `everglade/shared/move.coax`:
+In `metaverse/everglade/shared/move.coax`:
 
 - `#test "each rock's hull is its mesh's: its bounds are the mesh's, every vertex
   inside every face"`.
@@ -125,15 +125,15 @@ In `everglade/shared/move.coax`:
 - `#test "every tree kind has a trunk sized to it"`.
 - `#test "a step past the edge slides along it, or stays where it started"`.
 
-In `everglade/world/forest.coax` and `everglade/client/client.coax`:
+In `metaverse/everglade/world/forest.coax` and `metaverse/everglade/client/client.coax`:
 
 - `#test "nothing of the glade's stands on the path out"`.
 - `#test "wherever you may not go on, thick woods stand: no edge on open
   ground"`.
 
 ```sh
-coax/bin/coax test --library everglade/client/walk-test.coax
-coax/bin/coax test --library everglade/shared/move.coax
+coax/bin/coax test --library metaverse/everglade/client/walk-test.coax
+coax/bin/coax test --library metaverse/everglade/shared/move.coax
 ```
 
 ## Mistakes

@@ -404,7 +404,7 @@ Home, login and world are one engine scene. What it uses:
 | Walls, floors, standing on and falling off blocks | `physics/query.coax` (`query_sweep`, `query_stand`) and `physics/collide.coax` (`collide_walls`) |
 | The blocks and the ball as rigid bodies: falling, resting, stacking, tipping, rolling, sleeping, pushed by the character | `physics/sim/bodies.coax`, added to the engine for this page, on its `rigid.coax`, `broad.coax`, `narrow.coax` and `contact.coax` |
 | A turned or tipped block and a ball as things the character meets | `physics/query.coax`'s hulls and capsules, `collide_hulls`, `collide_bodies` |
-| How it walks and jumps | `metaverse/splice-bots/rules/walk.coax`, the app's own rules (`coax/her.coax`) |
+| How it walks and jumps | `metaverse/worlds/splice-bots/rules/walk.coax`, the app's own rules (`coax/her.coax`) |
 | Drawing | `coax/web/host.js`: its background, shadow, scene, grass, bloom, post and stroke passes |
 
 **Units are metres. A grid square of the blocks is one metre**, so the page's
@@ -521,7 +521,7 @@ the world's view). The HUD (`web/hud.coax`) starts the entrance over each
 time the world's view comes up.
 
 **The cameras are the engine's.** All four are the one free orbit held to a
-kind's rules by `metaverse-engine/cam/kinds.coax` (added to the engine for
+kind's rules by `metaverse/engine/cam/kinds.coax` (added to the engine for
 this, openagents `119398bcb7`): `cam_kind_start` is where a type's orbit
 begins, which is where its entrance ends; `cam_kind_in` drops the input a
 fixed type does not take; `cam_kind_keep` puts a fixed type back on its look
@@ -544,7 +544,7 @@ drag. A finger never holds it. Third person keeps its drag (the engine's
 mouselook reframes the body over the shoulder, which this page's orbit does
 not do yet).
 
-The rules are the engine's (`metaverse-engine/cam/mouselook.coax`: when it is
+The rules are the engine's (`metaverse/engine/cam/mouselook.coax`: when it is
 wanted, what a press, Escape and a refusal mean, the turn for a pixel), held
 in `web/hud.coax` (`hud_mouse`, `hud_look_delta`, `hud_pointer_lock`, with a
 check). The page host (`coax/web/host.js`) asks the browser inside the click
@@ -938,7 +938,7 @@ things: 900 of 1000." once.
 **The cap, a thousand (2026-11-17, was 48 with 8 balls).** The engine's rigid
 body store holds 1,024 (`RIGID_BODIES`; the broad phase 1,024, its pairs
 16,384 a step, the contacts 2,048 a step). Measured natively (Apple silicon,
-release, `metaverse-engine/tools/bodies-bench.coax`): a physics step of 1,000
+release, `metaverse/engine/tools/bodies-bench.coax`): a physics step of 1,000
 resting things 0.32 ms, with 50 awake 0.36 ms, a pile of 200 awake 2.2 ms; at
 most four steps a frame, so a heavy pile slows the world rather than freezing
 the page. The HUD's frame with 1,000 resting things is about 0.45 ms natively;
@@ -1006,7 +1006,7 @@ a jump, and its feet stop parting the grass once it is 0.3 m clear of the
 ground. The chat's model is told `moving: flying` with the world.
 
 The rule is the engine's creative flight
-(`metaverse-engine/move/creative-fly.coax`, added for this, openagents
+(`metaverse/engine/move/creative-fly.coax`, added for this, openagents
 `71ca1e66c2`): the double press, the velocity asked, the landing. `hud_walk`
 sweeps that velocity against the things as it sweeps the walk. The glue
 tells the HUD the keys the moment they change, and the HUD counts each press
@@ -1103,7 +1103,7 @@ are the pinned ones (the engine's pack gate): a pack that is not exactly the
 one the page was built with is not drawn.
 
 **How they are drawn.** By the engine's painted surfaces
-(`metaverse-engine/render/shade/stylized-pack.coax`, added to the engine for
+(`metaverse/engine/render/shade/stylized-pack.coax`, added to the engine for
 this): a pack vertex is stood by a record as a kit part is, and its texture's
 colour is lit by the stylized look's own sun, shadow map, sky light, haze and
 film, in the same frame as the ground and the blocks. Everglade's glade draws
@@ -1748,7 +1748,7 @@ uses. The HUD eases between them.
 | Login | The same point from the same distance, leaned back 45 degrees |
 | World | The engine's free orbit round the character |
 
-**The orbit** is `metaverse-engine/cam/camera.coax` (`Orbit`), stepped the way
+**The orbit** is `metaverse/engine/cam/camera.coax` (`Orbit`), stepped the way
 Everglade steps it (`cam/chase.coax`). Nothing of it is written in this
 repository: `web/hud.coax` hands it the input, the character's feet and the
 blocks, and turns its shot into the frame's camera. Its numbers are the
@@ -2110,7 +2110,7 @@ Character Outfits - Fantasy** (`Outfits/Male_Ranger.gltf`, CC0 1.0), on the
 65-joint rig those outfits are made for, playing four clips from Quaternius'
 **Universal Animation Library** (CC0 1.0): idle, run, the jump's air loop and
 its landing. No texture is read. It is shaded as the engine's ghost
-(`metaverse-engine/render/ghost.coax`): see-through, cool, bright where its
+(`metaverse/engine/render/ghost.coax`): see-through, cool, bright where its
 surface turns away from the eye, blended over what is behind it and hidden by
 what is in front. It casts a soft shadow and parts the grass round its feet.
 It is never the private SPLICEBOTS pack.
@@ -2119,11 +2119,11 @@ Where it comes from, and what is the engine's:
 
 | Piece | Source |
 | --- | --- |
-| Mesh | The asset registry's `fantasy` package on this Mac (`~/.openagents/assets/originals/9415c92b.../source/Exports/glTF (Godot-Unreal)/Outfits/Male_Ranger.gltf`), read with the pinned tree's glTF reader (`metaverse/tools/humans/ph_gltf.coax`) |
-| Rig and clips | The `people` set of the pinned tree's `everglade/model/rigs.vrg` (the Quaternius Universal Base Characters' male skeleton; clips `idle`, `run`, `jump_loop`, `jump_land`) |
-| Pose arithmetic | The engine's `metaverse-engine/anim/pose.coax` (slerp, the cross-fade, the chain, the palette) |
-| Walk and jump | The app's rules: `metaverse/splice-bots/rules/walk.coax`, the same functions `coax/her.coax` calls (`sr_walk_step`, `sr_jump_press`, `sr_jump_advance`), with their own tuning |
-| Shading | The engine's ghost (`metaverse-engine/render/ghost.coax`) in the engine's scene pass |
+| Mesh | The asset registry's `fantasy` package on this Mac (`~/.openagents/assets/originals/9415c92b.../source/Exports/glTF (Godot-Unreal)/Outfits/Male_Ranger.gltf`), read with the pinned tree's glTF reader (`metaverse/worlds/tools/humans/ph_gltf.coax`) |
+| Rig and clips | The `people` set of the pinned tree's `metaverse/everglade/model/rigs.vrg` (the Quaternius Universal Base Characters' male skeleton; clips `idle`, `run`, `jump_loop`, `jump_land`) |
+| Pose arithmetic | The engine's `metaverse/engine/anim/pose.coax` (slerp, the cross-fade, the chain, the palette) |
+| Walk and jump | The app's rules: `metaverse/worlds/splice-bots/rules/walk.coax`, the same functions `coax/her.coax` calls (`sr_walk_step`, `sr_jump_press`, `sr_jump_advance`), with their own tuning |
+| Shading | The engine's ghost (`metaverse/engine/render/ghost.coax`) in the engine's scene pass |
 | Collision | The engine's (`physics/query.coax`, `physics/collide.coax`) |
 | Written here | The baker (`tools/ghost-bake.coax`), the baked file's reader, clip choice and CPU skinning (`web/ghost.coax`) |
 
@@ -2139,7 +2139,7 @@ a frame to the GPU); its triangles are a second store, sent once. To bake
 again:
 
 ```
-vendor/openagents/coax/web/tool.sh tools/ghost-bake.coax OUTFIT.gltf vendor/openagents/everglade/model/rigs.vrg web/ghost-data.coax [CELL_MM]
+vendor/openagents/coax/web/tool.sh tools/ghost-bake.coax OUTFIT.gltf vendor/openagents/metaverse/everglade/model/rigs.vrg web/ghost-data.coax [CELL_MM]
 ```
 
 The figure is 1.86 m to the top of its hood.
@@ -2263,8 +2263,8 @@ from a caller.
 ## Properties
 
 Everything about the world a person can tweak is a **property**: a row of the
-engine's registry (`metaverse-engine/state/tunables.coax` in the pinned tree;
-this world's rows are `metaverse-engine/state/world-tunables.coax`). A row has
+engine's registry (`metaverse/engine/state/tunables.coax` in the pinned tree;
+this world's rows are `metaverse/engine/state/world-tunables.coax`). A row has
 a path, a kind (on or off, a whole number, a number with a step, or one of a
 few names), a range, a default, a unit, a few words and one line of what it
 does. GameBuilder's own part is small: `web/props.coax` (what this world
@@ -2434,7 +2434,7 @@ up to the platform", "clear it"). How it happens:
 ## Things that fall and can be pushed
 
 Every block and ball is a rigid body in the engine's physics
-(`metaverse-engine/physics/sim/bodies.coax`, written for this page and
+(`metaverse/engine/physics/sim/bodies.coax`, written for this page and
 landed in the engine; `web/hud.coax` only uses it). Nothing about the
 physics is this page's own except the numbers below.
 

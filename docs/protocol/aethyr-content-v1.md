@@ -5,10 +5,10 @@ the document at start, and the OpenAgents Metaverse Engine edits it. Tracked in 
 (AAA P4.5).
 
 - Schema and fixtures: [`proto/aethyr/content-v1.json`](../../proto/aethyr/content-v1.json)
-- Codec and validator: `metaverse-engine/content/tables.coax` (`#authority`)
-- Everglade's tables: `everglade/content/everglade.content`, bound by
-  `everglade/model/content.coax` (`#authority`)
-- Editor: `metaverse-engine/editor/content-edit.coax`, on the Metaverse Engine's edit log
+- Codec and validator: `metaverse/engine/content/tables.coax` (`#authority`)
+- Everglade's tables: `metaverse/everglade/content/everglade.content`, bound by
+  `metaverse/everglade/model/content.coax` (`#authority`)
+- Editor: `metaverse/engine/editor/content-edit.coax`, on the Metaverse Engine's edit log
 
 ## The document
 
@@ -75,7 +75,7 @@ A document past a limit doesn't read.
 
 ## Everglade's tables
 
-`everglade/model/content.coax` names the tables Everglade needs and refuses a
+`metaverse/everglade/model/content.coax` names the tables Everglade needs and refuses a
 document with other tables or columns.
 
 | Table | Columns | Meaning |
@@ -114,11 +114,11 @@ Each edit is one step on the Metaverse Engine's edit log, with undo and redo. Th
 written at its next revision only when every table still holds its rules.
 
 ```sh
-coax/web/tool.sh metaverse-engine/tools/content-edit.coax everglade/content/everglade.content \
+coax/web/tool.sh metaverse/engine/tools/content-edit.coax metaverse/everglade/content/everglade.content \
   row creature '3|Bear|0|450' \
   row loot '5|3|0|100' \
   row spawn '3|3|2|2'
-coax/web/tool.sh everglade/model/tools/content-check.coax everglade/content/everglade.content --carry
+coax/web/tool.sh metaverse/everglade/model/tools/content-check.coax metaverse/everglade/content/everglade.content --carry
 ```
 
 Before the first edit after a release, keep the tables production runs, so
@@ -126,12 +126,12 @@ rooms can serve the pages still on them
 ([the previous pins](everglade-previous-pins.md), #13408):
 
 ```sh
-coax/web/tool.sh everglade/model/tools/content-check.coax everglade/content/everglade.content --keep
+coax/web/tool.sh metaverse/everglade/model/tools/content-check.coax metaverse/everglade/content/everglade.content --keep
 ```
 
-`--carry` also writes `everglade/content/shipped.coax`, the copy of the tables
+`--carry` also writes `metaverse/everglade/content/shipped.coax`, the copy of the tables
 that Everglade's page is built with (#13381), and
-`everglade/content/previous.coax`, the room's copy of the kept tables. Commit
+`metaverse/everglade/content/previous.coax`, the room's copy of the kept tables. Commit
 them with the tables. `coax/web/tool.sh everglade-parity` fails when a copy
 isn't its file's bytes.
 

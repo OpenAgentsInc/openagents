@@ -1,4 +1,0 @@
-// Moved 2026-11-11 to components/core/arwes/frames.coax, so a component can load it
-// (docs/audits/2026-11-11-chat-zero-base-audit.md, section 11). This file keeps the old path working.
-#load "../../coax/lib/ui_core/core/arwes/frames.coax";
-#load "hud.coax";   // what this file loaded before it moved; files that load it still get the HUD foundations

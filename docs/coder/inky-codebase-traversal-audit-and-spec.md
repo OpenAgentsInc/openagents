@@ -472,7 +472,7 @@ To close the four compiler-query gaps documented in `coax/lib/agent/intel/README
 ### 2.9 Root `AGENTS.md` Restoration & Thinking-Budget Defaults
 
 1. **Restore a lean, high-signal root `AGENTS.md` (`≤ 1.8 KB`):** Following the ETH Zurich empirical finding cited in `docs/coder/inky-avenues-from-other-projects.md` (bloated repo overviews hurt; short, specific non-standard facts help), restore root `AGENTS.md` from its accidental 0-byte state with strictly:
-   - Compact top-level subsystem map (10 lines: `apps/openagents-desktop/` = Swift + C + Coax UI, `coax/`, `psionic/`, `components/`, `metaverse-engine/`, `docs/`, `evals/`).
+   - Compact top-level subsystem map (10 lines: `apps/openagents-desktop/` = Swift + C + Coax UI, `coax/`, `psionic/`, `components/`, `metaverse/engine/`, `docs/`, `evals/`).
    - Non-standard Coax rules (exclusive `..<` ranges, no `let`/`const`/`fn`, `#authority` mutation gate, `coax/bin/coax test <file> --library`).
    - Pointer to `INVARIANTS.md` per-context index and git/push discipline.
    - Fits comfortably under `IK_WS_INSTR_MAX = 2560` without truncation.
@@ -494,7 +494,7 @@ To close the four compiler-query gaps documented in `coax/lib/agent/intel/README
 
 #### A. Offline Retrieval Benchmark (0 LLM Calls, Deterministic, Leak-Free)
 
-- **Git-History Mining:** Automatically mine 200 historical commits from `openagents` whose commit subject describes a user-visible behavior/bug without naming file paths, stratified across `apps/openagents-desktop/` (Swift+Coax), `psionic/` (C/Metal/CUDA), `coax/` (compiler/libs), and `metaverse-engine/`. Partition strictly into **Dev-120** and locked **Held-Out-80** (Ch 239/247).
+- **Git-History Mining:** Automatically mine 200 historical commits from `openagents` whose commit subject describes a user-visible behavior/bug without naming file paths, stratified across `apps/openagents-desktop/` (Swift+Coax), `psionic/` (C/Metal/CUDA), `coax/` (compiler/libs), and `metaverse/engine/`. Partition strictly into **Dev-120** and locked **Held-Out-80** (Ch 239/247).
 - **Behavioral Plain-English Curated Slice (30 queries):** Real user-style prompts with colloquial phrasing, cross-language targets, and natural typos—explicitly including `"the delay that happens after i hit command to see the nubmers in the sidebar i want that cut in half"` → ground truth `{apps/openagents-desktop/Window.swift:728, apps/openagents-desktop/page/layout/sidebar.coax:309}`.
 - **Metrics:** `Recall@1`, `Recall@5`, `Recall@10`, `MRR@10`, `NDCG@10`, `query p50/p99 ms`, `cold/incremental build ms`, `index MB`.
 

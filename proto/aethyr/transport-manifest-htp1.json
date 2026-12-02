@@ -1,7 +1,7 @@
 {
   "identity": "aethyr-transport-manifest-htp1",
-  "check": "coax/web/tool.sh metaverse-engine/tools/format-profile.coax proto/aethyr/transport-manifest-htp1.json",
-  "codec": "metaverse-engine/host/transport-manifest.coax",
+  "check": "coax/web/tool.sh metaverse/engine/tools/format-profile.coax proto/aethyr/transport-manifest-htp1.json",
+  "codec": "metaverse/engine/host/transport-manifest.coax",
   "carried_by": "the whole-container transport companion of a pack: for each resource of an RCM1 manifest, the source container it travels in and its span there; named by the SHA-256 of its own bytes",
   "magic": "HTP1",
   "byte_order": "little endian",

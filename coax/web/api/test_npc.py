@@ -74,7 +74,7 @@ history = [{"from": "npc", "text": "Come in out of the woods."}, {"from": "playe
            {"from": "npc", "text": "Only me."}]
 
 # ---- the four pages' shapes, each answered as the character we know
-# Everglade (everglade/world/people.coax eg_ask_body_note): the id, the world, the visit, a quest's scene
+# Everglade (metaverse/everglade/world/people.coax eg_ask_body_note): the id, the world, the visit, a quest's scene
 status, a, _ = ask({"npc": "marta", "world": "everglade", "visit": "v0", "scene": "They came about the \"lost\" cat.",
                     "history": history, "question": "Where is the cellar key?"}, wren["key"], wren_addr)
 check("an Everglade question is answered in character", status == 200 and a == {"text": "Mortimer, at your service. The house keeps its own counsel.", "model": "gemini-4-hydrogen"}, a)
@@ -98,7 +98,7 @@ check("every question and answer is kept, under our names",
       == "Marta|Everglade|Where is the cellar key?|Mortimer, at your service. The house keeps its own counsel.")
 check("its running row is let go once the answer is kept", sql("select count(*) from verse.npc_running") == "0")
 
-# Fairy Forest (metaverse/fairy-forest/talk.coax ff_ask_body): a creature, how far it's been helped as the scene;
+# Fairy Forest (metaverse/worlds/fairy-forest/talk.coax ff_ask_body): a creature, how far it's been helped as the scene;
 # its keeper's lore is the panes' (verse.realm_lore), not the page's
 sql("insert into verse.realm_lore (slug, who, text, ms) values ('fairy-forest', 'bramble', 'Hoards acorns.', 0) on conflict do nothing")
 status, a, _ = ask({"npc": "bramble", "world": "fairy-forest", "visit": "v0", "scene": "Patches the fairy has bloomed in your glade so far: 0 of 3.",
@@ -111,8 +111,8 @@ check("a Fairy Forest creature is the page's own persona, from us, with its keep
 check("its progress is the player's turn's scene", "0 of 3" in seen[-1]["body"]["contents"][-1]["parts"][0]["text"] and "0 of 3" not in system)
 sql("delete from verse.realm_lore where slug = 'fairy-forest' and who = 'bramble' and text = 'Hoards acorns.'")
 
-# The Haunted House (apps/metaverse-web/realm.coax realm_npc_body): the character's id in the house, what
-# players taught them as the scene. Our table is metaverse/haunt/house.json's npcs: fail when the two differ.
+# The Haunted House (metaverse/web/realm.coax realm_npc_body): the character's id in the house, what
+# players taught them as the scene. Our table is metaverse/worlds/haunt/house.json's npcs: fail when the two differ.
 house = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "metaverse", "haunt", "house.json")))
 for person in house["npcs"]:
     npc_reset()
@@ -125,7 +125,7 @@ for person in house["npcs"]:
 check("and what they were taught is the player's turn, not the system's", "under the rug" in seen[-1]["body"]["contents"][-1]["parts"][0]["text"] and "under the rug" not in system)
 check("a character the house doesn't have (a Sandbox guest) is a 404, so the page says its own lines",
       ask({"npc": "guest-1", "world": "haunted-house", "question": "hi"}, wren["key"], wren_addr)[0] == 404)
-# A made realm's (apps/metaverse-web/myrealm.coax talk_body: npc and realm) is test_realms.py's talk_checks.
+# A made realm's (metaverse/web/myrealm.coax talk_body: npc and realm) is test_realms.py's talk_checks.
 
 # ---- refused before anything is asked or counted
 npc_reset()
@@ -258,7 +258,7 @@ check("each character remembers only what was said to it", "talked with you befo
 npc_reset()
 
 # ---- the NPC ask's fixtures (E4, #13247): proto/verse/npc-ask-v1.json, the bytes the pages write through
-# metaverse-engine/talk/wire.coax (metaverse-engine/talk/wire-goldens.coax checks the codec writes and reads each). Each is
+# metaverse/engine/talk/wire.coax (metaverse/engine/talk/wire-goldens.coax checks the codec writes and reads each). Each is
 # posted as it is, byte for byte, by a new player, and gets the fixture's status; a 200's body is the answer
 # the fixture names, byte for byte.
 npc_fx = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "proto", "verse", "npc-ask-v1.json")))

@@ -1,16 +1,16 @@
 # Everglade Archery Range v1
 
 The Archery Range stands on Everglade's land, on the city's clearing east of the
-path (`everglade/range/layout.coax`, #13507). Its arrows are Everglade's: the room
-flies every one (`everglade/server/arrows.coax`), and an arrow that sticks in one
+path (`metaverse/everglade/range/layout.coax`, #13507). Its arrows are Everglade's: the room
+flies every one (`metaverse/everglade/server/arrows.coax`), and an arrow that sticks in one
 of the range's seven faces ends as any stuck arrow does, its `d` frame's BODY
 the face ([`everglade-projectiles-v1.md`](everglade-projectiles-v1.md)). What is
 the range's own is its tally: the room keeps one for each seat
-(`everglade/range/score.coax` `RgScore`) and tells the archer alone what each of
+(`metaverse/everglade/range/score.coax` `RgScore`) and tells the archer alone what each of
 its arrows on the range scored. The page keeps its copy by the same rule.
 
 Profile: [`everglade2-range-v1.json`](../../proto/verse/everglade2-range-v1.json).
-Codec: `everglade/server/range-wire.coax`, which the room and the page both load.
+Codec: `metaverse/everglade/server/range-wire.coax`, which the room and the page both load.
 Check: `coax/web/tool.sh coax/web/room/range-profile.coax proto/verse/everglade2-range-v1.json`.
 
 | Frame | Fields |
@@ -27,7 +27,7 @@ whole.
 
 A page from before the range has no reader for `e range` and drops it, and never
 says kind 23, so this needs no previous-wire branch
-(`everglade/server/wire-prev.coax`).
+(`metaverse/everglade/server/wire-prev.coax`).
 
 The tally lasts on the character's record (#13519). Each arrow the room scores
 is a claim on the record through the item ledger (`shot` and `run`,
@@ -50,7 +50,7 @@ Warlock have no Attack to shoot with yet.
 ## The pane (#13519)
 
 On `/worlds/archery-range` the range's panel is a pane the browser draws beside
-the canvas (`apps/metaverse-web/range-pane.coax`, the kit's dock in the mono
+the canvas (`metaverse/web/range-pane.coax`, the kit's dock in the mono
 skin; `coax/web/host.js` "A page's own pane"). The page tells it three lines
 (`egr_pane_put`): `pane HERE MODE RUN`, your last arrow as `e range`, and your
 tally as `e tally`. A press comes back as message 740 with one word: `reset`,

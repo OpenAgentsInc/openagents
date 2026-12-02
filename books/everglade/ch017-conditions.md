@@ -2,15 +2,15 @@
 
 > **Status: partly implemented.** The SRD 5.2.1's conditions are bits on a
 > creature (`RS_BLINDED` to `RS_UNCONSCIOUS` in
-> [`rules/srd/engine.coax`](../../rules/srd/engine.coax)). What
+> [`metaverse/rules/srd/engine.coax`](../../metaverse/rules/srd/engine.coax)). What
 > each one permits is
-> [`rules/srd/condition-permissions.coax`](../../rules/srd/condition-permissions.coax),
+> [`metaverse/rules/srd/condition-permissions.coax`](../../metaverse/rules/srd/condition-permissions.coax),
 > and what it does to rolls is
-> [`rules/srd/condition-rolls.coax`](../../rules/srd/condition-rolls.coax).
+> [`metaverse/rules/srd/condition-rolls.coax`](../../metaverse/rules/srd/condition-rolls.coax).
 > Exhaustion and Prone have their own files. The live room sends active
 > conditions as `WK_EFFECT` rows in
-> [`everglade/shared/everglade-wire.coax`](../../everglade/shared/everglade-wire.coax) and
-> [`everglade/server/send.coax`](../../everglade/server/send.coax); the retired v1
+> [`metaverse/everglade/shared/everglade-wire.coax`](../../metaverse/everglade/shared/everglade-wire.coax) and
+> [`metaverse/everglade/server/send.coax`](../../metaverse/everglade/server/send.coax); the retired v1
 > `StEffect` layout below is retained as a historical reference.
 
 Everglade aims to follow the SRD 5.2.1's conditions faithfully while adapting
@@ -35,9 +35,9 @@ your Hit Points.
 | The conditions, one bit each: Blinded, Charmed, Deafened, Exhaustion, Frightened, Grappled, Incapacitated, Invisible, Paralyzed, Petrified, Poisoned, Prone, Restrained, Stunned, Unconscious | `RS_CONDITION` in `engine.coax` |
 | What you may do: move, take actions, take Reactions | `condition-permissions.coax` |
 | Attack edges, automatic failures, critical hits and damage defenses | `condition-rolls.coax` |
-| Exhaustion's six levels | [`rules/srd/exhaustion.coax`](../../rules/srd/exhaustion.coax) |
-| Standing up and crawling | [`rules/srd/prone-movement.coax`](../../rules/srd/prone-movement.coax) |
-| What the room sends and the page draws about a condition | `WK_EFFECT` rows in [`everglade/shared/everglade-wire.coax`](../../everglade/shared/everglade-wire.coax) and [`everglade/server/send.coax`](../../everglade/server/send.coax) (evolved from retired v1 `everglade-status.coax`) |
+| Exhaustion's six levels | [`metaverse/rules/srd/exhaustion.coax`](../../metaverse/rules/srd/exhaustion.coax) |
+| Standing up and crawling | [`metaverse/rules/srd/prone-movement.coax`](../../metaverse/rules/srd/prone-movement.coax) |
+| What the room sends and the page draws about a condition | `WK_EFFECT` rows in [`metaverse/everglade/shared/everglade-wire.coax`](../../metaverse/everglade/shared/everglade-wire.coax) and [`metaverse/everglade/server/send.coax`](../../metaverse/everglade/server/send.coax) (evolved from retired v1 `everglade-status.coax`) |
 
 ## What follows the SRD exactly
 
@@ -79,7 +79,7 @@ your Hit Points.
 
 One record holds what the page knows about a condition on a body:
 
-<!-- historical excerpt: apps/metaverse-web/old/v1/everglade-status.coax status-effect -->
+<!-- historical excerpt: metaverse/web/old/v1/everglade-status.coax status-effect -->
 ```jai
 // An effect on a body: WHO (ST_YOU, or a TGT code: 1000 + SS a seat, 0-999 a watch actor, 2000 + EID a
 // creature), its condition bits (WC_*), the spell that made it (ST_*; -1 not said) and its seconds left (-1 held up, or not said).
@@ -111,27 +111,27 @@ turn that has 10, and you couldn't stand at all.
 
 ## The checks
 
-- `rules/srd/condition-permission-checks.coax`, `#test "accepted
+- `metaverse/rules/srd/condition-permission-checks.coax`, `#test "accepted
   Stunned ends concentration and Dodge but allows walking and standing without
   actions"`.
-- `rules/srd/condition-roll-checks.coax`, `#test "a nearby ranged weapon
+- `metaverse/rules/srd/condition-roll-checks.coax`, `#test "a nearby ranged weapon
   hit on Paralyzed or Unconscious is critical and a more distant hit is
   ordinary"` and `#test "damage defenses apply immunity once resistance once
   then vulnerability for all thirteen damage types"`.
-- `rules/srd/exhaustion-checks.coax`, `#test "Exhaustion accumulates to
+- `metaverse/rules/srd/exhaustion-checks.coax`, `#test "Exhaustion accumulates to
   six, kills without damage and interrupts owned effects"`.
-- `rules/srd/timing-checks.coax`, `#test "strict and action standing
+- `metaverse/rules/srd/timing-checks.coax`, `#test "strict and action standing
   share a policy with an explicitly different movement price"`: the worked
   example.
-- `rules/srd/timing-checks.coax`, `#test "short action turns renew
+- `metaverse/rules/srd/timing-checks.coax`, `#test "short action turns renew
   reactions but death saves and repeat saves remain six-second events"`.
-- `apps/metaverse-web/old/v1/everglade-status.coax`, `#test "status: one word over a
+- `metaverse/web/old/v1/everglade-status.coax`, `#test "status: one word over a
   head while a condition lasts, the strongest: DOWN, HELD, STUNNED, ROOTED,
   RESTRAINED, PRONE, FRIGHTENED (#12862)"`.
 
 ```sh
-coax/bin/coax test --library rules/srd/condition-roll-checks.coax
-coax/bin/coax test --library rules/srd/timing-checks.coax
+coax/bin/coax test --library metaverse/rules/srd/condition-roll-checks.coax
+coax/bin/coax test --library metaverse/rules/srd/timing-checks.coax
 ```
 
 ## Mistakes

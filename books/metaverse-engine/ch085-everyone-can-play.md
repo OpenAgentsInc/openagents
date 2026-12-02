@@ -5,7 +5,7 @@
 > motion and captions. The accessible control mirror works in the browser.
 > Other-realm adoption and translation remain work.
 
-[`metaverse-engine/ui/settings.coax`](../../metaverse-engine/ui/settings.coax) owns the versioned record,
+[`metaverse/engine/ui/settings.coax`](../../metaverse/engine/ui/settings.coax) owns the versioned record,
 its defaults and its codec. Each action has one key and one pad button.
 Binding a code already in use swaps the two bindings, leaving every action
 bound. Text size ranges from 100 to 200 percent in steps of 25. A malformed
@@ -24,7 +24,7 @@ mirrors them into buttons and checkboxes, preserves keyboard focus and
 reports status through a live region. MAP, SETTINGS, SOUND, INVITE,
 CHARACTER, PARTY and the hotbar use the same actions as their canvas
 controls. The made-realm editor has its own
-[accessible layer](../../apps/metaverse-web/myrealm/myrealm-a11y.coax).
+[accessible layer](../../metaverse/web/myrealm/myrealm-a11y.coax).
 
 ## Sessions and remaining scope
 
@@ -43,7 +43,7 @@ work; this chapter does not claim universal accessibility from one adoption.
 ## Run the checks
 
 ```shell
-coax/bin/coax test metaverse-engine/ui/settings.coax --library
+coax/bin/coax test metaverse/engine/ui/settings.coax --library
 coax/web/tool.sh coax/web/editor-access.coax
 ```
 

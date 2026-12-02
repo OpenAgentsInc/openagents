@@ -1,0 +1,19 @@
+// The same Coaxial projects passes, plus Coax-authored radial/solid primitives
+// for the ARWES canvas background and illuminator value ports. No CSS canvas.
+#load "../../gpu/projects.coax";
+#load "../../../engine/ui/primitive-shader.coax";
+
+#test "radial gradients have the upstream center edge and midpoint opacity" {
+  #assert hud_radial(0,20)==1 && hud_radial(20,20)==0;
+  #assert hud_radial(10,20)==0.5 && hud_radial(50,20)==0;
+  #assert hud_radial(1,0)==0;
+}
+lab_bg_vs :: (i:u32,instance:u32)->V4 {return projects_bg_vs(i,instance);}
+lab_bg_fs :: (pos:V4,u:[]f32)->V4 {return projects_bg_fs(pos,u);}
+lab_fx_vs :: (vertex:u32,instance:u32,in_:projects_fx_vs_in,u:[]f32)->ProjectsV {return projects_fx_vs(vertex,instance,in_,u);}
+lab_fx_fs :: (v:ProjectsV,u:[]f32,sans_atlas:Tex2D,sans_sampler:Sampler)->V4 {
+  if v.tint.w>4.5f32 {
+    return hud_primitive_fs(v.place,v.shape,v.tint,u[3]);
+  }
+  return projects_fx_fs(v,u,sans_atlas,sans_sampler);
+}

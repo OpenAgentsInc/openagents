@@ -13,14 +13,14 @@
         "aethyr:1"
       ],
       "source": [
-        "metaverse-engine/world/environment.coax",
-        "everglade/world/forest.coax"
+        "metaverse/engine/world/environment.coax",
+        "metaverse/everglade/world/forest.coax"
       ],
       "qualified_targets": [
         "cpu"
       ],
       "adopted_by": [
-        "everglade/client/client.coax"
+        "metaverse/everglade/client/client.coax"
       ]
     },
     {
@@ -34,13 +34,13 @@
         "aethyr:87"
       ],
       "source": [
-        "everglade/shared/everglade-step.coax"
+        "metaverse/everglade/shared/everglade-step.coax"
       ],
       "qualified_targets": [
         "cpu"
       ],
       "adopted_by": [
-        "everglade/client/client.coax",
+        "metaverse/everglade/client/client.coax",
         "coax/web/room/room-everglade.coax"
       ]
     },
@@ -56,15 +56,15 @@
         "aethyr:52"
       ],
       "source": [
-        "gamebuilder/cli/main.coax",
-        "metaverse-engine/editor/world-edit.coax",
-        "everglade/world/edits.coax"
+        "metaverse/gamebuilder/cli/main.coax",
+        "metaverse/engine/editor/world-edit.coax",
+        "metaverse/everglade/world/edits.coax"
       ],
       "qualified_targets": [
         "cpu"
       ],
       "adopted_by": [
-        "gamebuilder/cli/attached.coax"
+        "metaverse/gamebuilder/cli/attached.coax"
       ]
     },
     {
@@ -78,19 +78,19 @@
         3
       ],
       "source": [
-        "everglade/world/ground.coax",
-        "everglade/world/forest.coax",
-        "everglade/client/gpu/everglade2.coax",
-        "metaverse-engine/world/terrain-tile.coax",
-        "metaverse/character-glade.coax",
-        "everglade/examples/terrain-seams.coax",
-        "everglade/examples/terrain-seams.out"
+        "metaverse/everglade/world/ground.coax",
+        "metaverse/everglade/world/forest.coax",
+        "metaverse/everglade/client/gpu/everglade2.coax",
+        "metaverse/engine/world/terrain-tile.coax",
+        "metaverse/worlds/character-glade.coax",
+        "metaverse/everglade/examples/terrain-seams.coax",
+        "metaverse/everglade/examples/terrain-seams.out"
       ],
       "qualified_targets": [
         "cpu"
       ],
       "adopted_by": [
-        "everglade/client/client.coax"
+        "metaverse/everglade/client/client.coax"
       ]
     },
     {
@@ -103,15 +103,15 @@
         4
       ],
       "source": [
-        "everglade/world/plant.coax",
-        "everglade/world/field.coax",
-        "everglade/world/forest.coax"
+        "metaverse/everglade/world/plant.coax",
+        "metaverse/everglade/world/field.coax",
+        "metaverse/everglade/world/forest.coax"
       ],
       "qualified_targets": [
         "cpu"
       ],
       "adopted_by": [
-        "everglade/client/client.coax"
+        "metaverse/everglade/client/client.coax"
       ]
     },
     {
@@ -125,17 +125,17 @@
         4
       ],
       "source": [
-        "metaverse-engine/world/environment.coax",
-        "metaverse-engine/world/environment-region.coax",
-        "metaverse-engine/render/graph/cascades.coax",
-        "metaverse-engine/render/shade/bake.coax",
-        "everglade/world/environment.coax"
+        "metaverse/engine/world/environment.coax",
+        "metaverse/engine/world/environment-region.coax",
+        "metaverse/engine/render/graph/cascades.coax",
+        "metaverse/engine/render/shade/bake.coax",
+        "metaverse/everglade/world/environment.coax"
       ],
       "qualified_targets": [
         "cpu"
       ],
       "adopted_by": [
-        "everglade/client/client.coax"
+        "metaverse/everglade/client/client.coax"
       ]
     },
     {
@@ -149,13 +149,13 @@
         6
       ],
       "source": [
-        "everglade/client/create.coax"
+        "metaverse/everglade/client/create.coax"
       ],
       "qualified_targets": [
         "cpu"
       ],
       "adopted_by": [
-        "everglade/client/client.coax"
+        "metaverse/everglade/client/client.coax"
       ]
     },
     {
@@ -169,16 +169,16 @@
         5
       ],
       "source": [
-        "everglade/shared/move.coax",
-        "everglade/world/rock-hulls.coax",
-        "metaverse-engine/physics/query.coax",
-        "metaverse-engine/physics/collide.coax"
+        "metaverse/everglade/shared/move.coax",
+        "metaverse/everglade/world/rock-hulls.coax",
+        "metaverse/engine/physics/query.coax",
+        "metaverse/engine/physics/collide.coax"
       ],
       "qualified_targets": [
         "cpu"
       ],
       "adopted_by": [
-        "everglade/client/client.coax",
+        "metaverse/everglade/client/client.coax",
         "coax/web/room/room-everglade.coax"
       ]
     },
@@ -194,14 +194,14 @@
         8
       ],
       "source": [
-        "everglade/world/forest.coax",
-        "everglade/client/client.coax"
+        "metaverse/everglade/world/forest.coax",
+        "metaverse/everglade/client/client.coax"
       ],
       "qualified_targets": [
         "cpu"
       ],
       "adopted_by": [
-        "everglade/world/plant.coax"
+        "metaverse/everglade/world/plant.coax"
       ]
     },
     {
@@ -216,10 +216,10 @@
         "aethyr:16"
       ],
       "source": [
-        "everglade/client/client.coax",
-        "everglade/client/cull.coax",
-        "everglade/client/gpu/everglade2-cull.coax",
-        "metaverse-engine/core/quality.coax"
+        "metaverse/everglade/client/client.coax",
+        "metaverse/everglade/client/cull.coax",
+        "metaverse/everglade/client/gpu/everglade2-cull.coax",
+        "metaverse/engine/core/quality.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -240,14 +240,14 @@
       ],
       "source": [
         "coax/web/realms.ts",
-        "apps/metaverse-web/realms.json",
-        "everglade/shared/class-kit.coax"
+        "metaverse/web/realms.json",
+        "metaverse/everglade/shared/class-kit.coax"
       ],
       "qualified_targets": [
         "cpu"
       ],
       "adopted_by": [
-        "everglade/client/create.coax"
+        "metaverse/everglade/client/create.coax"
       ]
     },
     {
@@ -264,8 +264,8 @@
         "aethyr:88"
       ],
       "source": [
-        "everglade/client/net.coax",
-        "everglade/client/net-core.coax",
+        "metaverse/everglade/client/net.coax",
+        "metaverse/everglade/client/net-core.coax",
         "coax/web/room/room-everglade.coax",
         "coax/web/room/net-proxy.coax"
       ],
@@ -273,7 +273,7 @@
         "cpu"
       ],
       "adopted_by": [
-        "everglade/client/client.coax"
+        "metaverse/everglade/client/client.coax"
       ]
     },
     {
@@ -309,11 +309,11 @@
         "aethyr:102"
       ],
       "source": [
-        "rules/srd/engine.coax",
-        "rules/srd/ability-check-math.coax",
-        "rules/srd/condition-rolls.coax",
-        "everglade/examples/srd-d20-rolls.coax",
-        "everglade/examples/srd-d20-rolls.out"
+        "metaverse/rules/srd/engine.coax",
+        "metaverse/rules/srd/ability-check-math.coax",
+        "metaverse/rules/srd/condition-rolls.coax",
+        "metaverse/everglade/examples/srd-d20-rolls.coax",
+        "metaverse/everglade/examples/srd-d20-rolls.out"
       ],
       "qualified_targets": [
         "cpu"
@@ -332,14 +332,14 @@
         14
       ],
       "source": [
-        "rules/srd/engine.coax",
-        "rules/srd/class-features.coax"
+        "metaverse/rules/srd/engine.coax",
+        "metaverse/rules/srd/class-features.coax"
       ],
       "qualified_targets": [
         "cpu"
       ],
       "adopted_by": [
-        "everglade/shared/class-kit.coax"
+        "metaverse/everglade/shared/class-kit.coax"
       ]
     },
     {
@@ -353,19 +353,19 @@
         15
       ],
       "source": [
-        "everglade/shared/cast-limits.coax",
-        "rules/srd/spell-coverage.coax",
-        "rules/srd/concentration.coax",
-        "rules/srd/area-origin.coax",
-        "rules/srd/cast-components.coax",
-        "rules/srd/ritual.coax",
-        "rules/srd/spell-limits.coax"
+        "metaverse/everglade/shared/cast-limits.coax",
+        "metaverse/rules/srd/spell-coverage.coax",
+        "metaverse/rules/srd/concentration.coax",
+        "metaverse/rules/srd/area-origin.coax",
+        "metaverse/rules/srd/cast-components.coax",
+        "metaverse/rules/srd/ritual.coax",
+        "metaverse/rules/srd/spell-limits.coax"
       ],
       "qualified_targets": [
         "cpu"
       ],
       "adopted_by": [
-        "everglade/shared/cast-rules.coax"
+        "metaverse/everglade/shared/cast-rules.coax"
       ]
     },
     {
@@ -379,11 +379,11 @@
         16
       ],
       "source": [
-        "rules/srd/engine.coax",
-        "rules/srd/condition-permissions.coax",
-        "rules/srd/condition-rolls.coax",
-        "rules/srd/exhaustion.coax",
-        "rules/srd/prone-movement.coax"
+        "metaverse/rules/srd/engine.coax",
+        "metaverse/rules/srd/condition-permissions.coax",
+        "metaverse/rules/srd/condition-rolls.coax",
+        "metaverse/rules/srd/exhaustion.coax",
+        "metaverse/rules/srd/prone-movement.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -404,9 +404,9 @@
         17
       ],
       "source": [
-        "rules/srd/world-profile.coax",
-        "rules/srd/timing-profile.coax",
-        "rules/srd/walk-budget.coax"
+        "metaverse/rules/srd/world-profile.coax",
+        "metaverse/rules/srd/timing-profile.coax",
+        "metaverse/rules/srd/walk-budget.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -427,17 +427,17 @@
         18
       ],
       "source": [
-        "everglade/server/familiar.coax",
-        "everglade/server/familiar-wire.coax",
-        "everglade/client/wild.coax",
-        "everglade/shapeshift.coax"
+        "metaverse/everglade/server/familiar.coax",
+        "metaverse/everglade/server/familiar-wire.coax",
+        "metaverse/everglade/client/wild.coax",
+        "metaverse/everglade/shapeshift.coax"
       ],
       "qualified_targets": [
         "cpu"
       ],
       "adopted_by": [
         "coax/web/room/room-everglade.coax",
-        "everglade/client/client.coax"
+        "metaverse/everglade/client/client.coax"
       ]
     },
     {
@@ -452,18 +452,18 @@
         "psionic:28"
       ],
       "source": [
-        "everglade/server/guard.coax",
-        "everglade/server/creatures.coax",
-        "everglade/client/guard.coax",
-        "everglade/npc/guard-decision.coax",
-        "everglade/npc/guide-route.coax"
+        "metaverse/everglade/server/guard.coax",
+        "metaverse/everglade/server/creatures.coax",
+        "metaverse/everglade/client/guard.coax",
+        "metaverse/everglade/npc/guard-decision.coax",
+        "metaverse/everglade/npc/guide-route.coax"
       ],
       "qualified_targets": [
         "cpu"
       ],
       "adopted_by": [
         "coax/web/room/room-everglade.coax",
-        "everglade/client/client.coax"
+        "metaverse/everglade/client/client.coax"
       ]
     },
     {
@@ -477,18 +477,18 @@
         20
       ],
       "source": [
-        "everglade/server/battle.coax",
-        "everglade/server/guard.coax",
-        "everglade/server/aid.coax",
-        "everglade/zone-combat.coax",
-        "everglade/zone-combat-actions.coax"
+        "metaverse/everglade/server/battle.coax",
+        "metaverse/everglade/server/guard.coax",
+        "metaverse/everglade/server/aid.coax",
+        "metaverse/everglade/zone-combat.coax",
+        "metaverse/everglade/zone-combat-actions.coax"
       ],
       "qualified_targets": [
         "cpu"
       ],
       "adopted_by": [
         "coax/web/room/room-everglade.coax",
-        "everglade/zone.coax"
+        "metaverse/everglade/zone.coax"
       ]
     },
     {
@@ -501,10 +501,10 @@
         21
       ],
       "source": [
-        "everglade/server/battle.coax",
-        "everglade/server/rest.coax",
-        "everglade/server/seat.coax",
-        "everglade/server/progress.coax"
+        "metaverse/everglade/server/battle.coax",
+        "metaverse/everglade/server/rest.coax",
+        "metaverse/everglade/server/seat.coax",
+        "metaverse/everglade/server/progress.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -524,15 +524,15 @@
         12
       ],
       "source": [
-        "everglade/client/mouse.coax",
-        "everglade/client/sight.coax",
-        "everglade/client/range.coax"
+        "metaverse/everglade/client/mouse.coax",
+        "metaverse/everglade/client/sight.coax",
+        "metaverse/everglade/client/range.coax"
       ],
       "qualified_targets": [
         "cpu"
       ],
       "adopted_by": [
-        "everglade/client/client.coax"
+        "metaverse/everglade/client/client.coax"
       ]
     },
     {
@@ -547,18 +547,18 @@
         23
       ],
       "source": [
-        "everglade/longbow.coax",
-        "everglade/shared/archery.coax",
-        "everglade/client/arrows.coax",
-        "everglade/server/arrows.coax",
-        "everglade/range/layout.coax",
-        "everglade/range/score.coax"
+        "metaverse/everglade/longbow.coax",
+        "metaverse/everglade/shared/archery.coax",
+        "metaverse/everglade/client/arrows.coax",
+        "metaverse/everglade/server/arrows.coax",
+        "metaverse/everglade/range/layout.coax",
+        "metaverse/everglade/range/score.coax"
       ],
       "qualified_targets": [
         "cpu"
       ],
       "adopted_by": [
-        "everglade/client/client.coax",
+        "metaverse/everglade/client/client.coax",
         "coax/web/room/room-everglade.coax"
       ]
     },
@@ -574,17 +574,17 @@
         23
       ],
       "source": [
-        "everglade/client/cast-pose.coax",
-        "everglade/held-kit.coax",
-        "everglade/client/cast.coax",
-        "everglade/shared/cast-pace.coax",
-        "everglade/server/casts.coax"
+        "metaverse/everglade/client/cast-pose.coax",
+        "metaverse/everglade/held-kit.coax",
+        "metaverse/everglade/client/cast.coax",
+        "metaverse/everglade/shared/cast-pace.coax",
+        "metaverse/everglade/server/casts.coax"
       ],
       "qualified_targets": [
         "cpu"
       ],
       "adopted_by": [
-        "everglade/client/client.coax",
+        "metaverse/everglade/client/client.coax",
         "coax/web/room/room-everglade.coax"
       ]
     },
@@ -599,21 +599,21 @@
         10
       ],
       "source": [
-        "everglade/world/clearing.coax",
-        "everglade/world/town.coax",
-        "everglade/world/housewright.coax",
-        "everglade/world/town-points.coax",
-        "metaverse-engine/world/plots.coax",
-        "everglade/world/zone-cells.coax",
-        "everglade/examples/city-town-plots.coax",
-        "everglade/examples/city-town-plots.out"
+        "metaverse/everglade/world/clearing.coax",
+        "metaverse/everglade/world/town.coax",
+        "metaverse/everglade/world/housewright.coax",
+        "metaverse/everglade/world/town-points.coax",
+        "metaverse/engine/world/plots.coax",
+        "metaverse/everglade/world/zone-cells.coax",
+        "metaverse/everglade/examples/city-town-plots.coax",
+        "metaverse/everglade/examples/city-town-plots.out"
       ],
       "qualified_targets": [
         "cpu"
       ],
       "adopted_by": [
-        "everglade/world/town-stage.coax",
-        "everglade/world/plan.coax"
+        "metaverse/everglade/world/town-stage.coax",
+        "metaverse/everglade/world/plan.coax"
       ]
     },
     {
@@ -627,21 +627,21 @@
         26
       ],
       "source": [
-        "everglade/npc/people-words.coax",
-        "everglade/world/pansopher.coax",
-        "everglade/npc/guard-guide.coax",
-        "everglade/npc/guard-guide-game.coax",
-        "everglade/npc/guard-door.coax",
-        "everglade/examples/townspeople-roster-guide.coax",
-        "everglade/examples/townspeople-roster-guide.out"
+        "metaverse/everglade/npc/people-words.coax",
+        "metaverse/everglade/world/pansopher.coax",
+        "metaverse/everglade/npc/guard-guide.coax",
+        "metaverse/everglade/npc/guard-guide-game.coax",
+        "metaverse/everglade/npc/guard-door.coax",
+        "metaverse/everglade/examples/townspeople-roster-guide.coax",
+        "metaverse/everglade/examples/townspeople-roster-guide.out"
       ],
       "qualified_targets": [
         "cpu"
       ],
       "adopted_by": [
-        "everglade/world/people.coax",
-        "everglade/client/npc.coax",
-        "everglade/client/speakers.coax"
+        "metaverse/everglade/world/people.coax",
+        "metaverse/everglade/client/npc.coax",
+        "metaverse/everglade/client/speakers.coax"
       ]
     },
     {
@@ -654,19 +654,19 @@
         27
       ],
       "source": [
-        "everglade/model/content.coax",
-        "everglade/content/shipped.coax",
-        "everglade/model/character.coax",
-        "everglade/model/item-op.coax",
-        "metaverse-engine/session/ledger.coax",
-        "everglade/examples/interactions-quests-ledger.coax",
-        "everglade/examples/interactions-quests-ledger.out"
+        "metaverse/everglade/model/content.coax",
+        "metaverse/everglade/content/shipped.coax",
+        "metaverse/everglade/model/character.coax",
+        "metaverse/everglade/model/item-op.coax",
+        "metaverse/engine/session/ledger.coax",
+        "metaverse/everglade/examples/interactions-quests-ledger.coax",
+        "metaverse/everglade/examples/interactions-quests-ledger.out"
       ],
       "qualified_targets": [
         "cpu"
       ],
       "adopted_by": [
-        "everglade/client/bag.coax",
+        "metaverse/everglade/client/bag.coax",
         "coax/web/room/room-items.coax",
         "coax/web/api/character-policy.coax"
       ]
@@ -682,13 +682,13 @@
         13
       ],
       "source": [
-        "metaverse-engine/session/control.coax",
-        "metaverse-engine/session/travel.coax",
+        "metaverse/engine/session/control.coax",
+        "metaverse/engine/session/travel.coax",
         "coax/web/room/room-directory.coax",
         "coax/web/room/room-travel.coax",
         "coax/web/room/room-fleet.coax",
-        "everglade/examples/many-rooms-travel.coax",
-        "everglade/examples/many-rooms-travel.out"
+        "metaverse/everglade/examples/many-rooms-travel.coax",
+        "metaverse/everglade/examples/many-rooms-travel.out"
       ],
       "qualified_targets": [
         "cpu"
@@ -714,10 +714,10 @@
         "coax/web/api/auth-device-policy.coax",
         "coax/web/api/character-policy.coax",
         "coax/web/api/checkpoint-policy.coax",
-        "everglade/model/character.coax",
-        "metaverse-engine/session/seat-ticket.coax",
-        "everglade/examples/accounts-character-persistence.coax",
-        "everglade/examples/accounts-character-persistence.out"
+        "metaverse/everglade/model/character.coax",
+        "metaverse/engine/session/seat-ticket.coax",
+        "metaverse/everglade/examples/accounts-character-persistence.coax",
+        "metaverse/everglade/examples/accounts-character-persistence.out"
       ],
       "qualified_targets": [
         "cpu"
@@ -743,8 +743,8 @@
         "coax/web/release-set-policy.coax",
         "coax/web/release-set.coax",
         "coax/web/room/mmo-fault-policy.coax",
-        "everglade/examples/release-set-gates.coax",
-        "everglade/examples/release-set-gates.out"
+        "metaverse/everglade/examples/release-set-gates.coax",
+        "metaverse/everglade/examples/release-set-gates.out"
       ],
       "qualified_targets": [
         "cpu"
@@ -765,12 +765,12 @@
       ],
       "source": [
         "coax/web/api/service-policy.coax",
-        "metaverse-engine/session/moderation.coax",
+        "metaverse/engine/session/moderation.coax",
         "coax/web/room/soak-policy.coax",
         "coax/web/room/room-crash.coax",
         "coax/web/room/room-observe.coax",
-        "everglade/examples/live-world-ops.coax",
-        "everglade/examples/live-world-ops.out"
+        "metaverse/everglade/examples/live-world-ops.coax",
+        "metaverse/everglade/examples/live-world-ops.out"
       ],
       "qualified_targets": [
         "cpu"
@@ -792,25 +792,25 @@
         18
       ],
       "source": [
-        "metaverse-engine/action/flight.coax",
-        "rules/srd/dragon-actions.coax",
-        "rules/srd/shapechange.coax",
-        "everglade/zone-shapechange.coax",
-        "everglade/shapeshift.coax",
-        "everglade/dragon-clips.coax",
-        "everglade/mounts.coax",
-        "everglade/server/riding.coax",
+        "metaverse/engine/action/flight.coax",
+        "metaverse/rules/srd/dragon-actions.coax",
+        "metaverse/rules/srd/shapechange.coax",
+        "metaverse/everglade/zone-shapechange.coax",
+        "metaverse/everglade/shapeshift.coax",
+        "metaverse/everglade/dragon-clips.coax",
+        "metaverse/everglade/mounts.coax",
+        "metaverse/everglade/server/riding.coax",
         "scripts/blender/dragon.py",
-        "metaverse/tools/assets/dragon_bake.py",
-        "gamebuilder/tools/dragon-bake.coax",
-        "everglade/examples/dragon-flight-breath.coax",
-        "everglade/examples/dragon-flight-breath.out"
+        "metaverse/worlds/tools/assets/dragon_bake.py",
+        "metaverse/gamebuilder/tools/dragon-bake.coax",
+        "metaverse/everglade/examples/dragon-flight-breath.coax",
+        "metaverse/everglade/examples/dragon-flight-breath.out"
       ],
       "qualified_targets": [
         "cpu"
       ],
       "adopted_by": [
-        "everglade/zone.coax"
+        "metaverse/everglade/zone.coax"
       ]
     }
   ]

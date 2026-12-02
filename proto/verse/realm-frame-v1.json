@@ -3,7 +3,7 @@
   "version": 1,
   "title": "Realm frame messages v1",
   "id": "realm-frame.v1",
-  "check": "coax/web/tool.sh metaverse-engine/tools/realm-frame-profile.coax proto/verse/realm-frame-v1.json",
+  "check": "coax/web/tool.sh metaverse/engine/tools/realm-frame-profile.coax proto/verse/realm-frame-v1.json",
   "spec": "docs/metaverse/realm-origin.md",
   "limits": {
     "line": 512,

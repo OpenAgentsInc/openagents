@@ -727,7 +727,7 @@ fails, comment on #12695.
 
 Done, nothing for the owner (#12859, 2026-11-05). `pack_human.py`,
 `metahuman.py`, `outfits.py`, `face_rig.py` and `shape.py` are ported to
-`metaverse/tools/humans/pack_human.coax` and its `ph_*.coax` files and deleted.
+`metaverse/worlds/tools/humans/pack_human.coax` and its `ph_*.coax` files and deleted.
 `pack_checks.py` keeps its reason 2 (an independent pixel oracle).
 
 ## Drop's Mac golden in golden mode (#12693, 2026-11-03)
@@ -741,7 +741,7 @@ coderos-4080 can't run it.
 
 ## Ice Cream Man's camera on the Metaverse Engine's follow: approve the look (#12609, 2026-11-02)
 
-Ice Cream Man's boom camera now runs on `metaverse-engine/cam/follow.coax`, one step per
+Ice Cream Man's boom camera now runs on `metaverse/engine/cam/follow.coax`, one step per
 rules step. The same bot round (`#seed=4&bot`) was drawn before and after,
 frame for frame:
 `docs/verification/data/icecream-boom-2026-11-02/side-by-side/` (before on
@@ -756,15 +756,15 @@ staging. If not, say what to tune: distance, spring or ease.
 ## iOS Metal host onto the render admission ledger (#12628, 2026-11-02)
 
 Move the iOS Metal host (`apps/ios` `HomeRenderer.swift`) onto
-the shared render admission ledger (`metaverse-engine/render/registry.coax`). This
+the shared render admission ledger (`metaverse/engine/render/registry.coax`). This
 needs an agent on the Mac with Xcode; coderos-4080 can't build the app
 (no `xcodegen`, `xcodebuild` or iOS simulator SDK). It is the last open item
 of #12628; everything else in it is done on Linux.
 
 What the Mac agent does, following the native Vulkan host
-(`metaverse/native/render-host.c`, 491fbeb7e4), which uses the same exports:
+(`metaverse/worlds/native/render-host.c`, 491fbeb7e4), which uses the same exports:
 
-1. Add the ledger's C exports (`metaverse-engine/render/host/host.coax`, over
+1. Add the ledger's C exports (`metaverse/engine/render/host/host.coax`, over
    `registry.coax`) to `apps/ios/generate.sh`; they aren't
    compiled into the app today. Swift then calls
    `engine_render_registry_storage`, `_open`, `_acquire`, `_release`,
@@ -815,7 +815,7 @@ sees. (On this machine's GPU, the default since #12678, a canvas presents
 without losing its device: Everglade drew 8 s with no loss. Only a
 screenshot leaves the canvas out, since Chrome composites in software.)
 
-The agent pane (EDIT > AGENT on a made realm; `metaverse/edit/agent.coax`,
+The agent pane (EDIT > AGENT on a made realm; `metaverse/worlds/edit/agent.coax`,
 `seats.c` now takes the page's logged-in session) ships with the same release.
 After step 1, on staging, logged in, on a made realm of yours: EDIT > AGENT >
 START YOUR AGENT, type `look left`, then CLOSE. Also `openagents realm look
@@ -833,7 +833,7 @@ a `path:` flake reference (os/nix/README.md); it needs about 10 GB free.
 The image evaluates (`nix flake check ./os/nix`) and its realms package
 builds, but the disk itself was not built here, to keep the machine free for
 the other work on it. On a free machine with an AMD or Intel GPU and TPM2:
-`REALM="newland verse everglade" metaverse/gpu/realm.sh local ship os/nix/ship`,
+`REALM="newland verse everglade" metaverse/worlds/gpu/realm.sh local ship os/nix/ship`,
 then `nix build ./os/nix#nixosConfigurations.verse-os-image.config.system.build.image`,
 write the image to a USB disk, and boot it. It should reach the Grid on tty1
 with no key pressed. Two choices for you: the host that serves update
@@ -866,11 +866,11 @@ coderos-4080 runs the module on tty3 (coder `890e81be0`, switched, no package
 changes). What's left is step 3 at the desk, and your answer on tty1.
 
 The boot session is built (docs/os/2026-11-02-verse-os.md, "Status"):
-`os/verse-session.coax`, `vk-realm --leave-to`, `metaverse/gpu/realm.sh local
+`os/verse-session.coax`, `vk-realm --leave-to`, `metaverse/worlds/gpu/realm.sh local
 install`, and the NixOS module `os/nix/modules/verse-os.nix`. Turning it on
 changes the machine's configuration, so it waits for you:
 
-1. Build the realms (no screen change): `metaverse/gpu/realm.sh local install
+1. Build the realms (no screen change): `metaverse/worlds/gpu/realm.sh local install
    ~/.local/share/verse-os/current` from an openagents checkout.
 2. In `~/coder/os`, add the input `verse-os.url =
    "git+file:///home/christopherdavid/openagents?dir=os/nix"`, import
@@ -961,7 +961,7 @@ the silent cue model. M retains the monochrome/cyan comparison.
 Review the new primitives alongside the existing Grid scenes before choosing
 which ones should become production defaults. Source, license and exact port
 boundaries: `docs/metaverse/2026-11-01-arwes-coax.md` and
-`metaverse-engine/ui/arwes/SOURCES.md`. The full upstream MIT notice is retained.
+`metaverse/engine/ui/arwes/SOURCES.md`. The full upstream MIT notice is retained.
 
 ## Metaverse Engine HUD component library: visual review (2026-11-01)
 
@@ -1536,14 +1536,14 @@ No physical microphone or permission check was performed.
 
 ### Metaverse voice host: Parakeet recognition on the Mac (#12669)
 
-The Parakeet recognizer (`metaverse/voice-host --recognizer parakeet`) was built and
+The Parakeet recognizer (`metaverse/worlds/voice-host --recognizer parakeet`) was built and
 qualified on coderos-4080 (Linux; first the CPU path, now CUDA by default, #12672).
 The Mac was not available to the agent:
 
-- [ ] On the Mac, run `metaverse/voice-host/build.sh`. It now links both
+- [ ] On the Mac, run `metaverse/worlds/voice-host/build.sh`. It now links both
       `libpsionic-parakeet.a` and `libpsionic-whisper.a`; confirm the link has no
       duplicate-symbol error between the two Psionic archives.
-- [ ] Run `coax/web/tool.sh metaverse/voice-host/parakeet-check.coax` there (Metal by
+- [ ] Run `coax/web/tool.sh metaverse/worlds/voice-host/parakeet-check.coax` there (Metal by
       default) and add its latency lines to
       [the record](docs/verification/verse-parakeet-2026-11-02/README.md).
 - [ ] Hold to talk with the real microphone in the OpenAgents Metaverse Engine once its forge bar

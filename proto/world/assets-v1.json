@@ -2,7 +2,7 @@
  "profile": "world-assets-v1",
  "version": 1,
  "title": "A world's imported assets, an import's body and a file named before it is sent v1 (world.assets.v1, world.asset.import.v1, world.asset.upload.v1)",
- "check": "coax/web/tool.sh metaverse-engine/tools/assets-profile.coax proto/world/assets-v1.json",
+ "check": "coax/web/tool.sh metaverse/engine/tools/assets-profile.coax proto/world/assets-v1.json",
  "spec": "docs/protocol/world-assets-v1.md",
  "schema": "world.assets.v1",
  "url": "/api/worlds/ID/assets",

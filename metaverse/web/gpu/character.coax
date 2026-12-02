@@ -1,0 +1,5 @@
+// The character pass's shaders (coax/web/host.js, the "character pass" section): the Metaverse Engine's character
+// module, metaverse/engine/render/shade/character.coax, every entry and binding as character.module and
+// character.bindings name them. metaverse/web/character.wgsl is written from this with
+// coax/web/wgsl-module.coax (build.sh's --site run).
+#load "../../engine/render/shade/character.coax";

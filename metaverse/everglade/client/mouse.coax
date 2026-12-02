@@ -1,0 +1,92 @@
+// Everglade II's mouse buttons, as Everglade Experimental's (fivelab.coax lab_pointer_buttons,
+// metaverse/everglade/zone-combat.coax xc_bow_*): while the mouse looks (metaverse/engine/cam/mouselook.coax), the left
+// button casts, and a Ranger's right button held draws the Longbow (metaverse/engine/action/bow.coax) and its
+// release looses it at the reticle (docs/metaverse/bow-combat.md). The draw's frame is the engine's
+// archer (metaverse/engine/action/archery.coax) and its sounds Everglade's Longbow (metaverse/everglade/longbow.coax),
+// as in every zone; only the buttons and the room's Attack are this zone's. The left button while drawing lets it
+// down. Any other press is the world's (metaverse/everglade/client/client.coax e2_pointer): a click looks again, a drag turns.
+// The arrow is the Ranger's Attack through the room, as the bar's (metaverse/everglade/client/cast.coax e2k_press), and
+// it is drawn the frame you let go (metaverse/everglade/client/arrows.coax, #13157).
+//   coax/bin/coax test --library metaverse/everglade/client/client.coax --only "e2 mouse"
+
+E2Mouse :: struct {
+  draw: [1] bow.BowDraw;      // the Longbow's draw, the aim pose's ease
+  show: [1] bow.BowShow;      // what your body shows of it: the string, the nocked arrow, the last loose
+  casts: int; draws: int; looses: int; cancels: int;   // what the checks count (e2m_probe)
+}
+
+// The slot the left button casts: the last you pressed, else your Attack, else the first.
+e2m_slot :: (k: [] E2Cast) -> int {
+  if k[0].used >= 0 && k[0].used < k[0].bar_n { return k[0].used; }
+  for i: 0..<k[0].bar_n { if k[0].bar[i].kind == FB_ATTACK { return i; } }
+  return 0;
+}
+e2m_attack :: (k: [] E2Cast) -> int { for i: 0..<k[0].bar_n { if k[0].bar[i].kind == FB_ATTACK { return i; } } return -1; }
+e2m_archer :: (s: [] E2) -> bool { return e2k_on(s) && e2k_kit(s[0].casts[..]) == XC_KIT_BOW && e2m_attack(s[0].casts[..]) >= 0; }   // a Ranger, or anyone on the Archery Range (#13519)
+
+// Draw (self_loose: a left click, which looses itself at full draw). False when you can't now: a
+// draw starts only when its loose would be an Attack the rules allow (e2k_ready: cooled down, and
+// not down or held by a condition), so every draw looses an arrow; when it can't, no pose and no
+// creak, and the Attack's icon shows why (its cooldown sweep, or dimmed whole).
+e2m_draw :: (s: [] E2, self_loose: bool) -> bool {
+  m := s[0].mouse[..]; k := s[0].casts[..]; now := s[0].clock;
+  if !e2m_archer(s) { return false; }
+  if m[0].draw[0].on { bow.bow_begin(m[0].draw[..], now, self_loose); return true; }
+  if xp_wait(k[0].pace, XP_ACTION, xk_tick(now), 0) > 0 { return false; }
+  if !e2k_ready(s, e2m_attack(k)) { return false; }   // the draw is the Attack's wind-up: it asks first (#13072)
+  bow.bow_begin(m[0].draw[..], now, self_loose); m[0].draws += 1;
+  c := eg_bow_draw_cue(); e2k_cue(s, c.name, c.gain, s[0].you_x, s[0].you_z, c.rate);   // the limbs creak as the string comes back
+  return true;
+}
+// Let go: the Attack's arrow toward the reticle (the room resolves it).
+e2m_loose :: (s: [] E2) -> bool {
+  m := s[0].mouse[..]; k := s[0].casts[..]; now := s[0].clock;
+  if !m[0].draw[0].on { return false; }
+  if !e2m_archer(s) { bow.bow_cancel(m[0].draw[..]); return false; }
+  s[0].bows[0].strength = arch.archer_release(m[0].draw[..], m[0].show[..], now); m[0].looses += 1;
+  k[0].loosing = true; ok := e2k_press(s, e2m_attack(k)); k[0].loosing = false;
+  return ok;
+}
+
+// A button: true when it was the cast's or the bow's. button 0 left, 2 right (host.js).
+e2m_buttons :: (s: [] E2, phase: int, kind: int, button: int) -> bool {
+  if kind != 0 || !e2k_on(s) { return false; }
+  m := s[0].mouse[..]; looking := mlook.ml_on(s[0].ml[0]);
+  if button == 2 && e2m_archer(s) {
+    if phase == 0 { _ := e2m_draw(s, false); mlook.ml_press(s[0].ml[..], 0); return true; }
+    if phase == 2 || phase == 3 { if phase == 3 { bow.bow_cancel(m[0].draw[..]); m[0].cancels += 1; } else { _ := e2m_loose(s); } return true; }
+    return false;
+  }
+  if button == 0 && phase == 0 && looking {
+    if m[0].draw[0].on && !m[0].draw[0].self_loose { bow.bow_cancel(m[0].draw[..]); m[0].cancels += 1; return true; }
+    k := s[0].casts[..]; i := e2m_slot(k);
+    if e2m_archer(s) && k[0].bar[i].kind == FB_ATTACK { m[0].casts += 1; _ := e2m_draw(s, true); return true; }   // a Ranger's Attack draws and looses itself
+    if e2k_press(s, i) { m[0].casts += 1; }
+    return true;
+  }
+  return false;
+}
+
+// The frame: the aim eases, a left click's draw looses at full, the pose's strength.
+e2m_step :: (s: [] E2, dt: f32) {
+  m := s[0].mouse[..]; k := s[0].casts[..]; now := s[0].clock;
+  if arch.archer_draw_step(m[0].draw[..], e2m_archer(s), dt, now) { _ := e2m_loose(s); }
+  arch.archer_show_step(m[0].show[..], m[0].draw[0], now);
+}
+// Your figure with the bow drawn: its aim pose over what you were doing (metaverse/everglade/held-kit.coax).
+e2m_figure :: (s: [] E2, a0: figs.BdAnim) -> figs.BdAnim {
+  m := s[0].mouse[0]; if s[0].airborne { return a0; }
+  return cc.held_bow_layer(a0, bow.bow_aim(m.draw[0]), m.show[0].strength, m.show[0].nocked, s[0].clock - m.show[0].loose_at, s[0].clock);
+}
+// What the checks read (e2_probe 150 on): 150 left-button casts, 151 draws, 152 looses, 153 drawing
+// now (1), 154 the aim (percent), 155 cancels, 156 your cast's clip on your body (-1 none or done),
+// 157 how long since it began (ms).
+e2m_probe :: (s: [] E2, field: int) -> int {
+  m := s[0].mouse[0];
+  if field == 150 { return m.casts; } if field == 151 { return m.draws; } if field == 152 { return m.looses; }
+  if field == 153 { return ifx m.draw[0].on then 1 else 0; } if field == 154 { return cast(int)(bow.bow_aim(m.draw[0]) * 100); }
+  if field == 155 { return m.cancels; }
+  if field == 156 || field == 157 { a := s[0].casts[0].me[0]; t := s[0].clock - a.at; on := a.clip >= 0 && t >= 0 && t < figs.bd_seconds(a.clip);
+    return ifx field == 156 then (ifx on then a.clip else -1) else cast(int)(t * 1000); }
+  return -1;
+}

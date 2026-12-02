@@ -26,23 +26,23 @@ An HTTP presence poll is not Everglade's simulation path.
 
 ## Shared contracts and their limits
 
-[`metaverse-engine/net/profile.coax`](../../metaverse-engine/net/profile.coax) distinguishes
+[`metaverse/engine/net/profile.coax`](../../metaverse/engine/net/profile.coax) distinguishes
 server authority, self-asserted presence and lockstep. The room's `rm_profile`
 selects timing, trust, durability and fairness; a presence profile cannot
 qualify progression as authoritative.
 
-[`metaverse-engine/session/party.coax`](../../metaverse-engine/session/party.coax) supplies
+[`metaverse/engine/session/party.coax`](../../metaverse/engine/session/party.coax) supplies
 membership, invite, roster visibility and placement rules. The API persists
 the party; the room applies its health-only visibility rules. A party is
 not a seat and outlives a room. Travel between owners uses
-[`travel.coax`](../../metaverse-engine/session/travel.coax), rather than making a
+[`travel.coax`](../../metaverse/engine/session/travel.coax), rather than making a
 second room authoritative by opening another socket.
 
 Run the contracts' checks from the repository root:
 
 ```shell
-coax/bin/coax test metaverse-engine/net/profile.coax --library
-coax/bin/coax test metaverse-engine/session/party.coax --library
+coax/bin/coax test metaverse/engine/net/profile.coax --library
+coax/bin/coax test metaverse/engine/session/party.coax --library
 ```
 
 The authoritative engine is partly extracted. Commands, accepted results and

@@ -1,6 +1,6 @@
 # Directions session checks
 
-`everglade/npc/guard-guide-session.coax` owns the explicit Directions
+`metaverse/everglade/npc/guard-guide-session.coax` owns the explicit Directions
 interaction. Its displayed action always comes from the fixed local goal-to-tip
 rule. Model responses (Gemini Decision 1 first, Elephant behind it) are shadow
 observations and never select the displayed line. Probe 219 reports the door
@@ -61,8 +61,8 @@ not a visibility signal: `ggs_view(...).visible` and its zero-when-hidden
 Run only this changed slice:
 
 ```shell
-coax/bin/coax test everglade/npc/guard-guide-session.coax
-coax/bin/coax mutate everglade/npc/guard-guide-session.coax --root-only --jobs 4
+coax/bin/coax test metaverse/everglade/npc/guard-guide-session.coax
+coax/bin/coax mutate metaverse/everglade/npc/guard-guide-session.coax --root-only --jobs 4
 psionic/tests/guard-guide-session/check-native.sh /tmp/guard-guide-session-native
 ```
 

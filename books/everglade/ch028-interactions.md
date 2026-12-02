@@ -1,17 +1,17 @@
 # 28. Interactions
 
 > **Status: partly implemented.** Data-driven quests, dialogues, loot tables,
-> and rewards live in [`everglade/model/content.coax`](../../everglade/model/content.coax),
-> [`everglade/content/everglade.content`](../../everglade/content/everglade.content), and
-> [`everglade/client/bag.coax`](../../everglade/client/bag.coax); compare-and-set quest
+> and rewards live in [`metaverse/everglade/model/content.coax`](../../metaverse/everglade/model/content.coax),
+> [`metaverse/everglade/content/everglade.content`](../../metaverse/everglade/content/everglade.content), and
+> [`metaverse/everglade/client/bag.coax`](../../metaverse/everglade/client/bag.coax); compare-and-set quest
 > stages and equipment rules live in
-> [`everglade/model/character.coax`](../../everglade/model/character.coax); the idempotent
+> [`metaverse/everglade/model/character.coax`](../../metaverse/everglade/model/character.coax); the idempotent
 > item and escrow ledger lives in
-> [`metaverse-engine/session/ledger.coax`](../../metaverse-engine/session/ledger.coax)
-> and [`everglade/model/item-op.coax`](../../everglade/model/item-op.coax); and per-NPC
-> conversation memory lives in [`everglade/world/people.coax`](../../everglade/world/people.coax)
+> [`metaverse/engine/session/ledger.coax`](../../metaverse/engine/session/ledger.coax)
+> and [`metaverse/everglade/model/item-op.coax`](../../metaverse/everglade/model/item-op.coax); and per-NPC
+> conversation memory lives in [`metaverse/everglade/world/people.coax`](../../metaverse/everglade/world/people.coax)
 > (`0031_npc_memory.sql`), exercised by
-> [`everglade/examples/interactions-quests-ledger.coax`](../../everglade/examples/interactions-quests-ledger.coax).
+> [`metaverse/everglade/examples/interactions-quests-ledger.coax`](../../metaverse/everglade/examples/interactions-quests-ledger.coax).
 > Live player-to-player trade wire commands, merchant shops, and city-wide
 > faction memory remain to be wired into production rooms.
 
@@ -40,16 +40,16 @@ across reconnects.
 
 | Piece | Role | Where |
 | --- | --- | --- |
-| Content tables & quest engine | 14-table schema (`ability`..`troop_phase`), `ec_ok`, `ec_drop` (weights sum to 100), `eq_next`, `eq_offer_open` | [`everglade/model/content.coax`](../../everglade/model/content.coax), [`everglade/content/everglade.content`](../../everglade/content/everglade.content) |
-| Client bag, quest log & talk | Displays server-owned record and sends `E SEQ 6/7/8` asks; stores nothing in the browser | [`everglade/client/bag.coax`](../../everglade/client/bag.coax) |
-| Character claims | Compare-and-set quest stage transitions, game coin (copper only), XP, and 10 equipment slots | [`everglade/model/character.coax`](../../everglade/model/character.coax) |
-| Item & escrow ledger | `LOP_GRANT`..`LOP_CLAIM` with `OperationId` dedup, owner fencing, version CAS, escrow/settle, and outbox | [`metaverse-engine/session/ledger.coax`](../../metaverse-engine/session/ledger.coax), [`everglade/model/item-op.coax`](../../everglade/model/item-op.coax) |
-| Per-NPC memory | Visit-stamped conversation history and quest `scene` notes persisted per player per NPC | [`everglade/world/people.coax`](../../everglade/world/people.coax) |
+| Content tables & quest engine | 14-table schema (`ability`..`troop_phase`), `ec_ok`, `ec_drop` (weights sum to 100), `eq_next`, `eq_offer_open` | [`metaverse/everglade/model/content.coax`](../../metaverse/everglade/model/content.coax), [`metaverse/everglade/content/everglade.content`](../../metaverse/everglade/content/everglade.content) |
+| Client bag, quest log & talk | Displays server-owned record and sends `E SEQ 6/7/8` asks; stores nothing in the browser | [`metaverse/everglade/client/bag.coax`](../../metaverse/everglade/client/bag.coax) |
+| Character claims | Compare-and-set quest stage transitions, game coin (copper only), XP, and 10 equipment slots | [`metaverse/everglade/model/character.coax`](../../metaverse/everglade/model/character.coax) |
+| Item & escrow ledger | `LOP_GRANT`..`LOP_CLAIM` with `OperationId` dedup, owner fencing, version CAS, escrow/settle, and outbox | [`metaverse/engine/session/ledger.coax`](../../metaverse/engine/session/ledger.coax), [`metaverse/everglade/model/item-op.coax`](../../metaverse/everglade/model/item-op.coax) |
+| Per-NPC memory | Visit-stamped conversation history and quest `scene` notes persisted per player per NPC | [`metaverse/everglade/world/people.coax`](../../metaverse/everglade/world/people.coax) |
 
 **What remains to ship:** The `#authority` item ledger already enforces full
 `LOP_ESCROW`, `LOP_SETTLE`, `LOP_CANCEL`, and `LOP_TRANSFER` semantics, and
 production rooms already grant loot, equip items, and pay quest rewards through
-`everglade.item-op.v1`. However, as [`everglade/model/item-op.coax`](../../everglade/model/item-op.coax)
+`everglade.item-op.v1`. However, as [`metaverse/everglade/model/item-op.coax`](../../metaverse/everglade/model/item-op.coax)
 notes, rooms do not yet emit player-to-player `transfer` or `escrow` wire
 commands (`"to"` is still empty), merchant buy/sell UIs are not yet built, and
 city-wide faction reputation beyond per-NPC memory remains to be designed.
@@ -60,7 +60,7 @@ value settles on Bitcoin rails per `docs/decisions/0006-item-ledger-rules-in-coa
 
 ### Quests as monotonic stage counters over data tables
 
-In `everglade/content/everglade.content` (revision 3), a quest's entire progress
+In `metaverse/everglade/content/everglade.content` (revision 3), a quest's entire progress
 fits in one ascending integer stage on the character record:
 
 - `0`: not taken (`EQ_TAKE` — offered by a `dialogue` row).
@@ -113,14 +113,14 @@ Character CAS & Ledger trade:
 
 ## Runnable example
 
-[`everglade/examples/interactions-quests-ledger.coax`](../../everglade/examples/interactions-quests-ledger.coax)
+[`metaverse/everglade/examples/interactions-quests-ledger.coax`](../../metaverse/everglade/examples/interactions-quests-ledger.coax)
 loads the real shipped content tables (`EC_SHIPPED`), walks Quest 1 and its
 quest-chain lock, verifies `char_claim` CAS & equipment refusals, and runs a
 grant → replay → conflict → escrow → held-refusal → settle → stale-fence cycle
 on `ItemLedger` (committed transcript
-[`everglade/examples/interactions-quests-ledger.out`](../../everglade/examples/interactions-quests-ledger.out)):
+[`metaverse/everglade/examples/interactions-quests-ledger.out`](../../metaverse/everglade/examples/interactions-quests-ledger.out)):
 
-<!-- source: everglade/examples/interactions-quests-ledger.coax interactions-quests-ledger -->
+<!-- source: metaverse/everglade/examples/interactions-quests-ledger.coax interactions-quests-ledger -->
 ```jai
 interactions_run :: () -> bool {
   // 1. Load and validate Everglade's shipped content tables (14 tables, rev 3) and walk Quest 1.
@@ -189,7 +189,7 @@ interactions_run :: () -> bool {
 }
 ```
 
-Output (`coax/bin/coax run everglade/examples/interactions-quests-ledger.coax`, identical in `--release`):
+Output (`coax/bin/coax run metaverse/everglade/examples/interactions-quests-ledger.coax`, identical in `--release`):
 
 ```text
 tables_ok=true rev=3 q1_kinds=1,2,5,6,7 chain_locked=true chain_open=true wolf_drop=1,0
@@ -201,11 +201,11 @@ ok=true
 ## The checks
 
 ```shell
-coax/bin/coax test --library everglade/model/content.coax
-coax/bin/coax test --library everglade/model/character.coax
-coax/bin/coax test --library everglade/model/item-op.coax
-coax/bin/coax test --library metaverse-engine/session/ledger.coax
-coax/bin/coax run everglade/examples/interactions-quests-ledger.coax
+coax/bin/coax test --library metaverse/everglade/model/content.coax
+coax/bin/coax test --library metaverse/everglade/model/character.coax
+coax/bin/coax test --library metaverse/everglade/model/item-op.coax
+coax/bin/coax test --library metaverse/engine/session/ledger.coax
+coax/bin/coax run metaverse/everglade/examples/interactions-quests-ledger.coax
 ```
 
 ## Mistakes
@@ -219,7 +219,7 @@ coax/bin/coax run everglade/examples/interactions-quests-ledger.coax
   version rules in SQL stored procedures invited silent divergence between the
   in-memory test ledger and Postgres (`#13318`, decision
   [`0006-item-ledger-rules-in-coax.md`](../../docs/decisions/0006-item-ledger-rules-in-coax.md)).
-  Every store now asks `metaverse-engine/session/ledger.coax` before mutating.
+  Every store now asks `metaverse/engine/session/ledger.coax` before mutating.
 
 ## What comes next
 

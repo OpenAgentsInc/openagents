@@ -2,13 +2,13 @@
   "profile": "everglade-events-v1",
   "version": 1,
   "title": "Everglade domain events v1",
-  "check": "coax/web/tool.sh everglade/model/tools/events-profile.coax proto/verse/everglade-events-v1.json",
+  "check": "coax/web/tool.sh metaverse/everglade/model/tools/events-profile.coax proto/verse/everglade-events-v1.json",
   "spec": "proto/README.md#domain-events",
   "events": [
     {
       "id": "items.item.granted.v1",
       "owner": "items",
-      "outbox": "verse.item_outbox (op grant); metaverse-engine/session/ledger.coax LedgerEntry",
+      "outbox": "verse.item_outbox (op grant); metaverse/engine/session/ledger.coax LedgerEntry",
       "fields": [
         "seq",
         "who",

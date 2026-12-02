@@ -2,16 +2,16 @@
 
 A world on real water needs to know where it is: how deep the water is, how far
 the nearest land is, which legal line it is inside, and whether land shows on the
-horizon. `metaverse-engine/world/chart.coax` answers those from a small piece of
+horizon. `metaverse/engine/world/chart.coax` answers those from a small piece of
 real data. It draws nothing. A page turns its segments into its own strokes.
 
-SLAB's world is the first user: `metaverse/slab-where.coax` holds its seven
-regions and `apps/metaverse-web/slab-chart.coax` draws them.
+SLAB's world is the first user: `metaverse/worlds/slab-where.coax` holds its seven
+regions and `metaverse/web/slab-chart.coax` draws them.
 
 ## The data
 
 A chart is a coastline and two grids of heights, cut once from public sources and
-committed as Coax constants (`metaverse/slab-chart-data.coax` is the first):
+committed as Coax constants (`metaverse/worlds/slab-chart-data.coax` is the first):
 
 - **Coast.** `s16` pairs: thousandths of a degree east and north of the far
   grid's south-west corner. A line's first point has 16,000 added to its east
@@ -63,7 +63,7 @@ The construction timelapse's route off Texas uses the same chart. Load the
 region, make a view, and draw your own points through `chart_to_screen`:
 
 ```
-#load "../../metaverse/slab-where.coax";
+#load "../../metaverse/worlds/slab-where.coax";
 
 ws: [1] Where; where_load(ws[..], SITE_TEXAS);
 c := ws[0].chart;
@@ -79,7 +79,7 @@ the depth, the miles to land and the legal zone at any point on the way.
 
 ## SLAB's drawing of it
 
-`apps/metaverse-web/slab-chart.coax` is the one chart drawing in the SLAB
+`metaverse/web/slab-chart.coax` is the one chart drawing in the SLAB
 world: the "Where" control of the "What would it take?" panel, and the map
 for the tour's last stop and the construction route.
 
@@ -96,7 +96,7 @@ for the tour's last stop and the construction route.
 - `chart_pointer(s, x, y, phase)` takes a press: it moves the platform to the
   place pressed and writes the address.
 
-`apps/metaverse-web/slab-place.coax` draws the same place in the scene: the
+`metaverse/web/slab-place.coax` draws the same place in the scene: the
 nearest land where it is in sight (`chart_skyline` gives its bearing, height
 and width from the eye) and the state's line and the 12 mile line on the
 water. Only the nearest shore stands at its real distance; where land is all

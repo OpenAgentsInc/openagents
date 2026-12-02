@@ -10,10 +10,10 @@
 > The whole route (edit, publish, reload from the record, a later release,
 > fork, edits kept apart, refusals) is one checked walkthrough below, and
 > the manifest and record are worked by hand and run in
-> [metaverse-engine/examples/publish-a-realm.coax](../../metaverse-engine/examples/publish-a-realm.coax).
+> [metaverse/engine/examples/publish-a-realm.coax](../../metaverse/engine/examples/publish-a-realm.coax).
 > Not built yet: the release gates per version (golden, 60 FPS) and the page
 > text's hash in the record. Hand-built realms are published from one table
-> (`apps/metaverse-web/realms.json`) and are not pinned this way.
+> (`metaverse/web/realms.json`) and are not pinned this way.
 
 Publishing turns a realm someone is working on into one other people visit.
 That needs three promises: what visitors get is a fixed version (a document,
@@ -64,7 +64,7 @@ another environment's realms.
   `golden`, `style`, `clock`), the required hand-written `index.md`,
   `bun coax/web/realms.ts --check` and `coax/web/realms.test.ts`.
 - [coax/web/realms.ts](../../coax/web/realms.ts) writes
-  `apps/metaverse-web/realms.coax` (the galaxy's table),
+  `metaverse/web/realms.coax` (the galaxy's table),
   `realms/<slug>/index.html` and `/realms`' list.
 - Made realms: `POST /api/playtest/realms` writes `realms/<slug>`,
   `index.html`, `index.md` and `realms/made-slugs.txt` into the bucket
@@ -96,8 +96,8 @@ another environment's realms.
 - Makers and tips ([makers.md](../../docs/metaverse/makers.md)): a one-time
   claim code, a Lightning address, "MADE BY NAME · TIP" drawn in Coax.
 - An agent publishes a hand-built realm by pull request
-  ([metaverse/SKILL.md](../../metaverse/SKILL.md)); the template is
-  [metaverse/realm-template/](../../metaverse/realm-template/index.md).
+  ([metaverse/worlds/SKILL.md](../../metaverse/worlds/SKILL.md)); the template is
+  [metaverse/worlds/realm-template/](../../metaverse/worlds/realm-template/index.md).
 - **GameBuilder & `gamebuilder.org` worlds (`#13986`, `#13988`, `#14045`, `#14057`):**
   GameBuilder worlds publish as static web bundles on `gamebuilder.org`—five
   live worlds ship on the unified pipeline (*Fated Dragon* `/fated-dragon`,
@@ -119,7 +119,7 @@ content (`coax/web/deploy.sh`) and never deleted from the site's bucket. So
 publishing keeps the script itself, as an engine manifest, one attribute a
 line in the page's order:
 
-<!-- source: metaverse-engine/editor/publish.coax engine -->
+<!-- source: metaverse/engine/editor/publish.coax engine -->
 ```jai
 ENGINE_HEADER :: "aethyr-engine 1\n";
 ENGINE_TEXT :: 4096;      // a manifest's bytes at most (the server's limit too)
@@ -141,7 +141,7 @@ EngineAcc :: struct {
 A value may name only paths named by their content: `NAME.<12 hex>.EXT`
 somewhere along it, or a 64-hex directory (a render package's):
 
-<!-- source: metaverse-engine/editor/publish.coax path -->
+<!-- source: metaverse/engine/editor/publish.coax path -->
 ```jai
 // A path the manifest may name: from the site's root, plain characters, no empty or dot-dot
 // segments, and named by its content somewhere along it.
@@ -162,7 +162,7 @@ engine_segments :: (rest: string, named: bool) -> bool #effects(all) {
 Each attribute goes through one rule, which both reads a page and checks a
 manifest read back:
 
-<!-- source: metaverse-engine/editor/publish.coax add -->
+<!-- source: metaverse/engine/editor/publish.coax add -->
 ```jai
 // One attribute into the manifest: its name, then its value with every run of white space one
 // space and none at either end, checked once written. A name seen before, more than
@@ -195,7 +195,7 @@ engine_finish :: (buf: [] u8, a: [] EngineAcc) -> string #effects(all) {
 }
 ```
 
-<!-- source: metaverse-engine/editor/publish.coax manifest -->
+<!-- source: metaverse/engine/editor/publish.coax manifest -->
 ```jai
 // The made-realm engine's script in a page: what follows "<script " in the one tag that opens like
 // the engine's and names data-app="myrealm", to before its ">". "" when there is none, two, or one
@@ -236,7 +236,7 @@ engine_manifest :: (template: string, buf: [] u8) -> string #effects(all) {
 }
 ```
 
-<!-- source: metaverse-engine/editor/publish.coax check -->
+<!-- source: metaverse/engine/editor/publish.coax check -->
 ```jai
 // A manifest read back (from the server's publish record) holds when it is exactly what
 // engine_manifest writes: written again line by line through the same rule, the same bytes.
@@ -271,7 +271,7 @@ and its own publishes leave its parent's record alone. A realm's first
 revision, and every realm published before pins, is pinned to the engine
 served when its page is next written.
 
-<!-- source: metaverse-engine/editor/publish.coax record -->
+<!-- source: metaverse/engine/editor/publish.coax record -->
 ```jai
 // A publish record (GET .../<slug>/published) holds together: a revision, the document's 64-hex
 // hash, a manifest this rule writes, and the engine hash is that manifest's.
@@ -296,7 +296,7 @@ the record says.
 ### Worked by hand
 
 The engine page served on 2026-11-02 (`ENGINE_FIXTURE` in
-[publish.coax](../../metaverse-engine/editor/publish.coax)) has one script that opens like the
+[publish.coax](../../metaverse/engine/editor/publish.coax)) has one script that opens like the
 engine's and names `data-app="myrealm"`. Its attributes, in the page's order,
 are `type`, `src`, `data-app`, `data-realm`, `data-slot`, `data-voice`,
 `data-style`, `data-clock`, `data-assets`, `data-voice-wasm`, `data-wasm` and
@@ -308,7 +308,7 @@ Every path is named by its content: `host.9ca333f3d8b0.js`,
 `myrealm.0e7b9526d8a2.wasm`, `myrealm.224131021ece.wgsl`,
 `voice.71d76f28966b.wasm` and `fixture.df9c027378c8.pack` (`df9c027378c8` is
 the first 12 hex digits of `sha256sum
-apps/metaverse-web/realms/fixture/assets/fixture.pack`). The host script,
+metaverse/web/realms/fixture/assets/fixture.pack`). The host script,
 engine, wasm and shaders are all there, so the manifest holds. The engine
 hash is the SHA-256 of those bytes. `sha256sum` agrees, computed apart from
 the Coax:
@@ -333,11 +333,11 @@ the record is refused. So is a record at revision 0.
 ### Publish Lamp Cove
 
 The program is
-[metaverse-engine/examples/publish-a-realm.coax](../../metaverse-engine/examples/publish-a-realm.coax). The
+[metaverse/engine/examples/publish-a-realm.coax](../../metaverse/engine/examples/publish-a-realm.coax). The
 document hash here is the SHA-256 of the fixture's document text
 (`EDITOR_DOC_V1`); the server hashes its own canonical document the same way:
 
-<!-- source: metaverse-engine/examples/publish-a-realm.coax example -->
+<!-- source: metaverse/engine/examples/publish-a-realm.coax example -->
 ```jai
 #load "../editor/publish.coax";
 #load "../editor/doc.coax";
@@ -376,7 +376,7 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run metaverse-engine/examples/publish-a-realm.coax
+coax/bin/coax run metaverse/engine/examples/publish-a-realm.coax
 ```
 
 ```text
@@ -421,7 +421,7 @@ applied, and works out again from the bytes every digest the server states:
 4. Reload from the record: the manifest holds by the rule and hashes to the
    record's engine hash; every served file is the bytes the record says; a
    visitor's document hashes here to the record's document hash and reads
-   back ([doc.coax](../../metaverse-engine/editor/doc.coax)) as exactly the moves, turns, sizes and
+   back ([doc.coax](../../metaverse/engine/editor/doc.coax)) as exactly the moves, turns, sizes and
    removals the edits made; the realm's page plays the pinned engine.
 5. A second release with a new engine: the record and the realm's page still
    name the first.
@@ -441,9 +441,9 @@ before served hashes were written (an older `/realms/built`) has names only,
 and `engine-served check` says so; built-in realms' forks are not pinned; the
 walkthrough stages its own site instead of reading the production bucket.
 
-Checks: `coax/bin/coax run metaverse-engine/examples/publish-a-realm.coax` (the worked
+Checks: `coax/bin/coax run metaverse/engine/examples/publish-a-realm.coax` (the worked
 example, in the book's `--coax` runs, debug and release),
-`coax/bin/coax test metaverse-engine/editor/publish.coax --library` (the rule,
+`coax/bin/coax test metaverse/engine/editor/publish.coax --library` (the rule,
 the live page's fixture and its hash, which `sha256sum` agrees with; `coax
 mutate` with no survivors), `coax/web/tool.sh
 coax/web/api/tests/realm_engine_pin.coax` (the same fixture through the SQL
@@ -459,7 +459,7 @@ published" and a visitor's spec has the published revision; after PUBLISH,
 
 ## What it builds
 
-- `metaverse-engine/editor/publish.coax`: the engine manifest and the record's check
+- `metaverse/engine/editor/publish.coax`: the engine manifest and the record's check
   exist; the checks a version must pass before it replaces the last (golden,
   frame times) and the page text's hash do not yet.
 - The realm table's rules (unique slots, required `index.md`, style and

@@ -2,8 +2,8 @@
 
 > **Status: unimplemented — design draft.** Fairy Forest runs today on its
 > own private code at `/realms/fairy-forest`:
-> [fairy.coax](../../apps/metaverse-web/fairy.coax) over
-> [metaverse/fairy-forest/](../../metaverse/fairy-forest/README.md). This chapter
+> [fairy.coax](../../metaverse/web/fairy.coax) over
+> [metaverse/worlds/fairy-forest/](../../metaverse/worlds/fairy-forest/README.md). This chapter
 > plans rebuilding it only from the OpenAgents Metaverse Engine's earlier chapters. Nothing here runs
 > yet.
 
@@ -56,19 +56,19 @@ bloom_at :: (f: *Forest, p: Vec3W) {
 
 ## What exists today
 
-- [metaverse/fairy-forest/README.md](../../metaverse/fairy-forest/README.md): the
+- [metaverse/worlds/fairy-forest/README.md](../../metaverse/worlds/fairy-forest/README.md): the
   story, Thornfall and the Old Ring, the five roots, the panes rule.
-- [forest.coax](../../metaverse/fairy-forest/forest.coax) (layout, fade,
-  troubles), [stream.coax](../../metaverse/fairy-forest/stream.coax) (one
-  [metaverse/water.coax](../../metaverse/water.coax) river body),
-  [talk.coax](../../metaverse/fairy-forest/talk.coax),
-  [life.coax](../../metaverse/fairy-forest/life.coax),
-  [night.coax](../../metaverse/fairy-forest/night.coax),
-  [park.coax](../../metaverse/fairy-forest/park.coax).
-- [fairy.coax](../../apps/metaverse-web/fairy.coax) and `fairy.wgsl`:
+- [forest.coax](../../metaverse/worlds/fairy-forest/forest.coax) (layout, fade,
+  troubles), [stream.coax](../../metaverse/worlds/fairy-forest/stream.coax) (one
+  [metaverse/worlds/water.coax](../../metaverse/worlds/water.coax) river body),
+  [talk.coax](../../metaverse/worlds/fairy-forest/talk.coax),
+  [life.coax](../../metaverse/worlds/fairy-forest/life.coax),
+  [night.coax](../../metaverse/worlds/fairy-forest/night.coax),
+  [park.coax](../../metaverse/worlds/fairy-forest/park.coax).
+- [fairy.coax](../../metaverse/web/fairy.coax) and `fairy.wgsl`:
   the page, drawn from the engine's five shapes (a ground of cells in store
   0, objects in store 1, the stream's nodes in store 2); the face does the
-  flight. Quests from the panes: `apps/metaverse-web/fairy/fairyquest.coax`.
+  flight. Quests from the panes: `metaverse/web/fairy/fairyquest.coax`.
 - Edit rows: sparkles, grass, ridges; visitor tool: fly.
 
 Flight lives in the face, outside the controller, so its physics is not in
@@ -76,7 +76,7 @@ the realm's checks or its replay.
 
 ## What it builds
 
-- The forest's story, troubles and bloom over `metaverse-engine/`, with flight moved
+- The forest's story, troubles and bloom over `metaverse/engine/`, with flight moved
   into the shared controller as a declared mode.
 
 ## Acceptance checks and oracles

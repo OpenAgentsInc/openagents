@@ -1,6 +1,6 @@
 # The Scripts pane's acceptance run, for coax drive (docs/editor/acceptance/README.md, "Scripts"; #13467).
 # Start from an empty world on a dev server whose local API has the compile job:
-#   OA_SCRIPT_JOB=$PWD/coax/web/script-job.sh coax/web/serve.sh apps/metaverse-web --listen 127.0.0.1:9644
+#   OA_SCRIPT_JOB=$PWD/coax/web/script-job.sh coax/web/serve.sh metaverse/web --listen 127.0.0.1:9644
 # Size 1280x800, query "edit&stage=5".
 clock +1500
 clock until page.f.rev >= 0 within 20000
@@ -27,7 +27,7 @@ clock until game.c.script_n == 1 within 6000
 clock until game.scalls > 200 within 30000
 clock until game.sdiags == 0 within 1000
 text scripts.mine
-screenshot apps/metaverse-web/build/scripts-run.png
+screenshot metaverse/web/build/scripts-run.png
 # change the source (give up a chase at 9 metres, not 15), build and run again, with no reload
 swap scripts.text GIVE_UP :: 15.0f32 => GIVE_UP :: 9.0f32
 tap scripts.build
@@ -40,7 +40,7 @@ clock until game.scalls > 2000 within 60000
 clock until game.sdiags == 0 within 1000
 text scripts.mine
 swaps
-screenshot apps/metaverse-web/build/scripts-swap.png
+screenshot metaverse/web/build/scripts-swap.png
 # stop it: the row goes, revision 3, and the foes walk their plans again
 tap sstop.1
 clock until page.f.rev == 3 within 20000

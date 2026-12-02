@@ -2,12 +2,12 @@
 
 > **Status: partly implemented.** The hemisphere ambient, the shadow map's
 > reach, snap, place, depth and tap count, the contact shadow and the haze
-> moved from `metaverse/style.coax` into
-> [metaverse-engine/render/shade/light.coax](../../metaverse-engine/render/shade/light.coax), with every realm's WGSL
+> moved from `metaverse/worlds/style.coax` into
+> [metaverse/engine/render/shade/light.coax](../../metaverse/engine/render/shade/light.coax), with every realm's WGSL
 > byte-identical. The module adds the key light from the clock, the shadow
 > map's space with its snapped middle, and a bounded list of local lights.
-> Shared postprocessing and shadow taps now live in `metaverse-engine/render/shade/post.coax`
-> and `metaverse-engine/render/shade/shadow-filter.coax`. Realms still build their light
+> Shared postprocessing and shadow taps now live in `metaverse/engine/render/shade/post.coax`
+> and `metaverse/engine/render/shade/shadow-filter.coax`. Realms still build their light
 > and execute shadow passes in their own shaders (see
 > [Still to do](#still-to-do)).
 
@@ -27,7 +27,7 @@ numbers.
 
 ## The key light from the clock
 
-<!-- source: metaverse-engine/render/shade/light.coax key -->
+<!-- source: metaverse/engine/render/shade/light.coax key -->
 ```jai
 // The key light at `clock` (0 midnight, 0.25 dawn, 0.5 noon, 0.75 dusk; it wraps). The sun's
 // elevation runs from `low` at midnight to `high` at noon. Its azimuth turns half a turn through
@@ -49,7 +49,7 @@ The clock runs from 0 at midnight through 0.25 at dawn, 0.5 at noon and
 preset's `low` at midnight and `high` at noon. Below `moon_below` the moon
 leads, opposite the sun, so exactly one of the two is the key at any time.
 `light_key` uses the same arithmetic, in the same order, as the realms'
-uniform writer, `metaverse_style_at` in `metaverse/style-preset.coax`, which puts
+uniform writer, `metaverse_style_at` in `metaverse/worlds/style-preset.coax`, which puts
 the direction into the block's `SU_KEY_DIR` words.
 
 ## A shadow map that holds still
@@ -59,7 +59,7 @@ The shadow map covers a square of `reach` metres each way around the eye,
 middle followed the eye exactly, every texel would move a little each frame
 and shadow edges would crawl. Instead the middle snaps to whole texels:
 
-<!-- source: metaverse-engine/render/shade/light.coax space -->
+<!-- source: metaverse/engine/render/shade/light.coax space -->
 ```jai
 // The shadow map's space for a key light toward (lx, ly, lz): `ax` across it, level with the
 // ground, `ay` across it the other way, and the map's middle (mx along ax, my along ay) at the
@@ -102,7 +102,7 @@ thinner higher up, and capped, so a far ridge keeps some contrast.
 
 ## Local lights
 
-<!-- source: metaverse-engine/render/shade/light.coax local -->
+<!-- source: metaverse/engine/render/shade/light.coax local -->
 ```jai
 LIGHT_LOCAL_MAX :: 16;   // local lights one frame may hold
 // A lantern or a spell: where it is, how far it reaches, and its colour (linear, 0 or more).
@@ -110,7 +110,7 @@ LocalLight :: struct { x: f32; y: f32; z: f32; radius: f32; r: f32; g: f32; b: f
 LocalLights :: struct { lights: [LIGHT_LOCAL_MAX] LocalLight; count: int; refused: int; }
 
 // A local light's share at distance d of its radius r: (1 - d/r)^2, none at r and past it
-// (metaverse/haunt-light.coax metaverse_haunt_attenuate, the Haunted House's).
+// (metaverse/worlds/haunt-light.coax metaverse_haunt_attenuate, the Haunted House's).
 light_falloff :: (d: f32, r: f32) -> f32 {
   q := st_max(0, 1 - d / st_max(r, 0.01));
   return q * q;
@@ -174,12 +174,12 @@ Work these out by hand first:
 8. **A lantern 1 m away.** (1 − 1/4)² = 0.5625 of its colour.
 9. **Haze at 100 m.** 1 − e^(−0.011 · 80) = 1 − 0.4148 = 0.5852.
 
-The example [metaverse-engine/examples/light-a-frame.coax](../../metaverse-engine/examples/light-a-frame.coax)
+The example [metaverse/engine/examples/light-a-frame.coax](../../metaverse/engine/examples/light-a-frame.coax)
 runs these. It also writes the painterly preset's uniform block with
 `metaverse_style_at` at each clock key and compares its key direction with
 `light_key`'s, bit for bit:
 
-<!-- source: metaverse-engine/examples/light-a-frame.coax example -->
+<!-- source: metaverse/engine/examples/light-a-frame.coax example -->
 ```jai
 main :: () {
   // 1. The key light at the four clock keys, from the painterly preset's sun.
@@ -225,7 +225,7 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run metaverse-engine/examples/light-a-frame.coax
+coax/bin/coax run metaverse/engine/examples/light-a-frame.coax
 ```
 
 ```text
@@ -255,12 +255,12 @@ from each platform's maths library.
 ## Checks
 
 ```shell
-coax/bin/coax test metaverse-engine/render/shade/light.coax
-coax/bin/coax mutate metaverse-engine/render/shade/light.coax --root-only
-coax/bin/coax test metaverse/style.coax
+coax/bin/coax test metaverse/engine/render/shade/light.coax
+coax/bin/coax mutate metaverse/engine/render/shade/light.coax --root-only
+coax/bin/coax test metaverse/worlds/style.coax
 ```
 
-`metaverse-engine/render/shade/light.coax` has 21 checks of its own (it loads
+`metaverse/engine/render/shade/light.coax` has 21 checks of its own (it loads
 `material.coax`, whose 17 also run). The seven that moved with their
 functions check the map's reach and snap, its depth, the contact shadow and
 the haze. The new checks cover:
@@ -299,12 +299,12 @@ themselves qualify every backend's rendered image.
   read by every material, replaces those copies.
 - **The shadow pass.** Drawing the shadow map first in the scene pass, with
   its snapped projection and filter taps, builds on
-  `metaverse-engine/render/shade/light.coax`, `shadow-filter.coax`, and
-  `metaverse-engine/render/graph/cascades.coax`; full single-module pass
+  `metaverse/engine/render/shade/light.coax`, `shadow-filter.coax`, and
+  `metaverse/engine/render/graph/cascades.coax`; full single-module pass
   ownership remains.
 - **Encoding and native profile.** Tone, bloom and light-shaft arithmetic
-  are shared in `post.coax` through `metaverse/style.coax`. The separate Metal
-  profile in `metaverse/light.coax` and its display encoding still remain.
+  are shared in `post.coax` through `metaverse/worlds/style.coax`. The separate Metal
+  profile in `metaverse/worlds/light.coax` and its display encoding still remain.
 - **Local lights in a realm.** No realm draws from the bounded list yet;
   the Haunted House uses the same falloff in its own shader. Counting them
   against [chapter 16](ch016-budgets-that-refuse.md)'s budgets is still to

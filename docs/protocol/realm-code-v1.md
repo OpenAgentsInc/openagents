@@ -1,15 +1,15 @@
 # A realm's code from the browser v1 (`realm.code.v1`)
 
 The editor shell that `?edit` opens over an engine page has a Code pane on the dev server
-(`metaverse-engine/editor/shell.coax`, GitHub #13421). The pane lists the realm's own source
+(`metaverse/engine/editor/shell.coax`, GitHub #13421). The pane lists the realm's own source
 files, opens one, and saves it. This shape is what the shell asks the dev server and what the
 server answers.
 
-- Codec: `metaverse-engine/editor/code-wire.coax`. The shell writes an ask with `rc_ask` and reads
+- Codec: `metaverse/engine/editor/code-wire.coax`. The shell writes an ask with `rc_ask` and reads
   the answer with `rc_answer_read` and `rc_file_at`. The dev server (`coax/web/serve.c`) reads the
   ask with `rc_ask_read` and writes the answer with `realm_code_head` and `realm_code_file_line`.
 - Pinned bytes: `proto/world/code-v1.json`.
-- Check: `coax/web/tool.sh metaverse-engine/tools/code-profile.coax proto/world/code-v1.json`.
+- Check: `coax/web/tool.sh metaverse/engine/tools/code-profile.coax proto/world/code-v1.json`.
 
 ## Where it is answered
 

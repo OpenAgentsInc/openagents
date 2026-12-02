@@ -283,7 +283,7 @@ Ordered by day-to-day developer impact and architectural fit with OpenAgents' Co
 
 ### P2 — Power-User Polish & Remote Workflows
 9. **File Explorer Tree & Syntax-Highlighted Editor:** Add a collapsible repo file tree tab in the right pane, lift the 16 KB edit cap in `page/filepane.coax`, add syntax highlighting (reusing `components/core/` syntax roles), and add "Open in Editor" (`VS Code`, `Cursor`, `Zed`, `Xcode`, `Ghostty`).
-10. **Voice Dictation in Desktop:** Wire the existing Coax voice/dictation pipeline (`coder/tui/dictate.coax`, `metaverse/voice.coax`) + macOS native speech / local Whisper into a composer mic button and global shortcut.
+10. **Voice Dictation in Desktop:** Wire the existing Coax voice/dictation pipeline (`coder/tui/dictate.coax`, `metaverse/worlds/voice.coax`) + macOS native speech / local Whisper into a composer mic button and global shortcut.
 11. **Remote Environments (SSH / Boats) & Keep-Awake:** Wire `coder/tui/remote.coax` and Boats into a Desktop environment picker (SSH host discovery + remote daemon tunnel), and add OS sleep-prevention (`IOPMAssertion` / `systemd-inhibit` / `SetThreadExecutionState`) while runs are active.
 12. **Rich Markdown & Composer Upgrades:** Add Mermaid diagram rendering and LaTeX math to `components/core/` Markdown, prompt stashing/history, and multi-model fan-out send.
 

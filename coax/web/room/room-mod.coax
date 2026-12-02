@@ -1,6 +1,6 @@
 // A moderator's commands in a room (#13302, AAA P5.8; docs/protocol/moderation-v1.md). A seat whose
 // signed ticket has the moderator bit (ACCT 2: one of the realm's admins, seat-ticket.coax) sends
-// "X " and a record, "VERB PID MINUTES REASON" (metaverse-engine/session/moderation.coax, the one codec and the
+// "X " and a record, "VERB PID MINUTES REASON" (metaverse/engine/session/moderation.coax, the one codec and the
 // rules):
 //   X look PID 0 -          the player's seat, Hit Points and place in this room, told to the moderator only
 //   X move PID 0 -          the player in this room is put where the moderator stands
@@ -8,7 +8,7 @@
 //   X mute PID MIN REASON   no chat line or inbox message for MIN minutes (0: no end)
 //   X ban PID MIN REASON    no seat ticket for MIN minutes (0: no end)
 //   X unkick|unmute|unban PID 0 -
-// Production's rooms take these; every other X line is still a local room's only (everglade/server/
+// Production's rooms take these; every other X line is still a local room's only (metaverse/everglade/server/
 // admin.coax). A line from a seat that is not a moderator's does nothing and is told nothing.
 //
 // Every action taken is logged. The room writes the action's line into its outbox first, and takes the

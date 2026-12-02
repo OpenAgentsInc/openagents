@@ -174,23 +174,23 @@ timing, stance swap, feedback) as long as the SRD still decides each outcome.
 
 - **Aim by facing.** Bolts go straight ahead with 5 degrees of assist; melee
   hits within 45 degrees; a cone uses the OpenAgents Metaverse Engine's attention query
-  (`apps/metaverse-web/experimental-combat.coax:397`,
-  `apps/metaverse-web/class-kit.coax:143-145`). Nothing is picked for you.
+  (`metaverse/web/experimental-combat.coax:397`,
+  `metaverse/web/class-kit.coax:143-145`). Nothing is picked for you.
 - **The bow.** Hold the right button to draw, release to loose. A crosshair
   closes as the draw builds; a full draw takes 0.8 s, and you slow to a walk
   while drawn (`experimental-combat.coax:907-1060`,
-  `metaverse-engine/action/bow.coax:24`, `metaverse-engine/action/bow.coax:65`,
+  `metaverse/engine/action/bow.coax:24`, `metaverse/engine/action/bow.coax:65`,
   `docs/metaverse/bow-combat.md`). The arrow is a real projectile, and the SRD
   Longbow Attack decides the hit, with Disadvantage past 150 feet
-  (`rules/srd/battle.coax:1589`).
+  (`metaverse/rules/srd/battle.coax:1589`).
 - **The pose.** An IK draw pose blended by draw strength
-  (`metaverse-engine/action/bow-pose.coax`).
+  (`metaverse/engine/action/bow-pose.coax`).
 - **The Ranger's bar.** Hunter's Mark in slot 1
-  (`apps/metaverse-web/fivebar.coax:295`), then Attack and Entangle
+  (`metaverse/web/fivebar.coax:295`), then Attack and Entangle
   (`class-kit.coax:42`), then Dash from the level kit (`fivebar.coax:113`).
   The Ranger holds a Shortsword and a Longbow with the Slow and Vex masteries;
   it has Archery at 2, Colossus Slayer at 3 and Extra Attack at 5
-  (`rules/srd/engine.coax:802-821`).
+  (`metaverse/rules/srd/engine.coax:802-821`).
 - **One shared cooldown.** One second between any two presses
   (`class-kit.coax:20`), shown as a dimming sweep over every slot
   (`experimental-combat.coax:1845`). Nothing runs out: the Everglade world
@@ -203,7 +203,7 @@ timing, stance swap, feedback) as long as the SRD still decides each outcome.
   (`experimental-combat.coax:1270`), and visible enemy arrows and rocks
   (`experimental-combat.coax:665`).
 - **Enemy tells.** A shot has a 0.6 s draw or wind-up before it leaves the hand
-  (`metaverse/experimental-hostiles.coax:29-31`). Melee swings and area attacks have
+  (`metaverse/worlds/experimental-hostiles.coax:29-31`). Melee swings and area attacks have
   no ground telegraph.
 - **Your own areas.** Hovering Thunderwave previews its footprint, and a cast
   keeps it in place (`experimental-combat.coax:1774`).
@@ -213,7 +213,7 @@ timing, stance swap, feedback) as long as the SRD still decides each outcome.
   (`experimental-combat.coax:489-510`).
 - **Advantage.** The SRD's Advantage sources, Vex, Sneak Attack's ally rule, and
   Disadvantage on a ranged attack with a hostile within 5 feet
-  (`rules/srd/battle.coax:254`, `battle.coax:882`, `battle.coax:1646`,
+  (`metaverse/rules/srd/battle.coax:254`, `battle.coax:882`, `battle.coax:1646`,
   `battle.coax:1736`).
 
 ## Mechanic-by-mechanic comparison
@@ -250,61 +250,61 @@ timing, stance swap, feedback) as long as the SRD still decides each outcome.
    desktop and a bar slot on phones, swaps the held weapon. The Attack slot
    then fires the bow or swings the sword, and its icon changes. Melee swings
    reuse the Fighter's blade sensor. Files:
-   `apps/metaverse-web/experimental-combat.coax` (`xc_press`, the Ranger branch
-   at line 1121), `apps/metaverse-web/class-kit.coax` (`xc_kit`,
-   `xc_aim_for`), `apps/metaverse-web/everglade2-mouse.coax`,
-   `apps/metaverse-web/charactercreator.coax` (held weapon).
+   `metaverse/web/experimental-combat.coax` (`xc_press`, the Ranger branch
+   at line 1121), `metaverse/web/class-kit.coax` (`xc_kit`,
+   `xc_aim_for`), `metaverse/web/everglade2-mouse.coax`,
+   `metaverse/web/charactercreator.coax` (held weapon).
 2. **Red ground telegraphs for monster attacks (medium).** Each monster's melee
    reach and area attack shows a red zone for its wind-up. A melee swing you
    leave before impact misses, and leaving still provokes the Opportunity
-   Attack the SRD allows. Files: `metaverse/experimental-hostiles.coax`,
-   `apps/metaverse-web/experimental-combat.coax` (draw beside the Thunderwave
+   Attack the SRD allows. Files: `metaverse/worlds/experimental-hostiles.coax`,
+   `metaverse/web/experimental-combat.coax` (draw beside the Thunderwave
    footprint at line 1774).
 3. **A dodge step that is the SRD's Disengage or Dodge (medium).** Shift hops
    you a square or two away and spends your turn's Bonus Action (Cunning Action
    or Step of the Wind) or Action. Show what it spent as a small "stamina" pip.
    No free i-frames: the SRD decides through Disadvantage and no Opportunity
-   Attack. Files: `apps/metaverse-web/experimental-combat.coax` (next to Dash
-   at line 1524), `rules/srd/disengage.coax`, `rules/srd/dodge.coax`,
-   `apps/metaverse-web/fivebar.coax`.
+   Attack. Files: `metaverse/web/experimental-combat.coax` (next to Dash
+   at line 1524), `metaverse/rules/srd/disengage.coax`, `metaverse/rules/srd/dodge.coax`,
+   `metaverse/web/fivebar.coax`.
 4. **Reticle that reads range and allegiance (small).** Red over a hostile in
    range of the active weapon, grey when out of range, blue over a friend. Grey
-   out-of-range slots on the bar. Files: `metaverse-engine/cam/reticle.coax`,
-   `metaverse-engine/cam/mouselook.coax` (`ml_tint`),
-   `apps/metaverse-web/experimental-combat.coax` (`xc_crosshair` at line 1093,
+   out-of-range slots on the bar. Files: `metaverse/engine/cam/reticle.coax`,
+   `metaverse/engine/cam/mouselook.coax` (`ml_tint`),
+   `metaverse/web/experimental-combat.coax` (`xc_crosshair` at line 1093,
    the bar overlay at line 1845).
 5. **Hit marks for hit, critical and Advantage (small).** Read the event book
    for the roll's edge and natural 20, and draw a distinct mark with each
-   number. Files: `apps/metaverse-web/experimental-combat.coax`
-   (`xc_float_from`, `xc_hostile_result`), `metaverse-engine/action/react.coax`.
+   number. Files: `metaverse/web/experimental-combat.coax`
+   (`xc_float_from`, `xc_hostile_result`), `metaverse/engine/action/react.coax`.
 6. **Per-tier recharge on the bar (medium).** Replace the single 1 s cooldown
    with at-will (Attack, cantrips: the 1.5 s turn) and recharging slots (leveled
    spells and features: 9 s under `RS_DEV_RECHARGE`), each with its own sweep.
-   Files: `apps/metaverse-web/class-kit.coax` (`XC_COOL`),
-   `apps/metaverse-web/experimental-combat.coax`,
-   `rules/srd/world-profile.coax`. This changes the Everglade world's
+   Files: `metaverse/web/class-kit.coax` (`XC_COOL`),
+   `metaverse/web/experimental-combat.coax`,
+   `metaverse/rules/srd/world-profile.coax`. This changes the Everglade world's
    `RS_DEV_FREE_PRESS` deviation, so update chapter 18 and its tests in the
    same change.
 7. **Extra Attack as a two-shot volley (small).** At level 5, one Attack press
    looses two arrows in quick succession, each its own SRD attack. A melee press
-   makes a two-hit combo. Files: `apps/metaverse-web/experimental-combat.coax`
-   (`xc_bow_loose`, `xc_bow_strike`), `metaverse-engine/action/bow.coax`.
+   makes a two-hit combo. Files: `metaverse/web/experimental-combat.coax`
+   (`xc_bow_loose`, `xc_bow_strike`), `metaverse/engine/action/bow.coax`.
 8. **Hunter's Mark you can see and move (small).** A mark over the marked foe;
    when it dies, the next press of Hunter's Mark moves the mark as a Bonus
    Action without spending a slot. Files:
-   `apps/metaverse-web/experimental-combat.coax`,
-   `apps/metaverse-web/class-look.coax`.
+   `metaverse/web/experimental-combat.coax`,
+   `metaverse/web/class-look.coax`.
 9. **Aim assist on a full draw (small).** A full-draw arrow bends onto the
    foe under the reticle within about 3 degrees. Quick shots stay on the ray.
-   Files: `apps/metaverse-web/experimental-combat.coax` (`xc_bow_point` at line
-   961), `metaverse-engine/action/bow.coax`.
+   Files: `metaverse/web/experimental-combat.coax` (`xc_bow_point` at line
+   961), `metaverse/engine/action/bow.coax`.
 10. **Health bars on targeted and recently damaged foes, and a combat-start
-    sting (small).** Files: `apps/metaverse-web/experimental-combat.coax`,
-    `metaverse/experimental-hostiles.coax`.
+    sting (small).** Files: `metaverse/web/experimental-combat.coax`,
+    `metaverse/worlds/experimental-hostiles.coax`.
 11. **A Ranger stealth beat (large, later).** Neverwinter's 5-second stealth
     daily has an SRD path: Hide, then attack from hiding with Advantage. Make
     Hide readable (a fade and a "hidden" mark) before adding more. Files:
-    `rules/srd/hide.coax`, `apps/metaverse-web/experimental-combat.coax`.
+    `metaverse/rules/srd/hide.coax`, `metaverse/web/experimental-combat.coax`.
 
 ## What not to take
 

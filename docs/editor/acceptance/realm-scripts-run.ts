@@ -4,17 +4,17 @@
 // your own realm"). A new Nostr key logs in (a new account, no admin), makes a realm with one character, opens it
 // with the editor, builds the starter script, runs it (asked first, then run with its yes) and waits until the
 // character comes to meet the player. Run it against a dev server started with the compile job:
-//   OA_SCRIPT_JOB=$PWD/coax/web/script-job.sh coax/web/serve.sh apps/metaverse-web --listen 127.0.0.1:9644 --fresh
+//   OA_SCRIPT_JOB=$PWD/coax/web/script-job.sh coax/web/serve.sh metaverse/web --listen 127.0.0.1:9644 --fresh
 //   ORIGIN=http://127.0.0.1:9644 SIGN=<the local API's work dir>/sign bun docs/editor/acceptance/realm-scripts-run.ts
 // SIGN is the signer the local API builds (serve.sh prints the API's log; `sign` is beside it). It leaves
-// realm-scripts-asked.png and realm-scripts-run.png in apps/metaverse-web/build/.
+// realm-scripts-asked.png and realm-scripts-run.png in metaverse/web/build/.
 import {writeFileSync, mkdtempSync} from 'node:fs'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 
 const root = join(import.meta.dir, '../../..'), origin = process.env.ORIGIN!, sign = process.env.SIGN!
 const keyFile = join(mkdtempSync(join(tmpdir(), 'realm-scripts-key-')), 'maker.key')
-const out = process.env.OUT || join(root, 'apps/metaverse-web/build')
+const out = process.env.OUT || join(root, 'metaverse/web/build')
 const {startChrome} = await import(join(root, 'coax/web/chrome.ts'))
 
 let serial = 0

@@ -3,7 +3,7 @@
 > **Status: partly implemented.** The OpenAgents Metaverse Engine ships both
 > `aethyr-host-v1` (single-session browser, Linux Vulkan, and macOS Metal
 > lifecycle contracts) and **`aethyr-host-v2`** (`#14042`,
-> [`metaverse-engine/host/aethyr-host-v2.coax`](../../metaverse-engine/host/aethyr-host-v2.coax),
+> [`metaverse/engine/host/aethyr-host-v2.coax`](../../metaverse/engine/host/aethyr-host-v2.coax),
 > `proto/verse/aethyr-host-v2.json`), a context-safe multi-instance native host
 > powering the expandable Metaverse Viewer and embedded GameBuilder pane in
 > OpenAgents Desktop (`apps/openagents-desktop/page/metaversepane.coax`,
@@ -13,10 +13,10 @@
 
 The host owns platform effects: the window, devices, GPU, audio, files and
 sockets. Coax owns gameplay, admission, memory budgeting, refresh cadence, and
-recovery policy. [`metaverse-engine/host/README.md`](../../metaverse-engine/host/README.md)
+recovery policy. [`metaverse/engine/host/README.md`](../../metaverse/engine/host/README.md)
 specifies `aethyr-host-v1` (initialization, asynchronous ownership, and failure
-behavior), while [`metaverse-engine/host/aethyr-host-v2.coax`](../../metaverse-engine/host/aethyr-host-v2.coax)
-and [`metaverse-engine/host/aethyr-host-v2.h`](../../metaverse-engine/host/aethyr-host-v2.h) add
+behavior), while [`metaverse/engine/host/aethyr-host-v2.coax`](../../metaverse/engine/host/aethyr-host-v2.coax)
+and [`metaverse/engine/host/aethyr-host-v2.h`](../../metaverse/engine/host/aethyr-host-v2.h) add
 context-safe multi-instance hosting so one desktop process can mount multiple
 viewports (a universal 3D model viewer, a live realm, an embedded GameBuilder
 session, and inline chat cards) without global-state collisions or runaway VRAM.
@@ -56,7 +56,7 @@ scene graph through `composition-v2` external GPU textures rather than WebKit
 overlays:
 
 - **macOS Metal 4 (`apps/openagents-desktop/MetaverseViewportView.swift`,
-  `metaverse-engine/host/apple/PageHost.m`, `metaverse-engine/host/metal/MetalRealm.m`):**
+  `metaverse/engine/host/apple/PageHost.m`, `metaverse/engine/host/metal/MetalRealm.m`):**
   double-buffered `MTLTexture` ping-pong (`293c698c7c`) eliminates display-link
   frame contention so 3D WASD focus and scene rendering hold `120 Hz` ProMotion
   without stalling the main Coax UI thread.
@@ -66,14 +66,14 @@ overlays:
   (`coax wgsl`, `coax metal`, `coax spirv`), including `.splat` / 3D Gaussian
   Splatting rendering in the universal model viewer.
 - **Embedded GameBuilder & CoreAudio (`#14043`–`#14045`):**
-  `gamebuilder/core/desktop-bridge.coax` embeds the live GameBuilder editor
+  `metaverse/gamebuilder/core/desktop-bridge.coax` embeds the live GameBuilder editor
   directly inside the Desktop Metaverse pane with native Metal/Vulkan rendering,
   CoreAudio playback, live `--attach` CLI socket round-trips, and the Studio
   drawer (Agents, Claims, Replay Scrubber, Publish, and Nostr Lobby).
 
 ## One session, several hosts
 
-[`metaverse-engine/session/lifecycle.coax`](../../metaverse-engine/session/lifecycle.coax) defines
+[`metaverse/engine/session/lifecycle.coax`](../../metaverse/engine/session/lifecycle.coax) defines
 blur, hide, return, socket replacement, device loss, and module trap behavior.
 Blur releases held inputs. A long suspension revokes pending commands and asks
 for accepted state. Device loss keeps the session while drawing stops and
@@ -88,13 +88,13 @@ hides; pausing local prediction does not pause the room.
 The lifecycle contract's client and room sides are adopted in Everglade. That
 fact does not establish every platform event on every native face. The
 versioned host adapters and their evidence are documented in
-[`metaverse-engine/host/README.md`](../../metaverse-engine/host/README.md) and
+[`metaverse/engine/host/README.md`](../../metaverse/engine/host/README.md) and
 [`docs/metaverse/native-gpu.md`](../../docs/metaverse/native-gpu.md).
 
 ## Verify the boundary you use
 
 The bounded streaming WebGPU carrier adopts
-[render/loss-policy.coax](../../metaverse-engine/render/loss-policy.coax) for the existing
+[render/loss-policy.coax](../../metaverse/engine/render/loss-policy.coax) for the existing
 ten-second recovery deadline and three-losses-per-minute contract. Actual loss
 while rendering or building, late device completion, and stopped cleanup have
 [separate receipts](../../docs/verification/aethyr-streaming-12990/walk-automatic-loss.md).
@@ -112,8 +112,8 @@ failed-adapter, and pending-load reloads qualify a two-MiB desktop profile;
 they do not establish native or larger-memory rescue.
 
 ```shell
-coax/bin/coax test metaverse-engine/session/lifecycle.coax --library
-coax/bin/coax test metaverse-engine/host/aethyr-host-v2.coax --library
+coax/bin/coax test metaverse/engine/session/lifecycle.coax --library
+coax/bin/coax test metaverse/engine/host/aethyr-host-v2.coax --library
 ```
 
 Contract checks establish policy, not device behavior. Host qualification also

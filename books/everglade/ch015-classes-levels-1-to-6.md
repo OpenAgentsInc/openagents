@@ -2,12 +2,12 @@
 
 > **Status: partly implemented.** The twelve class presets are the
 > constructors `rs_barbarian` to `rs_wizard` in
-> [`rules/srd/engine.coax`](../../rules/srd/engine.coax). Their
+> [`metaverse/rules/srd/engine.coax`](../../metaverse/rules/srd/engine.coax). Their
 > features through level 6 are listed in
-> [`rules/srd/class-features.coax`](../../rules/srd/class-features.coax)
-> and checked one class at a time in `rules/srd/class-<class>-checks.coax`
+> [`metaverse/rules/srd/class-features.coax`](../../metaverse/rules/srd/class-features.coax)
+> and checked one class at a time in `metaverse/rules/srd/class-<class>-checks.coax`
 > (#13044). Each class's bar in Everglade II is built by `xk_entry_at` in
-> [`everglade/shared/class-kit.coax`](../../everglade/shared/class-kit.coax).
+> [`metaverse/everglade/shared/class-kit.coax`](../../metaverse/everglade/shared/class-kit.coax).
 > Other agents are extending these files now, so this chapter names functions
 > and has no source listings.
 
@@ -83,11 +83,11 @@ The class rules don't change. Two declared deviations in the world profile
   #13284). A slot, a use, a Focus Point or a Rage you spend comes back when
   you rest. Your turn is 1.5 seconds and holds one Action, one Bonus Action
   and one spell with a slot; each ability's icon sweeps until its part of the
-  turn is back ([`everglade/shared/cast-pace.coax`](../../everglade/shared/cast-pace.coax)).
+  turn is back ([`metaverse/everglade/shared/cast-pace.coax`](../../metaverse/everglade/shared/cast-pace.coax)).
   A refused press rolls everything back.
 
 Everglade II adds one more rule of its own, its social profile
-([`everglade/shared/cast-rules.coax`](../../everglade/shared/cast-rules.coax)).
+([`metaverse/everglade/shared/cast-rules.coax`](../../metaverse/everglade/shared/cast-rules.coax)).
 In Everglade II today, no creature is selected for harm. A self or
 ally feature affects you. An offensive spell pays its costs and harms no one.
 An empty swing spends an Action. This is a named targeting rule, not a change
@@ -114,29 +114,29 @@ the wire, so the room knows exactly which feature you pressed.
 
 ## The checks
 
-- `rules/srd/class-features.coax`, `#test "the slice's feature table:
+- `metaverse/rules/srd/class-features.coax`, `#test "the slice's feature table:
   each done class's features are on its preset from their level, not before"`.
   It builds each of the twelve presets at levels 1 to 6 and checks every row.
-- `rules/srd/class-fighter-checks.coax`, `#test "Second Wind p.48: a
+- `metaverse/rules/srd/class-fighter-checks.coax`, `#test "Second Wind p.48: a
   Bonus Action, 1d10 + Fighter level; two uses, three at 4; one back on a Short
   Rest, all on a Long Rest"`, `#test "Action Surge p.48: from level 2, one more
   action this turn, once until a rest"` and `#test "Extra Attack p.48: from
   level 5, two attacks with the Attack action"`.
-- `rules/srd/timing-checks.coax`, `#test "only the declared action
+- `metaverse/rules/srd/timing-checks.coax`, `#test "only the declared action
   profile recharges spent resources on the existing cooldown"`.
-- `everglade/shared/class-kit.coax`, `#test "class kits: a slot names one
+- `metaverse/everglade/shared/class-kit.coax`, `#test "class kits: a slot names one
   ability at every level; a level's bar holds only its own"`.
-- `everglade/client/client.coax`, `#test "Everglade II's bar is your
+- `metaverse/everglade/client/client.coax`, `#test "Everglade II's bar is your
   class's at your level: a level 5 Fighter's Action Surge goes by its own wire
   slot (#13046)"`.
-- `everglade/shared/cast-rules-checks.coax`, `#test "Everglade II takes
+- `metaverse/everglade/shared/cast-rules-checks.coax`, `#test "Everglade II takes
   a slot only from the seat's own level's bar"`.
 
 There are 127 class checks across the twelve `class-<class>-checks.coax` files.
 
 ```sh
-coax/bin/coax test --library rules/srd/class-features.coax
-coax/bin/coax test --library rules/srd/class-fighter-checks.coax
+coax/bin/coax test --library metaverse/rules/srd/class-features.coax
+coax/bin/coax test --library metaverse/rules/srd/class-fighter-checks.coax
 ```
 
 ## Mistakes

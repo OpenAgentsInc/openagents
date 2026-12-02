@@ -1,0 +1,1734 @@
+{
+  "v": "openagents.project-work-seed.v1",
+  "project": "verse",
+  "initiative": {
+    "slug": "realms-port",
+    "title": "Port the realms: Ice Cream Man, Dead Gears, Everglade",
+    "body": "Bring the demo's other worlds to openagents.com in Coax, each opening from the galaxy, and build Everglade, the forest city.",
+    "spec": "docs/metaverse/realms-port.md",
+    "labels": [
+      "realms"
+    ]
+  },
+  "milestones": [
+    {
+      "slug": "rl-shared",
+      "title": "Realms: one realm page for every world",
+      "body": "The realm page hosts any realm; asset packs; every realm in the release checks.",
+      "parent": "realms-port"
+    },
+    {
+      "slug": "icm",
+      "title": "Ice Cream Man on openagents.com",
+      "body": "The seeded house game, rules checked against the Rust traces.",
+      "parent": "realms-port"
+    },
+    {
+      "slug": "dg",
+      "title": "Dead Gears on openagents.com",
+      "body": "The ship survival game on a Coax ECS.",
+      "parent": "realms-port"
+    },
+    {
+      "slug": "eg",
+      "title": "Everglade, the forest city",
+      "body": "A designed MMORPG hub with quests, characters and a companion.",
+      "parent": "realms-port"
+    },
+    {
+      "slug": "rl-later",
+      "title": "More worlds: Sandbox, the Grid, Medieval Town",
+      "body": "After the three above.",
+      "parent": "realms-port"
+    },
+    {
+      "slug": "ff",
+      "title": "Fairy Forest",
+      "body": "The painterly valley round the heart tree: restore the faded forest with Bloom, help its creatures, wake the heart tree's roots.",
+      "parent": "realms-port"
+    },
+    {
+      "slug": "ff-life",
+      "title": "Fairy Forest: a life in the forest",
+      "body": "After the story: moods you can read, your own fairy, a home and garden that grow, neighbours, courses, and the skills table.",
+      "parent": "realms-port"
+    }
+  ],
+  "tasks": [
+    {
+      "slug": "rl-realm-host",
+      "parent": "rl-shared",
+      "title": "One realm page that hosts any realm",
+      "size": "M",
+      "labels": [
+        "realms",
+        "web"
+      ],
+      "body": "Today /realm/haunted-house is the only realm page. Make the realm page take a realm id so /realm/<slug> loads that realm's world module, assets, HUD and save slot, and the galaxy opens each realm from its orbit. The Haunted House keeps working unchanged.\n\nPlan: `docs/metaverse/realms-port.md`.",
+      "files": [
+        "metaverse/web/realm.coax",
+        "metaverse/web/verse.coax"
+      ],
+      "acceptance": [
+        "/realm/haunted-house passes its goldens unchanged",
+        "A second fixture realm opens from the galaxy and from its URL",
+        "Each realm saves under its own slot"
+      ],
+      "blocked_by": [],
+      "blocks": [
+        "rl-realm-goldens",
+        "icm-mesh",
+        "dg-ship",
+        "eg-design",
+        "rl-sandbox",
+        "rl-grid",
+        "rl-medieval"
+      ]
+    },
+    {
+      "slug": "rl-asset-packs",
+      "parent": "rl-shared",
+      "title": "Asset packs for realms: kits compiled for the web",
+      "size": "M",
+      "labels": [
+        "realms",
+        "assets"
+      ],
+      "body": "A pack format and compiler for realm art: meshes, textures and sounds from CC0 kits (Quaternius Stylized Nature, Medieval Village, Fantasy Props, in ~/work/aethyr-cpp) compiled to compact packs the page streams on entry, with a size budget per realm and licences recorded. See the demo's tools/split_assets.py and the old Everglade pack compiler at 0b401561a0^:crates/verse-zone-everglade.\n\nPlan: `docs/metaverse/realms-port.md`.",
+      "files": [
+        "metaverse/",
+        "metaverse/web/"
+      ],
+      "acceptance": [
+        "A pack loads on entering a realm with a progress line and stays under its budget",
+        "Licences are listed for every asset in a pack"
+      ],
+      "blocked_by": [],
+      "blocks": [
+        "eg-buildings"
+      ]
+    },
+    {
+      "slug": "rl-realm-goldens",
+      "parent": "rl-shared",
+      "title": "Each realm in the release walk and goldens",
+      "size": "S",
+      "labels": [
+        "realms",
+        "release"
+      ],
+      "body": "Extend coax/web/goldens.ts so every live realm is opened from the galaxy, starts, draws and matches its golden on staging, and starts and draws on production.\n\nPlan: `docs/metaverse/realms-port.md`.",
+      "files": [
+        "coax/web/goldens.ts"
+      ],
+      "acceptance": [
+        "A blank or broken realm fails the release on staging"
+      ],
+      "blocked_by": [
+        "rl-realm-host"
+      ],
+      "blocks": [
+        "icm-launch",
+        "dg-launch",
+        "eg-launch"
+      ]
+    },
+    {
+      "slug": "rl-loading",
+      "parent": "rl-shared",
+      "title": "Realms show a loading screen while they load",
+      "size": "S",
+      "labels": [
+        "realms",
+        "web"
+      ],
+      "body": "Every realm page is black until its engine draws. Show a loading screen from the first paint, before the engine arrives: the realm's name, a progress bar driven by the bytes and steps that really load (the engine, compiling it, the GPU, the shaders, the world's assets, its textures, the first frame of the world), and a line naming what loads now (ENGINE 2.1 / 4.8 MB, SHADERS 12/30). Styled as the new lander's HUD (chamfered frame, grayscale, a blue accent). It fades on the first frame of the world; when something fails it says what and offers one working action.",
+      "files": [
+        "coax/web/loader.js",
+        "coax/web/host.js",
+        "coax/web/realms.ts",
+        "coax/web/check-visuals.sh",
+        "INVARIANTS.md"
+      ],
+      "acceptance": [
+        "Every realm page shows the loader at first paint and it fades on the world's first frame",
+        "On a throttled phone connection the bar moves and the line changes",
+        "Goldens unchanged; Everglade holds 60 FPS"
+      ],
+      "blocked_by": [],
+      "blocks": []
+    },
+    {
+      "slug": "icm-rules",
+      "parent": "icm",
+      "title": "Ice Cream Man: the rules in Coax, step for step",
+      "size": "L",
+      "labels": [
+        "realms",
+        "ice-cream-man"
+      ],
+      "body": "Port the game's rules (src/icecream/rules.cpp and rules.h in ~/work/aethyr-demo (read only), itself a step-for-step port of OpenAgents' Rust game in third_party/icecream) to Coax, deterministic and seeded. Check it against the Rust build's recorded input traces (tools/icecream-trace) frame by frame.\n\nPlan: `docs/metaverse/realms-port.md`.",
+      "files": [
+        "metaverse/web/",
+        "metaverse/"
+      ],
+      "acceptance": [
+        "Every recorded trace replays to the same state as the Rust build",
+        "Rules run with no rendering, under coax test"
+      ],
+      "blocked_by": [],
+      "blocks": [
+        "icm-world"
+      ]
+    },
+    {
+      "slug": "icm-mesh",
+      "parent": "icm",
+      "title": "Ice Cream Man: the procedural house and models",
+      "size": "M",
+      "labels": [
+        "realms",
+        "ice-cream-man"
+      ],
+      "body": "Port src/icecream/mesh.cpp: the seeded house, rooms, furniture and models, drawn by the Metaverse renderer.\n\nPlan: `docs/metaverse/realms-port.md`.",
+      "files": [
+        "metaverse/web/",
+        "metaverse/"
+      ],
+      "acceptance": [
+        "The same seed builds the same house as the demo (side-by-side shots)"
+      ],
+      "blocked_by": [
+        "rl-realm-host"
+      ],
+      "blocks": [
+        "icm-world"
+      ]
+    },
+    {
+      "slug": "icm-world",
+      "parent": "icm",
+      "title": "Ice Cream Man: play it in the browser",
+      "size": "L",
+      "labels": [
+        "realms",
+        "ice-cream-man"
+      ],
+      "body": "Port src/icecream/world.cpp and camera.cpp: the shared player controller, the game's camera, interactions and the play loop driving the Coax rules.\n\nPlan: `docs/metaverse/realms-port.md`.",
+      "files": [
+        "metaverse/web/",
+        "metaverse/"
+      ],
+      "acceptance": [
+        "A full round can be played start to end on desktop and phone",
+        "Inputs recorded in the browser replay identically in the rules tests"
+      ],
+      "blocked_by": [
+        "icm-rules",
+        "icm-mesh"
+      ],
+      "blocks": [
+        "icm-hud"
+      ]
+    },
+    {
+      "slug": "icm-hud",
+      "parent": "icm",
+      "title": "Ice Cream Man: HUD, prompts and the end card",
+      "size": "M",
+      "labels": [
+        "realms",
+        "ice-cream-man"
+      ],
+      "body": "Time, the hot bar, prompts and the end card, drawn in Coax in the house's fantasy button style.\n\nPlan: `docs/metaverse/realms-port.md`.",
+      "files": [
+        "metaverse/web/",
+        "metaverse/"
+      ],
+      "acceptance": [
+        "Every prompt in the demo has its counterpart",
+        "Phone layout at 390 px"
+      ],
+      "blocked_by": [
+        "icm-world"
+      ],
+      "blocks": [
+        "icm-launch"
+      ]
+    },
+    {
+      "slug": "icm-launch",
+      "parent": "icm",
+      "title": "Ice Cream Man live on openagents.com",
+      "size": "S",
+      "labels": [
+        "realms",
+        "ice-cream-man"
+      ],
+      "body": "/realm/ice-cream-man, its galaxy orbit, saves, analytics events, the share card and its golden; then a side-by-side with the demo for the owner's parity sign-off.\n\nPlan: `docs/metaverse/realms-port.md`.",
+      "files": [
+        "metaverse/web/",
+        "metaverse/"
+      ],
+      "acceptance": [
+        "Opens from the galaxy on production",
+        "Owner signs off parity (NEEDS_OWNER entry)"
+      ],
+      "blocked_by": [
+        "icm-hud",
+        "rl-realm-goldens"
+      ],
+      "blocks": []
+    },
+    {
+      "slug": "dg-ecs",
+      "parent": "dg",
+      "title": "Dead Gears: an entity system in Coax",
+      "size": "M",
+      "labels": [
+        "realms",
+        "dead-gears"
+      ],
+      "body": "Port the engine ECS Dead Gears runs on (src/ecs/ and docs/ecs.md in ~/work/aethyr-demo (read only)): entities, components and deterministic systems, with per-system timing.\n\nPlan: `docs/metaverse/realms-port.md`.",
+      "files": [
+        "metaverse/web/",
+        "metaverse/"
+      ],
+      "acceptance": [
+        "200 entities step within 2 ms of CPU a frame on a laptop (wasm)",
+        "Same inputs give the same state"
+      ],
+      "blocked_by": [],
+      "blocks": [
+        "dg-rules"
+      ]
+    },
+    {
+      "slug": "dg-rules",
+      "parent": "dg",
+      "title": "Dead Gears: combat, waves and repairs",
+      "size": "L",
+      "labels": [
+        "realms",
+        "dead-gears"
+      ],
+      "body": "Port src/dead_gears_rules.cpp: the cutter, Sever/Head/Core modes, reload, cover, Lift/Throw with telekinetic power, Stun, three waves, repairs at the reactor, and the swept collisions (#19, #80).\n\nPlan: `docs/metaverse/realms-port.md`.",
+      "files": [
+        "metaverse/web/",
+        "metaverse/"
+      ],
+      "acceptance": [
+        "The demo's native rules tests pass as coax tests",
+        "A thrown crate or brute bolt never passes through cover"
+      ],
+      "blocked_by": [
+        "dg-ecs"
+      ],
+      "blocks": [
+        "dg-creatures"
+      ]
+    },
+    {
+      "slug": "dg-ship",
+      "parent": "dg",
+      "title": "Dead Gears: the ship",
+      "size": "M",
+      "labels": [
+        "realms",
+        "dead-gears"
+      ],
+      "body": "Port src/dead_gears.cpp's original ship geometry into the realm's static scene, with cover, cargo, bolts and the reactor.\n\nPlan: `docs/metaverse/realms-port.md`.",
+      "files": [
+        "metaverse/web/",
+        "metaverse/"
+      ],
+      "acceptance": [
+        "Side-by-side shots match the demo's ship"
+      ],
+      "blocked_by": [
+        "rl-realm-host"
+      ],
+      "blocks": [
+        "dg-creatures",
+        "dg-light"
+      ]
+    },
+    {
+      "slug": "dg-creatures",
+      "parent": "dg",
+      "title": "Dead Gears: crawlers, hounds, reavers and brutes",
+      "size": "M",
+      "labels": [
+        "realms",
+        "dead-gears"
+      ],
+      "body": "The procedural box figures for engineers and creatures, limbs that sever, heads that keep crawling, and the support engineer who walks over to repair.\n\nPlan: `docs/metaverse/realms-port.md`.",
+      "files": [
+        "metaverse/web/",
+        "metaverse/"
+      ],
+      "acceptance": [
+        "Every creature type and the severed parts draw and animate",
+        "200 mutants via ?spawn=200 stay smooth on a laptop"
+      ],
+      "blocked_by": [
+        "dg-rules",
+        "dg-ship"
+      ],
+      "blocks": [
+        "dg-play"
+      ]
+    },
+    {
+      "slug": "dg-play",
+      "parent": "dg",
+      "title": "Dead Gears: controls, HUD and touch",
+      "size": "M",
+      "labels": [
+        "realms",
+        "dead-gears"
+      ],
+      "body": "Keyboard (WASD, F fire, R reload, C cover, E repair, Q mode, G lift/throw, T stun, Esc pause) and touch buttons, the HUD, pause and backgrounding freeze, Again.\n\nPlan: `docs/metaverse/realms-port.md`.",
+      "files": [
+        "metaverse/web/",
+        "metaverse/"
+      ],
+      "acceptance": [
+        "A full three-wave game can be won and lost on desktop and phone"
+      ],
+      "blocked_by": [
+        "dg-creatures"
+      ],
+      "blocks": [
+        "dg-launch"
+      ]
+    },
+    {
+      "slug": "dg-light",
+      "parent": "dg",
+      "title": "Dead Gears: the day and the alarms",
+      "size": "S",
+      "labels": [
+        "realms",
+        "dead-gears"
+      ],
+      "body": "Each wave later in the day (afternoon, golden hour, dusk), sun through the roof lattice, wall strips, lamps, alarms, muzzle flash and bolts as lights.\n\nPlan: `docs/metaverse/realms-port.md`.",
+      "files": [
+        "metaverse/web/",
+        "metaverse/"
+      ],
+      "acceptance": [
+        "?hour= holds an hour; shots per wave"
+      ],
+      "blocked_by": [
+        "dg-ship",
+        "verse-moonlight"
+      ],
+      "blocks": [
+        "dg-launch"
+      ]
+    },
+    {
+      "slug": "dg-launch",
+      "parent": "dg",
+      "title": "Dead Gears live on openagents.com",
+      "size": "S",
+      "labels": [
+        "realms",
+        "dead-gears"
+      ],
+      "body": "/realm/dead-gears with saves at each wave and repair, analytics, share card, galaxy orbit and golden.\n\nPlan: `docs/metaverse/realms-port.md`.",
+      "files": [
+        "metaverse/web/",
+        "metaverse/"
+      ],
+      "acceptance": [
+        "Opens from the galaxy on production",
+        "A reload continues the fight where it was"
+      ],
+      "blocked_by": [
+        "dg-play",
+        "dg-light",
+        "rl-realm-goldens"
+      ],
+      "blocks": []
+    },
+    {
+      "slug": "eg-design",
+      "parent": "eg",
+      "title": "Everglade: the city plan and blockout",
+      "size": "M",
+      "labels": [
+        "realms",
+        "everglade"
+      ],
+      "body": "The forest city from docs/realms.md in ~/work/aethyr-demo (read only) and the old Everglade doc and map (0b401561a0^:docs/metaverse/everglade.md, everglade-map.svg): gate and palisade, commons with fountain, quest board and crier, market, inn, guild halls, temple and observatory, paths out. A blockout realm you can walk, with the map checked in.\n\nPlan: `docs/metaverse/realms-port.md`.",
+      "files": [
+        "metaverse/web/",
+        "metaverse/"
+      ],
+      "acceptance": [
+        "The blockout is walkable end to end",
+        "The plan doc names every district and landmark"
+      ],
+      "blocked_by": [
+        "rl-realm-host"
+      ],
+      "blocks": [
+        "eg-forest",
+        "eg-buildings"
+      ]
+    },
+    {
+      "slug": "eg-forest",
+      "parent": "eg",
+      "title": "Everglade: ground, forest and paths",
+      "size": "M",
+      "labels": [
+        "realms",
+        "everglade"
+      ],
+      "body": "Terrain, walkable paths and a forest ring built on the engine's terrain and foliage.\n\nPlan: `docs/metaverse/realms-port.md`.",
+      "files": [
+        "metaverse/web/",
+        "metaverse/"
+      ],
+      "acceptance": [
+        "The city sits in a forest you can't walk out of except by the paths",
+        "Frame time holds on the phone"
+      ],
+      "blocked_by": [
+        "eg-design",
+        "verse-terrain-paths"
+      ],
+      "blocks": [
+        "eg-launch"
+      ]
+    },
+    {
+      "slug": "eg-buildings",
+      "parent": "eg",
+      "title": "Everglade: the buildings and landmarks",
+      "size": "L",
+      "labels": [
+        "realms",
+        "everglade"
+      ],
+      "body": "Gate and walls, the commons, market stalls, smithy, alchemist, general store, the inn with its common room, the guild halls, the temple and the observatory, from the Medieval Village and Fantasy Props kits.\n\nPlan: `docs/metaverse/realms-port.md`.",
+      "files": [
+        "metaverse/web/",
+        "metaverse/"
+      ],
+      "acceptance": [
+        "Every landmark in the plan stands in the realm",
+        "Doors and interiors where the plan says"
+      ],
+      "blocked_by": [
+        "eg-design",
+        "rl-asset-packs"
+      ],
+      "blocks": [
+        "eg-people",
+        "eg-launch"
+      ]
+    },
+    {
+      "slug": "eg-people",
+      "parent": "eg",
+      "title": "Everglade: shopkeepers and cats who remember you",
+      "size": "M",
+      "labels": [
+        "realms",
+        "everglade"
+      ],
+      "body": "The city's characters, cats among them, on the character chat with memory: shopkeepers, the crier, guild masters. They remember a returning player.\n\nPlan: `docs/metaverse/realms-port.md`.",
+      "files": [
+        "metaverse/web/",
+        "metaverse/"
+      ],
+      "acceptance": [
+        "A character recalls something a player told it on an earlier visit"
+      ],
+      "blocked_by": [
+        "eg-buildings",
+        "verse-quadruped"
+      ],
+      "blocks": [
+        "eg-quests"
+      ]
+    },
+    {
+      "slug": "eg-quests",
+      "parent": "eg",
+      "title": "Everglade: the quest board and first quests",
+      "size": "L",
+      "labels": [
+        "realms",
+        "everglade"
+      ],
+      "body": "A quest system (data an agent can write), the quest board, and three starter quests out to the deep wood, the ruins and the river crossing; one quest earns the bird companion.\n\nPlan: `docs/metaverse/realms-port.md`.",
+      "files": [
+        "metaverse/web/",
+        "metaverse/"
+      ],
+      "acceptance": [
+        "Three quests can be taken, done and handed in",
+        "Quest state is saved per player"
+      ],
+      "blocked_by": [
+        "eg-people"
+      ],
+      "blocks": [
+        "eg-companion",
+        "eg-launch"
+      ]
+    },
+    {
+      "slug": "eg-companion",
+      "parent": "eg",
+      "title": "Everglade: the bird flock with ribbons",
+      "size": "S",
+      "labels": [
+        "realms",
+        "everglade"
+      ],
+      "body": "A flock that follows you, trailing ribbons, earned from a quest.\n\nPlan: `docs/metaverse/realms-port.md`.",
+      "files": [
+        "metaverse/web/",
+        "metaverse/"
+      ],
+      "acceptance": [
+        "The flock follows smoothly on the phone"
+      ],
+      "blocked_by": [
+        "eg-quests",
+        "verse-particles"
+      ],
+      "blocks": []
+    },
+    {
+      "slug": "eg-ranger",
+      "parent": "eg",
+      "title": "Everglade: you are the old Everglade's Ranger",
+      "size": "M",
+      "labels": [
+        "realms",
+        "everglade"
+      ],
+      "body": "Parity with the previous Everglade, starting with the character: the player is the old engine's skinned Universal male Ranger (`player/male-ranger` in its last pinned pack, `0b401561a0^:assets/verse/everglade/a82df378…vtp`): the same mesh parts, textures, skeleton and clips (idle, walk, run, jump, backpedal, both strafes and the two-handed chop), picked from the current controller's state as the old `Motion::of` did, gaits advancing by distance travelled, blended 0.22 s in joint space. The controller (`metaverse/engine/move/player.coax`) and camera (`metaverse/engine/cam/camera.coax`) are unchanged; only the figure drawn changes. GPU-skinned from the pack as the Grid's robots are.\n\nPlan: `docs/metaverse/everglade.md`, the player section.",
+      "files": [
+        "metaverse/worlds/tools/pack_realm.py",
+        "metaverse/worlds/packs/everglade.json",
+        "everglade/legacy/v1/",
+        "metaverse/web/everglade.coax",
+        "metaverse/web/everglade.wgsl",
+        "metaverse/web/everglade-face.c",
+        "metaverse/web/realm/everglade/"
+      ],
+      "acceptance": [
+        "The player at /realm/everglade on production is the old Ranger, textured, playing idle, walk, run and jump from the controller",
+        "Headless side-by-side against the old engine's look",
+        "A phone's kit triangles stay under 700,000 with the character counted",
+        "The realm's coax tests and plan.coax checks pass"
+      ],
+      "blocked_by": [
+        "eg-design"
+      ],
+      "blocks": []
+    },
+    {
+      "slug": "eg-launch",
+      "parent": "eg",
+      "title": "Everglade live on openagents.com",
+      "size": "S",
+      "labels": [
+        "realms",
+        "everglade"
+      ],
+      "body": "/realm/everglade, the galaxy orbit, analytics, share card and golden. Everglade is the same for everyone; players can't edit it (admins can: eg-edit).\n\nPlan: `docs/metaverse/realms-port.md`.",
+      "files": [
+        "metaverse/web/",
+        "metaverse/"
+      ],
+      "acceptance": [
+        "Opens from the galaxy on production",
+        "Edit mode is off in Everglade for everyone but admins"
+      ],
+      "blocked_by": [
+        "eg-forest",
+        "eg-buildings",
+        "eg-quests",
+        "rl-realm-goldens"
+      ],
+      "blocks": []
+    },
+    {
+      "slug": "eg-edit",
+      "parent": "eg",
+      "title": "Everglade: edit mode for admins",
+      "size": "M",
+      "labels": [
+        "realms",
+        "everglade",
+        "admin"
+      ],
+      "body": "The owner: \"I am the owner of Everglade, so why do I not have edit mode here? Whenever a user is an admin, they need to have edit mode.\" An admin (a key in coax/web/api/admins.conf, logged in at /login or signing NIP-98) gets the Haunted House's edit mode in Everglade: B or EDIT, a hotbar of things to place, the picked thing's row (LEFT RIGHT AWAY NEAR TURN BIGGER SMALLER DELETE), UNDO, REDO, DONE, and ORIGINAL to go back to the designed city. The edits are the realm's published world on the server (/api/playtest/world/everglade), checked there: only an admin writes them; everyone sees them, nobody else gets edit mode. Each edit is held to the plan (not in a wall, the woods or out of the world) and DONE walks the city again (plan.coax reachability) and warns the admin of anything blocked. Then every other realm without edit mode, or a recorded reason it has none.\n\nPlan: `docs/metaverse/everglade.md`.",
+      "files": [
+        "metaverse/web/",
+        "everglade/legacy/v1/",
+        "coax/web/api/",
+        "docs/metaverse/"
+      ],
+      "acceptance": [
+        "An admin sees EDIT in Everglade and places, moves, turns, resizes and removes things; UNDO, REDO, DONE and ORIGINAL work",
+        "The edits persist on the server for everyone; a non-admin sees them and has no EDIT",
+        "coax/web/api/test.sh: an admin's edits are saved; a non-admin's and a signed-out write are refused",
+        "DONE warns when an edit blocks a door, a character, a street node or a gate",
+        "coax test passes on the files touched"
+      ],
+      "blocked_by": [],
+      "blocks": []
+    },
+    {
+      "slug": "grid-edit",
+      "parent": "rl-later",
+      "title": "The Grid: edit mode for admins",
+      "size": "M",
+      "labels": [
+        "realms",
+        "admin"
+      ],
+      "body": "The owner's rule (eg-edit): whenever a user is an admin, they have edit mode. The Grid has none yet: its art is one baked scene (thegrid.wgsl draws the pack's faces and lines; store 0 is the robots) with no kit of pieces to place. Give it a small kit (the stations' crates, boards, lamps from the demo's art) drawn as instances, then Everglade's edit mode (metaverse/web/everglade-edit.coax): EDIT for an admin only (/api/auth/me A|1), the hotbar, pick, move, turn, resize, delete, UNDO, REDO, ORIGINAL, DONE, published as /api/playtest/world/the-grid and checked on the server.\n\nPlan: `docs/metaverse/realm-host.md` (Edit mode for admins).",
+      "files": [
+        "metaverse/web/",
+        "coax/web/api/",
+        "docs/metaverse/"
+      ],
+      "acceptance": [
+        "An admin sees EDIT in the Grid and places, moves, turns, resizes and removes pieces; UNDO, REDO, DONE and ORIGINAL work",
+        "The edits persist on the server for everyone; a non-admin sees them and has no EDIT"
+      ],
+      "blocked_by": [],
+      "blocks": []
+    },
+    {
+      "slug": "hc-edit",
+      "parent": "rl-later",
+      "title": "Hecate's Cemetery: edit mode for admins",
+      "size": "M",
+      "labels": [
+        "realms",
+        "admin",
+        "planetary-villa"
+      ],
+      "body": "The owner's rule (eg-edit): whenever a user is an admin, they have edit mode. Hecate's Cemetery is Kiki's world (Planetary Villa); visitors already pick flowers and place vases (villaplay.coax). Ask Kiki what an admin may move (plots, hedges, cypresses, the fountain, the field's things), then bring Everglade's edit mode (metaverse/web/everglade-edit.coax): EDIT for an admin only, published as /api/playtest/world/hecates-cemetery and checked on the server.\n\nPlan: `docs/metaverse/realm-host.md` (Edit mode for admins).",
+      "files": [
+        "metaverse/web/",
+        "coax/web/api/",
+        "docs/metaverse/"
+      ],
+      "acceptance": [
+        "Kiki has said what an admin may move",
+        "An admin sees EDIT in Hecate's Cemetery and moves those things; UNDO, REDO, DONE and ORIGINAL work; a non-admin has no EDIT"
+      ],
+      "blocked_by": [],
+      "blocks": []
+    },
+    {
+      "slug": "rl-sandbox",
+      "parent": "rl-later",
+      "title": "The Sandbox realm",
+      "size": "M",
+      "labels": [
+        "realms"
+      ],
+      "body": "Port the demo's Sandbox (web/sandbox.html in ~/work/aethyr-demo (read only)): open ground where every edit tool works, one shared published Sandbox, and one-sentence set pieces chosen by a typed planner.\n\nPlan: `docs/metaverse/realms-port.md`.",
+      "files": [
+        "metaverse/web/",
+        "metaverse/"
+      ],
+      "acceptance": [
+        "Opens from the galaxy; edits are kept and published"
+      ],
+      "blocked_by": [
+        "rl-realm-host"
+      ],
+      "blocks": [
+        "rl-sandbox-pieces"
+      ]
+    },
+    {
+      "slug": "rl-sandbox-pieces",
+      "parent": "rl-later",
+      "title": "The Sandbox's one-sentence set pieces",
+      "size": "M",
+      "labels": [
+        "realms",
+        "sandbox",
+        "server"
+      ],
+      "body": "In the Sandbox a visitor types one sentence (\"a flock of birds follows me\", \"a ring of blue lanterns\") and the world gets that set piece. No keyword matching: the sentence goes to a server endpoint (POST /api/playtest/sandbox/piece) where Gemini on Vertex picks one piece from a fixed typed catalogue (a flock of birds that follows you, a ring of lanterns, a grove of trees, a pond) and its bounded parameters (count, kind, colour, size), checked against the catalogue on the server and again on the page. A seeded generator in Coax lays the piece out in front of you; it is one undo step and one publish in the Sandbox's build and publish model, and the Sandbox's own engine (metaverse/worlds/haunt.coax) draws it, the flock flying round whoever is walking.\n\nPlan: `docs/metaverse/realms-port.md`.",
+      "files": [
+        "metaverse/worlds/setpiece.coax",
+        "metaverse/worlds/haunt.coax",
+        "metaverse/web/realm.coax",
+        "metaverse/web/realm-face.c",
+        "coax/web/api/npc.c",
+        "coax/web/api/migrations/"
+      ],
+      "acceptance": [
+        "Coax #tests for the catalogue's validation and the seeded generator of every piece",
+        "API checks (coax/web/api/test.sh) for the endpoint against a fake model, and one check against the real model",
+        "On /realm/sandbox a typed sentence makes its piece, Z takes it back in one step, and it is published to the shared Sandbox"
+      ],
+      "blocked_by": [
+        "rl-sandbox"
+      ],
+      "blocks": []
+    },
+    {
+      "slug": "rl-sandbox-launch",
+      "parent": "rl-later",
+      "title": "The Sandbox on the galaxy",
+      "size": "S",
+      "labels": [
+        "realms",
+        "sandbox"
+      ],
+      "body": "The Sandbox went live at /realms/sandbox unlisted (rl-sandbox: \"unlisted on the galaxy until launch\") and no task launched it, so the galaxy never shows it without ?realms=all. Launch it the way dg-launch did: listed true in realms.json, realms.coax regenerated by coax/web/realms.ts, its planet clear of its neighbours, the galaxy and landing goldens approved from staging, and a release.\n\nPlan: `docs/metaverse/realms-port.md`.",
+      "files": [
+        "metaverse/web/realms.json",
+        "metaverse/web/realms.coax",
+        "coax/web/goldens/"
+      ],
+      "acceptance": [
+        "The galaxy on production shows the Sandbox's planet without ?realms=all, and clicking it opens /realms/sandbox"
+      ],
+      "blocked_by": [
+        "rl-sandbox"
+      ],
+      "blocks": []
+    },
+    {
+      "slug": "rl-grid",
+      "parent": "rl-later",
+      "title": "The Grid realm",
+      "size": "M",
+      "labels": [
+        "realms"
+      ],
+      "body": "Port the demo's Grid world (src/grid_world.cpp, web/grid.js in ~/work/aethyr-demo (read only)).\n\nPlan: `docs/metaverse/realms-port.md`.",
+      "files": [
+        "metaverse/web/",
+        "metaverse/"
+      ],
+      "acceptance": [
+        "Opens from the galaxy on production"
+      ],
+      "blocked_by": [
+        "rl-realm-host"
+      ],
+      "blocks": []
+    },
+    {
+      "slug": "rl-medieval",
+      "parent": "rl-later",
+      "title": "Medieval Town",
+      "size": "M",
+      "labels": [
+        "realms"
+      ],
+      "body": "Port the demo's Medieval Town, or fold it into Everglade if Everglade covers it; decide in the task.\n\nPlan: `docs/metaverse/realms-port.md`.",
+      "files": [
+        "metaverse/web/",
+        "metaverse/"
+      ],
+      "acceptance": [
+        "Decision written; realm live or folded"
+      ],
+      "blocked_by": [
+        "rl-realm-host"
+      ],
+      "blocks": []
+    },
+    {
+      "slug": "ff-first-crack",
+      "parent": "ff",
+      "title": "Fairy Forest's first crack: the valley, the fairy and one loop, unlisted",
+      "size": "M",
+      "labels": [
+        "realms",
+        "art-styles"
+      ],
+      "body": "A first playable Fairy Forest at /realms/fairy-forest in the painterly style, unlisted (`listed: false`): the valley round the heart tree with Mossbank and two more glades on trails, a stream and pond, the world faded with colour spreading from what you restore; you a fairy with glowing wings, hops of flight and a glide; Bloom (E, or BLOOM on a phone) at faded patches; three creatures with mood glyphs; a glade's patches make its creature happy and wake a heart-tree root.\n\nPlan: `metaverse/worlds/fairy-forest/README.md`.",
+      "files": [
+        "metaverse/web/fairy.coax",
+        "metaverse/web/fairy-face.c",
+        "metaverse/web/fairy.wgsl",
+        "metaverse/worlds/fairy-forest/",
+        "metaverse/worlds/paint.coax"
+      ],
+      "acceptance": [
+        "/realms/fairy-forest is 200 on production and absent from the galaxy",
+        "Bloom at a patch restores colour round it; a glade's three patches turn its creature happy and wake a root",
+        "Desktop and phone shots, and a golden"
+      ],
+      "blocked_by": [],
+      "blocks": []
+    },
+    {
+      "slug": "ff-flight-look",
+      "parent": "ff",
+      "title": "Fairy Forest: free flight, solid trees, bright colours and a new fairy",
+      "size": "M",
+      "labels": [
+        "realms",
+        "art-styles"
+      ],
+      "body": "Every Space press is a wing beat up with no limit; hold to hover, let go to glide; Shift in the air dives. Trunks are solid and crowns, the heart tree's canopy, roots and stones are floors to land on; the camera keeps out of crowns; grass draws only on the ground by her. Bright yellow-green grass, clumped crowns, mossy trunks with flared roots, ferns, teal haze going blue far off, a warm sky by the sun; faded ground greyed, not washed white. A rounder fairy with a face, hair, a petal dress, two pairs of glowing veined wings that never cross her head from behind, and a sparkle trail. A reload puts you back where you were.",
+      "files": [
+        "metaverse/web/fairy.coax",
+        "metaverse/web/fairy-face.c",
+        "metaverse/web/fairy.wgsl",
+        "coax/web/goldens/fairy-forest.png"
+      ],
+      "acceptance": [
+        "coax test metaverse/web/fairy.coax: the wall, crown, wing and place tests pass",
+        "Production: fly onto a crown and stand; Shift brings her down; 15 m up by the heart tree no grass over the sky or trunk",
+        "Desktop and phone shots, and a golden"
+      ],
+      "blocked_by": [],
+      "blocks": []
+    },
+    {
+      "slug": "ff-chat-room",
+      "parent": "ff",
+      "title": "Fairy Forest's chat room: one room for everyone, always on screen",
+      "size": "M",
+      "labels": [
+        "realms",
+        "web"
+      ],
+      "body": "A Horse Isle-style chat box always on screen in Fairy Forest: every player's lines in order with their name, open to anyone in the realm. Reuse the realm host's room (metaverse/web/room.coax, realm-room.c, /api/playtest/presence and /api/playtest/chat/<room>): the player key minted by /api/playtest/player, the presence post, the say path and the text entry. Today that wiring lives in realm-face.c for the Haunted House only; lift what Fairy Forest needs into a piece other realms can share.\n\nPlan: `metaverse/worlds/fairy-forest/README.md`, \"Talking with other players\".",
+      "files": [
+        "metaverse/web/fairy.coax",
+        "metaverse/web/fairy-face.c",
+        "metaverse/web/room.coax",
+        "metaverse/web/realm-room.c"
+      ],
+      "acceptance": [
+        "Two headless tabs in /realms/fairy-forest see each other's lines with names",
+        "The box is on screen on desktop and phone without covering the Bloom button",
+        "Typing never moves the fairy"
+      ],
+      "blocked_by": [
+        "ff-first-crack"
+      ],
+      "blocks": []
+    },
+    {
+      "slug": "ff-inbox",
+      "parent": "ff",
+      "title": "Fairy Forest's inbox: direct messages between players",
+      "size": "M",
+      "labels": [
+        "realms",
+        "web"
+      ],
+      "body": "Send a message to any player you've met; it waits in their inbox until they read it, online or not, and they can answer from there. Needs server storage per player (coax/web/api) and an inbox pane.\n\nPlan: `metaverse/worlds/fairy-forest/README.md`, \"Talking with other players\".",
+      "files": [
+        "metaverse/web/fairy.coax",
+        "coax/web/api/"
+      ],
+      "acceptance": [
+        "A message sent to a player who is offline is in their inbox when they come back",
+        "They can answer from the inbox"
+      ],
+      "blocked_by": [
+        "ff-chat-room"
+      ],
+      "blocks": []
+    },
+    {
+      "slug": "ff-panes",
+      "parent": "ff",
+      "title": "Making Fairy Forest: panes the agent brings up one at a time",
+      "size": "L",
+      "labels": [
+        "realms",
+        "web"
+      ],
+      "body": "Edit mode never opens every pane at once: the agent brings up only the pane for what you're working on. A design board from one voice prompt with concise features to check on or off; a lore pane per character, saved and brought back; a quest-design form pane; accept and decline cards for the world's owner.\n\nPlan: `metaverse/worlds/fairy-forest/README.md`, \"Making the world: panes\".",
+      "files": [
+        "metaverse/web/fairy.coax",
+        "metaverse/worlds/fairy-forest/"
+      ],
+      "acceptance": [
+        "One voice prompt brings up a design board whose features can be checked on and off",
+        "A character's lore pane is saved and comes back",
+        "The owner accepts or declines a change from a card"
+      ],
+      "blocked_by": [
+        "ff-first-crack"
+      ],
+      "blocks": []
+    },
+    {
+      "slug": "ff-save",
+      "parent": "ff",
+      "title": "Fairy Forest saves where you are and what you restored",
+      "size": "S",
+      "labels": [
+        "realms",
+        "web"
+      ],
+      "body": "Nothing in Fairy Forest is saved: refresh and the forest is faded again. Save the position (as every walkable realm does) and the restored patches, skills and roots per player.",
+      "files": [
+        "metaverse/web/fairy.coax"
+      ],
+      "acceptance": [
+        "Refresh keeps position, colour restored, skills and roots"
+      ],
+      "blocked_by": []
+    },
+    {
+      "slug": "ff-talk",
+      "parent": "ff",
+      "title": "Fairy Forest's creatures talk and remember you",
+      "size": "M",
+      "labels": [
+        "realms",
+        "web"
+      ],
+      "body": "The creatures show moods but don't talk. Use the character chat and memory Everglade's people use, with their troubles and passing remarks.",
+      "files": [
+        "metaverse/web/fairy.coax"
+      ],
+      "acceptance": [
+        "Talking to each creature gets an answer about its trouble; it remembers what you did"
+      ],
+      "blocked_by": []
+    },
+    {
+      "slug": "ff-roots",
+      "parent": "ff",
+      "title": "The last two glades and roots, and the heart tree blooming",
+      "size": "M",
+      "labels": [
+        "realms",
+        "engine"
+      ],
+      "body": "The first crack has three of five roots and a simple heart tree. Add Thornfall and the Old Ring with their troubles, and the heart blooming as the ending.",
+      "files": [
+        "metaverse/web/fairy.coax"
+      ],
+      "acceptance": [
+        "All five roots can be woken and the heart tree blooms; headless shot of the bloom"
+      ],
+      "blocked_by": []
+    },
+    {
+      "slug": "eg-ruleset",
+      "parent": "eg",
+      "title": "Rulesets a realm opts into: SRD 5e in Everglade",
+      "size": "M",
+      "labels": [
+        "realms",
+        "everglade",
+        "rules"
+      ],
+      "body": "The owner: \"we need D&D ruleset spells like thats a ruleset some worlds can have.\" A realm opts into a ruleset in realms.json (`\"ruleset\": \"srd5\"`); the page carries it (data-ruleset, the page facts' ruleset= line) and the realm reads it. A shared Coax module, `metaverse/rules/srd5.coax`: seeded dice, the spell definitions (level, range, area, damage type and dice, save), objects' armor class and hit points by material and size (SRD 5.2.1 Breaking Objects), damage types with objects' immunities, resistance and vulnerability, and the conditions the spells need. A realm without a ruleset gets none of it. Everglade opts in.\n\nPrevious engine: `verse/everglade/previous/destructible-buildings.md` (Damage model), `0b401561a0^:crates/verse-world/src/spells/dice.rs`.",
+      "files": [
+        "metaverse/rules/",
+        "metaverse/web/realms.json",
+        "coax/web/realms.ts",
+        "coax/web/host.js"
+      ],
+      "acceptance": [
+        "realms.json ruleset reaches the page; Everglade says srd5 and other realms say nothing",
+        "metaverse/rules/srd5.coax checks: dice are seeded and in range, the object table matches the SRD, immunities hold",
+        "coax test passes on the files touched"
+      ],
+      "blocked_by": [],
+      "blocks": [
+        "eg-spells",
+        "eg-destruct"
+      ]
+    },
+    {
+      "slug": "eg-spells",
+      "parent": "eg",
+      "title": "Everglade: the old spell hotbar (Meteor Swarm, Thunderbolt, Mega Thunderbolt, Water Orb)",
+      "size": "M",
+      "labels": [
+        "realms",
+        "everglade",
+        "spells"
+      ],
+      "body": "The owner: \"bring in my hotbar with the spells.\" The previous engine's Everglade bar with destruction on (`0b401561a0^:crates/verse-zone-everglade/src/zones/everglade/hotbar.rs` DEV_ORDER, `demolition/meteor.rs`): Meteor Swarm (six meteors on a 6 m ring, 20d6 fire and 20d6 bludgeoning a blast, 4 m blasts, 2.5 s cast), the Thunderbolt (20d10 lightning, 3.4 m, 1.2 s cast), the Mega Thunderbolt (100d10, 0.5 s cast) and the Water Lab's Water Orb. Number keys pick a spell, a click or tap at a target casts it, Esc or right click cancels; a ring shows where it lands. Falling meteors with fire trails, impact flash, scorch and smoke; a branching bolt from the clouds with a flash. The bar in today's UI: few buttons, short words.",
+      "files": [
+        "metaverse/rules/",
+        "metaverse/web/everglade.coax",
+        "metaverse/web/everglade-face.c",
+        "metaverse/web/everglade.wgsl",
+        "docs/metaverse/everglade.md"
+      ],
+      "acceptance": [
+        "Keys 1 to 4 pick, a click casts; on a phone a tap on a slot then a tap on the ground casts",
+        "Shots of the bar, a meteor swarm landing and a bolt",
+        "coax test passes on the files touched"
+      ],
+      "blocked_by": [
+        "eg-ruleset"
+      ],
+      "blocks": [
+        "eg-break-live"
+      ]
+    },
+    {
+      "slug": "eg-destruct",
+      "parent": "eg",
+      "title": "Everglade breaks: kit pieces with object hit points, chunks with physics, structural collapse",
+      "size": "L",
+      "labels": [
+        "realms",
+        "everglade",
+        "destruction"
+      ],
+      "body": "The owner: \"everglade must be destructible like it was in previous engine.\" Every kit piece of the town (walls, posts, roofs, gables, doors, windows, the palisade, stalls, crates, barrels, fences, furniture) has the ruleset's object armor class and hit points. At zero it breaks into chunks that fall with rigid-body physics and settle as debris; what it held up falls (upper storeys need the section under them, a roof its walls: `verse/everglade/previous/destructible-buildings.md`, Everglade's town). Budgets keep the frame rate (chunks capped, sleep, a phone tier). Nothing a player breaks is shared; a broken building grows back after 60 s of rest with you 30 m away, and R rebuilds the town at once.",
+      "files": [
+        "metaverse/rules/",
+        "metaverse/web/everglade.coax",
+        "metaverse/web/everglade-face.c",
+        "metaverse/web/everglade.wgsl",
+        "docs/metaverse/everglade.md",
+        "metaverse/worlds/demolish.coax"
+      ],
+      "acceptance": [
+        "A spell at a cottage breaks its walls into chunks and the roof falls",
+        "Chunks sleep on the ground; at most the budget's chunks live",
+        "R and regrowth stand the town back up",
+        "coax test passes on the files touched"
+      ],
+      "blocked_by": [
+        "eg-ruleset"
+      ],
+      "blocks": [
+        "eg-break-live"
+      ]
+    },
+    {
+      "slug": "eg-break-live",
+      "parent": "eg",
+      "title": "Everglade: Meteor Swarm and the Thunderbolt break houses on openagents.com",
+      "size": "S",
+      "labels": [
+        "realms",
+        "everglade",
+        "destruction"
+      ],
+      "body": "Verify on production, headless: cast at a house, it collapses, and the frame rate holds. Shots of the hotbar, a meteor swarm hitting a house, lightning, the collapse and the debris.",
+      "files": [
+        "docs/metaverse/everglade.md"
+      ],
+      "acceptance": [
+        "Headless production shots of a house collapsing under both spells",
+        "Frame times during a collapse recorded in docs/metaverse/everglade.md"
+      ],
+      "blocked_by": [
+        "eg-spells",
+        "eg-destruct"
+      ],
+      "blocks": []
+    },
+    {
+      "slug": "eg-npcs",
+      "parent": "eg",
+      "title": "Everglade: the people are real Quaternius characters, not two shapes",
+      "size": "M",
+      "labels": [
+        "realms",
+        "everglade",
+        "characters"
+      ],
+      "body": "Every humanoid NPC a skinned Universal Base Character in a dyed Fantasy outfit (Peasant or Ranger), with a head, hair and retargeted UAL clips (idle, walk, talk, nod and three stances), keeping their names, roles, talk and life: weight shifts, glances, turning to face you within 4 m, nods. Parts and textures shared so the pack stays near budget. Cats: a real model once a kit has one.",
+      "files": [
+        "metaverse/worlds/tools/people.py",
+        "everglade/legacy/v1/folk.coax",
+        "metaverse/everglade/scene/people-clips.coax",
+        "metaverse/everglade/model/rigs.vrg",
+        "metaverse/web/everglade.coax",
+        "metaverse/web/everglade.wgsl",
+        "metaverse/worlds/packs/everglade.json",
+        "docs/metaverse/everglade.md"
+      ],
+      "acceptance": [
+        "Production shots of several NPCs as dressed, posed characters",
+        "Pack under its budget, raised with a stated reason",
+        "Phone frame's kit triangles stay under 700,000 with the people drawn",
+        "licences.md names the Quaternius Standard packs"
+      ],
+      "blocked_by": [],
+      "blocks": []
+    },
+    {
+      "slug": "eg-npc-labels",
+      "parent": "eg",
+      "title": "Name and role labels follow the person",
+      "size": "S",
+      "labels": [
+        "realms",
+        "everglade"
+      ],
+      "body": "In the after-vega shot the ASTRONOMER label floats over empty grass, away from Vega. Labels track the person's head as they walk and turn.",
+      "files": [
+        "everglade/legacy/v1/folk.coax",
+        "metaverse/web/everglade.coax"
+      ],
+      "acceptance": [
+        "Headless shot: every label sits over its person"
+      ],
+      "blocked_by": []
+    },
+    {
+      "slug": "eg-cats",
+      "parent": "eg",
+      "title": "Cats: a real cat model",
+      "size": "S",
+      "labels": [
+        "realms",
+        "everglade"
+      ],
+      "body": "Cats are still placeholder shapes. Use aethyr-cpp's static Custom_Cat as a stand-in now; swap in an animated cat when the owner adds a Quaternius animals pack (NEEDS_OWNER).",
+      "files": [
+        "everglade/legacy/v1/folk.coax",
+        "metaverse/web/everglade.coax"
+      ],
+      "acceptance": [
+        "The errand cat is a cat in a headless shot"
+      ],
+      "blocked_by": []
+    },
+    {
+      "slug": "eg-robes",
+      "parent": "eg",
+      "title": "Robes for the archmage, priest and astronomer",
+      "size": "S",
+      "labels": [
+        "realms",
+        "everglade"
+      ],
+      "body": "They wear dyed peasant or ranger clothes; robes are in the Source tier of Modular Character Outfits - Fantasy (NEEDS_OWNER). Fit them when the pack is in ~/Downloads.",
+      "files": [
+        "everglade/legacy/v1/folk.coax",
+        "metaverse/web/everglade.coax"
+      ],
+      "acceptance": [
+        "Each robed role wears robes"
+      ],
+      "blocked_by": []
+    },
+    {
+      "slug": "eg-bram-tint",
+      "parent": "eg",
+      "title": "Bram's metal shoulder guard keeps its metal colour",
+      "size": "S",
+      "labels": [
+        "realms",
+        "everglade"
+      ],
+      "body": "The dye tints his metal pauldron red.",
+      "files": [
+        "everglade/legacy/v1/folk.coax",
+        "metaverse/web/everglade.coax"
+      ],
+      "acceptance": [
+        "Metal parts are untinted"
+      ],
+      "blocked_by": []
+    },
+    {
+      "slug": "eg-voice-verbs",
+      "parent": "eg",
+      "title": "Everglade voice edits: the verbs the owner asks for",
+      "size": "M",
+      "labels": [
+        "realms",
+        "everglade",
+        "admin",
+        "voice"
+      ],
+      "body": "The owner: \"I said put pumpkins on the stall and it made another stall. ... Give me the things I'm asking for. Like I asked for a building. It didn't. We need to expand the assets it can do. And if I say something like fill the field with purple flowers, figure out something to put, even if you have to draw with geometry.\" The selector's schema (coax/web/api/migrations/0051) gains place with a count and an arrangement (in front, row, ring all around, scatter, fill), place ON a nearby thing's top (pumpkins on the stall's counter), remove including the city's buildings (an admin's reversible hide), move, resize (bigger, smaller, twice as big), rotate, restore, and a list for \"what can I put down\". The model picks verbs and items under the schema, no keyword matching; something not in the catalogue or the city is said plainly (\"NO PIECE CALLED BOB\", \"I CAN'T MAKE A DRAGON\") and nothing is substituted.",
+      "files": [
+        "coax/web/api/",
+        "metaverse/everglade/world/edits.coax",
+        "metaverse/web/everglade-voice.coax"
+      ],
+      "acceptance": [
+        "Every logged sentence of 2026-10-29 gets the edit the owner meant (edit_live.sh)",
+        "A thing not in the catalogue is named, never swapped for another",
+        "coax test and coax/web/api/test.sh pass"
+      ],
+      "blocked_by": [],
+      "blocks": []
+    },
+    {
+      "slug": "eg-voice-catalogue",
+      "parent": "eg",
+      "title": "Everglade voice edits: many more things to place",
+      "size": "M",
+      "labels": [
+        "realms",
+        "everglade",
+        "voice",
+        "assets"
+      ],
+      "body": "The owner: \"I said put pumpkins on the stall and it made another stall. ... Give me the things I'm asking for. Like I asked for a building. It didn't. We need to expand the assets it can do. And if I say something like fill the field with purple flowers, figure out something to put, even if you have to draw with geometry.\" The pack (metaverse/worlds/packs/everglade.json) gains pumpkins, carrots, pots, buckets, a market cart, vases, stools, coins, flowers, crop plants, rocks and bushes from the Fantasy Props and Stylized Nature kits and our own low-poly models, within the 6.75 MB budget (the textures they use are already in the pack); with the town's own pieces that makes 34 things to place, a house, a shed and a tower among them. The selector's catalogue lists every one with its size.",
+      "files": [
+        "metaverse/worlds/packs/everglade.json",
+        "metaverse/web/everglade-items.coax",
+        "metaverse/web/realms/everglade/"
+      ],
+      "acceptance": [
+        "The pack stays within its budget",
+        "Every catalogue item draws within its instance caps (coax test)"
+      ],
+      "blocked_by": [],
+      "blocks": []
+    },
+    {
+      "slug": "eg-voice-fallback",
+      "parent": "eg",
+      "title": "Everglade voice edits: patches of flowers and crops, and things drawn with geometry",
+      "size": "S",
+      "labels": [
+        "realms",
+        "everglade",
+        "voice"
+      ],
+      "body": "The owner: \"I said put pumpkins on the stall and it made another stall. ... Give me the things I'm asking for. Like I asked for a building. It didn't. We need to expand the assets it can do. And if I say something like fill the field with purple flowers, figure out something to put, even if you have to draw with geometry.\" Flowers and crops are patches of hundreds of small instanced plants, worked out once per change and each left out where it would stand in something; \"fill the field with purple flowers\" plants the open ground in front. A lantern, a sign, a hay pile and a stone wall are drawn with the engine's shapes. A phone draws at most 160 plants a frame, a desktop 420, nearest first.",
+      "files": [
+        "metaverse/web/everglade-items.coax"
+      ],
+      "acceptance": [
+        "\"fill the field with purple flowers\" plants hundreds of purple flowers",
+        "A phone's plants a frame stay at 160"
+      ],
+      "blocked_by": [],
+      "blocks": []
+    },
+    {
+      "slug": "eg-voice-live",
+      "parent": "eg",
+      "title": "Everglade voice edits: checked on production",
+      "size": "S",
+      "labels": [
+        "realms",
+        "everglade",
+        "voice"
+      ],
+      "body": "Each sentence of the owner's log said on production through the page's own path (heard words to the selector, the page does the edit): pumpkins on the stall, a building in front, the barrel bigger, 12 benches around, the crates moved, the temple hidden, a field of purple flowers. Shots kept; the world put back as it was afterwards.",
+      "files": [
+        "coax/web/api/edit_live.sh"
+      ],
+      "acceptance": [
+        "Each logged sentence does what was asked on production",
+        "edit_live.sh covers them"
+      ],
+      "blocked_by": [
+        "eg-voice-verbs",
+        "eg-voice-catalogue",
+        "eg-voice-fallback"
+      ],
+      "blocks": []
+    },
+    {
+      "slug": "eg-voice-fast",
+      "parent": "eg",
+      "title": "Everglade voice edits: an answer in under 3 s at p95",
+      "size": "S",
+      "labels": [
+        "realms",
+        "everglade",
+        "voice"
+      ],
+      "body": "The edit planner is gemini-2.5-flash on Vertex with its thinking off (migration 0054), 4 s a try and one retry; verse.voice_edits.ms_taken keeps each sentence's time. Before: p50 1941 ms, p95 9986 ms on production. After: p50 981 ms, p95 1368 ms on production (edit_live.sh, 24 sentences, all answered as before).",
+      "files": [
+        "coax/web/api/npc.c",
+        "coax/web/api/migrations/0054_voice_edit_fast.sql",
+        "coax/web/api/test_sandbox_pieces.py"
+      ],
+      "acceptance": [
+        "p95 under 3 s on production",
+        "a failed or stalled try is tried once more (test.sh)",
+        "ms_taken logged per sentence"
+      ],
+      "blocked_by": [
+        "eg-voice-live"
+      ],
+      "blocks": []
+    },
+    {
+      "slug": "eg-voice-queue",
+      "parent": "eg",
+      "title": "Everglade voice edits: sentences said meanwhile wait their turn",
+      "size": "S",
+      "labels": [
+        "realms",
+        "everglade",
+        "voice"
+      ],
+      "body": "A sentence said while another is with the server waits in order (six at most) and none replaces another; the line shows the last result, then the sentence with the server and how many wait. The server's one-at-a-time is one with the model, so the next goes the moment the last is answered.",
+      "files": [
+        "metaverse/web/everglade-voice.coax",
+        "metaverse/web/everglade-face.c"
+      ],
+      "acceptance": [
+        "three sentences said at once are all done, in order (staging)",
+        "each is shown, then its result"
+      ],
+      "blocked_by": [
+        "eg-voice-live"
+      ],
+      "blocks": []
+    },
+    {
+      "slug": "eg-voice-purple",
+      "parent": "eg",
+      "title": "Everglade voice edits: purple flowers come out purple",
+      "size": "S",
+      "labels": [
+        "realms",
+        "everglade",
+        "voice"
+      ],
+      "body": "Purple was colour 1, which the patch took for unsaid, so purple flowers were the texture's pink. A said colour now dyes the petals in the shader (everglade.wgsl, dye 6); stems stay green.",
+      "files": [
+        "metaverse/web/everglade-items.coax",
+        "metaverse/web/everglade.wgsl"
+      ],
+      "acceptance": [
+        "'fill the field with purple flowers' shows purple petals (staging shot)"
+      ],
+      "blocked_by": [
+        "eg-voice-live"
+      ],
+      "blocks": []
+    },
+    {
+      "slug": "eg-watch",
+      "parent": "eg",
+      "title": "Everglade watch: guards hunt you for spells on the town or its people",
+      "size": "M",
+      "labels": [
+        "realms",
+        "everglade"
+      ],
+      "body": "A town watch of 12 (the six patrols and six new guards on beats) in crimson with sword and shield. A spell on a building or a person is a crime: guards who see or hear it turn on you (WANTED), run you down and fight by the SRD (metaverse/rules/srd5-combat.coax). Townsfolk flee, cower or fight back, can be knocked down or killed; R and the dawn stand them up. You have SRD HP, can die (YOU DIED) and come back at the Road In. Per page, still in goldens. Docs: docs/metaverse/everglade.md, The watch.",
+      "files": [
+        "everglade/legacy/v1/watch.coax",
+        "metaverse/rules/srd5-combat.coax",
+        "metaverse/web/everglade-watch.coax",
+        "metaverse/web/everglade.coax"
+      ],
+      "acceptance": [
+        "A crime makes a guard who sees it hostile",
+        "A guard's blow resolves under the SRD",
+        "You die at 0 HP and respawn at the Road In",
+        "R restores the townsfolk",
+        "60 FPS with a meteor (release perf check)"
+      ],
+      "blocked_by": [
+        "eg-spells"
+      ],
+      "blocks": []
+    },
+    {
+      "slug": "ff-moods",
+      "parent": "ff-life",
+      "title": "Fairy Forest: creature moods at a glance and passing remarks",
+      "size": "M",
+      "labels": [
+        "realms",
+        "web"
+      ],
+      "body": "Every creature shows its mood at a glance: a small expression on its face and a mood glyph over its head (happy, worried, lost, hungry, tired), changing as you help. Passing close, it says a short line in a bubble, never twice in a row.\n\nPlan: `metaverse/worlds/fairy-forest/README.md`.",
+      "files": [
+        "metaverse/web/fairy.coax",
+        "metaverse/worlds/fairy-forest/"
+      ],
+      "acceptance": [
+        "Each creature's glyph and face match its mood; helping it turns both happy",
+        "Passing a creature shows a short remark bubble",
+        "Desktop and phone shots"
+      ],
+      "blocked_by": [],
+      "blocks": []
+    },
+    {
+      "slug": "ff-maker",
+      "parent": "ff-life",
+      "title": "Make your fairy, and the mirror pool",
+      "size": "M",
+      "labels": [
+        "realms",
+        "web"
+      ],
+      "body": "Before you wake, make your fairy: body, skin, hair, face, outfit and wings (shape, colour, glow), each a row of choices with a live preview. The look is saved per player. A mirror pool in Mossbank brings the maker back any time.\n\nPlan: `metaverse/worlds/fairy-forest/README.md`.",
+      "files": [
+        "metaverse/web/fairy.coax",
+        "metaverse/worlds/fairy-forest/",
+        "coax/web/api/"
+      ],
+      "acceptance": [
+        "First visit opens the maker; DONE wakes you with that look",
+        "Reload keeps the look",
+        "The mirror pool opens the maker again"
+      ],
+      "blocked_by": [],
+      "blocks": []
+    },
+    {
+      "slug": "ff-home",
+      "parent": "ff-life",
+      "title": "Your home grows room by room",
+      "size": "M",
+      "labels": [
+        "realms",
+        "web"
+      ],
+      "body": "Your home starts as a hollow under a root in Mossbank. Rooms open one by one as you restore the forest (bed of moss, table, shelves, garden, mirror pool), and you place, move, turn and size its pieces with the shared edit tools (metaverse/worlds/edit). Saved per player.\n\nPlan: `metaverse/worlds/fairy-forest/README.md`.",
+      "files": [
+        "metaverse/web/fairy.coax",
+        "metaverse/worlds/fairy-forest/",
+        "metaverse/worlds/edit/"
+      ],
+      "acceptance": [
+        "Restoring a glade opens a new room",
+        "Pieces placed in the home stay after reload"
+      ],
+      "blocked_by": [],
+      "blocks": []
+    },
+    {
+      "slug": "ff-garden",
+      "parent": "ff-life",
+      "title": "A garden that grows over real days",
+      "size": "M",
+      "labels": [
+        "realms",
+        "web"
+      ],
+      "body": "Plant seeds in your garden plot; water and sing to them. Plants grow over real days from the time planted, and the one you care for most changes into something rarer (a sapling into a glowing tree, a flower into a moon flower). Saved on the server.\n\nPlan: `metaverse/worlds/fairy-forest/README.md`.",
+      "files": [
+        "metaverse/web/fairy.coax",
+        "metaverse/worlds/fairy-forest/",
+        "coax/web/api/"
+      ],
+      "acceptance": [
+        "A planted seed shows a sprout, then grows by real time",
+        "Care moves a plant toward its rare form",
+        "Reload keeps the garden"
+      ],
+      "blocked_by": [],
+      "blocks": []
+    },
+    {
+      "slug": "ff-village",
+      "parent": "ff-life",
+      "title": "Creatures move in and build homes near yours",
+      "size": "M",
+      "labels": [
+        "realms",
+        "web"
+      ],
+      "body": "Creatures you help can move in near your home: each one picks a plot and builds its own small home, then comes by to visit. The village grows with how much you have helped.\n\nPlan: `metaverse/worlds/fairy-forest/README.md`.",
+      "files": [
+        "metaverse/web/fairy.coax",
+        "metaverse/worlds/fairy-forest/"
+      ],
+      "acceptance": [
+        "A helped creature moves to a plot by your home and builds a house",
+        "Its house stays after reload"
+      ],
+      "blocked_by": [],
+      "blocks": []
+    },
+    {
+      "slug": "ff-courses",
+      "parent": "ff-life",
+      "title": "Timed courses with share links and friends' times",
+      "size": "M",
+      "labels": [
+        "realms",
+        "web"
+      ],
+      "body": "Build a course of vine hoops with the edit tools, fly it against the clock, and share a link. Friends who open the link fly your course; their best times show on it.\n\nPlan: `metaverse/worlds/fairy-forest/README.md`.",
+      "files": [
+        "metaverse/web/fairy.coax",
+        "metaverse/worlds/fairy-forest/",
+        "coax/web/api/"
+      ],
+      "acceptance": [
+        "A course of hoops times a run from first hoop to last",
+        "A share link opens the course for another player",
+        "Their best time shows on the course"
+      ],
+      "blocked_by": [],
+      "blocks": []
+    },
+    {
+      "slug": "ff-skills",
+      "parent": "ff-life",
+      "title": "Learned skills: Speak, Mend, Gather, Craft, Light, Water",
+      "size": "L",
+      "labels": [
+        "realms",
+        "web"
+      ],
+      "body": "The README's skills table: each skill is learned from its moment (a creature answering, a hurt bird, a first forage, a woodcutter's axe, a night in Lanternwood, clearing the stream) and opens its own help. Skills show as glyphs on screen and are saved.\n\nPlan: `metaverse/worlds/fairy-forest/README.md`.",
+      "files": [
+        "metaverse/web/fairy.coax",
+        "metaverse/worlds/fairy-forest/"
+      ],
+      "acceptance": [
+        "Each of the six skills can be learned from its moment",
+        "Learned skills show on screen and stay after reload"
+      ],
+      "blocked_by": [],
+      "blocks": []
+    },
+    {
+      "slug": "ff-night",
+      "parent": "ff-life",
+      "title": "Nights in Lanternwood: glowing fruit, moths, and places only LIGHT shows",
+      "size": "M",
+      "labels": [
+        "realms",
+        "web"
+      ],
+      "body": "Night falls on the real clock: Lanternwood's fruit glows and moths gather to lights; with LIGHT, hidden places (a path of stones, a hollow) show in the dark. The night is the moment LIGHT is learned.\n\nPlan: `metaverse/worlds/fairy-forest/README.md`.",
+      "files": [
+        "metaverse/web/fairy.coax",
+        "metaverse/worlds/fairy-forest/"
+      ],
+      "acceptance": [
+        "Night comes with the clock and is visible",
+        "Lanternwood's fruit glows and moths fly at night",
+        "Places only show in the dark with LIGHT",
+        "Tests and a staging check pass"
+      ]
+    },
+    {
+      "slug": "ff-pond",
+      "parent": "ff-life",
+      "title": "Filling the pond with WATER, and the waterfall",
+      "size": "M",
+      "labels": [
+        "realms",
+        "web"
+      ],
+      "body": "With WATER, E at the low pond fills it over a short while; the waterfall runs once the stream is cleared. Kept in the save.\n\nPlan: `metaverse/worlds/fairy-forest/README.md`.",
+      "files": [
+        "metaverse/web/fairy.coax",
+        "metaverse/worlds/fairy-forest/"
+      ],
+      "acceptance": [
+        "The pond fills with WATER",
+        "The waterfall runs after the stream is cleared",
+        "Kept across reloads",
+        "Tests pass"
+      ]
+    },
+    {
+      "slug": "ff-woodcutter",
+      "parent": "ff-life",
+      "title": "The woodcutter who gives you the axe",
+      "size": "M",
+      "labels": [
+        "realms",
+        "web"
+      ],
+      "body": "A woodcutter by the home's clearing, talked to like the creatures, gives the axe that teaches CRAFT (in place of the axe in the stump).\n\nPlan: `metaverse/worlds/fairy-forest/README.md`.",
+      "files": [
+        "metaverse/web/fairy.coax",
+        "metaverse/worlds/fairy-forest/"
+      ],
+      "acceptance": [
+        "A woodcutter stands near your home",
+        "Talking to them gives the axe and CRAFT",
+        "Tests pass"
+      ]
+    },
+    {
+      "slug": "ff-mend",
+      "parent": "ff-life",
+      "title": "Mending broken things with MEND",
+      "size": "M",
+      "labels": [
+        "realms",
+        "web"
+      ],
+      "body": "Broken things about the forest (a fence, a bridge plank, a birdhouse) are mended with MEND; each mended stays mended.\n\nPlan: `metaverse/worlds/fairy-forest/README.md`.",
+      "files": [
+        "metaverse/web/fairy.coax",
+        "metaverse/worlds/fairy-forest/"
+      ],
+      "acceptance": [
+        "Broken things show broken",
+        "MEND mends them and it is kept",
+        "Tests pass"
+      ]
+    },
+    {
+      "slug": "ff-tools",
+      "parent": "ff-life",
+      "title": "Tools: made with CRAFT from what you gather",
+      "size": "M",
+      "labels": [
+        "realms",
+        "web"
+      ],
+      "body": "CRAFT makes tools from wood and finds (a watering can, a basket, a lantern); each tool does something.\n\nPlan: `metaverse/worlds/fairy-forest/README.md`.",
+      "files": [
+        "metaverse/web/fairy.coax",
+        "metaverse/worlds/fairy-forest/"
+      ],
+      "acceptance": [
+        "Tools are made from wood and finds",
+        "Each tool has a use",
+        "Kept in the save",
+        "Tests pass"
+      ]
+    },
+    {
+      "slug": "grid-walk",
+      "parent": "rl-later",
+      "title": "The Grid from the homepage: WALK AROUND, human players, and everyone walking it",
+      "size": "L",
+      "labels": [
+        "grid",
+        "homepage",
+        "multiplayer"
+      ],
+      "body": "A WALK AROUND button on the homepage dives the camera into the Grid at the start spot (/realms/the-grid?from=home picks the dive up), HOME goes back. The Grid's player is the human character from Cast.bin (metaverse/worlds/cast.coax, the same character the app's native Grid wears), not a robot. Everyone on the Grid (web or the iOS app, which loads the web page) joins the playtest room the-grid (coax/web/api/room.c, no new server): ~5 updates a second, eased positions, walk/run/idle clips, the presence timeout, names over them; automation is seen only by itself. The homepage reads the room (GET /api/playtest/presence/the-grid) and draws the real walkers as named figures on its grid, the simulated people only while nobody is there.",
+      "files": [
+        "metaverse/web/newland.coax",
+        "metaverse/web/thegrid.coax",
+        "metaverse/web/thegrid-face.c",
+        "metaverse/web/thegrid.wgsl",
+        "coax/web/api/migrations/0069_room_presence_automation.sql",
+        "coax/web/host.js"
+      ],
+      "acceptance": [
+        "coax test passes on thegrid.coax and newland.coax",
+        "Two browsers on the Grid see each other as named humans walking, and both show on the homepage",
+        "An automation session is seen only by itself",
+        "Homepage and Grid hold 60 FPS in the release walk",
+        "No new GCP service"
+      ],
+      "blocked_by": [],
+      "blocks": []
+    }
+  ]
+}

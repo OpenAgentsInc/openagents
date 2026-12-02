@@ -4,7 +4,7 @@
 
 The TypeScript `live-catchup.test.ts` named below was removed on 2026-11-01. Its
 scenarios that run without a browser or a live relay now run natively in Coax:
-`apps/metaverse-web/project-catchup.coax` (a native suite with
+`metaverse/web/project-catchup.coax` (a native suite with
 `project-capacity.coax`; see docs/verification/2026-11-01-project-page-coax.md).
 
 The old live reader counted `CLOSED` as EOSE and replaced the verified build-time
@@ -35,7 +35,7 @@ is described as universally complete. Deadlines use the app's page clock.
 
 ## Focused evidence
 
-- `coax test apps/metaverse-web/project.coax --library --steps 1000000000`:
+- `coax test metaverse/web/project.coax --library --steps 1000000000`:
   **40 checks passed**. The explicit budget covers existing captured-transcript
   checks; no global compiler step default changed.
 - `bun test coax/web/project/live-catchup.test.ts`: **7 tests passed**, including

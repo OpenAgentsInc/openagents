@@ -31,7 +31,7 @@
 #load "../lib/sys/args.coax";
 #load "../lib/sys/proc.coax";
 #load "../lib/text/base64.coax";
-#load "../../metaverse-engine/audio/measure.coax";
+#load "../../metaverse/engine/audio/measure.coax";
 #load "sarah-lib.coax";
 
 SR_GCP_PROJECT :: "openagentsgemini";

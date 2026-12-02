@@ -2,14 +2,14 @@
 
 > **Status: unimplemented — design draft.** Today two paths turn words into
 > world content. The Sandbox's set pieces
-> ([`metaverse/setpiece.coax`](../../metaverse/setpiece.coax),
+> ([`metaverse/worlds/setpiece.coax`](../../metaverse/worlds/setpiece.coax),
 > `POST /api/playtest/sandbox/piece` in
 > [`coax/web/api/npc.c`](../../coax/web/api/npc.c)) make one piece from one
 > sentence. The OpenAgents Metaverse Engine's board
 > ([realm-builder.md](../../docs/metaverse/realm-builder.md)) makes a whole realm
 > from a prompt, from the catalogue in migration `0048_realm_builder.sql`.
 > They keep separate catalogues and checks. This chapter plans one catalogue
-> and one selector path for both. Nothing in `metaverse-engine/` runs yet.
+> and one selector path for both. Nothing in `metaverse/engine/` runs yet.
 >
 > Since migration `0097_builder_layout.sql`, the board's selector also plans
 > a place built round a middle as four typed features: `enclosure`,
@@ -72,7 +72,7 @@ builds that path.
 
 ## What exists today
 
-- [metaverse/setpiece.coax](../../metaverse/setpiece.coax): the Sandbox catalogue,
+- [metaverse/worlds/setpiece.coax](../../metaverse/worlds/setpiece.coax): the Sandbox catalogue,
   `metaverse_piece_read`, `metaverse_piece_layout` and their checks.
 - [coax/web/api/npc.c](../../coax/web/api/npc.c): the set piece route and
   the spoken realm edit route.
@@ -85,10 +85,10 @@ builds that path.
 
 ## What it builds
 
-- `metaverse-engine/editor/catalogue.coax`: one catalogue table with field ranges and
+- `metaverse/engine/editor/catalogue.coax`: one catalogue table with field ranges and
   defaults, generated into the server schema.
-- `metaverse-engine/editor/select.coax`: reading and holding a selector's answer.
-- `metaverse-engine/editor/piece.coax`: seeded layout of a piece as one edit.
+- `metaverse/engine/editor/select.coax`: reading and holding a selector's answer.
+- `metaverse/engine/editor/piece.coax`: seeded layout of a piece as one edit.
 
 ## Acceptance checks and oracles
 

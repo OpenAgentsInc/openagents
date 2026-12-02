@@ -16,7 +16,7 @@ const opt = (name: string, d: string) => { const i = args.indexOf(name); return 
 const style = opt("--style", "painterly"), only = opt("--only", ""), out = opt("--out", join(import.meta.dir, "style"))
 const CLOCKS: [string, Clock][] = [["0.5", "day"], ["0.75", "day"], ["0", "night"]]
 const SIZES = ["1440x900", "390x844"]
-const realms = JSON.parse(readFileSync(join(import.meta.dir, "../../apps/metaverse-web/realms.json"), "utf8"))
+const realms = JSON.parse(readFileSync(join(import.meta.dir, "../../metaverse/web/realms.json"), "utf8"))
 const list: { slug: string; views: string[] }[] = (realms.worlds ?? realms).flatMap((w: any) => w.realm && w.realm.style === style && (!only || w.realm.slug === only)
   ? [{ slug: w.realm.slug, views: w.realm.style_views ?? [""] }] : [])
 const tmp = mkdtempSync(join(tmpdir(), "coax-style-"))

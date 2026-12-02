@@ -34,7 +34,7 @@
 # docs/deployment/release-set.md). The check reads the rooms while the build starts, so a release
 # whose wire did not change waits for nothing.
 #
-# The Everglade drift check is v1's and runs on the frozen tree (everglade/server/legacy/v1.sh drift,
+# The Everglade drift check is v1's and runs on the frozen tree (metaverse/everglade/server/legacy/v1.sh drift,
 # docs/decisions/0005): no release runs it.
 #
 # Everything else is a report and never stops a release: tools-check,
@@ -191,7 +191,7 @@ t=$(now); compiler "$tree" || exit 1; lap compiler "$t"
 
 # The page's wire against the rooms it will meet (#13387): staging's for --staging-only, production's
 # otherwise. Asked now, in the background, and answered before anything is put on staging.
-wire_of() { { git -C "$repo" show "$1:everglade/shared/everglade-wire.coax" 2>/dev/null || true; } | sed -n 's/^WIRE_VERSION :: \([0-9][0-9]*\);.*/\1/p' | head -1; }
+wire_of() { { git -C "$repo" show "$1:metaverse/everglade/shared/everglade-wire.coax" 2>/dev/null || true; } | sed -n 's/^WIRE_VERSION :: \([0-9][0-9]*\);.*/\1/p' | head -1; }
 wire_page="$(wire_of "$full")"; wire_was=""
 [[ -z "$passed_commit" ]] || wire_was="$(wire_of "$passed_commit")"
 wire_out="$(mktemp)"; wire_job=""
@@ -227,7 +227,7 @@ compiler_inputs=(coax/src coax/bootstrap coax/lib/compiler coax/lib/proto coax/b
   coax/bootstrap-mutation-shards.sh coax/mutation-gate.sh coax/check-proto-cap.sh coax/provenance.sh coax/provenance-bridge.c
   coax/release.coax coax/release-model.coax coax/changelog.coax coax/changelog-model.coax coax/changelog-bridge.c
   coax/lib/crypto/sha256-kernel.coax scripts/coax-release.sh
-  coax/web/wasm.sh coax/web/project/build-home.sh coax/web/room metaverse-engine/render/build.coax)
+  coax/web/wasm.sh coax/web/project/build-home.sh coax/web/room metaverse/engine/render/build.coax)
 t=$(now)
 from="$(cd "$tree" && "$repo/coax/remote/pages.sh" nearest "$full" 2> /dev/null)" || from=""
 part=()
@@ -252,7 +252,7 @@ deploy_laps() { sed -n 's/^  \([a-z-]*\) *\([0-9.]* s\)$/    \1 \2/p' "$1" | awk
 export COAXIAL_DRIVE=0
 if $build_only; then
   staged="$(mktemp -d)"
-  t=$(now); COAX_VISUALS=report COAXIAL_STAGE_TO="$staged" bounded 3600 "$tree/coax/web/deploy.sh" "$tree/apps/metaverse-web" openagents-web-staging > "$staged/deploy.log"; lap build "$t"
+  t=$(now); COAX_VISUALS=report COAXIAL_STAGE_TO="$staged" bounded 3600 "$tree/coax/web/deploy.sh" "$tree/metaverse/web" openagents-web-staging > "$staged/deploy.log"; lap build "$t"
   deploy_laps "$staged/deploy.log"; rm -f "$staged/deploy.log"
   echo "release $commit: built and staged in $staged (build only) in $(secs $(( $(now) - start ))) s"
   exit 0
@@ -277,7 +277,7 @@ compiler_env COAX_RELEASE_COMPILER="$tree/coax/bin/coax" "$tree/scripts/coax-rel
 # Before deploy.sh's build rewrites them: are the committed shaders what their Coax writes?
 (cd "$tree" && bounded 300 coax/web/tool.sh coax/web/wgsl-module.coax --site --check) > "$reports/wgsl" 2>&1 ||
   echo "  report     committed .wgsl drift from their Coax (not stopping): $(tail -1 "$reports/wgsl")"
-"$tree/coax/web/check-visuals.sh" "$tree/apps/metaverse-web" > "$reports/visuals" 2>&1 ||
+"$tree/coax/web/check-visuals.sh" "$tree/metaverse/web" > "$reports/visuals" 2>&1 ||
   echo "  report     check-visuals fails (not stopping): $(head -1 "$reports/visuals")"
 
 t=$(now); wire_gate || exit 1; lap wire "$t"
@@ -288,7 +288,7 @@ base="$(mktemp -d)"
   starts "$production" > "$base/starts" ) &
 baseline_job=$!
 
-t=$(now); COAX_VISUALS=report bounded 3600 "$tree/coax/web/deploy.sh" "$tree/apps/metaverse-web" openagents-web-staging > "$reports/deploy.log"; lap staging "$t"
+t=$(now); COAX_VISUALS=report bounded 3600 "$tree/coax/web/deploy.sh" "$tree/metaverse/web" openagents-web-staging > "$reports/deploy.log"; lap staging "$t"
 deploy_laps "$reports/deploy.log"
 wait "$baseline_job" || true
 base_smoke="$(fails_of < "$base/smoke")"; base_starts="$(starts_fails < "$base/starts")"
@@ -301,8 +301,8 @@ lap smoke "$t"
 
 # The Everglade drift check (#12778, coax/web/everglade-drift.coax) plays v1's page against v1's room.
 # The room runs Everglade II only (docs/decisions/0005-production-room-runs-everglade-ii.md, #13267), so
-# v1's drift runs on the frozen tree (everglade/server/legacy/v1.sh drift), whose result no release changes.
-drift_check() { echo "  drift      v1's, on the frozen tree (everglade/server/legacy/v1.sh drift): no release changes it"; }
+# v1's drift runs on the frozen tree (metaverse/everglade/server/legacy/v1.sh drift), whose result no release changes.
+drift_check() { echo "  drift      v1's, on the frozen tree (metaverse/everglade/server/legacy/v1.sh drift): no release changes it"; }
 drift_out="$reports/drift-run"
 drift_check > "$drift_out" 2>&1 & drift_job=$!
 

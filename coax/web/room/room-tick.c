@@ -31,7 +31,7 @@ static bool dice_key_in(void) {
   return true;
 }
 /* The host's numbers are the room's (#13275): room-world.h's rooms, seats and tick, which size the
-   host's own tables, against everglade/server/seat.coax's. False: the host refuses to start, so a
+   host's own tables, against metaverse/everglade/server/seat.coax's. False: the host refuses to start, so a
    seat past the host's tables is never stepped. */
 static bool world_sizes_agree(void) {
   return rm_eg_rooms() == WORLD_ROOMS && rm_eg_seats() == WORLD_SEATS && rm_eg_hz() == WORLD_HZ;
@@ -65,7 +65,7 @@ static bool everglade2_room_tick(int k, int64_t room_work_start) {
   world2_guard(k, guard_on, guard[0], guard[1]);
   for (int s = 0, seats = (int)rm_eg_cap(view(), k); s < seats; s++) {
     everglade2_place(k, s, pose);
-    /* admin mode's teleport (everglade/server/admin.coax): asked of a local room only */
+    /* admin mode's teleport (metaverse/everglade/server/admin.coax): asked of a local room only */
     float warp[3];
     if (rm_e2_admin_warp(view(), k, (coax_t_SeatId){ s}, (coax_v_f32){warp, 3}) && world2_place(k, s, warp, pose))
       rm_eg_moved(view(), k, (coax_t_SeatId){ s}, 0, pose[0], pose[1], pose[2], pose[3], pose[4], pose[5], pose[6], (int64_t)pose[7], (int64_t)pose[8], (int64_t)pose[9]);
@@ -98,9 +98,9 @@ static bool everglade2_room_tick(int k, int64_t room_work_start) {
   rm_work_done(view(), k, now_us() - room_work_start);
   return true;
 }
-/* Room k's tick (everglade/server/tick.coax, 30 Hz): false when room k is closed. Every room is
+/* Room k's tick (metaverse/everglade/server/tick.coax, 30 Hz): false when room k is closed. Every room is
    Everglade II's (docs/decisions/0005-production-room-runs-everglade-ii.md, #13267); v1's tick is the
-   frozen build's (everglade/server/legacy/v1.sh). */
+   frozen build's (metaverse/everglade/server/legacy/v1.sh). */
 static bool everglade_room_tick(int k) {
   int64_t room_work_start = now_us();
 #ifdef COAX_ROOM_PROFILE

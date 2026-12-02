@@ -109,8 +109,8 @@ it like any other commit. That is why the review comes before the merge.
    first, then open it:
 
    ```sh
-   coax/web/tool.sh metaverse-engine/tools/pin-bump-issue.coax --pr N --dry-run
-   coax/web/tool.sh metaverse-engine/tools/pin-bump-issue.coax --pr N
+   coax/web/tool.sh metaverse/engine/tools/pin-bump-issue.coax --pr N --dry-run
+   coax/web/tool.sh metaverse/engine/tools/pin-bump-issue.coax --pr N
    ```
 
    The issue names the merge commit, the contributor, the chapters and the

@@ -1,12 +1,12 @@
 # 80. Terrain and scatter from a seed
 
 > **Status: partly implemented.** The ground is chapter 8's heightfield,
-> [metaverse-engine/world/path-graph.coax](../../metaverse-engine/world/path-graph.coax): rolling hills in a
+> [metaverse/engine/world/path-graph.coax](../../metaverse/engine/world/path-graph.coax): rolling hills in a
 > shallow bowl, levelled where paths run and on flats, sampled exactly as it
 > is drawn. Scatter is new and shared:
-> [metaverse-engine/world/scatter.coax](../../metaverse-engine/world/scatter.coax) places things on a
+> [metaverse/engine/world/scatter.coax](../../metaverse/engine/world/scatter.coax) places things on a
 > jittered grid of world cells. Each cell's draws come from chapter 5's
-> counter-based streams ([metaverse-engine/core/rand.coax](../../metaverse-engine/core/rand.coax)), keyed
+> counter-based streams ([metaverse/engine/core/rand.coax](../../metaverse/engine/core/rand.coax)), keyed
 > by the realm's seed, the layer's stable ID, the generator's version and the
 > property, with the cell's grid coordinates as the counter. Keep-outs are
 > data, and a scatter is placed whole or refused. The example below runs
@@ -42,7 +42,7 @@ its south-west corner, with (n + 1)² heights by rows from the south
 ([chapter 8](ch008-ground-and-collision.md)). Each cell is two triangles
 split south-west to north-east, as the GPU draws it:
 
-<!-- source: metaverse-engine/physics/ground.coax types -->
+<!-- source: metaverse/engine/physics/ground.coax types -->
 ```jai
 Ground :: struct {
   n: int = 64; cell: f32 = 1.5; west: f32 = -48; south: f32 = -48;
@@ -67,7 +67,7 @@ pond) it runs at the flat's level. Both ease back to the hills over
 links. A height is read from the drawn triangle, so a foot set on it stands
 on what you see:
 
-<!-- source: metaverse-engine/physics/ground-point.coax height -->
+<!-- source: metaverse/engine/physics/ground-point.coax height -->
 ```jai
 // The height of the drawn surface at x, z (the edge's beyond it).
 ground_height :: (g: Ground, heights: [] f32, x: f32, z: f32) -> f32 #export_c #effects(all) {
@@ -83,7 +83,7 @@ stones. Its cells are the world's own: cell (i, j) covers
 [i, i + 1) × [j, j + 1) spacings from the origin. A window asks for some of
 those cells, and keep-outs (a circle, or a box) say what must stay open:
 
-<!-- source: metaverse-engine/world/scatter.coax layer -->
+<!-- source: metaverse/engine/world/scatter.coax layer -->
 ```jai
 SCATTER_PROPS :: 8;               // property streams a layer may use
 SCATTER_LAYERS :: 1099511627776;  // 2^40 stable layer IDs
@@ -122,7 +122,7 @@ Every property draws from its own stream: the version, the layer and the
 property each get their own bits. Every cell takes its own draw of each
 stream: its grid coordinates, never its place in a list.
 
-<!-- source: metaverse-engine/world/scatter.coax keys -->
+<!-- source: metaverse/engine/world/scatter.coax keys -->
 ```jai
 // Which stream a property draws from: the version, the layer and the property, each in its
 // own bits, so no two of them share a stream.
@@ -156,7 +156,7 @@ A cell is filled when its fill draw is below the layer's `fill` share. Its
 thing strays from the cell's middle by up to half the `jitter` share of a
 cell each way, so with a jitter of 1 or less it stays in its own cell:
 
-<!-- source: metaverse-engine/world/scatter.coax cell -->
+<!-- source: metaverse/engine/world/scatter.coax cell -->
 ```jai
 // The thing in cell (i, j), if the cell is filled: kind -1 when it isn't. Its place strays
 // from the cell's middle by up to half the jitter's share of a cell, each way.
@@ -181,7 +181,7 @@ outside a box is computed without comparisons, from
 |x − x0| + |x − x1| − (x1 − x0), which is twice the gap on that axis and 0
 between the box's sides:
 
-<!-- source: metaverse-engine/world/scatter.coax clear -->
+<!-- source: metaverse/engine/world/scatter.coax clear -->
 ```jai
 // Whether x, z keeps `clear` metres from every keep-out. Inside a box is never clear.
 scatter_clear :: (keeps: [] Keep, x: f32, z: f32, clear: f32) -> bool {
@@ -208,7 +208,7 @@ in its output is refused with nothing written. Everglade's `plant_forest`
 stops silently at its `TREES` limit, so the trees past the limit are lost
 without a word:
 
-<!-- source: metaverse-engine/world/scatter.coax fill -->
+<!-- source: metaverse/engine/world/scatter.coax fill -->
 ```jai
 // Every thing a window's cells hold, clear of the keep-outs, in out: by rows from the south,
 // west to east in each. The count, or -1 with nothing written when the layer or window can't be
@@ -235,10 +235,10 @@ scatter_fill :: (seed: int, l: ScatterLayer, w: Window, keeps: [] Keep, out: [] 
 Two scatters are the same when their digests are, FNV-1a over every field's
 32-bit words, as chapter 5's step digests are:
 
-<!-- source: metaverse-engine/world/scatter.coax digest -->
+<!-- source: metaverse/engine/world/scatter.coax digest -->
 ```jai
 // The bits of every placed thing, in order: two scatters are the same exactly when their
-// digests are (FNV-1a over 32-bit words, as metaverse-engine/core/replay.coax's digests).
+// digests are (FNV-1a over 32-bit words, as metaverse/engine/core/replay.coax's digests).
 scatter_mix :: (h: int, v: int) -> int { return ((h ^ (v & 4294967295)) * 16777619) % 4294967296; }
 scatter_digest :: (out: [] Placed, n: int) -> int {
   h := 2166136261;
@@ -260,7 +260,7 @@ The example's site is a 48 m ground of 2 m cells round the origin, one path
 west to east, a pond and a hut. The forest is layer 7 at version 1, 4 m
 cells, 85% filled:
 
-<!-- source: metaverse-engine/tests/scatter-hosts.coax site -->
+<!-- source: metaverse/engine/tests/scatter-hosts.coax site -->
 ```jai
 // The site: a 48 m ground of 2 m cells round the origin, one path west to east 10 m north of the
 // middle, and a pond levelled at 0.2 m below the start. The pond, the path's strip and a hut
@@ -285,7 +285,7 @@ SH_WINDOW :: Window.{i0 = -6, j0 = -6, cols = 12, rows = 12};
 The first tree is cell (−6, −6). Its counter is
 (−6 + 2²⁰) · 2²¹ + (−6 + 2²⁰) = 2,199,011,721,210. Its streams are
 (1 · 2⁴⁰ + 7) · 8 + property: 8,796,093,022,264 for x and
-8,796,093,022,269 for the fill. `metaverse-engine/tests/rand_oracle.py`, written from
+8,796,093,022,269 for the fill. `metaverse/engine/tests/rand_oracle.py`, written from
 the published hash and not from the Coax, gives these draws:
 
 | Property | Stream | 32 bits | Unit |
@@ -304,24 +304,24 @@ ground's height under it.
 
 ## The example
 
-[metaverse-engine/examples/scatter-from-a-seed.coax](../../metaverse-engine/examples/scatter-from-a-seed.coax)
+[metaverse/engine/examples/scatter-from-a-seed.coax](../../metaverse/engine/examples/scatter-from-a-seed.coax)
 builds the ground and scatters the forest with no keep-outs, then with
 them. It checks that no tree stands inside a keep-out, adds a layer of
 rocks and scatters the trees again. It sets this against Everglade's way:
 one stream stepped five times a cell, with one draw added before the first
 cell. Then it prints the seven digests the browser must match:
 
-<!-- source: metaverse-engine/examples/scatter-from-a-seed.coax example -->
+<!-- source: metaverse/engine/examples/scatter-from-a-seed.coax example -->
 ```jai
 #load "../tests/scatter-hosts.coax";
 #import "Basic";
 
 cm :: (m: f32) -> int { return cast(int) (m * 100 + ifx m < 0 then -0.5f32 else 0.5f32); }
 
-// Everglade's way (apps/metaverse-web/everglade.coax next_seed): one stream stepped in turn.
+// Everglade's way (metaverse/web/everglade.coax next_seed): one stream stepped in turn.
 lcg :: (seed: int) -> int { return (seed * 1103515245 + 12345) % 2147483648; }
 
-// The site of metaverse-engine/tests/scatter-hosts.coax: a forest over a built ground, with a pond, a
+// The site of metaverse/engine/tests/scatter-hosts.coax: a forest over a built ground, with a pond, a
 // path and a hut kept clear. Then what moves when something is added, both ways, and the
 // digests the browser must match.
 main :: () {
@@ -385,7 +385,7 @@ halves gives the same things as the whole.
 
 ## Checks
 
-- `coax/bin/coax test metaverse-engine/world/scatter.coax --library`: 17 of 17. Layers and
+- `coax/bin/coax test metaverse/engine/world/scatter.coax --library`: 17 of 17. Layers and
   windows are drawn only in range. Streams and counters never collide. A
   cell's numbers are its draws, worked through, and it is filled exactly
   when its fill draw is below the share. Fill 0 places nothing, fill 1 fills
@@ -394,11 +394,11 @@ halves gives the same things as the whole.
   Other checks: refusal when there's no room, a split window equal to the
   whole, another layer or property moving nothing, a new version, and the
   digest.
-- `coax/bin/coax mutate metaverse-engine/world/scatter.coax --library --root-only`: 188
+- `coax/bin/coax mutate metaverse/engine/world/scatter.coax --library --root-only`: 188
   mutants, 188 killed.
-- `coax/bin/coax test metaverse-engine/tests/scatter-hosts.coax --library`: the seven
+- `coax/bin/coax test metaverse/engine/tests/scatter-hosts.coax --library`: the seven
   cases draw, and the split window is the whole.
-- `coax/web/tool.sh replay-hosts scatter`: metaverse-engine/tests/scatter-hosts.coax
+- `coax/web/tool.sh replay-hosts scatter`: metaverse/engine/tests/scatter-hosts.coax
   built as pages are built (`coax/web/wasm.sh`: -O2, no fast math, no
   contraction) and run in headless, muted Chrome. Its seven digests equal
   the native run's, including every tree's height on the built ground,
@@ -408,9 +408,9 @@ halves gives the same things as the whole.
 
 - **Realms on the module.** Everglade's forest, tree line and thicket
   (`plant_forest`, `plant_thicket` in
-  `apps/metaverse-web/everglade.coax`) still step one linear congruential
+  `metaverse/web/everglade.coax`) still step one linear congruential
   stream. Made realms seed a Park–Miller stream from an FNV hash of the
-  realm's text (`seed_of`, `rand` in `apps/metaverse-web/myrealm.coax`).
+  realm's text (`seed_of`, `rand` in `metaverse/web/myrealm.coax`).
   Moving them changes their layouts, so each move needs its goldens
   re-approved. Everglade is being changed by its owner now and is left
   alone here.
@@ -419,7 +419,7 @@ halves gives the same things as the whole.
   keep-ins, and no "near an edge" rule.
 - **Composition.** Made realms put the asked-for features in slots ahead of
   the start (`SLOT_A`, `NEAR_A` in `myrealm-shapes.coax`) and frame them
-  with trees. That stays in the realm. An `metaverse-engine/editor/compose.coax` with
+  with trees. That stays in the realm. An `metaverse/engine/editor/compose.coax` with
   checks is still to do.
 - **Edits over generated content.** A moved or removed tree, stored in the
   realm document under its layer and cell and applied after any
@@ -433,11 +433,11 @@ halves gives the same things as the whole.
 
 ## Shared vegetation rendering
 
-[`render/shade/vegetation.coax`](../../metaverse-engine/render/shade/vegetation.coax) owns the current
+[`render/shade/vegetation.coax`](../../metaverse/engine/render/shade/vegetation.coax) owns the current
 world-space gusts, wind phase, blade bending, canopy sway and shading,
 distance fades, path masks and mover parting. The compatibility layer
-`metaverse/style.coax` loads it for existing shaders. Noise and clouds come from
-[`render/shade/sky.coax`](../../metaverse-engine/render/shade/sky.coax). This is render-side integration;
+`metaverse/worlds/style.coax` loads it for existing shaders. Noise and clouds come from
+[`render/shade/sky.coax`](../../metaverse/engine/render/shade/sky.coax). This is render-side integration;
 it does not migrate generation, keep-outs or streamed-cell ownership.
 The vegetation module's 105 root mutants and the sky module's 54 are killed.
 
@@ -459,7 +459,7 @@ sty_reveal(u, feet_x, feet_z, front_metres, edge_metres);   // stylized-frame.co
 sty_bare(u, 0, 0, 0, 1, 0.17, 0.17, 0.17, 4);               // the floor it has not reached
 ```
 
-The stylized look ([`render/shade/stylized.coax`](../../metaverse-engine/render/shade/stylized.coax))
+The stylized look ([`render/shade/stylized.coax`](../../metaverse/engine/render/shade/stylized.coax))
 reads the reveal from its frame. Its blades use the share (each early or late
 by its own hash, so the front is ragged), and its ground material becomes the
 bare floor ahead of the front: a plain colour with a grid whose lines stay a
@@ -471,7 +471,7 @@ them (`sty_wind`). A frame that writes none of these draws as it did before.
 ### Lush grass
 
 The look's plain blade is one flat triangle. `StyLook.lush` over 0 draws the
-lush grass instead ([`render/shade/stylized.coax`](../../metaverse-engine/render/shade/stylized.coax)):
+lush grass instead ([`render/shade/stylized.coax`](../../metaverse/engine/render/shade/stylized.coax)):
 
 | Piece | What it is |
 | --- | --- |
@@ -493,7 +493,7 @@ The reveal, the wind and the mover work on lush blades as on plain ones.
 ### A sunrise over it
 
 The same look can start in the dark. `sty_sunrise(day, t, rise_x, rise_z)`
-([`render/shade/stylized-frame.coax`](../../metaverse-engine/render/shade/stylized-frame.coax)) is
+([`render/shade/stylized-frame.coax`](../../metaverse/engine/render/shade/stylized-frame.coax)) is
 the look at share `t` of a sunrise that ends as the look `day`:
 
 | Share | What |
@@ -516,7 +516,7 @@ sty_frame(u, width, height, time, camera, look);
 ```
 
 What draws it is in the sky and the haze
-([`render/shade/stylized.coax`](../../metaverse-engine/render/shade/stylized.coax)): the disc
+([`render/shade/stylized.coax`](../../metaverse/engine/render/shade/stylized.coax)): the disc
 (`sty_sun_disc`, `sty_sun_ink`), the glow low toward the sun (`sty_sun_glow`),
 clouds that go dark and take the glow (`sty_cloud_light`), and haze that takes
 the glow the way the horizon does (`sty_haze_ink`), so the land meets a dawn
@@ -528,7 +528,7 @@ disc, glow or dimming draws as it did before.
 
 That sky is painted: two colours, a flat disc, crisp cloud. Give the look
 `air` (an exposure, 1 is usual) and the sky is the engine's atmosphere
-instead ([`render/shade/atmosphere.coax`](../../metaverse-engine/render/shade/atmosphere.coax)),
+instead ([`render/shade/atmosphere.coax`](../../metaverse/engine/render/shade/atmosphere.coax)),
 worked out from the sun's place alone and kept in light's own scale:
 
 ```jai
@@ -554,20 +554,20 @@ were. Grass takes a low sun through its blades toward the eye
 
 ## What exists today
 
-- [metaverse-engine/world/path-graph.coax](../../metaverse-engine/world/path-graph.coax): the hills and the
-  path levelling. [metaverse-engine/physics/ground.coax](../../metaverse-engine/physics/ground.coax) and
-  [metaverse-engine/physics/ground-point.coax](../../metaverse-engine/physics/ground-point.coax): the heightfield's
+- [metaverse/engine/world/path-graph.coax](../../metaverse/engine/world/path-graph.coax): the hills and the
+  path levelling. [metaverse/engine/physics/ground.coax](../../metaverse/engine/physics/ground.coax) and
+  [metaverse/engine/physics/ground-point.coax](../../metaverse/engine/physics/ground-point.coax): the heightfield's
   height, normal and ray queries.
-- [metaverse-engine/world/scatter.coax](../../metaverse-engine/world/scatter.coax): keyed scatter with
+- [metaverse/engine/world/scatter.coax](../../metaverse/engine/world/scatter.coax): keyed scatter with
   keep-outs.
-- [metaverse-engine/core/rand.coax](../../metaverse-engine/core/rand.coax): the counter-based draw, with
+- [metaverse/engine/core/rand.coax](../../metaverse/engine/core/rand.coax): the counter-based draw, with
   its Python oracle.
-- [everglade/world/plan.coax](../../everglade/world/plan.coax): Everglade's
+- [metaverse/everglade/world/plan.coax](../../metaverse/everglade/world/plan.coax): Everglade's
   ground, bounds, streets and clearings.
-- apps/metaverse-web/everglade.coax:
+- metaverse/web/everglade.coax:
   Everglade's forest scatter (`TREE_SPACING`, 4.2 m).
-- [apps/metaverse-web/myrealm/myrealm-shapes.coax](../../apps/metaverse-web/myrealm/myrealm-shapes.coax)
-  and [myrealm-site.coax](../../apps/metaverse-web/myrealm/myrealm-site.coax):
+- [metaverse/web/myrealm/myrealm-shapes.coax](../../metaverse/web/myrealm/myrealm-shapes.coax)
+  and [myrealm-site.coax](../../metaverse/web/myrealm/myrealm-site.coax):
   made-realm composition, and a site laid out round a middle.
 - [docs/metaverse/realm-builder.md](../../docs/metaverse/realm-builder.md),
   "Composition": the placement rules for made realms.

@@ -44,7 +44,7 @@ static int changed(void) {
   return 0;
 }
 static void bad(const char *why) { fprintf(stderr, "fuzz-room: %s\n", why); abort(); }
-/* A room's seats are a view of its own storage (everglade/server/seat.coax seat_own, #13275): an address,
+/* A room's seats are a view of its own storage (metaverse/everglade/server/seat.coax seat_own, #13275): an address,
    so a server copied from a fresh one has its views set to its own memory again. */
 static void rebind(void) {
   for (size_t k = 0; k < sizeof v->eg.e / sizeof v->eg.e[0]; k++) if (v->eg.e[k].seat.count) v->eg.e[k].seat.data = v->eg.e[k].seat_own.e;

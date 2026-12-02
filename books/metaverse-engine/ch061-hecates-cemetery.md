@@ -2,7 +2,7 @@
 
 > **Status: unimplemented — design draft.** Hecate's Cemetery runs today on
 > its own private code at `/realms/hecates-cemetery`:
-> [villa.coax](../../apps/metaverse-web/villa.coax) with `villa.wgsl`,
+> [villa.coax](../../metaverse/web/villa.coax) with `villa.wgsl`,
 > `villa-face.c` and the pet memorials served by `coax/web/api/villa.c`.
 > This chapter plans rebuilding it only from the OpenAgents Metaverse Engine's earlier chapters.
 > Nothing here runs yet.
@@ -45,26 +45,26 @@ memorial, with its photos, its story and notes from those who knew it.
 
 ## What exists today
 
-- [villa.coax](../../apps/metaverse-web/villa.coax): the layout, the
+- [villa.coax](../../metaverse/web/villa.coax): the layout, the
   controls, the flight
-  ([metaverse-engine/cam/cinematic.coax](../../metaverse-engine/cam/cinematic.coax)), the HUD; it walks
-  with [metaverse-engine/move/player.coax](../../metaverse-engine/move/player.coax), sees through
-  [metaverse-engine/cam/camera.coax](../../metaverse-engine/cam/camera.coax)'s free orbit (pulled in where
+  ([metaverse/engine/cam/cinematic.coax](../../metaverse/engine/cam/cinematic.coax)), the HUD; it walks
+  with [metaverse/engine/move/player.coax](../../metaverse/engine/move/player.coax), sees through
+  [metaverse/engine/cam/camera.coax](../../metaverse/engine/cam/camera.coax)'s free orbit (pulled in where
   a tombstone, hedge or tree is in the way), and stands on
-  [metaverse-engine/world/path-graph.coax](../../metaverse-engine/world/path-graph.coax)'s ground and paths.
-- Its look: [metaverse/look.coax](../../metaverse/look.coax) for the outline,
-  [metaverse-engine/render/particles.coax](../../metaverse-engine/render/particles.coax) for the trail; flat
+  [metaverse/engine/world/path-graph.coax](../../metaverse/engine/world/path-graph.coax)'s ground and paths.
+- Its look: [metaverse/worlds/look.coax](../../metaverse/worlds/look.coax) for the outline,
+  [metaverse/engine/render/particles.coax](../../metaverse/engine/render/particles.coax) for the trail; flat
   style since October 30.
 - Pets: uploads through [coax/web/uploads.js](../../coax/web/uploads.js)
   (action 30, messages 52 and 53) to `/api/villa/pets/<id>/files`; each
   memorial's own page in
-  [memorial.coax](../../apps/metaverse-web/memorial.coax).
-- The design: [metaverse/planetary-villa/README.md](../../metaverse/planetary-villa/README.md).
-- Checks: `coax test apps/metaverse-web/villa.coax --steps 200000000`.
+  [memorial.coax](../../metaverse/web/memorial.coax).
+- The design: [metaverse/worlds/planetary-villa/README.md](../../metaverse/worlds/planetary-villa/README.md).
+- Checks: `coax test metaverse/web/villa.coax --steps 200000000`.
 
 ## What it builds
 
-- The garden, the dog, the memorials and the flight's keys over `metaverse-engine/`;
+- The garden, the dog, the memorials and the flight's keys over `metaverse/engine/`;
   the private controller wiring, camera smoothing and ground deleted.
 
 ## Acceptance checks and oracles

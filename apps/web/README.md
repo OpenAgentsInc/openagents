@@ -2,7 +2,7 @@
 
 Bounded TypeScript / Effect v4 / `@effect/ui` / Confect workspace inside `OpenAgentsInc/openagents` (Apache 2.0).
 
-> **Unified Product UI (`#14260`):** `web/` is the sole canonical frontend and component library for **OpenAgents Desktop** (`apps/desktop/`), **OpenAgents Web**, **OpenAgents iOS** (`apps/ios/`), and **OpenAgents Android** (`apps/android/`). Coax UI is scoped strictly to the Game Engine (`metaverse-engine/`, `metaverse/`, `everglade/`, `gamebuilder/`, `apps/metaverse-web/`).
+> **Unified Product UI (`#14260`):** `web/` is the sole canonical frontend and component library for **OpenAgents Desktop** (`apps/desktop/`), **OpenAgents Web**, **OpenAgents iOS** (`apps/ios/`), and **OpenAgents Android** (`apps/android/`). Coax UI is scoped strictly to the Game Engine (`metaverse/engine/`, `metaverse/`, `everglade/`, `gamebuilder/`, `metaverse/web/`).
 
 This workspace builds:
 1. **OpenAgents Desktop Renderer & Agent Backend** (consumed directly by `apps/desktop/` Electron via `web/src/client/entry.bare.ts` + `web/src/opencode/` `@opencode/sdk/effect`)

@@ -49,7 +49,7 @@ Static inspection of `coax/web/api/` (`70` `.c` files / `23,732` LOC, `123` `.co
 
 ## 2. Naming Assessment: "Coax Native Web" → "Coax Web"
 
-`coax/web.md` recorded the 2026-11-13 rename from **Coaxial** to **Coax Native Web** (as the browser target of **Coax Native**). Re-evaluating this name as the framework owns both the browser runtime (`apps/openagents-web/`, `gamebuilder/web/`) and the backend HTTP/API/queue server (`coax/web/api/`):
+`coax/web.md` recorded the 2026-11-13 rename from **Coaxial** to **Coax Native Web** (as the browser target of **Coax Native**). Re-evaluating this name as the framework owns both the browser runtime (`apps/openagents-web/`, `metaverse/gamebuilder/web/`) and the backend HTTP/API/queue server (`coax/web/api/`):
 
 | Criterion | Coax Native Web | **Coax Web** (Recommended) |
 | --- | --- | --- |
@@ -256,7 +256,7 @@ Single CLI entrypoint `coax web <command>`:
 
 **Current Coax Web pain:** `apps/openagents-web/` has 384 largely flat entries; `coax/web/api/` mixes 303 framework + `openagents.com`-specific files in one directory (including monolithic `auth.c` 125 KB, `player.c` 109 KB, `worlds.c` 91 KB).
 
-**Coax Web design:** Separate generic framework (`coax/web/`) from each application (`apps/openagents-web/`, `gamebuilder/web/`):
+**Coax Web design:** Separate generic framework (`coax/web/`) from each application (`apps/openagents-web/`, `metaverse/gamebuilder/web/`):
 
 ```text
 apps/openagents-web/

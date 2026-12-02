@@ -6,15 +6,15 @@
 
 Lockstep sends orders instead of authoritative state. Each peer waits for
 commits, applies orders in the same sequence and compares state hashes.
-[`lockroom.coax`](../../apps/metaverse-web/lockroom.coax) supplies commits,
+[`lockroom.coax`](../../metaverse/web/lockroom.coax) supplies commits,
 orders, hash checks and snapshot repair; Belt 2200 uses it through
-[`belt-lockstep.coax`](../../apps/metaverse-web/belt/belt-lockstep.coax).
+[`belt-lockstep.coax`](../../metaverse/web/belt/belt-lockstep.coax).
 The guarantee needs the same seed, inputs and execution profile. It is not a
 cross-build or cross-architecture determinism guarantee.
 
 ## Choose a trust profile
 
-[`metaverse-engine/net/profile.coax`](../../metaverse-engine/net/profile.coax) names presence,
+[`metaverse/engine/net/profile.coax`](../../metaverse/engine/net/profile.coax) names presence,
 lockstep and server authority separately. Lockstep has neither authoritative
 durability nor clock-earned server steps. It suits a small deterministic
 game whose peers can wait for each other. Hidden information, persistent
@@ -31,11 +31,11 @@ lockstep or trust a client's progression.
 
 ## Sessions beyond the socket
 
-The checked contracts in `metaverse-engine/session/` cover
-[`party.coax`](../../metaverse-engine/session/party.coax),
-[`travel.coax`](../../metaverse-engine/session/travel.coax),
-[`lifecycle.coax`](../../metaverse-engine/session/lifecycle.coax) and
-[`ledger.coax`](../../metaverse-engine/session/ledger.coax). They distinguish membership,
+The checked contracts in `metaverse/engine/session/` cover
+[`party.coax`](../../metaverse/engine/session/party.coax),
+[`travel.coax`](../../metaverse/engine/session/travel.coax),
+[`lifecycle.coax`](../../metaverse/engine/session/lifecycle.coax) and
+[`ledger.coax`](../../metaverse/engine/session/ledger.coax). They distinguish membership,
 owner transfer, command recovery and durable item mutation. They do not
 supply the planned generalized lockstep input log or a universal snapshot
 codec. [Chapter 5](ch005-replay-a-session-exactly.md) teaches replay; use it

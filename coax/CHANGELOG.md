@@ -52,7 +52,7 @@ Commit: [`09101c58f972b76c8fcdd6f9315d1026b6a95837`](https://github.com/OpenAgen
   prints the report its own run prints; the exit status is 1 if any unit has
   a survivor. `--killers` keeps every unit's killers in one file; `--shard`,
   `--merge`, `--mutation-trace` and `--evidence` take one unit and are
-  refused with several. Four units under `rules/srd/battle.coax` take one
+  refused with several. Four units under `metaverse/rules/srd/battle.coax` take one
   baseline instead of four. `--mutation-stats` prints the baseline's wall
   time and steps, and why every mutant runs the full schedule when it does.
 - Follow-up 2026-11-14 (#13583): `coax mutate --changed [REF]` mutates only
@@ -112,8 +112,8 @@ Commit: [`09101c58f972b76c8fcdd6f9315d1026b6a95837`](https://github.com/OpenAgen
   when the descriptor it reads differs from `REF`'s or is not in `REF`.
 - Follow-up 2026-11-20 (#13610): `coax mutate --changed REF` with no mutation
   site in scope skips the baseline and reports "nothing to mutate" at once.
-  The after-landing report's `apps/metaverse-web/slab.coax` ran past 60
-  minutes, and `metaverse/slab-shelter.coax` took 47, on baselines for changes
+  The after-landing report's `metaverse/web/slab.coax` ran past 60
+  minutes, and `metaverse/worlds/slab-shelter.coax` took 47, on baselines for changes
   that were only check bodies. Failing checks are `coax test`'s to report.
 
 ## 0.51.2 — Phase Storage Accounting — 2026-11-05
@@ -314,7 +314,7 @@ Commit: [`1f9d64a193fcd45d08ff775fbc7f034d2ead84ba`](https://github.com/OpenAgen
   `bounded_set`, `bounded_clear`, `bounded_view` and `bounded_full`. A full or
   empty store and a slot that isn't live are refused with `false` and no
   change. Psionic's model registry (`psionic/lib/shadow.coax`) and the fairy
-  forest's blooms (`metaverse/fairy-forest/forest.coax`) use it, with their
+  forest's blooms (`metaverse/worlds/fairy-forest/forest.coax`) use it, with their
   fixtures' outputs unchanged.
 - Programs that compiled before emit identical C.
 - Follow-up (build, `ax-build-cache`): a warm `coax/build.sh` installs the

@@ -67,7 +67,7 @@ checkpoint/tokenizer import, optimizer/update behavior, and whole-pipeline
 reproduction. Each has a different independent oracle and acceptance gate.
 
 The [book plan](../../book/PLAN.md) gives the reading order. The
-[OpenAgents issue seed](../../../apps/metaverse-web/projects/psionic/work/roadmap.json)
+[OpenAgents issue seed](../../../metaverse/web/projects/psionic/work/roadmap.json)
 gives implementation dependencies and completion checks. Their ordering is
 intentional: urgent original-weight inference can ship while the teaching
 chapters for gradients and training are still being written.

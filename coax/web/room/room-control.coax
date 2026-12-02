@@ -1,4 +1,4 @@
-#load "../../../metaverse-engine/core/ids.coax";
+#load "../../../metaverse/engine/core/ids.coax";
 // What the API says about Everglade's rooms, asked every two seconds (#12714; coax/web/api/player.c
 // room_control): "pvp 0|1\nedit STAMP\nkick PID\n...".
 //   - pvp: the realm's row (off unless switched on); the rules let harm reach another player only
@@ -17,7 +17,7 @@
 //     rowboat BOAT (0 to 2, the Lantern, Thinking and Fern ponds' boats; river.coax), once a STAMP:
 //     the boat check's two seats at a pond (GitHub #12861). Only a local room takes it, as the dice.
 //   - dice: "dice fixed" (or "dice random"), every everglade room's rules rolling each die on half its
-//     faces from now on (rules/srd/engine.coax RsDice.fixed), and the rooms made after it too:
+//     faces from now on (metaverse/rules/srd/engine.coax RsDice.fixed), and the rooms made after it too:
 //     the drift check's two rooms roll alike whatever order their rolls come in (GitHub #12887). Only
 //     a local room takes it: oa-room under --dev, and the browser's local host (rm_control_local).
 //     Production's answer never says it, and production's rooms never take it.
@@ -84,7 +84,7 @@ rm_control_due :: (v: [] RmServer) -> bool #export_c #effects(all) {
   v[0].ctl.ask_n = n;
   return rm_write_mac(v, "control", cast(string) v[0].ctl.ask[0..<n], v[0].ctl.mac[..]);
 }
-// A line's word and a number of up to 15 digits, for the event and levels lines (everglade/server/progress.coax).
+// A line's word and a number of up to 15 digits, for the event and levels lines (metaverse/everglade/server/progress.coax).
 rc_word :: (line: string, at: int) -> string { return room_report_word(line, at); }
 rc_num :: (t: string) -> int { return room_report_num(t, 15); }
 // The API's answer: applied. Kicked players' sockets are marked (rm_relay_kicked) for the host to close.

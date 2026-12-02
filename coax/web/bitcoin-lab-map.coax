@@ -4,9 +4,9 @@
 #load "../lib/sys/tool.coax";
 #load "../lib/sys/fs.coax";
 #load "../lib/json/json.coax";
-#load "../../apps/metaverse-web/labs/bitcoin-lab-data.coax";
+#load "../../metaverse/web/labs/bitcoin-lab-data.coax";
 MapText :: struct {bytes:[2097152]u8;n:int;bad:bool;}
-// Whether a chapter is taught at one of the walk's stations (apps/metaverse-web/labs/bitcoin-lab-walk.coax).
+// Whether a chapter is taught at one of the walk's stations (metaverse/web/labs/bitcoin-lab-walk.coax).
 map_visual :: (n:int)->string {return ifx n==1||n==4||n==5 then "at the stations" else "not available";}
 MAP_STATIONS :: [7]string.["Chain","Transactions/UTXOs","Proof/Script","Node","Mempool/Mining","Wallets","Lightning"];
 map_add :: (b:[]MapText,s:string) {

@@ -11,7 +11,7 @@ Sources compared:
 - The jam build: `~/games/SPLICEBOTS-jam` at `70c5bad` (Unreal 5.9). Gameplay in
   `Source/SpliceGame`, `Source/SpliceUI` and `Source/SpliceRules`; tables in `Data/`; notes in
   `Docs/` (`first-scene.md`, `cabin.md`, `TODO.md`, `jam/01-submission.md`, `decisions/LOG.md`).
-- The engine prototype: `metaverse/splice-bots/` (`/worlds/splice-bots`).
+- The engine prototype: `metaverse/worlds/splice-bots/` (`/worlds/splice-bots`).
 - The importer's output: `~/.openagents/unreal/splice-bots-jam/` (private, never in git).
 
 ## What the comparison found
@@ -38,7 +38,7 @@ newer rules (harvest, the hotbar inventory, the crew, feeding, the jetpack and t
 
 ## Where the game lives
 
-**Decision: the game is the prototype's code (`metaverse/splice-bots/`), fed the imported pack, and
+**Decision: the game is the prototype's code (`metaverse/worlds/splice-bots/`), fed the imported pack, and
 it is served at `/worlds/splice-bots-jam`.** The jam world is a world source of the same game, not
 a second game.
 
@@ -138,7 +138,7 @@ different in the jam; the jam wins. **Missing**: not in the prototype.
 
 Each batch is pushed to `main` green, with its checks, and commented on #13653.
 
-1. **The jam world as the game's world source** (`metaverse/splice-bots/jam/`). Read the imported
+1. **The jam world as the game's world source** (`metaverse/worlds/splice-bots/jam/`). Read the imported
    pack's catalog, take the game's places from the imported maps' game actors (Sniper, Digger, the
    charge points, pickups, Imperial robots, the crate, the rock wall, raiders, player starts) and
    collide against the imported maps' colliders. The game's checks that play the run use a
@@ -154,7 +154,7 @@ Each batch is pushed to `main` green, with its checks, and commented on #13653.
    boss's numbers and bite, the night exit.
 5. **The edit bay's recipes and the Microduck.** The jam's cards and recipes in the edit bay, and the
    Microduck built at the bench and following her (the model only in the private pack). The game
-   reuses the edit bay demo (`metaverse/microduck-bay/`, #13652): its craft at the bench, its
+   reuses the edit bay demo (`metaverse/worlds/microduck-bay/`, #13652): its craft at the bench, its
    Microduck spawn and wander, its LI_Bay and bay_A1 dressing. It does not copy them.
 6. **The rest.** The Greek quarter's jump course and the jetpack, the chest, first person, the jam's
    sounds and music.
@@ -187,7 +187,7 @@ Each batch is pushed to `main` green, with its checks, and commented on #13653.
   without either pack. Make the pack from the retargeted rigs:
 
   ```
-  coax/web/tool.sh metaverse/splice-bots/tools/jam-chars-pack.coax \
+  coax/web/tool.sh metaverse/worlds/splice-bots/tools/jam-chars-pack.coax \
     ~/.openagents/unreal/splice-bots-jam/rig \
     ~/.openagents/verse/private-build/web/splice-bots-jam-chars.pack
   ```
@@ -210,27 +210,27 @@ Each batch is pushed to `main` green, with its checks, and commented on #13653.
   as `private:splice-bots-jam-sounds@catalog`, so nothing of it goes to the GPU. To build it, run:
 
   ```
-  coax/web/tool.sh metaverse/splice-bots/tools/jam-sounds-pack.coax \
+  coax/web/tool.sh metaverse/worlds/splice-bots/tools/jam-sounds-pack.coax \
     ~/.openagents/unreal/splice-bots-jam/import-data/splice-bots-jam.pack \
     ~/.openagents/unreal/splice-bots-jam/import-editor-shade/splice-bots-jam-editor.pack \
     ~/.openagents/verse/private-build/web/splice-bots-jam-sounds.pack
   ```
 
-  To upload it, run `coax/web/tool.sh metaverse/tools/humans/upload_packs.coax splice-bots-jam-sounds`.
+  To upload it, run `coax/web/tool.sh metaverse/worlds/tools/humans/upload_packs.coax splice-bots-jam-sounds`.
 
 ## Acceptance
 
 A headless full-run check that plays the jam route end to end, as `g_play_run` and `sp_keys_play`
 do for the prototype:
 
-- `coax/bin/coax test metaverse/splice-bots/splice-bots.coax` keeps passing (the prototype's run
+- `coax/bin/coax test metaverse/worlds/splice-bots/splice-bots.coax` keeps passing (the prototype's run
   and every other check), so `/worlds/splice-bots` does not break.
 - A jam run check in the same suite plays the route on the committed synthetic jam world: the
   title, the farm by day (pick up the parts and cards, splice the Drill card, beat and harvest the
   farm robot, a battery from a charge point), Sniper's cabin and the edit bay, the drive to the
   garage, the rock wall, the drill mech, the hallway, the boss, the core, the night exit and the
   ending.
-- `metaverse/splice-bots/tools/jam-run-check.coax PACK` plays the same run on the real private
+- `metaverse/worlds/splice-bots/tools/jam-run-check.coax PACK` plays the same run on the real private
   pack, against its own landmarks and colliders, and says which beat failed.
 - Headless shots of `/worlds/splice-bots-jam?pack=splice-bots-jam` at each scene, looked at before a
   batch is called done.
@@ -240,5 +240,5 @@ do for the prototype:
 The pack (models, textures, sounds, the Microduck) stays in `private:splice-bots-jam`, and the
 characters in `private:splice-bots-jam-chars`. Locally, `?pack` serves both from
 `/private/NAME.pack`. On openagents.com, the broker serves them after
-`metaverse/tools/humans/upload_packs.coax`. Neither pack is ever listed on `/worlds/splice-bots`. Git holds the code, the checks and a synthetic
+`metaverse/worlds/tools/humans/upload_packs.coax`. Neither pack is ever listed on `/worlds/splice-bots`. Git holds the code, the checks and a synthetic
 catalog of boxes, never the game's models or tables.

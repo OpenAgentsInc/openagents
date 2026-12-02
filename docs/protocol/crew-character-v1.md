@@ -4,10 +4,10 @@ A crew member as one small text document: a name, a body, a face and hair,
 and an outfit. The creation page at `/worlds/crew` writes it and keeps it,
 an agent writes one through the page's address, and a game reads it.
 
-- Codec: `metaverse-engine/kit/crew-doc.coax` (`cd_write`, `cd_read`). Every
+- Codec: `metaverse/engine/kit/crew-doc.coax` (`cd_write`, `cd_read`). Every
   producer and consumer loads it.
 - Profile and pinned bytes: `proto/aethyr/crew-character-v1.json`.
-- Check: `coax/web/tool.sh metaverse-engine/tools/crew-character-profile.coax proto/aethyr/crew-character-v1.json`.
+- Check: `coax/web/tool.sh metaverse/engine/tools/crew-character-profile.coax proto/aethyr/crew-character-v1.json`.
 - Spec: [character creation](../metaverse/2026-11-13-character-creation.md).
 
 ## The document
@@ -79,7 +79,7 @@ One piece a slot.
 
 A document may name a piece that another piece hides (a belt under bib
 overalls). The piece stays in the document and is not drawn; the rules are
-`CW_RULES` in `metaverse-engine/kit/crew-wardrobe.coax`.
+`CW_RULES` in `metaverse/engine/kit/crew-wardrobe.coax`.
 
 ## Refusals
 

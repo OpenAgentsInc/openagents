@@ -9,7 +9,7 @@
 //   coax/web/tool.sh drive-hit-check      (headless Chrome on a fixture page: an overlay that steals clicks)
 //   coax/bin/coax test coax/web/drive-dom.coax --library
 
-DD_TAP :: 44;    // CSS px: the least a tap target may be either way (metaverse-engine/ui/trace.coax UIT_TAP)
+DD_TAP :: 44;    // CSS px: the least a tap target may be either way (metaverse/engine/ui/trace.coax UIT_TAP)
 
 // The scripts share these: T, the selector of tap targets; name, an element's id (or the nearest
 // one above it and its tag); line, "ID ROLE \"LABEL\" at X Y size WxH" as the engine's tree prints a widget.

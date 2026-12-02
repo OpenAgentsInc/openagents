@@ -1,2 +1,0 @@
-// Compatibility check path; the generic frame checks moved with the shared GPU library.
-#load "../../coax/lib/gpu/frame-checks.coax";

@@ -36,7 +36,7 @@ The five highest-leverage findings:
 | `coax/` | 119.82 MB | 5.5% | 5,640 | `coax/web/goldens/` (31.31 MB), `coax/tests/` (37.42 MB), `coax/lib/` (23.54 MB) |
 | `metaverse/` | 24.13 MB | 1.1% | 745 | `stage-resources/` (9.62 MB), `splice-bots/` (5.84 MB) |
 | `bitcoin/` | 20.86 MB | 1.0% | 501 | `fixtures/` (15.06 MB), `book/` (4.40 MB) |
-| `metaverse-engine/` | 20.41 MB | 0.9% | 2,273 | Engine modules, render, tests, host, book |
+| `metaverse/engine/` | 20.41 MB | 0.9% | 2,273 | Engine modules, render, tests, host, book |
 | `assets/` | 17.46 MB | 0.8% | 228 | `assets/registry/` (15.71 MB) |
 | `nostr/` | 10.30 MB | 0.5% | 633 | `book/` (4.59 MB), `nips/` (2.98 MB), `examples/` |
 | All other 16 top-level dirs | 30.25 MB | 1.4% | 2,763 | `everglade/`, `components/`, `proto/`, `evals/`, `rules/`, `coder/`, `tools/`, `os/`, `openagents/`, `scripts/`, `pay/`, `plans/`, etc. |
@@ -71,7 +71,7 @@ Because `AGENTS.md` mandates creating a fresh `git worktree` per task, every sin
 
 A SHA-256 scan of all tracked files `>= 4 KB` found **389 exact duplicate groups** wasting **79.13 MB**:
 
-- `apps/openagents-web/demos/grid-crowd/assets/cast/Cast.bin` == `metaverse/stage-resources/Cast.bin` (2.32 MB wasted).
+- `apps/openagents-web/demos/grid-crowd/assets/cast/Cast.bin` == `metaverse/worlds/stage-resources/Cast.bin` (2.32 MB wasted).
 - `psionic/fixtures/verse-villain/candidates/{0..9}.bf16` — **10 identical copies** of the same 0.18 MB file (1.66 MB wasted).
 - `docs/verification/data/aethyr-ch11-2026-11-01/.../checker.coax` == `docs/verification/data/coax-gpu-047-2026-11-01/.../checker.coax` (5.23 MB wasted).
 - `docs/verification/data/aethyr-ch11-2026-11-01/native-media/sans-owned-filter-probe/canonical.bin` == `.../sans-owned-filter/canonical.bin` (5.50 MB wasted).
@@ -110,7 +110,7 @@ Excluding `docs/verification/`, `psionic/docs/verification/`, `*/third_party/*`,
 
 1. **`INVARIANTS.md` is an 8,805-line (564 KB) monolith with 313 `##` sections.**  
    `AGENTS.md` instructs every agent to "Read `INVARIANTS.md` before changing anything it covers," but a 564 KB single file (~140k tokens) cannot be read in full. Agents either skip it or grep for keywords and miss related invariants.  
-   **Recommendation:** Split `INVARIANTS.md` into per-context files (`coax/INVARIANTS.md`, `metaverse-engine/INVARIANTS.md`, `everglade/INVARIANTS.md`, `psionic/INVARIANTS.md`, `pay/INVARIANTS.md`, `apps/INVARIANTS.md`, `coax/web/api/INVARIANTS.md`) and reduce root `INVARIANTS.md` to a concise (<150-line) cross-cutting index.
+   **Recommendation:** Split `INVARIANTS.md` into per-context files (`coax/INVARIANTS.md`, `metaverse/engine/INVARIANTS.md`, `metaverse/everglade/INVARIANTS.md`, `psionic/INVARIANTS.md`, `pay/INVARIANTS.md`, `apps/INVARIANTS.md`, `coax/web/api/INVARIANTS.md`) and reduce root `INVARIANTS.md` to a concise (<150-line) cross-cutting index.
 
 2. **`NEEDS_OWNER.md` is 1,795 lines (119 KB, 110 `##` sections, 73 open checkboxes).**  
    Dates span `2026-10-29` through `2026-11-16`, with only 1 checked box and 1 heading marked done/resolved. An append-only owner inbox of 110 sections loses urgency and hides true blockers.  
@@ -133,30 +133,30 @@ Snapshot of the ten tracked debt gates at `855654fc81`:
 | Gate (`counts.sh show`) | Current Count | Source of Truth | Assessment |
 | --- | ---: | --- | --- |
 | `tools-port` | **1,227** | `coax/tools-port.txt` | High — 5 entries are already deleted on disk; 84% are in `coax/` (549) and `psionic/` (487) |
-| `parity-known` | **114** | `everglade/features.coax` | Medium-high — Everglade parity backlog |
-| `layer-context` | **30** | `metaverse-engine/layer-allowlist.txt` | **Quick win** — 16 of 30 are caused by generic codecs parked in `coax/lib/nostr/` |
+| `parity-known` | **114** | `metaverse/everglade/features.coax` | Medium-high — Everglade parity backlog |
+| `layer-context` | **30** | `metaverse/engine/layer-allowlist.txt` | **Quick win** — 16 of 30 are caused by generic codecs parked in `coax/lib/nostr/` |
 | `sql-rules-routes` | **27** | `coax/web/api/*.c` + `schema.sql` | Medium — C API routes still invoking PL/pgSQL business rules |
 | `components-to-move` | **21** | `coax/web/components-check.coax` | Medium — hand-rolled wrapping/markdown outside `components/` |
-| `parity-gaps` | **4** | `everglade/features.coax` | Low — close to zero |
+| `parity-gaps` | **4** | `metaverse/everglade/features.coax` | Low — close to zero |
 | `wire-allowlist` | **1** | `proto/wire-allowlist.txt` | Healthy (`external-format-fixtures`) |
-| `layer-engine-up` / `everglade-up` / `tests` | **0 / 0 / 0** | `metaverse-engine/layer-allowlist.txt` | Clean |
+| `layer-engine-up` / `everglade-up` / `tests` | **0 / 0 / 0** | `metaverse/engine/layer-allowlist.txt` | Clean |
 
 ### 4.1 `layer-context = 30`: Generic Codecs Misplaced in `coax/lib/nostr/`
 
-Of the 30 context-boundary violations in `metaverse-engine/layer-allowlist.txt`, **19 import `coax/lib/nostr/*`**, and **16 of those 19** only want generic encoding/JSON primitives:
+Of the 30 context-boundary violations in `metaverse/engine/layer-allowlist.txt`, **19 import `coax/lib/nostr/*`**, and **16 of those 19** only want generic encoding/JSON primitives:
 
-- `coax/lib/nostr/json.coax` (10 callers across `metaverse-engine/`, `coax/lib/access/`, `coax/lib/x402/`, `coax/web/api/`)
+- `coax/lib/nostr/json.coax` (10 callers across `metaverse/engine/`, `coax/lib/access/`, `coax/lib/x402/`, `coax/web/api/`)
 - `coax/lib/nostr/json-f64.coax` (`apps/metaverse-engine-desktop/chat.coax`)
-- `coax/lib/nostr/hex.coax` (`metaverse-engine/session/seat-ticket.coax`, `coax/web/room/room-write.coax`)
+- `coax/lib/nostr/hex.coax` (`metaverse/engine/session/seat-ticket.coax`, `coax/web/room/room-write.coax`)
 - `coax/lib/nostr/base64.coax` (`coax/lib/access/phrase-gate-entry.coax`)
-- `coax/lib/nostr/block/fi-base64url.coax` (`metaverse-engine/session/{resume-envelope,seat-ticket}.coax`)
+- `coax/lib/nostr/block/fi-base64url.coax` (`metaverse/engine/session/{resume-envelope,seat-ticket}.coax`)
 
 **Refactor:** Promote these five generic codec modules into base `coax/lib/encoding/` (or `coax/lib/json/` + `coax/lib/encoding/`), re-export from `coax/lib/nostr/` if needed during transition, and update callers. That single refactor cuts `layer-context` from **30 → 14** (-53%).
 
 ### 4.2 `tools-port = 1,227`: Unported Scripts & Stale Allowlist Entries
 
 Breakdown of `coax/tools-port.txt`:
-- **By directory:** `coax/` (549), `psionic/` (487), `tools/` (65), `metaverse/` (43), `docs/` (23), `scripts/` (18), `metaverse-engine/` (16), `apps/` (13), `proto/` (7), `coder/` (6).
+- **By directory:** `coax/` (549), `psionic/` (487), `tools/` (65), `metaverse/` (43), `docs/` (23), `scripts/` (18), `metaverse/engine/` (16), `apps/` (13), `proto/` (7), `coder/` (6).
 - **By extension:** `.py` (713), `.sh` (349), `.cjs` (86), `.ts` (76), `.js` (3).
 - **Stale entries (5 files missing on disk)** left over from the `openagents-desktop` consolidation:
   - `apps/openagents-desktop/zeron/fixtures/fixture.py`
@@ -209,17 +209,17 @@ Maintaining three full compiler frontends/checkers (**164,746 LOC** total) creat
 
 | File | LOC | Refactor Opportunity |
 | --- | ---: | --- |
-| `apps/openagents-web/everglade.coax` | 5,298 | Split scene setup, input/HUD, networking, and combat bindings into `everglade/client/` modules |
+| `apps/openagents-web/everglade.coax` | 5,298 | Split scene setup, input/HUD, networking, and combat bindings into `metaverse/everglade/client/` modules |
 | `coax/web/host.js` | 4,878 | Split WebGPU bridge, audio/voice, input/pointer, storage, and WASM loader into focused ES modules |
-| `apps/openagents-web/myrealm.coax` | 4,445 | Extract reusable realm-shell and editor hooks into `metaverse-engine/` |
+| `apps/openagents-web/myrealm.coax` | 4,445 | Extract reusable realm-shell and editor hooks into `metaverse/engine/` |
 | `apps/openagents-web/gpu/everglade-v1/gpu.coax` | 3,860 | Retire with v1 Everglade once `everglade2` supersedes it |
-| `everglade/zone-combat.coax` | 3,825 | Separate targeting/LOS, damage/status resolution, and encounter state transitions |
+| `metaverse/everglade/zone-combat.coax` | 3,825 | Separate targeting/LOS, damage/status resolution, and encounter state transitions |
 | `apps/openagents-web/belt.coax` / `stair.coax` | 3,766 / 3,495 | Share common realm loop, HUD, and wave/entity scaffolding |
 | `apps/openagents-web/chat-web.coax` | 3,373 | Converge onto `components/kit/` + `components/app/` |
-| `metaverse/splice-bots/splice-game.coax` | 3,352 | Split simulation, bot AI, and rendering |
+| `metaverse/worlds/splice-bots/splice-game.coax` | 3,352 | Split simulation, bot AI, and rendering |
 | `apps/openagents-desktop/SceneView.swift` | 2,049 | Thin out Swift host logic toward Coax per "Coax first"; split Metal view lifecycle from input/bridge |
 | `apps/openagents-desktop/GymWorkbenchView.swift` | 1,934 | Extract workbench state/policy into Coax; split SwiftUI subviews |
-| `metaverse/voice-host/host.c` | 1,925 | Split audio device I/O, resampling/ringbuffer, and FFI glue |
+| `metaverse/worlds/voice-host/host.c` | 1,925 | Split audio device I/O, resampling/ringbuffer, and FFI glue |
 | `coax/web/serve.c` | 1,791 | Split HTTP routing, WebSocket/live-reload, and static asset serving |
 
 ### 5.3 App & Realm Surface Sprawl
@@ -243,12 +243,12 @@ Maintaining three full compiler frontends/checkers (**164,746 LOC** total) creat
 3. **Clean up immediate hygiene papercuts.**  
    - Remove the 5 deleted-file entries from `coax/tools-port.txt` (`1,227 → 1,222`).
    - Remove the duplicate, stale `components/` row in `AGENTS.md` (line 78).
-   - Deduplicate `apps/openagents-web/demos/grid-crowd/assets/cast/Cast.bin` (reference `metaverse/stage-resources/Cast.bin`) and collapse the 10 identical `psionic/fixtures/verse-villain/candidates/{0..9}.bf16` files.
+   - Deduplicate `apps/openagents-web/demos/grid-crowd/assets/cast/Cast.bin` (reference `metaverse/worlds/stage-resources/Cast.bin`) and collapse the 10 identical `psionic/fixtures/verse-villain/candidates/{0..9}.bf16` files.
 
 ### P1 — High-Leverage Architectural Refactors (1–2 Weeks)
 
 1. **Extract generic codecs out of `coax/lib/nostr/` (`layer-context`: `30 → 14`).**  
-   - Move `json.coax`, `json-f64.coax`, `hex.coax`, `base64.coax`, and `fi-base64url.coax` into `coax/lib/encoding/` (or `coax/lib/json/` + `coax/lib/encoding/`), update callers, and remove 16 entries from `metaverse-engine/layer-allowlist.txt`.
+   - Move `json.coax`, `json-f64.coax`, `hex.coax`, `base64.coax`, and `fi-base64url.coax` into `coax/lib/encoding/` (or `coax/lib/json/` + `coax/lib/encoding/`), update callers, and remove 16 entries from `metaverse/engine/layer-allowlist.txt`.
 2. **Externalize large binary packs & ML fixtures (`-593 MB`).**  
    - Move `apps/openagents-web/realms/**/*.pack{,.gz}` (starting with 93.14 MB `everglade-experimental/assets/glade.pack.gz`) and `psionic/fixtures/` (235.62 MB) to manifest-pinned fetches cached under `~/.openagents/` (aligned with `AGENTS.md`'s shared asset/model cache rule).
 3. **Split `INVARIANTS.md` and triage `NEEDS_OWNER.md`.**  
@@ -260,7 +260,7 @@ Maintaining three full compiler frontends/checkers (**164,746 LOC** total) creat
 ### P2 — Structural Debt Burn-Down (2–6 Weeks)
 
 1. **Finish `components/` migration (`components-to-move`: `21 → 0`) and retire `components/zeron/`.**
-2. **Decompose the top source monoliths:** `coax/web/host.js` (4,878 LOC), `apps/openagents-web/everglade.coax` (5,298 LOC), `everglade/zone-combat.coax` (3,825 LOC), `apps/openagents-desktop/SceneView.swift` (2,049 LOC), and `GymWorkbenchView.swift` (1,934 LOC).
+2. **Decompose the top source monoliths:** `coax/web/host.js` (4,878 LOC), `apps/openagents-web/everglade.coax` (5,298 LOC), `metaverse/everglade/zone-combat.coax` (3,825 LOC), `apps/openagents-desktop/SceneView.swift` (2,049 LOC), and `GymWorkbenchView.swift` (1,934 LOC).
 3. **Burn down `sql-rules-routes` (`27 → 0`) and stop checking in `*.generated.c` / generated `.wgsl` files** where deterministic build-time emission is fast.
 4. **Burn down `coax/tools-port.txt` (`1,227 → <500`):** Audit for obsolete one-off scripts in `coax/` (549) and `psionic/` (487) that can be deleted outright before porting the remaining active scripts to Coax.
 5. **Lock a retirement plan for redundant compiler frontends** (`coax/src/` vs `coax/bootstrap/` vs `coax/lib/compiler/`), and plan an eventual `git` history/LFS repack once large verification/pack binaries are no longer tracked on `main` (to shrink `.git` from **9.4 GB**).

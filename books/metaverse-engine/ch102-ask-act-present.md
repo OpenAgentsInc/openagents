@@ -1,17 +1,17 @@
 # 102. Ask, act, present
 
 > **Status: partly implemented.** The pipeline is
-> [metaverse-engine/action/deed.coax](../../metaverse-engine/action/deed.coax) (#13072). The SRD mapping
+> [metaverse/engine/action/deed.coax](../../metaverse/engine/action/deed.coax) (#13072). The SRD mapping
 > from conditions to a bearing is
-> [rules/srd/condition-bearing.coax](../../rules/srd/condition-bearing.coax),
+> [metaverse/rules/srd/condition-bearing.coax](../../metaverse/rules/srd/condition-bearing.coax),
 > and Everglade's feel table is
-> [everglade/client/class-feel.coax](../../everglade/client/class-feel.coax).
+> [metaverse/everglade/client/class-feel.coax](../../metaverse/everglade/client/class-feel.coax).
 > Everglade II, Everglade Experimental and Everglade v1's aimed spells wire
 > their presses to it. The design note is
 > [docs/metaverse/action-pipeline.md](../../docs/metaverse/action-pipeline.md).
 > Not built yet: every zone's HUD parts, damage numbers, spell effects and
 > class bars on shared modules (#13079 to #13088), and a runnable example in
-> `metaverse-engine/examples/`. This chapter names procedures and has no source
+> `metaverse/engine/examples/`. This chapter names procedures and has no source
 > listings yet.
 
 A player presses a key to shoot a bow. Three things can go wrong:
@@ -140,10 +140,10 @@ slot greys and nothing plays.
 
 | Layer | Path | What |
 | --- | --- | --- |
-| Engine | `metaverse-engine/action/deed.coax` | The bar, the ask and the answer, the bearing type, the feel contract and the show |
-| Rules | `rules/srd/condition-bearing.coax` | SRD conditions to a bearing |
-| Game | `everglade/client/class-feel.coax` | Everglade's feel for every class ability and monster action |
-| Zone | `everglade/client/cast.coax`, `everglade/zone-combat.coax`, `everglade-spells.coax` | Each zone wires its press, its authority's answer and its bar to the pipeline |
+| Engine | `metaverse/engine/action/deed.coax` | The bar, the ask and the answer, the bearing type, the feel contract and the show |
+| Rules | `metaverse/rules/srd/condition-bearing.coax` | SRD conditions to a bearing |
+| Game | `metaverse/everglade/client/class-feel.coax` | Everglade's feel for every class ability and monster action |
+| Zone | `metaverse/everglade/client/cast.coax`, `metaverse/everglade/zone-combat.coax`, `everglade-spells.coax` | Each zone wires its press, its authority's answer and its bar to the pipeline |
 
 A zone only wires the pipeline in. It holds no copy of it. Features that
 more than one zone needs belong in the engine or in the game's shared
@@ -152,9 +152,9 @@ modules, never in one zone.
 ## Checks
 
 ```shell
-coax/bin/coax test metaverse-engine/action/deed.coax --library
-coax/bin/coax test rules/srd/condition-bearing-checks.coax --library
-coax/bin/coax test everglade/client/class-feel.coax --library
+coax/bin/coax test metaverse/engine/action/deed.coax --library
+coax/bin/coax test metaverse/rules/srd/condition-bearing-checks.coax --library
+coax/bin/coax test metaverse/everglade/client/class-feel.coax --library
 ```
 
 - The first checks the ask, the answer, the timeout and the show.
@@ -166,7 +166,7 @@ coax/bin/coax test everglade/client/class-feel.coax --library
 
 ## What remains
 
-- A runnable example in `metaverse-engine/examples/` with a transcript: the two
+- A runnable example in `metaverse/engine/examples/` with a transcript: the two
   traces above, and a broken case where an action with no sound fails
   `deed_feel_missing`.
 - Shared modules for what each zone still copies: damage numbers, name

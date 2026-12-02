@@ -23,7 +23,7 @@
 #                                       more than once, across every host
 #   shared-cache.sh publish-pages COMMIT MARKER
 #                                       on a host, from a tree's root: the files under
-#                                       apps/metaverse-web the build wrote after MARKER that Git
+#                                       metaverse/web the build wrote after MARKER that Git
 #                                       doesn't track, as COMMIT's pages (pages.sh)
 #
 # Settings (environment):
@@ -184,8 +184,8 @@ publish_pages() {   # commit marker: run from the tree's root after build.sh
   tmp="$(mktemp -d)"
   # The build's own files: written after the marker, not tracked by Git (so a
   # fetch never overwrites a tracked file in someone's checkout), not work dirs.
-  git ls-files apps/metaverse-web | sort > "$tmp/tracked"
-  find apps/metaverse-web \( -name node_modules -o \( -path 'apps/metaverse-web/build/.c/*' -type d \) \) -prune -o -type f -newer "$marker" -print |
+  git ls-files metaverse/web | sort > "$tmp/tracked"
+  find metaverse/web \( -name node_modules -o \( -path 'metaverse/web/build/.c/*' -type d \) \) -prune -o -type f -newer "$marker" -print |
     sort | comm -23 - "$tmp/tracked" > "$tmp/files"
   [[ -s "$tmp/files" ]] || { echo "pages: the build wrote no files" >&2; rm -rf "$tmp"; return 1; }
   tar -czf "$tmp/pages.tar.gz" -T "$tmp/files" || { rm -rf "$tmp"; return 1; }

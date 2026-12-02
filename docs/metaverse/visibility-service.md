@@ -1,6 +1,6 @@
 # Visibility service
 
-GitHub #13073. Engine module: `metaverse-engine/physics/visibility.coax`.
+GitHub #13073. Engine module: `metaverse/engine/physics/visibility.coax`.
 
 Health bars showed through hills and walls because each zone asked "can I see
 that?" in its own way, or not at all. The visibility service gives every
@@ -45,7 +45,7 @@ Each answer is a `Visibility`:
    a vertical target stands over the same flat path, so one profile serves
    them all. A line hides when it passes more than `VIS_TERRAIN_SKIN` (5 cm)
    under a sampled height.
-2. The colliders. The service calls `query_clear` from `metaverse-engine/physics/query.coax`,
+2. The colliders. The service calls `query_clear` from `metaverse/engine/physics/query.coax`,
    so boxes, capsules, heightfield meshes and the flat ground all hide.
 
 A hit within the target's `slack` (30 cm by default) of a point is the
@@ -86,8 +86,8 @@ and off screen count as hidden.
 
 | Layer | Owns | Files |
 | --- | --- | --- |
-| Engine | The query, both sources, the settle state; the overlap geometry | `metaverse-engine/physics/visibility.coax`, `metaverse-engine/action/attach-overlap.coax` |
-| Game | The world's colliders and land for a line; posing an item for the check | `metaverse/experimental-dungeon.coax` (`dg_sight`), `metaverse/experimental-village.coax` (`ev_sight`), `charactercreator.coax` (`cc_bow_sweep`) |
+| Engine | The query, both sources, the settle state; the overlap geometry | `metaverse/engine/physics/visibility.coax`, `metaverse/engine/action/attach-overlap.coax` |
+| Game | The world's colliders and land for a line; posing an item for the check | `metaverse/worlds/experimental-dungeon.coax` (`dg_sight`), `metaverse/worlds/experimental-village.coax` (`ev_sight`), `charactercreator.coax` (`cc_bow_sweep`) |
 | Zone | Wiring: which eye, which target, which hold | the zone's HUD and combat files |
 
 `dg_sight` is the dungeon's line of sight. Monster sight (`hostile_sees`),
@@ -101,7 +101,7 @@ Zones only wire the service in. A zone never walks its own line.
 ## Attachment overlap
 
 A held item that passes through its holder is the same kind of bug: the
-bowstring ran through the forearm. `metaverse-engine/action/attach-overlap.coax` checks
+bowstring ran through the forearm. `metaverse/engine/action/attach-overlap.coax` checks
 it in every pose. A realm describes a pose as capsules: the body's bones and
 the item's pieces (a bow's limbs, the string's halves, the nocked arrow, a
 blade). `overlap_pose(bones, pieces, slack)` returns the deepest overlap and
@@ -116,7 +116,7 @@ square to `across`, the way from your right to your left) the inner point lies t
 the outer one. Above 0, the inner side faces the body.
 
 The realm owns the posing. Experimental's check (`cc_bow_sweep` in
-`everglade/scene/charactercreator.coax`) samples every frame of every
+`metaverse/everglade/scene/charactercreator.coax`) samples every frame of every
 base clip and of the bow's draw and release, on both bodies, and places the
 bow with the same `bow_matrix` and `bow_string_points` that draw it. The
 body's capsules run joint to joint: upper arms and forearms, thighs and

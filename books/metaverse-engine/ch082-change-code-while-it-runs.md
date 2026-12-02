@@ -11,7 +11,7 @@
 > `error` and the tab keeps the last good engine. Not built yet: the data
 > tier's push, per-subsystem state, declared migrations, a check of the
 > first frame after a swap, and native reload. See
-> [Still to do](#still-to-do). Nothing in `metaverse-engine/` holds this code
+> [Still to do](#still-to-do). Nothing in `metaverse/engine/` holds this code
 > yet; it lives in the page host.
 
 You change a realm and see the result in the running page, without losing
@@ -169,7 +169,7 @@ under load, which is the dev loop's cost, not the swap's.
 
 ## Still to do
 
-- `metaverse-engine/live.coax`: per-subsystem state, so a change to one
+- `metaverse/engine/live.coax`: per-subsystem state, so a change to one
   subsystem's layout can't touch another's, and declared migrations for
   changes the rules above can't infer, such as a renamed field or a split
   one.

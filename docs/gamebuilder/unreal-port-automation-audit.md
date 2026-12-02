@@ -37,9 +37,9 @@ The source-free cooked replay used these stages after unpacking into a fresh, pr
 
 ```sh
 "$UNREALPAK" IoStore "-FindAndExtract=$GAME_UTOC" '-PackageFilter=*' "-OutPath=$STAGE/extract"
-coax/web/tool.sh metaverse-engine/tools/unreal-cooked-export.coax \
+coax/web/tool.sh metaverse/engine/tools/unreal-cooked-export.coax \
   "$STAGE/extract" "$STAGE/cooked.aimport" "$ENGINE_SOURCE" ''
-coax/web/tool.sh metaverse-engine/tools/unreal-level-import.coax \
+coax/web/tool.sh metaverse/engine/tools/unreal-level-import.coax \
   "$STAGE/cooked.aimport" "$STAGE/pack"
 ```
 
@@ -60,7 +60,7 @@ Return one of four outcomes with evidence, `verified-port`, `editable-import`, `
 
 ## Systems to build
 
-Implement shared Unreal conversion and runtime primitives in OpenAgents. Put the GameBuilder command, project admission, editor integration and user-facing import report here. Reuse the existing formats, renderer, physics and script host. Make any additions to shared formats upstream, then pin them here. The reverse-direction `metaverse-engine/tools/unreal-import.coax` is Aethyr **into Unreal** and is not an existing route into GameBuilder. Its export-and-test orchestration is useful precedent. [Reverse-direction tooling][reverse-tool]
+Implement shared Unreal conversion and runtime primitives in OpenAgents. Put the GameBuilder command, project admission, editor integration and user-facing import report here. Reuse the existing formats, renderer, physics and script host. Make any additions to shared formats upstream, then pin them here. The reverse-direction `metaverse/engine/tools/unreal-import.coax` is Aethyr **into Unreal** and is not an existing route into GameBuilder. Its export-and-test orchestration is useful precedent. [Reverse-direction tooling][reverse-tool]
 
 | # | System | What we have and what is missing |
 | --- | --- | --- |
@@ -96,17 +96,17 @@ Track deterministic coverage separately from verified parity. Count required beh
 
 A future job could look like `gamebuilder import unreal GAME.zip --profile PROFILE --target macos --out OUTPUT`. That command is a proposed interface. Its output should be a loadable project revision when the selected profile succeeds, plus a reproducible manifest, conversion report and verification evidence. For a lesser result, the report tells the creator what came through, which baseline it was compared against, which tests ran, and the smallest missing input or system that would move it to the next outcome.
 
-[editor-plan]: https://github.com/OpenAgentsInc/openagents/blob/3109f42ed9/metaverse/splice-bots/tools/jam-editor.plan.json
-[data-plan]: https://github.com/OpenAgentsInc/openagents/blob/3109f42ed9/metaverse/splice-bots/tools/jam-data.plan.json
-[data-tool]: https://github.com/OpenAgentsInc/openagents/blob/3109f42ed9/metaverse/splice-bots/tools/jam-data-bundle.coax
+[editor-plan]: https://github.com/OpenAgentsInc/openagents/blob/3109f42ed9/metaverse/worlds/splice-bots/tools/jam-editor.plan.json
+[data-plan]: https://github.com/OpenAgentsInc/openagents/blob/3109f42ed9/metaverse/worlds/splice-bots/tools/jam-data.plan.json
+[data-tool]: https://github.com/OpenAgentsInc/openagents/blob/3109f42ed9/metaverse/worlds/splice-bots/tools/jam-data-bundle.coax
 [importer-spec]: https://github.com/OpenAgentsInc/openagents/blob/3109f42ed9/docs/unreal/2026-11-16-unreal-to-metaverse-engine-importer-spec.md
-[bundle]: https://github.com/OpenAgentsInc/openagents/blob/3109f42ed9/metaverse-engine/import/unreal/BUNDLE.md
-[cooked-tool]: https://github.com/OpenAgentsInc/openagents/blob/3109f42ed9/metaverse-engine/tools/unreal-cooked-export.coax
-[level-tool]: https://github.com/OpenAgentsInc/openagents/blob/3109f42ed9/metaverse-engine/tools/unreal-level-import.coax
-[rig-tool]: https://github.com/OpenAgentsInc/openagents/blob/3109f42ed9/metaverse-engine/tools/unreal-rig.coax
+[bundle]: https://github.com/OpenAgentsInc/openagents/blob/3109f42ed9/metaverse/engine/import/unreal/BUNDLE.md
+[cooked-tool]: https://github.com/OpenAgentsInc/openagents/blob/3109f42ed9/metaverse/engine/tools/unreal-cooked-export.coax
+[level-tool]: https://github.com/OpenAgentsInc/openagents/blob/3109f42ed9/metaverse/engine/tools/unreal-level-import.coax
+[rig-tool]: https://github.com/OpenAgentsInc/openagents/blob/3109f42ed9/metaverse/engine/tools/unreal-rig.coax
 [jam-plan]: https://github.com/OpenAgentsInc/openagents/blob/3109f42ed9/docs/unreal/2026-11-16-splice-bots-jam-port-plan.md
-[jam-check]: https://github.com/OpenAgentsInc/openagents/blob/3109f42ed9/metaverse/splice-bots/tools/jam-run-check.coax
-[walk-rules]: https://github.com/OpenAgentsInc/openagents/blob/3109f42ed9/metaverse/splice-bots/rules/walk.coax
-[reverse-tool]: https://github.com/OpenAgentsInc/openagents/blob/3109f42ed9/metaverse-engine/tools/unreal-import.coax
-[script-host]: https://github.com/OpenAgentsInc/openagents/blob/3109f42ed9/metaverse-engine/script/host.coax
-[asset-import]: https://github.com/OpenAgentsInc/openagents/blob/3109f42ed9/metaverse-engine/editor/pack-import.coax
+[jam-check]: https://github.com/OpenAgentsInc/openagents/blob/3109f42ed9/metaverse/worlds/splice-bots/tools/jam-run-check.coax
+[walk-rules]: https://github.com/OpenAgentsInc/openagents/blob/3109f42ed9/metaverse/worlds/splice-bots/rules/walk.coax
+[reverse-tool]: https://github.com/OpenAgentsInc/openagents/blob/3109f42ed9/metaverse/engine/tools/unreal-import.coax
+[script-host]: https://github.com/OpenAgentsInc/openagents/blob/3109f42ed9/metaverse/engine/script/host.coax
+[asset-import]: https://github.com/OpenAgentsInc/openagents/blob/3109f42ed9/metaverse/engine/editor/pack-import.coax

@@ -1,6 +1,6 @@
 # 28. Smoke on a grid
 
-> **Status: partly implemented.** [`metaverse-engine/physics/sim/grid-fluid.coax`](../../metaverse-engine/physics/sim/grid-fluid.coax)
+> **Status: partly implemented.** [`metaverse/engine/physics/sim/grid-fluid.coax`](../../metaverse/engine/physics/sim/grid-fluid.coax)
 > (996 mutants: 963 killed, 33 marked equivalent with their reason)
 > runs stable fluids on a 2D MAC grid on the CPU in f64 (profile
 > `stable-fluids-2d-f64-v1`): semi-Lagrangian advection, implicit viscosity
@@ -40,7 +40,7 @@ interpolation damps.
 
 ## What runs today
 
-[`metaverse-engine/physics/sim/grid-fluid.coax`](../../metaverse-engine/physics/sim/grid-fluid.coax) keeps a 2D
+[`metaverse/engine/physics/sim/grid-fluid.coax`](../../metaverse/engine/physics/sim/grid-fluid.coax) keeps a 2D
 grid of up to 64 by 64 cells (`Gf`). Velocity lives on the cell faces, `u`
 on the vertical faces and `v` on the horizontal ones; pressure and smoke
 live at the cell centers. The grid is periodic or a closed box; in a box the
@@ -67,11 +67,11 @@ residual. The pressure system of a periodic grid or a closed box is
 singular, with the constants as its null space, so the solver removes the
 mean of the right-hand side and of the starting guess.
 
-The example [`smoke-and-vortex.coax`](../../metaverse-engine/examples/smoke-and-vortex.coax)
+The example [`smoke-and-vortex.coax`](../../metaverse/engine/examples/smoke-and-vortex.coax)
 runs the Taylor–Green vortex on three grids, still air under gravity and a
 rising puff of smoke:
 
-<!-- source: metaverse-engine/examples/smoke-and-vortex.coax example -->
+<!-- source: metaverse/engine/examples/smoke-and-vortex.coax example -->
 ```jai
 main :: () {
   g: [1] Gf; work: [1] Gf_Work;
@@ -112,7 +112,7 @@ main :: () {
 Run it with:
 
 ```shell
-coax/bin/coax run metaverse-engine/examples/smoke-and-vortex.coax
+coax/bin/coax run metaverse/engine/examples/smoke-and-vortex.coax
 ```
 
 ```text
@@ -139,7 +139,7 @@ metre per unit density. The smoke rises at about 0.2 m/s.
 The checks run with:
 
 ```shell
-coax/bin/coax test metaverse-engine/physics/sim/grid-fluid.coax --library
+coax/bin/coax test metaverse/engine/physics/sim/grid-fluid.coax --library
 ```
 
 They project a rough field on periodic and closed grids and require every

@@ -7,7 +7,7 @@
   "page": "01bdb405f0",
   "scope": "What a room on wire 7 writes a seat whose hello said wire 5, in place of what wire 6 changed: Everglade II's path guard and monsters as the four frames a wire 5 page reads. Such a seat is also served as wire 6 is (everglade-wire-prev-v6). Kept while production's page speaks wire 5 (WIRE_LIVE, #13398)",
   "docs": ["docs/protocol/everglade-previous-wire.md"],
-  "codec": "everglade/server/wire-prev-wire.coax",
+  "codec": "metaverse/everglade/server/wire-prev-wire.coax",
   "guard": "g2 TICK LIFE STATE X Z YAW HP MAX SWING FOE",
   "guard_hit": "g3 TICK KIND SEAT AMOUNT",
   "monsters": "h2 TICK COUNT [M LIFE KIND STATE X Z YAW HP MAX ACT ACT_TICK FOE]...",

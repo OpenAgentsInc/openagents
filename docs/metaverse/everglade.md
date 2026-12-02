@@ -1,4 +1,4 @@
-History: see everglade/ARCHITECTURE.md.
+History: see metaverse/everglade/ARCHITECTURE.md.
 
 # Everglade, the forest city
 
@@ -58,11 +58,11 @@ python3 everglade/legacy/v1/map.py --times
   7.5 m.
 - Streets and trails are 3 m wide. Buildings keep at least 2 m from each
   other and from the palisade; props at least 1 m from anything.
-- You walk at 3.5 m/s and run at 7.5 m/s (`metaverse-engine/move/player.coax`): the city
+- You walk at 3.5 m/s and run at 7.5 m/s (`metaverse/engine/move/player.coax`): the city
   is half a minute's walk across, and the farthest trail end under a minute
   from the South Gate. That keeps a hub dense enough to meet people in and
   small enough to learn in one visit.
-- The ground is `metaverse-engine/world/path-graph.coax`'s heightfield, with the bowl's rim
+- The ground is `metaverse/engine/world/path-graph.coax`'s heightfield, with the bowl's rim
   moved out to 80 m (`Ground.rim_from`, `rim`): gentle hills inside the
   walls, flat under every building and square, rising into the forest
   past the trails' ends.
@@ -146,7 +146,7 @@ At a walk (3.5 m/s), by the streets, then straight to the door
 ## Kit pieces
 
 Everything is from the three CC0 Quaternius kits aethyr-cpp already packs
-(its SCN4 `scene.bin`, read by `metaverse/tools/pack_realm.py`): Stylized Nature
+(its SCN4 `scene.bin`, read by `metaverse/worlds/tools/pack_realm.py`): Stylized Nature
 (SN), Medieval Village (MV) and Fantasy Props (FP). The names are the kits'
 meshes. Where a kit has no piece, the line says what is assembled instead.
 
@@ -200,7 +200,7 @@ them with the walk clip, no physics. Shopkeepers open their stalls in the
 morning and walk home at dusk, where they go indoors until dawn; Sable,
 Elowen and Quill stroll round the commons; the gate guards walk a beat and
 pause at each end; Pip swims across the Lantern Pond after lunch, wading
-and swimming by the player's rules (`metaverse/water-wade.coax`). Where someone
+and swimming by the player's rules (`metaverse/worlds/water-wade.coax`). Where someone
 is comes only from the day clock and the route, so every visitor sees the
 same town. Talking to someone, or standing in their way, stops them and
 turns them to face you; they hurry to catch up after. With the clock held
@@ -235,7 +235,7 @@ one of the Fantasy outfits, `Peasant` or `Ranger` (with its second and third
 colourways), with or without the Ranger's hood, a head and one of six
 hairstyles; `everglade/legacy/v1/folk.coax` picks each person's parts, skin,
 hair colour, outfit dye and stance (`FOLK_*`, by spot). The 14 parts are
-packed once (`"people"` in the manifest, built by `metaverse/tools/people.py`)
+packed once (`"people"` in the manifest, built by `metaverse/worlds/tools/people.py`)
 and every person shares them: a part is drawn once per frame for everyone
 wearing it, each person's pose and colours a block of rows in the pose
 store. The outfits' pale or green cloth takes the person's dye in the
@@ -243,11 +243,11 @@ shader (`person_dye`), so a guard's tunic is crimson, the astronomer's deep
 indigo with a silver plait, without another texture.
 
 They move with seven clips of the Universal Animation Library 1 and 2,
-retargeted to the two bodies (the `people` set of `everglade/model/rigs.vrg`; names in `everglade/scene/people-clips.coax`): idle,
+retargeted to the two bodies (the `people` set of `metaverse/everglade/model/rigs.vrg`; names in `metaverse/everglade/scene/people-clips.coax`): idle,
 walk, talk, a nod, folded arms, a raised lantern and a spell idle. Alone,
 they shift their weight and glance about; within 4 m they turn to face you
 and look at you (the neck and head turned through `skin_turn` in
-`metaverse-engine/anim/skin.coax`); when you speak they nod, and they talk while their
+`metaverse/engine/anim/skin.coax`); when you speak they nod, and they talk while their
 answer shows. The ten nearest in view (six on a phone) within 60 m (40 on a
 phone) are drawn.
 
@@ -286,7 +286,7 @@ the step you are on show under the title with how far it is, and a QUEST
 mark with the distance stands over where it sends you. Several can be under
 way at once; the HUD follows the one you last moved on.
 
-**The first goal** (`apps/metaverse-web/old/v1/everglade-guide.coax` `eg_first_*`): until
+**The first goal** (`metaverse/web/old/v1/everglade-guide.coax` `eg_first_*`): until
 a quest is taken, the same place under the title shows the first thing to do:
 TALK TO BRAM AT THE SOUTH GATE (a BRAM mark with the distance over him), then
 CALL DOWN A METEOR SWARM, then READ THE QUEST BOARD ON THE COMMONS (marked over
@@ -302,7 +302,7 @@ browser or device starts afresh.
 ## The bird flock (eg-companion)
 
 Hand in Across the River and a flock of seven birds follows you, each
-trailing a ribbon of its own colour that narrows to nothing. `metaverse-engine/anim/flock.coax`
+trailing a ribbon of its own colour that narrows to nothing. `metaverse/engine/anim/flock.coax`
 is the engine piece: the birds ride a slow ring over and just ahead of you,
 each pulled to its place by a critically damped spring, kept apart, under a
 top speed (16 m/s) and acceleration (40 m/s²). They step at a fixed 120 Hz
@@ -341,14 +341,14 @@ as grey boxes at full size, built on the realm host
 ([realm-host.md](realm-host.md)):
 
 - `everglade/legacy/v1/plan.coax`: the layout and its checks.
-- `apps/metaverse-web/everglade.coax`, `everglade-face.c`, `everglade.wgsl`:
-  the realm. It draws the ground and streets (`metaverse-engine/world/path-graph.coax`), the
+- `metaverse/web/everglade.coax`, `everglade-face.c`, `everglade.wgsl`:
+  the realm. It draws the ground and streets (`metaverse/engine/world/path-graph.coax`), the
   palisade, every building as a box with a gable roof, the props, the
   forest (below), you as the Ranger (below), the people (Quaternius
   characters, above) and the cats (still plain shapes), and each
   place's name as you come near. The free orbit
-  (`metaverse-engine/cam/camera.coax`) follows you and keeps out of the walls; walking is
-  `metaverse-engine/move/player.coax` among the plan's solids, thumbs `metaverse/grid.coax`.
+  (`metaverse/engine/cam/camera.coax`) follows you and keeps out of the walls; walking is
+  `metaverse/engine/move/player.coax` among the plan's solids, thumbs `metaverse/worlds/grid.coax`.
 - M or MAP lifts the camera over the whole city; `#above` opens there, and a
   place's id in the hash starts you at it (`#commons`, `#market`, `#guilds`,
   `#temple`, `#observatory`, `#inn`, `#road`, `#deep-wood`, `#ruins`,
@@ -383,9 +383,9 @@ clips are exactly the old ones:
   backpedal, strafe left and right, and the tree-chopping swing, with the
   old engine's seconds and metres per loop.
 
-`metaverse/tools/pack_realm.py` (manifest `"character"`) copies it into the pack
+`metaverse/worlds/tools/pack_realm.py` (manifest `"character"`) copies it into the pack
 (32 bytes a vertex: position, normal and layer, uv, four joints and
-weights) and writes its rig to `everglade/legacy/v1/ranger.coax`. `metaverse-engine/anim/skin.coax`
+weights) and writes its rig to `everglade/legacy/v1/ranger.coax`. `metaverse/engine/anim/skin.coax`
 plays it as the old engine did (`Motion::of`, `ClipPlayer`): standing below
 0.1 m/s idles, below 5 m/s walks, faster runs, off the ground jumps; a
 change of clip blends over 0.22 s from the pose it left; a gait advances by
@@ -395,8 +395,8 @@ so the feet keep to the ground; keys are sampled as the old engine did
 joints' skinning matrices to a store the shader reads; the GPU skins the
 vertices (four joints each) and draws the Ranger in one draw at your feet,
 turned to face the way you go. The controller is unchanged: walking,
-running, jumping, the camera and their speeds are `metaverse-engine/move/player.coax` and
-`metaverse-engine/cam/camera.coax`'s.
+running, jumping, the camera and their speeds are `metaverse/engine/move/player.coax` and
+`metaverse/engine/cam/camera.coax`'s.
 
 The checks: the pack's catalog names the Ranger with its 75 joints; the
 controller's state picks idle, walk, run and jump as the old engine did;
@@ -444,7 +444,7 @@ fails on any patch of open ground left over).
   `CommonTree_3`, `CommonTree_4`, each with its `_Leaves`.
 - **Along the tree line:** `Bush_Common_Flowers`, `Fern_1`,
   `Rock_Medium_1` and `_2`.
-- **The pack:** `metaverse/packs/everglade.json`, compiled to
+- **The pack:** `metaverse/worlds/packs/everglade.json`, compiled to
   `realms/everglade/assets/everglade.pack` (9.0 MB,
   budget 9,050,000) with `licences.md`; it carries the town's 44 Medieval
   Village and Fantasy Props pieces as well as the forest's, the Ranger
@@ -627,7 +627,7 @@ stone and iron half from fire, poison and psychic do nothing). A realm
 without a ruleset gets none of this: no bar, nothing breaks. `realms.ts`
 refuses a ruleset it doesn't know.
 
-**The bar** (`apps/metaverse-web/old/v1/everglade-spells.coax`) is the previous
+**The bar** (`metaverse/web/old/v1/everglade-spells.coax`) is the previous
 Rust engine's Everglade destruction bar (hotbar.rs DEV_ORDER; meteor.rs's
 numbers), along the bottom over the hint, five slots at most:
 
@@ -657,7 +657,7 @@ and you may walk while it fills.
 engine gave it to its dev builds, but here what a player breaks is only on
 their own page, so it costs nobody else anything and is the realm's toy.
 
-**What breaks** (`metaverse/demolish.coax`): every kit piece of the town
+**What breaks** (`metaverse/worlds/demolish.coax`): every kit piece of the town
 (walls, windows, doors, corners, roofs, log roofs, floors, chimneys,
 stairs, stalls, barrels, crates, tables, benches, fences, props: about
 3,000) has its SRD AC and hit points by its mesh's material and size.
@@ -843,7 +843,7 @@ turns.
 
 An admin gets EDIT beside MAP at the top right (B on a keyboard); nobody
 else does. Edit mode is the Haunted House's (`realm.coax` draw_edit), in
-`apps/metaverse-web/old/v1/everglade-edit.coax`: EDITING over the middle with what
+`metaverse/web/old/v1/everglade-edit.coax`: EDITING over the middle with what
 just happened, and along the bottom the hotbar CRATE, BARREL, BENCH, FENCE,
 STALL (1 to 5 place one in front of you), UNDO (Z), REDO (Y), ORIGINAL and
 DONE (B or Esc). Click or tap a placed thing to pick it; its row moves it
@@ -893,7 +893,7 @@ WAITING"). The planner is `gemini-2.5-flash` with its thinking off
 `verse.voice_edits.ms_taken` keeps the time both took. One at a time
 means one with the model, so the next sentence goes the moment the last
 is answered. The page does the edit
-(`everglade/world/edits.coax`, `apps/metaverse-web/old/v1/everglade-voice.coax`):
+(`metaverse/everglade/world/edits.coax`, `metaverse/web/old/v1/everglade-voice.coax`):
 a row starts clear of you (your radius, a margin and half the thing) and
 goes further out where it doesn't fit, saying how many didn't; it refuses
 a place in a building, the woods or another thing; and publishes the edits as
@@ -904,7 +904,7 @@ shot (goldens.ts, host.js golden mode) reads the published world as
 nobody's edits (it is still fetched, so the page settles as it always
 does): it is the designed city, so edits made while testing can't hold a
 release back. The
-switch is per realm: `"voice": "everglade"` in `apps/metaverse-web/realms.json`.
+switch is per realm: `"voice": "everglade"` in `metaverse/web/realms.json`.
 
 ### The verbs and the catalogue (eg-voice-verbs, eg-voice-catalogue, eg-voice-fallback)
 
@@ -933,13 +933,13 @@ gives the selector these edits, each under the schema, no words matched:
 - Something not in the catalogue or the city is said plainly, never
   swapped for another: I CAN'T MAKE A DRAGON, NO PIECE CALLED BOB.
 
-The catalogue (`everglade/world/edits.coax` EG_EDIT_NAME, the server's in
+The catalogue (`metaverse/everglade/world/edits.coax` EG_EDIT_NAME, the server's in
 the same order) is 34 things: crate, barrel, bench, fence, stall, pumpkin,
 sack, apple crate, carrots, pot, bucket, lantern, cart, vase, table, chair,
 stool, anvil, cauldron, training dummy, weapon rack, banner, coins, sign,
 bush, flowers, rock, rock pile, hay pile, stone wall, crops, house, shed
 and tower, each with its size for the model. Most are the kits' pieces
-(`apps/metaverse-web/old/v1/everglade-items.coax`); the pack gained 12 of them
+(`metaverse/web/old/v1/everglade-items.coax`); the pack gained 12 of them
 (the textures they use were already in it; the budget rose by their
 596,364 bytes to 8,700,000): the heavier props (the chest, the iron fence, the wall lantern, the
 apple barrel) were left out to keep that rise small. Where the kits have
@@ -961,7 +961,7 @@ state, so the pieces' caps (EDIT_CAPS, 1,432 in all) are kept lean.
 Everglade is lit as Character Create's glade (docs/metaverse/character-glade-lighting.md), at the
 owner's request to rebuild it with that lighting and foliage:
 
-- `metaverse_style_glade_light` (metaverse/style-preset.coax), applied after `metaverse_style_no_outlines`:
+- `metaverse_style_glade_light` (metaverse/worlds/style-preset.coax), applied after `metaverse_style_no_outlines`:
   smooth light (band softness .30) in place of hard cel bands; at noon a
   4500 K sun under a 6500 K white balance at 1.2; olive, not blue, shadows (shadow cool .6); clear
   air to 70 m, thinner haze (density .007, cap .45) with a gold glow toward the sun; the glade's
@@ -978,7 +978,7 @@ owner's request to rebuild it with that lighting and foliage:
 
 ## Shadow tiles (#13016)
 
-The sun's shadow map is an atlas of tiles round the eye (`metaverse-engine/render/graph/cascades.coax`), and a
+The sun's shadow map is an atlas of tiles round the eye (`metaverse/engine/render/graph/cascades.coax`), and a
 tile is drawn only when its view changes:
 
 - A desktop has four tiles of 1024 texels in a 2048 atlas, reaching 24, 60, 150 and 360 m. A
@@ -993,7 +993,7 @@ tile is drawn only when its view changes:
 - At most one tile is drawn a frame. A tile waits out its period between draws: 1, 3, 6 and 12
   frames on a desktop, 1 and 6 on a phone. Everglade has movers (people, the Ranger), so its
   nearest tile is drawn every frame, with a quarter of the old map's texels.
-- The shader (`apps/metaverse-web/gpu/everglade-v1/gpu.coax` `eg_casc_lit`) reads the finest drawn tile that holds
+- The shader (`metaverse/web/gpu/everglade-v1/gpu.coax` `eg_casc_lit`) reads the finest drawn tile that holds
   the point with its filter. The filter keeps the old map's penumbra in metres, and the bias and
   normal offset grow with a tile's texel. The ink-and-band look is unchanged.
 - Character Create is Everglade's own page started at the glade (#13018), so it uses these
@@ -1026,7 +1026,7 @@ of every frame and takes a picture each second. A walk never reaches the city's 
 still camera hides what moving costs, so use the flyover to compare two builds:
 
 ```
-coax/web/serve.sh apps/metaverse-web --listen 127.0.0.1:8870 --build true &
+coax/web/serve.sh metaverse/web --listen 127.0.0.1:8870 --build true &
 coax/web/tool.sh flyover http://127.0.0.1:8870 --out coax/web/build/flyover-before
 # change the renderer, rebuild build/everglade5e.wasm, then:
 coax/web/tool.sh flyover http://127.0.0.1:8870 --out coax/web/build/flyover-after --previous coax/web/build/flyover-before/summary.tsv
@@ -1040,12 +1040,12 @@ coax/web/tool.sh flyover http://127.0.0.1:8870 --out coax/web/build/flyover-afte
   from over the Great Lawn. That is its heaviest view. The path ends in the Deep Wood and a view
   of the whole city, 54 s in all.
 - The page flies the path itself. `#fly=T,EX,EY,EZ,AX,AY,AZ~...` hands the camera to
-  `metaverse-engine/cam/flyover.coax`, and `#fly=` hands it back. `coaxial.fieldProbe(30)` returns how long the
+  `metaverse/engine/cam/flyover.coax`, and `#fly=` hands it back. `coaxial.fieldProbe(30)` returns how long the
   path has flown. The tool refuses a build that never takes the camera.
 - The tool flies twice. The first flight saves `shot-000.jpg` and one more JPEG each second, and
   it warms the city. The second flight is timed, with nothing else running. The report gives the
   average, p50, p95 and worst frame, the frames over 33 ms and over 20 ms, and the 60 FPS rule
-  from `metaverse-engine/core/frame-report.coax`. It also gives each frame's CPU time, from host.js's frame
+  from `metaverse/engine/core/frame-report.coax`. It also gives each frame's CPU time, from host.js's frame
   trace, and its GPU time, from host.js's pass timer. The tool sets `coaxialPassTimer` before the
   page loads, and host.js then puts GPU timestamps round every render pass. The GPU figure runs
   from the first pass's start to the last pass's end. The shadow figure is the shadow map's pass
@@ -1083,7 +1083,7 @@ the Commons with your own keys, and nothing loads on the way.
   glade). The glade is the shapes' first four object slots (`everglade-glade.coax`):
   its static mesh, drawn within 300 m, and three grass kinds instanced by seed, all
   of them nearer than 55 m from the seeds' middle and none past 85 m (a phone a
-  third). `apps/metaverse-web/gpu/everglade-v1/gpu-glade.coax` decodes the glade's vertices and lights
+  third). `metaverse/web/gpu/everglade-v1/gpu-glade.coax` decodes the glade's vertices and lights
   them with Everglade's `eg_paint` (sun, clock, haze) and the glade's foliage
   back-scatter. The glade casts shadows; its grass does not (the host's shadow list,
   `coaxial_shadow_draws_v1`).

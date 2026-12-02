@@ -190,8 +190,8 @@ instruction fuel or qualify untrusted third-party programs: only verified,
 first-party signed app artifacts are eligible.
 
 For a future direct native Wasm executor, reuse and factor the existing Coax Wasm machinery in
-[`metaverse-engine/script/wasm.coax`](../metaverse-engine/script/wasm.coax)
-and [`interp.coax`](../metaverse-engine/script/interp.coax) before writing
+[`metaverse/engine/script/wasm.coax`](../metaverse/engine/script/wasm.coax)
+and [`interp.coax`](../metaverse/engine/script/interp.coax) before writing
 an executor. The generic core belongs in a lower shared library if ordinary
 apps need it; engine adapters retain realm behavior. Do not copy the engine
 interpreter or make the ordinary app runtime depend on a world.

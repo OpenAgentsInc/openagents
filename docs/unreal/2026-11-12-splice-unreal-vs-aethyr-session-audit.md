@@ -215,8 +215,8 @@ added only a Mars landscape and a robot. `docs/reuse.md` told it to do
 this, and the layer rules made the reuse path obvious.
 
 On the second request the owner said to move shared pieces into the engine.
-The agent moved the mesh writers to `metaverse-engine/render/cel-mesh.coax` and wrote
-`metaverse-engine/kit/machines.coax` and `metaverse-engine/kit/land.coax`: robots, walkers,
+The agent moved the mesh writers to `metaverse/engine/render/cel-mesh.coax` and wrote
+`metaverse/engine/kit/machines.coax` and `metaverse/engine/kit/land.coax`: robots, walkers,
 mesas, arches, canyon walls, domed houses. Seventeen still scenes then came
 from those kits in 10 minutes. When the game arrived twelve hours later, its
 characters, canyon and village were kit calls.
@@ -264,7 +264,7 @@ with the document, it did, in 22 minutes.
 
 ### 6. Text against binary assets
 
-The Metaverse Engine game is one file, `apps/metaverse-web/splice-game.coax`, 1,457
+The Metaverse Engine game is one file, `metaverse/web/splice-game.coax`, 1,457
 lines. Layout, rules and drawing share constants. A design change is an edit
 and an 8-second compile, and git shows exactly what changed.
 

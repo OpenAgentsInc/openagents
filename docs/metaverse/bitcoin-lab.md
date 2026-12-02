@@ -82,8 +82,8 @@ from visual-exercise availability. The primary station map is in
 `map_station`; each chapter has one primary station, including cross-cutting
 verification chapters at Node. The generated table is the complete mapping.
 
-[`bitcoin-lab.coax`](../../apps/metaverse-web/old/labs/bitcoin-lab.coax) embeds the
-existing `metaverse/gridwalk.coax` session: the OpenAgents Metaverse Engine's walker, 1/64-second clock,
+[`bitcoin-lab.coax`](../../metaverse/web/old/labs/bitcoin-lab.coax) embeds the
+existing `metaverse/worlds/gridwalk.coax` session: the OpenAgents Metaverse Engine's walker, 1/64-second clock,
 input buffer, thumbs, follow camera and replay record. It does not run a
 second movement loop. The Metaverse Engine's HUD stroke writer and UI tree supply drawing,
 picking and focus. The GPU module uses the shared scene/depth pass for solid

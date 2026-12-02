@@ -497,8 +497,8 @@ out. It must not call anything that exists only in the Swift host.
 | Shaders | `coax wgsl`, `coax metal` | The same Coax shader source emits WGSL for the web and Metal for the app |
 | Storage | `coax/web/STORAGE.md`, `byte-storage.js` | IndexedDB as an opaque byte store the Coax app drives |
 | Deploy | `coax/web/deploy.sh` | Files live in a bucket a Cloud Run service mounts. Files are named by content hash and old ones are not deleted |
-| Build pin | `metaverse-engine/editor/publish.coax` | A published realm records the exact engine manifest (host script, wasm, shaders, packs, each named by content) and plays that, "not whatever the site serves today" |
-| Dev and live | `metaverse-engine/editor/world-live.coax` | A world has a dev revision and a live one; a publish copies dev to live; a session never takes a revision its build cannot read |
+| Build pin | `metaverse/engine/editor/publish.coax` | A published realm records the exact engine manifest (host script, wasm, shaders, packs, each named by content) and plays that, "not whatever the site serves today" |
+| Dev and live | `metaverse/engine/editor/world-live.coax` | A world has a dev revision and a live one; a publish copies dev to live; a session never takes a revision its build cannot read |
 
 The decision recorded in `coax/web.md` is **WebGPU only**, with a text
 fallback. There is no WebGL renderer in openagents.
@@ -573,7 +573,7 @@ code.
   and answers out, the way `coax/web/api/worlds.c` does over
   `world-policy.coax`.
 - **Reused from openagents, read-only through the pin:** `coax/web/api/nip98.coax`
-  (request signing), `metaverse-engine/editor/world-doc.coax` (the level's
+  (request signing), `metaverse/engine/editor/world-doc.coax` (the level's
   form and digest), `coax/lib/crypto`, `coax/lib/json`, and the deploy
   pattern in `coax/web/deploy.sh`.
 - **Not shared:** the database, the bucket, sessions, and any list of games.
@@ -651,7 +651,7 @@ abusive users, and published contact information. The plan meets each one.
 | Spam and scripted votes | The limits above, the player token, per-address limits, and a proof the feedback came from a loaded game (a short-lived value in the manifest) | First slice has the limits |
 | Public discovery of unreviewed games | **No public listing.** Games are reachable by link only. A listing, when it comes, shows only games a person has reviewed | Listing is a later stage |
 | Personal data in a game's name or feedback | The filter flags phone numbers, emails, addresses and links | With filtered text |
-| Uploaded images and models | Not in the first stages: levels are boxes. When assets arrive, the engine's packs already require a licence per asset (`metaverse-engine/editor/pack.coax`); images need scanning before they are served | With assets |
+| Uploaded images and models | Not in the first stages: levels are boxes. When assets arrive, the engine's packs already require a licence per asset (`metaverse/engine/editor/pack.coax`); images need scanning before they are served | With assets |
 | User scripts | Not in the first stages. When they arrive they run in the engine's sandboxed interpreter, and on the separate play origin | With scripts |
 | Blocking | A creator can block a feedback sender. A player has nothing to block, because nothing is addressed to them | First slice |
 
@@ -660,7 +660,7 @@ typed question ("is this text safe to show a child: yes, no, unsure") with
 no free text back. Unsure means held.
 
 **Verified, and a gap.** openagents has room moderation (kick, mute, ban:
-`metaverse-engine/session/moderation.coax`, `coax/web/api/moderation-policy.coax`).
+`metaverse/engine/session/moderation.coax`, `coax/web/api/moderation-policy.coax`).
 I found no report queue for content and no feedback surface for worlds.
 Both are new work here.
 

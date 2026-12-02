@@ -123,7 +123,7 @@ Gemini Decision 1 first, and the model it used before is the fallback:
 | Coder's engine route (`coax/lib/agent/engine/route.coax`) | `gemini-decision-1` with a Gemini key | `elephant-1` at the router.json URL, else `mammoth-1` |
 | `coder decide` and the router's checks (`coder/tui/route.coax`, `router.coax`) | `gemini-decision-1` with a Gemini key | `mammoth-1` |
 | The desktop router (`apps/openagents-desktop/router.coax`) | `gemini-decision-1` with `GEMINI_API_KEY` | `mammoth-1` |
-| Everglade's guards (`everglade/npc/guard-*.coax`), through `/api/v1/systemone` with `"model":"auto"` | `gemini-decision-1` | `elephant-1`, the pinned checkpoint |
+| Everglade's guards (`metaverse/everglade/npc/guard-*.coax`), through `/api/v1/systemone` with `"model":"auto"` | `gemini-decision-1` | `elephant-1`, the pinned checkpoint |
 
 The fallback answers when there is no Gemini key, and when Google fails for
 any reason other than a rule of the request or a safety block
@@ -146,7 +146,7 @@ Since 2026-11-13 (#13476) both guard consumers, the ambient guard
 (`guard-decision.coax`) and Directions (`guard-guide.coax`), send
 `"model":"auto"`. The server answers from the first door in its order, and the
 guard accepts the answer by the identity it names. Two identities pass
-(`everglade/npc/guard-door.coax`):
+(`metaverse/everglade/npc/guard-door.coax`):
 
 | Door | `model` | `service.identity` | `service.provider` | `service.door` | Numbers |
 | --- | --- | --- | --- | --- | --- |
@@ -168,7 +168,7 @@ The door that answered stays with the choice:
 - **Probes.** Probe 17 (ambient) and 219 (Directions) report the door of the
   last accepted choice: 0 none, 1 Elephant, 2 Gemini Decision 1.
 
-`everglade/npc/guard-door-server-checks.coax` runs the guards' requests through
+`metaverse/everglade/npc/guard-door-server-checks.coax` runs the guards' requests through
 the server's own order, rename and Gemini mapping
 (`mesh-policy.coax`, `mesh-gemini.coax`) and holds the result to the answer
 bytes the guard checks use. No check calls a model.

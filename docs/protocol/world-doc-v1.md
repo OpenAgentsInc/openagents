@@ -1,12 +1,12 @@
 # A world's document v1: a World saved whole
 
 Issue: [#13412](https://github.com/OpenAgentsInc/openagents/issues/13412).
-Code: `metaverse-engine/editor/world-doc.coax` (`world_save`, `world_load`).
+Code: `metaverse/engine/editor/world-doc.coax` (`world_save`, `world_load`).
 Profile: `proto/world/doc-v1.json`, checked by
-`coax/web/tool.sh metaverse-engine/tools/world-doc-profile.coax proto/world/doc-v1.json`.
+`coax/web/tool.sh metaverse/engine/tools/world-doc-profile.coax proto/world/doc-v1.json`.
 
 A world with an ID is a document. The document is the engine's World
-(`metaverse-engine/core/world.coax`) written as text, with what an editor needs
+(`metaverse/engine/core/world.coax`) written as text, with what an editor needs
 beside it.
 
 ```text

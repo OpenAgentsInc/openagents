@@ -275,7 +275,7 @@ own work is light; checks run on the remote hosts. For the queue in order
    only checks whose inputs changed, so most branch checks take 2 to 4
    minutes.
 4. Build each touched wasm target and compare its size with
-   `apps/metaverse-web/wasm-budgets.txt`.
+   `metaverse/web/wasm-budgets.txt`.
 5. Report each touched unit's compile-time totals (traversal, value slots,
    steps). A unit above 90% of any limit is a warning on the branch.
 6. Land the longest green prefix of the queue on `main` in one push. A red
@@ -438,11 +438,11 @@ lists are meant to shrink, so their sizes are counted on every run
 
 | Count | What it counts |
 | --- | --- |
-| `parity-known`, `parity-gaps` | `EF_KNOWN` and `EF_GAPS` in `everglade/features.coax` (`everglade-parity`) |
+| `parity-known`, `parity-gaps` | `EF_KNOWN` and `EF_GAPS` in `metaverse/everglade/features.coax` (`everglade-parity`) |
 | `components-to-move` | `CC_TO_MOVE` in `coax/web/components-check.coax` |
 | `wire-allowlist` | the lines of `proto/wire-allowlist.txt` (`wire-check`) |
 | `tools-port` | the lines of `coax/tools-port.txt` (`tools-check`) |
-| `layer-engine-up`, `layer-everglade-up`, `layer-tests` | the lines of `metaverse-engine/layer-allowlist.txt` per rule (`layer-check`) |
+| `layer-engine-up`, `layer-everglade-up`, `layer-tests` | the lines of `metaverse/engine/layer-allowlist.txt` per rule (`layer-check`) |
 
 As of 2026-11-11 22:00 on `main`: 117, 4, 22, 143, 1,238, 57, 7 and 126.
 
@@ -1028,7 +1028,7 @@ Now:
 `test-after.sh` plays each of these with its stand-in check (cases 8 to 12).
 
 The same evening the 30-minute revert of c4040e643d (#13309) was queued with
-conflict markers in `apps/metaverse-web/build.sh`: four later commits built
+conflict markers in `metaverse/web/build.sh`: four later commits built
 on the module it added, and `git merge-tree --write-tree` prints a tree on a
 conflict too, with exit status 1, which `integrate.sh` didn't read. The
 revert's check failed, so nothing bad landed. `integrate.sh` now queues a

@@ -1,10 +1,10 @@
 # 12. Materials
 
 > **Status: partly implemented.** The surface shading functions moved from
-> `metaverse/style.coax` into [metaverse-engine/render/shade/material.coax](../../metaverse-engine/render/shade/material.coax),
+> `metaverse/worlds/style.coax` into [metaverse/engine/render/shade/material.coax](../../metaverse/engine/render/shade/material.coax),
 > with a typed `Material` record, its admission and the CPU form of the
 > painterly banded surface. Every realm's WGSL is byte-identical after the
-> move. `metaverse/valley/rock.coax` adopts `material_admit` for typed rock
+> move. `metaverse/worlds/valley/rock.coax` adopts `material_admit` for typed rock
 > material records (`#13541`), while broader multi-material realm tables, style
 > presets, the outline pass and texture layers stay in `metaverse/` (see
 > [Still to do](#still-to-do)).
@@ -30,7 +30,7 @@ The painterly style shades a surface in three soft bands. The key light's
 `n·l` is wrapped a quarter past the side, so the terminator sits beyond it,
 and two smoothed steps place the shadow, mid and lit bands:
 
-<!-- source: metaverse-engine/render/shade/material.coax bands -->
+<!-- source: metaverse/engine/render/shade/material.coax bands -->
 ```jai
 // smoothstep(e - s, e + s, x): a band edge at e, blended over 2s.
 metaverse_style_soft_step :: (e:f32,s:f32,x:f32)->f32 #export_c #effects(all) {
@@ -52,10 +52,10 @@ metaverse_style_bands2 :: (w:f32,e:f32,s:f32)->f32 #export_c #effects(all) {retu
 
 These are plain `f32` functions that work on one colour channel at a time,
 because the Metal scalar profile has no vectors. A realm's shader is Coax
-too (for example, `apps/metaverse-web/gpu/fixture.coax`), and `coax wgsl`
+too (for example, `metaverse/web/gpu/fixture.coax`), and `coax wgsl`
 emits each function it calls as `coax_p_<name>`. The functions keep their
-`metaverse_style_` names, and `metaverse/style.coax` loads
-`metaverse-engine/render/shade/material.coax`, so every realm's call sites are unchanged.
+`metaverse_style_` names, and `metaverse/worlds/style.coax` loads
+`metaverse/engine/render/shade/material.coax`, so every realm's call sites are unchanged.
 The check that every committed WGSL module still matches its Coax source
 reports no change:
 
@@ -79,9 +79,9 @@ the rim light and `metaverse_style_luma`.
 
 ## The material record
 
-<!-- source: metaverse-engine/render/shade/material.coax record -->
+<!-- source: metaverse/engine/render/shade/material.coax record -->
 ```jai
-// The styles a material is drawn in: the values of metaverse/style-preset.coax's STYLE_*.
+// The styles a material is drawn in: the values of metaverse/worlds/style-preset.coax's STYLE_*.
 MATERIAL_LOWPOLY :: 0;
 MATERIAL_PAINTERLY :: 1;
 MATERIAL_PHOTOREAL :: 2;
@@ -162,7 +162,7 @@ preset's `outline_max`. A material that glows asks for none.
 
 ## The banded surface
 
-<!-- source: metaverse-engine/render/shade/material.coax banded -->
+<!-- source: metaverse/engine/render/shade/material.coax banded -->
 ```jai
 MatRgb :: struct { r: f32; g: f32; b: f32; }
 mat_rgb :: (r: f32, g: f32, b: f32) -> MatRgb { return MatRgb.{r = r, g = g, b = b}; }
@@ -214,13 +214,13 @@ and a mid band of 0.55. At noon, `bright` is (1.3025, 1.313, 1.312).
 6. **The mix.** At band 0.8833 the red channel is the shadow's 0.0276 plus
    0.8833 of the way to 0.2735: 0.0276 + 0.8833 · 0.2459 = 0.2448.
 
-The example [metaverse-engine/examples/shade-a-material.coax](../../metaverse-engine/examples/shade-a-material.coax)
+The example [metaverse/engine/examples/shade-a-material.coax](../../metaverse/engine/examples/shade-a-material.coax)
 admits a table of three materials, refuses two broken ones, and shades the
 grass with the real preset. It also runs the fixture realm's own fragment
-code, `fixture_banded` from `apps/metaverse-web/gpu/fixture.coax`, on the
+code, `fixture_banded` from `metaverse/web/gpu/fixture.coax`, on the
 CPU, and compares the colours bit for bit:
 
-<!-- source: metaverse-engine/examples/shade-a-material.coax example -->
+<!-- source: metaverse/engine/examples/shade-a-material.coax example -->
 ```jai
 // Colours rounded to four places: the cooling takes a pow, which each platform's libm rounds in
 // its own last bit.
@@ -276,7 +276,7 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run metaverse-engine/examples/shade-a-material.coax
+coax/bin/coax run metaverse/engine/examples/shade-a-material.coax
 ```
 
 ```text
@@ -302,13 +302,13 @@ last bit.
 ## Checks
 
 ```shell
-coax/bin/coax test metaverse-engine/render/shade/material.coax
-coax/bin/coax mutate metaverse-engine/render/shade/material.coax
-coax/bin/coax test metaverse/style.coax
+coax/bin/coax test metaverse/engine/render/shade/material.coax
+coax/bin/coax mutate metaverse/engine/render/shade/material.coax
+coax/bin/coax test metaverse/worlds/style.coax
 ```
 
-`metaverse-engine/render/shade/material.coax` has 18 checks. The nine shading checks moved
-with their functions from `metaverse/style.coax`: the band edges, bands that
+`metaverse/engine/render/shade/material.coax` has 18 checks. The nine shading checks moved
+with their functions from `metaverse/worlds/style.coax`: the band edges, bands that
 never step back as the light grows, the wrap, the characters' two bands, the
 shadow band under the tinted ambient, the cool shadow that keeps its value,
 the dab, and the rim's angles and its width on a figure. The new checks
@@ -332,15 +332,15 @@ adapter) checks the pages the move can reach against their goldens.
 ## Still to do
 
 - **A material table in each realm.** The record and its admission exist and
-  are adopted for typed rock materials in `metaverse/valley/rock.coax`
+  are adopted for typed rock materials in `metaverse/worlds/valley/rock.coax`
   (`#13541`), while most realms still pass albedo and style through their own
   vertex words. Extending every realm to declare a full material table read by
   instance ID in the scene pass is the next step.
-- **Presets and outlines.** The style presets (`metaverse/style-preset.coax`),
-  the outline pass (`metaverse/look.coax`), the flat and anime functions stay in `metaverse/style.coax`. Shared sky,
-  clouds, grass, canopies and wind now live in `metaverse-engine/render/shade/sky.coax`
-  and `metaverse-engine/render/shade/vegetation.coax`, loaded through that compatibility layer.
-- **Texture layers.** [metaverse/gpu/layers.coax](../../metaverse/gpu/layers.coax)
+- **Presets and outlines.** The style presets (`metaverse/worlds/style-preset.coax`),
+  the outline pass (`metaverse/worlds/look.coax`), the flat and anime functions stay in `metaverse/worlds/style.coax`. Shared sky,
+  clouds, grass, canopies and wind now live in `metaverse/engine/render/shade/sky.coax`
+  and `metaverse/engine/render/shade/vegetation.coax`, loaded through that compatibility layer.
+- **Texture layers.** [metaverse/worlds/gpu/layers.coax](../../metaverse/worlds/gpu/layers.coax)
   decodes and mipmaps texture layers into the layout both GPU hosts upload.
   Admission checks a layer index against the realm's count; moving the
   decoder and the asset packs' texture rules into the Metaverse Engine remains.

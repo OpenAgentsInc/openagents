@@ -3,15 +3,15 @@
   "version": 1,
   "package": "openagents.verse.npc.v1alpha1",
   "proto": "proto/openagents/verse/npc/v1alpha1/ask.proto",
-  "codec": "metaverse-engine/talk/wire.coax",
-  "check": "coax/web/tool.sh metaverse-engine/talk/wire-goldens.coax proto/verse/npc-ask-v1.json",
+  "codec": "metaverse/engine/talk/wire.coax",
+  "check": "coax/web/tool.sh metaverse/engine/talk/wire-goldens.coax proto/verse/npc-ask-v1.json",
   "api_check": "coax/web/api/test_npc.py posts every ask and refused body with a player key and expects its status; an answered ask's body is the first answer's bytes",
   "transport": "POST /api/playtest/npc/ask, X-Verse-Player required; one compact JSON object, keys in field-number order (npc, world or realm, visit, scene, history, question). The answer: 200 {\"text\": ..., \"model\": ...} as Postgres jsonb text.",
   "about": "Each ask's values are written by wire.coax to json byte for byte, and json reads back to the values. Taken from what the four pages wrote before E4 (#13247): Everglade's people.coax, Fairy Forest's talk.coax, the Haunted House's realm.coax and made realms' myrealm.coax. A text's control byte is sent as a space, so values hold none. Every refused body is refused by the reader (and, with values, by the writer) and by the API with its status.",
   "asks": [
     {
       "name": "Everglade: Marta, the conversation so far",
-      "source": "everglade/world/people.coax eg_ask_body (its #test, a newline in the player's line sent as a space)",
+      "source": "metaverse/everglade/world/people.coax eg_ask_body (its #test, a newline in the player's line sent as a space)",
       "values": {
         "npc": "marta",
         "world": "everglade",
@@ -33,7 +33,7 @@
     },
     {
       "name": "Everglade: Brother Anselm, a quest's note as the scene",
-      "source": "everglade/world/people.coax eg_ask_body_note (its #test)",
+      "source": "metaverse/everglade/world/people.coax eg_ask_body_note (its #test)",
       "values": {
         "npc": "brother-anselm",
         "world": "everglade",
@@ -56,7 +56,7 @@
     },
     {
       "name": "Everglade: a question in other scripts",
-      "source": "everglade/world/people.coax eg_ask_body: UTF-8 is sent as it is",
+      "source": "metaverse/everglade/world/people.coax eg_ask_body: UTF-8 is sent as it is",
       "values": {
         "npc": "marta",
         "world": "everglade",
@@ -69,7 +69,7 @@
     },
     {
       "name": "Fairy Forest: Bramble, how far its glade is helped as the scene",
-      "source": "metaverse/fairy-forest/talk.coax ff_ask_body for creature 0 in a new forest (written by the page, 2026-11-12)",
+      "source": "metaverse/worlds/fairy-forest/talk.coax ff_ask_body for creature 0 in a new forest (written by the page, 2026-11-12)",
       "values": {
         "npc": "bramble",
         "world": "fairy-forest",
@@ -92,7 +92,7 @@
     },
     {
       "name": "Fairy Forest: Rowan the woodcutter, no scene",
-      "source": "metaverse/fairy-forest/talk.coax ff_ask_body for FF_WOODCUTTER (written by the page, 2026-11-12)",
+      "source": "metaverse/worlds/fairy-forest/talk.coax ff_ask_body for FF_WOODCUTTER (written by the page, 2026-11-12)",
       "values": {
         "npc": "rowan",
         "world": "fairy-forest",
@@ -105,7 +105,7 @@
     },
     {
       "name": "Haunted House: Mortimer, what players taught him as the scene, no visit",
-      "source": "apps/metaverse-web/realm.coax realm_npc_body (its #test)",
+      "source": "metaverse/web/realm.coax realm_npc_body (its #test)",
       "values": {
         "npc": "mortimer",
         "world": "haunted-house",
@@ -127,7 +127,7 @@
     },
     {
       "name": "Haunted House: Agatha, nothing taught, no history",
-      "source": "apps/metaverse-web/realm.coax realm_npc_body (its #test)",
+      "source": "metaverse/web/realm.coax realm_npc_body (its #test)",
       "values": {
         "npc": "agatha",
         "world": "haunted-house",
@@ -139,7 +139,7 @@
     },
     {
       "name": "A made realm: Old Mott, what the page lays out and how to play as the scene",
-      "source": "apps/metaverse-web/myrealm.coax talk_body (written by the page, 2026-11-12; before E4 its scene's closing quote was escaped, so the body was not JSON)",
+      "source": "metaverse/web/myrealm.coax talk_body (written by the page, 2026-11-12; before E4 its scene's closing quote was escaped, so the body was not JSON)",
       "values": {
         "npc": "old-mott",
         "realm": "fixture-hollow",

@@ -1,6 +1,0 @@
-#module "metaverse.animlab.courtyard";
-// Reuse Anime Lab's original Skyreach Academy geometry in scene playback.
-#load "../../metaverse-engine/anime/stage.coax";
-#load "../../metaverse-engine/render/cel-mesh.coax";
-#load "../../apps/metaverse-web/animelab-cast.coax";
-#load "../../apps/metaverse-web/animelab-world.coax";

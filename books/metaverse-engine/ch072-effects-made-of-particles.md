@@ -1,12 +1,12 @@
 # 72. Effects made of particles
 
 > **Status: partly implemented.** The puff half is implemented.
-> [`metaverse-engine/fx/puff.coax`](../../metaverse-engine/fx/puff.coax) holds the puff record
+> [`metaverse/engine/fx/puff.coax`](../../metaverse/engine/fx/puff.coax) holds the puff record
 > and kinds, the budgets (`FX_LIVE` causes, `FX_PUFF_CAP` puffs a frame,
 > merges, push-outs and refusals counted), and seventeen recipes that
 > expand one event (seed, start time, from, to, colour) into puffs whose
 > motion is a pure function of seed, index and age.
-> [`metaverse-engine/fx/abilities.coax`](../../metaverse-engine/fx/abilities.coax) adds 25
+> [`metaverse/engine/fx/abilities.coax`](../../metaverse/engine/fx/abilities.coax) adds 25
 > more for the SRD 5e class features and the spells that had no look of
 > their own: Action Surge, Second Wind, Sneak Attack, Cunning Action's
 > Dash, Steady Aim, Flurry of Blows, Stunning Strike, Patient Defense,
@@ -22,19 +22,19 @@
 > frame and never written past the budget. The engine says which feature
 > an event tells of (`RsEvent.feat`, `RS_FT_*`), so a world maps it to a
 > recipe without reading the log line.
-> [`everglade/client/gpu/gpu-puff.coax`](../../everglade/client/gpu/gpu-puff.coax) draws them on
+> [`metaverse/everglade/client/gpu/gpu-puff.coax`](../../metaverse/everglade/client/gpu/gpu-puff.coax) draws them on
 > a traced page (a pinhole camera from the uniforms, soft against the
 > ground it traces, no depth buffer) with Everglade's own shading, loaded
-> from [`everglade/client/gpu/gpu-fx.coax`](../../everglade/client/gpu/gpu-fx.coax),
+> from [`metaverse/everglade/client/gpu/gpu-fx.coax`](../../metaverse/everglade/client/gpu/gpu-fx.coax),
 > which is unchanged. 5E Lab's glade is the first user: every spell, blow
 > and death in its battles is a recipe, picked by
-> [`metaverse-engine/fx/battle.coax`](../../metaverse-engine/fx/battle.coax) `fxe_event` in each
-> spell's light ([`spell-light.coax`](../../metaverse-engine/fx/spell-light.coax)),
+> [`metaverse/engine/fx/battle.coax`](../../metaverse/engine/fx/battle.coax) `fxe_event` in each
+> spell's light ([`spell-light.coax`](../../metaverse/engine/fx/spell-light.coax)),
 > and its flat view draws the same causes from above
-> ([`flat.coax`](../../metaverse-engine/fx/flat.coax)). The stateless emitters (`metaverse-engine/fx/emitter.coax`,
+> ([`flat.coax`](../../metaverse/engine/fx/flat.coax)). The stateless emitters (`metaverse/engine/fx/emitter.coax`,
 > `motion.coax`) are not built yet: the Haunted House and Hecate's
-> Cemetery still use [`metaverse-engine/render/particles.coax`](../../metaverse-engine/render/particles.coax)
-> and [`metaverse-engine/render/particle-motion.coax`](../../metaverse-engine/render/particle-motion.coax),
+> Cemetery still use [`metaverse/engine/render/particles.coax`](../../metaverse/engine/render/particles.coax)
+> and [`metaverse/engine/render/particle-motion.coax`](../../metaverse/engine/render/particle-motion.coax),
 > and Everglade still writes its own puffs (`everglade-spells.coax` `sp_fx`).
 
 Visual effects are particles that only look: embers off a candle, dust in
@@ -71,7 +71,7 @@ and capped by a budget.
    (`metaverse_particles_haunt`). The choice is a pure function of the scene
    and the eye.
 4. **One shader source.** Particle motion is written once in Coax and
-   emitted as WGSL by `coax wgsl` (`apps/metaverse-web/gpu/particles.coax`
+   emitted as WGSL by `coax wgsl` (`metaverse/web/gpu/particles.coax`
    generates `particles.wgsl`), as [chapter 11](ch011-the-wgsl-renderer.md)
    plans for every shader.
 5. **Puffs with state.** Spell effects are puffs of three rows: position and
@@ -90,25 +90,25 @@ and capped by a budget.
 
 ## What exists today
 
-- [metaverse-engine/render/particles.coax](../../metaverse-engine/render/particles.coax): emitter layout, caps
+- [metaverse/engine/render/particles.coax](../../metaverse/engine/render/particles.coax): emitter layout, caps
   and the Haunted House's emitter choice, with three `#test` checks.
-- [metaverse-engine/render/particle-motion.coax](../../metaverse-engine/render/particle-motion.coax): ember,
+- [metaverse/engine/render/particle-motion.coax](../../metaverse/engine/render/particle-motion.coax): ember,
   dust and firefly motion, with checks that embers rise and fade, dust stays
   in its room, and fireflies blink.
-- [apps/metaverse-web/gpu/particles.coax](../../apps/metaverse-web/gpu/particles.coax):
+- [metaverse/web/gpu/particles.coax](../../metaverse/web/gpu/particles.coax):
   the instanced draw, the source of `particles.wgsl`.
-- [everglade/client/gpu/gpu-fx.coax](../../everglade/client/gpu/gpu-fx.coax) and
-  apps/metaverse-web/old/v1/everglade-spells.coax:
+- [metaverse/everglade/client/gpu/gpu-fx.coax](../../metaverse/everglade/client/gpu/gpu-fx.coax) and
+  metaverse/web/old/v1/everglade-spells.coax:
   spell fire and smoke in two passes.
 
 ## What it builds
 
-- `metaverse-engine/fx/emitter.coax`: the emitter record, caps and per-realm choice
+- `metaverse/engine/fx/emitter.coax`: the emitter record, caps and per-realm choice
   functions.
-- `metaverse-engine/fx/motion.coax`: stateless motion kinds, shared by the shader and
+- `metaverse/engine/fx/motion.coax`: stateless motion kinds, shared by the shader and
   the checks.
-- `metaverse-engine/fx/puff.coax` (built): puffs with heat and streaks, their two-pass
-  draw order, budgets and recipes; `everglade/client/gpu/gpu-puff.coax` (built) draws
+- `metaverse/engine/fx/puff.coax` (built): puffs with heat and streaks, their two-pass
+  draw order, budgets and recipes; `metaverse/everglade/client/gpu/gpu-puff.coax` (built) draws
   them on traced pages.
 
 ## Acceptance checks and oracles

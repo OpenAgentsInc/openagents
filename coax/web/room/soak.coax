@@ -56,7 +56,7 @@ SoRun :: struct {
   ask: [CF_HIST] int; api: [CF_HIST] int;
   rejoined: int; kills: int; version_refused: int; finished: bool;
   // the room's navigation totals, as its last window had them (-1: not read): creature ticks off the cells, creatures
-  // found inside a collider, and the looks that could have found one (everglade/server/nav.coax, #13281)
+  // found inside a collider, and the looks that could have found one (metaverse/everglade/server/nav.coax, #13281)
   nav_off: int = -1; nav_inside: int = -1; nav_looks: int = -1;
 }
 

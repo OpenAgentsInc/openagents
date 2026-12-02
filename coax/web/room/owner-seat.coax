@@ -12,7 +12,7 @@
 // JSON line also has the casts the room took ("heals") and the seat's Hit Points as last heard
 // ("hp", "hp_max"; -1 when no row of its own came).
 //   coax/web/tool.sh coax/web/room/owner-seat.coax ws://localhost:PORT/api/room/relay/everglade/CODE?t=TICKET SECONDS [TO] [--heal FILE]
-#run_steps 250000000;   // secp256k1's tables: the seat ticket's v5 check (metaverse-engine/session/seat-ticket.coax, #13260)
+#run_steps 250000000;   // secp256k1's tables: the seat ticket's v5 check (metaverse/engine/session/seat-ticket.coax, #13260)
 #load "room-socket.coax";
 #load "../../lib/sys/fs.coax";
 #load "script-player.coax";   // the roles of a bar's entries (SP_HEAL)

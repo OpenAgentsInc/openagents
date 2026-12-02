@@ -1,12 +1,12 @@
 // Hold the room reports' profile (proto/verse/room-reports-v1.json, Protocol E7 and E8, #13250) to
-// the one codec the room and the API use: metaverse-engine/session/room-report.coax. Each entry
+// the one codec the room and the API use: metaverse/engine/session/room-report.coax. Each entry
 // names its values and its exact text. The codec's writer gives that text from the values, and,
 // the reader gives the values back from the text: the room's readers (the receipts and the control
 // answer) and the API's (a vitals post's head and lines, a directory post's shard, endpoint, health
 // and the post without them). Every "refused" text is refused by its reader.
 //   coax/web/tool.sh coax/web/room/report-profile.coax proto/verse/room-reports-v1.json
 #import "Basic";
-#load "../../../metaverse-engine/session/room-report.coax";
+#load "../../../metaverse/engine/session/room-report.coax";
 #load "../../lib/sys/tool.coax";
 #load "../../lib/sys/args.coax";
 #load "../../lib/sys/fs.coax";
@@ -15,7 +15,7 @@ RPP_FILE :: 262144;
 RPP_TEXT :: 16384;
 RPP_PATH :: "proto/verse/room-reports-v1.json";
 RPP_CHECK :: "coax/web/tool.sh coax/web/room/report-profile.coax proto/verse/room-reports-v1.json";
-RPP_CODEC :: "metaverse-engine/session/room-report.coax";
+RPP_CODEC :: "metaverse/engine/session/room-report.coax";
 RPP_NONE :: -999999999;
 
 rpp_str :: (d: Jv, at: int, out: [] u8) -> string {

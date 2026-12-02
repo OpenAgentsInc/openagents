@@ -1,7 +1,7 @@
 {
   "identity": "aethyr-fact-state-fst1",
-  "check": "coax/web/tool.sh metaverse-engine/tools/format-profile.coax proto/aethyr/fact-state-fst1.json",
-  "codec": "metaverse-engine/state/codec.coax",
+  "check": "coax/web/tool.sh metaverse/engine/tools/format-profile.coax proto/aethyr/fact-state-fst1.json",
+  "codec": "metaverse/engine/state/codec.coax",
   "carried_by": "the fact payload of a realm's state, carried inside AESV and ACK1 envelopes; written by state_save and read by state_load",
   "magic": "FST1",
   "magic_word": 1179866161,

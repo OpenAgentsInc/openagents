@@ -62,11 +62,11 @@ protocol preserves captured character state, not every transient world event.
 A socket, an authenticated session and ownership of a character have
 different lifetimes (research doc, section 4).
 
-What works today: the live client (`everglade/client/net.coax`, evolved from
+What works today: the live client (`metaverse/everglade/client/net.coax`, evolved from
 the retired v1 quiet-socket watch shown below for historical reference) watches
 its socket and rejoins after silence.
 
-<!-- historical excerpt: apps/metaverse-web/old/v1/everglade-net.coax quiet-socket -->
+<!-- historical excerpt: metaverse/web/old/v1/everglade-net.coax quiet-socket -->
 ```jai
 // The quiet socket's watch, each frame (NET_SILENT_MS): an open socket that heard nothing for that
 // long, or one still opening after NET_OPEN_MS, is closed, said, and tried again as a closed one is.

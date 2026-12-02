@@ -9,46 +9,46 @@ the wire is `proto/openagents/voice/v1alpha1/voice.proto`.
 | Path | What it is |
 | --- | --- |
 | `metaverse/voice*.coax` | The voice engine: VAD, end of turn, barge-in, frame features and decisions, the wire codec, floor and meter authorities |
-| `metaverse/platform/voice.h`, `voice.c` | The plain-C face of the engine, shared by the voice host and the iOS app |
-| `metaverse/voice-host/host.c` | The voice host: WebSocket server, sessions, provider calls |
-| `metaverse/voice-host/speech.c` | Speech providers (`google`, `local`), agents (`gemini`, `echo`) and the per-route agent instructions |
-| `metaverse/voice-host/voice-reply.coax` | `#authority`: when a partial may stand as the final transcript, when to recognize early, where a streamed reply is cut into sentences |
-| `metaverse/voice-host/ws.c`, `wav.c` | RFC 6455 WebSocket framing and handshake; WAV reading and writing |
-| `metaverse/voice-host/client.c` | `voice-client`, the dev test client |
-| `metaverse/voice-host/fixtures/` | Three 16 kHz mono speech fixtures, made once with Google TTS |
-| `metaverse/voice-host/build.sh`, `run.sh`, `test.sh` | Build, run, test |
+| `metaverse/worlds/platform/voice.h`, `voice.c` | The plain-C face of the engine, shared by the voice host and the iOS app |
+| `metaverse/worlds/voice-host/host.c` | The voice host: WebSocket server, sessions, provider calls |
+| `metaverse/worlds/voice-host/speech.c` | Speech providers (`google`, `local`), agents (`gemini`, `echo`) and the per-route agent instructions |
+| `metaverse/worlds/voice-host/voice-reply.coax` | `#authority`: when a partial may stand as the final transcript, when to recognize early, where a streamed reply is cut into sentences |
+| `metaverse/worlds/voice-host/ws.c`, `wav.c` | RFC 6455 WebSocket framing and handshake; WAV reading and writing |
+| `metaverse/worlds/voice-host/client.c` | `voice-client`, the dev test client |
+| `metaverse/worlds/voice-host/fixtures/` | Three 16 kHz mono speech fixtures, made once with Google TTS |
+| `metaverse/worlds/voice-host/build.sh`, `run.sh`, `test.sh` | Build, run, test |
 
 ## Build, run, test
 
 ```sh
-metaverse/voice-host/build.sh                 # -> metaverse/voice-host/build/voice-host, voice-client
-metaverse/voice-host/run.sh                   # Google speech + Gemini on 127.0.0.1:8787
-metaverse/voice-host/run.sh --offline         # local speech + echo agent, no network
-metaverse/voice-host/test.sh                  # offline cases, then the live Google cases
-metaverse/voice-host/test.sh --offline        # offline cases only
+metaverse/worlds/voice-host/build.sh                 # -> metaverse/worlds/voice-host/build/voice-host, voice-client
+metaverse/worlds/voice-host/run.sh                   # Google speech + Gemini on 127.0.0.1:8787
+metaverse/worlds/voice-host/run.sh --offline         # local speech + echo agent, no network
+metaverse/worlds/voice-host/test.sh                  # offline cases, then the live Google cases
+metaverse/worlds/voice-host/test.sh --offline        # offline cases only
 ```
 
 Talk to a running host with a fixture:
 
 ```sh
-metaverse/voice-host/build/voice-client --out /tmp/reply.wav metaverse/voice-host/fixtures/hello-foreman.wav
+metaverse/worlds/voice-host/build/voice-client --out /tmp/reply.wav metaverse/worlds/voice-host/fixtures/hello-foreman.wav
 afplay /tmp/reply.wav
 ```
 
 `build.sh` uses only what's on the Mac: it builds `coax/bin/coax` if it is
 missing or stale (the same way `apps/ios/generate.sh` does),
-compiles each `metaverse/voice*.coax` and `metaverse/voice-host/*.coax` to a C library with
+compiles each `metaverse/voice*.coax` and `metaverse/worlds/voice-host/*.coax` to a C library with
 `coax c FILE --library --header` (`voice.coax` becomes `VoiceEngine.c/.h`,
 because `Voice.h` would match `voice.h` on a case-insensitive disk; the others
-are `VoiceWire`, `VoiceFloor`, `VoiceMeter`, `VoiceReply`, `VoiceAsr`), compiles `metaverse/platform/voice.c` over
+are `VoiceWire`, `VoiceFloor`, `VoiceMeter`, `VoiceReply`, `VoiceAsr`), compiles `metaverse/worlds/platform/voice.c` over
 them, and links the host against libcurl from the macOS SDK, Psionic's
 Whisper and Psionic's Parakeet. On Linux it uses an existing `coax/bin/coax`,
 takes libcurl and OpenSSL from the system or from Nix, and builds without
 Whisper (which does not build there yet); Parakeet runs on CUDA (an NVIDIA
 GPU) or, when named, the CPU. The client
-also links the OpenAgents Metaverse Engine's spoken-request gate (`metaverse-engine/audio/voice.coax`). `#authority`
+also links the OpenAgents Metaverse Engine's spoken-request gate (`metaverse/engine/audio/voice.coax`). `#authority`
 files run their checks inside `coax c`, so a failing check stops the build.
-Outputs go to `metaverse/voice-host/build/` (ignored by git).
+Outputs go to `metaverse/worlds/voice-host/build/` (ignored by git).
 
 ## Credentials
 
@@ -80,7 +80,7 @@ A real iPhone has no default voice host yet (none is deployed). On the same
 Wi-Fi, run the host on every interface and point the phone at the Mac:
 
 ```sh
-metaverse/voice-host/run.sh --listen 0.0.0.0:8787
+metaverse/worlds/voice-host/run.sh --listen 0.0.0.0:8787
 ```
 
 On the phone, enter the Grid, long-press the microphone at the top left and enter
@@ -264,9 +264,9 @@ during that gap went unnoticed by the client.
 ### Parakeet: local recognition
 
 ```sh
-metaverse/voice-host/build/voice-host --recognizer parakeet --synthesizer local --agent echo \
+metaverse/worlds/voice-host/build/voice-host --recognizer parakeet --synthesizer local --agent echo \
   [--parakeet-model DIR] [--parakeet-device gpu|cpu]
-coax/web/tool.sh metaverse/voice-host/parakeet-check.coax [MODEL_DIR [CASE]]   # recorded audio only
+coax/web/tool.sh metaverse/worlds/voice-host/parakeet-check.coax [MODEL_DIR [CASE]]   # recorded audio only
 ```
 
 One model is opened at start and stays resident: the pinned
@@ -278,7 +278,7 @@ unless `--parakeet-device cpu`: Metal on macOS, CUDA on Linux. An
 unavailable device is a refusal, never a fallback. Audio never leaves the
 machine, and the free tier is metered as for any recognizer.
 
-[`metaverse/voice-asr.coax`](../../metaverse/voice-asr.coax) (`#authority`, zero
+[`metaverse/worlds/voice-asr.coax`](../../metaverse/worlds/voice-asr.coax) (`#authority`, zero
 surviving mutants) makes every decision; `host.c` and `speech.c` only move
 bytes, run threads and call the engine:
 
@@ -303,9 +303,9 @@ bytes, run threads and call the engine:
   engine's audio, features and text; the weights stay.
 
 To a realm, a final transcript is the answer to the hold that asked for it:
-[`metaverse-engine/audio/voice.coax`](../../metaverse-engine/audio/voice.coax) passes it through the Metaverse Engine's event
+[`metaverse/engine/audio/voice.coax`](../../metaverse/engine/audio/voice.coax) passes it through the Metaverse Engine's event
 gate (once, only in its epoch, and replayable). `voice-client --hold --engine`
-does what a realm does, and `metaverse-engine/examples/hold-to-talk.coax` shows the gate
+does what a realm does, and `metaverse/engine/examples/hold-to-talk.coax` shows the gate
 alone. Measured on coderos-4080 with CUDA (RTX 4080): the transcript arrives
 76 to 121 ms after the end of a 2.4 to 6.5 s turn, and 297 ms after a 21.5 s
 turn; the host opens the model in about 9 s

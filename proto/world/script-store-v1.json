@@ -2,7 +2,7 @@
  "profile": "world-scripts-v1",
  "version": 1,
  "title": "A world's stored scripts v1: the list (world.scripts.v1), a refusal, the reports and a done",
- "check": "coax/web/tool.sh metaverse-engine/tools/script-store-profile.coax proto/world/script-store-v1.json",
+ "check": "coax/web/tool.sh metaverse/engine/tools/script-store-profile.coax proto/world/script-store-v1.json",
  "spec": "docs/protocol/world-scripts-v1.md",
  "schema": "world.scripts.v1",
  "schemas": ["world.scripts.v1","world.script.refusal.v1","world.script.reports.v1","world.script.done.v1"],

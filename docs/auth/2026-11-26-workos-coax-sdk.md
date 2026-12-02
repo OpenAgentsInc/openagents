@@ -90,7 +90,7 @@ code is already built and running across our backend and native apps:
 | Surface | What is built today | Key files in `openagents` |
 | --- | --- | --- |
 | Backend API (`oa-api`) | Opaque sessions (`__Host-oa_session`, `oa_at_`, `oa_rt_`), email 6-digit code + same-browser link (Resend), Nostr NIP-98/07/46 + phone QR, WebAuthn passkeys (`#13215`), P-256 device-bound refresh `OA-Device-Proof` (`#13216`), agent accounts & `oa_key_` grants (`#13211`), 72h delayed recovery & freeze/merge/export/delete (`#13214`), multi-site origin allowlist (`OA_API_SITE_ORIGINS` for `gamebuilder.org`), push security notices (`#13233`) | `coax/web/api/auth.c`, `auth-policy.coax`, `auth-seal.coax`, `auth-wire.coax`, `passkeys.c`, `passkey-policy.coax`, `passkey-verify.coax`, `auth-device.c`, `auth-device-policy.coax`, `agents.c`, `agent-policy.coax`, `auth-recover.c`, `auth-life.c` |
-| Web (`openagents-web`) | Custom GPU-rendered Coax `/login` and `/login/email` compiled to Wasm (`wasm32-wasip1`), browser `key.js` for NIP-07/WebAuthn, `host.js` + `http-requests.js` | `apps/metaverse-web/login.coax`, `apps/metaverse-web/login-face.c`, `coax/web/http-requests.js` |
+| Web (`openagents-web`) | Custom GPU-rendered Coax `/login` and `/login/email` compiled to Wasm (`wasm32-wasip1`), browser `key.js` for NIP-07/WebAuthn, `host.js` + `http-requests.js` | `metaverse/web/login.coax`, `metaverse/web/login-face.c`, `coax/web/http-requests.js` |
 | Shared App Login | Pure effect-free Coax login state machine and GPU form card | `apps/shared/app-login.coax`, `apps/shared/app-login-flow.coax`, `apps/shared/app/login/{flow,service,card,bridge}.coax`, `apps/shared/login/screen.coax` |
 | iOS & macOS (`openagents-ios`, `openagents-desktop`) | Shared Swift `AppAuth` + Secure Enclave `DeviceKeys` + `KitPasskey`. iOS stores tokens in Keychain (`AfterFirstUnlockThisDeviceOnly`); macOS stores tokens and enclave blob in `0600` files under `~/.openagents/desktop/` to avoid repeated Keychain prompts on rebuilt dev binaries | `apps/shared/host/apple/AppAuth.swift`, `apps/shared/host/apple/DeviceKey.swift`, `apps/shared/native/NativeLogin.swift`, `apps/openagents-desktop/Account.swift` |
 | Android | JNI C adapter driving `app-login-flow.coax`, `oa_https`, Keystore AES-256-GCM encrypted `0600` files, Hardware Keystore P-256 device key | `apps/shared/host/android/app-login.c`, `apps/shared/host/android/app-login-unit.coax`, `apps/shared/host/android/device-key.c` |
@@ -480,7 +480,7 @@ mobile, and desktop (PublicClient PKCE sending WorkOS RS256 JWTs directly to `oa
 
 ### Option C — Headless Custom UI on WorkOS APIs
 
-Keep our existing GPU/DOM Coax login UI (`apps/metaverse-web/login.coax`,
+Keep our existing GPU/DOM Coax login UI (`metaverse/web/login.coax`,
 `apps/shared/app/login/flow.coax`) with **no Hosted AuthKit redirect**, replacing Resend +
 our own code table with WorkOS `createMagicAuth` + `authenticateWithMagicAuth` (and
 `getAuthorizationUrl` only for Enterprise SSO / OAuth), modeled on

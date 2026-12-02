@@ -12,7 +12,7 @@ package openagents.api.v1alpha1;
 // "unknown"). What the C writes goes through coax/web/api/worldbuilder-wire.coax; the 200 of
 // POST /api/worldbuilder/act is SQL's (worldbuilder.lines, migrations/0159_worldbuilder_layer.sql).
 
-// POST /api/worldbuilder/act, the request: the page's turn (apps/metaverse-web/worldbuilder.coax
+// POST /api/worldbuilder/act, the request: the page's turn (metaverse/web/worldbuilder.coax
 // build_act). The route never reads it; it is handed to the model as the user's turn.
 message WorldbuilderActRequest {
   optional string text = 1 [json_name = "text"];

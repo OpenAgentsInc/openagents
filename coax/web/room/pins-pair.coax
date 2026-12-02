@@ -1,17 +1,17 @@
 // Hold this commit's room to production's page, by their pins (#13408;
 // docs/protocol/everglade-previous-pins.md). A release moves its rooms before its page, so the room
 // of this commit must seat the page production serves: that page's engine, rules and content pin are
-// this build's own, or the release before's that it names (everglade/shared/pins-prev.coax), and the
+// this build's own, or the release before's that it names (metaverse/everglade/shared/pins-prev.coax), and the
 // content tables behind that pin are the bytes this build holds for it. A pin raised twice in one
 // release, or raised without the release before's value kept, fails here.
 //   coax/web/tool.sh coax/web/room/pins-pair.coax PROD_WIRE PROD_TABLES [NAME]
-//     PROD_WIRE     production's everglade/shared/everglade-wire.coax
-//     PROD_TABLES   production's everglade/content/everglade.content ("-": it has none)
+//     PROD_WIRE     production's metaverse/everglade/shared/everglade-wire.coax
+//     PROD_TABLES   production's metaverse/everglade/content/everglade.content ("-": it has none)
 //     NAME          what to call production in the report (its commit)
 //   Run from the root of this commit; coax/remote/check.sh e2 PROD runs it as "e2 prev-pins".
 #import "Basic";
-#load "../../../everglade/shared/pins-prev.coax";
-#load "../../../everglade/model/content.coax";
+#load "../../../metaverse/everglade/shared/pins-prev.coax";
+#load "../../../metaverse/everglade/model/content.coax";
 #load "../../lib/sys/tool.coax";
 #load "../../lib/sys/fs.coax";
 
@@ -76,8 +76,8 @@ tool_main :: () -> int #export_c #effects(all) {
   }
   prod := WirePins.{engine = pe, rules = pr, content = pprev_pin(pc, prev)};
   // this build's tables and the ones it keeps
-  raw: [CT_BODY] u8; n := fs_read("everglade/content/everglade.content", raw[..]); d: [1] ContentDoc;
-  was: [CT_BODY] u8; wn := fs_read("everglade/content/everglade.previous.content", was[..]); w: [1] ContentDoc;
+  raw: [CT_BODY] u8; n := fs_read("metaverse/everglade/content/everglade.content", raw[..]); d: [1] ContentDoc;
+  was: [CT_BODY] u8; wn := fs_read("metaverse/everglade/content/everglade.previous.content", was[..]); w: [1] ContentDoc;
   if n <= 0 || !ct_read(d[..], cast(string) raw[0..<n]) || !ec_ok(d[..]) { print("pins-pair: this commit's content tables do not read\n"); return 1; }
   kept := 0;
   if wn > 0 && ct_read(w[..], cast(string) was[0..<wn]) && ec_ok(w[..]) && ct_doc_name(w[..]) == ct_doc_name(d[..]) && pprev_rev_before(d[0].rev, w[0].rev) { kept = w[0].rev; }
@@ -86,9 +86,9 @@ tool_main :: () -> int #export_c #effects(all) {
   same_before := pn == 0 || (wn > 0 && cast(string) praw[0..<pn] == cast(string) was[0..<wn]);
   why := pp_serves(own, before, prod, same_own, same_before);
   print("pins-pair: % says engine % rules % content %; this room is % % % and also seats % % %\n", name, prod.engine, prod.rules, prod.content, own.engine, own.rules, own.content, before.engine, before.rules, before.content);
-  if why == 1 { print("pins-pair: FAILED. This room refuses %'s page: its pins are neither this build's nor the release before's. Keep the value production runs (everglade/shared/pins-prev.coax PPREV_SERVES; the tables: content-check --keep), one raise a release. docs/protocol/everglade-previous-pins.md\n", name); }
+  if why == 1 { print("pins-pair: FAILED. This room refuses %'s page: its pins are neither this build's nor the release before's. Keep the value production runs (metaverse/everglade/shared/pins-prev.coax PPREV_SERVES; the tables: content-check --keep), one raise a release. docs/protocol/everglade-previous-pins.md\n", name); }
   if why == 2 { print("pins-pair: FAILED. %'s content tables are revision % with other bytes than this commit's revision %: tables changed without a new revision\n", name, prev, d[0].rev); }
-  if why == 3 { print("pins-pair: FAILED. everglade/content/everglade.previous.content is not the tables % runs at revision %: a seat on that page would play by rows it does not have\n", name, prev); }
+  if why == 3 { print("pins-pair: FAILED. metaverse/everglade/content/everglade.previous.content is not the tables % runs at revision %: a seat on that page would play by rows it does not have\n", name, prev); }
   if why == 0 { print("pins-pair: holds\n"); }
   return ifx why == 0 then 0 else 1;
 }

@@ -1,11 +1,11 @@
 # Appendix A. A fantasy HUD
 
 > **Status: partly implemented.** The style is in
-> [`metaverse-engine/ui/hud-style.coax`](../../metaverse-engine/ui/hud-style.coax). Everglade's HUD
+> [`metaverse/engine/ui/hud-style.coax`](../../metaverse/engine/ui/hud-style.coax). Everglade's HUD
 > parts are in
-> [`everglade/hud/parts.coax`](../../everglade/hud/parts.coax),
+> [`metaverse/everglade/hud/parts.coax`](../../metaverse/everglade/hud/parts.coax),
 > and its renderer is in
-> [`everglade/scene/charactercreator.coax`](../../everglade/scene/charactercreator.coax).
+> [`metaverse/everglade/scene/charactercreator.coax`](../../metaverse/everglade/scene/charactercreator.coax).
 > [HUD styles](../../docs/metaverse/hud-styles.md) is the reference.
 > This appendix names functions and has no source listings yet.
 
@@ -41,7 +41,7 @@ exactly as before.
 - **Two faces.** Spectral Medium sets numbers and lines. Cinzel at weight 600
   sets names, places, tabs and buttons. Both are under the SIL Open Font
   License, and their licences sit beside them in
-  `apps/metaverse-web/realms/everglade2/assets/fonts/`. The host draws both
+  `metaverse/web/realms/everglade2/assets/fonts/`. The host draws both
   into one atlas, in its red and green channels.
 - **The world's HUD.** Everglade II shows a portrait plate at the top left
   (name, class, level, health, AC, spell slots and conditions), a round map at
@@ -64,22 +64,22 @@ exactly as before.
   corner, the plaque gets smaller and puts the control over the rate on two
   lines. When even that does not fit, it sits at the right edge just above the
   bar's end and above any words said over the bar. In the studio it sits clear
-  of the sheet (`e2_fps`, `everglade/hud/frame.coax` `eg_frame_badge`).
+  of the sheet (`e2_fps`, `metaverse/everglade/hud/frame.coax` `eg_frame_badge`).
 
 ## The checks
 
-In `metaverse-engine/ui/hud-style.coax`:
+In `metaverse/engine/ui/hud-style.coax`:
 
 - The style named `"fantasy"` is FANTASY, and anything else is SCIFI.
 - A tray leaves each slot's picture clear.
 
-In `everglade/scene/charactercreator.coax`:
+In `metaverse/everglade/scene/charactercreator.coax`:
 
 - `#test "eg portrait: a plate with the name, the class, health and AC; nothing
   it does not know"`.
 - `#test "eg map: you in the middle, ahead up; the clock reads the day"`.
 
-In `everglade/client/create.coax`:
+In `metaverse/everglade/client/create.coax`:
 
 - `#test "create: the wardrobe fits a phone held either way and a desktop, a
   finger's size, clear of you"`.

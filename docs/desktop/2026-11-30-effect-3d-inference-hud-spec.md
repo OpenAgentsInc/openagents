@@ -10,10 +10,10 @@
 
 **Related Specifications & Ground-Truth References:**  
 - [Psionic Inkling 2 Mini in OpenAgents Electron Desktop](2026-11-30-electron-psionic-inkling-2-mini-spec.md) *(implemented today across `f026c3e3e9`–`719c91c05f`)*  
-- [The Grid (Metaverse Engine Ch. 56)](../../books/metaverse-engine/ch056-the-grid.md) & [metaverse/grid.coax](../../metaverse/grid.coax)  
-- [Metaverse Engine HUD Library & Reference Study](../metaverse/2026-11-01-hud-library.md), [HUD Styles](../metaverse/hud-styles.md), & [hud-frame.coax](../../metaverse-engine/ui/hud-frame.coax)  
-- [Pylon Bay & Connected Node Geometry](../../apps/metaverse-web/newland.coax) & [Analytical SDF Stroke Shader](../../apps/metaverse-web/projects.coax)  
-- [Display Post-Processing & Bloom](../../metaverse-engine/render/shade/post.coax)  
+- [The Grid (Metaverse Engine Ch. 56)](../../books/metaverse-engine/ch056-the-grid.md) & [metaverse/worlds/grid.coax](../../metaverse/worlds/grid.coax)  
+- [Metaverse Engine HUD Library & Reference Study](../metaverse/2026-11-01-hud-library.md), [HUD Styles](../metaverse/hud-styles.md), & [hud-frame.coax](../../metaverse/engine/ui/hud-frame.coax)  
+- [Pylon Bay & Connected Node Geometry](../../metaverse/web/newland.coax) & [Analytical SDF Stroke Shader](../../metaverse/web/projects.coax)  
+- [Display Post-Processing & Bloom](../../metaverse/engine/render/shade/post.coax)  
 - [Inkling 2 Mini Metal 4 Engineering Report](../../psionic/docs/targets/inkling-metal-report.md) & [Inkling 2 Mini Target Spec](../../psionic/docs/targets/inkling.md)  
 - [`@openagentsinc/effect-3d` Package README](../../web/packages/effect-3d/README.md)  
 
@@ -50,12 +50,12 @@ This specification defines how to evolve both halves into a signature OpenAgents
 
 This system inherits its exact visual grammar from four battle-tested artifacts already in the repository rather than inventing a generic sci-fi theme:
 
-### 2.1 The Grid Spatial Grammar (`metaverse/grid.coax`, `ch056-the-grid.md`)
+### 2.1 The Grid Spatial Grammar (`metaverse/worlds/grid.coax`, `ch056-the-grid.md`)
 - **Pure dark void:** `#000000` canvas ground inside `#09090a` Institute Noir pane chrome (`apps/desktop/src/main/windows/defaults.ts`).
 - **World-space architectural floor grid:**
   - Minor lines every **`4.0` world units** (`light = 0.24`), major "street" lines every **`24.0` units** (`((i % 6) + 6) % 6 == 3`, `light = 0.55`).
   - Smooth radial distance fog from **`FOG_START = 6.0`** to **`FOG_END = 110.0`** (`1 - smoothstep(6, 110, d)`), pushed outward proportionally when the camera pulls up into tactical overview (`reach = max(0, |eye - target| - 6.0)`), producing a clean luminous disc floating in black space.
-- **Dark-core, bright-edge architecture (`metaverse/grid.coax:236-237`):**
+- **Dark-core, bright-edge architecture (`metaverse/worlds/grid.coax:236-237`):**
   - Solid 3D structures draw depth-writing near-black matte faces (`FACE_SHADE = 0.008` linear) edged by crisp illuminated wireframe strokes (`EDGE_SHADE = 0.35..0.94`).
   - Depth occlusion keeps complex multi-layer transformer stacks, expert grids, and connected pylons optically razor-sharp without transparent wireframe clutter.
 
@@ -66,7 +66,7 @@ Instead of thin, aliased 1-pixel `line-list` primitives (which WebGPU caps at 1 
   - **Crisp core:** `core = 1.0 - smoothstep(coreRadius - 0.5, coreRadius + 0.6, d)`
   - **Exponential halo:** `halo = exp(-5.0 * pow(d / glowRadius, 2.0)) * 0.28`
   - **Endpoint feathering + dash/pulse modulation:** Supports solid architectural edges, dashed draining/backpressure states, and traveling Gaussian pulse packets along conduits.
-- **Post-Processing Chain (`metaverse-engine/render/shade/post.coax`):**
+- **Post-Processing Chain (`metaverse/engine/render/shade/post.coax`):**
   - Render 3D world to `rgba16float` HDR offscreen target.
   - **Quadratic-knee bloom extraction:** `threshold = 0.85`, `knee = 0.25` (exact formula from `metaverse_style_bloom_share`), 4-level separable Kawase/dual-filter blur pyramid, additive mix `amount = 0.26..0.32`.
   - **Tone mapping & black floor:** Exponential display curve `1 - exp(-c * exposure)` (`exposure = 1.35`) with optional subtle black lift (`0.015` for seamless `#09090a` pane blend).
@@ -91,7 +91,7 @@ Instead of thin, aliased 1-pixel `line-list` primitives (which WebGPU caps at 1 
 - Bright L-shaped corner bracket arms at top-left and bottom-right (`arm = min(22 * dpr, width * 0.25)`, short return = `0.6 * arm`).
 - **Four perceptual levels** (from `2026-11-01-hud-library.md`): (1) dim construction lattice, (2) secondary labels & rules, (3) bright primary data/geometry, (4) selected/active focus emphasis.
 
-### 2.4 Pylon & Connected-Node Iconography (`apps/metaverse-web/newland.coax:844-1015`)
+### 2.4 Pylon & Connected-Node Iconography (`metaverse/web/newland.coax:844-1015`)
 Pylons are the canonical 3D representation of inference compute in OpenAgents:
 - **Sloped Plinth (`PLINTH = 0.12`):** Stepped pyramidal base anchoring every compute node onto The Grid; concentric perimeter rings visualize memory/VRAM allocation (`weights`, `kv`, `scratch`, `headroom`).
 - **Hardware Archetype Silhouettes:**
@@ -337,7 +337,7 @@ A stark black-and-white tactical diorama on The Grid showing the entire live req
   - Perimeter ring meter showing active context fill against `effectiveContextTokens` (`8K / 16K / 32K`) with a crisp tick mark at the **65% KV-preserving observation-mask threshold** (`7495378cc4`).
   - **Tool Outrigger Pads** radiating off the hub (`Read`, `Edit`, `Bash`, `Grep`, `Search`) that flare bright white/cyan with round-trip beam pulses whenever `command` or `view` events execute.
   - **Subagent Constellation Ring:** Every live subagent tracked by `OpenAgentsEngine` (`612c98c51b`) spawns an orbiting `subagent` mini-pylon tethered to the hub; clicking it highlights or opens its transcript!
-- **Electron Browser Terminal (`x = +12`):** Echoes `metaverse/grid.coax`'s iconic Pylon terminal (desk + screen monolith). Incoming packets trigger glowing scan sweeps across the miniature wireframe screen and radiate expanding **floor receipt rings** on turn completion.
+- **Electron Browser Terminal (`x = +12`):** Echoes `metaverse/worlds/grid.coax`'s iconic Pylon terminal (desk + screen monolith). Incoming packets trigger glowing scan sweeps across the miniature wireframe screen and radiate expanding **floor receipt rings** on turn completion.
 - **Horizon Cloud Spire (`z = -14`):** Shows `Gemini 4 Neon` remote gateway; when `HybridOffloadRouter` routes System-One background tasks locally at `$0.00` vs. cloud USD credits, directional beams light up honestly between the Hub, Local Pylon, and Cloud Spire.
 
 #### Tier 2 (`2 · LOOP CORE`): Looped MoE Transformer Macro-Architecture
@@ -624,7 +624,7 @@ Because the primary local target is running a **17.6 GB looped MoE model (`psion
 ### Phase 1 — `@openagentsinc/effect-3d` Sci-Fi HUD & Grid Graphics Primitives (`v0.2.0`)
 **Target:** `web/packages/effect-3d/`  
 **Deliverables:**
-- [ ] Upgrade `src/gpu.ts` + add `src/render-graph.ts`: multi-pass HDR `rgba16float` render graph, quadratic-knee `BloomPass` matching `metaverse-engine/render/shade/post.coax`, exponential tone mapping, straight-alpha `HudOverlayPass`, and on-demand `PickPass`.
+- [ ] Upgrade `src/gpu.ts` + add `src/render-graph.ts`: multi-pass HDR `rgba16float` render graph, quadratic-knee `BloomPass` matching `metaverse/engine/render/shade/post.coax`, exponential tone mapping, straight-alpha `HudOverlayPass`, and on-demand `PickPass`.
 - [ ] Add `src/stroke.ts`: GPU-instanced analytical SDF glowing stroke renderer (3D & 2D, solid/dashed/pulse, near-plane clipped).
 - [ ] Add `src/prefabs/{grid-plane,monolith,pylon,node-graph,tensor-viz}.ts`: `<GridPlane>`, `<MonolithBox>`, `<PylonMesh>` (`unified`/`gpu`/`cpu`/`cloud`/`subagent` + beam + climbing spark + floor receipt rings), `<NodeGraph>` + `<DataConduit>`, `<TensorMatrix>`, `<ExpertField>`, `<AttentionArcs>`, `<RingCylinder>`, `<BarSpectrum>`.
 - [ ] Add `src/hud.ts` & `src/msdf-text.ts`: `GRID_MONOCHROME_THEME` / `GRID_CYAN_ACCENT_THEME`, `<HudFrame>` (6-edge 45° cuts + bright corner arms), `<Reticle>`, `<TelemetryTrace>`, `<SegmentedMeter>`, `<LeaderCallout>`, and bundled monochrome `<MsdfText>`.

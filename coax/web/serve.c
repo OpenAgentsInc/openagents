@@ -44,18 +44,18 @@
 //
 // A world's routes (/api/worlds/..., the browser editor's E4, #13413) are answered here on the dev
 // server for Splice Bots, so a page, a second tab, the CLI and `coax drive` share one world before anything is
-// deployed (any other world, a realm's, goes to the API with --api, #13496): the request goes to the world's own tool (metaverse/splice-bots/tools/world-local.coax: the
+// deployed (any other world, a realm's, goes to the API with --api, #13496): the request goes to the world's own tool (metaverse/worlds/splice-bots/tools/world-local.coax: the
 // API's rules and Splice's own check, with files under APP_DIR/build/.worlds for rows), and a saved
 // write is told to every tab. --static serves none of it.
 //
 // A world's imported assets (/api/worlds/ID/assets..., the editor's E11, #13420) are answered here
-// too: a dropped file is packed by the world's asset tool (metaverse/splice-bots/tools/asset-local.coax,
+// too: a dropped file is packed by the world's asset tool (metaverse/worlds/splice-bots/tools/asset-local.coax,
 // the editor's importer under the realm's limits), the pack and the file are kept by content hash
 // under APP_DIR/build/.worlds, and every tab is told the pack's new hash ("asset"), so each fetches
 // it again and swaps it in. --static serves none of it (assets_local has the rules).
 //
 // A realm's code from the browser (the editor's E12, #13421) is answered here and nowhere else:
-// POST /coaxial/code (realm.code.v1, metaverse-engine/editor/code-wire.coax) lists, reads and
+// POST /coaxial/code (realm.code.v1, metaverse/engine/editor/code-wire.coax) lists, reads and
 // writes one of the page's own realm sources, and a save answers with the compiler's check of it.
 // --static and the realm origin have no such route (code_local has the rules).
 //
@@ -88,7 +88,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "../../metaverse/voice-host/ws.h"
+#include "../../metaverse/worlds/voice-host/ws.h"
 #include "http-range.h"
 #include "http-gzip.h"
 #include "sha256-kernel.h"
@@ -568,7 +568,7 @@ static void proxy_api(client *c) {
   inet_pton(AF_INET, "127.0.0.1", &a.sin_addr);
   if (fd < 0 || connect(fd, (struct sockaddr *)&a, sizeof a)) {
     if (fd >= 0) close(fd);
-    static const char down[] = "{\"error\":\"The local API isn't running. Stop this dev server and start it again with coax/web/serve.sh apps/metaverse-web, which starts the API.\"}";
+    static const char down[] = "{\"error\":\"The local API isn't running. Stop this dev server and start it again with coax/web/serve.sh metaverse/web, which starts the API.\"}";
     respond(c->fd, 502, "Bad Gateway", "application/json", down, sizeof down - 1); drop(c); return;
   }
   send_all(fd, c->buf, c->n);
@@ -702,7 +702,7 @@ static void handle_request(client *c) {
   if (api_port && sscanf(c->buf, "%7s %1023s", method, url) == 2 && !strncmp(url, "/api/", 5)) { proxy_api(c); return; }
   // No API behind this server (--api not given, or --static): the chat and the editor's agent say what to run (#13463).
   if (!api_port && sscanf(c->buf, "%7s %1023s", method, url) == 2 && !strncmp(url, "/api/chat/", 10)) {
-    static const char none[] = "{\"error\":\"This dev server has no API behind it, so we can't reach a model. Start it with coax/web/serve.sh apps/metaverse-web, which starts the API.\"}";
+    static const char none[] = "{\"error\":\"This dev server has no API behind it, so we can't reach a model. Start it with coax/web/serve.sh metaverse/web, which starts the API.\"}";
     respond(c->fd, 503, "Service Unavailable", "application/json", none, sizeof none - 1); drop(c); return;
   }
   if (local_port && sscanf(c->buf, "%7s %1023s", method, url) == 2 && !strncmp(url, "/local/", 7)) { proxy_local(c, url); return; }

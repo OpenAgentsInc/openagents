@@ -4,7 +4,7 @@
 #load "../account-chat-wire.coax";
 #load "../chat-history-wire.coax";
 #load "../../../lib/agent/accounts/wire.coax";
-#load "../../../../metaverse-engine/editor/world-edit.coax";
+#load "../../../../metaverse/engine/editor/world-edit.coax";
 
 chh_world_checks :: (t:[]Ap,account:string,auth:string,player:string) {
  // This grant belongs only to the disposable test database. Binding a player

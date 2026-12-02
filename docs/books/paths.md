@@ -156,9 +156,9 @@ python3 scripts/book_routes.py --route aethyr-core-replay \
 ```
 
 Exact expected outputs are
-[frame-rates](../../metaverse-engine/fixtures/frame-rates.out),
-[one-press](../../metaverse-engine/fixtures/one-press.out) and
-[replay-a-walk](../../metaverse-engine/fixtures/replay-a-walk.out). The replay prints
+[frame-rates](../../metaverse/engine/fixtures/frame-rates.out),
+[one-press](../../metaverse/engine/fixtures/one-press.out) and
+[replay-a-walk](../../metaverse/engine/fixtures/replay-a-walk.out). The replay prints
 `3581155823` for both recorded and replayed session digests, and reports the
 planted fault's first divergence at step 150. The clock fixture also shows
 an eight-step stall cap; the input fixture shows one press consumed over
@@ -167,15 +167,15 @@ frames containing zero, two and one simulation steps.
 Read Coax chapters 11 and 16, then Metaverse Engine chapters 1–5. Continue through
 the Metaverse Engine 6–10 for entities, queries, ground/collision, walking and camera
 composition. Existing consumers such as
-[Grid walking](../../metaverse/gridwalk.coax) adopt particular shared components;
+[Grid walking](../../metaverse/worlds/gridwalk.coax) adopt particular shared components;
 these terminal examples do not migrate a whole realm.
 
 This route does not start the browser or qualify a rendered/playable Grid,
 general rigid-body solver, live audio or Forge artifact. Existing native/Wasm
 replay parity has a separate harness and retained evidence, including the
-[chapter 9 record](../../metaverse-engine/tests/book-chapter9-qualification.json).
+[chapter 9 record](../../metaverse/engine/tests/book-chapter9-qualification.json).
 Follow the [playable-engine milestones](completion.md#the-metaverse-engine-a-complete-playable-engine-route)
-and the [web app guide](../../apps/metaverse-web/README.md) for those distinct
+and the [web app guide](../../metaverse/web/README.md) for those distinct
 integrations; a CPU replay pass does not promote them.
 
 ## Run an original model

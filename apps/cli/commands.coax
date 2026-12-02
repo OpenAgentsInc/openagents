@@ -1,9 +1,9 @@
 #load "../../coax/lib/json/json.coax";
 // Realm policies and catalogue share one source unit: the CLI stays within
 // the existing 128-unit compiler profile. The Forge arithmetic stays shared.
-#load "../../metaverse-engine/editor/edit.coax";
-#load "../../metaverse-engine/editor/spec.coax";   // a realm's spec lines: one reader
-#load "../../metaverse-engine/editor/board.coax";   // the builder's board lines: one reader
+#load "../../metaverse/engine/editor/edit.coax";
+#load "../../metaverse/engine/editor/spec.coax";   // a realm's spec lines: one reader
+#load "../../metaverse/engine/editor/board.coax";   // the builder's board lines: one reader
 #authority;
 
 #test "CLI reply revisions require a complete JSON object or a bounded revision line" {
@@ -215,7 +215,7 @@ cli_plan_board :: (text: string, on: [] bool) -> PlanBoard #effects(all) {
   b: PlanBoard;
   at := 0;
   while true {
-    l := editor_board_line(text, at); at = l.next;   // metaverse-engine/editor/board.coax, the board's one reader
+    l := editor_board_line(text, at); at = l.next;   // metaverse/engine/editor/board.coax, the board's one reader
     if l.kind == BOARD_END { break; }
     if l.kind == BOARD_PLAN && l.line.count > 5 { b.plan = cli_count(editor_board_text(l), 1, 999999999); }
     if b.rows < 0 { continue; }
@@ -363,7 +363,7 @@ cli_edit_read_moves :: (spec: string, d: [] EditorDoc) -> bool #effects(all) {
   next: [1] EditorDoc; editor_reset(next[..], d[0].rev);
   at := 0;
   while true {
-    l := editor_spec_line(spec, at); at = l.next;   // metaverse-engine/editor/spec.coax, the spec's one reader
+    l := editor_spec_line(spec, at); at = l.next;   // metaverse/engine/editor/spec.coax, the spec's one reader
     if l.kind == SPEC_END { break; }
     if !l.flush { continue; }
     if l.kind == SPEC_SHAPED {
@@ -830,11 +830,11 @@ rc_label_ok :: (c: CliCommand) -> bool #effects(all) {
   }
   return !part;
 }
-// The page's copy of the table's tool words, apps/metaverse-web/realm/realm-tools.coax, as its text: each row's tool
+// The page's copy of the table's tool words, metaverse/web/realm/realm-tools.coax, as its text: each row's tool
 // name, effect, label and many (the chat reads a tool call through it, #13481), and its help, method, route and
 // required properties (the hosted agent on /chat declares the rows it can run from them). Bytes written, or -1
 // when it doesn't fit. apps/cli/tool-labels.coax writes it; a check below holds it to the table.
-RC_TOOLS_FILE :: "apps/metaverse-web/realm/realm-tools.coax";
+RC_TOOLS_FILE :: "metaverse/web/realm/realm-tools.coax";
 rc_tools_text :: (out: [] u8) -> int #effects(all) {
   nb: [64] u8; pb: [200] u8;
   n := editor_put(out, 0, "// Generated from REALM_COMMANDS (apps/cli/commands.coax) by\n//   coax/web/tool.sh apps/cli/tool-labels.coax --write\n// Do not edit: each realm_* MCP tool's name, effect, label and many, for the chat's tool rows (#13481), and its\n// help, method, route and required properties, for the hosted agent's tools on /chat.\n");
@@ -899,7 +899,7 @@ rc_lit :: (out: [] u8, at: int, text: string) -> int #effects(all) {
   for m: [4] string.["{foe}", "a}", "[a", "a]"] { bad.many = m; #assert !rc_label_ok(bad); }
   bad = plan; bad.label = "Set [foe {foe}]"; #assert rc_label_ok(bad);
 }
-#load "../metaverse-web/realm/realm-tools.coax" #test;
+#load "../../metaverse/web/realm/realm-tools.coax" #test;
 #test "the page's copy of the tool words is the table's (else: coax/web/tool.sh apps/cli/tool-labels.coax --write)" {
   nb: [64] u8;
   #assert REALM_TOOLS.count == REALM_COMMANDS.count;
@@ -1029,7 +1029,7 @@ rc_bound :: (kind: string) -> CliBound #effects(all) {
   if kind == "when" { return CliBound.{min=3,max=4}; }
   if kind == "lane" { return CliBound.{min=3,max=4}; }
   if kind == "key" { return CliBound.{min=1,max=64}; }
-  // an actor's plan (realm-world.coax; metaverse-engine/ai/npc-plan.coax)
+  // an actor's plan (realm-world.coax; metaverse/engine/ai/npc-plan.coax)
   if kind == "foe" { return CliBound.{min=1,max=99}; }
   if kind == "daytime" { return CliBound.{min=3,max=5}; }
   if kind == "act" { return CliBound.{min=5,max=6}; }
@@ -1037,15 +1037,15 @@ rc_bound :: (kind: string) -> CliBound #effects(all) {
   if kind == "clock" { return CliBound.{min=3,max=5}; }
   if kind == "route" { return CliBound.{min=3,max=160}; }
   if kind == "speed" { return CliBound.{min=0,max=800}; }
-  if kind == "boardspeed" { return CliBound.{min=100,max=6000}; }   // a hoverboard's speeds (metaverse-engine/action/hoverboard.coax BOARD_SPEED_*)
+  if kind == "boardspeed" { return CliBound.{min=100,max=6000}; }   // a hoverboard's speeds (metaverse/engine/action/hoverboard.coax BOARD_SPEED_*)
   if kind == "notice" { return CliBound.{min=0,max=3000}; }
-  // a world's attachments (realm-files.coax; metaverse-engine/editor/file-wire.coax)
+  // a world's attachments (realm-files.coax; metaverse/engine/editor/file-wire.coax)
   if kind == "fileid" { return CliBound.{min=16,max=16}; }
   if kind == "scope" { return CliBound.{min=5,max=7}; }
   if kind == "fname" { return CliBound.{min=1,max=100}; }
   if kind == "note" { return CliBound.{min=0,max=600}; }
   if kind == "tags" { return CliBound.{min=0,max=400}; }
-  // a world's realm scripts (realm-world.coax; metaverse-engine/script/rows.coax, store.coax)
+  // a world's realm scripts (realm-world.coax; metaverse/engine/script/rows.coax, store.coax)
   if kind == "hash" { return CliBound.{min=64,max=64}; }
   if kind == "hashes" { return CliBound.{min=64,max=CLI_SCRIPTS * 65 - 1}; }
   if kind == "sname" { return CliBound.{min=1,max=48}; }
@@ -1131,7 +1131,7 @@ rc_value :: (kind: string, value: string) -> bool #effects(all) {
   return b.max > 0 && value.count >= b.min && value.count <= b.max;
 }
 
-// The World's columns a world-set names (metaverse-engine/editor/world-edit.coax WE_COL; realm-world.coax checks they agree).
+// The World's columns a world-set names (metaverse/engine/editor/world-edit.coax WE_COL; realm-world.coax checks they agree).
 CLI_WORLD_COLUMNS :: [13] string.["x", "y", "z", "yaw", "vx", "vy", "vz", "radius", "height", "hp", "hp_max", "kind", "row"];
 #test "a world's argument kinds admit only what the wire carries" {
   #assert rc_value("cm","0") && rc_value("cm","-10000000") && rc_value("cm","10000000") && !rc_value("cm","10000001") && !rc_value("cm","1.5") && !rc_value("cm","") && !rc_value("cm","-") && !rc_value("cm","+1");
@@ -1150,7 +1150,7 @@ CLI_WORLD_COLUMNS :: [13] string.["x", "y", "z", "yaw", "vx", "vy", "vz", "radiu
   // every world row is one route, and names what it does
   for c: REALM_COMMANDS { if c.route == "world" { #assert c.method == "LOCAL" && cli_field(c.arguments,0) == "slug" && (c.verb == "world" || cli_prefix(c.verb,"world-")); } }
 }
-// An actor's plan's words (metaverse-engine/ai/npc-plan.coax NPL_WHEN, NPL_DO, NPL_ON; realm-world.coax checks they agree).
+// An actor's plan's words (metaverse/engine/ai/npc-plan.coax NPL_WHEN, NPL_DO, NPL_ON; realm-world.coax checks they agree).
 CLI_DAYTIME :: [4] string.["dawn", "day", "dusk", "night"];
 CLI_PLAN_DO :: [7] string.["stand", "dance", "sleep", "guard", "patrol", "wander", "follow"];
 CLI_PLAN_ON :: [4] string.["chase", "call", "flee", "ignore"];
@@ -1166,7 +1166,7 @@ CLI_PLAN_ON :: [4] string.["chase", "call", "flee", "ignore"];
   for w: CLI_PLAN_DO { #assert w.count >= rc_bound("act").min && w.count <= rc_bound("act").max; }
   for w: CLI_PLAN_ON { #assert w.count >= rc_bound("onnotice").min && w.count <= rc_bound("onnotice").max; }
 }
-// A world's realm scripts (metaverse-engine/script/rows.coax and store.coax; realm-world.coax checks they agree):
+// A world's realm scripts (metaverse/engine/script/rows.coax and store.coax; realm-world.coax checks they agree):
 // how many a world runs, a module's hash, and the number in a script row's FOR.
 CLI_SCRIPTS :: 8;
 cli_hash_ok :: (s: string) -> bool #effects(all) {

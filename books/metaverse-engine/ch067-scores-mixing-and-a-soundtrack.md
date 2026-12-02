@@ -1,10 +1,10 @@
 # 67. Scores, mixing and a soundtrack
 
-> Modules: [metaverse-engine/audio/score.coax](../../metaverse-engine/audio/score.coax) (buses, the reverb
-> send, automation, and the master), [metaverse-engine/audio/wav.coax](../../metaverse-engine/audio/wav.coax)
+> Modules: [metaverse/engine/audio/score.coax](../../metaverse/engine/audio/score.coax) (buses, the reverb
+> send, automation, and the master), [metaverse/engine/audio/wav.coax](../../metaverse/engine/audio/wav.coax)
 > (WAV files and the sample hash), and
-> [metaverse-engine/audio/epic.coax](../../metaverse-engine/audio/epic.coax) (the `promo-epic` score). Tool:
-> [metaverse-engine/tools/score.coax](../../metaverse-engine/tools/score.coax). Checks: `coax/bin/coax test`
+> [metaverse/engine/audio/epic.coax](../../metaverse/engine/audio/epic.coax) (the `promo-epic` score). Tool:
+> [metaverse/engine/tools/score.coax](../../metaverse/engine/tools/score.coax). Checks: `coax/bin/coax test`
 > on each module with `--library`; `coax/bin/coax mutate` on `wav.coax` (104
 > mutants, 104 killed).
 
@@ -38,7 +38,7 @@ a gain, splits it between left and right with
 share of each side to the send. It skips the samples before sample 0 and
 stops at the end of the buses.
 
-<!-- source: metaverse-engine/audio/score.coax put -->
+<!-- source: metaverse/engine/audio/score.coax put -->
 ```jai
 au_put :: (voice: [] int, start: int, amp: int, pan: int, send: int, l: [] int, r: [] int, sl: [] int, sr: [] int) {
   g := au_pan(pan);
@@ -66,7 +66,7 @@ au_put :: (voice: [] int, start: int, amp: int, pan: int, send: int, l: [] int, 
    441 samples and a gain of 0.5. An allpass spreads the echoes in time and
    leaves the frequency balance unchanged.
 
-<!-- source: metaverse-engine/audio/synth.coax comb -->
+<!-- source: metaverse/engine/audio/synth.coax comb -->
 ```jai
 au_comb :: (input: [] int, out: [] int, line: [] int, delay: int, feedback: int, damp: int) {
   for i: 0..<delay { line[i] = 0; }
@@ -95,7 +95,7 @@ A `Point` is a level, in Q16, at a sample. `au_automation` interpolates
 linearly between points. Before the first point, it returns the first level,
 and after the last point, the last level.
 
-<!-- source: metaverse-engine/audio/score.coax automation -->
+<!-- source: metaverse/engine/audio/score.coax automation -->
 ```jai
 au_automation :: (points: [] Point, i: int) -> int {
   if points.count == 0 { return AU_ONE; }
@@ -122,7 +122,7 @@ does these steps:
 It writes the frames interleaved, left then right, and returns the peak.
 Silence returns a peak of 0 and writes zeros.
 
-<!-- source: metaverse-engine/audio/score.coax master -->
+<!-- source: metaverse/engine/audio/score.coax master -->
 ```jai
 au_master :: (l: [] int, r: [] int, points: [] Point, drive: int, pcm: [] int) -> int {
   n := au_min(l.count, au_min(r.count, pcm.count / 2));
@@ -155,7 +155,7 @@ mixes, and confirms that the loudest sample of each one reaches exactly
 channel count doesn't divide the sample count, or if a sample is outside 16
 bits.
 
-<!-- source: metaverse-engine/audio/wav.coax wav -->
+<!-- source: metaverse/engine/audio/wav.coax wav -->
 ```jai
 wav_write :: (pcm: [] int, channels: int, rate: int, out: [] u8) -> int {
   if channels < 1 || rate < 1 || pcm.count % channels != 0 { return -1; }
@@ -209,7 +209,7 @@ Every patterned part enters on the first grid step at or after its section.
 The one-shots at the home land on its exact sample. The ostinato and the
 drums show how a part uses the sequencer:
 
-<!-- source: metaverse-engine/audio/epic.coax parts -->
+<!-- source: metaverse/engine/audio/epic.coax parts -->
 ```jai
   // 2. the string ostinato in 16ths from the hold, accented on the beat, panned in turn
   os := Pattern.{step = AU_SIXTEENTH, length = 8};
@@ -261,7 +261,7 @@ before the end, then a fade to 0.
 The tool renders a score to a WAV file. It never plays the file.
 
 ```shell
-coax/web/tool.sh metaverse-engine/tools/score.coax promo-epic OUT.wav
+coax/web/tool.sh metaverse/engine/tools/score.coax promo-epic OUT.wav
 ```
 
 ```text
@@ -287,12 +287,12 @@ silicon, load average about 44):
 
 ## Run it
 
-The example [`metaverse-engine/examples/promo-epic.coax`](../../metaverse-engine/examples/promo-epic.coax)
+The example [`metaverse/engine/examples/promo-epic.coax`](../../metaverse/engine/examples/promo-epic.coax)
 renders two short cuts. The first is the cut that `epic.coax`'s check
 renders in the compiler's evaluator: 3 seconds at 1,000 Hz. The second is
 6 seconds at 8,000 Hz.
 
-<!-- source: metaverse-engine/examples/promo-epic.coax example -->
+<!-- source: metaverse/engine/examples/promo-epic.coax example -->
 ```jai
 // Two cuts of promo-epic: the 1 kHz one the checks render (its hash is the one
 // epic.coax records), and a six-second one at 8 kHz. The full bed is the score tool's.
@@ -314,7 +314,7 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run metaverse-engine/examples/promo-epic.coax
+coax/bin/coax run metaverse/engine/examples/promo-epic.coax
 ```
 
 ```text

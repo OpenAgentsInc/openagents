@@ -1,6 +1,6 @@
 // The binary wire's profile, written from its table (#13278): proto/verse/everglade-session-binary-v1.json
 // is every kind's opcode, head, fields (name, type, bits, unit), an example in wire 7's text and that
-// example's bytes in hex, all from everglade/shared/wire-table.coax's WT and its one encoder. Nothing
+// example's bytes in hex, all from metaverse/everglade/shared/wire-table.coax's WT and its one encoder. Nothing
 // in the file is written by hand.
 //   coax/web/tool.sh coax/web/room/wire-table-profile.coax proto/verse/everglade-session-binary-v1.json
 //     Prints "PROFILE: profile holds" (exit 0) when the file is what the table writes now, byte for
@@ -12,7 +12,7 @@
 //   coax/web/tool.sh coax/web/room/wire-table-profile.coax --lines FILE
 //     Each line of FILE as a text frame: prints those the table has no row for (they go as kind 0).
 #import "Basic";
-#load "../../../everglade/shared/wire-table.coax";
+#load "../../../metaverse/everglade/shared/wire-table.coax";
 #load "../../lib/sys/tool.coax";
 #load "../../lib/sys/fs.coax";
 
@@ -60,7 +60,7 @@ wp_fields :: (o: [] WpOut, spec: string) {
 wp_write :: (o: [] WpOut, file: string) {
   wp_s(o, "{\n  \"identity\": \""); wp_s(o, WP_ID); wp_s(o, "\",\n");
   wp_s(o, "  \"check\": \"coax/web/tool.sh coax/web/room/wire-table-profile.coax "); wp_s(o, file); wp_s(o, "\",\n");
-  wp_s(o, "  \"spec\": \"docs/protocol/everglade-session-binary-v1.md\",\n  \"codec\": \"everglade/shared/wire-table.coax\",\n");
+  wp_s(o, "  \"spec\": \"docs/protocol/everglade-session-binary-v1.md\",\n  \"codec\": \"metaverse/everglade/shared/wire-table.coax\",\n");
   wp_s(o, "  \"generated\": \"by the check with --write, from the codec's table WT; do not edit\",\n");
   wp_s(o, "  \"text\": \"everglade-session-v7, the same table as text (wt_bin, wt_text)\",\n  \"hello_flag\": "); wp_int(o, WT_HELLO_BINARY); wp_s(o, ",\n");
   wp_s(o, "  \"frame\": \"one opcode byte, 128 + kind, then the kind's fields as bits, the highest first, zero bits to a whole byte\",\n");

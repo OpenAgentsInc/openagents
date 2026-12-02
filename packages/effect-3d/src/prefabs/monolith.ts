@@ -21,7 +21,7 @@ import {
 import type { StrokeBatch } from "../stroke.ts"
 import { GRID_ACCENT_CYAN, GRID_MONOCHROME_WHITE } from "./grid-plane.ts"
 
-/** Exact `metaverse/grid.coax:236-237` matte dark-core and base edge linear shades. */
+/** Exact `metaverse/worlds/grid.coax:236-237` matte dark-core and base edge linear shades. */
 export const MONOLITH_FACE_SHADE = 0.008
 export const MONOLITH_EDGE_SHADE_MIN = 0.35
 export const MONOLITH_EDGE_SHADE_DEFAULT = 0.72
@@ -34,7 +34,7 @@ export interface MonolithBoxProps {
   readonly rotation?: Vec3Tuple | undefined
   readonly scale?: Vec3Tuple | undefined
   readonly parent?: EntityId | undefined
-  /** Linear dark-core matte face luminance (default `0.008`, matching `metaverse/grid.coax`). */
+  /** Linear dark-core matte face luminance (default `0.008`, matching `metaverse/worlds/grid.coax`). */
   readonly faceShade?: number | undefined
   /** Wireframe edge color (default monochrome white `[0.94, 0.94, 0.94, 1.0]`). */
   readonly edgeRgba?: RgbaTuple | undefined
@@ -88,7 +88,7 @@ const resolveParentId = (explicitParent?: EntityId | undefined): Effect.Effect<E
 const clamp01 = (v: number): number => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0)
 
 /**
- * Dark-core, bright-edge architectural monolith (`metaverse/grid.coax` `FACE_SHADE = 0.008`
+ * Dark-core, bright-edge architectural monolith (`metaverse/worlds/grid.coax` `FACE_SHADE = 0.008`
  * depth-writing occluder + crisp analytical SDF wireframe cage + optional 45-degree chamfered
  * silhouette and vertical `interiorFill` gauge).
  */

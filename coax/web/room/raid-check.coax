@@ -1,4 +1,4 @@
-// The Cultist Raid's check (room-events.coax, apps/metaverse-web/everglade5e-room-raid.coax): N
+// The Cultist Raid's check (room-events.coax, metaverse/web/everglade5e-room-raid.coax): N
 // players (8 by default) share one Everglade room while a raid runs. Each stands where it came in and,
 // about every 0.6 s, casts Starry Wisp (slot 22) at the nearest raider it sees by its TGT code
 // (2000 + EID). The check counts what each heard: the raid's g entries (its phases, waves and leader),
@@ -28,12 +28,12 @@
 //   coax/web/tool.sh coax/web/room/raid-check.coax URL N SECONDS ROOM CLASS MODE LEVEL2 EXPECT
 // Prints one JSON line (each seat's XP, and the part of it after the outcome: the raid's end
 // award), then "raids" and exits 0, or "fails" and 1.
-#run_steps 250000000;   // secp256k1's tables: the seat ticket's v5 check (metaverse-engine/session/seat-ticket.coax, #13260)
+#run_steps 250000000;   // secp256k1's tables: the seat ticket's v5 check (metaverse/engine/session/seat-ticket.coax, #13260)
 #load "room-socket.coax";
 #load "raid-identity.coax";
 #load "../../lib/sys/fs.coax";
 #load "capacity-client.coax";
-#load "../../../everglade/world/town-points.coax";   // the South Gate and the muster, by name (#13078)
+#load "../../../metaverse/everglade/world/town-points.coax";   // the South Gate and the muster, by name (#13078)
 #load "../map-points.coax";
 
 RC_MAX :: 16;
@@ -62,7 +62,7 @@ rc_proxy_port::(base:int,seat:int)->int{if seat<0||seat>=RC_MAX||base<0||base>65
 rc_max :: (a: int, b: int) -> int { return ifx a > b then a else b; }
 rc_min :: (a: int, b: int) -> int { return ifx a < b then a else b; }
 RC_SEEN :: 128;
-// Where the seats go, from Everglade's map (everglade/world/town-points.coax, #13078): the commons' north
+// Where the seats go, from Everglade's map (metaverse/everglade/world/town-points.coax, #13078): the commons' north
 // side they muster on (raid-muster) and the palisade's South Gate they walk out through (gate-south,
 // plan.coax EG_GATE, 6 m wide). The tool asks for both before it opens a seat.
 RC_MAP_POINTS :: [2] string.["raid-muster", "gate-south"];

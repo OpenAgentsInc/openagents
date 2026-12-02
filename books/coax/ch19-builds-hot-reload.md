@@ -224,7 +224,7 @@ commands around fingerprinted caches:
   `COAX_TOOL_BUILD_ONLY=1` to build bundled workers (`oa-worker`, `claudeworker`,
   `gitguard`, `coder-host`).
 - **`coax/web/wasm.sh`** and **`coax/web/serve.sh`** drive the browser Wasm build
-  (used by `apps/metaverse-web/build.sh` and `gamebuilder/web/build.sh`) and the
+  (used by `metaverse/web/build.sh` and `metaverse/gamebuilder/web/build.sh`) and the
   local dev server that watches `.deps` lists to rebuild changed modules.
 
 A library generation uses `coax c --library --header`: C goes to stdout,
@@ -265,7 +265,7 @@ $ cat gen.sh
 for n in home player grid cast camera wallet; do
   coax/bin/coax c metaverse/$n.coax --library --header /tmp/$n.h > /tmp/$n.c
 done
-coax/bin/coax metal metaverse/light.coax > /tmp/light.metal
+coax/bin/coax metal metaverse/worlds/light.coax > /tmp/light.metal
 $ for i in 1 2 3; do /usr/bin/time -p bash gen.sh 2>&1 | grep real; done
 real 0.09
 real 0.09
@@ -274,7 +274,7 @@ real 0.09
 
 That's about 28,000 lines of C and Metal from roughly 4,300 lines of
 Coax. Most of it is `Home.c`, 22,615 lines, nearly all of them the
-generated protocol codecs from Chapter 18; `coax c metaverse/home.coax`
+generated protocol codecs from Chapter 18; `coax c metaverse/worlds/home.coax`
 takes about 0.04 seconds by itself. Our glow build script in Listing 19-2,
 which also runs the C compiler and links, takes about 0.22 seconds.
 

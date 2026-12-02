@@ -25,21 +25,21 @@ shares. It showed that all of that runs in a browser tab.
 What v1 settled, and Everglade II keeps:
 
 - **One step for the page and the server.**
-  [`everglade/shared/everglade-step.coax`](../../everglade/shared/everglade-step.coax)
+  [`metaverse/everglade/shared/everglade-step.coax`](../../metaverse/everglade/shared/everglade-step.coax)
   holds `eg_step_begin` and `eg_step_advance_among`. The page and the room
   server both call them, so your movement on your screen and on the server
   agree. [Metaverse Engine chapter 87](../../books/metaverse-engine/ch087-server-and-client-share-one-step.md)
   builds this step.
 - **Casting under latency.** The room checks range and line of sight when a
   cast starts and when it releases, with slack for the time in between
-  ([`everglade/shared/cast-limits.coax`](../../everglade/shared/cast-limits.coax),
-  [`everglade/server/casts.coax`](../../everglade/server/casts.coax)).
+  ([`metaverse/everglade/shared/cast-limits.coax`](../../metaverse/everglade/shared/cast-limits.coax),
+  [`metaverse/everglade/server/casts.coax`](../../metaverse/everglade/server/casts.coax)).
   [Chapter 16](ch016-spells-and-slots.md) shows those rules.
 
 What Everglade II leaves behind: v1's town, map and speeds. v1 runs at
 7.5 m/s and walks at 3.5 m/s. Everglade II jogs at 4.25 m/s and walks at
 1.5 m/s. It sets its own pace on the shared step (`e2_pace` in
-[`everglade/shared/move.coax`](../../everglade/shared/move.coax)),
+[`metaverse/everglade/shared/move.coax`](../../metaverse/everglade/shared/move.coax)),
 so v1 keeps its speeds. v1 stays frozen.
 
 ## Everglade Experimental: the test bench
@@ -53,7 +53,7 @@ What Experimental settled, and Everglade II keeps:
 
 - **One declared rules profile.** Experimental calls
   `rs_set_world(b, RS_EVERGLADE_WORLD)` once
-  (`everglade/zone-combat.coax`). The profile names every way
+  (`metaverse/everglade/zone-combat.coax`). The profile names every way
   the world departs from the SRD ([chapter 18](ch018-turns-become-time.md)).
   Everglade II uses the same profile.
 - **The jump's timing.** A jump plays its takeoff over 0.2 s, loops while you
@@ -99,8 +99,8 @@ Class, and the rolls hit. The action-combat part was missing. In real time, you
 can only react to an attack that you can see and hear coming. An attack with no
 arrow is a hidden die roll.
 
-The fix (`metaverse/experimental-hostiles.coax`,
-`everglade/zone-combat.coax`, `metaverse-engine/fx/puff.coax`) makes
+The fix (`metaverse/worlds/experimental-hostiles.coax`,
+`metaverse/everglade/zone-combat.coax`, `metaverse/engine/fx/puff.coax`) makes
 every shot a thing in the world:
 
 - A Shortbow looses an arrow (`FXR_SHAFT`). An Ogre's Javelin and a Hill
@@ -118,16 +118,16 @@ the hit, and you see and hear what you're rolling against.
 
 ## The checks
 
-- `metaverse/experimental-hostiles.coax`, `#test "a shot flies before it lands:
+- `metaverse/worlds/experimental-hostiles.coax`, `#test "a shot flies before it lands:
   you can step out of its way, and one in the air lands where you stand"`.
-- `metaverse/experimental-hostiles.coax`, `#test "a safe spawn: nothing wakes or
+- `metaverse/worlds/experimental-hostiles.coax`, `#test "a safe spawn: nothing wakes or
   strikes you by the spawn or in your first seconds, and you see it coming"`.
-- `everglade/shared/move.coax`, `#test "the run is a jog and the
+- `metaverse/everglade/shared/move.coax`, `#test "the run is a jog and the
   walk a stroll"`: Everglade II's pace, apart from v1's.
 
 ## Verification & broken case
 
-- **Expected output:** Running the locomotion checks in `metaverse-engine/move/locomotion.coax` (`coax/bin/coax test metaverse-engine/move/locomotion.coax`) confirms Everglade II's walk/run pace and ground-contact invariants pass with `0 failed`.
+- **Expected output:** Running the locomotion checks in `metaverse/engine/move/locomotion.coax` (`coax/bin/coax test metaverse/engine/move/locomotion.coax`) confirms Everglade II's walk/run pace and ground-contact invariants pass with `0 failed`.
 - **Broken case (refusal):** Feeding negative or NaN step speeds into the locomotion profile is refused at admission so the camera and character never diverge.
 
 ## What comes next

@@ -6,7 +6,7 @@ description: OpenAgents Desktop (Electron + @effect/ui + @opencode/sdk/effect) b
 
 # OpenAgents Desktop, Mobile & Web UI Rules
 
-- **One UI stack (`@effect/ui` in `web/`):** All OpenAgents Desktop, Web, iOS, and Android UI and components live in `web/` (`@effect/ui` + Effect v4). Do not add new frontend Coax UI outside the Game Engine (`metaverse-engine/`, `metaverse/`, `everglade/`, `gamebuilder/`, `apps/metaverse-web/`).
+- **One UI stack (`@effect/ui` in `web/`):** All OpenAgents Desktop, Web, iOS, and Android UI and components live in `web/` (`@effect/ui` + Effect v4). Do not add new frontend Coax UI outside the Game Engine (`metaverse/engine/`, `metaverse/`, `everglade/`, `gamebuilder/`, `metaverse/web/`).
 - **Canonical Desktop app is `apps/desktop/` (Electron):** Built with `electron-vite`, `electron-builder`, and `electron-updater`, rendering `web/src/client/entry.bare.ts` + `web/src/styles.bare.css` over the embedded `@opencode/sdk/effect` + `@opencode/plugin/effect` engine (`web/src/opencode/`), Gemini 4 Neon via `/api/v1/inference`, WorkOS auth, and Convex live sync. (Legacy `apps/openagents-desktop/`, `apps/openagents-macos/`, `components/`, and `apps/shared/` are retired.)
 - **Canonical verification commands:**
   - Desktop: `pnpm --dir apps/desktop typecheck`, `pnpm --dir apps/desktop test`, and `apps/desktop/build.sh [--open|--installer]`.

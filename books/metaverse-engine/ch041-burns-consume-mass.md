@@ -2,8 +2,8 @@
 
 > **Status: unimplemented — design draft.** The OpenAgents Metaverse Engine's thrusters already burn
 > tanks with Tsiolkovsky delta-v (`thrust_apply`, `delta_v`, `fuel_for` in
-> [`metaverse-engine/physics/thrust.coax`](../../metaverse-engine/physics/thrust.coax); `orbit_burn_step` in
-> [`metaverse-engine/physics/orbit.coax`](../../metaverse-engine/physics/orbit.coax)); this chapter plans
+> [`metaverse/engine/physics/thrust.coax`](../../metaverse/engine/physics/thrust.coax); `orbit_burn_step` in
+> [`metaverse/engine/physics/orbit.coax`](../../metaverse/engine/physics/orbit.coax)); this chapter plans
 > variable-mass flight with separate mass and energy accounts. Nothing here
 > runs yet.
 
@@ -50,11 +50,11 @@ mass is consumed; under constant thrust, acceleration rises.
 
 ## What exists today
 
-[`metaverse-engine/physics/thrust.coax`](../../metaverse-engine/physics/thrust.coax) has `Thruster` (a force at a
+[`metaverse/engine/physics/thrust.coax`](../../metaverse/engine/physics/thrust.coax) has `Thruster` (a force at a
 body point along a body direction, with exhaust speed), `Tank` and `Burn`;
 `ve_of_isp`, `delta_v`, `fuel_for`, `delta_v_left`, `thrust_apply`,
 `rcs_apply` and `rcs_hold`. A tank holds real propellant or a game budget
-(a boost meter). [`metaverse-engine/physics/orbit.coax`](../../metaverse-engine/physics/orbit.coax) adds
+(a boost meter). [`metaverse/engine/physics/orbit.coax`](../../metaverse/engine/physics/orbit.coax) adds
 `orbit_delta_v`, `orbit_propellant`, `orbit_burn_time` and
 `orbit_burn_step` (RK4 with mass flowing); its check gives the rocket
 equation's delta-v to 1e-7 for Lagrange 2's tug (120 kN at Isp 330 s).
@@ -63,11 +63,11 @@ and nothing checks power.
 
 ## What it builds
 
-- `metaverse-engine/space/mass.coax`: the account ledger, tank placement, centre of
+- `metaverse/engine/space/mass.coax`: the account ledger, tank placement, centre of
   mass and inertia recomputation.
-- `metaverse-engine/space/drive.coax`: drives with mass flow, exhaust speed, power
+- `metaverse/engine/space/drive.coax`: drives with mass flow, exhaust speed, power
   draw and efficiency, and the power admission check.
-- `metaverse-engine/space/burn.coax`: constant-thrust and constant-acceleration
+- `metaverse/engine/space/burn.coax`: constant-thrust and constant-acceleration
   histories over chapter 40's propagators.
 
 ## Acceptance checks and oracles

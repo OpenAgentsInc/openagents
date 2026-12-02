@@ -12,12 +12,12 @@ package openagents.api.v1alpha1;
 //     coax/web/api/anime-director-policy.coax (aap_request, aap_prepare, aap_finish,
 //     aap_reply, aap_error) and its route refusals in anime-route-policy.coax (aar_error);
 //   - the animation director (/api/playtest/labs/anim/direct):
-//     metaverse-engine/anim/direction-select.coax (ads_prepare, ads_finish,
+//     metaverse/engine/anim/direction-select.coax (ads_prepare, ads_finish,
 //     ads_reply_read) over direction-wire.coax (ad_read).
 // proto/verse/anime-director-v1.json holds real bodies and their routes;
 // coax/web/api/anime-director-profile.coax holds them through the codecs, and
 // coax/web/api/routes-goldens.coax holds each body's keys to its message here.
-// The option words are the catalogue's (metaverse-engine/anime/director.coax).
+// The option words are the catalogue's (metaverse/engine/anime/director.coax).
 
 // POST /api/playtest/labs/anime/direct, the request.
 message AnimeLabsAnimeDirectPostRequest {

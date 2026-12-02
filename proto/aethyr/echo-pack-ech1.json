@@ -1,8 +1,8 @@
 {
   "identity": "aethyr-echo-pack-ech1",
-  "check": "coax/web/tool.sh metaverse-engine/tools/format-profile.coax proto/aethyr/echo-pack-ech1.json",
-  "codec": "metaverse-engine/anim/echo-pack.coax",
-  "carried_by": "a character's rig and its source-local pose clips, kept byte for byte for Valley playback; admitted by echo_rig_valid before metaverse-engine/character/rig.coax reads it",
+  "check": "coax/web/tool.sh metaverse/engine/tools/format-profile.coax proto/aethyr/echo-pack-ech1.json",
+  "codec": "metaverse/engine/anim/echo-pack.coax",
+  "carried_by": "a character's rig and its source-local pose clips, kept byte for byte for Valley playback; admitted by echo_rig_valid before metaverse/engine/character/rig.coax reads it",
   "magic": "ECH1",
   "byte_order": "little endian",
   "header_bytes": 416,

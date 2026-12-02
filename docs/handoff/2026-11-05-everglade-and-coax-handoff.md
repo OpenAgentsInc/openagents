@@ -1,4 +1,4 @@
-History: see everglade/ARCHITECTURE.md.
+History: see metaverse/everglade/ARCHITECTURE.md.
 
 # Handoff: Everglade multiplayer and Coax compiler work (2026-11-05)
 
@@ -47,7 +47,7 @@ Everything is live as of about 18:15 Chicago on 2026-11-05 (#12936, closed):
   `f74da763f9`.
 - Room: `coax/web/room/bin/room --port 8843 --dev
   /private/tmp/claude-501/-Users-christopherdavid-work-openagents/7212f8f4-e1c3-408c-b1be-66dbf716b6be/scratchpad/ownerplay`.
-- Page: `coax/web/serve.sh apps/metaverse-web --listen 127.0.0.1:8876 --api
+- Page: `coax/web/serve.sh metaverse/web --listen 127.0.0.1:8876 --api
   8843 --static --cache 0`. Open http://127.0.0.1:8876/worlds/everglade.
 - Audio Lab: the same serve command on 8913, with no `--api`.
 - Agents must never use ports 8830, 8843, 8872, 8876 or 8913, and must never
@@ -59,9 +59,9 @@ To rebuild it, after an agent lands a fix the owner wants to test:
 cd /Users/christopherdavid/work/openagents-ownerroom
 git fetch -q && git checkout -q --detach origin/main
 G=/private/tmp/claude-501/-Users-christopherdavid-work-openagents/7212f8f4-e1c3-408c-b1be-66dbf716b6be/scratchpad/build-gate.sh
-$G coax/web/tool.sh coax/web/room/worker.coax apps/metaverse-web/build/everglade-room.wasm   # run from the repo root
+$G coax/web/tool.sh coax/web/room/worker.coax metaverse/web/build/everglade-room.wasm   # run from the repo root
 $G coax/web/room/build.sh
-cd apps/metaverse-web && m=../../metaverse && $G ../../coax/web/wasm.sh everglade5e.coax everglade5e-face.c build/everglade5e.wasm everglade-step.coax $m/grid.coax $m/everglade/river.coax $m/everglade/guard-guide-policy.coax everglade5e-rules.coax
+cd metaverse/web && m=../../metaverse && $G ../../coax/web/wasm.sh everglade5e.coax everglade5e-face.c build/everglade5e.wasm everglade-step.coax $m/grid.coax $m/everglade/river.coax $m/everglade/guard-guide-policy.coax everglade5e-rules.coax
 ```
 
 Then stop the room and page processes by their exact PIDs and start them
@@ -99,9 +99,9 @@ Aethyr (#12856 and #12845 closed):
 - the room side of the lifecycle contract;
 - current lifecycle envelopes of 8 ms native and 11 ms worker; the separate
   0.84/0.6 ms optimization targets are tracked in #12952;
-- the party contract in `metaverse-engine/session/party.coax`;
+- the party contract in `metaverse/engine/session/party.coax`;
 - the delivered networking interfaces and consumer inventory in
-  `metaverse-engine/net/README.md`, adopted by Everglade and authoritative Orbit v2.
+  `metaverse/engine/net/README.md`, adopted by Everglade and authoritative Orbit v2.
 
 Compiler:
 
@@ -164,7 +164,7 @@ parity. Native checks passed 117/117, with 518/518 root mutants killed.
 | #12718, #12833 | Closed after the final #12845 delivery at `b930cb4cd9`. The [child-state audit](../verification/epic-child-closure-2026-11-06.json) checks all 33 #12718 children and all 38 #12833 children as closed, including formal sub-issues. It preserves each child's existing qualification scope. |
 | #12952, #12953 | Closed by the Coax 0.52 delivery through `b2e866b1c3`: typed handles, lifetime adoption and enforced shared-rule effects. Store/entity/lifetime gates kill 144/221/37 mutants; the effect policy and full checker kill 203/13,534. All have zero survivors. Final local/100/250 gameplay and raids, forest convergence, API checks and Wasm budgets pass; paired-script native p95 is 480/630/430 µs and worker p95 486/530/491 µs. Exact scope and receipts are in the [final record](../verification/coax-checked-state-2026-11-06/README.md). |
 | #12954, #12955 | Closed through `b2e866b1c3`: in-memory transactions and persisted/published compatibility. Transaction/ledger/compatibility gates kill 51/254/306 mutants, zero survivors. Third-target and ledger refusals restore state in evaluator and native development/release. Ten independent compatibility compositions pass; the actual release-reference regression now refuses unknown production identity before comparison. The [independent audit](../verification/compat-independent-audit-2026-11-06/README.md) and [final delivery](../verification/coax-checked-state-2026-11-06/README.md) retain the evidence. No production deploy or crash atomicity is claimed. |
-| #12959 | Completed: the [Physics Lab](../../metaverse-engine/lab/README.md) runs all six seeded scenes on Aethyr, pinned Rapier 0.36.1 and Jolt 5.6.0 from one command on coderos-4080. Every Aethyr repeat matches all sampled state bytes; all six headless captures are saved. The [results](../metaverse/physics-lab-2026-11-06.md) retain the stack collapse, settling gaps and timing differences. References stay in an ignored lab cache; no product, book or Psionic adoption is claimed. |
+| #12959 | Completed: the [Physics Lab](../../metaverse/engine/lab/README.md) runs all six seeded scenes on Aethyr, pinned Rapier 0.36.1 and Jolt 5.6.0 from one command on coderos-4080. Every Aethyr repeat matches all sampled state bytes; all six headless captures are saved. The [results](../metaverse/physics-lab-2026-11-06.md) retain the stack collapse, settling gaps and timing differences. References stay in an ignored lab cache; no product, book or Psionic adoption is claimed. |
 | #12962 | Source face/shot port landed in `5d4baa60c1`; corrected captures and retained-source recovery landed through `09a4a84221`, with local/100/250 drift passing. The [source camera follow-up](../verification/slay-camera-2026-11-06/README.md) checks all 200 authored camera frames, kills 33 math and 20 admission mutants and passes 464 page checks. It retains both a concurrent 10 s recovery failure and isolated 9,849 ms success. Still open for cinematic parity and a qualified mobile detail/cost profile; [remaining differences](../verification/valley-lab-slay-2026-11-06/README.md) stay explicit. |
 | #12610 | Aethyr 78 source landed in `d2b50a7ba2`, with the staged wrapper rename in `b7c843788e`; published from `a11100ccef` November 6 at 08:13 Chicago (revision `0LjR8W49qQGlNu3mjCk4`, 117 page identities checked): typed flight and close-up producers adopted by Hecate and Garden, actual arrival/every-frame skip checks at 30/60/144 FPS, native camera-take replay and a staged clip sidecar. All 126 new root mutants are killed; 116 camera, 229 Villa and 191 Garden checks pass, with local/100/250 drift and Wasm budgets passing. [Chapter](../../books/metaverse-engine/ch078-cinematics-and-close-ups.md), [qualification](../verification/aethyr-cameras-2026-11-06/README.md), [publication receipt](../books/publications/aethyr.json). The chapter remains partly implemented for saved realm replay-to-video; the book epic remains open. |
 | #12864–#12867 | Excluded; left for Codex. |

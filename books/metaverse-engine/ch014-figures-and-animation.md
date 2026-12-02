@@ -1,20 +1,20 @@
 # 14. Figures and animation
 
 > **Status: partly implemented.** The pose moved into
-> [metaverse-engine/anim/pose.coax](../../metaverse-engine/anim/pose.coax): the rotations, a cross-fade
+> [metaverse/engine/anim/pose.coax](../../metaverse/engine/anim/pose.coax): the rotations, a cross-fade
 > blended joint by joint, the skeleton chained from the root and the
-> skinning palette. [metaverse-engine/anim/skin.coax](../../metaverse-engine/anim/skin.coax) plays its clips through
+> skinning palette. [metaverse/engine/anim/skin.coax](../../metaverse/engine/anim/skin.coax) plays its clips through
 > it, bit for bit as before. The animation suite also ships glTF animation
-> sampling ([`metaverse-engine/anim/gltf-animation.coax`](../../metaverse-engine/anim/gltf-animation.coax)),
+> sampling ([`metaverse/engine/anim/gltf-animation.coax`](../../metaverse/engine/anim/gltf-animation.coax)),
 > two-bone IK and roll-bone fixups
-> ([`metaverse-engine/anim/two-bone.coax`](../../metaverse-engine/anim/two-bone.coax),
-> [`metaverse-engine/anim/fixup.coax`](../../metaverse-engine/anim/fixup.coax)), layered clip masks
-> ([`metaverse-engine/anim/layers.coax`](../../metaverse-engine/anim/layers.coax)), retargeting
-> ([`metaverse-engine/anim/retarget.coax`](../../metaverse-engine/anim/retarget.coax)), and RBA1 /
+> ([`metaverse/engine/anim/two-bone.coax`](../../metaverse/engine/anim/two-bone.coax),
+> [`metaverse/engine/anim/fixup.coax`](../../metaverse/engine/anim/fixup.coax)), layered clip masks
+> ([`metaverse/engine/anim/layers.coax`](../../metaverse/engine/anim/layers.coax)), retargeting
+> ([`metaverse/engine/anim/retarget.coax`](../../metaverse/engine/anim/retarget.coax)), and RBA1 /
 > glTF clip scrubbing in the Desktop pure-Coax model viewer
-> ([`metaverse-engine/content/model-view.coax`](../../metaverse-engine/content/model-view.coax), `#14042`).
-> The Grid's cast (`metaverse/cast.coax`) and the
-> rounded-bone figures (`metaverse-engine/anim/figure.coax`) still pose their joints in
+> ([`metaverse/engine/content/model-view.coax`](../../metaverse/engine/content/model-view.coax), `#14042`).
+> The Grid's cast (`metaverse/worlds/cast.coax`) and the
+> rounded-bone figures (`metaverse/engine/anim/figure.coax`) still pose their joints in
 > their own files (see [Still to do](#still-to-do)).
 
 A character on screen is a skeleton, a pose each frame and something drawn
@@ -39,7 +39,7 @@ new clip's over a fade (`SKIN_FADE`, 0.22 s, unless the character sets its
 own). The blend happens on each joint's local pose, before its parents'
 transforms accumulate:
 
-<!-- source: metaverse-engine/anim/pose.coax blend -->
+<!-- source: metaverse/engine/anim/pose.coax blend -->
 ```jai
 // How far a cross-fade has gone `age` seconds into one of `fade` seconds: smoothstepped, so it
 // starts and ends gently, and 1 from its end on.
@@ -63,7 +63,7 @@ through.
 
 ## The skeleton and its palette
 
-<!-- source: metaverse-engine/anim/pose.coax chain -->
+<!-- source: metaverse/engine/anim/pose.coax chain -->
 ```jai
 // Joint j's rotation gq[j] and place gt[j] in the character's space, from its local pose l and
 // its parent p's, already chained: joints come parents first, so the root is done before its
@@ -97,7 +97,7 @@ Joints come parents first, so `pose_chain` can place each joint from its
 parent's place in one pass from the root. `pose_palette` then writes each
 joint's skinning matrix, its posed rotation and place times its inverse
 bind, as three rows of four for the vertex shader. `skin_palette` in
-[metaverse-engine/anim/skin.coax](../../metaverse-engine/anim/skin.coax) is now these two calls for each joint, and
+[metaverse/engine/anim/skin.coax](../../metaverse/engine/anim/skin.coax) is now these two calls for each joint, and
 `skin_advance` blends with `pose_fade` and `pose_blend`. Everglade's Ranger
 and people and the 5E lab's bodies play through them, and their call sites
 didn't change.
@@ -125,14 +125,14 @@ Work these out by hand:
 5. **The clip for a speed.** 0.05 m/s is below 0.1, so the Ranger stands;
    1.3 m/s walks; 6 m/s runs; in the air it jumps.
 
-The example [metaverse-engine/examples/pose-a-ranger.coax](../../metaverse-engine/examples/pose-a-ranger.coax)
+The example [metaverse/engine/examples/pose-a-ranger.coax](../../metaverse/engine/examples/pose-a-ranger.coax)
 plays the Ranger through a recorded sequence at 60 frames a second: stand
 for half a second, walk at 1.3 m/s for a second, run at 6 m/s, jump, and
 stand. Each frame's palette goes into one digest. It also checks every bone
 against the two poses it is blended between, and reads a motion that turns a
 shoulder past its limit:
 
-<!-- source: metaverse-engine/examples/pose-a-ranger.coax example -->
+<!-- source: metaverse/engine/examples/pose-a-ranger.coax example -->
 ```jai
 // One digest with Coax's fixed sine, on every CPU host (#12917).
 RECORDED :: 2400183551;
@@ -196,7 +196,7 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run metaverse-engine/examples/pose-a-ranger.coax
+coax/bin/coax run metaverse/engine/examples/pose-a-ranger.coax
 ```
 
 ```text
@@ -212,7 +212,7 @@ a wave past the shoulder's limit read false: line 6: right_shoulder roll is outs
 clip for 0.05 m/s idle, 1.3 m/s walk, 6 m/s run, in the air jump
 ```
 
-The original digest independently checked the move out of `metaverse-engine/anim/skin.coax`.
+The original digest independently checked the move out of `metaverse/engine/anim/skin.coax`.
 With Coax's fixed CPU sine
 ([#12917](https://github.com/OpenAgentsInc/openagents/issues/12917)), `slerp`
 now has one recording, 2400183551, across CPU hosts and debug/release builds.
@@ -222,19 +222,19 @@ size, through every fade.
 
 The wave is the broken case. Its sixth line turns the right shoulder's roll
 to −250°, outside the joint's −190° to 40°, and
-[metaverse-engine/anim/motion.coax](../../metaverse-engine/anim/motion.coax) refuses the whole motion with the line
+[metaverse/engine/anim/motion.coax](../../metaverse/engine/anim/motion.coax) refuses the whole motion with the line
 and the allowed range rather than bending the turn to fit.
 
 ## Checks
 
 ```shell
-coax/bin/coax test metaverse-engine/anim/pose.coax --library
-coax/bin/coax mutate metaverse-engine/anim/pose.coax --library --root-only
-coax/bin/coax test metaverse-engine/anim/skin.coax --library
-coax/bin/coax mutate metaverse-engine/anim/skin.coax --library --root-only
+coax/bin/coax test metaverse/engine/anim/pose.coax --library
+coax/bin/coax mutate metaverse/engine/anim/pose.coax --library --root-only
+coax/bin/coax test metaverse/engine/anim/skin.coax --library
+coax/bin/coax mutate metaverse/engine/anim/skin.coax --library --root-only
 ```
 
-`metaverse-engine/anim/pose.coax` has nine checks of its own: the quaternion
+`metaverse/engine/anim/pose.coax` has nine checks of its own: the quaternion
 arithmetic worked on small numbers (Hamilton's product of (1, 2, 3, 4) and
 (5, 6, 7, 8) is (24, 48, 48, −6)), quarter turns about each axis, slerp's
 length, short way, ends and both of its branches at their edges, the fade's
@@ -242,7 +242,7 @@ share, one joint's blend, the chain (a root, a child turned with its parent,
 and a parent that comes after its joint), and the palette's rows against a
 hand-worked bind. `coax mutate` kills all 119 of its mutants.
 
-`metaverse-engine/anim/skin.coax` keeps its clip, key, gait, fade, skinning and turn checks,
+`metaverse/engine/anim/skin.coax` keeps its clip, key, gait, fade, skinning and turn checks,
 with one more: a character's own fade length replaces `SKIN_FADE`. Its
 changed lines have no surviving mutants. 87 older survivors remain elsewhere
 in `skin.coax`, in its bounds and key lookup; the file had 112 before this
@@ -250,12 +250,12 @@ change.
 
 ## Still to do
 
-- **The Grid's cast.** `metaverse/cast.coax` reads the Grid's character and
+- **The Grid's cast.** `metaverse/worlds/cast.coax` reads the Grid's character and
   robots from `Cast.bin` and blends its seven clips over 0.18 s with its own
   `nlerp` and quaternion type. Moving it onto `pose.coax` must keep the
   Grid's recorded CPU, WebGPU and Vulkan frame identical.
-- **Figures and motions.** The rounded-bone figures (`metaverse-engine/anim/figure.coax`)
-  and motion documents (`metaverse-engine/anim/motion.coax`) pose their joints from pitch,
+- **Figures and motions.** The rounded-bone figures (`metaverse/engine/anim/figure.coax`)
+  and motion documents (`metaverse/engine/anim/motion.coax`) pose their joints from pitch,
   yaw and roll in their own code. Writing a `Pose` from them, with a motion
   layered over a gait replacing only the joints its keys name, remains.
 - **Foot slip.** A measured bound on a stance foot's world speed during a

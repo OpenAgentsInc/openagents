@@ -88,20 +88,20 @@ other defenders, a life cleric heals the tower).
 
 | Need | What we have | Where |
 |---|---|---|
-| SRD 5e dice, saves and damage types | The rules engine's dice | `rules/srd/rolls.coax` |
-| Creatures, armor class, hit points, attacks | Stat blocks and attack rolls | `rules/srd/rolls.coax` (`RsStatLine`, `rs_line_attack`) |
-| Spells with real effects | 48 spell slots: Fire Storm, Wall of Fire, Moonbeam, Magic Missile and the rest | `apps/metaverse-web/old/v1/everglade-spells.coax` |
+| SRD 5e dice, saves and damage types | The rules engine's dice | `metaverse/rules/srd/rolls.coax` |
+| Creatures, armor class, hit points, attacks | Stat blocks and attack rolls | `metaverse/rules/srd/rolls.coax` (`RsStatLine`, `rs_line_attack`) |
+| Spells with real effects | 48 spell slots: Fire Storm, Wall of Fire, Moonbeam, Magic Missile and the rest | `metaverse/web/old/v1/everglade-spells.coax` |
 | Homing projectiles | WANTED 5's Magic Missile at a levitating player | Everglade |
-| Walls that break into rubble | Wall of Stone with AC and hit points; rubble damage | `metaverse/demolish.coax`, Everglade |
+| Walls that break into rubble | Wall of Stone with AC and hit points; rubble damage | `metaverse/worlds/demolish.coax`, Everglade |
 | Red damage numbers | Rising red numbers over whoever takes damage | Everglade |
-| Waves of enemies on a rules engine | Dead Gears' waves, entities and event log | `metaverse/deadgears/rules.coax`, `metaverse/deadgears/ecs.coax` |
-| Walking a path | Characters following garden paths | `metaverse-engine/move/path-follower.coax` |
-| Placing things on a grid | Minecraft-style placing from the playtest redesign | `metaverse/edit/`, `metaverse-engine/cam/arrange.coax` |
-| Tap, long-press, drag to swap | Everglade's hotbar | `apps/metaverse-web/old/v1/everglade-hotbar.coax` |
+| Waves of enemies on a rules engine | Dead Gears' waves, entities and event log | `metaverse/worlds/deadgears/rules.coax`, `metaverse/worlds/deadgears/ecs.coax` |
+| Walking a path | Characters following garden paths | `metaverse/engine/move/path-follower.coax` |
+| Placing things on a grid | Minecraft-style placing from the playtest redesign | `metaverse/worlds/edit/`, `metaverse/engine/cam/arrange.coax` |
+| Tap, long-press, drag to swap | Everglade's hotbar | `metaverse/web/old/v1/everglade-hotbar.coax` |
 
 ## What the engine needs
 
-1. **Paths as lanes** (`metaverse-engine/world/lanes.coax`): a path with a distance along
+1. **Paths as lanes** (`metaverse/engine/world/lanes.coax`): a path with a distance along
    it, so "first", "last", "strongest" and "closest" targeting are cheap,
    and enemies that move along it at their speed.
 2. **Splitting enemies**: an entity that, at 0 hit points, spawns its inner
@@ -115,13 +115,13 @@ other defenders, a life cleric heals the tower).
    grid in the entity system.
 5. **Hundreds of enemies on a phone**: instanced bubbles (one mesh,
    per-instance colour and size), and particles for pops.
-6. **A top-down tactical camera** (`metaverse-engine/cam/camera.coax`): pinch zoom, pan,
+6. **A top-down tactical camera** (`metaverse/engine/cam/camera.coax`): pinch zoom, pan,
    and a slight tilt.
 7. **Seeded dice for replays and co-op**: one seed per map so a replay or a
    shared match rolls the same dice (Ice Cream Man is already seeded).
 8. **Content as data**: layers, defenders, levels and maps as text tables
    that an agent can write and the engine checks, like motions
-   (`metaverse-engine/anim/motion.coax`) and set pieces (`metaverse/setpiece.coax`).
+   (`metaverse/engine/anim/motion.coax`) and set pieces (`metaverse/worlds/setpiece.coax`).
 
 ## Milestones
 

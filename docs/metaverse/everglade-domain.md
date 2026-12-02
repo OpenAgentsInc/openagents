@@ -118,7 +118,7 @@ monthly cap.
 
 ### The pages
 
-`apps/metaverse-web/realms.json` gains a `domain` block on the Everglade II
+`metaverse/web/realms.json` gains a `domain` block on the Everglade II
 entry, so the realm generator (`coax/web/realms.ts`) writes the domain's pages
 next to the realm's own:
 

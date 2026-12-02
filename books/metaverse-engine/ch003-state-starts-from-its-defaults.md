@@ -5,7 +5,7 @@
 > each library header declares `coax_default_T`, and each page's C face
 > calls it. The check is
 > [coax/web/state-defaults.coax](../../coax/web/state-defaults.coax),
-> and [metaverse-engine/core/loop.coax](../../metaverse-engine/core/loop.coax)'s clock is safe when it was never
+> and [metaverse/engine/core/loop.coax](../../metaverse/engine/core/loop.coax)'s clock is safe when it was never
 > constructed.
 
 On 2026-10-31, Orbit League ran without gravity for about two and a half
@@ -46,7 +46,7 @@ The walking controller's state uses several defaults:
 - The clock from [chapter 1](ch001-a-frame-has-a-fixed-step.md) has its step,
   clamp, and step limit set.
 
-<!-- source: metaverse-engine/move/walk.coax state -->
+<!-- source: metaverse/engine/move/walk.coax state -->
 ```jai
 // The body: where you are and what the fixed step reads and writes. The server owns it; the room and
 // the wire carry only this (#13271).
@@ -63,20 +63,20 @@ Body :: struct {
   pad_y: f32;
   run: bool;
   jump_held: bool;
-  jumps: InputPress;          // jump presses, each taken by the first step after it (metaverse-engine/core/input.coax)
-  // Flight (metaverse-engine/move/flight.coax), for a realm whose World declares it: whether you may beat and
+  jumps: InputPress;          // jump presses, each taken by the first step after it (metaverse/engine/core/input.coax)
+  // Flight (metaverse/engine/move/flight.coax), for a realm whose World declares it: whether you may beat and
   // climb now, the dive held, the beats taken in the air, and whether the last step dived.
   wings: bool;
   dive_held: bool;
   beats: int;
   diving: bool;
-  // Fixed steps (metaverse-engine/core/loop.coax, the engine's one clock): time not yet stepped,
+  // Fixed steps (metaverse/engine/core/loop.coax, the engine's one clock): time not yet stepped,
   // and where the last step began, so the frame shows a point between the last two.
   clock: FrameClock;
   prev_pos: Vec3;
   prev_face: f32;
   // Your speed's share, set by the realm: 1 on land, 0.5 wading or swimming
-  // (everglade/world/river.coax pace_of). WALK and RUN themselves never change.
+  // (metaverse/everglade/world/river.coax pace_of). WALK and RUN themselves never change.
   pace: f32 = 1;
   grip: f32 = 1;       // the share of your feet's grip on the ground (a realm's ice: everglade-frost.coax); less slides you
   sliding: bool;       // on a floor too steep to stand on, sliding down it
@@ -144,10 +144,10 @@ negative with its declared default. For the code, see
 [the clock listing in chapter 1](ch001-a-frame-has-a-fixed-step.md#the-clock).
 
 The following example,
-[`metaverse-engine/examples/state-defaults.coax`](../../metaverse-engine/examples/state-defaults.coax),
+[`metaverse/engine/examples/state-defaults.coax`](../../metaverse/engine/examples/state-defaults.coax),
 prints a constructed player and then runs a zeroed clock:
 
-<!-- source: metaverse-engine/examples/state-defaults.coax example -->
+<!-- source: metaverse/engine/examples/state-defaults.coax example -->
 ```jai
 #load "../move/player.coax";
 #import "Basic";
@@ -173,7 +173,7 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run metaverse-engine/examples/state-defaults.coax
+coax/bin/coax run metaverse/engine/examples/state-defaults.coax
 ```
 
 ```text
@@ -187,7 +187,7 @@ a 3 s stall on the zeroed clock: steps 8, overlong 1
 ## The check
 
 `coax/web/state-defaults.coax` starts every engine that
-`apps/metaverse-web/build.sh` builds, plus the Grid, in headless Chrome,
+`metaverse/web/build.sh` builds, plus the Grid, in headless Chrome,
 the same way the browser does. It allocates a zeroed state and calls `coaxial_state_init`.
 Then, for each defaulted state, it compares the bytes with the output of the
 native `coax_init` for that type, compiled as a separate C program. If the
@@ -207,7 +207,7 @@ state passes the comparison". Every defaulted type must have a non-zero
 default, so a realm or a global that skips its defaults fails.
 
 ```shell
-apps/metaverse-web/build.sh
+metaverse/web/build.sh
 coax/web/tool.sh state-defaults
 ```
 
@@ -245,14 +245,14 @@ when restoring.
 
 ## Declared-state adoption (#12991)
 
-Construction now also has a bounded semantic schema: full field IDs/names, typed defaults, scopes and reset masks. NEW and every reset use the same admitted defaults, independent of native/Wasm zeroed storage. See [the runtime guide](../../metaverse-engine/state/README.md) and [qualification](../../docs/verification/declared-state-12991/README.md). This addition does not promote the chapter’s remaining teaching or qualification scope.
+Construction now also has a bounded semantic schema: full field IDs/names, typed defaults, scopes and reset masks. NEW and every reset use the same admitted defaults, independent of native/Wasm zeroed storage. See [the runtime guide](../../metaverse/engine/state/README.md) and [qualification](../../docs/verification/declared-state-12991/README.md). This addition does not promote the chapter’s remaining teaching or qualification scope.
 
 ## Settings a person can change
 
 Defaults are also where a person's settings start. A setting is a row of a table, and what a
 person changed is only what differs from that table:
 
-<!-- source: metaverse-engine/state/tunables.coax tunables -->
+<!-- source: metaverse/engine/state/tunables.coax tunables -->
 ```jai
 TUN_BOOL :: 0; TUN_WHOLE :: 1; TUN_NUMBER :: 2; TUN_CHOICE :: 3;   // a row's kind
 TUN_WORLD :: 0; TUN_PLAYER :: 1; TUN_THING :: 2;                    // and its scope

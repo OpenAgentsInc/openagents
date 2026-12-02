@@ -112,7 +112,7 @@ book's structure/claim gate before reading credentials or contacting GitBook.
 
 ## Publish the books
 
-All nine books publish natively via Coax Web static SSR (`apps/metaverse-web/demos/docs-starter/build.coax` → `/books/<slug>`), and six also have GitBook spaces under `openagents.gitbook.io` (`scripts/publish-coax-book.py` accepts `--book metaverse-engine` as an alias for the historical `aethyr` GitBook space):
+All nine books publish natively via Coax Web static SSR (`metaverse/web/demos/docs-starter/build.coax` → `/books/<slug>`), and six also have GitBook spaces under `openagents.gitbook.io` (`scripts/publish-coax-book.py` accepts `--book metaverse-engine` as an alias for the historical `aethyr` GitBook space):
 
 | `--book` | Source | Space | Public book | Gate |
 |---|---|---|---|---|

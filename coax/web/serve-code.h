@@ -1,6 +1,6 @@
 /* Split from coax/web/serve.c (#13848): browser editor realm code route (E12). */
 // ---- a realm's code from the browser (the editor's E12, #13421)
-// POST /coaxial/code, realm.code.v1 (metaverse-engine/editor/code-wire.coax is the one codec and
+// POST /coaxial/code, realm.code.v1 (metaverse/engine/editor/code-wire.coax is the one codec and
 // the one rule for a path). The editor shell on a page this server serves lists, reads and writes
 // the page's own realm sources:
 //   - only while watching: --static (a deployed page) and the realm origin never reach here;

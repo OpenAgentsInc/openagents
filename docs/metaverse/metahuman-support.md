@@ -2,7 +2,7 @@
 
 Status: design report, 2026-11-02; packs shown to every visitor since
 2026-11-03. The first pieces are built: MetaHuman
-Lab and `metaverse-engine/anim/mannequin.coax` (see [MetaHuman Lab](#metahuman-lab)). The
+Lab and `metaverse/engine/anim/mannequin.coax` (see [MetaHuman Lab](#metahuman-lab)). The
 rest is not built yet. It covers how the OpenAgents Metaverse Engine, the Coax engine that every Metaverse realm runs on, loads,
 animates and draws Epic MetaHuman characters. It also covers a first plan for
 5E Lab (`openagents.com/worlds/5e-lab`) to draw MetaHumans in place of its
@@ -26,9 +26,9 @@ Unreal is at most an offline export tool.
   `openagentsgemini-verse-private-assets` and the Cloud Run service
   `verse-assets` are still live, and the exports are still on the owner's
   Mac under `~/work/film-out/draconia/metahuman/`.
-- The Metaverse Engine already has most of the body runtime. `metaverse-engine/anim/skin.coax` plays
-  skinned clips with cross-fades. `metaverse/tools/people.py` rebinds parts onto
-  a shared skeleton. Everglade's shader (`apps/metaverse-web/gpu/everglade-v1/gpu.coax`) skins
+- The Metaverse Engine already has most of the body runtime. `metaverse/engine/anim/skin.coax` plays
+  skinned clips with cross-fades. `metaverse/worlds/tools/people.py` rebinds parts onto
+  a shared skeleton. Everglade's shader (`metaverse/web/gpu/everglade-v1/gpu.coax`) skins
   vertices pulled from a storage buffer with four joints each. The
   Quaternius skeleton it uses has the same Unreal mannequin joint names as
   the MetaHuman body (`pelvis`, `thigh_l`, `calf_l` and so on).
@@ -80,7 +80,7 @@ every phase below.
 5. **No Epic trademarks in our names.** OpenRigLogic's `TRADEMARKS.md`
    forbids "MetaHuman", "RigLogic" and "OpenRigLogic" in product or crate
    names. The text "based on OpenRigLogic" is allowed as attribution. Coax
-   modules get generic names (`metaverse-engine/face-rig.coax`, not
+   modules get generic names (`metaverse/engine/face-rig.coax`, not
    `metahuman.coax`). The pre-Nuke `metahuman_rig.rs` broke this rule.
 6. **Private-asset renders stay out of user tools.** The Labs spec puts them
    out of scope ([openagents labs](../cli/2026-11-01-openagents-labs.md)).
@@ -126,7 +126,7 @@ pack reaches a browser, what that protects against, and what it costs.
 
 ### The path
 
-1. **Upload (owner-run).** `coax/web/tool.sh metaverse/tools/humans/upload_packs.coax [--dry-run] [NAME...]`
+1. **Upload (owner-run).** `coax/web/tool.sh metaverse/worlds/tools/humans/upload_packs.coax [--dry-run] [NAME...]`
    reads `~/.openagents/verse/private-build/web/NAME.pack`. It takes the
    pack's SHA-256, gzips it (`-9 -n`) and encrypts it under a fresh random
    key and iv (AES-256-CTR). It stores the result as
@@ -335,15 +335,15 @@ All paths below are at `853417f290`, the Nuke's parent. Restore them with
 
 | Piece | Where | Reuse |
 | --- | --- | --- |
-| Skinned clip playback | `metaverse-engine/anim/skin.coax`: 96 joints, rest pose and inverse binds, translation lerp and rotation slerp, a 0.22 s smoothstep cross-fade, gaits that advance with distance, and palettes written as three rows of four | The body animation core. Its joint limit has to rise, and it needs layers. |
-| Part rebinding and clips | `metaverse/tools/people.py`, `everglade/model/rigs.vrg` (names in `everglade/scene/people-clips.coax`): Quaternius CC0 parts rebound onto 65-joint male and female skeletons, with 12 clips (idle, walk, talk, nod, fold, lantern, spell, slash, run, die, knock, cower) | This is the retarget method. The joint names match the MetaHuman body's main skeleton, so the clips retarget by name. |
-| GPU skinning | `apps/metaverse-web/gpu/everglade-v1/gpu.coax`: a 24-byte vertex pulled from a storage buffer, four joints and weights, per-person pose blocks with tint rows after the joints | The vertex path for crowds |
-| Pack format | `metaverse/tools/pack_realm.py` (VPK1): `C` lines for skinned characters, licence per entry, budget, style checks | Extend it for a human pack, or write a sibling compiler |
-| Asset identity | `metaverse-engine/core/assets.coax`: content-addressed packs admitted whole or refused | A private pack is admitted by digest |
-| Frame budgets | `metaverse-engine/core/budget.coax` | Every LOD and crowd decision is checked against it |
-| Figures | `metaverse-engine/anim/figure.coax`: rounded-bone figures and gaits for soft-shape realms | The fallback, and the shape of the skeleton plan |
-| Rigid bodies | `metaverse-engine/physics/sim/rigid.coax` | Skeletons collapsing on death |
-| Painterly style | `metaverse/style.coax`, [art-styles.md](art-styles.md) §10, §11, §14 | The character shading rules for 5E Lab |
+| Skinned clip playback | `metaverse/engine/anim/skin.coax`: 96 joints, rest pose and inverse binds, translation lerp and rotation slerp, a 0.22 s smoothstep cross-fade, gaits that advance with distance, and palettes written as three rows of four | The body animation core. Its joint limit has to rise, and it needs layers. |
+| Part rebinding and clips | `metaverse/worlds/tools/people.py`, `metaverse/everglade/model/rigs.vrg` (names in `metaverse/everglade/scene/people-clips.coax`): Quaternius CC0 parts rebound onto 65-joint male and female skeletons, with 12 clips (idle, walk, talk, nod, fold, lantern, spell, slash, run, die, knock, cower) | This is the retarget method. The joint names match the MetaHuman body's main skeleton, so the clips retarget by name. |
+| GPU skinning | `metaverse/web/gpu/everglade-v1/gpu.coax`: a 24-byte vertex pulled from a storage buffer, four joints and weights, per-person pose blocks with tint rows after the joints | The vertex path for crowds |
+| Pack format | `metaverse/worlds/tools/pack_realm.py` (VPK1): `C` lines for skinned characters, licence per entry, budget, style checks | Extend it for a human pack, or write a sibling compiler |
+| Asset identity | `metaverse/engine/core/assets.coax`: content-addressed packs admitted whole or refused | A private pack is admitted by digest |
+| Frame budgets | `metaverse/engine/core/budget.coax` | Every LOD and crowd decision is checked against it |
+| Figures | `metaverse/engine/anim/figure.coax`: rounded-bone figures and gaits for soft-shape realms | The fallback, and the shape of the skeleton plan |
+| Rigid bodies | `metaverse/engine/physics/sim/rigid.coax` | Skeletons collapsing on death |
+| Painterly style | `metaverse/worlds/style.coax`, [art-styles.md](art-styles.md) §10, §11, §14 | The character shading rules for 5E Lab |
 | Asset protocol | `openagents.verse.asset.v1` `PrivateAsset`, `PrivatePack` (with `rig`, `clips` and `forms`), `PrivatePlacements` and `PrivateUrlRequest` ([§10.17](openagents-verse-protocol.md)) | The schema is already specified |
 | Live infrastructure | Bucket `gs://openagentsgemini-verse-private-assets` and Cloud Run `verse-assets` (both checked as present on 2026-11-02) | Reuse them, with a Coax client in place of the Rust one |
 | Private exports | `~/work/film-out/draconia/metahuman/`: 29 preset heads, 9 grooms (such as `Hair_S_UpdoBuns`, `Eyebrows_M_Full`), DNA, DCC bundle, `NO-TRAINING.txt` | Off-repo test data for the owner's machine |
@@ -361,10 +361,10 @@ Only the MetaHuman pack is private.
 ```text
 offline, owner's Mac only                      repo (code)                 runtime (browser / native)
 ---------------------------------------------  --------------------------  -------------------------------
-UE 5.8 headless: create, rig, export   ──►     metaverse/tools/humans/*        metaverse-engine/core/assets.coax admits pack
-  head.dna, body.dna, DCC maps, cards           (export scripts,            metaverse-engine/anim/skin.coax + anim-graph
-dna tool (OpenRigLogic, MIT)           ──►      dna reader, pack compiler)  metaverse-engine/face-rig.coax (near only)
-pack compiler: LODs, rig, paint pass   ──►     manifests schema only       metaverse/gpu/human.coax (WGSL)
+UE 5.8 headless: create, rig, export   ──►     metaverse/worlds/tools/humans/*        metaverse/engine/core/assets.coax admits pack
+  head.dna, body.dna, DCC maps, cards           (export scripts,            metaverse/engine/anim/skin.coax + anim-graph
+dna tool (OpenRigLogic, MIT)           ──►      dna reader, pack compiler)  metaverse/engine/face-rig.coax (near only)
+pack compiler: LODs, rig, paint pass   ──►     manifests schema only       metaverse/worlds/gpu/human.coax (WGSL)
 upload pack to private bucket          ──►     (no asset names)            verse-assets broker ⇢ signed URL
 ```
 
@@ -375,10 +375,10 @@ upload pack to private bucket          ──►     (no asset names)           
   deltas. Its Definition layer holds the joint hierarchy and bind pose.
   This is one format with an MIT reader, and it needs no Blender step for
   geometry.
-- **Tool.** Write `metaverse/tools/humans/dna.coax`, a DNA binary reader
+- **Tool.** Write `metaverse/worlds/tools/humans/dna.coax`, a DNA binary reader
   ported from OpenRigLogic's `dna` library, with the MIT notice. Until then,
   restore `dna_dump.cpp` as a stopgap that the pack compiler shells out to.
-- **Pack compiler.** Write `metaverse/tools/humans/pack_human.coax`. It does
+- **Pack compiler.** Write `metaverse/worlds/tools/humans/pack_human.coax`. It does
   the following:
   - keeps the main body skeleton and folds helper joints into their kept
     ancestors, as `metahuman_rig.rs` did;
@@ -396,7 +396,7 @@ upload pack to private bucket          ──►     (no asset names)           
 
 ### 2. Face rig: DNA and RigLogic evaluation
 
-- **Module.** `metaverse-engine/face-rig.coax`, a port of the RigLogic evaluation
+- **Module.** `metaverse/engine/face-rig.coax`, a port of the RigLogic evaluation
   steps with the MIT notice. Its stages:
   1. GUI controls to raw controls: `clamp(slope * gui + cut, from, to)`.
   2. PSD correctives: products of raw controls, clamped to [0, 1].
@@ -431,11 +431,11 @@ upload pack to private bucket          ──►     (no asset names)           
 
 The lab runs the face rig live. The pieces:
 
-- `metaverse/tools/humans/dna_behavior.cpp` (the owner's machine, against
+- `metaverse/worlds/tools/humans/dna_behavior.cpp` (the owner's machine, against
   OpenRigLogic) dumps the head DNA's Behavior layer as text and, with a
   third argument, its LOD0 blend-shape targets as binary. Both stay in
   `~/.openagents/verse/private-build/metahuman-dump/head/`.
-- `metaverse/tools/humans/ph_face.coax` compiles them into a flat block: the
+- `metaverse/worlds/tools/humans/ph_face.coax` compiles them into a flat block: the
   raw controls' correctives (PSDs), the LOD0 joint groups, the face joints'
   neutral pose, each face point's rest position, normal and six joint
   weights, the blend-shape deltas (0.01 cm and up, in 0.001 cm steps) and
@@ -445,13 +445,13 @@ The lab runs the face rig live. The pieces:
 - `pack_human.coax` writes the face pieces (head, teeth, eyes, lashes) as one
   vertex range and adds the line `F FIRST COUNT BYTES` to the catalog. The
   block follows the catalog's text after a NUL.
-- `metaverse-engine/anim/facerig.coax` evaluates the block, ported from OpenRigLogic's
+- `metaverse/engine/anim/facerig.coax` evaluates the block, ported from OpenRigLogic's
   evaluator with its MIT notice. Expressions set raw controls, PSDs
   multiply them, joint groups give each face joint's translation, rotation
   (degrees, XYZ order) and scale deltas, and the points take their
   blend-shape moves and then linear skinning against the neutral pose.
   The result is a move and a new normal for each face vertex.
-- `apps/metaverse-web/old/labs/metahumanlab.coax`'s `lab_face` runs it each frame
+- `metaverse/web/old/labs/metahumanlab.coax`'s `lab_face` runs it each frame
   when the controls change: X cycles the expressions, they ease in over
   0.25 s, blinks come every 2.8 to 5.2 seconds, and talk opens and closes
   the jaw. The C face puts the rows after the body palette in the pose
@@ -479,16 +479,16 @@ from the camera.
   3. our own capture.
   MetaHuman Animator output is a MetaHuman asset and follows the private
   rules.
-- **Runtime.** Extend `metaverse-engine/anim/skin.coax`:
+- **Runtime.** Extend `metaverse/engine/anim/skin.coax`:
   - raise `SKIN_JOINTS_MAX` from 96, or keep it and use separate face
     palettes;
   - add layers: a base locomotion clip, an upper-body action clip masked
     from `spine_03` up, additive hit reactions, and procedural `aim` and
     `look` (ports of `Pose::aim` and `Pose::look`);
   - add two-bone IK for feet on uneven ground and for hand targets.
-- **State machine.** `metaverse-engine/anim-graph.coax`: states, transitions and
+- **State machine.** `metaverse/engine/anim-graph.coax`: states, transitions and
   timed events (a cast's release frame) as data. A pose is a pure function
-  of (events, clock), so `metaverse-engine/core/replay.coax` replays look the same as live
+  of (events, clock), so `metaverse/engine/core/replay.coax` replays look the same as live
   play.
 
 ### 4. LODs
@@ -612,19 +612,19 @@ levels coarser.
 
 | Piece | Path (new unless noted) | Public or private |
 | --- | --- | --- |
-| Unreal export scripts (author, rebuild, presets, grooms, textures) | `metaverse/tools/humans/unreal/`, restored from `853417f290:scripts/unreal/` | Code is public. It names no asset and takes folders as arguments. |
-| DNA reader | `metaverse/tools/humans/dna.coax` (MIT notice) | Public |
-| Pack compiler | `metaverse/tools/humans/pack_human.coax` | Public. Its output is private. |
-| Private CLI (add, place, grant, revoke) | `metaverse/tools/humans/private.coax`, a port of `crates/verse-private` | Public |
-| Retarget | `metaverse-engine/retarget.coax`, the method of `people.py` | Public |
-| Clip playback and layers | `metaverse-engine/anim/skin.coax` (extended) | Public |
-| Animation state machine | `metaverse-engine/anim-graph.coax` | Public |
-| Face rig | `metaverse-engine/face-rig.coax` (MIT notice) | Public |
-| LOD and crowd planner | `metaverse-engine/crowd.coax`, using `budget.coax` | Public |
-| Shaders | `metaverse/gpu/human.coax` (skinned vertex, painterly and photoreal profiles, hair cards, impostors) | Public |
+| Unreal export scripts (author, rebuild, presets, grooms, textures) | `metaverse/worlds/tools/humans/unreal/`, restored from `853417f290:scripts/unreal/` | Code is public. It names no asset and takes folders as arguments. |
+| DNA reader | `metaverse/worlds/tools/humans/dna.coax` (MIT notice) | Public |
+| Pack compiler | `metaverse/worlds/tools/humans/pack_human.coax` | Public. Its output is private. |
+| Private CLI (add, place, grant, revoke) | `metaverse/worlds/tools/humans/private.coax`, a port of `crates/verse-private` | Public |
+| Retarget | `metaverse/engine/retarget.coax`, the method of `people.py` | Public |
+| Clip playback and layers | `metaverse/engine/anim/skin.coax` (extended) | Public |
+| Animation state machine | `metaverse/engine/anim-graph.coax` | Public |
+| Face rig | `metaverse/engine/face-rig.coax` (MIT notice) | Public |
+| LOD and crowd planner | `metaverse/engine/crowd.coax`, using `budget.coax` | Public |
+| Shaders | `metaverse/worlds/gpu/human.coax` (skinned vertex, painterly and photoreal profiles, hair cards, impostors) | Public |
 | Broker | `coax/web/api/verse_packs.c` and migration `0117_verse_pack_sessions.sql` in `oa-api` (built) | Public. Its keys are in Secret Manager. |
 | Browser loader | `coax/web/host.js` `privatePack` (built): a session, its bytes, WebCrypto AES-CTR, gunzip, a SHA-256 check, then the pack's parts | Public |
-| Upload | `metaverse/tools/humans/upload_packs.coax` (built, owner-run) | Public. It names no asset. |
+| Upload | `metaverse/worlds/tools/humans/upload_packs.coax` (built, owner-run) | Public. It names no asset. |
 | Packs, DNA, maps, grooms, impostor atlases | `~/.openagents/verse/private-build/`, `gs://openagentsgemini-verse-private-assets/packs/` | **Private** |
 | Placements and reader grants | `~/.openagents/verse/private-assets.json`, the manifest's `readers` | **Private** |
 | Rules | Restore `docs/metaverse/private-assets.md` from `853417f290` with its MetaHuman section | Public |
@@ -641,7 +641,7 @@ No phase commits an asset.
    traces. **Gate:** the owner has given written answers to the four
    questions.
 1. **The runtime on public characters.** Build the retarget, layers, state
-   machine, LOD planner and `metaverse/gpu/human.coax` against the CC0
+   machine, LOD planner and `metaverse/worlds/gpu/human.coax` against the CC0
    Quaternius people. 5E Lab gets skinned people in public, with no
    licence question. **Gate:** 44 animated figures fit the budget on the
    phone tier.
@@ -673,20 +673,20 @@ It holds no MetaHuman asset and draws with none.
 ### Built
 
 - **The figure.** One human figure on a studio floor. Its skeleton and clips
-  are the CC0 people rig (`everglade/model/rigs.vrg` (names in `everglade/scene/people-clips.coax`): the Quaternius
+  are the CC0 people rig (`metaverse/everglade/model/rigs.vrg` (names in `metaverse/everglade/scene/people-clips.coax`): the Quaternius
   male and female skeletons, 65 joints, and the Universal Animation
-  Library's 12 clips), played by `metaverse-engine/anim/skin.coax`. Its body is a building
-  block written in `apps/metaverse-web/old/labs/metahumanlab.coax`: 25 capsules, one
+  Library's 12 clips), played by `metaverse/engine/anim/skin.coax`. Its body is a building
+  block written in `metaverse/web/old/labs/metahumanlab.coax`: 25 capsules, one
   per bone, posed from the same joints, traced per pixel by
   `gpu/metahumanlab.coax`. N and P cycle the clips; walk and run carry the
   figure round a circle so the gait keeps pace with the floor. G switches
   bodies, and K draws the skeleton over a glass body with the mannequin's
   joint names.
-- **The camera.** The Metaverse Engine's orbit (`metaverse-engine/cam/shot.coax`) as 5E Lab uses it,
+- **The camera.** The Metaverse Engine's orbit (`metaverse/engine/cam/shot.coax`) as 5E Lab uses it,
   with its shoulder offset taken back out so the view centres on the
   pivot: drag orbits, the wheel or a pinch zooms, Shift-drag or two fingers
   pan, and held W, A, S, D, Q and E fly the pivot with eased speed.
-- **Joint names.** `metaverse-engine/anim/mannequin.coax` names the 65 joints in the rig's
+- **Joint names.** `metaverse/engine/anim/mannequin.coax` names the 65 joints in the rig's
   order and folds another body's joint names onto them:
   `spine_04` and `spine_05` into `spine_03`, `neck_02` into `neck_01`,
   twist and corrective helpers into their bone on their side, metacarpals
@@ -709,7 +709,7 @@ It holds no MetaHuman asset and draws with none.
   the rig's rest and places it by its parent's turn of its own bind-pose bone,
   so a pack keeps its proportions. Bound at the rig's rest it equals
   `skin_palette` (a check runs every clip).
-- **The pack.** `metaverse/tools/humans/pack_human.coax` (run with `coax/web/tool.sh`) writes one VPK1 file:
+- **The pack.** `metaverse/worlds/tools/humans/pack_human.coax` (run with `coax/web/tool.sh`) writes one VPK1 file:
   the catalog (body, 65 bind positions, materials, pieces), 32-byte vertices
   (position, octahedral normal and tangent, uv, four joints and weights, the
   layers its material reads), u32 indices and the texture layers. Weights
@@ -795,7 +795,7 @@ It holds no MetaHuman asset and draws with none.
   cloth without a simulation follows a stride, so a thigh would poke
   through its front. The shins below the knee are drawn as dark stockings
   (the under layer below), so a boot stepping out behind the hem has its
-  leg. The portrait still gives the brows and hair. `metaverse/tools/humans/ph_outfits.coax` fits each garment in the
+  leg. The portrait still gives the brows and hair. `metaverse/worlds/tools/humans/ph_outfits.coax` fits each garment in the
   T pose: each joint's frame from the outfits' skeleton (the superhero
   female, which the clothes sit 4 mm off) to the body's, stretched along the
   bone by the bones' length ratio, the garment following its own skin;
@@ -975,7 +975,7 @@ On `main` at `a35df9a4c9`, 5E Lab draws 24 figures, twelve a side
 - the Circle of Moss: five Druids and seven Berserker Barbarians;
 - the Ember Pact: five Fiend Warlocks and seven Open Hand Monks.
 
-`everglade/scene/gpu/fivelab.coax`'s `fivelab_body` builds each figure from a capsule body,
+`metaverse/everglade/scene/gpu/fivelab.coax`'s `fivelab_body` builds each figure from a capsule body,
 a sphere head and a staff, and lays it flat when it is down.
 `fivelab_trace` ray-traces those shapes, the trees and the ground
 analytically in the fragment shader. Token state arrives in a uniform
@@ -991,7 +991,7 @@ grow, or the token list to move to a storage buffer.
   depth, then the trace runs only where depth is empty, or the trace
   writes `frag_depth` and the two compose.
 - Shadows and picking keep using capsules. Each bone gets a capsule posed
-  from the same palette, much as `metaverse/cast.coax` does for the Grid's
+  from the same palette, much as `metaverse/worlds/cast.coax` does for the Grid's
   robots. The traced sun shadow and clicks stay analytic and cheap, and
   they match what is drawn.
 - The flat view does not change.
@@ -1018,7 +1018,7 @@ the pre-Nuke robe limit, and the costume phase fixes it.
 ### Animation states and the battle's events
 
 The SRD engine already reports every change as a typed event
-(`rules/srd/engine.coax`). The animation graph reads those events.
+(`metaverse/rules/srd/engine.coax`). The animation graph reads those events.
 It never reads text, and it never changes battle state.
 
 | State or beat | Trigger | Clip or procedure |
@@ -1069,7 +1069,7 @@ asset:
 - **Undead motion.** Skeletons get their own idle and walk (stiffer, with
   a jaw rattle), and use the shared cast, melee and hit clips.
 - **Death.** Skeletons have no death saves. At 0 hit points they collapse:
-  each bone becomes an `metaverse-engine/physics/sim/rigid.coax` body with the bone's last
+  each bone becomes an `metaverse/engine/physics/sim/rigid.coax` body with the bone's last
   velocity and settles into a pile. This is presentation only. The battle
   marks the Skeleton dead.
 

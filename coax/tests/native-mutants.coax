@@ -207,7 +207,7 @@ JOBS_FUNCTIONS :: "mo() { grep '^mutation-outcome' \"$1\" > \"$2\"; }; jobs() { 
 SOLE :: "u=tests/native-mutants/sole.coax; m() { env -u COAX_NATIVE_CHECKS \"$@\" > \"$D/sole.out\" 2> \"$D/sole.err\"; s=$?; grep '^mutation-outcome' \"$D/sole.err\" > \"$D/sole.trace\"; }; m \"$C\" mutate $u --library --jobs 1 --mutation-trace; s0=$s; cp \"$D/sole.out\" \"$D/sole0.out\"; cp \"$D/sole.trace\" \"$D/sole0.trace\"; r=same; for v in X=0 X=0,--native COAX_MUTATE_CHUNK_ALL=1,--native COAX_MUTATE_CHUNK_ALL=1,COAX_MUTATE_CHUNK_CHECKS=1,--native; do e=$(echo $v | tr , ' ' | sed 's/ --native//'); f=; case $v in *--native) f=--native;; esac; for j in 1 3 8; do m env $e \"$C\" mutate $u --library --jobs $j $f --mutation-trace; { cmp -s \"$D/sole0.out\" \"$D/sole.out\" && cmp -s \"$D/sole0.trace\" \"$D/sole.trace\" && [ $s = $s0 ]; } || [ $r != same ] || r=\"different: $v --jobs $j\"; done; done; echo \"sole $r status=$s0\"; tail -1 \"$D/sole0.out\"; grep -E '^mutation-outcome 1[3-6] ' \"$D/sole0.trace\"";
 
 // Real #authority units, from the repository root.
-REAL :: [7] string.["../rules/srd/long-rest-state.coax", "../rules/srd/import-policy.coax", "../rules/srd/long-rest-timing.coax",
+REAL :: [7] string.["../metaverse/rules/srd/long-rest-state.coax", "../metaverse/rules/srd/import-policy.coax", "../metaverse/rules/srd/long-rest-timing.coax",
                     "../pay/wallet.coax", "lib/compiler/budget.coax", "lib/crypto/bytes.coax", "lib/nostr/hex.coax"];
 
 Scratch :: struct { e: [4194304] u8; n: [4194304] u8; err: [1048576] u8; eo: [1] Outcomes; no: [1] Outcomes; }

@@ -3,8 +3,8 @@
   "version": 7,
   "min": 5,
   "pins": {"engine": 1, "rules": 1, "content": 1},
-  "source": "everglade/shared/everglade-wire.coax",
-  "check": "coax/web/tool.sh apps/metaverse-web/everglade-wire-profile.coax proto/verse/everglade-session-v7.json",
+  "source": "metaverse/everglade/shared/everglade-wire.coax",
+  "check": "coax/web/tool.sh metaverse/web/everglade-wire-profile.coax proto/verse/everglade-session-v7.json",
   "spec": "docs/protocol/everglade-session-v7.md",
   "forest": {
     "kind": 26,
@@ -125,7 +125,7 @@
   },
   "malformed": ["P 1 1", "H", "I 7 0 100 -50 0 15708 1", "C 3 1 1250 -20 300", "E 4 2", "W 900 30 59365 120000 3", "D 900 7 1", "e hit 1003 2005 7", "I 7 0 x -50 0 15708 1 42", "C 3 1 12.5 -20 300 1005", "L x", "w 5", "V ranger.1.2.3", "X at 5000 x 0", "e xp 3", "e level 2", "e quest 3 1", "e item 2 4107 3", "e coin 0", "e say", "e loot 1", "e rc 9 0 400 150 700", "e rc 77 0 400 150 700 12345 900", "e wm 2 5 1 100 200 -300 400 50 600 800", "e mend", "e pburn 3", "e pgone x", "g 1 2 3", "v 2 3 900"],
   "trailing": "a reader ignores fields past its last; C and e cast read one optional MODE there, e rc its hands' place FX FY FZ, g its PLAYERS and then the siege's FRONT TOWN CAPC CAPT, v its REST",
-  "admin": "X lines are read only by a room started with --dev on 127.0.0.1 (everglade/server/admin.coax rm_admin_local); every other room drops them unread",
+  "admin": "X lines are read only by a room started with --dev on 127.0.0.1 (metaverse/everglade/server/admin.coax rm_admin_local); every other room drops them unread",
   "refusals": {
     "hello": ["version", "elsewhere"],
     "cast": ["range", "sight", "gone", "held", "dead", "busy", "cooldown", "left", "aim", "no"],

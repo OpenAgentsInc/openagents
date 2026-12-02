@@ -2,11 +2,11 @@
 
 > **Status: partly implemented.** Longbow geometry, audio cues, shared
 > client/server arrow flight, launch-hand validation, and the Archery Range
-> scoring rules live in [`everglade/longbow.coax`](../../everglade/longbow.coax),
-> [`everglade/shared/archery.coax`](../../everglade/shared/archery.coax),
-> [`everglade/client/arrows.coax`](../../everglade/client/arrows.coax),
-> [`everglade/server/arrows.coax`](../../everglade/server/arrows.coax), and
-> [`everglade/range/`](../../everglade/range/score.coax). A standalone runnable book example
+> scoring rules live in [`metaverse/everglade/longbow.coax`](../../metaverse/everglade/longbow.coax),
+> [`metaverse/everglade/shared/archery.coax`](../../metaverse/everglade/shared/archery.coax),
+> [`metaverse/everglade/client/arrows.coax`](../../metaverse/everglade/client/arrows.coax),
+> [`metaverse/everglade/server/arrows.coax`](../../metaverse/everglade/server/arrows.coax), and
+> [`metaverse/everglade/range/`](../../metaverse/everglade/range/score.coax). A standalone runnable book example
 > remains to be extracted.
 
 This chapter answers the player's question: "I aimed above the goblin's head
@@ -20,24 +20,24 @@ plus `+2` for Archery at level 2) when the arrow arrives.
 
 ## What this chapter teaches
 
-- How the engine's bow physics (`metaverse-engine/action/archery.coax`,
-  `bow.coax`) separate cleanly from Everglade's bow tuning (`everglade/longbow.coax`).
+- How the engine's bow physics (`metaverse/engine/action/archery.coax`,
+  `bow.coax`) separate cleanly from Everglade's bow tuning (`metaverse/everglade/longbow.coax`).
 - How the room validates the archer's launch hand (`E2AR_HAND_SLACK = 3.0 m`,
   height `[0.4 m, 4.5 m]`) so a client cannot fire arrows from inside a wall or
   across the map.
-- How client prediction (`everglade/client/arrows.coax`) and server authority
-  (`everglade/server/arrows.coax`) share one capsule geometry (`eg_bow_body`)
-  and one scoring module (`everglade/range/score.coax`).
+- How client prediction (`metaverse/everglade/client/arrows.coax`) and server authority
+  (`metaverse/everglade/server/arrows.coax`) share one capsule geometry (`eg_bow_body`)
+  and one scoring module (`metaverse/everglade/range/score.coax`).
 
 ## What exists today
 
 | Piece | Role | Where |
 | --- | --- | --- |
-| Longbow geometry & cues | Bow hand offset (`eg_bow_hand`), look range (`EG_BOW_LOOK`), capsule (`eg_bow_body`), audio/dust cues | [`everglade/longbow.coax`](../../everglade/longbow.coax) |
-| Shared archery bounds | Launch slack (`E2AR_HAND_SLACK`), body count (`E2AR_BODIES = 13`), ground & target integration | [`everglade/shared/archery.coax`](../../everglade/shared/archery.coax) |
-| Client arrow prediction | Draws the nocked arrow, predicts flight on loose, and reconciles impacts | [`everglade/client/arrows.coax`](../../everglade/client/arrows.coax) |
-| Server arrow authority | Validates launch origin, steps arrows, rolls SRD attack/damage, lends range bows | [`everglade/server/arrows.coax`](../../everglade/server/arrows.coax) |
-| Archery Range scoring | Seven target faces, 10-ring scoring (`rg_points`), tallies on foot / horseback / dragonback | [`everglade/range/layout.coax`](../../everglade/range/layout.coax), [`everglade/range/score.coax`](../../everglade/range/score.coax) |
+| Longbow geometry & cues | Bow hand offset (`eg_bow_hand`), look range (`EG_BOW_LOOK`), capsule (`eg_bow_body`), audio/dust cues | [`metaverse/everglade/longbow.coax`](../../metaverse/everglade/longbow.coax) |
+| Shared archery bounds | Launch slack (`E2AR_HAND_SLACK`), body count (`E2AR_BODIES = 13`), ground & target integration | [`metaverse/everglade/shared/archery.coax`](../../metaverse/everglade/shared/archery.coax) |
+| Client arrow prediction | Draws the nocked arrow, predicts flight on loose, and reconciles impacts | [`metaverse/everglade/client/arrows.coax`](../../metaverse/everglade/client/arrows.coax) |
+| Server arrow authority | Validates launch origin, steps arrows, rolls SRD attack/damage, lends range bows | [`metaverse/everglade/server/arrows.coax`](../../metaverse/everglade/server/arrows.coax) |
+| Archery Range scoring | Seven target faces, 10-ring scoring (`rg_points`), tallies on foot / horseback / dragonback | [`metaverse/everglade/range/layout.coax`](../../metaverse/everglade/range/layout.coax), [`metaverse/everglade/range/score.coax`](../../metaverse/everglade/range/score.coax) |
 
 ## The method
 
@@ -55,7 +55,7 @@ admitting the shot:
 2. The archer actually holds a ranged weapon (or is standing on the Archery
    Range where `e2a_range_lend` lends a practice Longbow).
 
-Along the arc, `everglade/shared/archery.coax` tests terrain height, static
+Along the arc, `metaverse/everglade/shared/archery.coax` tests terrain height, static
 range faces (`rg_targets`), the 12 monster capsules (`E2AR_MONSTERS`), and the
 path guard (`E2AR_GUARD`). On a creature strike, the server rolls the SRD
 attack roll from [chapter 14](ch014-ability-scores-proficiency-and-the-d20.md);
@@ -75,8 +75,8 @@ Archery Range distance bands: <= 15 m, <= 25 m, <= 40 m, <= 60 m, > 60 m
 ## The checks
 
 ```shell
-coax/bin/coax test --library everglade/shared/archery.coax
-coax/bin/coax test --library everglade/range/score.coax
+coax/bin/coax test --library metaverse/everglade/shared/archery.coax
+coax/bin/coax test --library metaverse/everglade/range/score.coax
 coax/bin/coax test coax/web/room/room.coax --only "arrow" --steps 4000000000
 ```
 

@@ -10,7 +10,7 @@ episode is the first concrete answer: what we are doing about it in
 robotics. Nothing here is a robot you can buy or a policy we trained. The
 honest title is in the first word: *toward*.
 
-The demo is the [Microduck workbench](../../metaverse/microduck/README.md):
+The demo is the [Microduck workbench](../../metaverse/worlds/microduck/README.md):
 source-bound articulation, an illustrative servo and portable experiment
 replay. The native viewer and live servo are already in TestFlight; the
 saved-run delivery is tracked in the [1301 verification record](../verification/microduck-replay-13641/README.md).
@@ -178,7 +178,7 @@ robot has to wait for the other to exist.
 ## 6. The tour
 
 Record full screen. Use **Home → Microduck** in the OpenAgents app or
-build the browser viewer from its [README](../../metaverse/microduck/README.md).
+build the browser viewer from its [README](../../metaverse/worlds/microduck/README.md).
 Verify the saved-run build's delivery status before recording steps 6–7.
 
 | Step | What you show | What to say |
@@ -347,7 +347,7 @@ SO-101 from its own repository (4), the roadmap (5).
 - [An open robotics platform OpenAgents can carry forward](../nvidia/open-robotics-platform-2026-11-15.md)
 - [Microduck: the complete robot-learning pipeline](../nvidia/microduck-pipeline-2026-11-15.md)
 - [After the open era](../nvidia/after-the-open-era-2026-11-15.md) (speculation)
-- [The Microduck assembly viewer](../../metaverse/microduck/README.md)
+- [The Microduck assembly viewer](../../metaverse/worlds/microduck/README.md)
 - [The small-robot implementation roadmap](../../psionic/docs/robotics/microduck-implementation-roadmap.md)
 - Psionic chapters [167](../../books/psionic/ch167-command-a-robot.md),
   [169](../../books/psionic/ch169-execute-a-groot-policy.md),

@@ -1,11 +1,11 @@
-// The content numbers' profile check (#13286, everglade/model/content-ids.coax,
+// The content numbers' profile check (#13286, metaverse/everglade/model/content-ids.coax,
 // docs/protocol/everglade-content-ids-v1.md): proto/verse/everglade-content-ids-v1.json and the
 // registry hold the same rows in the same order, the file's hash is the registry's, and the P
 // frame's content pin is sealed with it.
 //   coax/web/tool.sh coax/web/room/content-profile.coax proto/verse/everglade-content-ids-v1.json
 #import "Basic";
-#load "../../../everglade/shared/class-kit.coax";
-#load "../../../everglade/shared/everglade-wire.coax";
+#load "../../../metaverse/everglade/shared/class-kit.coax";
+#load "../../../metaverse/everglade/shared/everglade-wire.coax";
 #load "../../lib/sys/tool.coax";
 #load "../../lib/sys/fs.coax";
 #load "../../lib/json/json.coax";

@@ -82,8 +82,8 @@ unset OA_PIPELINE_REMOTE OA_PIPELINE_MAIN OA_PIPELINE_GREEN OA_PIPELINE_QUEUE OA
 export OA_PIPELINE_SHARED=0
 printf '# list\na\nb\nc\n' > "$w/repo/coax/tools-port.txt"
 printf '# list\nshape x\n' > "$w/repo/proto/wire-allowlist.txt"
-printf '# layers\nengine-up a -> b\ntests c -> d\n' > "$w/repo/metaverse-engine/layer-allowlist.txt"
-printf 'EF_KNOWN :: [2] string.[\n  "a",\n  "b"\n];\nEF_GAPS :: [1] string.[\n  "g"\n];\n' > "$w/repo/everglade/features.coax"
+printf '# layers\nengine-up a -> b\ntests c -> d\n' > "$w/repo/metaverse/engine/layer-allowlist.txt"
+printf 'EF_KNOWN :: [2] string.[\n  "a",\n  "b"\n];\nEF_GAPS :: [1] string.[\n  "g"\n];\n' > "$w/repo/metaverse/everglade/features.coax"
 printf 'CC_TO_MOVE :: [1] CcMove.[\n  CcMove.{path = "x"}\n];\n' > "$w/repo/coax/web/components-check.coax"
 echo 'one :: 1;' > "$w/repo/lib/a.coax"
 (cd "$w/repo" && git init -q -b main && git remote add origin "$w/origin.git") || exit 2

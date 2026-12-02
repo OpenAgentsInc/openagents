@@ -2,7 +2,7 @@
   "profile": "openagents.everglade.content-ids",
   "version": 1,
   "spec": "docs/protocol/everglade-content-ids-v1.md",
-  "codec": "everglade/model/content-ids.coax",
+  "codec": "metaverse/everglade/model/content-ids.coax",
   "check": "coax/web/tool.sh coax/web/room/content-profile.coax proto/verse/everglade-content-ids-v1.json",
   "note": "Every content identity Everglade puts on the wire or in a save: a number that is never changed and never used again, and the key that names it. A row is only ever added, or marked retired; coax/web/tool.sh wire-check fails on a row of the base's copy that is gone or changed.",
   "kinds": {

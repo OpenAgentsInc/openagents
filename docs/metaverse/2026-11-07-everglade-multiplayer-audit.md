@@ -1,4 +1,4 @@
-History: see everglade/ARCHITECTURE.md.
+History: see metaverse/everglade/ARCHITECTURE.md.
 
 # Everglade multiplayer audit: Everglade II as one multiplayer zone
 
@@ -18,7 +18,7 @@ The issues that carry the plan are listed at the end.
 
 ### The room protocol
 
-The page and the room speak the Everglade wire (`apps/metaverse-web/everglade-wire.coax`, version
+The page and the room speak the Everglade wire (`metaverse/web/everglade-wire.coax`, version
 5) over one WebSocket.
 
 - The page sends a hello (`H`: look, class, flags, name), an input for every 1/30 s step (`I`: sequence,
@@ -35,7 +35,7 @@ The room is server-authoritative. It steps every seat at 30 Hz from that seat's 
 (`coax/web/room/room-everglade.coax`, `room-tick.c`, `room-world.c`). For Everglade, `room-world.c`
 runs a headless copy of the page's world, so the room's step is the page's step.
 
-The page predicts. The v1 client (`apps/metaverse-web/old/v1/everglade-net.coax`, `everglade5e-face.c`):
+The page predicts. The v1 client (`metaverse/web/old/v1/everglade-net.coax`, `everglade5e-face.c`):
 
 1. steps you at the room's rate (1/30 s), sending each step's input as the wire carries it;
 2. when a `D` row for your seat acknowledges a newer input, sets you where the room has you and
@@ -62,7 +62,7 @@ velocity for a while, then holds. A stop seen late is eased out, never jumped ba
   spaces, apostrophes and hyphens, no URLs, a blocked-words list), else two words made from the
   player id.
 - Character Create keeps your appearance as a CC3 record: 57 printable bytes
-  (`metaverse-engine/character/character-appearance.coax`).
+  (`metaverse/engine/character/character-appearance.coax`).
 
 ### Production hosting and capacity
 
@@ -103,11 +103,11 @@ the wrong land, a river and a watch.
   stage. The room picks Everglade II's world by the room code (`everglade2-N` and checks'
   `pair-e2-*`, `room-everglade.coax eg_e2_code`).
 - **One movement world.** Where you may stand, the trunk and rock colliders and the pace move into
-  `apps/metaverse-web/everglade2-move.coax`, which the page and the room both load. The room's
+  `metaverse/web/everglade2-move.coax`, which the page and the room both load. The room's
   step (`room-world.c world2_step`) is the page's step (`everglade2-face.c step_frame`), so
   prediction agrees.
 - **One client core.** The realm-neutral half of v1's client (the state ring, the jitter buffer,
-  the clock, the API's answers) moves into `apps/metaverse-web/everglade-net-core.coax`. v1 and
+  the clock, the API's answers) moves into `metaverse/web/everglade-net-core.coax`. v1 and
   Everglade II load it; a fix lands once.
 - **Join at the run.** The page asks for its ticket during the studio and opens the socket when you
   press USE IN EVERGLADE (or at once, when you arrive with a character). The run holds your feet

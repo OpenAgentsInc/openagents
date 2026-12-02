@@ -42,11 +42,11 @@
 #                                         (wasm.sh alone, as build.sh runs each)
 #   coax/remote/check.sh module NAME      one module of the web build (a bisect)
 #   coax/remote/check.sh reports          tools-check, test-remote.sh, test-after.sh, test-vm-deploy.sh, the serve image's compile, everglade-parity, wire-check, layer-check,
-#                                         the native apps' realms (metaverse/native/app-realms.coax, #13389),
+#                                         the native apps' realms (metaverse/worlds/native/app-realms.coax, #13389),
 #                                         the desktop app's Coax units compiling (#13588),
 #                                         the native hosts' controls all the component library's (coax/native/stock-style.coax, #13580),
-#                                         packs paged by cell (metaverse-engine/host/check-pack-cells.coax, #13304),
-#                                         the apps' packs admitted (metaverse-engine/tools/pack-seal.coax --check, #13304),
+#                                         packs paged by cell (metaverse/engine/host/check-pack-cells.coax, #13304),
+#                                         the apps' packs admitted (metaverse/engine/tools/pack-seal.coax --check, #13304),
 #                                         the C host core's conformance and the stored formats' profiles (#13304),
 #                                         the API's migration numbers, hashes and schema.sql, the pre-push replay, the committed
 #                                         shaders, realm pages and changelog page against
@@ -148,10 +148,10 @@ limits() {
   awk '$1 >= 90 { print "limit " $6 ": " $3 " at " $1 "% (" $4 " of " $5 ", " $2 ")" }' "$out/limits.txt" >> "$out/warnings.txt"
 }
 sizes() {
-  local budgets=apps/metaverse-web/wasm-budgets.txt
+  local budgets=metaverse/web/wasm-budgets.txt
   [[ -f "$budgets" ]] || return 0
   awk '!/^#/ && NF == 2 { print $1, $2 }' "$budgets" | while read -r name budget; do
-    local f="apps/metaverse-web/build/$name.wasm"
+    local f="metaverse/web/build/$name.wasm"
     [[ -f "$f" && "$f" -nt "$out/started" ]] || continue
     local bytes; bytes=$(wc -c < "$f" | tr -d ' ')
     echo "$name $bytes $budget $(( bytes * 100 / budget ))"
@@ -159,9 +159,9 @@ sizes() {
   awk '$4 >= 98 { print "size " $1 ": " $2 " bytes of " $3 " (" $4 "%)" }' "$out/sizes.txt" >> "$out/warnings.txt"
 }
 # What the web build builds: a branch that changes none of it skips the build.
-web_inputs='^(apps/metaverse-web/|metaverse-engine/|metaverse/|coax/web/|coax/lib/|coax/src/|coax/platform/|coax/bootstrap/|psionic/|protocol/|everglade/)'
+web_inputs='^(metaverse/web/|metaverse/engine/|metaverse/worlds/|metaverse/everglade/|metaverse/rules/|coax/web/|coax/lib/|coax/src/|coax/platform/|coax/bootstrap/|psionic/|protocol/)'
 # A change to these rebuilds every module (the compiler, the Wasm toolchain, the build itself).
-web_whole='^(coax/src/|coax/bootstrap/|coax/lib/compiler/|coax/platform/|coax/web/wasm\.sh|coax/web/toolchain\.sh|coax/web/wasm-size\.coax|apps/metaverse-web/build\.sh)'
+web_whole='^(coax/src/|coax/bootstrap/|coax/lib/compiler/|coax/platform/|coax/web/wasm\.sh|coax/web/toolchain\.sh|coax/web/wasm-size\.coax|metaverse/web/build\.sh)'
 # The modules a branch touched, from build.sh's wasm.sh lines: a module is
 # touched when the branch changed one of its units' sources (coax deps) or
 # its face. Each runs as build.sh runs it; wasm.sh checks its budget.
@@ -172,7 +172,7 @@ web_whole='^(coax/src/|coax/bootstrap/|coax/lib/compiler/|coax/platform/|coax/we
 # the labs): the default build doesn't make them, so a change's fast run and a branch's check don't
 # either. The whole run's `modules I/N` and `module NAME` build them as before.
 module_cmds() {   # [live]
-  awk '{ if (sub(/\\$/, "")) { buf = buf $0 " "; next } print buf $0; buf = "" }' "$root/apps/metaverse-web/build.sh" |
+  awk '{ if (sub(/\\$/, "")) { buf = buf $0 " "; next } print buf $0; buf = "" }' "$root/metaverse/web/build.sh" |
     grep 'coax/web/wasm.sh"' | grep -vE '/build/(project|projects)\.wasm"' |
     { if [[ "${1:-}" == live ]]; then grep -vE '(^|[[:space:]])old[[:space:]]+timed[[:space:]]'; else cat; fi; } |
     # build.sh's step timer (`timed NAME CMD`, #13154), its `old` and its `& made+=($!)` are its own: the command alone.
@@ -205,10 +205,10 @@ faces() {
 }
 # What the API suite (coax/web/api/test.sh) builds and runs: its C and Coax, the
 # project runner, the Coax library and platform it compiles with, the limits page it compares.
-api_inputs='^(coax/web/api/|coax/web/agent/|coax/lib/|coax/platform/|coax/src/|coax/bootstrap/|apps/metaverse-web/docs/limits/)'
+api_inputs='^(coax/web/api/|coax/web/agent/|coax/lib/|coax/platform/|coax/src/|coax/bootstrap/|metaverse/web/docs/limits/)'
 api() { step api coax/web/api/test.sh --part "$1" || status=1; }
 # Coder (#13239): neither its checks nor its smoke is a suite (tool.sh suites reads only
-# apps/metaverse-web, verse, aethyr, coax/web and coax/lib), so no check ran them after landing until
+# metaverse/web, verse, aethyr, coax/web and coax/lib), so no check ran them after landing until
 # this job: the smoke failed on main for six days (the worker's journal line, 410e68f65b) unseen.
 coder() {
   step coder-checks coax/bin/coax test coder/tui/coder.coax || status=1
@@ -220,7 +220,7 @@ coder_touched() {   # whether the change since $arg reaches Coder (yes when the 
   grep -qxF coder/tui/coder.coax "$out/affected"
 }
 # The room server builds room.coax and the controller's unit (room/build.sh, #13267).
-room_units='coax/web/room/room.coax everglade/shared/everglade-step.coax'
+room_units='coax/web/room/room.coax metaverse/everglade/shared/everglade-step.coax'
 room_touched() {   # whether the change since $arg reaches the room build (yes when it can't tell)
   grep -Eq "$web_whole|^coax/web/room/" "$out/changed" && return 0
   affected_files || return 0
@@ -228,8 +228,8 @@ room_touched() {   # whether the change since $arg reaches the room build (yes w
   return 1
 }
 web_touched() {
-  local here="$root/apps/metaverse-web" m a cmd words w hit
-  m="$here/../../metaverse"; a="$here/../../metaverse-engine"
+  local here="$root/metaverse/web" m a cmd words w hit
+  m="$here/../../metaverse/worlds"; a="$here/../../metaverse/engine"
   : > "$out/modules"
   # The graph (suites --affected) names the touched files; when it can't tell,
   # every module is built.
@@ -252,10 +252,10 @@ web_touched() {
   build_modules
 }
 build_modules() {   # each command in $out/modules, as build.sh runs it
-  local here="$root/apps/metaverse-web" m a cmd
-  m="$here/../../metaverse"; a="$here/../../metaverse-engine"
+  local here="$root/metaverse/web" m a cmd
+  m="$here/../../metaverse/worlds"; a="$here/../../metaverse/engine"
   # build.sh builds wasm.sh's size tool once before the modules start side by side.
-  (cd "$root" && coax/web/tool.sh wasm-size sources apps/metaverse-web/fixture.coax > /dev/null 2>&1)
+  (cd "$root" && coax/web/tool.sh wasm-size sources metaverse/web/fixture.coax > /dev/null 2>&1)
   echo "$(wc -l < "$out/modules" | tr -d ' ') module(s):" >> "$log"
   sed -E 's#.*/build/([A-Za-z0-9_-]+)\.wasm.*#  \1#' "$out/modules" >> "$log"
   local status=0 pids=() p
@@ -291,9 +291,9 @@ reports() {
   step serve-image coax/web/serve-parts.sh --check || status=1   # the production serve image's Dockerfile compiles serve.c with every part (#13447)
   step everglade-parity coax/web/tool.sh everglade-parity || status=1
   # Splice's page is built with its content tables' own bytes (#13404)
-  step splice-content coax/web/tool.sh metaverse/splice-bots/tools/content-check.coax metaverse/splice-bots/content/splice.content --check || status=1
+  step splice-content coax/web/tool.sh metaverse/worlds/splice-bots/tools/content-check.coax metaverse/worlds/splice-bots/content/splice.content --check || status=1
   # Everglade's tables hold their rules, and the kept tables of the release before are the revision before them (#13408)
-  step everglade-content coax/web/tool.sh everglade/model/tools/content-check.coax everglade/content/everglade.content || status=1
+  step everglade-content coax/web/tool.sh metaverse/everglade/model/tools/content-check.coax metaverse/everglade/content/everglade.content || status=1
   rig_checks
   step wire-check coax/web/tool.sh wire-check || status=1
   step layer-check coax/web/tool.sh layer-check || status=1
@@ -326,7 +326,7 @@ migrations() {   # [BASE]
   step migration-schema coax/web/tool.sh coax/web/api/migration-check.coax --schema || status=1
 }
 # build.sh stops on it before any module, and no module job runs build.sh.
-visuals() { step check-visuals coax/web/check-visuals.sh apps/metaverse-web || status=1; }
+visuals() { step check-visuals coax/web/check-visuals.sh metaverse/web || status=1; }
 # The other committed files the web build writes (#13117): each realm's page
 # from realms.json, and the changelog page from coax/CHANGELOG.md.
 generated() {
@@ -339,83 +339,83 @@ generated() {
 desktop_units() {
   step desktop-units bash -c '
     set -u; r=0; t="$(mktemp -d)"; trap "rm -rf \"\$t\"" EXIT
-    cc=${CC:-cc}; core=metaverse-engine/host/core
+    cc=${CC:-cc}; core=metaverse/engine/host/core
     unit() {   # NAME UNIT [COAX ARGS] -- [CC ARGS]
       local name="$1" u="$2"; shift 2; local coax_args=() cc_args=()
       while [[ $# -gt 0 && "$1" != -- ]]; do coax_args+=("$1"); shift; done; [[ $# -gt 0 ]] && shift; cc_args=("$@")
       coax/bin/coax c "$u" ${coax_args[@]+"${coax_args[@]}"} --library --header "$t/$name.h" > "$t/$name.c" || { echo "desktop-units: $u does not compile"; r=1; return; }
       "$cc" -std=gnu11 -O0 -w -I"$t" -Icoax/platform -Ipsionic/platform ${cc_args[@]+"${cc_args[@]}"} -c "$t/$name.c" -o "$t/$name.o" || { echo "desktop-units: $u'"'"'s C does not compile"; r=1; }
     }
-    unit temple everglade/workshop/temple.coax
+    unit temple metaverse/everglade/workshop/temple.coax
     unit engine-core-face $core/core-face.coax -- -include $core/core-face-private.h
-    unit native-audio metaverse-engine/host/native-audio.coax
+    unit native-audio metaverse/engine/host/native-audio.coax
     (( r == 0 )) || exit 1
     ld -r -o "$t/units.o" "$t"/{temple,engine-core-face,native-audio}.o || { echo "desktop-units: shared Coax units export a symbol twice"; exit 1; }
   ' || status=1
 }
-# metaverse/native/pack-table-gen.h is the C the compiler writes for the one pack reader's face
+# metaverse/worlds/native/pack-table-gen.h is the C the compiler writes for the one pack reader's face
 # (#13304): the native realm host includes it, since most of the builds that compile
-# metaverse/native/realm-host.c take no Coax step. Committed, so it is compared with its source here.
+# metaverse/worlds/native/realm-host.c take no Coax step. Committed, so it is compared with its source here.
 pack_reader_c() {
-  step pack-reader-c bash -c 'coax/bin/coax c metaverse-engine/host/pack-table-face.coax --library | cmp -s - metaverse/native/pack-table-gen.h || { echo "metaverse/native/pack-table-gen.h is not what the compiler writes for metaverse-engine/host/pack-table-face.coax. From the repository root: coax/bin/coax c metaverse-engine/host/pack-table-face.coax --library > metaverse/native/pack-table-gen.h, then commit it."; exit 1; }' || status=1
+  step pack-reader-c bash -c 'coax/bin/coax c metaverse/engine/host/pack-table-face.coax --library | cmp -s - metaverse/worlds/native/pack-table-gen.h || { echo "metaverse/worlds/native/pack-table-gen.h is not what the compiler writes for metaverse/engine/host/pack-table-face.coax. From the repository root: coax/bin/coax c metaverse/engine/host/pack-table-face.coax --library > metaverse/worlds/native/pack-table-gen.h, then commit it."; exit 1; }' || status=1
   # host-core-gen.h beside it is the one C host core as one header, for the same builds.
-  step host-core-c coax/web/tool.sh metaverse-engine/tools/host-core-flat.coax "$PWD" --check || status=1
+  step host-core-c coax/web/tool.sh metaverse/engine/tools/host-core-flat.coax "$PWD" --check || status=1
 }
-# Everglade's rigs are a file, everglade/model/rigs.vrg, not source (#13508): its sets' shapes are the names
+# Everglade's rigs are a file, metaverse/everglade/model/rigs.vrg, not source (#13508): its sets' shapes are the names
 # files' (rig-pack --check), the checks that pose its bodies pass on it (rig-poses.coax), and the packs
 # that carry a rig entry carry the file's (rig-pack --holds; gunzipped for the glade's).
 rig_checks() {
   ensure_realms_assets
-  step rig-source coax/web/tool.sh everglade/model/tools/rig-pack.coax --check everglade/model/rigs.vrg || status=1
-  step rig-poses coax/web/tool.sh everglade/model/tools/rig-poses.coax everglade/model/rigs.vrg || status=1
-  step rig-packs bash -c 'set -e; t="$(mktemp -d)"; r=0; h() { coax/web/tool.sh everglade/model/tools/rig-pack.coax --holds everglade/model/rigs.vrg "$1" || r=1; }; a=apps/metaverse-web/realms; h $a/everglade2/assets/everglade2.pack; h $a/everglade/assets/everglade.pack; h $a/everglade/assets/everglade-avatar.pack; h $a/everglade/assets/everglade-zone.pack; gzip -dc $a/everglade-experimental/assets/glade.pack.gz > "$t/glade.pack"; h "$t/glade.pack"; rm -f "$t/glade.pack"; rmdir "$t"; exit $r' || status=1
+  step rig-source coax/web/tool.sh metaverse/everglade/model/tools/rig-pack.coax --check metaverse/everglade/model/rigs.vrg || status=1
+  step rig-poses coax/web/tool.sh metaverse/everglade/model/tools/rig-poses.coax metaverse/everglade/model/rigs.vrg || status=1
+  step rig-packs bash -c 'set -e; t="$(mktemp -d)"; r=0; h() { coax/web/tool.sh metaverse/everglade/model/tools/rig-pack.coax --holds metaverse/everglade/model/rigs.vrg "$1" || r=1; }; a=metaverse/web/realms; h $a/everglade2/assets/everglade2.pack; h $a/everglade/assets/everglade.pack; h $a/everglade/assets/everglade-avatar.pack; h $a/everglade/assets/everglade-zone.pack; gzip -dc $a/everglade-experimental/assets/glade.pack.gz > "$t/glade.pack"; h "$t/glade.pack"; rm -f "$t/glade.pack"; rmdir "$t"; exit $r' || status=1
 }
 # The packs the Mac and iPhone apps ship are packs the admission takes as they are (#13304): Everglade
 # II's, and Experimental's once inflated. A pack tool that leaves its working form fails here; the
-# last step of a pack build is metaverse-engine/tools/pack-seal.coax.
+# last step of a pack build is metaverse/engine/tools/pack-seal.coax.
 packs_admitted() {
   ensure_realms_assets
-  step packs-admitted bash -c 'set -e; t="$(mktemp -d)"; gzip -dc apps/metaverse-web/realms/everglade-experimental/assets/glade.pack.gz > "$t/glade.pack"; r=0; coax/web/tool.sh metaverse-engine/tools/pack-seal.coax --check apps/metaverse-web/realms/everglade2/assets/everglade2.pack "$t/glade.pack" || r=1; rm -f "$t/glade.pack"; rmdir "$t"; exit $r' || status=1
-  # and Everglade II's names the surface of each id its kit vertices carry (everglade/scene/surfaces.coax, #13545)
-  step pack-surfaces coax/web/tool.sh everglade/model/tools/material-pack.coax --holds apps/metaverse-web/realms/everglade2/assets/everglade2.pack || status=1
+  step packs-admitted bash -c 'set -e; t="$(mktemp -d)"; gzip -dc metaverse/web/realms/everglade-experimental/assets/glade.pack.gz > "$t/glade.pack"; r=0; coax/web/tool.sh metaverse/engine/tools/pack-seal.coax --check metaverse/web/realms/everglade2/assets/everglade2.pack "$t/glade.pack" || r=1; rm -f "$t/glade.pack"; rmdir "$t"; exit $r' || status=1
+  # and Everglade II's names the surface of each id its kit vertices carry (metaverse/everglade/scene/surfaces.coax, #13545)
+  step pack-surfaces coax/web/tool.sh metaverse/everglade/model/tools/material-pack.coax --holds metaverse/web/realms/everglade2/assets/everglade2.pack || status=1
   # and Experimental's names the older glade's (e2s_glade_rows, #13550: Experimental, the Druid and the labs read it)
-  step glade-surfaces bash -c 'set -e; t="$(mktemp -d)"; gzip -dc apps/metaverse-web/realms/everglade-experimental/assets/glade.pack.gz > "$t/glade.pack"; r=0; coax/web/tool.sh everglade/model/tools/material-pack.coax --holds "$t/glade.pack" glade || r=1; rm -f "$t/glade.pack"; rmdir "$t"; exit $r' || status=1
-  # and no people vertex on a skin layer is plain in any pack that carries the people (everglade/model/tools/people-kind.coax, #13563),
+  step glade-surfaces bash -c 'set -e; t="$(mktemp -d)"; gzip -dc metaverse/web/realms/everglade-experimental/assets/glade.pack.gz > "$t/glade.pack"; r=0; coax/web/tool.sh metaverse/everglade/model/tools/material-pack.coax --holds "$t/glade.pack" glade || r=1; rm -f "$t/glade.pack"; rmdir "$t"; exit $r' || status=1
+  # and no people vertex on a skin layer is plain in any pack that carries the people (metaverse/everglade/model/tools/people-kind.coax, #13563),
   # and the Fantasy Source garments' bare arms and hands are on the body's skin layer with the skin kind, as many as the
   # packer writes and as Character Create's fantasy.pack has them, in every pack built on it (#13577)
-  step people-skin bash -c 'set -e; t="$(mktemp -d)"; r=0; a=apps/metaverse-web/realms; f=$a/character-creator/assets/fantasy.pack; h() { coax/web/tool.sh everglade/model/tools/people-kind.coax --holds "$1" || r=1; coax/web/tool.sh everglade/model/tools/people-kind.coax --holds-like "$f" "$1" || r=1; }; for p in everglade/assets/everglade.pack everglade/assets/everglade-avatar.pack everglade/assets/everglade-zone.pack everglade2/assets/everglade2.pack character-creator/assets/fantasy.pack character-creator/assets/glade.pack; do h $a/$p; done; for g in everglade-experimental/assets/glade.pack.gz character-creator/assets/fantasy.pack.gz; do gzip -dc $a/$g > "$t/p.pack"; h "$t/p.pack"; rm -f "$t/p.pack"; done; rmdir "$t"; exit $r' || status=1
+  step people-skin bash -c 'set -e; t="$(mktemp -d)"; r=0; a=metaverse/web/realms; f=$a/character-creator/assets/fantasy.pack; h() { coax/web/tool.sh metaverse/everglade/model/tools/people-kind.coax --holds "$1" || r=1; coax/web/tool.sh metaverse/everglade/model/tools/people-kind.coax --holds-like "$f" "$1" || r=1; }; for p in everglade/assets/everglade.pack everglade/assets/everglade-avatar.pack everglade/assets/everglade-zone.pack everglade2/assets/everglade2.pack character-creator/assets/fantasy.pack character-creator/assets/glade.pack; do h $a/$p; done; for g in everglade-experimental/assets/glade.pack.gz character-creator/assets/fantasy.pack.gz; do gzip -dc $a/$g > "$t/p.pack"; h "$t/p.pack"; rm -f "$t/p.pack"; done; rmdir "$t"; exit $r' || status=1
   # and Everglade's avatar pack is its pack plus the whole Fantasy wardrobe: every entry of everglade.pack kept, the
   # garments' indices, joints, weights and texture layers as fantasy.pack has them (an independent Python oracle, #13579)
-  step wardrobe-pack python3 metaverse/tools/assets/wardrobe_pack_oracle.py apps/metaverse-web/realms/everglade/assets/everglade.pack apps/metaverse-web/realms/character-creator/assets/fantasy.pack apps/metaverse-web/realms/everglade/assets/everglade-avatar.pack || status=1
+  step wardrobe-pack python3 metaverse/worlds/tools/assets/wardrobe_pack_oracle.py metaverse/web/realms/everglade/assets/everglade.pack metaverse/web/realms/character-creator/assets/fantasy.pack metaverse/web/realms/everglade/assets/everglade-avatar.pack || status=1
 }
-# The one C host core (metaverse-engine/host/core, #13304) does what the engine says: its conformance
+# The one C host core (metaverse/engine/host/core, #13304) does what the engine says: its conformance
 # driver, built here with face addresses as pointers and as 32-bit offsets, over fixtures Coax
 # writes; and the browser's pack module reports the same entries from the same pack.
-host_core() { step host-core coax/web/tool.sh metaverse-engine/host/core/conformance.coax check "$PWD" coax/web/build/host-core --web || status=1; }
+host_core() { step host-core coax/web/tool.sh metaverse/engine/host/core/conformance.coax check "$PWD" coax/web/build/host-core --web || status=1; }
 # The engine's four-character stored formats hold their profiles (proto/aethyr/, #13304).
-format_profiles() { step format-profiles coax/web/tool.sh metaverse-engine/tools/format-profile.coax proto/aethyr/echo-pack-ech1.json proto/aethyr/face-pack-efc1.json proto/aethyr/face-rig-frg1.json proto/aethyr/resource-manifest-rcm1.json proto/aethyr/fact-state-fst1.json proto/aethyr/checkpoint-ack1.json proto/aethyr/transport-manifest-htp1.json proto/aethyr/paged-pack-vpk3.json || status=1;
+format_profiles() { step format-profiles coax/web/tool.sh metaverse/engine/tools/format-profile.coax proto/aethyr/echo-pack-ech1.json proto/aethyr/face-pack-efc1.json proto/aethyr/face-rig-frg1.json proto/aethyr/resource-manifest-rcm1.json proto/aethyr/fact-state-fst1.json proto/aethyr/checkpoint-ack1.json proto/aethyr/transport-manifest-htp1.json proto/aethyr/paged-pack-vpk3.json || status=1;
 }
-# The frame plan's numbers for C hosts (#13303): metaverse-engine/host/frame-plan.h is what metaverse-engine/render/graph/frame-plan.coax
+# The frame plan's numbers for C hosts (#13303): metaverse/engine/host/frame-plan.h is what metaverse/engine/render/graph/frame-plan.coax
 # writes. Committed, because a host's build takes no Coax step for it; compared with its source here.
 frame_plan_h() {
-  step frame-plan-h bash -c 'coax/web/tool.sh metaverse-engine/tools/frame-plan-header.coax | cmp -s - metaverse-engine/host/frame-plan.h || { echo "metaverse-engine/host/frame-plan.h is not what metaverse-engine/render/graph/frame-plan.coax writes; run: coax/web/tool.sh metaverse-engine/tools/frame-plan-header.coax > metaverse-engine/host/frame-plan.h"; exit 1; }' || status=1
+  step frame-plan-h bash -c 'coax/web/tool.sh metaverse/engine/tools/frame-plan-header.coax | cmp -s - metaverse/engine/host/frame-plan.h || { echo "metaverse/engine/host/frame-plan.h is not what metaverse/engine/render/graph/frame-plan.coax writes; run: coax/web/tool.sh metaverse/engine/tools/frame-plan-header.coax > metaverse/engine/host/frame-plan.h"; exit 1; }' || status=1
 }
-# The frame plan's walk for C hosts (#13303): metaverse-engine/host/core/frame-plan-walk.h calls what Coax says a
+# The frame plan's walk for C hosts (#13303): metaverse/engine/host/core/frame-plan-walk.h calls what Coax says a
 # walk of each plan must call, and refuses a malformed plan with no call.
-frame_plan_walk() { step frame-plan-walk metaverse-engine/host/core/check-frame-plan-walk.sh || status=1; }
+frame_plan_walk() { step frame-plan-walk metaverse/engine/host/core/check-frame-plan-walk.sh || status=1; }
 # The Mac and iPhone apps' realms and passes still resolve, emit and compile (#13389): a client's
 # Coax moved (#13268) and both apps stopped building with no check saying so. Their Swift and
 # Objective-C need a Mac (apps/shared/host/apple/check.sh); this is the part any host can do.
 # A pack paged by world cell (#13304, for #13280): the browser's pack module fetches a cell's pages
-# on demand exactly as the one reader says (metaverse-engine/host/check-pack-cells.coax; it builds the pack
+# on demand exactly as the one reader says (metaverse/engine/host/check-pack-cells.coax; it builds the pack
 # reactor and runs coax/web/pack-host.js in bun over a fixture it writes).
-pack_cells() { step pack-cells coax/web/tool.sh metaverse-engine/host/check-pack-cells.coax "$PWD" coax/web/build/pack-cells || status=1; }
+pack_cells() { step pack-cells coax/web/tool.sh metaverse/engine/host/check-pack-cells.coax "$PWD" coax/web/build/pack-cells || status=1; }
 # the native hosts have no look of their own: every control is the component library's, in the mono skin (#13580)
 native_style() { :; }
-app_realms() { step app-realms coax/web/tool.sh metaverse/native/app-realms.coax "$PWD" coax/web/build/app-realms || status=1; }
+app_realms() { step app-realms coax/web/tool.sh metaverse/worlds/native/app-realms.coax "$PWD" coax/web/build/app-realms || status=1; }
 # Every realm in realms.json has its link-preview card (#13144): a release refuses a realm without
 # one, so it shows at landing, not at release.
-cards() { step realm-cards bun coax/web/og.ts --cards apps/metaverse-web || status=1; }
+cards() { step realm-cards bun coax/web/og.ts --cards metaverse/web || status=1; }
 # and the WebTransport stack's check (#13175): wt-echo against a headless Chrome, where there is one;
 # the encounter table (#13288): every class and level's time to kill in the room's rules against the
 # pinned docs/dnd/encounter-ttk.md, failing on a row moved more than its share (the log names each);
@@ -427,7 +427,7 @@ room() {
   step bot-bars coax/web/tool.sh coax/web/room/encounter-sim.coax --check-bars coax/web/room/bot-bars.coax || status=1   # the bots' bars are the classes' (#13296)
   # the zone's cells (#13280, #13281): the committed manifest is what the land builds now, every spawn and named point
   # can be walked to, and a creature walks the named points' routes on the navigation cells
-  step zone-cells coax/web/tool.sh everglade/model/tools/zone-cells.coax --check everglade/world/zone-cells.coax everglade/content/everglade.content || status=1
+  step zone-cells coax/web/tool.sh metaverse/everglade/model/tools/zone-cells.coax --check metaverse/everglade/world/zone-cells.coax metaverse/everglade/content/everglade.content || status=1
   # The fuzzers' slice is off by default (owner, 2026-11-12: no fuzzing for now, #13283 closed); OA_FUZZ_SLICE=60 turns it on.
   if [[ -n "${OA_FUZZ_SLICE:-}" ]]; then step room-fuzz coax/web/room/fuzz/fuzz.sh slice "$OA_FUZZ_SLICE" || status=1; fi
   [[ -z "${1:-}" ]] || e2_gate "$1" || status=1
@@ -482,7 +482,7 @@ e2_gate() {   # prod
     local side="$1" bin="$2" tree="$3" r="$4" port pid n
     # a port nothing answers on (another slot's room may be on one)
     for n in 1 2 3 4 5 6 7 8; do port=$(( 20000 + RANDOM % 20000 )); curl -s -m 1 -o /dev/null "http://127.0.0.1:$port/" 2> /dev/null || break; done
-    # from its own tree: a room reads its content tables beside where it starts (everglade/content/), and
+    # from its own tree: a room reads its content tables beside where it starts (metaverse/everglade/content/), and
     # production's room started in this commit's tree read this commit's tables, refused them and seated nobody
     ( cd "$tree" && OA_ROOM_TICKET_KEY="$key" exec "$(e2_abs "$bin")" --port "$port" --dev "$tree/coax/web/room/dev" ) > "$w/$side-$r.room.log" 2>&1 & pid=$!
     for n in $(seq 1 100); do curl -fs "http://127.0.0.1:$port/health" > /dev/null 2>&1 && break; read -r -t 0.1 < /dev/zero || true; done
@@ -528,7 +528,7 @@ e2_gate() {   # prod
   echo "== e2-pair: $( [[ -s "$w/worse" ]] && echo "WORSE than production: $(paste -sd, "$w/worse")" || echo "not worse than production"), $(( $(date +%s) - t0 )) s" >> "$log"
   [[ ! -s "$w/worse" ]] || { cat "$w/worse" >> "$out/failed"; return 1; }
 }
-# The previous wire (#13398, everglade/server/wire-prev.coax): production's own protocol bots, run from
+# The previous wire (#13398, metaverse/everglade/server/wire-prev.coax): production's own protocol bots, run from
 # production's tree and so speaking production's wire with production's readers, play this commit's
 # room for OA_E2_PREV_SECONDS (150), and production's room the same way beside it. A release moves its
 # rooms before its page, so this commit's room must serve production's client: "e2 prev-wire" when the
@@ -559,7 +559,7 @@ e2_prev() {   # pt key
   [[ -n "$ps" && "$ps" -gt 0 ]] || { echo "e2 prev-wire: production's bots did not sit on production's own room on this host; not judged" >> "$log"; return 0; }
   if [[ -z "$hs" || "${hv:-0}" -gt 0 || "$hs" -lt "$ps" ]] || [[ "${ptk:-0}" -gt 0 && "${ht:-0}" -eq 0 ]] || [[ "${pk:-0}" -gt 0 && "${hk:-0}" -eq 0 ]] || [[ "$pb" -gt 0 && "$hb" -eq 0 ]]; then
     echo "e2 prev-wire" > "$w/prev.worse"
-    echo "e2 prev-wire: this commit's room does not serve production's client (its wire or what it reads). See everglade/server/wire-prev.coax" >> "$log"
+    echo "e2 prev-wire: this commit's room does not serve production's client (its wire or what it reads). See metaverse/everglade/server/wire-prev.coax" >> "$log"
   fi
 }
 # The wire range (#13398): production's page speaks its commit's WIRE_VERSION, and this commit's room
@@ -570,25 +570,25 @@ e2_prev() {   # pt key
 e2_range() {   # prod
   local prod="$1" pv hv hl hm
   wire_num() { sed -n "s/^$1 :: \([0-9][0-9]*\);.*/\1/p" | head -1; }
-  pv="$(git show "$prod:everglade/shared/everglade-wire.coax" 2> /dev/null | wire_num WIRE_VERSION)"
-  hv="$(wire_num WIRE_VERSION < everglade/shared/everglade-wire.coax)"; hl="$(wire_num WIRE_LIVE < everglade/shared/everglade-wire.coax)"
+  pv="$(git show "$prod:metaverse/everglade/shared/everglade-wire.coax" 2> /dev/null | wire_num WIRE_VERSION)"
+  hv="$(wire_num WIRE_VERSION < metaverse/everglade/shared/everglade-wire.coax)"; hl="$(wire_num WIRE_LIVE < metaverse/everglade/shared/everglade-wire.coax)"
   [[ -n "$pv" && -n "$hv" ]] || { echo "e2 prev-wire: production's wire version or this commit's could not be read; the range is not judged" >> "$log"; return 0; }
   hm=$(( hv - 1 )); [[ -z "$hl" ]] || (( hl >= hm )) || hm="$hl"
   echo "e2 prev-wire: production's page speaks wire $pv; this commit's room speaks wire $hm to $hv${hl:+ (WIRE_LIVE $hl)}" >> "$log"
   if (( pv < hm || pv > hv )); then
     echo "e2 prev-wire" >> "$w/range.worse"
-    echo "e2 prev-wire: this commit's room refuses production's page for its version. WIRE_LIVE in everglade/shared/everglade-wire.coax is the wire production's page speaks ($pv), and everglade/server/wire-prev.coax keeps the writers from it up (docs/protocol/everglade-previous-wire.md)" >> "$log"
+    echo "e2 prev-wire: this commit's room refuses production's page for its version. WIRE_LIVE in metaverse/everglade/shared/everglade-wire.coax is the wire production's page speaks ($pv), and metaverse/everglade/server/wire-prev.coax keeps the writers from it up (docs/protocol/everglade-previous-wire.md)" >> "$log"
   fi
 }
-# The previous pins (#13408, everglade/shared/pins-prev.coax; docs/protocol/everglade-previous-pins.md):
+# The previous pins (#13408, metaverse/everglade/shared/pins-prev.coax; docs/protocol/everglade-previous-pins.md):
 # production's page says its engine, its rules and its content pin, and this commit's room must seat
 # them: they are this build's own or the release before's that it names, over the same content tables.
 # "e2 prev-pins" when coax/web/room/pins-pair.coax says it does not: a pin raised twice in one release,
 # or without the value production runs kept. e2_prev's bots then show the same room refusing them.
 e2_pins() {   # prod
   local prod="$1" tables="-" rc
-  git show "$prod:everglade/shared/everglade-wire.coax" > "$w/prod-wire.coax" 2> /dev/null || { echo "e2 prev-pins: production's wire file could not be read; not judged" >> "$log"; return 0; }
-  ! git show "$prod:everglade/content/everglade.content" > "$w/prod.content" 2> /dev/null || tables="$w/prod.content"
+  git show "$prod:metaverse/everglade/shared/everglade-wire.coax" > "$w/prod-wire.coax" 2> /dev/null || { echo "e2 prev-pins: production's wire file could not be read; not judged" >> "$log"; return 0; }
+  ! git show "$prod:metaverse/everglade/content/everglade.content" > "$w/prod.content" 2> /dev/null || tables="$w/prod.content"
   coax/web/tool.sh coax/web/room/pins-pair.coax "$w/prod-wire.coax" "$tables" "${prod:0:10}" > "$w/pins.out" 2>&1; rc=$?
   sed 's/^/e2 prev-pins: /' "$w/pins.out" >> "$log"
   if [[ "$rc" -eq 1 ]]; then echo "e2 prev-pins" >> "$w/prev.worse"; elif [[ "$rc" -ne 0 ]]; then echo "e2 prev-pins: not judged" >> "$log"; fi
@@ -605,7 +605,7 @@ counts_since() {
 # The web build for a change: all of it, its touched modules, or nothing.
 web_since() {
   if grep -Eq "$web_whole" "$out/changed"; then
-    step wasm env COAXIAL_MODE=release apps/metaverse-web/build.sh || status=1
+    step wasm env COAXIAL_MODE=release metaverse/web/build.sh || status=1
   elif grep -v '\.md$' "$out/changed" | grep -Eq "$web_inputs"; then
     step modules web_touched || status=1
     cat "$out"/module-*.log >> "$log" 2> /dev/null
@@ -630,13 +630,13 @@ reports_since() {
     # the production serve image compiles: a few seconds, and a part's loads can be anywhere (#13447)
     step serve-image coax/web/serve-parts.sh --check || status=1
     step everglade-parity coax/web/tool.sh everglade-parity || status=1
-    step splice-content coax/web/tool.sh metaverse/splice-bots/tools/content-check.coax metaverse/splice-bots/content/splice.content --check || status=1
-    step everglade-content coax/web/tool.sh everglade/model/tools/content-check.coax everglade/content/everglade.content || status=1   # and the kept tables before (#13408)
+    step splice-content coax/web/tool.sh metaverse/worlds/splice-bots/tools/content-check.coax metaverse/worlds/splice-bots/content/splice.content --check || status=1
+    step everglade-content coax/web/tool.sh metaverse/everglade/model/tools/content-check.coax metaverse/everglade/content/everglade.content || status=1   # and the kept tables before (#13408)
     # the rigs' file, the code that poses it, or a pack that carries it (#13508)
-    if grep -Eq '^(everglade/(model/(rigs\.vrg|tools/rig-)|scene/|mounts\.coax|dragon-clips\.coax)|metaverse-engine/(anim|action)/|apps/metaverse-web/realms/(everglade|everglade2|everglade-experimental)/assets/)' "$out/changed"; then rig_checks; fi
+    if grep -Eq '^(everglade/(model/(rigs\.vrg|tools/rig-)|scene/|mounts\.coax|dragon-clips\.coax)|metaverse/engine/(anim|action)/|metaverse/web/realms/(everglade|everglade2|everglade-experimental)/assets/)' "$out/changed"; then rig_checks; fi
     # every wire shape registered (proto/registry.json, #13236); the allowlist against the base's copy
     step wire-check coax/web/tool.sh wire-check --base "$arg" || status=1
-    # no load up the layers (metaverse-engine/README.md "Layers", #13264); the allowlist against the base's copy
+    # no load up the layers (metaverse/engine/README.md "Layers", #13264); the allowlist against the base's copy
     step layer-check coax/web/tool.sh layer-check --base "$arg" || status=1
   fi
   if grep -Eq '^coax/web/(api/(migrations/|migrations\.sha256|schema\.sql|migration-check\.coax)|tool\.sh)' "$out/changed"; then migrations "$arg"; fi
@@ -649,15 +649,15 @@ reports_since() {
     visuals
   fi
   # Their sources: the realm table and its generator, and the compiler's changelog.
-  if grep -Eq '^(apps/metaverse-web/realms|coax/web/realms\.ts|coax/CHANGELOG\.md|coax/web/changelog-page\.coax|apps/metaverse-web/(changelog-content\.coax|coax/changelog/))' "$out/changed"; then
+  if grep -Eq '^(metaverse/web/realms|coax/web/realms\.ts|coax/CHANGELOG\.md|coax/web/changelog-page\.coax|metaverse/web/(changelog-content\.coax|coax/changelog/))' "$out/changed"; then
     generated
   fi
   # Its sources: the reader, its face and the compiler that writes the C.
-  if grep -Eq '^(metaverse-engine/host/(pack-table|pack-cells|frame-plan\.h|core/)|metaverse-engine/tools/host-core-flat\.coax|metaverse/native/(pack-table|host-core)-gen\.h|coax/(src|lib/compiler|bootstrap)/|coax/VERSION)' "$out/changed"; then pack_reader_c; fi
-  if grep -Eq '^(apps/(everglade|openagents)-desktop/|components/|everglade/|metaverse-engine/|coax/(lib|src|bootstrap)/)' "$out/changed"; then desktop_units; fi
-  if grep -Eq '^(metaverse-engine/render/(frame-plan|passes|types)\.coax|metaverse-engine/host/frame-plan\.h|metaverse-engine/tools/frame-plan-header\.coax)' "$out/changed"; then frame_plan_h; fi
-  if grep -Eq '^(metaverse-engine/render/(frame-plan|passes|types)\.coax|metaverse-engine/host/(frame-plan\.h|core/)|metaverse-engine/tools/frame-plan-fixture\.coax)' "$out/changed"; then frame_plan_walk; fi
-  if grep -Eq '^(apps/metaverse-web/(realms|og/)|coax/web/og\.ts)' "$out/changed"; then
+  if grep -Eq '^(metaverse/engine/host/(pack-table|pack-cells|frame-plan\.h|core/)|metaverse/engine/tools/host-core-flat\.coax|metaverse/worlds/native/(pack-table|host-core)-gen\.h|coax/(src|lib/compiler|bootstrap)/|coax/VERSION)' "$out/changed"; then pack_reader_c; fi
+  if grep -Eq '^(apps/(everglade|openagents)-desktop/|components/|everglade/|metaverse/engine/|coax/(lib|src|bootstrap)/)' "$out/changed"; then desktop_units; fi
+  if grep -Eq '^(metaverse/engine/render/(frame-plan|passes|types)\.coax|metaverse/engine/host/frame-plan\.h|metaverse/engine/tools/frame-plan-header\.coax)' "$out/changed"; then frame_plan_h; fi
+  if grep -Eq '^(metaverse/engine/render/(frame-plan|passes|types)\.coax|metaverse/engine/host/(frame-plan\.h|core/)|metaverse/engine/tools/frame-plan-fixture\.coax)' "$out/changed"; then frame_plan_walk; fi
+  if grep -Eq '^(metaverse/web/(realms|og/)|coax/web/og\.ts)' "$out/changed"; then
     cards
   fi
 }
@@ -680,7 +680,7 @@ run() {   # mode arg: one check
       # A unit that failed ("== UNIT: FAILED (N) in S s") or run.sh's own note
       # ("FAIL UNIT: why"); a unit's inner "FAIL some case" lines name no unit.
       sed -nE 's/^== ([^ :]+): FAILED .*/compiler \1/p; s/^FAIL ([^ :]+): .*/compiler \1/p' "$log" | sort -u >> "$out/failed" ;;
-    wasm) step wasm env COAXIAL_MODE=release apps/metaverse-web/build.sh || status=1 ;;
+    wasm) step wasm env COAXIAL_MODE=release metaverse/web/build.sh || status=1 ;;
     modules)
       module_cmds | awk -v p="$arg" 'BEGIN { split(p, f, "/") } (NR - 1) % f[2] == f[1] - 1' > "$out/modules"
       step modules build_modules || status=1

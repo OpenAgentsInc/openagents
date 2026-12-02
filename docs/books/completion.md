@@ -129,7 +129,7 @@ has moved ahead of the book's 4-rule chapter proofs:
 | 3. Establish bounded physical worlds | 17–22, 31, 35–37 | A rigid/articulated contact scene imports, resets, batches and replays with measured resource use and a real Psionic controller/environment consumer (closing the Part IV physics drafts). |
 | 4. Broaden simulation, space and multiplayer | 23–50, 70–81, 86–103 | Qualify remaining physics/spacecraft/world-system drafts and promote the partly implemented Part XII multiplayer room chapters (86–101) with measured drift/soak exits. |
 
-The [native GPU record](../metaverse/native-gpu.md) documents generated Coax
+The [native GPU record](../metaverse/worlds/native-gpu.md) documents generated Coax
 shaders; the [migration chapter](../../books/metaverse-engine/ch064-every-realm-runs-on-the-metaverse-engine.md)
 tracks adopted components separately from remaining private realm paths.
 

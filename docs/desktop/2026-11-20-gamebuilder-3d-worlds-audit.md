@@ -34,12 +34,12 @@ Most of the pieces exist. What is missing is the glue between them.
   windows and goes full width on narrow ones. That is the side pane and full
   screen view.
 - The Metaverse Engine already has the hard parts of a scene view: the Apple
-  page host (`metaverse-engine/host/apple/PageHost.m`), the editor viewport
-  (`metaverse-engine/editor/viewport.coax`), the world follower
-  (`metaverse-engine/editor/world-follow.coax`), a bounded glTF/GLB reader
-  (`metaverse-engine/anim/import-container.coax`, `gltf-access.coax`,
+  page host (`metaverse/engine/host/apple/PageHost.m`), the editor viewport
+  (`metaverse/engine/editor/viewport.coax`), the world follower
+  (`metaverse/engine/editor/world-follow.coax`), a bounded glTF/GLB reader
+  (`metaverse/engine/anim/import-container.coax`, `gltf-access.coax`,
   `gltf-scene.coax`) and a model inspection viewer (Microduck,
-  `apps/metaverse-web/microduck.coax`, #13639).
+  `metaverse/web/microduck.coax`, #13639).
 - The design for embedding worlds in UI is already written:
   `components/rendering.md` ("Several inline worlds", "scene view") and
   `docs/protocol/environments-claude-and-world-editing.md` §5.4 and §8
@@ -81,7 +81,7 @@ lets edits made in the view flow back into the conversation.
 | Pictures | `coax/pictures.coax` | `gamebuilder.picture.v1`: JPEGs of the level before and after each agent edit and each play-test, drawn by the level's own renderer |
 | Play-test | `coax/playtest.coax` | `gamebuilder.playtest.v1`: headless match with bots, score, stuck bots and where |
 | Engine page in the app | `host/page/world-face.c`, `coax/world.coax` | The engine's page host draws the level, as any realm is drawn |
-| Linux host | `host/linux/main.c` | Wayland and Vulkan, on `metaverse/gpu` |
+| Linux host | `host/linux/main.c` | Wayland and Vulkan, on `metaverse/worlds/gpu` |
 | Pin | `openagents.lock`, `scripts/pin.sh` | Builds against one openagents commit |
 
 The hosted service already exists on openagents.com
@@ -120,13 +120,13 @@ and Coder Desktop already runs `gamebuilder` through the skill
   "Milestone 2A" is exactly the side-pane preview this audit proposes.
 - `apps/cli/realm-world.coax` gives the same `world.edit.v1`
   commands for realms on openagents.com (`realm world-place`, …).
-- Model viewing: `metaverse-engine/anim/import-container.coax` reads `.gltf`
+- Model viewing: `metaverse/engine/anim/import-container.coax` reads `.gltf`
   and `.glb` within bounds and treats them as data. The Microduck viewer
-  (`apps/metaverse-web/microduck.coax`, `docs/protocol/rigid-assembly-v1.md`,
+  (`metaverse/web/microduck.coax`, `docs/protocol/rigid-assembly-v1.md`,
   `docs/protocol/view-menu-v1.md`) shows orbit, picking, per-part matrices
   and an inspection menu on web and native.
-- Stills: the engine's camera shot modules (`metaverse-engine/shot/`,
-  `metaverse-engine/cam/shot.coax`) frame a scene for a picture, and
+- Stills: the engine's camera shot modules (`metaverse/engine/shot/`,
+  `metaverse/engine/cam/shot.coax`) frame a scene for a picture, and
   GameBuilder's picture renderer (`coax/pictures.coax`) already draws a
   level to a JPEG on an editor of its own, without a visible window.
 
@@ -136,11 +136,11 @@ and Coder Desktop already runs `gamebuilder` through the skill
 
 | Path | From GameBuilder | Notes |
 | --- | --- | --- |
-| `apps/gamebuilder/core/` | `coax/` | The editor core, command table, MCP, API, agents |
-| `apps/gamebuilder/cli/` | `cli/` | Installs `gamebuilder` and `gb` as today |
-| `apps/gamebuilder/shared/` | `shared/` | Game types and kinds. Over time, the general parts move to `metaverse-engine/` (GameBuilder's own `AGENTS.md` already says so) |
+| `apps/metaverse/gamebuilder/core/` | `coax/` | The editor core, command table, MCP, API, agents |
+| `apps/metaverse/gamebuilder/cli/` | `cli/` | Installs `gamebuilder` and `gb` as today |
+| `apps/metaverse/gamebuilder/shared/` | `shared/` | Game types and kinds. Over time, the general parts move to `metaverse/engine/` (GameBuilder's own `AGENTS.md` already says so) |
 | `apps/gamebuilder/host/` | `host/`, `project.yml` | The standalone Mac, iOS and Linux apps keep building |
-| `apps/gamebuilder/web/` | `web/` | gamebuilder.org, deployed as today |
+| `apps/metaverse/gamebuilder/web/` | `web/` | gamebuilder.org, deployed as today |
 | `apps/gamebuilder/docs/` or `docs/gamebuilder/` | `docs/` | Everything but `docs/business/`, which stays private |
 
 What changes when it lives here:
@@ -251,7 +251,7 @@ Build one host object that owns a scene view, and use it for all four views.
   that `components/rendering.md` asks for: move every static per-page value
   into an explicit context, version the callback ABI, and keep
   `aethyr-host-v1` working through an adapter.
-- **Linux:** the Vulkan twin on `metaverse/gpu`, as GameBuilder's Linux host
+- **Linux:** the Vulkan twin on `metaverse/worlds/gpu`, as GameBuilder's Linux host
   already uses.
 - **Follow edits:** for a world on openagents.com, `world-follow.coax`
   applies only the next revision and reloads on a gap. For a local
@@ -267,12 +267,12 @@ Build one host object that owns a scene view, and use it for all four views.
 The engine reads glTF today for characters. A general model card needs a
 static path:
 
-1. Add `metaverse-engine/content/model-view.coax`: take the bounded
+1. Add `metaverse/engine/content/model-view.coax`: take the bounded
    container from `import-container.coax` and `gltf-access.coax`, and build
    static meshes, node transforms and base-color materials. Skins and clips
    come later through the existing `gltf-scene.coax` path.
 2. Draw with the engine renderer and the orbit camera from
-   `metaverse-engine/cam/shot.coax`. Reuse the Microduck viewer's picking and
+   `metaverse/engine/cam/shot.coax`. Reuse the Microduck viewer's picking and
    inspection menu (`assembly-pick.coax`, `view-menu-v1`) for the part list.
 3. Bound everything: file size, vertex and triangle count, texture size,
    node depth. Refuse external URIs and anything that is not data. The
@@ -331,7 +331,7 @@ no tracked secrets, keys or `.env` files. What moves and what stays:
 | `docs/` except `docs/business/` | Yes | Engineering docs |
 | `docs/business/` (strategy, economics, phase one, comparables, a Cursor report PDF) | No | Company strategy. Stays in the private GameBuilder repository, which becomes an archive |
 | SPLICEBOTS art packs (`splice-bots-jam.pack`, the characters pack) | No, and they aren't tracked today | The owner's private art (`coax/model.coax`, `coax/farm.coax` say so). The code that reads them moves; the packs stay outside git, as now |
-| `tools/splicebots-project-*-v1.json` | Ask first | They list the SPLICEBOTS Unreal project's maps, meshes and music by path. The game's rules are already public in `metaverse/splice-bots/`, but these manifests describe an unreleased project. Kiki confirms before they go public; until then, leave them in the archive |
+| `tools/splicebots-project-*-v1.json` | Ask first | They list the SPLICEBOTS Unreal project's maps, meshes and music by path. The game's rules are already public in `metaverse/worlds/splice-bots/`, but these manifests describe an unreleased project. Kiki confirms before they go public; until then, leave them in the archive |
 | `web/assets/village.pack` and `village-credits.txt` | Yes | 0 A.D. art under CC BY-SA 3.0. Keep the credits file beside it; the pack keeps its own licence, not Apache-2.0 |
 | `host/Assets.xcassets` (the app icon) | Yes | The owner's artwork. Public in the code is fine; the name and icon stay trademarks, as OpenAgents' own are |
 

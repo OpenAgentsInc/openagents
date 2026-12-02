@@ -2,7 +2,7 @@
 //   coax/web/tool.sh coax/web/changelog-browser.coax BASE OUTPUT_DIRECTORY
 #import "Basic";
 #load "../lib/net/cdp.coax";
-#load "../../apps/metaverse-web/changelog-content.coax";
+#load "../../metaverse/web/changelog-content.coax";
 
 CB_INIT :: "globalThis.__copy='';globalThis.__events=[];Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{globalThis.__copy=text}}});const take=body=>(body?.text?body.text():Promise.resolve(typeof body==='string'?body:new TextDecoder().decode(body||new Uint8Array()))).then(t=>{try{globalThis.__events.push(JSON.parse(t))}catch{}});const keep=globalThis.fetch.bind(globalThis);globalThis.fetch=(url,opts)=>{if(new URL(url,location.href).pathname==='/api/analytics/events'){take(opts?.body);return Promise.resolve(new Response('{}',{status:200}))}return keep(url,opts)};navigator.sendBeacon=(url,body)=>{if(new URL(url,location.href).pathname==='/api/analytics/events')take(body);return true};";
 CB_READY :: "(async()=>{for(let i=0;i<100;i++){if(!globalThis.__changelogLeaving&&globalThis.coaxial?.ready&&document.querySelector('canvas')?.width>0){await new Promise(r=>setTimeout(r,250));return true}await new Promise(r=>setTimeout(r,50))}return false})()";

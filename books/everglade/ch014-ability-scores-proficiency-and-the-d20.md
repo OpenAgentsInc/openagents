@@ -1,14 +1,14 @@
 # 14. Ability scores, proficiency and the d20
 
 > **Implemented profile (`srd-d20-rolls-v1`).** The core roll lives in the
-> shared SRD 5.2.1 rules, [`rules/srd/engine.coax`](../../rules/srd/engine.coax)
+> shared SRD 5.2.1 rules, [`metaverse/rules/srd/engine.coax`](../../metaverse/rules/srd/engine.coax)
 > (`rs_roll`, `rs_d20`, `rs_edge`, `rs_mod`, `rs_proficiency`), with ability
 > checks and refusals in
-> [`rules/srd/ability-check-math.coax`](../../rules/srd/ability-check-math.coax),
+> [`metaverse/rules/srd/ability-check-math.coax`](../../metaverse/rules/srd/ability-check-math.coax),
 > saving throws in
-> [`rules/srd/condition-rolls.coax`](../../rules/srd/condition-rolls.coax), and
+> [`metaverse/rules/srd/condition-rolls.coax`](../../metaverse/rules/srd/condition-rolls.coax), and
 > the runnable example
-> [`everglade/examples/srd-d20-rolls.coax`](../../everglade/examples/srd-d20-rolls.coax).
+> [`metaverse/everglade/examples/srd-d20-rolls.coax`](../../metaverse/everglade/examples/srd-d20-rolls.coax).
 > Broader SRD coverage is tracked in the
 > [compliance ledger](../../docs/dnd/srd-compliance-ledger.md).
 
@@ -91,7 +91,7 @@ attack bonus, level 1                    = +3 + 2     = +5
 attack bonus, level 2 with Archery (+2)  = +5 + 2     = +7
 ```
 
-Against a Goblin Warrior's Armor Class of 15 (`rules/srd/monsters.coax`, SRD p.290), a level 1 Ranger hits on a d20 roll of 10
+Against a Goblin Warrior's Armor Class of 15 (`metaverse/rules/srd/monsters.coax`, SRD p.290), a level 1 Ranger hits on a d20 roll of 10
 or more:
 
 ```text
@@ -105,33 +105,33 @@ A hit deals 1d8 + 3 piercing damage, 7.5 on average. The 150-foot range is
 
 ## The checks
 
-- `rules/srd/class-ranger-checks.coax`, `#test "Fighting Style p.59:
+- `metaverse/rules/srd/class-ranger-checks.coax`, `#test "Fighting Style p.59:
   from level 2, Archery's +2 on ranged weapon attack rolls, not melee"`: the
   +5 and +7 above.
-- `rules/srd/condition-roll-checks.coax`, `#test "normal saving throws
+- `metaverse/rules/srd/condition-roll-checks.coax`, `#test "normal saving throws
   pass on an exact DC and fail one below it without inventing a rescue"`.
-- `rules/srd/exhaustion-checks.coax`, `#test "each Exhaustion level
+- `metaverse/rules/srd/exhaustion-checks.coax`, `#test "each Exhaustion level
   penalizes attack and saving throw totals without changing natural
   criticals"`.
-- `rules/srd/ability-check-tests.coax`, `#test "sight and hearing
+- `metaverse/rules/srd/ability-check-tests.coax`, `#test "sight and hearing
   dependent checks automatically fail only for their corresponding missing
   sense"` and `#test "Entangle escape doubles the proficiency bonus for the
   preset Rogues chosen Athletics Expertise"`.
-- `rules/srd/condition-permission-checks.coax`, `#test "initiative
+- `metaverse/rules/srd/condition-permission-checks.coax`, `#test "initiative
   chooses the source-required lower or higher face and rolls only once after
   cancellation"`.
 
 ```sh
-coax/bin/coax test --library rules/srd/class-ranger-checks.coax
-coax/bin/coax test --library rules/srd/condition-roll-checks.coax
-coax/bin/coax run everglade/examples/srd-d20-rolls.coax
+coax/bin/coax test --library metaverse/rules/srd/class-ranger-checks.coax
+coax/bin/coax test --library metaverse/rules/srd/condition-roll-checks.coax
+coax/bin/coax run metaverse/everglade/examples/srd-d20-rolls.coax
 ```
 
 ## Runnable example
 
-[`everglade/examples/srd-d20-rolls.coax`](../../everglade/examples/srd-d20-rolls.coax) runs the Ranger longbow worked example directly against `rules/srd/` (`rs_mod`, `rs_proficiency`, `rs_edge`, `rs_d20`, `rs_line_attack`, and `rs_check_plan`), verifying Advantage/Disadvantage cancellation, exact fixed-die counts, deterministic seeded rolls against a Goblin Warrior (AC 15), explicit refusal of an out-of-range ability index, and Blinded sight-check automatic failure (committed transcript [`everglade/examples/srd-d20-rolls.out`](../../everglade/examples/srd-d20-rolls.out)):
+[`metaverse/everglade/examples/srd-d20-rolls.coax`](../../metaverse/everglade/examples/srd-d20-rolls.coax) runs the Ranger longbow worked example directly against `metaverse/rules/srd/` (`rs_mod`, `rs_proficiency`, `rs_edge`, `rs_d20`, `rs_line_attack`, and `rs_check_plan`), verifying Advantage/Disadvantage cancellation, exact fixed-die counts, deterministic seeded rolls against a Goblin Warrior (AC 15), explicit refusal of an out-of-range ability index, and Blinded sight-check automatic failure (committed transcript [`metaverse/everglade/examples/srd-d20-rolls.out`](../../metaverse/everglade/examples/srd-d20-rolls.out)):
 
-<!-- source: everglade/examples/srd-d20-rolls.coax srd-d20-rolls -->
+<!-- source: metaverse/everglade/examples/srd-d20-rolls.coax srd-d20-rolls -->
 ```jai
 srd_run :: () -> bool {
   // Ranger DEX 16 -> +3, proficiency at levels 1/5/9/17 -> +2/+3/+4/+6.
@@ -179,7 +179,7 @@ srd_run :: () -> bool {
 }
 ```
 
-Output (`coax/bin/coax run everglade/examples/srd-d20-rolls.coax`, identical in `--release`):
+Output (`coax/bin/coax run metaverse/everglade/examples/srd-d20-rolls.coax`, identical in `--release`):
 
 ```text
 dex16_mod=3 prof=2,3,4,6 longbow_l1=5 archery_l2=7

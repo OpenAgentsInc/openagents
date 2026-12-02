@@ -2,9 +2,9 @@
 
 > **Status: unimplemented — design draft.** The OpenAgents Metaverse Engine's space games today mix
 > engineering and game rules in one state: a tank holds real propellant or a
-> boost meter (`thruster_budget` in [`metaverse-engine/physics/thrust.coax`](../../metaverse-engine/physics/thrust.coax)),
+> boost meter (`thruster_budget` in [`metaverse/engine/physics/thrust.coax`](../../metaverse/engine/physics/thrust.coax)),
 > and the floating-origin camera (`spacecam_screen` in
-> [`metaverse-engine/cam/spacecam.coax`](../../metaverse-engine/cam/spacecam.coax)) keeps presentation
+> [`metaverse/engine/cam/spacecam.coax`](../../metaverse/engine/cam/spacecam.coax)) keeps presentation
 > apart from f64 state. This chapter plans fidelity profiles, typed rule
 > modules, batched rollouts and admitted environments over one state.
 > Nothing here runs yet.
@@ -54,24 +54,24 @@ Psionic chapter 234's exact replay.
 
 ## What exists today
 
-[`metaverse-engine/physics/thrust.coax`](../../metaverse-engine/physics/thrust.coax) has `thruster` (real
+[`metaverse/engine/physics/thrust.coax`](../../metaverse/engine/physics/thrust.coax) has `thruster` (real
 propellant) and `thruster_budget` (a game meter) side by side, chosen per
-game. [`metaverse-engine/cam/spacecam.coax`](../../metaverse-engine/cam/spacecam.coax) keeps positions in
+game. [`metaverse/engine/cam/spacecam.coax`](../../metaverse/engine/cam/spacecam.coax) keeps positions in
 f64 metres and converts to f32 only after subtracting the camera's centre;
 its check draws a hull 5 AU out to a millionth of a pixel. Orbit League
-([`apps/metaverse-web/orbitleague.coax`](../../apps/metaverse-web/orbitleague.coax))
-and Belt 2200 ([`apps/metaverse-web/belt.coax`](../../apps/metaverse-web/belt.coax))
+([`metaverse/web/orbitleague.coax`](../../metaverse/web/orbitleague.coax))
+and Belt 2200 ([`metaverse/web/belt.coax`](../../metaverse/web/belt.coax))
 are the two consumers. There are no profiles, rule modules or provenance
 records, and no batched or learned paths.
 
 ## What it builds
 
-- `metaverse-engine/space/profile.coax`: profiles, rule modules, provenance and the
+- `metaverse/engine/space/profile.coax`: profiles, rule modules, provenance and the
   engineering profile's refusals.
-- `metaverse-engine/space/batch.coax`: batched rollouts over chapter 31.
-- `metaverse-engine/space/surrogate.coax`: learned surrogates with envelopes and
+- `metaverse/engine/space/batch.coax`: batched rollouts over chapter 31.
+- `metaverse/engine/space/surrogate.coax`: learned surrogates with envelopes and
   reported error.
-- `metaverse-engine/space/suite/`: the regression scenarios below.
+- `metaverse/engine/space/suite/`: the regression scenarios below.
 
 ## Acceptance checks and oracles
 

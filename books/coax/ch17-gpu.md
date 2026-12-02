@@ -18,7 +18,7 @@ and called from C, so a fragment shader and a unit test run the same
 source. In this chapter we'll write a small light library, test it,
 emit it as Metal, wire it to a hand-written vertex and fragment stage,
 and then look at how the real app does the same thing with
-`metaverse/light.coax`. We'll end with the broader GPU layout and
+`metaverse/worlds/light.coax`. We'll end with the broader GPU layout and
 shader-declaration designs that remain separate work.
 
 > Note: `coax metal` and its scalar profile work in the current `coax0`, and
@@ -349,7 +349,7 @@ compiled as Metal` at the import.
 
 ## In the real world: `light.coax`
 
-The iOS app does all of this at a larger scale. `metaverse/light.coax`
+The iOS app does all of this at a larger scale. `metaverse/worlds/light.coax`
 holds 18 exported light functions and their helpers: the sky gradient,
 the home screen's dots and lines, the HUD bar with its sweeping glint,
 bloom, the tone curve, sRGB decoding and encoding, the Grid's sun-and-sky
@@ -370,7 +370,7 @@ pixel, and that the dance icon has a head, a stem and a flag where you'd
 expect them. From the repository root:
 
 ```shell
-$ coax test metaverse/light.coax
+$ coax test metaverse/worlds/light.coax
 ok   #test display values round trip through linear light (1 case, 1070 steps)
 ok   #test unlit light tones back to its display value (1 case, 826 steps)
 ok   #test the sun and sky light a surface as aethyr's Grid (1 case, 470 steps)
@@ -395,7 +395,7 @@ fragment float4 dot_fragment(DotOut in [[stage_in]]) {float c=metaverse_dot(in.u
 `generate.sh` emits full Coax Metal graphics and component shaders directly):
 
 ```shell
-"$compiler" metal metaverse/light.coax > "$out/HomeShaders.txt.tmp"
+"$compiler" metal metaverse/worlds/light.coax > "$out/HomeShaders.txt.tmp"
 # (historical stage concatenation before full Coax shader emission)
 mv "$out/HomeShaders.txt.tmp" "$out/HomeShaders.txt"
 ```
@@ -423,7 +423,7 @@ counts as part of the loop you actually wait on.
 `coax metal` shares functions, not data. Look at how one dot gets from
 the CPU to the GPU in the real app. The Coax home calls the host's
 `host_dot` with six numbers. The C host packs them into this struct,
-from `metaverse/platform/host.h`:
+from `metaverse/worlds/platform/host.h`:
 
 ```c
 typedef struct { float x,y,size,light,soft,crisp,pad0,pad1; } MRDot;
@@ -545,7 +545,7 @@ protocol messages OpenAgents sends and receives.
 
 ## A CPU layout consumer in the Metaverse
 
-The actual app's Haunted House buffer gate loads `metaverse/haunt-layout.coax`.
+The actual app's Haunted House buffer gate loads `metaverse/worlds/haunt-layout.coax`.
 It describes the existing packed vertex as fixed arrays of f32, u8 and u32,
 then derives its stride, texture-layer byte and scalar offsets with
 `type_info`/`field_info`. A `#run` table supplies admission offsets; independent
@@ -554,7 +554,7 @@ This removes duplicated numeric layout decisions from the admission loop.
 
 This is CPU reflection over an existing binary format. It does not infer Metal
 vector alignment or rewrite a shader. The packed Metal declaration remains a
-platform contract; `metaverse/test_haunt.sh` checks the native layout and real
+platform contract; `metaverse/worlds/test_haunt.sh` checks the native layout and real
 bundled geometry, while the simulator test exercises the actual GPU path.
 
 ## Single-source Metal 4 and CUDA exact compute kernels

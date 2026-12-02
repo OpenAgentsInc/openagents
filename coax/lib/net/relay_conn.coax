@@ -163,7 +163,7 @@ relay_conn_send :: (c: [] RelayConn, text: string) -> bool {
   return false;
 }
 // One masked binary frame, as relay_conn_send sends a text one. A peer that speaks binary (the room
-// server's binary frames, everglade/shared/wire-table.coax, #13278) answers in kind: set c[0].binary so a
+// server's binary frames, metaverse/everglade/shared/wire-table.coax, #13278) answers in kind: set c[0].binary so a
 // binary message is taken as relay_conn_poll takes a text one, its bytes in text. Left unset (every
 // Nostr relay's connection), a binary message is refused as before.
 relay_conn_send_binary :: (c: [] RelayConn, bytes: string) -> bool {

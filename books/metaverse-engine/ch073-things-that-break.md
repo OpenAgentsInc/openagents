@@ -1,12 +1,12 @@
 # 73. Things that break
 
 > **Status: unimplemented — design draft.** Today
-> [`metaverse/demolish.coax`](../../metaverse/demolish.coax) breaks Everglade's town:
+> [`metaverse/worlds/demolish.coax`](../../metaverse/worlds/demolish.coax) breaks Everglade's town:
 > kit pieces with hit points fracture, topple, fall on each other, sleep as
 > rubble and grow back. It ports the previous Rust engine's demolition
 > (`verse/everglade/previous/destructible-buildings.md`, out of the tree since #13269)
 > and runs only in Everglade. This chapter plans destruction as a Metaverse Engine
-> module over Part IV's rigid bodies and contact. Nothing in `metaverse-engine/` runs
+> module over Part IV's rigid bodies and contact. Nothing in `metaverse/engine/` runs
 > yet.
 
 Destruction tests whether the engine's systems agree. The
@@ -69,21 +69,21 @@ they have to agree on identity, timing, authority and lifetime.
 
 ## What exists today
 
-- [metaverse/demolish.coax](../../metaverse/demolish.coax): fracture, throw,
+- [metaverse/worlds/demolish.coax](../../metaverse/worlds/demolish.coax): fracture, throw,
   structure, physics, budgets, regrowth and water, with 18 `#test` checks.
 - `verse/everglade/previous/destructible-buildings.md` (removed in #13269;
   read it with `git show 124b6985e0:verse/everglade/previous/destructible-buildings.md`):
   the original design, its networking decision and its delivery plan
   (D0–D3).
-- [metaverse-engine/physics/stand.coax](../../metaverse-engine/physics/stand.coax): the top of each standing
+- [metaverse/engine/physics/stand.coax](../../metaverse/engine/physics/stand.coax): the top of each standing
   piece as a floor you walk on.
 
 ## What it builds
 
-- `metaverse-engine/break/fracture.coax`: Voronoi cells, chunk planes and the cut
+- `metaverse/engine/break/fracture.coax`: Voronoi cells, chunk planes and the cut
   shader inputs.
-- `metaverse-engine/break/structure.coax`: the support graph, loosening and toppling.
-- `metaverse-engine/break/events.coax`: break events, regrowth and their replication
+- `metaverse/engine/break/structure.coax`: the support graph, loosening and toppling.
+- `metaverse/engine/break/events.coax`: break events, regrowth and their replication
   and save records.
 
 ## Acceptance checks and oracles
@@ -92,7 +92,7 @@ The chapter is done when:
 
 - The same blows from the same seed give the same rubble, bit for bit, on
   one build profile.
-- Every `#test` in today's `metaverse/demolish.coax` passes against the Metaverse Engine
+- Every `#test` in today's `metaverse/worlds/demolish.coax` passes against the Metaverse Engine
   modules.
 - The destructible-wall test passes: one wall breaks, and collision, the
   standing surfaces, effects, sound, replicated state and the saved realm

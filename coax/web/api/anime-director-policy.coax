@@ -4,13 +4,13 @@
 // not an empirical calibration result. No words are searched to choose a direction.
 #load "../../lib/json/json.coax";
 #load "../../lib/encoding/json.coax";
-#load "../../../metaverse-engine/anime/director.coax";
-#load "../../../metaverse-engine/anime/render-profile.coax";
+#load "../../../metaverse/engine/anime/director.coax";
+#load "../../../metaverse/engine/anime/render-profile.coax";
 #load "anime-route-policy.coax";
 #load "anime-director-checks.coax" #test;
 #load "anime-director-render-checks.coax" #test;
 #load "anime-director-wire-checks.coax" #test;
-#load "../../../metaverse-engine/anim/direction-select.coax";
+#load "../../../metaverse/engine/anim/direction-select.coax";
 #authority;
 
 AAP_INVALID :: -1; AAP_LIMIT :: -2; AAP_MODEL :: -3; AAP_CAPACITY :: -4;

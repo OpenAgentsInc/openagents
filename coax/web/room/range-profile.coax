@@ -1,14 +1,14 @@
 // The Archery Range's profile check (#13507, #13519): proto/verse/everglade2-range-v1.json names the asks
 // to clear a tally and to shoot another way (E kinds), the room's word on each arrow (e range) and the
 // lasting tally (e tally). This program holds the one
-// codec (everglade/server/range-wire.coax, which the room and the page both load) to that file: the
+// codec (metaverse/everglade/server/range-wire.coax, which the room and the page both load) to that file: the
 // kind, the ways of shooting and the bounds are the codec's; each ask's text reads as its values and
 // writes back as the text; each answer the same; what is malformed is refused whole. The file's texts
 // are written by hand, not by this codec.
 // Prints "PROFILE: profile holds" (exit 0), or what differs and "profile fails" (exit 1).
 //   coax/web/tool.sh coax/web/room/range-profile.coax proto/verse/everglade2-range-v1.json
 #import "Basic";
-#load "../../../everglade/server/range-wire.coax";
+#load "../../../metaverse/everglade/server/range-wire.coax";
 #load "../../lib/json/json.coax";
 #load "../../lib/sys/tool.coax";
 #load "../../lib/sys/fs.coax";

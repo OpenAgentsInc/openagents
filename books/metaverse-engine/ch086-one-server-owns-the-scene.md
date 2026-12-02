@@ -6,7 +6,7 @@
 > `bin/room --start-check` (#12774, commit c3e170d689). The same tick also
 > runs in a Web Worker as the default local host (chapter 95, #12882);
 > `?offline=worker` keeps it local. Shared profiles and session contracts
-> live in `metaverse-engine/net/` and `metaverse-engine/session/`; command and replication
+> live in `metaverse/engine/net/` and `metaverse/engine/session/`; command and replication
 > extraction remains work (#12845).
 
 Part XII builds a multiplayer engine from an empty server to the full
@@ -109,20 +109,20 @@ their defaults and exits 1.
 
 ### Runnable native multiplayer contract example
 
-[`metaverse-engine/examples/part12-server-scene.coax`](../../metaverse-engine/examples/part12-server-scene.coax)
+[`metaverse/engine/examples/part12-server-scene.coax`](../../metaverse/engine/examples/part12-server-scene.coax)
 exercises the shared `#authority` multiplayer contracts in
-[`metaverse-engine/net/session.coax`](../../metaverse-engine/net/session.coax),
-[`metaverse-engine/net/command.coax`](../../metaverse-engine/net/command.coax), and
-[`metaverse-engine/net/replication.coax`](../../metaverse-engine/net/replication.coax) natively in
+[`metaverse/engine/net/session.coax`](../../metaverse/engine/net/session.coax),
+[`metaverse/engine/net/command.coax`](../../metaverse/engine/net/command.coax), and
+[`metaverse/engine/net/replication.coax`](../../metaverse/engine/net/replication.coax) natively in
 debug and release without opening a socket: version/readiness admission,
 uninitialized-world refusal (`CP_NO_CAPACITY`), rules mismatch refusal
 (`CP_RULES`), seat generation fencing, the 15 s reconnect hold boundary,
 30 Hz earned simulation credit capped at `30` (`per_tick = 4`), and
 acknowledged-baseline replication with owed removal retention
 (committed transcript
-[`metaverse-engine/fixtures/part12-server-scene.out`](../../metaverse-engine/fixtures/part12-server-scene.out)):
+[`metaverse/engine/fixtures/part12-server-scene.out`](../../metaverse/engine/fixtures/part12-server-scene.out)):
 
-<!-- source: metaverse-engine/examples/part12-server-scene.coax part12-server-scene -->
+<!-- source: metaverse/engine/examples/part12-server-scene.coax part12-server-scene -->
 ```jai
 part12_run :: () -> bool {
   // 1. Server admission: matching pins + initialized world admits; uninitialized or wrong rules refuses.
@@ -173,7 +173,7 @@ part12_run :: () -> bool {
 ```
 
 ```shell
-coax/bin/coax run metaverse-engine/examples/part12-server-scene.coax
+coax/bin/coax run metaverse/engine/examples/part12-server-scene.coax
 ```
 
 ```text

@@ -56,9 +56,9 @@
 #import "Basic";
 #load "release-set-policy.coax";
 #load "api/soak-record.coax";
-#load "../../everglade/shared/everglade-wire.coax";   // WirePins: the build this checkout's page is
-#load "../../everglade/shared/pins-prev.coax";       // the revision in a tables document's first line
-#load "../../everglade/content/shipped.coax";        // the tables this checkout's page is built with: its content pin (#13381, #13408)
+#load "../../metaverse/everglade/shared/everglade-wire.coax";   // WirePins: the build this checkout's page is
+#load "../../metaverse/everglade/shared/pins-prev.coax";       // the revision in a tables document's first line
+#load "../../metaverse/everglade/content/shipped.coax";        // the tables this checkout's page is built with: its content pin (#13381, #13408)
 #load "../lib/sys/tool.coax";
 #load "../lib/sys/args.coax";
 #load "../lib/sys/proc.coax";
@@ -174,7 +174,7 @@ rl_value :: (text: string, key: string, scale: int) -> int {
   return whole * scale + (frac * scale + div / 2) / div;
 }
 // The pins this checkout's page says in P: its build's constants, with its content tables' revision
-// (everglade/client/bag.coax: the tables it is built with, everglade/content/shipped.coax).
+// (metaverse/everglade/client/bag.coax: the tables it is built with, metaverse/everglade/content/shipped.coax).
 rl_page_pins :: () -> WirePins { return wire_pins_at(pprev_doc_rev(EC_SHIPPED)); }
 #test "this checkout's page says its content tables' revision in its content pin" {
   #assert pprev_doc_rev(EC_SHIPPED) >= 1 && rl_page_pins().content == wire_content_pin(pprev_doc_rev(EC_SHIPPED)) && rl_page_pins().engine == WIRE_ENGINE && rl_page_pins().rules == WIRE_RULES;
@@ -723,25 +723,25 @@ rl_live_build :: (to: [] u8) -> string {
 }
 // The three pins the page production serves says (#13408): its commit's WIRE_ENGINE, WIRE_RULES and
 // WIRE_CONTENT, and the revision of the content tables it was built with (the first line of that
-// commit's everglade/content/everglade.content; a commit with no tables says WIRE_CONTENT alone).
+// commit's metaverse/everglade/content/everglade.content; a commit with no tables says WIRE_CONTENT alone).
 // All zero when its build or its constants can't be read.
 rl_live_page_pins :: (build: string) -> RsPins {
   if build.count != 40 { return RsPins.{}; }
   out: [4096] u8; got: [1] int;
-  g := [7] string.["git", "grep", "-h", "^WIRE_ENGINE :: ", build, "--", "everglade/shared/everglade-wire.coax"];
+  g := [7] string.["git", "grep", "-h", "^WIRE_ENGINE :: ", build, "--", "metaverse/everglade/shared/everglade-wire.coax"];
   if rl_run(g[..], 60, out[..], got[..]) != 0 { return RsPins.{}; }
   l := cast(string) out[0..<got[0]];
   eng := rl_named_const(l, "WIRE_ENGINE"); rules := rl_named_const(l, "WIRE_RULES"); content := rl_named_const(l, "WIRE_CONTENT");
   if eng <= 0 || rules <= 0 || content <= 0 { return RsPins.{}; }
   tb: [4096] u8; tg: [1] int; rev := 0;
-  t := [7] string.["git", "grep", "-h", "^aethyr.content.v1 ", build, "--", "everglade/content/everglade.content"];
+  t := [7] string.["git", "grep", "-h", "^aethyr.content.v1 ", build, "--", "metaverse/everglade/content/everglade.content"];
   if rl_run(t[..], 60, tb[..], tg[..]) == 0 { rev = pprev_doc_rev(cast(string) tb[0..<tg[0]]); }
   return RsPins.{engine = eng, rules = rules, content = pprev_pin(content, rev)};
 }
 rl_live_page_wire :: (build: string) -> int {
   if build.count != 40 { return 0; }
   out: [4096] u8; got: [1] int;
-  g := [7] string.["git", "grep", "-h", "^WIRE_VERSION :: ", build, "--", "everglade/shared/everglade-wire.coax"];
+  g := [7] string.["git", "grep", "-h", "^WIRE_VERSION :: ", build, "--", "metaverse/everglade/shared/everglade-wire.coax"];
   if rl_run(g[..], 60, out[..], got[..]) != 0 { return 0; }
   return rl_wire_const(cast(string) out[0..<got[0]]);
 }

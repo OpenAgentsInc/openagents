@@ -1,12 +1,12 @@
 # 103. One world: columns, systems and a spatial index
 
 > **Status: partly implemented.** The module is
-> [metaverse-engine/core/world.coax](../../metaverse-engine/core/world.coax) (#13274, 530 mutants, all
+> [metaverse/engine/core/world.coax](../../metaverse/engine/core/world.coax) (#13274, 530 mutants, all
 > killed), on the entity store of [chapter 6](ch006-entities-are-born-and-die.md)
-> and the spatial grid in [metaverse-engine/core/spatial.coax](../../metaverse-engine/core/spatial.coax)
+> and the spatial grid in [metaverse/engine/core/spatial.coax](../../metaverse/engine/core/spatial.coax)
 > (214 mutants, all killed), which a room's interest grid
 > ([chapter 97](ch097-interest-without-leaks.md)) already ran on as
-> `metaverse-engine/net/grid.coax`. The example steps 2,000 entities through three
+> `metaverse/engine/net/grid.coax`. The example steps 2,000 entities through three
 > systems and replays the session. Not built yet: Everglade's room, client
 > and offline worker holding their players, creatures and projectiles in one
 > `World` (#13275, #13276), and the creature runtime on it (#13293).
@@ -55,7 +55,7 @@ replay can all read.
 
 ## The columns
 
-<!-- source: metaverse-engine/core/world.coax columns -->
+<!-- source: metaverse/engine/core/world.coax columns -->
 ```jai
 // The components, a bit each.
 WORLD_TRANSFORM :: 1;   // where it stands and faces: WF_X WF_Y WF_Z WF_YAW
@@ -86,7 +86,7 @@ contiguous and a system that walks one column touches one run of memory.
 
 ## The World
 
-<!-- source: metaverse-engine/core/world.coax world -->
+<!-- source: metaverse/engine/core/world.coax world -->
 ```jai
 // The World's counters, at these places in `n` (WORLD_COUNTERS of them).
 WORLD_READY :: 0;        // 1 once world_init took the storage
@@ -106,7 +106,7 @@ WORLD_COUNTERS :: 13;
 WORLD_WROTE :: 256;
 
 World :: struct {
-  ents: EntityStore;                 // who is here (metaverse-engine/core/entity.coax)
+  ents: EntityStore;                 // who is here (metaverse/engine/core/entity.coax)
   has: [] int;                       // each slot's components, a bit each
   f: [] f32;                         // the f32 columns, WORLD_F of them, one after another
   i: [] int;                         // the int columns, WORLD_I of them
@@ -161,7 +161,7 @@ declarations, and the realm calls its own procedure between
 `world_system_begin` is true only for the system the list has next, and
 `world_step_end` is true only when every system ran.
 
-<!-- source: metaverse-engine/core/world.coax systems -->
+<!-- source: metaverse/engine/core/world.coax systems -->
 ```jai
 // Adds a system to the end of the list: its id (1 or more, the realm's), the components it reads
 // and those it writes. A system may read what it writes. False, and nothing changed, once the
@@ -270,7 +270,7 @@ Two checks hold a system to its declarations:
 Outside a step the columns are the realm's: it fills a spawn's slot, reads
 rows to replicate and loads a save without a system.
 
-<!-- source: metaverse-engine/core/world.coax access -->
+<!-- source: metaverse/engine/core/world.coax access -->
 ```jai
 // One element of an f32 column: 0 for a column or slot that is none, or an access refused.
 world_f :: (w: World, col: int, slot: int) -> f32 #effects(all) {
@@ -308,7 +308,7 @@ already says so.
 
 ## Spawns, despawns and the index settle at the step's end
 
-<!-- source: metaverse-engine/core/world.coax life -->
+<!-- source: metaverse/engine/core/world.coax life -->
 ```jai
 // A spawn carrying these components. A free slot's columns are zero (init and the settle that
 // frees a slot see to it), so it starts at zero, for the realm (or the spawning system, for the
@@ -383,7 +383,7 @@ step gets the same answer from `world_near`, whatever its place in the list.
 
 ## The digest
 
-<!-- source: metaverse-engine/core/world.coax digest -->
+<!-- source: metaverse/engine/core/world.coax digest -->
 ```jai
 // The World as one number: the entity store, the tick, and each live or waiting slot's components
 // and the columns it carries. Equal worlds give equal digests on every host.
@@ -402,10 +402,10 @@ world_digest :: (w: World) -> int #effects(all) {
 
 ## The example
 
-[metaverse-engine/examples/one-world.coax](../../metaverse-engine/examples/one-world.coax) puts 2,000
+[metaverse/engine/examples/one-world.coax](../../metaverse/engine/examples/one-world.coax) puts 2,000
 walkers in one World and steps them 120 times, twice.
 
-<!-- source: metaverse-engine/examples/one-world.coax example -->
+<!-- source: metaverse/engine/examples/one-world.coax example -->
 ```jai
 #load "../core/world.coax";
 #load "../core/replay.coax";
@@ -538,8 +538,8 @@ refused and counted, and a step that skips `wear` does not close.
   exactly what a scan of the columns returns, and two Worlds given the same
   session have the same digest.
 
-Run them with `coax/bin/coax test metaverse-engine/core/world.coax` and
-`coax/bin/coax test metaverse-engine/core/spatial.coax`.
+Run them with `coax/bin/coax test metaverse/engine/core/world.coax` and
+`coax/bin/coax test metaverse/engine/core/spatial.coax`.
 
 ## What's next
 

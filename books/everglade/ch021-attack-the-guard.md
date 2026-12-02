@@ -2,11 +2,11 @@
 
 > **Status: partly implemented.** The `#authority` room combat engine
 > (`EgBattle`, `egb_patrol_turn`, threat routing, and SRD turn execution) is
-> implemented in [`everglade/server/battle.coax`](../../everglade/server/battle.coax),
-> [`everglade/server/guard.coax`](../../everglade/server/guard.coax), and
-> [`everglade/server/aid.coax`](../../everglade/server/aid.coax), with Experimental zone
-> combat in [`everglade/zone-combat.coax`](../../everglade/zone-combat.coax) and
-> [`everglade/zone-combat-actions.coax`](../../everglade/zone-combat-actions.coax). A
+> implemented in [`metaverse/everglade/server/battle.coax`](../../metaverse/everglade/server/battle.coax),
+> [`metaverse/everglade/server/guard.coax`](../../metaverse/everglade/server/guard.coax), and
+> [`metaverse/everglade/server/aid.coax`](../../metaverse/everglade/server/aid.coax), with Experimental zone
+> combat in [`metaverse/everglade/zone-combat.coax`](../../metaverse/everglade/zone-combat.coax) and
+> [`metaverse/everglade/zone-combat-actions.coax`](../../metaverse/everglade/zone-combat-actions.coax). A
 > standalone runnable book example remains to be extracted.
 
 This chapter answers the player's question: "Why did the guard draw his sword
@@ -14,7 +14,7 @@ and hit me twice?"
 
 The path guard is neutral while you leave him alone. The instant a player deals
 damage or lands a hostile spell, the guard enters the room's SRD battle
-(`everglade/server/battle.coax`), adds the attacker to his threat list, and
+(`metaverse/everglade/server/battle.coax`), adds the attacker to his threat list, and
 fights back using the exact same SRD 5.2.1 Fighter rules a player obeys.
 
 ## What this chapter teaches
@@ -31,17 +31,17 @@ fights back using the exact same SRD 5.2.1 Fighter rules a player obeys.
 
 | Piece | Role | Where |
 | --- | --- | --- |
-| `#authority` room battle | Maps seats (`1000 + s`) and creatures (`2000 + id`) onto `RsBattle`, executes `egb_patrol_turn` | [`everglade/server/battle.coax`](../../everglade/server/battle.coax) |
-| Guard combat cues | Reads fresh battle log entries (`e2_guard_blows`) and emits `e guard` hits/misses (`AMOUNT 0` = miss) | [`everglade/server/guard.coax`](../../everglade/server/guard.coax) |
-| Guard stat block | Level-10 SRD Fighter (`rs_path_guard`: AC 19, HP 84, Longsword `+8` / `1d8+4`, Longbow) | `rules/srd/npcs.coax` |
-| Friendly aid & healing | Server-checked healing and help actions during fights | [`everglade/server/aid.coax`](../../everglade/server/aid.coax) |
-| Zone combat harness | Experimental combat action loop and HUD feedback | [`everglade/zone-combat.coax`](../../everglade/zone-combat.coax), [`everglade/zone-combat-actions.coax`](../../everglade/zone-combat-actions.coax) |
+| `#authority` room battle | Maps seats (`1000 + s`) and creatures (`2000 + id`) onto `RsBattle`, executes `egb_patrol_turn` | [`metaverse/everglade/server/battle.coax`](../../metaverse/everglade/server/battle.coax) |
+| Guard combat cues | Reads fresh battle log entries (`e2_guard_blows`) and emits `e guard` hits/misses (`AMOUNT 0` = miss) | [`metaverse/everglade/server/guard.coax`](../../metaverse/everglade/server/guard.coax) |
+| Guard stat block | Level-10 SRD Fighter (`rs_path_guard`: AC 19, HP 84, Longsword `+8` / `1d8+4`, Longbow) | `metaverse/rules/srd/npcs.coax` |
+| Friendly aid & healing | Server-checked healing and help actions during fights | [`metaverse/everglade/server/aid.coax`](../../metaverse/everglade/server/aid.coax) |
+| Zone combat harness | Experimental combat action loop and HUD feedback | [`metaverse/everglade/zone-combat.coax`](../../metaverse/everglade/zone-combat.coax), [`metaverse/everglade/zone-combat-actions.coax`](../../metaverse/everglade/zone-combat-actions.coax) |
 
 ## The method
 
 ### One `#authority` combat resolver
 
-`everglade/server/battle.coax` carries `#authority` and is mutation-checked
+`metaverse/everglade/server/battle.coax` carries `#authority` and is mutation-checked
 separately from the room host (`coax/web/room/battle-check.coax`). Every seat
 occupies `EGB_SEAT + seat` and every guard or monster occupies `EGB_BEAST0 + q`.
 When the guard's turn opens (`egb_patrol_turn`), the resolver checks distance
@@ -77,7 +77,7 @@ higher-level heroes survive by kiting, healing, and controlling conditions.
 
 ```shell
 coax/bin/coax test --library coax/web/room/battle-check.coax
-coax/bin/coax test --library everglade/server/room-checks.coax --only "guard"
+coax/bin/coax test --library metaverse/everglade/server/room-checks.coax --only "guard"
 ```
 
 ## What comes next

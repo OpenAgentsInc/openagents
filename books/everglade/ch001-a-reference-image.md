@@ -2,9 +2,9 @@
 
 > **Status: partly implemented.** The numbers this chapter takes from the
 > reference image are in the OpenAgents Metaverse Engine's shared glade profile
-> ([`metaverse-engine/world/environment.coax`](../../metaverse-engine/world/environment.coax),
+> ([`metaverse/engine/world/environment.coax`](../../metaverse/engine/world/environment.coax),
 > `env_glade_profile`) and Everglade II's land
-> ([`everglade/world/forest.coax`](../../everglade/world/forest.coax)). This
+> ([`metaverse/everglade/world/forest.coax`](../../metaverse/everglade/world/forest.coax)). This
 > chapter documents the reference numbers and checks while its standalone
 > runnable example remains to be added.
 
@@ -35,9 +35,9 @@ The numbers taken from the picture live in three places:
 
 | What | Where | Names |
 | --- | --- | --- |
-| Light and air | `metaverse-engine/world/environment.coax` | `ENV_GLADE_*`, `env_glade_profile` |
-| Ground colour and autumn | `everglade/world/forest.coax` | `e2_autumn`, `e2_gold` |
-| Density and scale | `everglade/world/plant.coax`, `everglade/world/forest.coax` | `E2_TREE_STEP`, `e2_forest`, `E2_CLEAR_R` |
+| Light and air | `metaverse/engine/world/environment.coax` | `ENV_GLADE_*`, `env_glade_profile` |
+| Ground colour and autumn | `metaverse/everglade/world/forest.coax` | `e2_autumn`, `e2_gold` |
+| Density and scale | `metaverse/everglade/world/plant.coax`, `metaverse/everglade/world/forest.coax` | `E2_TREE_STEP`, `e2_forest`, `E2_CLEAR_R` |
 
 The [lighting plan](../../docs/metaverse/lighting/README.md) records the owner's
 direction: the Character Create glade is the look, and every realm in the art
@@ -97,7 +97,7 @@ the same spacing: you can't see far between the trunks.
 
 The scale check is a walk. The path is about 440 m long, and you jog at
 4.25 m/s (`E2_RUN_SPEED` in
-[`everglade/shared/move.coax`](../../everglade/shared/move.coax)):
+[`metaverse/everglade/shared/move.coax`](../../metaverse/everglade/shared/move.coax)):
 
 ```text
 440 m / 4.25 m/s ≈ 104 s
@@ -111,13 +111,13 @@ feel like a journey and short enough to repeat while testing.
 The picture itself isn't a test. These checks hold the numbers that came from
 it:
 
-- `everglade/world/environment.coax`, `#test "the arrival is Character
+- `metaverse/everglade/world/environment.coax`, `#test "the arrival is Character
   Create's glade exactly, and so is the clearing"`: the glade and the clearing
   resolve to the glade profile.
-- `everglade/world/environment.coax`, `#test "the deltas are the glade's look:
+- `metaverse/everglade/world/environment.coax`, `#test "the deltas are the glade's look:
   only the key's strength, the ambient and the haze change"`: a place on the
   path may change only those values.
-- `everglade/world/forest.coax`, `#test "the ground keeps the glade's gold and
+- `metaverse/everglade/world/forest.coax`, `#test "the ground keeps the glade's gold and
   stays mostly green outside it"`: outside the glade, the ground's gold stays at
   0.31 or less.
 - The lighting plan's identity rule: after each lighting change, Character
@@ -127,16 +127,16 @@ Run the land and light checks:
 
 ```sh
 coax/build.sh
-coax/bin/coax test --library everglade/world/forest.coax
-coax/bin/coax test everglade/world/environment.coax
+coax/bin/coax test --library metaverse/everglade/world/forest.coax
+coax/bin/coax test metaverse/everglade/world/environment.coax
 ```
 
 ## Mistakes
 
 - **Copies of the numbers.** The glade's light first lived as constants in an
-  app file (`everglade/scene/gpu/character-glade-light.coax`). Another
+  app file (`metaverse/everglade/scene/gpu/character-glade-light.coax`). Another
   realm that wanted the look had to copy them, and the copies could drift
-  apart. Since #13060 the numbers live once in `metaverse-engine/world/environment.coax`,
+  apart. Since #13060 the numbers live once in `metaverse/engine/world/environment.coax`,
   and the app's `cg_*` functions only delegate to them.
 - **A number with no source.** If you can't point to where a number came from
   in the picture, you can't tell later whether a change made the world better

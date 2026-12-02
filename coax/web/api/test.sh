@@ -189,7 +189,7 @@ local_serve=(); [[ $serve == 0 ]] || local_serve=(-DOA_LOCAL_SERVE)
 if runs checks; then
 # The gate's table (auth.c): an unknown route has no rule, and /docs/limits is the API's own limits table.
 [[ "$("$work/api" --rule GET /api/no-such-route || true)" == none && "$("$work/api" --rule POST /api/auth/logout-everywhere)" == L2 ]] || { echo "api --rule: the gate's table is wrong" >&2; exit 1; }
-"$work/api" --limits | diff - "$repo_root/apps/metaverse-web/docs/limits/index.md" > /dev/null || { echo "apps/metaverse-web/docs/limits/index.md is stale: run api --limits > it" >&2; exit 1; }
+"$work/api" --limits | diff - "$repo_root/metaverse/web/docs/limits/index.md" > /dev/null || { echo "metaverse/web/docs/limits/index.md is stale: run api --limits > it" >&2; exit 1; }
 # The Coax NIP-98 check against the former C check, on the corpus and seeded mutations.
 "$cc" -std=c11 -O1 -g -Wall -Wextra -Werror -Wno-error=unused-but-set-variable -D_DEFAULT_SOURCE -fsanitize=address,undefined \
   -I"$work" ${secp_inc[@]+"${secp_inc[@]}"} ${ssl_inc[@]+"${ssl_inc[@]}"} -o "$work/nip98_diff" \
@@ -412,7 +412,7 @@ if [[ $serve == 1 && -n "${OA_SCRIPT_JOB:-}" && -x "${OA_SCRIPT_JOB}" ]]; then s
 if [[ $serve == 0 && -x "$cli_coax" ]] && { runs script_checks || runs script_cli_checks; } &&
    [[ -z "${API_TESTS_ONLY:-}" || ",$API_TESTS_ONLY," == *",script_checks.coax,"* || ",$API_TESTS_ONLY," == *",script_cli_checks.coax,"* ]]; then
   if (cd "$repo_root" && COAX="$cli_coax" coax/web/script-job.sh --warm) > /dev/null 2>&1 &&
-     (cd "$repo_root" && COAX="$cli_coax" coax/web/script-job.sh metaverse-engine/script/examples/pacer.coax pacer "$work/script-warm") > /dev/null 2>&1; then
+     (cd "$repo_root" && COAX="$cli_coax" coax/web/script-job.sh metaverse/engine/script/examples/pacer.coax pacer "$work/script-warm") > /dev/null 2>&1; then
     script_job="$repo_root/coax/web/script-job.sh"
   else echo "api: no compile job here (no Wasm toolchain): the compile route's checks do not run" >&2; fi
 fi

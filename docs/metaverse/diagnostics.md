@@ -20,7 +20,7 @@ The answer names the code, the field that decided, what the engine expected
 there, what it found, and whether asking again later can help.
 
 ```sh
-coax/web/tool.sh drive web apps/metaverse-web /worlds/splice-bots "tree" "why you" "why piece-3" "why caps"
+coax/web/tool.sh drive web metaverse/web /worlds/splice-bots "tree" "why you" "why piece-3" "why caps"
 ```
 
 ```text
@@ -50,13 +50,13 @@ The codes are the protocol's: each is a row of `proto/registry.json` (kind
 `diagnostic`) and of `proto/verse/engine-diagnostics-v1.json`. The table is
 in [proto/README.md](../../proto/README.md#diagnostic-codes). A number is
 never changed or used again. The one codec is
-`metaverse-engine/agent/why.coax`; check both against each other with
-`coax/web/tool.sh metaverse-engine/tools/why-profile.coax proto/verse/engine-diagnostics-v1.json`.
+`metaverse/engine/agent/why.coax`; check both against each other with
+`coax/web/tool.sh metaverse/engine/tools/why-profile.coax proto/verse/engine-diagnostics-v1.json`.
 
 ## Answering `why` in a realm
 
 A realm walks the chain for one id from its own state. Splice Bots is the first
-(`metaverse/splice-bots/why.coax`): `you`, `piece-N`, `foe-N`, `rubble` and
+(`metaverse/worlds/splice-bots/why.coax`): `you`, `piece-N`, `foe-N`, `rubble` and
 `boss-wall`.
 
 1. `why_begin(w, id)`.

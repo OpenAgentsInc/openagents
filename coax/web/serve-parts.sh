@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Firm reason: 5. The one list of what coax/web/serve.c is built from (#13447):
 # the C files the Coax compiler writes from Coax sources, beside serve.c and
-# metaverse/voice-host/ws.c. serve.sh (the dev server), deploy.sh (the
+# metaverse/worlds/voice-host/ws.c. serve.sh (the dev server), deploy.sh (the
 # production image) and check.sh (the after-landing check of that image) all
 # read it, so a part serve.c starts to include can't be left out of one.
 #
@@ -22,8 +22,8 @@ parts=(
   "http-range coax/web/http-range.coax"            # HTTP ranges
   "site-routes coax/web/site-routes.coax"          # the site's routes
   "realm-origin coax/web/realm-origin.coax"        # the realm origin's rules (--realm-host, #13432)
-  "code-wire metaverse-engine/editor/code-wire.coax" # the dev server's code route's codec (#13421)
-  "world-alias metaverse-engine/editor/world-alias-host.coax" # a renamed world's old ID in /api/worlds/... (#13486)
+  "code-wire metaverse/engine/editor/code-wire.coax" # the dev server's code route's codec (#13421)
+  "world-alias metaverse/engine/editor/world-alias-host.coax" # a renamed world's old ID in /api/worlds/... (#13486)
   "sha256-kernel coax/lib/crypto/sha256-kernel.coax" # a changed pack or texture is told by its SHA-256 (#13410)
   "http-gzip coax/web/http-gzip.coax"              # RFC 1952 gzip for static & dev assets
 )
@@ -40,8 +40,8 @@ write_parts() {   # DIR
 }
 image() {   # DIR: what deploy.sh sends to Cloud Build
   mkdir -p "$1/server"
-  cp "$here/serve.c" "$here/serve-routes.h" "$here/serve-watch.h" "$here/serve-code.h" "$root/metaverse/voice-host/ws.c" "$root/metaverse/voice-host/ws.h" "$1/server/"
-  sed -i.bak 's#"../../metaverse/voice-host/ws.h"#"ws.h"#' "$1/server/serve.c" && rm -f "$1/server/serve.c.bak"
+  cp "$here/serve.c" "$here/serve-routes.h" "$here/serve-watch.h" "$here/serve-code.h" "$root/metaverse/worlds/voice-host/ws.c" "$root/metaverse/worlds/voice-host/ws.h" "$1/server/"
+  sed -i.bak 's#"../../metaverse/worlds/voice-host/ws.h"#"ws.h"#' "$1/server/serve.c" && rm -f "$1/server/serve.c.bak"
   write_parts "$1/server" > /dev/null
   cp "$here/Dockerfile" "$1/"
 }

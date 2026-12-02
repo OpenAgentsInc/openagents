@@ -54,7 +54,7 @@ Two consequences follow from the first row:
    shared Apple host (`apps/shared/host/apple/ui-host.m`). The hand-written
    Metal shader should become Coax, emitted with `coax metal`. Everglade's
    Mac Workshop already works this way and is the model to copy.
-4. **The closest existing product is WorldBuilder** (`apps/metaverse-web/worldbuilder.coax`),
+4. **The closest existing product is WorldBuilder** (`metaverse/web/worldbuilder.coax`),
    a local-only world editor on the same viewport, with undo, a terrain
    brush, chat-driven placement and "walk into it". GameBuilder should be
    the native sibling of WorldBuilder and share its Coax, not a parallel
@@ -72,7 +72,7 @@ excluded).
 | What | From | How it is reached |
 | --- | --- | --- |
 | The compiler | `coax/bin/coax` (ignored build output in that checkout) | `scripts/env.sh`, `OPENAGENTS_ROOT` |
-| Editor viewport: picking, fly camera, snapped move, turn and size drags | `metaverse-engine/editor/viewport.coax` | `#load "../../openagents/..."` in `coax/editor.coax` |
+| Editor viewport: picking, fly camera, snapped move, turn and size drags | `metaverse/engine/editor/viewport.coax` | `#load "../../openagents/..."` in `coax/editor.coax` |
 | System One request and answer codec | `coax/lib/systemone/answers.coax` | `#load` in `coax/decide.coax` |
 | NIP-98 signer | `coax/lib/nostr/nip98_sign.coax` | `#load` in `coax/decide.coax` |
 | App Store Connect tool | `apps/ios/tools/app_store.py` | `scripts/release.sh` |
@@ -86,9 +86,9 @@ lines**:
 | --- | --- | --- |
 | `coax/lib/crypto` | 36 | secp256k1 and SHA-256 for the signer |
 | `coax/lib/nostr`, `coax/tests/nostr` | 20 | event signing, JSON, fixtures |
-| `metaverse-engine/physics` | 6 | `query_ray` and the colliders |
-| `metaverse-engine/editor` | 4 | `viewport`, `world-edit`, `content-edit` |
-| `metaverse-engine/core` | 3 | spaces, angle |
+| `metaverse/engine/physics` | 6 | `query_ray` and the colliders |
+| `metaverse/engine/editor` | 4 | `viewport`, `world-edit`, `content-edit` |
+| `metaverse/engine/core` | 3 | spaces, angle |
 | others | 6 | JSON, quantity, content tables, System One |
 
 Of the viewport, GameBuilder calls 19 `vp_*` procedures and reads one
@@ -118,7 +118,7 @@ output, so it can be older than the sources beside it. `AGENTS.md` already
 warns about this.
 
 **The checkout is shared and often dirty.** While writing this, the main
-`openagents` checkout had 54 uncommitted files under `apps/metaverse-web`
+`openagents` checkout had 54 uncommitted files under `metaverse/web`
 from another agent. None are in GameBuilder's closure today. Once GameBuilder
 loads more of the engine, a release built from that checkout could ship
 someone's half-finished work.
@@ -206,7 +206,7 @@ file; maturity claims come from the files' own headers and check counts.
 
 | Need | Use | Notes |
 | --- | --- | --- |
-| Undo, redo, grouped edits | `metaverse-engine/editor/edit.coax` (`EditorScene`, `editor_scene_place/move/rotate/undo/redo`) | 1,445 lines, 20 checks |
+| Undo, redo, grouped edits | `metaverse/engine/editor/edit.coax` (`EditorScene`, `editor_scene_place/move/rotate/undo/redo`) | 1,445 lines, 20 checks |
 | Typed edits | `editor/world-edit.coax` (`world.edit.v1`: spawn, despawn, move, rotate, scale, set column, terrain) | Already loaded. `we_scene_apply` carries a `WorldEdit` out on the `EditorScene` log |
 | Save file | `editor/world-doc.coax` (`world.doc.v1`: `world_save`, `world_load`, with a digest) | Saves a `core/world.coax` World |
 | The world itself | `core/world.coax`, `core/entity.coax` | Entity store, component columns, ordered systems, `world_digest` for replays |
@@ -217,7 +217,7 @@ Today a viewport drag ends as a `WorldEdit` that `ed_apply` writes into the
 `Actor` array. The change is to apply it with `we_scene_apply` instead.
 Undo, redo and a save file then come from the engine. Decide's edits go
 through the same door, so a suggested edit becomes undoable for free.
-WorldBuilder (`apps/metaverse-web/worldbuilder/worldbuilder-world.coax`)
+WorldBuilder (`metaverse/web/worldbuilder/worldbuilder-world.coax`)
 does exactly this and should be read first.
 
 ### Play: press Play and walk around
@@ -239,7 +239,7 @@ does exactly this and should be read first.
 
 The engine has a user scripting language: `#script` restricted Coax, compiled
 to sandboxed wasm, run by a fuel-metered interpreter with rollback
-(`coax/script-profile.md`, `metaverse-engine/script/`). Scripts are stored as
+(`coax/script-profile.md`, `metaverse/engine/script/`). Scripts are stored as
 content-table rows, so editing a script is an undoable edit like any other.
 Compiling is a server job today (`editor/shell-scripts.coax`).
 
@@ -258,7 +258,7 @@ For a phone app, typed code is the wrong first surface. Two fits:
 | Import a glb, PNG or sound | `editor/pack-import.coax` (every asset must declare a licence) |
 | Asset packs | `editor/pack.coax` (VPK1), `pack-seal.coax`, `page-pack.coax` |
 | Asset identity | `core/assets.coax` (an asset is the SHA-256 of its bytes) |
-| Ready-made props, land, bodies | `metaverse-engine/kit/`, `metaverse-engine/arch/` (parametric buildings and flora) |
+| Ready-made props, land, bodies | `metaverse/engine/kit/`, `metaverse/engine/arch/` (parametric buildings and flora) |
 | Terrain | `world/terrain-tile.coax`, `physics/ground*.coax`, and the viewport's land brush (`vp_dab`) |
 | Export | `export/glb-write.coax` |
 
@@ -268,17 +268,17 @@ There are two levels, and GameBuilder should take them in order.
 
 1. **Shaders written in Coax.** `coax metal FILE --vertex V --fragment F`
    emits Metal from Coax. Everglade's Workshop does this
-   (`everglade/workshop/gpu/temple.coax`, `apps/everglade-desktop/Workshop.metal`).
+   (`metaverse/everglade/workshop/gpu/temple.coax`, `apps/everglade-desktop/Workshop.metal`).
    Moving the box, grid and selection shading into Coax removes the last
    logic that lives in a host-only file, and makes it checkable.
-2. **The engine's renderer.** The contract is `metaverse-engine/host/README.md`
+2. **The engine's renderer.** The contract is `metaverse/engine/host/README.md`
    (`aethyr-host-v1`): the Coax side emits a frame plan
    (`render/graph/frame-plan.coax`, passes for background, shadow, scene,
    particles, bloom, post and HUD) and the host executes it. A Metal host
-   exists (`metaverse-engine/host/apple/PageHost.m`), used by
+   exists (`metaverse/engine/host/apple/PageHost.m`), used by
    `apps/everglade-desktop`, `apps/everglade-mobile` and
    `apps/metaverse-engine-desktop`. It expects a full realm "page": eight
-   shader pairs and a VPK pack, built per realm by `metaverse/native/build.sh`.
+   shader pairs and a VPK pack, built per realm by `metaverse/worlds/native/build.sh`.
    It now rests on one frame graph (#13303, closed) and one C host core and
    pack reader (#13304, closed). Adopting it is still the largest piece:
    GameBuilder's level would be drawn as a page, with its own face, its
@@ -370,7 +370,7 @@ How a person's request becomes an engine pull request from their own fork
 is designed in [engine-upgrades.md](engine-upgrades.md).
 
 1. **Orbit, pan, dolly, focus and the eye floor** from `coax/editor.coax`
-   into `metaverse-engine/editor/viewport.coax`. `AGENTS.md` already says so.
+   into `metaverse/engine/editor/viewport.coax`. `AGENTS.md` already says so.
    About 200 lines with their checks.
 2. **Touch bindings for the viewport** (one finger orbits or edits, two pan,
    pinch dollies). WorldBuilder and the web editor will want the same on a
@@ -461,8 +461,8 @@ things. Status on 2026-11-16:
 | Piece | Used by | Status |
 | --- | --- | --- |
 | The pin at the tip of openagents `main` | All | **Done.** Bumped 78 commits to `42092fc2e9`; nothing GameBuilder loads broke |
-| A realm built as a native library from the pinned tree | SPLICEBOTS, Everglade | **Proved.** `metaverse/native/build.sh splice-bots` emits the realm as C in 15 seconds (7.9 MB of C); it compiles for the iOS simulator in 9 more, to a 1.9 MB library with the host face's 52 exports. Not yet wired into the app's build |
-| The engine's page host and renderer in the app, in place of the box shader | All | Not started. The largest piece: `metaverse-engine/host/apple/PageHost.m`, the frame plan, emitted Metal shader pairs, the pack reader |
+| A realm built as a native library from the pinned tree | SPLICEBOTS, Everglade | **Proved.** `metaverse/worlds/native/build.sh splice-bots` emits the realm as C in 15 seconds (7.9 MB of C); it compiles for the iOS simulator in 9 more, to a 1.9 MB library with the host face's 52 exports. Not yet wired into the app's build |
+| The engine's page host and renderer in the app, in place of the box shader | All | Not started. The largest piece: `metaverse/engine/host/apple/PageHost.m`, the frame plan, emitted Metal shader pairs, the pack reader |
 | The room running on a device, and memory and nearby transports | Scrappers multiplayer, Everglade offline, any game alone | Planned (`docs/scrappers-multiplayer.md`). Engine work, in openagents |
 | A games library screen and shared touch controls | All | Not started. Waits on the page host: a library with one game in it is not a library |
 

@@ -705,7 +705,7 @@ export const ChamferBoxGeometry = {
 }
 
 export interface GridQuadGeometryOptions {
-  /** Half-extent along both X and Z axes (default `264`, matching `metaverse/grid.coax`). */
+  /** Half-extent along both X and Z axes (default `264`, matching `metaverse/worlds/grid.coax`). */
   readonly extent?: number | undefined
   readonly yOffset?: number | undefined
   /** Optional uniform grid subdivision per axis (`1..64`, default `1` = 2 triangles). */

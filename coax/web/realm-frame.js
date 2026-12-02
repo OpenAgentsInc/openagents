@@ -3,7 +3,7 @@
 // site's (GitHub #13432; docs/metaverse/realm-origin.md). The frame's sandbox gives the realm no
 // origin: it has no cookies, no storage and no way to read this page, and this page cannot read
 // it. The two speak only by window.postMessage, and only the messages of
-// metaverse-engine/host/realm-frame.coax (realm-frame.v1). This file decides nothing: it makes the
+// metaverse/engine/host/realm-frame.coax (realm-frame.v1). This file decides nothing: it makes the
 // frame, hands every text the frame posts to `onText`, and posts the texts it is given. The page's
 // module writes and reads them with the codec.
 //

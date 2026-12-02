@@ -1,3 +1,0 @@
---vertices bitcoin_lab_bg_vs,bitcoin_lab_scene_vs,bitcoin_lab_fx_vs
---fragments bitcoin_lab_bg_fs,bitcoin_lab_scene_fs,bitcoin_lab_fx_fs
---bindings apps/metaverse-web/gpu/bitcoin-lab.bindings --strip bitcoin_lab_

@@ -3,7 +3,7 @@
   "id": "everglade.item-op.v1",
   "version": 1,
   "title": "Everglade item operation v1",
-  "check": "coax/web/tool.sh everglade/model/tools/item-op-profile.coax proto/verse/everglade-item-op-v1.json",
+  "check": "coax/web/tool.sh metaverse/everglade/model/tools/item-op-profile.coax proto/verse/everglade-item-op-v1.json",
   "spec": "docs/protocol/everglade-item-op-v1.md",
   "ask": {
     "wire": "{\"id\":\"s3-1762190000-7\",\"op\":\"grant\",\"pid\":\"p-a\",\"gen\":4,\"ver\":2,\"item\":null,\"to\":\"\",\"kind\":3,\"sent\":1762190000000,\"quest\":1,\"from\":8,\"stage\":9,\"coin\":25,\"xp\":100,\"slot\":-1,\"wear\":0}"

@@ -65,7 +65,7 @@ beforeAll(async()=>{
       localStorage.clear();
       localStorage.setItem('coaxial.everglade.place','verse-place 1\\nrealm=everglade\\nat=1000\\nx=0\\ny=0\\nz=-67000\\nface=0\\nyaw=0\\npitch=300\\nzoom=6000\\nview=0\\nroom=-1\\n');
       </script><script type="module" src="/coaxial/host.js" data-app="everglade" data-slot="everglade" data-ruleset="srd5" data-wasm="/everglade.wasm" data-assets="pack:/realms/everglade/assets/everglade.pack particles:/everglade-fx.wgsl"></script></html>`,{headers:{'content-type':'text/html'}})
-    const file=join(root,path.startsWith('/coaxial/')?'coax/web/'+path.slice(9):'apps/metaverse-web/'+path.slice(1))
+    const file=join(root,path.startsWith('/coaxial/')?'coax/web/'+path.slice(9):'metaverse/web/'+path.slice(1))
     return existsSync(file)?new Response(Bun.file(file)):new Response('',{status:404})
   }})
   chrome=launchChrome(profile,['--window-size=640,480'])

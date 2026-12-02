@@ -130,11 +130,11 @@ Aethyr."
 Applied 2026-10-31:
 
 - #12609 and the Verse "Engine core" milestone titles;
-- `docs/metaverse/engine-core.md`, and the module folder, root `metaverse-engine/`;
+- `docs/metaverse/engine-core.md`, and the module folder, root `metaverse/engine/`;
 - the [Aethyr book](../../books/metaverse-engine/README.md) (`books/metaverse-engine/`), which
   builds the engine from scratch and took the Psionic book's physics-engine
   and spacecraft parts;
-- AGENTS.md's `metaverse-engine/` and `metaverse/` rows and the Coax and Psionic book
+- AGENTS.md's `metaverse/engine/` and `metaverse/` rows and the Coax and Psionic book
   chapters that describe the engine;
 - the changelog and about copy.
 

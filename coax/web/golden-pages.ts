@@ -8,7 +8,7 @@
 //            scripts, the build and deploy steps, the realm table, the walk
 //            itself, and the Coax compiler and libraries (coax/, not its
 //            docs or tests)
-//   its own  its golden, its module (apps/metaverse-web/M.coax, M-face.c,
+//   its own  its golden, its module (metaverse/web/M.coax, M-face.c,
 //            M.wgsl), the files those #load or #include in the app
 //            directory, the Coax libraries build.sh links into build/M.wasm,
 //            its page's directory and its assets; a realm's also the engine
@@ -28,7 +28,7 @@ export const PAGE_ENGINE = `(() => { if (globalThis.coaxial) return globalThis.c
 // GOLDEN_PAGES_ROOT: another checkout's pages and inputs, with this file's
 // rules (golden-check.sh on a commit from before this file existed).
 const ROOT = process.env.GOLDEN_PAGES_ROOT || join(import.meta.dir, "../..")
-const APP = "apps/metaverse-web"
+const APP = "metaverse/web"
 // Goldens are renders, and Metal on a Mac and Vulkan on Linux light pixels a
 // little differently, so each platform's walk compares with its own set:
 // coax/web/goldens/ (the Mac's) or coax/web/goldens/linux/. GOLDENS_PLATFORM
@@ -44,7 +44,7 @@ export type Pages = { pages: Record<string, Page>; byAddress: Record<string, Pag
 export function goldenPages(file = join(ROOT, APP, "realms.json")): Pages {
   const pages: Record<string, Page> = { landing: { path: "/metaverse", lit: 0.004, settle: 2500, blocks: 4, module: "verse" } }
   // Every realm, the open worlds in realms.json's order.
-  const open = worlds(file, { site: join(ROOT, APP), packs: join(ROOT, "metaverse/packs"), styleBlock: existsSync(join(ROOT, "metaverse/style.coax")) }).filter((w) => w.kind === "open" && w.realm)
+  const open = worlds(file, { site: join(ROOT, APP), packs: join(ROOT, "metaverse/worlds/packs"), styleBlock: existsSync(join(ROOT, "metaverse/worlds/style.coax")) }).filter((w) => w.kind === "open" && w.realm)
   for (const w of open) pages[w.realm!.slug] = { path: `/worlds/${w.realm!.slug}`, ...w.realm!.golden, module: w.realm!.module }
   // Realms /realms doesn't list yet: with no golden, their shot waits in pending/ (golden-policy.ts).
   const unlisted = new Set(open.filter((w) => w.listed === false).map((w) => w.realm!.slug))
@@ -97,7 +97,7 @@ export function goldenPages(file = join(ROOT, APP, "realms.json")): Pages {
 
 /** What every page is built or walked with: files, and directories (ending in /). */
 export const SHARED = ["coax/web/host.js", "coax/web/http-requests.js", "coax/web/loader.js", "coax/web/voice.js", "coax/web/entropy.js", "coax/web/entropy-import.js", "coax/web/byte-storage.js", "coax/web/drop.js", "coax/web/docs.js",
-  "metaverse-engine/render/", "coax/web/render.js", "coax/web/render-face.c", "coax/web/render-stage.coax",
+  "metaverse/engine/render/", "coax/web/render.js", "coax/web/render-face.c", "coax/web/render-stage.coax",
   "coax/web/uploads.js", "coax/web/deploy.sh", "coax/web/strip.ts", "coax/web/wasm.sh", "coax/web/wgsl-block.coax", "coax/web/wgsl-module.coax", "coax/web/realms.ts",
   "coax/web/goldens.ts", "coax/web/golden-pages.ts", "coax/web/golden-policy.ts", "coax/web/unlock/", "coax/web/voice/",
   `${APP}/build.sh`, `${APP}/realms.json`, `${APP}/realms.coax`, "coax/"]
@@ -141,7 +141,7 @@ export function pageInputs(name: string, p: Pages = goldenPages()): string[] {
   out.add(`${APP}/${m}.wgsl`)
   // a module written from Coax: its source, bindings and options (build.sh), and WGSL's vocabulary
   if (existsSync(join(ROOT, `${APP}/gpu/${m}.coax`))) for (const x of ["coax", "bindings", "module"]) out.add(`${APP}/gpu/${m}.${x}`)
-  if (existsSync(join(ROOT, `${APP}/gpu/${m}.coax`))) out.add("metaverse-engine/gpu/wgsl.coax")
+  if (existsSync(join(ROOT, `${APP}/gpu/${m}.coax`))) out.add("metaverse/engine/gpu/wgsl.coax")
   out.add(`coax/web/goldens/${name}.png`)   // a wrong golden fails the page as surely as a changed page
   out.add(`coax/web/goldens/linux/${name}.png`)
   const dir = page.path.split("?")[0].replace(/^\//, "")

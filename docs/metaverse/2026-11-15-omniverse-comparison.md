@@ -279,9 +279,9 @@ release limitations, not performance or interoperability in our repository.
 The proposed slices and priority judgments are our engineering analysis.
 
 Local sources: [engine plan](../../books/metaverse-engine/PLAN.md),
-[engine overview](../../metaverse-engine/README.md),
-[editor](../../metaverse-engine/editor/README.md),
-[render owners](../../metaverse-engine/render/README.md),
+[engine overview](../../metaverse/engine/README.md),
+[editor](../../metaverse/engine/editor/README.md),
+[render owners](../../metaverse/engine/render/README.md),
 [asset registry](../../assets/registry/README.md),
 [editor product plan](aethyrforge.md),
 [robotics platform](../nvidia/open-robotics-platform-2026-11-15.md) and

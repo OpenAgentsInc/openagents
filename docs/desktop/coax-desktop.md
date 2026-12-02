@@ -277,10 +277,10 @@ How it works:
   `PSIONIC_SYSTEMONE_URL` and `PSIONIC_SYSTEMONE_HOST=local` (Elephant on
   this Mac: no tunnel, no swap) come from the environment or
   `~/work/.secrets/psionic-responses.env`.
-- The HUD chat, its LAB and the Mammoth router (`apps/metaverse-web/chat/chat-hud.coax`,
+- The HUD chat, its LAB and the Mammoth router (`metaverse/web/chat/chat-hud.coax`,
   `router.coax`) stay in the tree, unshown; the app no longer builds them, and the
   Mac's `--route` check went with `Router.swift` (2026-11-11).
-  `apps/metaverse-web/chat.coax` is now openagents.com/chat drawn with the
+  `metaverse/web/chat.coax` is now openagents.com/chat drawn with the
   shared Zeron components on WebGPU ([../chat.md](../chat.md#how-the-page-is-drawn)).
 - Licenses and attribution: `apps/openagents-desktop/zeron/NOTICE`.
 
@@ -361,7 +361,7 @@ What we already have in Coax:
 - `coax/lib/agent/claude/`: the Claude Agent SDK port (the `claude` CLI's
   stream-json protocol, the control protocol, in-process MCP servers), with
   `coax/platform/process-native.c` for child processes.
-- `apps/metaverse-web/ui.coax` and `font.coax`: the HUD components and the
+- `metaverse/web/ui.coax` and `font.coax`: the HUD components and the
   vector font. `chat-hud.coax` draws the old HUD conversation, composer and
   model chips.
 - The iOS app's Metal host (`apps/ios/OpenAgents/Platform/`), which

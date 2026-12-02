@@ -1,4 +1,4 @@
-// ticket-sign.coax's C (ticket-sign.generated.c: metaverse-engine/session/seat-ticket.coax, the one seat ticket
+// ticket-sign.coax's C (ticket-sign.generated.c: metaverse/engine/session/seat-ticket.coax, the one seat ticket
 // writer: v5, #13260, and v2 to v4, #13248) as one unit of the API. It loads Coax libraries that nip98.generated.c,
 // progress-policy.generated.c and others load too (bytes, SHA-256, secp256k1, the resume payload),
 // and those export their procedures: the same names twice in one binary. Here every export of this
@@ -228,7 +228,7 @@ size_t capacity_record_field_c(const char *body, size_t n, const char *key, char
   out[v.count > 0 ? v.count : 0] = 0;
   return v.count > 0 ? (size_t)v.count : 0;
 }
-// The room reports' codec (metaverse-engine/session/room-report.coax, Protocol E7 and E8, #13250), for player.c.
+// The room reports' codec (metaverse/engine/session/room-report.coax, Protocol E7 and E8, #13250), for player.c.
 // Its readers of the vitals and directory posts (room_report_vitals_*_read, room_report_dir_*, room_report_stats_names_shard)
 // are exports player.c and rooms.c call directly, with ticket-sign.generated.h's types.
 int room_report_receipt_c(long long gen, long long batch, const char *codes, char *out, size_t cap);

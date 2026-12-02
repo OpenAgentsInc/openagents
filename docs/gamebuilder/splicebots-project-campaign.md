@@ -137,10 +137,10 @@ browser driver and its result, `fresh-browser.jsonl`, are in
 [ue-boss]: https://github.com/OpenAgentsInc/SPLICEBOTS/blob/007b7c281fc6fe272caa479879e7f150a850cf01/Source/SpliceTests/Functional/SpliceFullRunTest.cpp#L1260-L1301
 [ue-campaign]: https://github.com/OpenAgentsInc/SPLICEBOTS/blob/007b7c281fc6fe272caa479879e7f150a850cf01/Source/SpliceTests/Functional/SpliceFullRunTest.cpp#L1355-L1442
 [ue-music]: https://github.com/OpenAgentsInc/SPLICEBOTS/blob/007b7c281fc6fe272caa479879e7f150a850cf01/Source/SpliceRules/Private/SpliceMusic.cpp
-[web-save]: https://github.com/OpenAgentsInc/openagents/blob/7c2e19c3fc00827ec08972775f27c159abf3c534/metaverse/splice-bots/front.coax#L74-L98
-[web-continue]: https://github.com/OpenAgentsInc/openagents/blob/7c2e19c3fc00827ec08972775f27c159abf3c534/metaverse/splice-bots/front.coax#L205-L234
-[web-checkpoint]: https://github.com/OpenAgentsInc/openagents/blob/7c2e19c3fc00827ec08972775f27c159abf3c534/metaverse/splice-bots/splice-game.coax#L709-L736
-[web-core]: https://github.com/OpenAgentsInc/openagents/blob/7c2e19c3fc00827ec08972775f27c159abf3c534/metaverse/splice-bots/splice-battle.coax#L462-L480
-[web-pet]: https://github.com/OpenAgentsInc/openagents/blob/7c2e19c3fc00827ec08972775f27c159abf3c534/metaverse/splice-bots/jam/jam-pet.coax
-[web-crew]: https://github.com/OpenAgentsInc/openagents/blob/7c2e19c3fc00827ec08972775f27c159abf3c534/metaverse/splice-bots/jam/jam-farm.coax#L186-L330
-[web-ending]: https://github.com/OpenAgentsInc/openagents/blob/7c2e19c3fc00827ec08972775f27c159abf3c534/metaverse/splice-bots/splice-battle.coax#L1320-L1380
+[web-save]: https://github.com/OpenAgentsInc/openagents/blob/7c2e19c3fc00827ec08972775f27c159abf3c534/metaverse/worlds/splice-bots/front.coax#L74-L98
+[web-continue]: https://github.com/OpenAgentsInc/openagents/blob/7c2e19c3fc00827ec08972775f27c159abf3c534/metaverse/worlds/splice-bots/front.coax#L205-L234
+[web-checkpoint]: https://github.com/OpenAgentsInc/openagents/blob/7c2e19c3fc00827ec08972775f27c159abf3c534/metaverse/worlds/splice-bots/splice-game.coax#L709-L736
+[web-core]: https://github.com/OpenAgentsInc/openagents/blob/7c2e19c3fc00827ec08972775f27c159abf3c534/metaverse/worlds/splice-bots/splice-battle.coax#L462-L480
+[web-pet]: https://github.com/OpenAgentsInc/openagents/blob/7c2e19c3fc00827ec08972775f27c159abf3c534/metaverse/worlds/splice-bots/jam/jam-pet.coax
+[web-crew]: https://github.com/OpenAgentsInc/openagents/blob/7c2e19c3fc00827ec08972775f27c159abf3c534/metaverse/worlds/splice-bots/jam/jam-farm.coax#L186-L330
+[web-ending]: https://github.com/OpenAgentsInc/openagents/blob/7c2e19c3fc00827ec08972775f27c159abf3c534/metaverse/worlds/splice-bots/splice-battle.coax#L1320-L1380

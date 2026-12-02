@@ -11,7 +11,7 @@ test('homepage admits signed Pylons, refuses forged observations and never repla
   ws.send(JSON.stringify(['EOSE',m[1],['finish']]))
  }}})
  let now=f.now
- const h=await homeRuntime('apps/metaverse-web/build/newland.wasm',{relay:`ws://127.0.0.1:${server.port}`,clock:()=>now})
+ const h=await homeRuntime('metaverse/web/build/newland.wasm',{relay:`ws://127.0.0.1:${server.port}`,clock:()=>now})
  try{
   const original=h.x.coaxial_land_project_tasks(h.p,0)
   await h.until(()=>h.stats().beacons===1&&h.stats().refused>0)

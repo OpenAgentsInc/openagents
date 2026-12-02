@@ -20,20 +20,20 @@ standalone `everglade-desktop` and `everglade-mobile` shells retired in `#13856`
 2. **Multiplayer, SRD rules, guard & action combat (Parts III–VII, Ch 9–25):**
    - Chapters 4, 14, and 33 are implemented with runnable examples, refusals,
      and exact transcripts.
-   - Chapters 19–25 are drafted and grounded in live `everglade/server/`,
-     `everglade/client/`, `everglade/shared/`, `everglade/npc/`, and
-     `everglade/range/` modules; extract standalone runnable examples to promote
+   - Chapters 19–25 are drafted and grounded in live `metaverse/everglade/server/`,
+     `metaverse/everglade/client/`, `metaverse/everglade/shared/`, `metaverse/everglade/npc/`, and
+     `metaverse/everglade/range/` modules; extract standalone runnable examples to promote
      them to implemented.
 3. **City, live operations & beasts (Ch 26–33 + Appendix A):**
    - Chapters 26–32 are written and partly implemented with runnable Coax
-     examples (`everglade/examples/*.coax`) covering clearing/plots, townspeople
+     examples (`metaverse/everglade/examples/*.coax`) covering clearing/plots, townspeople
      & guard-guide AI, quests & item ledger, multi-room travel, accounts &
      fenced checkpoints, release-set gates, and live SLO/moderation/soak
      operations; promote them to implemented once live Everglade II city
      interiors, daily NPC routines, player-to-player trade wire commands, and
      150-player zones ship, keeping `ch033-lets-build-a-dragon.md` synced with
-     `rules/srd/dragon-actions.coax`, `everglade/mounts.coax`, and
-     `gamebuilder/tools/dragon-bake.coax`.
+     `metaverse/rules/srd/dragon-actions.coax`, `metaverse/everglade/mounts.coax`, and
+     `metaverse/gamebuilder/tools/dragon-bake.coax`.
 
 ## Chapter Table
 

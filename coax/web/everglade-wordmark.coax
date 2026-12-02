@@ -10,7 +10,7 @@
 #load "../lib/sys/fs.coax";
 #load "../lib/text/ttf.coax";
 
-WM_FONT :: "apps/metaverse-web/realms/character-creator/assets/arkai_c.ttf";
+WM_FONT :: "metaverse/web/realms/character-creator/assets/arkai_c.ttf";
 WM_TRACK :: 60;   // font units between letters, on top of each advance
 
 Wm :: struct { b: [1048576] u8; n: int; minx: int; miny: int; maxx: int; maxy: int; }

@@ -397,7 +397,7 @@ positions after two steps. Use this style when you have many values to
 update, or when the values are too large to copy back and forth cheaply.
 
 > Note: The procedures in the native Metaverse home use the first style
-> almost everywhere. `metaverse-engine/move/player.coax` advances the player with
+> almost everywhere. `metaverse/engine/move/player.coax` advances the player with
 > `metaverse_player_advance_among :: (p: Player, frame: f32, ...) -> Player`,
 > and the host keeps the returned `Player`. A procedure that hands back the
 > whole new state is easy to test, because the old state is still there to
@@ -1113,7 +1113,7 @@ u32_at :: (b: [] u8, at: int) -> u32 {
 }
 ```
 
-That's from `metaverse/cast.coax`. Every read is bounds-checked, and the
+That's from `metaverse/worlds/cast.coax`. Every read is bounds-checked, and the
 struct it fills can change shape without changing the file. Chapter 6 looks
 at byte views like `b` in detail.
 

@@ -29,7 +29,7 @@ only work inside a directory on the machine it runs on.
 What exists today, read in the code:
 
 - **`/chat`'s Gemini models have no tools.** The rebuilt page
-  (`apps/metaverse-web/chat-web.coax`) asks one model with the conversation
+  (`metaverse/web/chat-web.coax`) asks one model with the conversation
   so far. It can't read a file.
 - **Its Claude models read one baked-in checkout.** A Claude turn, and
   every turn of `/chat-gpu`, runs the Claude CLI on the Cloud Run runner

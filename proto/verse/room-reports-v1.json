@@ -1,7 +1,7 @@
 {
  "identity": "room-reports-v1",
  "check": "coax/web/tool.sh coax/web/room/report-profile.coax proto/verse/room-reports-v1.json",
- "codec": "metaverse-engine/session/room-report.coax",
+ "codec": "metaverse/engine/session/room-report.coax",
  "doc": "docs/protocol/room-reports-v1.md",
  "scope": "What a room shard and the API say to each other outside the session wire: the vitals post and its receipt, the directory post, a drain's signed text, the control ask and its answer, and the checkpoint's receipt",
  "captured": "2026-11-13, at 09a2fe891c, before the codec: the API suite on a build host with a real room server (coax/web/api/test.sh with ROOM_BIN and API_CAPTURE). `from` says where each entry's bytes came from.",

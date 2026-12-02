@@ -7,7 +7,7 @@
 #import "Basic";
 #load "../../lib/sys/tool.coax";
 #load "../../lib/sys/fs.coax";
-#load "../../../apps/metaverse-web/project-fold.coax";
+#load "../../../metaverse/web/project-fold.coax";
 
 FD_INPUT :: 33554432;
 

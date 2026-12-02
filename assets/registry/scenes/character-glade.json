@@ -106,16 +106,16 @@
     "sha256": "e9bbf4408c8bc8fc39ed43988cbf2a369a4cccc5a827141d55d37f24613fe13d"
   },
   "composition": {
-    "path": "metaverse/character-glade.coax",
+    "path": "metaverse/worlds/character-glade.coax",
     "sha256": "28024ef22bcf4cec4c5e390c399c8cac718d4bfae72b5a80cdc3db44c7cf6b52",
     "placements": 27
   },
   "shader": {
-    "path": "apps/metaverse-web/gpu/character-glade.coax",
+    "path": "metaverse/web/gpu/character-glade.coax",
     "sha256": "cbb35810f8e254d646f9ad8fdbd226cf3bd8f228c967eaeb4ed4e059e495bdb7"
   },
   "packer": {
-    "path": "metaverse/tools/assets/character_glade_pack.coax",
+    "path": "metaverse/worlds/tools/assets/character_glade_pack.coax",
     "sha256": "29351bcfb87e8b54d7ab27354a955d316cc1c5c5cf10b000d0654e8e99b06108"
   },
   "runtime": {
@@ -451,11 +451,11 @@
     "crown_normals": "8 deterministic spatial lobes; farthest-point initialization, 4 mean-refinement steps; each four-corner source card selects one lobe; 90% local volume / 10% source normal"
   },
   "shader_entry": {
-    "path": "apps/metaverse-web/gpu/charactercreator.coax",
+    "path": "metaverse/web/gpu/charactercreator.coax",
     "sha256": "4ab5f1efc38bce5aaf6f2904b957f62d55bc3ebcbd5aced7496fde458fead5d1"
   },
   "shader_artifact": {
-    "path": "apps/metaverse-web/charactercreator.wgsl",
+    "path": "metaverse/web/charactercreator.wgsl",
     "sha256": "2cdc0f9ec115bd6f3f3799189fc2bd077616db70fafe9f1f96130e7e5bb0fe82"
   },
   "camera": {
@@ -488,14 +488,14 @@
       "parent": "quaternius/nature/rock-medium-4",
       "parent_revision": "182dd8cb65e21e09915845496a64b359f4fb5c63586f4294eb7846da45c79895",
       "transform": "cg_cliff_cap_y: y<=1.2 ? y*1.5 : 1.8+(y-1.2)*0.05; inverse Jacobian normals; hero placement only",
-      "source": "metaverse/character-glade.coax"
+      "source": "metaverse/worlds/character-glade.coax"
     },
     {
       "name": "path-stone",
       "parent": "quaternius/nature/rock-medium-4",
       "parent_revision": "182dd8cb65e21e09915845496a64b359f4fb5c63586f4294eb7846da45c79895",
       "transform": "nonuniform scale (0.16,0.05,0.16), yaw 1.1; source shape flattened for path landmark",
-      "source": "metaverse/tools/assets/character_glade_pack.coax"
+      "source": "metaverse/worlds/tools/assets/character_glade_pack.coax"
     }
   ],
   "texture_quality": {
@@ -508,19 +508,19 @@
   },
   "shader_dependencies": [
     {
-      "path": "apps/metaverse-web/gpu/fivelab.coax",
+      "path": "metaverse/web/gpu/fivelab.coax",
       "sha256": "3f6651768804410ffd4044f30c240ebf24569cba7db7277c2467967a8d72dbbd"
     },
     {
-      "path": "apps/metaverse-web/gpu/charactercreator.bindings",
+      "path": "metaverse/web/gpu/charactercreator.bindings",
       "sha256": "1896675364cfe6bdc60552133fa804be4f670bf8d5682d6f2b63f3b114f79eff"
     },
     {
-      "path": "apps/metaverse-web/gpu/charactercreator.module",
+      "path": "metaverse/web/gpu/charactercreator.module",
       "sha256": "fa2a4345770853fd967eba130073637b5c7a6d881b83acfa19ed2f09c7f93a8f"
     },
     {
-      "path": "apps/metaverse-web/gpu/character-glade-light.coax",
+      "path": "metaverse/web/gpu/character-glade-light.coax",
       "sha256": "0053f0f710be3c9c3250fa4a9a975ec27c2cad6ded5b28c9ff006660632d3fb9"
     }
   ],

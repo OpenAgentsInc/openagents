@@ -78,7 +78,7 @@ person who doesn't already know it is there.
 | Finding | Detail |
 | --- | --- |
 | The world is not live | On November 18 at about 2:15 p.m. Central, `https://openagents.com/realms/slab` returned a redirect to `/worlds/slab`, and that returned 404. |
-| The documented address is the old one | The realm page, the spec and the code comments all say `/realms/slab`. The site now serves worlds under `/worlds/`. Every deep link in `apps/metaverse-web/realms/slab/index.md` uses the old form. |
+| The documented address is the old one | The realm page, the spec and the code comments all say `/realms/slab`. The site now serves worlds under `/worlds/`. Every deep link in `metaverse/web/realms/slab/index.md` uses the old form. |
 | Phones | At 390 × 844 the toolbar wraps to three rows and runs off the right edge (the Flow button is cut off), and the hint line at the bottom is cut off too. Walking and flying need a keyboard. |
 | No WebGPU | The page shows its name and one link. That follows the site's rule for pages, so the linked page has to carry the story for those visitors. Today it opens with a description of the world being unlisted. |
 | Link preview | The page names `og/realms/slab.jpg` as its share image. Check that it exists in production and shows the world, since the post's preview card is the first thing people see. |
@@ -310,7 +310,7 @@ Issue 13682 covers this fully. Three points it doesn't make:
 | `slab-construction-review.md`, the film and the frame page | Superseded by issue 13682, which asks for them to be replaced. They add 14 MB. |
 | `slab-image-feasibility.md` | The best source for a newcomer's questions. Almost none of it is in the world yet. |
 | `slab.md`, `otec.md` | Sound. Their law and cost sections are the source for the "where" and "what would it cost" controls below. |
-| `apps/metaverse-web/realms/slab/index.md` | Uses the old address, and reads as a feature list. It is the page a visitor without WebGPU gets. |
+| `metaverse/web/realms/slab/index.md` | Uses the old address, and reads as a feature list. It is the page a visitor without WebGPU gets. |
 
 ## Recommendations
 
@@ -320,7 +320,7 @@ Give the world three modes, in this order, with one button each:
 
 1. **Tour** (the default for a first visit). Seven stops, about fifteen
    seconds each, each with one sentence and one number on screen. The camera
-   moves on a track (`metaverse-engine/cam/track.coax`). The visitor can skip
+   moves on a track (`metaverse/engine/cam/track.coax`). The visitor can skip
    ahead, go back, or leave the tour at any stop.
 2. **Explore.** What exists now, cleaned up: orbit, walk, fly, click for
    cards, the cutaways.
@@ -452,13 +452,13 @@ Settle these in the spec, then change the code and the cards to match:
    say why.
 6. **Tests 9 and 10:** add them, or remove them from the spec.
 
-Put the shared hull body in `metaverse/hull.coax`, as the spec planned and
+Put the shared hull body in `metaverse/worlds/hull.coax`, as the spec planned and
 issue 13682 needs, so the world and the timelapse can't drift apart again.
 
 ### F. Photoreal
 
 Treat SLAB as the first zone of the engine's `photoreal` style. Build the
-style in `metaverse-engine/`, not in this realm, and switch the realm's tag
+style in `metaverse/engine/`, not in this realm, and switch the realm's tag
 when it lands.
 
 | Layer | Build |
@@ -583,10 +583,10 @@ what make it worth filming. If the post has a date, do 0, 1 and 2 before it.
 `slab-world-spec.md`, `slab-construction-review.md`, this folder's README,
 the realm page, `metaverse/slab-construction.coax`, and issue 13682.
 
-**Read in part:** `apps/metaverse-web/slab.coax` (the frame loop, camera,
-cards, HUD and build view), `metaverse/slab-sim.coax` (the hull step, its
-constants and its tests), `metaverse/slab-plan.coax` and
-`apps/metaverse-web/gpu/slab.coax` (their headers and structure), and the
+**Read in part:** `metaverse/web/slab.coax` (the frame loop, camera,
+cards, HUD and build view), `metaverse/worlds/slab-sim.coax` (the hull step, its
+constants and its tests), `metaverse/worlds/slab-plan.coax` and
+`metaverse/web/gpu/slab.coax` (their headers and structure), and the
 engine's `water.md` and `art-styles.md`.
 
 **Looked at:** the concept image, the construction film's ten-frame contact

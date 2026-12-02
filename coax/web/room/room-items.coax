@@ -3,10 +3,10 @@
 // The room is the only writer; a page asks (E frames) and is told (e quest, e item, e coin, e say, e loot).
 //
 // The outbox. Each thing that happens (a kill, a point reached, a talk, an item worn) becomes an operation
-// (everglade/model/item-op.coax, everglade.item-op.v1): a grant, a consume or a claim, with a claim on the
+// (metaverse/everglade/model/item-op.coax, everglade.item-op.v1): a grant, a consume or a claim, with a claim on the
 // character's record that the API applies with it, once. Operations leave in order, one at a time, each
 // posted to POST /api/playtest/room-items (room-host.c items_post, room-write purpose "items") and posted
-// again, the same bytes, until the API answers. The API keeps each ID once (metaverse-engine/session/ledger.coax), so
+// again, the same bytes, until the API answers. The API keeps each ID once (metaverse/engine/session/ledger.coax), so
 // an operation it took whose answer was lost is not applied twice. A quest's stage is a compare-and-set in
 // the claim, so a reward can't be paid twice even under a new ID.
 //
@@ -14,20 +14,20 @@
 // of each item in its bag and its inventory version, and the room takes its copy from there. A seat's first
 // operation is a read. A player is told an item dropped only when the API has granted it.
 //
-// The content. Loot tables, quests, dialogue and points are the content tables' (metaverse-engine/content/tables.coax,
-// everglade/model/content.coax), loaded at start (rm_content_load); a room with no content grants nothing.
+// The content. Loot tables, quests, dialogue and points are the content tables' (metaverse/engine/content/tables.coax,
+// metaverse/everglade/model/content.coax), loaded at start (rm_content_load); a room with no content grants nothing.
 //
 // The tables before. A room also carries the content tables of the release before its own
-// (everglade/content/previous.coax; #13408, docs/protocol/everglade-previous-pins.md). A character
+// (metaverse/everglade/content/previous.coax; #13408, docs/protocol/everglade-previous-pins.md). A character
 // whose page said that revision plays by those tables (ri_doc): its quests, its drops, its dialogue
 // and what it may wear are the rows its page has, for the one release a room seats that page.
 //
 // The stand-in. A --dev room with no API answers each operation itself (rm_items_local), with the same
 // rules: the ledger's in-memory store and the record's claim.
-#load "../../../everglade/model/item-op.coax";
-#load "../../../everglade/model/content.coax";
-#load "../../../everglade/content/previous.coax";    // the release before's tables (EC_PREVIOUS, #13408)
-#load "../../../everglade/shared/pins-prev.coax";    // which build is the release before's
+#load "../../../metaverse/everglade/model/item-op.coax";
+#load "../../../metaverse/everglade/model/content.coax";
+#load "../../../metaverse/everglade/content/previous.coax";    // the release before's tables (EC_PREVIOUS, #13408)
+#load "../../../metaverse/everglade/shared/pins-prev.coax";    // which build is the release before's
 
 RI_CHARS :: 320;          // characters with a seat here, or operations still to leave
 RI_BOX :: 256;            // operations waiting
@@ -256,7 +256,7 @@ ri_done :: (v: [] RmServer, i: int, a: ItemAnswer) {
 }
 
 // ---- the Archery Range's lasting tally (#13519): the record keeps it (character.coax `range`), the
-// room's seat keeps the tally it plays with (everglade/server/arrows.coax)
+// room's seat keeps the tally it plays with (metaverse/everglade/server/arrows.coax)
 
 // The first tick character c's seat is placed with its record read (ri_tick): the seat's tally is the
 // record's lasting one, with the arrows it shot before (their claims leave after the read), and its page

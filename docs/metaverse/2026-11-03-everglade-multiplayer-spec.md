@@ -1,4 +1,4 @@
-History: see everglade/ARCHITECTURE.md.
+History: see metaverse/everglade/ARCHITECTURE.md.
 
 # Everglade multiplayer specification
 
@@ -13,7 +13,7 @@ runs around, and everyone else in that room sees them move, animate and cast.
 spells spawn, spell zones, broken buildings and their rebuild, admin edits,
 the weather and the time of day. If you spawn a creature, everybody sees it.
 
-Everglade 5E (`/worlds/everglade-5e`, `apps/metaverse-web/everglade5e.coax`)
+Everglade 5E (`/worlds/everglade-5e`, `metaverse/web/everglade5e.coax`)
 becomes the real Everglade at `/worlds/everglade`. The previous Everglade
 module is deprecated (section 12).
 
@@ -71,15 +71,15 @@ Non-goals for now: trading, an economy, PvP by default, and voice chat.
 - **Transport: HTTP polling, once a second.** The face posts
   `{x, y, z, yaw, after}` to `POST /api/playtest/presence/everglade`
   every `ROOM_EVERY_S` = 1.0 s
-  (`apps/metaverse-web/everglade-face.c:423`, `room_out` at line 430). The
-  body is built by `room_presence_body` (`apps/metaverse-web/room.coax:79`).
+  (`metaverse/web/everglade-face.c:423`, `room_out` at line 430). The
+  body is built by `room_presence_body` (`metaverse/web/room.coax:79`).
   `y` is sent only when you are airborne.
 - **Server: SQL.** `coax/web/api/room.c` hands the request to `verse.room()`
   (`coax/web/api/migrations/0014_verse_rooms.sql`, later replaced by 0069,
   0074 and 0108). A room holds 16 (`verse.room_max()`), and anyone seen in
   the last 6 s is present (`verse.room_present_ms()`). The answer carries the
   others and the chat lines since `after`.
-- **Drawing: the "cone".** `room_draw` (`apps/metaverse-web/old/v1/everglade-room.coax:62`)
+- **Drawing: the "cone".** `room_draw` (`metaverse/web/old/v1/everglade-room.coax:62`)
   draws each of the nearest 8 others (`ROOM_DRAWN`) within 80 m (`ROOM_NEAR`)
   as four engine shapes: a box (legs), a green cylinder (cloak), a sphere
   (head) and a green **cone** (hood). This is the simple figure the owner saw.
@@ -95,8 +95,8 @@ Non-goals for now: trading, an economy, PvP by default, and voice chat.
 ### 2.2 What Everglade 5E syncs
 
 - Its room is its own, `everglade-5e` (`E5_ROOM`,
-  `apps/metaverse-web/everglade5e.coax:28`), polled the same way
-  (`apps/metaverse-web/everglade5e-face.c:487`, 518 to 523).
+  `metaverse/web/everglade5e.coax:28`), polled the same way
+  (`metaverse/web/everglade5e-face.c:487`, 518 to 523).
 - It sends each player's HP, maximum HP, condition bits and the last cast's
   name as **hidden chat lines** that start with `[5E] ` (`E5_SYNC`, line 38)
   at most every 2.5 s (`E5_SYNC_EVERY`, line 39; `e5_sync_take`, line 478).
@@ -110,7 +110,7 @@ Non-goals for now: trading, an economy, PvP by default, and voice chat.
 
 - `coax/web/room/` builds one binary, `room`, from `room.coax` (Coax, compiled
   to C) and `room-host.c` (TCP, the RFC 6455 handshake via
-  `metaverse/voice-host/ws.c`, and a 60 Hz beat). Locally it listens on 8830.
+  `metaverse/worlds/voice-host/ws.c`, and a 60 Hz beat). Locally it listens on 8830.
 - It serves two things:
   - Orbit League's server-authoritative rooms at
     `/api/room/orbit-league/NAME`. The server steps the ball at 120 Hz
@@ -147,20 +147,20 @@ Non-goals for now: trading, an economy, PvP by default, and voice chat.
 
 ### 2.4 One-Shot and the lockstep games
 
-- One-Shot (`apps/metaverse-web/oneshot.coax:14-16`, 267 to 400) runs over
+- One-Shot (`metaverse/web/oneshot.coax:14-16`, 267 to 400) runs over
   the relay at `/api/room/relay/one-shot/CODE`. The **GM's page is the
   authority**: it holds the table and sends the view; players send asks. With
   no relay, everyone plays on the GM's page. `?relay=ws://localhost:PORT`
   points it at a local room server (line 269).
 - Belt 2200 and Hold the Stair run in **lockstep** over the relay
-  (`apps/metaverse-web/lockroom.coax`): orders, commits and state hashes,
+  (`metaverse/web/lockroom.coax`): orders, commits and state hashes,
   snapshots in base64 chunks under the 4,096-byte frame.
 - So the repo already has the three models: server authority (Orbit League),
   one client as authority (One-Shot), and lockstep (Belt 2200).
 
 ### 2.5 The Grid
 
-- The Grid (`/worlds/the-grid`, `apps/metaverse-web/newland-walk.coax`)
+- The Grid (`/worlds/the-grid`, `metaverse/web/newland-walk.coax`)
   posts to the playtest room `the-grid` every 0.2 s (`WK_POST_EVERY`,
   line 21) over the same HTTP presence, and the homepage draws those walkers
   (`newland-walkers.coax`).
@@ -179,7 +179,7 @@ see different results.
 
 | State | Where | Shared today? |
 | --- | --- | --- |
-| Your position, yaw, gait | `metaverse-engine/move/player.coax`, `everglade-face.c` | Yes, 1 Hz, as a cone figure |
+| Your position, yaw, gait | `metaverse/engine/move/player.coax`, `everglade-face.c` | Yes, 1 Hz, as a cone figure |
 | Your animation clip (idle, walk, run, jump, swing) | `figure`, `everglade.coax:2954`; clips in `everglade/legacy/v1/ranger.coax:14` | No |
 | Townsfolk positions and routines | `everglade/legacy/v1/folk.coax`, `routines.coax`; `folk_clock`, `everglade.coax:2707` | Same only by construction: a pure function of the seed and the page's `now`. Clock skew between machines shows as different spots |
 | Townsfolk HP, knock-downs, deaths, frogs | `everglade-watch.coax`, `everglade-abilities.coax`, `everglade-circle.coax` | No |
@@ -192,10 +192,10 @@ see different results.
 | Broken buildings, debris, rubble, burning | `everglade-spells.coax`, `everglade-rubble.coax:24`, `everglade-fire.coax`; [everglade.md](everglade.md) line 661: "nothing broken is saved or shared" | No |
 | R (REBUILD) | `sp_rebuild`, `everglade-spells.coax:478` | No |
 | The trees outside the city | `everglade-forest.coax` | No |
-| The flock that follows you | `metaverse-engine/anim/flock.coax` | No |
+| The flock that follows you | `metaverse/engine/anim/flock.coax` | No |
 | Weather | `weather_facts`, `everglade.coax:3074`: seeded with `EG_WEATHER_SEED` and the page's `now` | Same only by construction, as the folk |
 | Time of day | `folk_clock`; the realm's `clock: cycle` | Same only by construction |
-| Admin edits (the OpenAgents Metaverse Engine, voice edits, placed things) | `everglade-editor.coax`, `everglade-edit.coax`, `metaverse/edit/edit.coax` | Published to `/api/playtest/world/<id>`. Other pages see them on reload; only an owner's page rereads the spec every second (`metaverse/edit/edit.coax:589`) |
+| Admin edits (the OpenAgents Metaverse Engine, voice edits, placed things) | `everglade-editor.coax`, `everglade-edit.coax`, `metaverse/worlds/edit/edit.coax` | Published to `/api/playtest/world/<id>`. Other pages see them on reload; only an owner's page rereads the spec every second (`metaverse/worlds/edit/edit.coax:589`) |
 | Dropped items | None exist in Everglade today | Not applicable |
 
 ## 3. Architecture
@@ -225,7 +225,7 @@ host election or host migration.
     the city's plan, walls, bodies and ground heights, and every step that
     today takes one `you: Point` takes the room's players;
   - **one shared movement module** (`everglade-move.coax`, new): the
-    character controller (`metaverse-engine/move/player.coax`) plus what
+    character controller (`metaverse/engine/move/player.coax`) plus what
     `everglade-face.c` does around it today (footing and pace, the river's
     swim, flow and breath, Ray of Frost's slow, the spell lifts, the
     bridge deck, the city's edge, `everglade_hold`), moved from the C face
@@ -268,11 +268,11 @@ In `coax/web/room/room-relay.coax`, `room.coax` and `room-host.c`:
    and counts are written as decimal numbers (`0` to `15`), not one
    character, and the first frame is `y SEAT N T`: `T` is the server's wall
    clock in ms (Unix epoch), for clock sync. The room and every page read
-   and write the relay's frames with one codec, `metaverse-engine/net/relay-wire.coax`
+   and write the relay's frames with one codec, `metaverse/engine/net/relay-wire.coax`
    (profile `proto/verse/room-relay-v2.json`,
    [room-relay-v2.md](../protocol/room-relay-v2.md)); `relay-check.coax`
    checks the running relay. The Healer's Kit's `U1` and `u1` have one
-   codec too, `everglade/server/kit-wire.coax`.
+   codec too, `metaverse/everglade/server/kit-wire.coax`.
 2. `CONNS` 512, `RELAYS` 64, `RELAY_QUEUE` 1024. Each frame's recipients are
    fixed when it is queued. The host drains the queue after every event and
    one event queues at most 17 frames, so the queue cannot fill; a full queue
@@ -595,7 +595,7 @@ are stamped with it.
 - A player whose page the server hasn't heard for 3 s (`WG_AWAY`) fades to a
   third, nameplate too, until it is heard again.
 - Class gear: the druid carries a staff across their back.
-- Later, the townsfolk rig (`everglade/model/rigs.vrg` (names in `everglade/scene/people-clips.coax`): male and
+- Later, the townsfolk rig (`metaverse/everglade/model/rigs.vrg` (names in `metaverse/everglade/scene/people-clips.coax`): male and
   female, 65 joints, 12 clips including spell, slash, die and knock) as a
   second body choice, so players can look like anyone in town.
 
@@ -641,7 +641,7 @@ before. The room judges the act where your page drew it, within bounds.
 
 - **What is kept.** Each tick the room writes down where every body that can
   be hit stands: every monster, the guard and every placed player
-  (`metaverse-engine/net/projectile.coax` `NetPast`, 24 ticks).
+  (`metaverse/engine/net/projectile.coax` `NetPast`, 24 ticks).
 - **What the page says.** A cast's `C` and an arrow's `F` carry `VIEW`, the
   moment of the room's world the page was drawing the others at. A `C`
   with no `VIEW` is judged at the present.
@@ -995,7 +995,7 @@ not used.
 
 ## 12. Deprecating the old Everglade
 
-1. **The swap.** In `apps/metaverse-web/realms.json`, the `everglade`
+1. **The swap.** In `metaverse/web/realms.json`, the `everglade`
    realm's `module` becomes `everglade5e`; its slug, slot (`everglade`),
    style, voice, assets and edit rights stay. The page is built from
    `everglade5e.coax` with the realm slug `everglade`.

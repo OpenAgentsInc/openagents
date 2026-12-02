@@ -2,17 +2,17 @@
 
 > **Status: partly implemented.** Everglade's shared 28-person city roster and
 > server-owned personas live in
-> [`everglade/npc/people-words.coax`](../../everglade/npc/people-words.coax) and
-> [`everglade/world/people.coax`](../../everglade/world/people.coax); Everglade II's
+> [`metaverse/everglade/npc/people-words.coax`](../../metaverse/everglade/npc/people-words.coax) and
+> [`metaverse/everglade/world/people.coax`](../../metaverse/everglade/world/people.coax); Everglade II's
 > data-driven speakers and Pansopher live in
-> [`everglade/client/speakers.coax`](../../everglade/client/speakers.coax),
-> [`everglade/client/npc.coax`](../../everglade/client/npc.coax), and
-> [`everglade/world/pansopher.coax`](../../everglade/world/pansopher.coax); and bounded
+> [`metaverse/everglade/client/speakers.coax`](../../metaverse/everglade/client/speakers.coax),
+> [`metaverse/everglade/client/npc.coax`](../../metaverse/everglade/client/npc.coax), and
+> [`metaverse/everglade/world/pansopher.coax`](../../metaverse/everglade/world/pansopher.coax); and bounded
 > dual-door guard-guide routing lives in
-> [`everglade/npc/guard-guide.coax`](../../everglade/npc/guard-guide.coax),
-> [`everglade/npc/guard-guide-game.coax`](../../everglade/npc/guard-guide-game.coax), and
-> [`everglade/npc/guard-door.coax`](../../everglade/npc/guard-door.coax), exercised by
-> [`everglade/examples/townspeople-roster-guide.coax`](../../everglade/examples/townspeople-roster-guide.coax).
+> [`metaverse/everglade/npc/guard-guide.coax`](../../metaverse/everglade/npc/guard-guide.coax),
+> [`metaverse/everglade/npc/guard-guide-game.coax`](../../metaverse/everglade/npc/guard-guide-game.coax), and
+> [`metaverse/everglade/npc/guard-door.coax`](../../metaverse/everglade/npc/guard-door.coax), exercised by
+> [`metaverse/everglade/examples/townspeople-roster-guide.coax`](../../metaverse/everglade/examples/townspeople-roster-guide.coax).
 > Daily multi-stop NPC schedules and large dynamic crowds walking through
 > Everglade II's city clearing remain to be built.
 
@@ -40,11 +40,11 @@ must fit inside the 16.6 ms frame budget and 30 Hz room tick.
 
 | Piece | Role | Where |
 | --- | --- | --- |
-| Shared 28-person roster | Names, roles, greetings, city knowledge, and slug IDs (`EG_PEOPLE = 28`, `eg_person_of`, `eg_words_role`) | [`everglade/npc/people-words.coax`](../../everglade/npc/people-words.coax) |
-| Client ask payload & memory | Builds JSON requests over `metaverse-engine/talk/wire.coax` naming only the person's ID and visit stamp | [`everglade/world/people.coax`](../../everglade/world/people.coax) |
-| Data-driven speakers | Places `EC_STYLE_STANDS` NPCs from pinned content tables, turns toward players within 9 m, culls past 110 m | [`everglade/client/speakers.coax`](../../everglade/client/speakers.coax) |
-| Authored talk tree (Pansopher) | Closed 6-line, 15-choice dialogue tree validated by `talk_tree_whole` and driven by `everglade/client/npc.coax` | [`everglade/world/pansopher.coax`](../../everglade/world/pansopher.coax), [`everglade/client/npc.coax`](../../everglade/client/npc.coax) |
-| Guard-guide observation & doors | Projects local facts into bounded `GgObservation`, verifies Elephant/Gemini wire shapes, enforces 8,000 ms deadline | [`everglade/npc/guard-guide.coax`](../../everglade/npc/guard-guide.coax), [`everglade/npc/guard-guide-game.coax`](../../everglade/npc/guard-guide-game.coax), [`everglade/npc/guard-door.coax`](../../everglade/npc/guard-door.coax) |
+| Shared 28-person roster | Names, roles, greetings, city knowledge, and slug IDs (`EG_PEOPLE = 28`, `eg_person_of`, `eg_words_role`) | [`metaverse/everglade/npc/people-words.coax`](../../metaverse/everglade/npc/people-words.coax) |
+| Client ask payload & memory | Builds JSON requests over `metaverse/engine/talk/wire.coax` naming only the person's ID and visit stamp | [`metaverse/everglade/world/people.coax`](../../metaverse/everglade/world/people.coax) |
+| Data-driven speakers | Places `EC_STYLE_STANDS` NPCs from pinned content tables, turns toward players within 9 m, culls past 110 m | [`metaverse/everglade/client/speakers.coax`](../../metaverse/everglade/client/speakers.coax) |
+| Authored talk tree (Pansopher) | Closed 6-line, 15-choice dialogue tree validated by `talk_tree_whole` and driven by `metaverse/everglade/client/npc.coax` | [`metaverse/everglade/world/pansopher.coax`](../../metaverse/everglade/world/pansopher.coax), [`metaverse/everglade/client/npc.coax`](../../metaverse/everglade/client/npc.coax) |
+| Guard-guide observation & doors | Projects local facts into bounded `GgObservation`, verifies Elephant/Gemini wire shapes, enforces 8,000 ms deadline | [`metaverse/everglade/npc/guard-guide.coax`](../../metaverse/everglade/npc/guard-guide.coax), [`metaverse/everglade/npc/guard-guide-game.coax`](../../metaverse/everglade/npc/guard-guide-game.coax), [`metaverse/everglade/npc/guard-door.coax`](../../metaverse/everglade/npc/guard-door.coax) |
 
 **What remains to ship:** Everglade II currently places Pansopher, the Warden
 speaker, the patrolling path guard, and wild creatures in the glade and forest
@@ -57,9 +57,9 @@ alongside crowd LOD instancing.
 
 ### One roster, owned by the server
 
-`everglade/npc/people-words.coax` declares all 28 townspeople (including three
+`metaverse/everglade/npc/people-words.coax` declares all 28 townspeople (including three
 cats—Pebble, Soot, and Wisp—whose empty `EG_ROLE` entry resolves to
-`EG_CAT_ROLE`). Both the client (`everglade/world/people.coax`) and the API
+`EG_CAT_ROLE`). Both the client (`metaverse/everglade/world/people.coax`) and the API
 load the exact same file. When a player talks to Marta (`eg_person_of("marta")
 == 5`), the browser sends only `"npc":"marta"` and the conversation turns; the
 server looks up Marta's role, greeting, and city knowledge locally so a modified
@@ -68,7 +68,7 @@ client can never rewrite an NPC's persona or inject instructions.
 ### Static speakers cost zero room bandwidth
 
 An NPC who stands at a stall or glade edge and never walks or fights doesn't
-need a 30 Hz replication row from the room server. `everglade/client/speakers.coax`
+need a 30 Hz replication row from the room server. `metaverse/everglade/client/speakers.coax`
 reads `EC_STYLE_STANDS` troops directly from the pinned content tables, places
 each speaker at its point, turns its yaw toward you within `E2SP_TURN_AT`
 (9.0 m), and skips drawing past `E2SP_FAR` (110.0 m)—matching the room's 110 m
@@ -103,12 +103,12 @@ Refusals      combat=true   -> ggp_eligible = false
 
 ## Runnable example
 
-[`everglade/examples/townspeople-roster-guide.coax`](../../everglade/examples/townspeople-roster-guide.coax)
+[`metaverse/everglade/examples/townspeople-roster-guide.coax`](../../metaverse/everglade/examples/townspeople-roster-guide.coax)
 runs the 28-person roster lookup, Pansopher's talk tree validation, dual-door
 guard-guide decoding, and four explicit refusal paths (committed transcript
-[`everglade/examples/townspeople-roster-guide.out`](../../everglade/examples/townspeople-roster-guide.out)):
+[`metaverse/everglade/examples/townspeople-roster-guide.out`](../../metaverse/everglade/examples/townspeople-roster-guide.out)):
 
-<!-- source: everglade/examples/townspeople-roster-guide.coax townspeople-roster-guide -->
+<!-- source: metaverse/everglade/examples/townspeople-roster-guide.coax townspeople-roster-guide -->
 ```jai
 townspeople_run :: () -> bool {
   // 1. Shared 28-person city roster: client and server resolve identical slug IDs & roles.
@@ -167,7 +167,7 @@ townspeople_run :: () -> bool {
 }
 ```
 
-Output (`coax/bin/coax run everglade/examples/townspeople-roster-guide.coax`, identical in `--release`):
+Output (`coax/bin/coax run metaverse/everglade/examples/townspeople-roster-guide.coax`, identical in `--release`):
 
 ```text
 people=28 marta=5 anselm=17 pebble=4 cat_role=true unknown_refused=true
@@ -180,11 +180,11 @@ ok=true
 ## The checks
 
 ```shell
-coax/bin/coax test --library everglade/npc/people-words.coax
-coax/bin/coax test --library everglade/world/pansopher.coax
-coax/bin/coax test --library everglade/npc/guard-guide.coax
-coax/bin/coax test --library everglade/npc/guard-guide-game.coax
-coax/bin/coax run everglade/examples/townspeople-roster-guide.coax
+coax/bin/coax test --library metaverse/everglade/npc/people-words.coax
+coax/bin/coax test --library metaverse/everglade/world/pansopher.coax
+coax/bin/coax test --library metaverse/everglade/npc/guard-guide.coax
+coax/bin/coax test --library metaverse/everglade/npc/guard-guide-game.coax
+coax/bin/coax run metaverse/everglade/examples/townspeople-roster-guide.coax
 ```
 
 ## Mistakes
@@ -192,7 +192,7 @@ coax/bin/coax run everglade/examples/townspeople-roster-guide.coax
 - **Sending persona prompts from the browser.** Earlier chat prototypes sent an
   NPC's description and city facts from the page, letting client edits rewrite
   character personas or leak drift between client and server. `#13261` moved
-  personas into shared `everglade/npc/people-words.coax` and enforced that
+  personas into shared `metaverse/everglade/npc/people-words.coax` and enforced that
   `eg_ask_body` transmits only the person's slug ID.
 - **Cross-door field mixing.** Allowing an Elephant model name alongside
   Gemini's service block (or vice versa) would misattribute latency and quality

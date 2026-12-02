@@ -1,4 +1,4 @@
-// WorldBuilder (openagents.com/create-world, apps/metaverse-web/worldbuilder.coax): someone types
+// WorldBuilder (openagents.com/create-world, metaverse/web/worldbuilder.coax): someone types
 // what they want in their world and the model answers typed edits the page carries out.
 //
 //   POST /api/worldbuilder/act   the page's JSON (what was typed, the tapped spot, the camera, what is
@@ -22,7 +22,7 @@
 // a schema, its thinking low. worldbuilder-wire.coax writes that request, the schema in it, and the
 // status and flood lines; this file builds no body of its own. The catalogue it chooses from
 // (worldbuilder-assets.h) is written with the page's asset pack by
-// metaverse/tools/assets/worldbuilder_pack.coax. A call takes
+// metaverse/worlds/tools/assets/worldbuilder_pack.coax. A call takes
 // seconds and this service answers one request at a time, so a child process makes it, settles the
 // spend on its own database connection and answers the page.
 //   OA_WORLDBUILDER_URL    the generateContent URL (tests point it at a fake)
@@ -94,7 +94,7 @@ static const char WB_SYSTEM[] =
   "For a house, home or building use a whole building (house/...); the village/ pieces are parts of buildings.\n"
   "Catalogue (name|width,height,depth in metres|tags):\n";
 // The whole buildings: the village kit's pieces put together by the page
-// (apps/metaverse-web/worldbuilder/worldbuilder-plan.coax WB_PREFABS, the same names and sizes).
+// (metaverse/web/worldbuilder/worldbuilder-plan.coax WB_PREFABS, the same names and sizes).
 static const char WB_BUILDINGS[] =
   "house/cottage|5.51,7.25,5.56|house home cottage building plaster\n"
   "house/timber-house|5.53,7.09,5.56|house home building timber wood\n"

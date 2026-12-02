@@ -1,7 +1,7 @@
 # 43. Heat has to go somewhere
 
 > **Status: unimplemented — design draft.** The OpenAgents Metaverse Engine's ships have no thermal
-> state today: [`metaverse-engine/physics/thrust.coax`](../../metaverse-engine/physics/thrust.coax) burns a tank
+> state today: [`metaverse/engine/physics/thrust.coax`](../../metaverse/engine/physics/thrust.coax) burns a tank
 > and nothing heats. This chapter plans a lumped thermal network with
 > radiators, finite sinks and failures. Nothing here runs yet.
 
@@ -55,18 +55,18 @@ term, with Newton refinement), and the energy ledger is checked per step.
 
 ## What exists today
 
-Nothing thermal. [`metaverse-engine/physics/thrust.coax`](../../metaverse-engine/physics/thrust.coax) and
-`orbit_burn_step` in [`metaverse-engine/physics/orbit.coax`](../../metaverse-engine/physics/orbit.coax) model
-thrust and mass only; [`metaverse/stars.coax`](../../metaverse/stars.coax) draws
+Nothing thermal. [`metaverse/engine/physics/thrust.coax`](../../metaverse/engine/physics/thrust.coax) and
+`orbit_burn_step` in [`metaverse/engine/physics/orbit.coax`](../../metaverse/engine/physics/orbit.coax) model
+thrust and mass only; [`metaverse/worlds/stars.coax`](../../metaverse/worlds/stars.coax) draws
 the Sun's disc and corona but carries no radiative flux. The momentum ledger
-in [`metaverse-engine/physics/sim/rigid.coax`](../../metaverse-engine/physics/sim/rigid.coax) (`Ledger`, `ledger_add`,
+in [`metaverse/engine/physics/sim/rigid.coax`](../../metaverse/engine/physics/sim/rigid.coax) (`Ledger`, `ledger_add`,
 `ledger_error`) is the pattern this chapter's energy ledger follows.
 
 ## What it builds
 
-- `metaverse-engine/space/thermal.coax`: nodes, conductances, radiators, sinks,
+- `metaverse/engine/space/thermal.coax`: nodes, conductances, radiators, sinks,
   coolant expulsion, failures and the implicit step.
-- `metaverse-engine/space/thermal-models.coax`: declared propulsion heat models, with
+- `metaverse/engine/space/thermal-models.coax`: declared propulsion heat models, with
   each parameter's provenance.
 - A throttle-down rule a drive consumes when a node exceeds its limit.
 

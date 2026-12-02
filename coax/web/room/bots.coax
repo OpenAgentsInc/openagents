@@ -50,15 +50,15 @@
 //     no XP is granted, after it has stopped listening.
 // The bots are tagged as tests: their realm is pair-* (left out of every rooms list and count), their
 // names "Bot R-K". From one address the API seats at most 120 a minute (its limit, kept on purpose).
-#run_steps 250000000;   // secp256k1's tables: the seat ticket's v5 check (metaverse-engine/session/seat-ticket.coax, #13260)
+#run_steps 250000000;   // secp256k1's tables: the seat ticket's v5 check (metaverse/engine/session/seat-ticket.coax, #13260)
 #load "room-socket.coax";
 #load "../../lib/net/http.coax";
-#load "../../../everglade/server/creature-wire.coax";   // the monsters' frames, as the page reads them
+#load "../../../metaverse/everglade/server/creature-wire.coax";   // the monsters' frames, as the page reads them
 #load "script-player.coax";
 #load "bot-bars.coax";
-#load "../../../everglade/model/content.coax";      // the content tables' rules: where a quest's reward is
-#load "../../../everglade/content/shipped.coax";    // the tables the bots are built with
-#load "../../../everglade/shared/pins-own.coax";   // this build's pins: the revision in the carried tables' first line is the bots' content pin
+#load "../../../metaverse/everglade/model/content.coax";      // the content tables' rules: where a quest's reward is
+#load "../../../metaverse/everglade/content/shipped.coax";    // the tables the bots are built with
+#load "../../../metaverse/everglade/shared/pins-own.coax";   // this build's pins: the revision in the carried tables' first line is the bots' content pin
 #load "capacity-client.coax";   // input-to-ACK timing and its quantiles
 #load "room-post.coax";         // a load check's signed fault (#13300)
 
@@ -122,7 +122,7 @@ BtStats :: struct {
   unplaced: int;                // bots the directory placed where no room answers (three sockets that would not open): out for the run
 }
 
-// These bots speak the room's binary frames (everglade/shared/wire-table.coax, #13278): their hello says so
+// These bots speak the room's binary frames (metaverse/everglade/shared/wire-table.coax, #13278): their hello says so
 // (WIRE_HELLO_BINARY), and each frame after it goes as its binary frame; the relay's own (the clock ping)
 // stays text. What comes back binary is read as the text the table says it is (bt_heard), so one set of
 // readers hears both. OA_BOTS_WIRE=text makes them the text page they were (plain s rows), and
@@ -368,7 +368,7 @@ bt_goal :: (d: [] ContentDoc, stage: [] int) -> BtGoal {
   st[1] = 6; #assert !bt_goal(d[..], st[..]).field && bt_goal(d[..], st[0..<0]).on && bt_lair(d[..], 1) == 4 && bt_lair(d[..], 99) == 0 && bt_point(d[..], 99)[2] == 0;
 }
 // Whether quest's stage rising from `was` to `to` passed its reward: the stage after its steps' units
-// (everglade/model/content.coax: 1 taken, each unit one more, then each reward one more), by the
+// (metaverse/everglade/model/content.coax: 1 taken, each unit one more, then each reward one more), by the
 // tables the bots are built with.
 bt_quest_paid :: (quest: int, was: int, to: int) -> bool {
   d: [1] ContentDoc; if !ct_read(d[..], EC_SHIPPED) { return false; }
@@ -585,7 +585,7 @@ bt_play :: (o: BtOpts, c: [] RelayConn, b: [] Bot, s: [] BtStats, room: int, i: 
       }
       if now < b[0].dodge_until { t := wx; wx = -wz; wz = t; ahead = 100; }
     }
-    // the camera's yaw (metaverse-engine/walk.coax): it sits at theta round you, so ahead is -(sin, cos) of it
+    // the camera's yaw (metaverse/engine/walk.coax): it sits at theta round you, so ahead is -(sin, cos) of it
     yaw := rs_atan2(wx, wz) + 3.14159265;
     if yaw > 3.14159265 { yaw -= 6.2831853; }
     b[0].seq += 1; cf_input(b[0].tm[..], b[0].seq, now);

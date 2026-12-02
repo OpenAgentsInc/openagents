@@ -5,7 +5,7 @@ profile Everglade ships: how SRD 5.2.1 combat runs in a world where people
 stand anywhere and act in real time. The SRD decides every outcome; the
 profile decides only time, measuring and who an area can reach. One call
 selects it, `rs_set_world(b, RS_EVERGLADE_WORLD)`
-(`rules/srd/world-profile.coax`), before the battle's clock starts.
+(`metaverse/rules/srd/world-profile.coax`), before the battle's clock starts.
 
 Everglade's room and Everglade II use it. The single-player zones
 (Experimental, frozen with Everglade v1) use it too, with one difference: their
@@ -21,7 +21,7 @@ action worlds (5E MMO, 5E Lab's action mode, Everglade 5E single play) keep
 | A turn | 1.5 seconds. It opens on your first press after the last turn's 1.5 seconds are over | 6 seconds, in Initiative order |
 | What a turn holds | One Action, one Bonus Action, one spell cast with a slot. The same as the SRD | The same |
 | A slot, a use, a Focus Point, a Rage | Paid on every press. It comes back by a Short Rest or a Long Rest, as its class says. No clock gives it back | The same |
-| A Short Rest | One hour of the world's clock, uninterrupted (`rules/srd/short-rest-time.coax`) | The same |
+| A Short Rest | One hour of the world's clock, uninterrupted (`metaverse/rules/srd/short-rest-time.coax`) | The same |
 | Cast time | An Action or a Bonus Action is its part of the turn: the spell resolves on the press. A Ritual takes 10 minutes more. A longer casting time is that many seconds | The same |
 | Recharge | An ability can be pressed again when the part of the turn it takes is back: at most 1.5 seconds. Its icon sweeps for that time. An ability that takes no part of the turn (Action Surge) waits 0.5 seconds | No recharge; one turn a round |
 | Range and area | The straight line between two creatures, to the nearest 5 feet, the same in every direction (`RS_MEASURE_STRAIGHT`) | On a grid, a diagonal square counts as a straight one |
@@ -44,24 +44,24 @@ one creature near the aim and a harmful spell struck only it. One flat gap
 Range counted the grid, so a diagonal reached 41% farther than a row.
 
 - **`RS_UNLIMITED_PRESS` is deleted.** No profile makes anything free.
-  `rules/srd/press-budget.coax` keeps only the snapshot a single-player zone
+  `metaverse/rules/srd/press-budget.coax` keeps only the snapshot a single-player zone
   uses to undo a refused press.
 - **No cooldown recovery.** `RS_BEATS_TIMING` has the action profile's
   1.5-second turns and movement grant, and no timed recovery. A spent slot is
   spent until you rest.
-- **Areas are real.** `everglade/shared/cast-rules.coax` casts a harmful area
+- **Areas are real.** `metaverse/everglade/shared/cast-rules.coax` casts a harmful area
   at the aimed point through the shared `rs_cast`, which resolves `rs_area`
   against every creature. `RS_AREA_SPARE_ALLIES` leaves the caster's team out.
   A Fireball on a wolf pack hits the pack.
-- **Each ability has its own pacing.** `everglade/shared/cast-pace.coax` is one
+- **Each ability has its own pacing.** `metaverse/everglade/shared/cast-pace.coax` is one
   arithmetic for the room and the page, in whole ticks. An ability takes the
   parts of the turn its Ability record names. The room refuses a press whose
   part is spent (`cooldown`); the page sweeps that ability's icon for exactly
   the time left. Spells stay in the bar and castable; there is no text warning.
-- **Ranges are straight lines.** `rules/srd/measure.coax`. Movement still counts
+- **Ranges are straight lines.** `metaverse/rules/srd/measure.coax`. Movement still counts
   squares: a step to any of the eight squares round you is 5 feet either way.
 - **Reagents are a stock, not a boolean each.** A seat carries the rules' own
-  material stock (`everglade/shared/reagent-stock.coax`): what a cast consumed
+  material stock (`metaverse/everglade/shared/reagent-stock.coax`): what a cast consumed
   stays consumed across a new socket or a level.
 
 The room allows a turn's first press up to 0.5 seconds early, once, so a press
@@ -74,7 +74,7 @@ its own.
 
 ## The records the profile reads
 
-`rules/srd/ability-record.coax` holds two records.
+`metaverse/rules/srd/ability-record.coax` holds two records.
 
 **Ability** (`rs_ability(kind, spell)`): what of the turn it takes and gives
 back, its cost and pool, its casting time beyond the turn's part, its
@@ -97,13 +97,13 @@ Sacred Weapon, Innate Sorcery, Starry Wisp's light, Reckless Attack, the Slow
 mastery, a saved Stunning Strike's half Speed, Faerie Fire's outline and
 Produce Flame's flame. Each is one record a source: struck twice by the Slow
 mastery, a creature still loses 10 feet. A weapon attack prepays the records
-its riders can leave (`rules/srd/strike-admission.coax`): one for Slow, two for
+its riders can leave (`metaverse/rules/srd/strike-admission.coax`): one for Slow, two for
 a Stunning Strike. Faerie Fire's outline is a record a caster, so two casters'
 outlines on one creature end separately.
 
 **No class has a field of its own on a creature** (#13285). What a class used
 to keep there is in four shared places on `RsCreature`
-(`rules/srd/engine.coax`):
+(`metaverse/rules/srd/engine.coax`):
 
 | What | Where | Read with |
 | --- | --- | --- |
@@ -132,7 +132,7 @@ Concentration spell was cast with is `conc_slot`, for any spell. The Wild
 Shape, familiar and Zone of Truth groups are still fields.
 
 **A spell is asked by its record, not by its name** (#13285). What only one
-spell did is a field of `RsSpell` (`rules/srd/spells.coax`) or a step:
+spell did is a field of `RsSpell` (`metaverse/rules/srd/spells.coax`) or a step:
 
 | What | Field or step | First spell that sets it |
 | --- | --- | --- |
@@ -152,7 +152,7 @@ has a comment: five in `class-features.coax` ask whether a built creature holds
 the spell its feature names, four are a spell's own procedure asking for its
 own spell (Shapechange, Find Familiar), and one is in a check.
 
-**A class feature is a row of steps** (`rules/srd/battle-features.coax`,
+**A class feature is a row of steps** (`metaverse/rules/srd/battle-features.coax`,
 `rs_feature`). `rs_feature_use` runs any row: every need first (its turn's
 part, the feature known, a use in its pool, a target in reach), and nothing is
 spent unless all hold; then what it spends, the line it tells and what it
@@ -176,7 +176,7 @@ content: a spell's ID is its record's number, which never changes, and
 Everglade's registry maps its `spell` rows onto the same numbers. A world
 reads `.value` where the event leaves the rules.
 
-Everglade's content table `ability` (`everglade/content/everglade.content`)
+Everglade's content table `ability` (`metaverse/everglade/content/everglade.content`)
 has 83 rows since revision 2, one for each ability the bars hold by content
 ID. The tables' revision is a session's content pin (#13381). A room on
 revision 2 still seats a page on revision 1 for one release
@@ -184,12 +184,12 @@ revision 2 still seats a page on revision 1 for one release
 
 ## Checks
 
-- The issue's fight: `everglade/shared/cast-rules.coax`, "a level 5 party
+- The issue's fight: `metaverse/everglade/shared/cast-rules.coax`, "a level 5 party
   clears a wolf pack with area spells, runs out of slots, rests and goes on".
-- Through the room: `everglade/server/room-checks.coax`, "a Fireball at a
+- Through the room: `metaverse/everglade/server/room-checks.coax`, "a Fireball at a
   point takes the whole pack and no player, its slot stays spent, and a turn
   holds one Action and one Bonus Action".
-- Equal reach: `rules/srd/measure.coax`, "diagonal and straight reach are
+- Equal reach: `metaverse/rules/srd/measure.coax`, "diagonal and straight reach are
   equal under the straight measure".
 - Time to kill for every class and level: [encounter-ttk.md](encounter-ttk.md).
 

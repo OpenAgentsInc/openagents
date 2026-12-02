@@ -12,7 +12,7 @@ The corpus is `guard-editorial-v1`, authored before the first live request.
 Its [label manifest](../../psionic/fixtures/guard-evaluation-labels-v1.jsonl) has SHA-256
 `099bf141d90a6b85dd2666e7797682054efbcfa9263f3966ebc9f01e8c647141`.
 The executable source is
-[`guard-evaluation.coax`](../../everglade/npc/guard-evaluation.coax).
+[`guard-evaluation.coax`](../../metaverse/everglade/npc/guard-evaluation.coax).
 
 Sixteen eligible cases cross four time categories with four weather categories.
 Their index is `day * 4 + weather`. Each request uses the product's exact
@@ -79,7 +79,7 @@ contract (a 503, a malformed body) has no door and counts in either. The
 result and the summary name the identity in an `identity` field, `null` when
 no row held a contract.
 
-<!-- source: everglade/npc/guard-evaluation.coax score -->
+<!-- source: metaverse/everglade/npc/guard-evaluation.coax score -->
 ```jai
 gev_evaluate :: (index:int,status:string,body:string,elapsed_ms:int)->GeResult #export_c #effects(all) {
     c:=gev_case(index);if !c.valid {return GeResult.{};}
@@ -103,7 +103,7 @@ cannot grant game authority.
 
 ## Three clocks and one terminal outcome
 
-[`guard-metrics.coax`](../../everglade/npc/guard-metrics.coax) owns a six-entry
+[`guard-metrics.coax`](../../metaverse/everglade/npc/guard-metrics.coax) owns a six-entry
 local ledger, matching the visit's attempt cap. Each entry contains a local
 sequence, monotonic times and an enum outcome. It stores no request/answer
 content, user text or remote identity. A duplicate or late callback cannot

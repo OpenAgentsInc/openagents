@@ -464,7 +464,7 @@ check() {   # commit outdir check-args...
       # check-visuals runs as itself, so a bisect can run it on commits whose
       # check.sh has no such step.
       local cmd=(coax/remote/check.sh "$@")
-      [[ "$1" != visuals ]] || cmd=(coax/web/check-visuals.sh apps/metaverse-web)
+      [[ "$1" != visuals ]] || cmd=(coax/web/check-visuals.sh metaverse/web)
       # Without the lock descriptors: nothing a job leaves behind holds the watcher's locks.
       OA_REMOTE_AVOID="$avoid" OA_REMOTE_FRESH_COMPILER="$fresh" OA_REMOTE_TIMEOUT=$(( limit - 60 )) timeout "$(( limit + queue ))" "$here/remote.sh" run --commit "$commit" --out "$dir" --no-fallback -- "${cmd[@]}" > "$dir/out" 2>&1 7>&- 8>&-; s=$?
     fi
@@ -1209,7 +1209,7 @@ run_head() {
     fi
     [[ -z "$changed" ]] || ! grep -qv '\.md$' <<< "$changed" || jobs+=("web $ref" "room-since $ref${prod:+ $prod}" "coder-since $ref")
     # The API suite's parts only when the change reaches it (check.sh's api_inputs; it checks again).
-    if grep -v '\.md$' <<< "$changed" | grep -E '^(coax/web/api/|coax/web/agent/|coax/lib/|coax/platform/|coax/src/|coax/bootstrap/|apps/metaverse-web/docs/limits/)' > /dev/null; then
+    if grep -v '\.md$' <<< "$changed" | grep -E '^(coax/web/api/|coax/web/agent/|coax/lib/|coax/platform/|coax/src/|coax/bootstrap/|metaverse/web/docs/limits/)' > /dev/null; then
       for (( i = 1; i <= api_parts; i++ )); do jobs+=("api-since $ref $i/$api_parts"); done
     fi
     # The last full run's failures, each as its own check.
@@ -1430,7 +1430,7 @@ Fixing it comes before new work. If it still fails 30 minutes from now, the inte
     # The issues the culprit's subject names hear of it too, before any revert.
     local r
     for r in $(grep -oE '#[0-9]+' <<< "$subject" | tr -d '#' | sort -u); do
-      [[ "$r" == "$issue" ]] || pl_issue_comment "$r" "The after-landing check \`$item\` fails on \`$pl_main\` since ${culprit:0:10} (\"$subject\"), by agent \`$agent\`${issue:+: #$issue}. If it still fails 30 minutes from now, the integrator queues a revert of ${culprit:0:10}; a fix on \`$pl_main\` before then means nothing is reverted. Run the check alone with \`coax/remote/remote.sh run -- $([[ "$(args_for "$item" "${bjobs[$k]}")" == visuals ]] && echo "coax/web/check-visuals.sh apps/metaverse-web" || echo "coax/remote/check.sh $(args_for "$item" "${bjobs[$k]}")")\`."
+      [[ "$r" == "$issue" ]] || pl_issue_comment "$r" "The after-landing check \`$item\` fails on \`$pl_main\` since ${culprit:0:10} (\"$subject\"), by agent \`$agent\`${issue:+: #$issue}. If it still fails 30 minutes from now, the integrator queues a revert of ${culprit:0:10}; a fix on \`$pl_main\` before then means nothing is reverted. Run the check alone with \`coax/remote/remote.sh run -- $([[ "$(args_for "$item" "${bjobs[$k]}")" == visuals ]] && echo "coax/web/check-visuals.sh metaverse/web" || echo "coax/remote/check.sh $(args_for "$item" "${bjobs[$k]}")")\`."
     done
     pl_say "after: $item: culprit ${culprit:0:10} by $agent${issue:+ (#$issue)}"
     # A count's baseline is main-green, not the last full green run: it never moves main-green back.

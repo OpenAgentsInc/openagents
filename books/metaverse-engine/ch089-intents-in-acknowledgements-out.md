@@ -3,7 +3,7 @@
 > **Status: partly implemented.** A page sends one input frame per 30 Hz
 > step, numbered; oa-room queues at most 16 a seat, drops old and repeated
 > ones, and acknowledges the last one it stepped in every state frame
-> (`everglade/server/input.coax`, #12731). A seat earns its steps by the server's
+> (`metaverse/everglade/server/input.coax`, #12731). A seat earns its steps by the server's
 > clock since it sat, at most `EG_BANK` (15) owed and `EG_TICK_STEPS` (4) a
 > tick, so ticks that run late don't leave its queue standing full
 > (commit d14d704b62). Since wire 4 the heading `THETA` is sent in 0.1 mrad
@@ -44,7 +44,7 @@ one stepped, or no newer than the last one queued, is dropped. Past 16, the
 oldest goes. Every field is clamped before it is stored, so a page can't
 send a stick of 500.
 
-<!-- source: everglade/server/input.coax intent-queue -->
+<!-- source: metaverse/everglade/server/input.coax intent-queue -->
 ```jai
 // I SEQ KX KY PX PY THETA B HEARD: one step's input (THETA in WIRE_FINE units), queued for the tick; and the state tick its page
 // heard whole, which is now its page's (wire_seat_ack), and ends its snapshots once it is one of them.
@@ -63,7 +63,7 @@ eg_input :: (v: [] RmServer, k: int, seat_id: SeatId, w: WireIn, link: bool) { s
   st := v[0].eg[k].seat[seat..<seat + 1];
   seq := w.seq;
   n := st[0].q_n;
-  if !life_room_takes(seq, st[0].ack, ifx n > 0 then st[0].q[n - 1].seq else st[0].ack) { return; }   // old or repeated (metaverse-engine/session/lifecycle.coax)
+  if !life_room_takes(seq, st[0].ack, ifx n > 0 then st[0].q[n - 1].seq else st[0].ack) { return; }   // old or repeated (metaverse/engine/session/lifecycle.coax)
   if n >= EG_INPUTS {
     for i: 1..<EG_INPUTS { st[0].q[i - 1] = st[0].q[i]; }
     n = EG_INPUTS - 1;

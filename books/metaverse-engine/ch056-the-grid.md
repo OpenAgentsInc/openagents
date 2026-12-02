@@ -1,13 +1,13 @@
 # 56. The Grid
 
 > **Status: partly implemented.** The Grid's session,
-> [metaverse/gridwalk.coax](../../metaverse/gridwalk.coax), is built from the
+> [metaverse/worlds/gridwalk.coax](../../metaverse/worlds/gridwalk.coax), is built from the
 > foundation chapters: chapter 1's clock, chapter 4's typed actions and the
 > touch sticks, chapter 9's walking controller over the Grid's declared
 > collision profile, chapter 10's camera follow, and chapter 5's replay,
 > which records every frame and the digest of every step. The page at
 > `/realms/the-grid` runs it in Wasm through its C face
-> ([newland-face.c](../../apps/metaverse-web/newland-face.c)) and draws
+> ([newland-face.c](../../metaverse/web/newland-face.c)) and draws
 > through chapter 11's shared renderer; the recorded route from the
 > homepage's WALK AROUND is qualified headless
 > ([route record](../../docs/verification/aethyr-grid-playable-route-2026-11-02.md)).
@@ -38,16 +38,16 @@ A `GridWalk` is everything the Grid steps: you (chapter 9's `Player`, whose
 clock is chapter 1's), the input buffer the steps read (chapter 4), the
 phone's thumbs, and the record (chapter 5) with the state it starts from:
 
-<!-- source: metaverse/gridwalk.coax gridwalk-state -->
+<!-- source: metaverse/worlds/gridwalk.coax gridwalk-state -->
 ```jai
 GridWalk :: struct {
   profile: int = GW_PROFILE;
   you: pc.Player;
-  input: InputBuffer;        // what the steps read (metaverse-engine/core/input.coax)
-  thumbs: Sticks;            // the phone's fingers (metaverse-engine/core/sticks.coax)
+  input: InputBuffer;        // what the steps read (metaverse/engine/core/input.coax)
+  thumbs: Sticks;            // the phone's fingers (metaverse/engine/core/sticks.coax)
   prev_theta: f32;           // the camera's turn when the last step began, for drawing
   prev_phi: f32;
-  // the record (metaverse-engine/core/replay.coax) and the state it starts from
+  // the record (metaverse/engine/core/replay.coax) and the state it starts from
   start: pc.Player;
   start_input: InputBuffer;
   events: [GW_EVENTS] ReplayEvent;
@@ -69,7 +69,7 @@ intent is one event in the record; then the steps the frame's time makes due
 run. A frozen frame (the page's golden pictures) runs no step and records
 nothing:
 
-<!-- source: metaverse/gridwalk.coax gridwalk-frame -->
+<!-- source: metaverse/worlds/gridwalk.coax gridwalk-frame -->
 ```jai
 // This frame's controls as one Intent: the touch stick when it is pushed past the dead zone,
 // else the keys; a jump from Space or a tap; the drag's, the arrows' and the right thumb's look
@@ -116,7 +116,7 @@ samples the input buffer once, and runs one step of the walking controller
 in the Grid's world (its declared collision profile, `the-grid`). The step
 leaves its state's digest in the record:
 
-<!-- source: metaverse/gridwalk.coax gridwalk-step -->
+<!-- source: metaverse/worlds/gridwalk.coax gridwalk-step -->
 ```jai
 // The frames the record holds for the next step, into the input buffer.
 gw_take :: (g: [] GridWalk, s: ReplaySession) #effects(all) {
@@ -158,7 +158,7 @@ The latest record replays from where it began into a second session. It is
 true only when every step gives the recorded digest and every frame is taken
 at its step:
 
-<!-- source: metaverse/gridwalk.coax gridwalk-replay -->
+<!-- source: metaverse/worlds/gridwalk.coax gridwalk-replay -->
 ```jai
 // Replays the latest record from where it began into `again`, which must not be the session
 // itself: true when every step gave the recorded digest and every frame was taken at its step.
@@ -191,7 +191,7 @@ throughout, Shift (run) for the first 90 frames, Space on frames 120 and 190.
 - **Steps.** 240 frames of 1/60 s are 4 s. At 64 steps a second that is
   4 × 64 = 256 steps.
 - **A jump.** The controller leaves the ground at `JUMP` = 7.5 m/s against
-  `GRAVITY` = 24 m/s² ([metaverse-engine/move/walk.coax](../../metaverse-engine/move/walk.coax)). Continuously, the
+  `GRAVITY` = 24 m/s² ([metaverse/engine/move/walk.coax](../../metaverse/engine/move/walk.coax)). Continuously, the
   peak is 7.5² / (2 × 24) = 1.17 m and the time in the air is
   2 × 7.5 / 24 = 0.625 s, 37.5 frames. Two jumps keep the feet off the floor
   for about 75 frames. Fixed 1/64 s steps and drawing between steps give a
@@ -205,13 +205,13 @@ throughout, Shift (run) for the first 90 frames, Space on frames 120 and 190.
 ## Walk the Grid
 
 The program is
-[metaverse-engine/examples/walk-the-grid.coax](../../metaverse-engine/examples/walk-the-grid.coax). It
+[metaverse/engine/examples/walk-the-grid.coax](../../metaverse/engine/examples/walk-the-grid.coax). It
 places you where the Grid's page does, at (28, 28) facing the places'
 middle:
 
-<!-- source: metaverse-engine/examples/walk-the-grid.coax example -->
+<!-- source: metaverse/engine/examples/walk-the-grid.coax example -->
 ```jai
-#load "../../metaverse/gridwalk.coax";
+#load "../../worlds/gridwalk.coax";
 #import "Basic";
 
 cm :: (m: f32) -> int { return cast(int) (m * 100 + ifx m < 0 then -0.5f32 else 0.5f32); }
@@ -246,7 +246,7 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run metaverse-engine/examples/walk-the-grid.coax
+coax/bin/coax run metaverse/engine/examples/walk-the-grid.coax
 ```
 
 ```text
@@ -264,15 +264,15 @@ push, changed, is caught at the step where that frame's input is first read.
 
 ## Checks
 
-- `coax/bin/coax test metaverse/gridwalk.coax --library` (and `coax mutate
-  metaverse/gridwalk.coax --root-only`, `#authority`): placing, recording,
+- `coax/bin/coax test metaverse/worlds/gridwalk.coax --library` (and `coax mutate
+  metaverse/worlds/gridwalk.coax --root-only`, `#authority`): placing, recording,
   keyboard and stick reaching the same digests, the dead zone and taps, turns
   equal at 30, 60 and 144 FPS, the camera drawn between steps, replay and
   its fault, records that fill or are blurred starting new ones that replay,
   the digest's fields, and the camera following at 60 FPS without a jump.
 - The independent check is the browser. `coax/web/tool.sh replay-hosts grid`
   ([replay-hosts.coax](../../coax/web/replay-hosts.coax)) builds
-  [metaverse/tests/grid-session.coax](../../metaverse/tests/grid-session.coax), 1,000
+  [metaverse/worlds/tests/grid-session.coax](../../metaverse/worlds/tests/grid-session.coax), 1,000
   frames at 60, 120 and 144 FPS with a stall, keys, a drag, the wheel, the
   stick, a pinch and taps, to Wasm the way pages are built, runs it in
   headless, muted Chrome and compares every step's digest with the native
@@ -284,21 +284,21 @@ push, changed, is caught at the step where that frame's input is first read.
 
 ## What else the Grid draws today
 
-- [metaverse/grid.coax](../../metaverse/grid.coax): the bare world as aethyr-cpp's
+- [metaverse/worlds/grid.coax](../../metaverse/worlds/grid.coax): the bare world as aethyr-cpp's
   `grid.cpp` drew it (lines every 4 m to 264 m, street lines midway between
   24 m lots, fading from 6 m to 110 m, a ring at your feet, the Pylon
   terminal 4 m ahead), drawn from the touch sticks of
-  [metaverse-engine/core/sticks.coax](../../metaverse-engine/core/sticks.coax).
-- [apps/metaverse-web/newland-walk.coax](../../apps/metaverse-web/newland-walk.coax)
-  over [newland.coax](../../apps/metaverse-web/newland.coax): the homepage's
+  [metaverse/engine/core/sticks.coax](../../metaverse/engine/core/sticks.coax).
+- [metaverse/web/newland-walk.coax](../../metaverse/web/newland-walk.coax)
+  over [newland.coax](../../metaverse/web/newland.coax): the homepage's
   places, trees, roads, Pylons and people walked; a click opens the
   homepage's card. The face sends your place to the playtest room
   `the-grid` about five times a second, and the room's answer is everyone
   else.
 - In the browser it draws through chapter 11's shared renderer: its page
-  names the `the-grid` package ([page-render.coax](../../metaverse-engine/render/page-render.coax)),
+  names the `the-grid` package ([page-render.coax](../../metaverse/engine/render/page-render.coax)),
   and every GPU object has a ledger handle
-  ([registry.coax](../../metaverse-engine/render/registry.coax)). A lost GPU device keeps its
+  ([registry.coax](../../metaverse/engine/render/registry.coax)). A lost GPU device keeps its
   session ([gpu-recovery.coax](../../coax/web/gpu-recovery.coax)).
 - Its edit rows (walkers, names) are in
   [realm-edit.md](../../docs/metaverse/realm-edit.md).
@@ -307,14 +307,14 @@ push, changed, is caught at the step where that frame's input is first read.
 
 - **The floor as one world-space grid, checked.** A line at world
   `x = 24` m must project to the same place for the same camera whether you
-  stand at the origin or 200 m away. `metaverse/grid.coax` draws its lines in
+  stand at the origin or 200 m away. `metaverse/worlds/grid.coax` draws its lines in
   world space; there is no check of that property yet.
 - **People as entities.** Everyone else from the room becomes a chapter 6
   entity with a stable ID; today the page keeps the room's answer itself
-  ([newland-network.coax](../../apps/metaverse-web/newland-network.coax)).
+  ([newland-network.coax](../../metaverse/web/newland-network.coax)).
 - **The Grid's own content.** `newland-walk.coax` is still the homepage's
   scene walked, with its own grid-unit conversion (`WALK_SCALE`, half a grid
-  unit a metre); reduce it to the Grid's content and HUD, loading `metaverse-engine/`
+  unit a metre); reduce it to the Grid's content and HUD, loading `metaverse/engine/`
   for everything else.
 - **What the route record leaves open:** the interactive `vk-realm` window
   and its full 240-frame lifecycle, touch, live network, accessibility and
@@ -327,7 +327,7 @@ push, changed, is caught at the step where that frame's input is first read.
   (the route record checks the drawn feet for the recorded route).
 - The page's golden (`coax/web/goldens/`) changes only where a fix is
   visible; its checks pass
-  (`coax test apps/metaverse-web/newland.coax --steps 400000000`).
+  (`coax test metaverse/web/newland.coax --steps 400000000`).
 
 ## Dependencies
 

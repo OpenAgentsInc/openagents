@@ -220,7 +220,7 @@ stage() {   # the room's C sources, staged on a build host (Coax to C runs the u
 release_name() {   # [seeded]
   if [[ -n "$standin" && -n "${OA_ROOM_VM_STANDIN_NAME:-}" ]]; then echo "$OA_ROOM_VM_STANDIN_NAME${1:+-seeded}"; return; fi
   local c; c="$(git rev-parse --short=10 HEAD)"
-  [[ -z "$(git status --porcelain -- coax/web/room apps/metaverse-web verse aethyr 2>/dev/null)" ]] || c="$c+"
+  [[ -z "$(git status --porcelain -- coax/web/room metaverse/web verse aethyr 2>/dev/null)" ]] || c="$c+"
   echo "$c-$(date -u +%Y%m%d%H%M%S)${1:+-seeded}"
 }
 # Upload OUT/src and compile it on the VM (Debian bookworm's gcc, the steps Cloud Run's image runs),

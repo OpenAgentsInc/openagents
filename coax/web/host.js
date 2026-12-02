@@ -17,7 +17,7 @@
 //   coaxial_page(state, page) optional: which page to draw (data-page, e.g. a 404)
 //   coaxial_golden(on)        optional: golden mode, its animated effects held at one moment
 //   coaxial_frame_plan_v1(state, features, out, cap)  optional: the frame's order, from the engine (GitHub #13303):
-//                             metaverse-engine/render/graph/passes.coax's operations as records of 8 words
+//                             metaverse/engine/render/graph/passes.coax's operations as records of 8 words
 //                             (render/graph/frame-plan.coax) written to `out`; the words written, 0 refused. `features`
 //                             is this host's word (FPH_*). draw() walks the records and decides no order, and a
 //                             refused plan clears the frame. A page without it
@@ -38,14 +38,14 @@
 //                             button 0 left, 2 right, -1 on ordinary pointer moves
 //   coaxial_wheel(state, dy)  the wheel, CSS pixels down (the page doesn't scroll)
 //   coaxial_mouselook(state)  optional: 0 no mouselook here, 1 its cursor is free, 2 hold the pointer
-//                             (Pointer Lock, inside a user gesture; metaverse-engine/cam/mouselook.coax)
+//                             (Pointer Lock, inside a user gesture; metaverse/engine/cam/mouselook.coax)
 //   coaxial_look_delta(state, dx, dy) the mouse moved while the pointer is held, CSS pixels
 //   coaxial_pointer_lock(state, status) 1 the pointer is held, 0 let go (Escape too), 2 refused
 //   coaxial_tilt(state, dyaw, dpitch) the phone turned, radians (the OpenAgents app's gyro: coaxial.tilt; a
 //                             phone's browser, from devicemotion: yaw about the world's up, left positive;
 //                             pitch about the screen's across, the top tilted back positive)
 //   coaxial_gyro(state)       optional: 1 while the app wants the phone's turn (iOS asks for the motion
-//                             permission at the next touch), 0 not (metaverse-engine/cam/gyro.coax)
+//                             permission at the next touch), 0 not (metaverse/engine/cam/gyro.coax)
 //   coaxial_gyro_status(state, status) the motion sensor: 1 its turns come, 2 refused, 3 none
 //   coaxial_inbox(state), coaxial_inbox_cap(), coaxial_message(state, kind, length)
 //                             text in: kind 1 is typed or pasted text; kind 2 the page's data-text,
@@ -69,9 +69,9 @@
 //                             localStorage verse.player, which the landing's join writes too), 11 keeps it as the
 //                             player's place in this realm (localStorage coaxial.<slot>.place, synchronous, so a page
 //                             being left keeps it; given back as message 11 after the page facts; never in golden
-//                             mode: apps/metaverse-web/place.coax), 12 keeps it as the player's spell bar
+//                             mode: metaverse/web/place.coax), 12 keeps it as the player's spell bar
 //                             (localStorage coaxial.<slot>.bar, given back as message 12 after the place;
-//                             never in golden mode: apps/metaverse-web/old/v1/everglade-arrange.coax); others go to the page's
+//                             never in golden mode: metaverse/web/old/v1/everglade-arrange.coax); others go to the page's
 //                             scripts as a "coaxial" event (0 when an engine loads), which
 //                             answer with coaxial.send(kind, text)
 // and, optionally, sockets: a WebSocket byte pipe, text frames and binary ones (#13278), at most 4 open. The app (its C face)
@@ -121,12 +121,12 @@
 //   612 the network: "1" back online (a socket from before is likely dead), "0" offline (#12856)
 //   614 the dev server saved an edit to a world: its ID (coax serve's live channel; never in production, where
 //       a page asks the API for a world's events on its own clock) (#13413)
-//   700 a driver's command (coax drive, metaverse-engine/agent/drive.coax): the realm answers through
+//   700 a driver's command (coax drive, metaverse/engine/agent/drive.coax): the realm answers through
 //       coaxial_drive_out(state) and coaxial_drive_out_len(state), read by coaxial.drive.send
 //   613 the GPU, once the adapter opens: gpu_vendor, gpu_arch, gpu_fallback (also in every later 600), and
 //       action 33 keeps the graphics rung the app settled at (verse.quality.settled, the next 600's settled=)
 // Action 34 is words for the editor's agent strip: what came of its turn's realm steps (an ask added, a revision, a
-// delete, a look; metaverse/edit/edit.coax REDIT_ACT_AGENT), shown there as the agent's answer (chat-web event 18).
+// delete, a look; metaverse/worlds/edit/edit.coax REDIT_ACT_AGENT), shown there as the agent's answer (chat-web event 18).
 // and, on a page with data-drops (drop.js, /projects): files dropped on the page or picked go to
 // /api/drops, private to who dropped them. Message 40 is their state, a line each: "S|signed|signer|
 // dragging|note" (signer: the browser has a Nostr signer), then "F|name|kind|bytes|permille|status|note"
@@ -146,8 +146,8 @@
 //   layers:URL|URL|...  a 2D-array texture, an image a layer, sRGB, mipmapped
 //   sound:NAME=URL a sound the app plays by name;  loop:URL  one that loops from the first touch or key
 //   sounds:/DIR/  a directory of sounds the app plays by name, DIR/NAME.ogg each, fetched when first
-//                 named (metaverse-engine/audio/mix.coax's lines; NAME lowercase letters, digits and dashes)
-//   pack:URL      a realm's asset pack (metaverse/tools/pack_realm.py, docs/metaverse/realm-host.md): one file,
+//                 named (metaverse/engine/audio/mix.coax's lines; NAME lowercase letters, digits and dashes)
+//   pack:URL      a realm's asset pack (metaverse/worlds/tools/pack_realm.py, docs/metaverse/realm-host.md): one file,
 //                 streamed, that stands for four assets in its place, its catalog (data), vertices
 //                 (storage), indices (index) and texture layers (layers), and adds its sounds by name.
 //                 While it streams the app hears message 605, "LOADED TOTAL" bytes. One pack a page.
@@ -164,16 +164,16 @@
 //                 pack's phone build, then NAME. Never in a golden, nowhere else. Its four parts as pack:'s.
 //                 Not asked for, absent, refused or broken, its parts fail quietly (bytes 0, no error,
 //                 the world loads on), so the page draws what it has without it. A page's later private
-//                 packs (the jam's characters beside its world, metaverse/splice-bots/jam/jam-chars.coax)
+//                 packs (the jam's characters beside its world, metaverse/worlds/splice-bots/jam/jam-chars.coax)
 //                 keep their own names, load where the first may load (locally when ?pack is given), and
 //                 have no outfit or phone build.
 //   private:NAME@catalog  a later private pack of data only: its catalog is the page's one asset for it, and
-//                 nothing of it goes to the GPU (the jam's Data tables, metaverse/splice-bots/jam/jam-data.coax).
+//                 nothing of it goes to the GPU (the jam's Data tables, metaverse/worlds/splice-bots/jam/jam-data.coax).
 //   message 608     a claimed realm's maker's display name (oa-api /api/playtest/makers/<realm>), to draw "Made by <name>" and TIP
 //   local:URL     data that only a local address loads: a lab's big licensed capture, kept in a cache
 //                 outside the repo (coax/web/serve.c's /private/, Splat Lab's skull). Anywhere else,
 //                 or absent, it arrives empty (bytes 0) and the page loads on without it.
-//   mesh:URL      a traced page's mesh (Orbit League's roadster, metaverse/tools/mesh-bvh.coax): its bytes as
+//   mesh:URL      a traced page's mesh (Orbit League's roadster, metaverse/worlds/tools/mesh-bvh.coax): its bytes as
 //                 a read-only storage buffer at group 0 binding 1, for a WGSL that declares
 //                 `var<storage, read> mesh` there; until it arrives the shader reads 16 zero bytes
 //   (a WGSL that declares `var<storage, read> frame` at group 0 binding 1 gets the frame store there
@@ -191,7 +191,7 @@
 //                             (instance-cull.js has its fields); its runs draw only what the
 //                             frustum and the frame's own depth leave in view
 //   coaxial_mesh_bounds_v1(state)   optional: a big static mesh's ask for its runs' boxes
-//                             (metaverse-engine/render/geometry/mesh-cull.coax has its words), written once from the
+//                             (metaverse/engine/render/geometry/mesh-cull.coax has its words), written once from the
 //                             pack's vertex and index bytes (meshBounds); ?meshcull=0 or
 //                             coaxial.meshCull(false) answers "draw it whole", to compare
 //   coaxial_stores(), coaxial_store_cap(k), coaxial_store(state, k), coaxial_store_bytes(state, k)
@@ -201,10 +201,10 @@
 //   coaxial_store_span_v1(state, k, field)  optional: of store k only the bytes that changed. Field
 //                             0 takes the span and answers its offset, field 1 its length (0: nothing
 //                             changed; 0xFFFFFFFF: no span, send the store whole). A buffer's first
-//                             copy is whole (metaverse-engine/render/graph/retained-rows.coax)
+//                             copy is whole (metaverse/engine/render/graph/retained-rows.coax)
 //   coaxial_sounds(state), coaxial_sounds_len(state)  sounds to play now, a line each: NAME GAIN PAN
 //                             [DELAY], or ~NAME GAIN PAN for a looping bed, or a mixed voice and the
-//                             bus's lines (metaverse-engine/audio/mix.coax; playSoundText)
+//                             bus's lines (metaverse/engine/audio/mix.coax; playSoundText)
 //   coaxial_sound_bank(state), coaxial_sound_bank_len(state)  sounds the realm rendered itself,
 //                             a line each: NAME AT BYTES, WAV bytes in its memory (soundBank)
 //   coaxial_water_draws(state)  how many of the last draws are water (water_vs, waterPipelines)
@@ -258,7 +258,7 @@
 // A traced page (no scene: bg_fs draws its world, 5E Lab's glade) with a particles: module draws them
 // too, right after bg_fs (and its grass and surface), the same two passes, not depth-tested: a page
 // with no depth buffer gets pipelines without one, and its shader hides puffs itself from what its
-// uniforms say (everglade/client/gpu/gpu-puff.coax fades them into the ground it traces). Pages with a scene
+// uniforms say (metaverse/everglade/client/gpu/gpu-puff.coax fades them into the ground it traces). Pages with a scene
 // draw theirs as before.
 // Pictures and videos from this site, optionally, drawn where the app says, over the scene and under
 // its strokes (Hecate's Cemetery's memorials):
@@ -351,7 +351,7 @@ const probe = dev && new URLSearchParams(location.search).has("probe"); // tests
 // Agent mode (?agent, in development; coax drive opens every page so: docs/metaverse/agent-clock.md, #13096).
 // Simulation time moves only when the agent's clock steps it (coaxial.agent.step): the page draws
 // fixed frames as a clip does (clip mode below), and the local room (room-worker.js) ticks on the
-// same clock. The session is pinned: the seed, epoch, locale and time zone of metaverse-engine/agent/pin.coax,
+// same clock. The session is pinned: the seed, epoch, locale and time zone of metaverse/engine/agent/pin.coax,
 // which the driver hands over as globalThis.coaxialAgent before the page loads (?agent=SEED.EPOCH_MS
 // by hand). Date, Math.random and crypto.getRandomValues answer from the pin, the date moving with
 // the agent's clock. While the page loads, before the first step, it draws frames a microsecond apart.
@@ -431,11 +431,11 @@ const loadMarks = [];
 function loadMark(name) { if (loadMarks.length < 256) loadMarks.push([name, Math.round(performance.now() * 10) / 10]); }
 const PACK_PARTS = ["data", "storage", "index", "layers"], PACK_KIND = 605;
 const PACK_CATALOG = 1, PACK_VERTICES = 2, PACK_INDICES = 3, PACK_LAYER = 4, PACK_SOUND = 5;
-// A pack's data layers (normal and ORM maps, metaverse/tools/humans/pack_material_layers.coax): their
+// A pack's data layers (normal and ORM maps, metaverse/worlds/tools/humans/pack_material_layers.coax): their
 // own rgba8unorm array, never sRGB-decoded, bound after the colour layers' sampler for a realm that
 // asks for them (coaxial_data_layers_v1). The realm's catalog names them ("D i NAME lic").
 const PACK_DATA_LAYER = 6;
-const PACK_RIG = 7;   // a pack's rigs (VRG1, metaverse-engine/anim/rig-pack.coax, #13306): handed to the page before its catalog
+const PACK_RIG = 7;   // a pack's rigs (VRG1, metaverse/engine/anim/rig-pack.coax, #13306): handed to the page before its catalog
 function wantsDataLayers() { return !gpu?.renderer && engine?.exports.coaxial_data_layers_v1?.() === 1; }
 let soundDir = "";   // a sounds:/DIR/ asset: sounds played by name from DIR/NAME.ogg
 let packBlocks = [];   // a blocks:TAG,TAG asset: the block builds beside the page's pack (GitHub #13305)
@@ -914,7 +914,7 @@ const nip07Imports = {
 // ---- the page: what the browser knows about this visit, for the app
 const PAGE_KIND = 600, HIDDEN_KIND = 601, SHOWN_KIND = 602, LEAVE_KIND = 603, ERROR_KIND = 604, VIEWER_KIND = 606, DRIVE_KIND = 700;
 // A realm in the site's sandboxed frame (realm-frame.js, #13432): 720 is a message the site posted
-// (metaverse-engine/host/realm-frame.coax reads it), 721 what the frame is, "ISOLATED OPAQUE", said before it.
+// (metaverse/engine/host/realm-frame.coax reads it), 721 what the frame is, "ISOLATED OPAQUE", said before it.
 const FRAME_KIND = 720, FRAME_ENV_KIND = 721;
 // Who is logged in, the same on every page: /api/auth/viewer's lines (/api/auth/me's: K| npub, H| hex key,
 // M| a member key it speaks for, J| a private project), or "" when nobody is (a 200, so no console error).
@@ -966,7 +966,7 @@ async function openDevice(made = () => {}) {
   let adapter = earlyAdapterPromise ? await earlyAdapterPromise : await navigator.gpu.requestAdapter();
   earlyAdapterPromise = null;
   if (!adapter) return null;
-  // the GPU's facts for the graphics quality's device class (metaverse-engine/core/quality.coax quality_gpu):
+  // the GPU's facts for the graphics quality's device class (metaverse/engine/core/quality.coax quality_gpu):
   // in every later pageFacts, and told to the app now (message 613)
   gpuFacts = { gpu_vendor: String(adapter.info?.vendor || "").toLowerCase().slice(0, 32), gpu_arch: String(adapter.info?.architecture || "").toLowerCase().slice(0, 32),
     gpu_fallback: (adapter.info?.isFallbackAdapter ?? adapter.isFallbackAdapter) ? 1 : 0 };
@@ -1174,7 +1174,7 @@ function frameUpload(x) {
 // 16 columns of 96-texel cells, the pen at x 16 and the baseline at y 72 of
 // each, drawn at 64 px and cut at its cell; every mip level is drawn at its own size rather than
 // downsampled. Coax lays the text out with the same fonts' widths
-// (metaverse-engine/ui/font.coax, "the system sans"), so this list, the cell
+// (metaverse/engine/ui/font.coax, "the system sans"), so this list, the cell
 // and the font must match it.
 const SANS_EXTRA = [183, 8211, 8212, 8216, 8217, 8220, 8221, 8226, 8230, 8594, 8383, 8722, 215, 8804, 8805, 8800];
 const SANS_FONT = 'Helvetica, Arial, "Liberation Sans", "Nimbus Sans", sans-serif';
@@ -1626,7 +1626,7 @@ function parseAssets(text) {
     // pack:URL@catalog loads only the pack's catalog and sounds (no GPU vertex/index/layer bindings).
     else if (kind === "pack") { const catalogOnly = rest.endsWith("@catalog"), url = catalogOnly ? rest.slice(0, -8) : rest; const pack = { url, catalogOnly, ranges: dev ? Number(new URLSearchParams(location.search).get("ranges")) || undefined : undefined }; for (const part of catalogOnly ? ["data"] : PACK_PARTS) list.push({ i: list.length, kind: part, pack }); }
     else if (kind === "private") {
-      // private:NAME@catalog: a later pack of data only (the jam's tables, metaverse/splice-bots/jam/jam-data.coax):
+      // private:NAME@catalog: a later pack of data only (the jam's tables, metaverse/worlds/splice-bots/jam/jam-data.coax):
       // one asset, its catalog, and no vertices, indices or layers, so it binds nothing on the GPU; its sounds
       // are added by name as any pack's.
       const catalogOnly = rest.endsWith("@catalog"), base = catalogOnly ? rest.slice(0, -8) : rest;
@@ -1653,7 +1653,7 @@ function parseAssets(text) {
   }
   return list;
 }
-// ---- a realm's asset pack (metaverse/tools/pack_realm.py has the format)
+// ---- a realm's asset pack (metaverse/worlds/tools/pack_realm.py has the format)
 // A public pack's bytes on their way (pack-fetch.js): fetched, unzipped or inflated in a worker,
 // on this thread when there is none. main() starts each as soon as the engine is in, by its URL;
 // loadPack takes it up once the GPU is ready for it.
@@ -1722,7 +1722,7 @@ function pumpCells(x) {
     cells.cell(key, [...cellShared].filter(([, with_]) => with_ !== cell).map(([range]) => range)).then(async (got) => { await pause(!got ? 500 : cellFree > 0 ? (cellFree--, 0) : cellDelay); answer(got); }, async (error) => { if (dev) console.warn(`${app} cell ${cell}: ${error?.message || error}`); await pause(500); answer(null); });
   }
 }
-// A big static mesh's runs' boxes (metaverse-engine/render/geometry/mesh-cull.coax, #13168), once the pack's catalog
+// A big static mesh's runs' boxes (metaverse/engine/render/geometry/mesh-cull.coax, #13168), once the pack's catalog
 // is delivered: the face asks with coaxial_mesh_bounds_v1 for one index range, and its runs of
 // triangles each get the box of their vertices' positions (a vertex's first three words), flagged
 // when a vertex's keep word matches. Which runs are drawn is the realm's; this only measures.
@@ -1897,7 +1897,7 @@ async function loadPackV1(pack){
     let told=0;
     // A block build of the pack (GitHub #13305): the realm's blocks: asset lists the builds beside
     // it, NAME.TAG.vpk3, each layer GPU blocks with its levels; Coax picks one this device's GPU
-    // takes (metaverse-engine/render/texture-format.coax). Without one, or when it won't load, the pack itself.
+    // takes (metaverse/engine/render/texture-format.coax). Without one, or when it won't load, the pack itself.
     let build=null;
     if(packBlocks.length&&!pack.broker&&!gpu.renderer&&/\.pack$/.test(pack.url)){
       pack.fetching=true;
@@ -1969,7 +1969,7 @@ async function privatePack(session, cipher) {
   if (plain.length !== session.bytes || digest !== session.sha256) throw new Error("private pack: not the pack its digest names");
   return plain;
 }
-// The pack's entries, from the one table read (metaverse-engine/host/pack-table.coax pack_table, in the pack
+// The pack's entries, from the one table read (metaverse/engine/host/pack-table.coax pack_table, in the pack
 // reactor): its header and table checked against its length; nothing outside it is read.
 async function unpack(bytes) { return (await openPackTable()).table(bytes); }
 // Hands an asset that has arrived to the app (data into its memory) and tells it.
@@ -2146,7 +2146,7 @@ async function layerTexture(images, dataFormat = "") {   // the loading screen c
   if (encoded) loading.textures(1, 0);
   const { device } = gpu, declaredSide = dataFormat ? 0 : engine?.exports.coaxial_layers_side_v1?.(arena.state) || 0,
     [dw, dh] = declaredSide ? [declaredSide, declaredSide] : [first.width, first.height];
-  // Coax picks the format and the size tier (metaverse-engine/render/texture-format.coax). Image layers go up
+  // Coax picks the format and the size tier (metaverse/engine/render/texture-format.coax). Image layers go up
   // as RGBA8, at most 512 a side on a phone (a block build's layers took blockTexture above).
   // Without the reactor the layers go up as they always have.
   const format = dataFormat || "rgba8unorm-srgb"; let w = dw, h = dh;
@@ -2201,7 +2201,7 @@ async function layerTexture(images, dataFormat = "") {   // the loading screen c
   } catch (error) { texture.destroy();throw error; }
   return texture;
 }
-// A block build's layers (metaverse-engine/render/block-layer.coax): every layer's levels written as the pack
+// A block build's layers (metaverse/engine/render/block-layer.coax): every layer's levels written as the pack
 // has them, no decode and no resize. Each layer has the first's shape. A phone's tier for the format
 // (texture-format.coax tf_side) drops the levels above it.
 async function blockTexture(images, first) {
@@ -2265,7 +2265,7 @@ function shadowLayout() {
   return gpu.shadowLayout;
 }
 // The map itself: 2048 square (1024 on a phone), or, when the realm's Coax lays out shadow tiles
-// (coaxial_shadow_atlas_v1: metaverse-engine/render/graph/cascades.coax, #13016), the atlas it asks for. Made again
+// (coaxial_shadow_atlas_v1: metaverse/engine/render/graph/cascades.coax, #13016), the atlas it asks for. Made again
 // when the engine wants another size; a new one is empty (shadowFresh: the tiles are opened again).
 function shadowTexture() {
   const { device } = gpu, coarse = matchMedia("(pointer: coarse)").matches ? 1 : 0, x = engine?.exports;
@@ -2351,7 +2351,7 @@ function postTargets(w, h) {
 // Group 1, once every GPU asset is in: the storage assets, the stores, the texture, its sampler.
 function bindScene() {
   if (gpu?.renderer) return;
-  // an asset or pack installed: the shadow tiles are drawn again (rate-limited in Coax: metaverse-engine/render/graph/cascades.coax)
+  // an asset or pack installed: the shadow tiles are drawn again (rate-limited in Coax: metaverse/engine/render/graph/cascades.coax)
   if (engine?.exports.coaxial_shadow_event_v1 && arena?.state) engine.exports.coaxial_shadow_event_v1(arena.state, 1, 0);
   const gpuAssets = assets.filter((a) => ["storage", "index", "layers"].includes(a.kind));
   // an optional asset the group was bound without (a placeholder in its place) has come: bind it again with it
@@ -2529,7 +2529,7 @@ function prepareContractAudio() {
   },{services,memory:contractAudioMemory})).then(adapter=>{if(owner===audioOwner)contractAudio=adapter;return adapter;}).catch(error=>{if(owner===audioOwner){audioFailure=String(error.message);say(`Audio: ${audioFailure}`);}return null;});
 }
 const sounds = new Map();   // name -> a decoding or decoded buffer
-// A realm that renders its own sounds (metaverse-engine/audio/sfx.coax) lists them once, when audio
+// A realm that renders its own sounds (metaverse/engine/audio/sfx.coax) lists them once, when audio
 // starts: coaxial_sound_bank(state) and coaxial_sound_bank_len(state), a line each, NAME
 // AT BYTES, a WAV file's place in the wasm's memory. They join the sounds played by name.
 let banked = false;
@@ -2583,7 +2583,7 @@ function startAudio(gesture = true) {
   soundBank();
   if (!soundDir && !bankSounds.size && !assets.some((a) => a.kind === "sound" || a.kind === "loop")) return;
   try { audio = new AudioContext(hostTransport?{sampleRate:48000}:undefined); } catch { return; }
-  // checks (metaverse-engine/tests/live-audio.coax): the live graph ends in the check's tap, which
+  // checks (metaverse/engine/tests/live-audio.coax): the live graph ends in the check's tap, which
   // records the samples on the audio thread and passes them on to the (muted) speakers
   audioOut = dev && typeof globalThis.coaxialAudioTap === "function" ? globalThis.coaxialAudioTap(audio) : audio.destination;
   if(hostTransport){if(!audioStarted||worldPaused)audio.suspend().catch(()=>{});prepareContractAudio();return;}
@@ -2601,7 +2601,7 @@ function decoded(a) {
   return sounds.get(key);
 }
 // One voice: the decoded buffer, its gain, a stereo pan clamped to -1..1, into out; with a
-// lowpass corner in hertz (a far sound, metaverse-engine/audio/space.coax), first a one-pole lowpass,
+// lowpass corner in hertz (a far sound, metaverse/engine/audio/space.coax), first a one-pole lowpass,
 // y += c (x - y) with c = 1 - e^(-2 pi f / rate). The live host, a clip's mix and the
 // offline checks build the same graph with this.
 function soundVoice(ctx, b, gain, pan, out, lowpass) {
@@ -2624,7 +2624,7 @@ function soundAsset(name) {
   if(!hostTransport)assets.push(b);
   return b;
 }
-// The mixed voices' bus (metaverse-engine/audio/mix.coax): the voices and the room's return into a gain the
+// The mixed voices' bus (metaverse/engine/audio/mix.coax): the voices and the room's return into a gain the
 // realm sets (!bus, its limiter at control rate), then a gentle compressor and a brick-wall limiter
 // at -1 dBFS, into the output. The room is a convolver with the realm's impulse (!room NAME).
 let bus = null;
@@ -2671,14 +2671,14 @@ function playSounds(x) {
   playSoundText(new TextDecoder().decode(new Uint8Array(memory.buffer, x.coaxial_sounds(arena.state), n).slice()));
 }
 // The realm's lines, NAME GAIN PAN each, an optional DELAY in seconds (a far sound is
-// heard after it is seen, metaverse-engine/audio/space.coax) and after it an optional LOWPASS corner
+// heard after it is seen, metaverse/engine/audio/space.coax) and after it an optional LOWPASS corner
 // in hertz (a far sound is dull): at most 16 voices at once. A voice holds its place from
 // its line, while its sound still decodes, so a burst can't pass 16.
 // A line ~NAME GAIN PAN sets a looping bed instead: started on its first line, then eased
 // to each new gain and pan (gain 0 keeps it silent), outside the 16.
 const beds = new Map();   // name -> { gain, pan } nodes of a looping sound
 const heard = [];         // on this machine only: the last lines played, for the checks
-// A mixed voice's line, NAME GAIN PAN DELAY LOWPASS RATE WET ID (metaverse-engine/audio/mix.coax), goes to the
+// A mixed voice's line, NAME GAIN PAN DELAY LOWPASS RATE WET ID (metaverse/engine/audio/mix.coax), goes to the
 // bus with its rate and room send, and at most 48 at once (the realm keeps far fewer); a line that
 // starts ! or - is the bus's (busLine).
 function deliverContractAudio(offer,owner,started){
@@ -2865,7 +2865,7 @@ function observeSize() {
 // 9 times the pixels of the page, and a scene's shaders run on each. The app's action 6 names a new
 // one and coaxial_quality(state, 0|1|2|3) tells the app the one in force; kept in localStorage
 // verse.quality. AUTO (3) caps nothing: the app's governor sets its pixels (coaxial_pixel_budget,
-// metaverse-engine/core/quality.coax). Goldens always draw HIGH.
+// metaverse/engine/core/quality.coax). Goldens always draw HIGH.
 const QUALITY = ["high", "medium", "low", "auto"], QUALITY_CAP = [Infinity, 1.5, 1, Infinity];
 let quality = (() => {
   try { const q = QUALITY.indexOf(localStorage.getItem("verse.quality")); if (q >= 0) return q; } catch {}
@@ -3012,7 +3012,7 @@ function frame(now) {
 
 // A controller (a module that exports coaxial_pad): the first pad's left stick (x right, y
 // forward), its first button, and every button as bits (bit b for button b), once a frame; the
-// module decides what they do (myrealm: metaverse-engine/core/input.coax; Everglade: its settings record,
+// module decides what they do (myrealm: metaverse/engine/core/input.coax; Everglade: its settings record,
 // everglade-access.coax). A pad gone sends one still frame.
 let padLive = false;
 function padPoll() {
@@ -3092,7 +3092,7 @@ function a11yMirror(now) {
   if (a11y.status.textContent !== say) a11y.status.textContent = say;
 }
 let frameCost = 0;   // ms of main thread the drawing itself takes, smoothed: socket events get what's left
-// ---- the frame plan's numbers (metaverse-engine/render/graph/passes.coax's enums, as metaverse-engine/host/frame-plan.h
+// ---- the frame plan's numbers (metaverse/engine/render/graph/passes.coax's enums, as metaverse/engine/host/frame-plan.h
 // has them for C hosts; coax/web/frame-plan.test.ts holds these to that header).
 const FP = { magic: 0x31504641, version: 1,
   op: { begin: 0, end: 1, draw: 2, copy: 3, each_begin: 4, each_end: 5, media_before: 6, media_after: 7, cull_early: 8, cull_late: 9, viewport: 10, scissor: 11, particle_sort: 12 },
@@ -3176,7 +3176,7 @@ function draw(now) {
       const version = x.coaxial_store_version?.(arena.state, k);
       if (version !== undefined && gpu.storeVersions[k] === version) continue;
       let at = 0, bytes = Math.min(x.coaxial_store_bytes(arena.state, k), buffer.size) & ~3;
-      // a store with a span (coaxial_store_span_v1, metaverse-engine/render/graph/retained-rows.coax) sends only
+      // a store with a span (coaxial_store_span_v1, metaverse/engine/render/graph/retained-rows.coax) sends only
       // the rows that changed, once this buffer has been sent whole; taking the span empties it
       if (x.coaxial_store_span_v1) {
         const from = x.coaxial_store_span_v1(arena.state, k, 0) >>> 0, length = x.coaxial_store_span_v1(arena.state, k, 1) >>> 0;
@@ -3243,7 +3243,7 @@ function draw(now) {
   const hudVertices = n;
   let timed = false;
   if (gpu.shadow && gpu.shadowLayout) shadowTexture();
-  // The shadow tiles (metaverse-engine/render/graph/cascades.coax): open them once the atlas is new or the engine
+  // The shadow tiles (metaverse/engine/render/graph/cascades.coax): open them once the atlas is new or the engine
   // has none yet; then this frame draws at most the one tile the engine names, cleared, into its rect.
   let tile = -1;
   if (gpu.shadow && gpu.shadowTiles) {
@@ -3282,7 +3282,7 @@ function draw(now) {
     }
     return group;
   };
-  // ---- the frame's plan (metaverse-engine/render/graph/passes.coax, #13303). A page whose engine exports
+  // ---- the frame's plan (metaverse/engine/render/graph/passes.coax, #13303). A page whose engine exports
   // coaxial_frame_plan_v1 is drawn by walking the engine's operations: this host maps a pass to its
   // pipeline, bind groups and targets and decides no order. `real` false is a recording only.
   const viewOf = (t) => t === FP.target.screen ? getScreenView() : t === FP.target.light ? gpu.lightView : t === FP.target.aux ? gpu.auxView
@@ -3642,7 +3642,7 @@ function player() {
   catch { return null; }
 }
 
-// The editor shell (?edit; metaverse-engine/editor/shell.coax, GitHub #13416): a module of its own
+// The editor shell (?edit; metaverse/engine/editor/shell.coax, GitHub #13416): a module of its own
 // that the browser draws over the canvas (dom-host.js), on a page whose app tells what its world
 // holds (coaxial_edit_model, editor.model.v1). This host only carries bytes between the two: the
 // model to the shell whenever the app's changes (coaxial_edit_rev), and the shell's actions to the
@@ -3678,7 +3678,7 @@ function editorStep() {
   if ((editorTicks & 15) === 0) editorStatus(shell);
   if ((editorTicks++ & 7) === 0) editorRoom();   // the panes may have changed size since the last look: a few times a second is enough
 }
-// The Scripts pane (#13467; metaverse-engine/editor/shell-scripts.coax). While it is open the shell asks for the
+// The Scripts pane (#13467; metaverse/engine/editor/shell-scripts.coax). While it is open the shell asks for the
 // page's script status (its word 528, "scripts on"; "scripts off" when it shuts), and this host hands it what the
 // script module says (world.script-status.v1, the text coaxial.scripts() answers) a few times a second as event 13,
 // with no bytes while no script module runs. It reads none of it.
@@ -3695,7 +3695,7 @@ function editorStatus(shell) {
 }
 // A realm's scripts (#13467; docs/protocol/realm-script-v1.md). A realm that exports coaxial_script_wants
 // runs realm scripts: small modules its world's tables name by hash. They are not run by the browser's own
-// WebAssembly engine: the page's script module (apps/metaverse-web/script-host.coax) interprets them with an
+// WebAssembly engine: the page's script module (metaverse/web/script-host.coax) interprets them with an
 // instruction budget and a rollback, as a room does. This host only carries bytes, once a frame after the
 // realm's step: the realm's frame (script.frame.v1) to the script module, the result (script.result.v1)
 // back; and when the realm's wants change, the fetches the script module asks for (the world's script list
@@ -3966,7 +3966,7 @@ document.addEventListener("fullscreenchange", () => {
   }
   editorRoomTold = ""; editorRoom();
 });
-// A plain play page's bar (/worlds/ID with no ?edit; apps/metaverse-web/play-bar.coax): the kit's Fullscreen button
+// A plain play page's bar (/worlds/ID with no ?edit; metaverse/web/play-bar.coax): the kit's Fullscreen button
 // over the canvas, for every engine page under /worlds/, whatever world it runs. A page with a pane of its own (Crew)
 // or the editor's shell has the window, and a page opening out of sight under another (a zone) has none.
 const PLAY_BAR = "play-bar";
@@ -4042,7 +4042,7 @@ function send(kind, text = "") {
   after(false);
 }
 // Optional Coax inspection recipe (docs/protocol/view-menu-v1.md; the Microduck viewer's View, Pose, Joints, Parts,
-// servo and saved-runs controls). The menu is a module of its own (apps/metaverse-web/view-menu.coax), drawn by
+// servo and saved-runs controls). The menu is a module of its own (metaverse/web/view-menu.coax), drawn by
 // dom-host.js from the kit's menu button and rows: this host only reads the page's recipe, tells the module its
 // values as lines, and presses the key a row names. The producer owns every choice; the host holds no model state.
 const VIEW_MENU = "view-menu";
@@ -4120,7 +4120,7 @@ globalThis.coaxial = { send, ready: false, sceneReady: false, loadMarks: () => l
   fieldProbe: (field = 0) => engine?.exports.coaxial_field_probe?.(arena.state, field) ?? -1,
   // The room's state for a page opening this one in place (zone-host.js): -1 none, 0 off, 1 opening, 2 open, 3 down.
   room: () => engine?.exports.coaxial_net_probe?.(arena.state, 0) ?? -1,
-  // The agent driver (coax drive: coax/web/drive.coax, metaverse-engine/agent/drive.coax): send gives a realm one
+  // The agent driver (coax drive: coax/web/drive.coax, metaverse/engine/agent/drive.coax): send gives a realm one
   // command as message 700 and returns its answer (coaxial_drive_out), or null when the engine can't
   // take it yet; peek returns `size` bytes of the state at `offset` as hex, for `state` (the driver
   // reads the field's place and type from the build's layout, build/APP.layout).
@@ -4188,7 +4188,7 @@ if (dev) {
   globalThis.coaxial.reloadRenderer = async () => { try { return await loadShaders(); } catch { return false; } };
   globalThis.coaxial.renderResources = () => gpu?.renderer ? [gpu.renderer.vertexBuffer, gpu.renderer.uniformBuffer,
     ...[...gpu.renderer.resourceRecords.values()].map((r) => r.gpu), gpu.renderer.indexRecord?.gpu, gpu.renderer.sansTexture, gpu.renderer.layerTexture] : [];
-  // Live audio for metaverse-engine/tests/live-audio.coax: a sound added as the realm's own, its
+  // Live audio for metaverse/engine/tests/live-audio.coax: a sound added as the realm's own, its
   // lines played through the host's path, and the voice graph for an offline render.
   globalThis.coaxial.audio = { add: (name, bytes, canonical=false) => { const asset={ i: assets.length, kind: "sound", name, bytes, done: true };if(canonical)bankSounds.set(name,{...asset,canonical:true});else assets.push(asset); },
     start: () => { startAudio(); return audio; }, play: (text) => playSoundText(text), playing: () => playing,
@@ -4235,7 +4235,7 @@ if (dev) {
 if (crashTest && !dev) globalThis.coaxial.trapNextFrame = () => { trapArmed = true;return !!engine; };   // staging's crash test (#13298): the next frame traps
 // The OpenAgents app turns the camera with the phone (its gyro), radians since the last call.
 globalThis.coaxial.tilt = (dyaw, dpitch) => { engine?.exports.coaxial_tilt?.(arena.state, dyaw, dpitch); };
-// A phone's browser turns the camera with the phone too, while the app asks (coaxial_gyro, metaverse-engine/cam/gyro.coax):
+// A phone's browser turns the camera with the phone too, while the app asks (coaxial_gyro, metaverse/engine/cam/gyro.coax):
 // devicemotion's rotation rate, in the screen's frame, summed between frames. iOS asks for the motion
 // permission, which only a touch's end may do; the app hears what came of it (coaxial_gyro_status).
 // Browser glue: the sign of up from gravity is taken toward the screen's top and face, since WebKit's
@@ -4507,9 +4507,9 @@ function after(gesture, tap = false) {
     else if (code === 33) { if (!golden) try { localStorage.setItem("verse.quality.settled", text.slice(0, 16)); } catch {} }
     // a realm's sound settings, "VOLUME MUTED" (0..100, 0 or 1), back in its facts as sound=
     else if (code === 13) { if (!golden) try { localStorage.setItem("verse.sound", text.slice(0, 16)); } catch {} }
-    // a realm's input and reading settings (metaverse-engine/ui/settings.coax), back in its facts as settings=
+    // a realm's input and reading settings (metaverse/engine/ui/settings.coax), back in its facts as settings=
     else if (code === 14) { if (!golden) try { localStorage.setItem("verse.settings", text.slice(0, 256)); } catch {} }
-    // the player's gyro settings (metaverse-engine/cam/gyro.coax), back in its facts as gyro=
+    // the player's gyro settings (metaverse/engine/cam/gyro.coax), back in its facts as gyro=
     else if (code === 15) { if (!golden) try { localStorage.setItem("verse.gyro", text.slice(0, 32)); } catch {} }
     else if (code === ACT_VOICE && voice) voice.toggle(text === "end" ? "end" : text === "hold" ? "hold" : text === "on");
     else if (code === ACT_VOICE_TO && voice) voice.face(text);
@@ -4639,7 +4639,7 @@ for (const [type, phase] of [["pointerdown", 0], ["pointermove", 1], ["pointerup
     if (touch) gyroSync(false);
   });
 
-// Mouselook (metaverse-engine/cam/mouselook.coax): the app says when it wants the pointer held; the host asks the
+// Mouselook (metaverse/engine/cam/mouselook.coax): the app says when it wants the pointer held; the host asks the
 // browser inside a user gesture (a press or a key; Chrome lets a lock let go by the page come back
 // without one), lets it go when the app frees the cursor, and says what the browser did. A refusal
 // is the app's to answer (its drag orbit), never an error here. Dev pages can stand in for the

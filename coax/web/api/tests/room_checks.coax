@@ -1,4 +1,4 @@
-#load "../../../../metaverse-engine/core/ids.coax";
+#load "../../../../metaverse/engine/core/ids.coax";
 // The rooms' API checks, run by test.sh after test.py against the same API and database:
 //   admission  when the rooms are full (#12796; migrations/0126_room_admission.sql, player.c room_ticket)
 //   chat       Everglade room chat's moderation (migrations/0121_room_chat_moderation.sql)
@@ -25,8 +25,8 @@
 // (from the repository root; no names runs them all, in that order).
 #load "api_harness.coax";
 #load "../../room/room-write.coax";   // a shard's own write key (#13260)
-#load "../../../../metaverse-engine/session/moderation.coax";   // moderation's codec (#13302)
-#load "../../../../everglade/model/events.coax";   // the domain events' codec (#13319)
+#load "../../../../metaverse/engine/session/moderation.coax";   // moderation's codec (#13302)
+#load "../../../../metaverse/everglade/model/events.coax";   // the domain events' codec (#13319)
 
 cxproc_wall_us :: () -> int #foreign #effects(all);
 rc_wall_ms :: () -> int { return cxproc_wall_us() / 1000; }
@@ -1121,7 +1121,7 @@ rc_items :: (t: [] Ap) {
            s == "held" && ap_sql(t, "select count(*) from verse.item_ops where id = 'it-n2'", out[..]) == "0", ap_body(t));
   rc_item_ops(t);
 }
-// One operation with a claim on the character's record (everglade.item-op.v1, everglade/model/item-op.coax):
+// One operation with a claim on the character's record (everglade.item-op.v1, metaverse/everglade/model/item-op.coax):
 // its answer's status word in out. item 0: none.
 ri_op :: (t: [] Ap, id: string, op: string, pid: string, ver: int, item: int, kind: int, claim: string, out: [] u8) -> string {
   b: [1] Sb;
@@ -1211,7 +1211,7 @@ rc_item_ops :: (t: [] Ap) {
            ap_sql(t, "select string_agg(op || ':' || (item > 0)::text, ' ' order by seq) from (select * from verse.item_outbox order by seq limit 4) o", out[..]) == "grant:true claim:false claim:false consume:true", "");
   ap_check(t, "item ops: replaying the outbox gives the same items and versions (the ledger reconciles)", ap_sql(t, "select verse.item_reconcile()", out[..]) == "t", "");
   // domain events (#13319): a level-up is one row in the characters' outbox, in the claim's transaction, once;
-  // each outbox row is its event's bytes through the one codec (everglade/model/events.coax)
+  // each outbox row is its event's bytes through the one codec (metaverse/everglade/model/events.coax)
   ap_do(t, "truncate verse.character_outbox restart identity");
   s = ri_op(t, "op-x1", "claim", pid, 4, 0, 0, "\"quest\":0,\"from\":0,\"stage\":0,\"coin\":0,\"xp\":150,\"slot\":-1,\"wear\":0", w[..]);
   ap_check(t, "events: XP short of the next level publishes nothing", s == "ok" && ap_sql(t, "select count(*) from verse.character_outbox", out[..]) == "0", ap_body(t));
@@ -2214,7 +2214,7 @@ rg_keep :: (t: [] Ap, text: string) -> string {
   return cast(string) t[0].env[a..<t[0].env_n];
 }
 // Region failover rehearsed on this machine (#12853; spec docs/metaverse/region-recovery.md; contract
-// metaverse-engine/session/region.coax). The harness's database is region A's primary. Then:
+// metaverse/engine/session/region.coax). The harness's database is region A's primary. Then:
 //   1. region B's replica: a streaming copy of A (pg_basebackup), behind by the replication lag;
 //   2. a partition: B loses A's stream, while A's API keeps taking a room's writes (the loss window);
 //   3. after the lease (5 s on the arbiter's clock), the arbiter promotes B, gives it epoch 2

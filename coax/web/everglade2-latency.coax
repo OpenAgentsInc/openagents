@@ -26,7 +26,7 @@
 #load "everglade2-pages.coax";
 
 EL_TRIALS :: 16;
-EL_RANGER :: 7;   // everglade/client/create.coax E2C_CLASS_NAMES
+EL_RANGER :: 7;   // metaverse/everglade/client/create.coax E2C_CLASS_NAMES
 
 // The p-th percentile of the first n of v (those at or over 0), -1 with none: the nearest rank.
 el_pct :: (v: [] int, n: int, p: int) -> int {

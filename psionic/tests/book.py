@@ -43,11 +43,11 @@ NEAR_LIMIT = re.compile(r"coax: note\[E0603\]: [a-z -]+: [0-9]+ of [0-9]+ used \
 BOOKS = {
     # book directory, example programs, project README, least source listings
     "psionic": ("books/psionic", "psionic/examples", "psionic/README.md", 3),
-    "aethyr": ("books/metaverse-engine", "metaverse-engine/examples", "metaverse-engine/README.md", 0),
+    "aethyr": ("books/metaverse-engine", "metaverse/engine/examples", "metaverse/engine/README.md", 0),
     "nostr": ("books/nostr", "nostr/examples", "nostr/README.md", 0),
     "coder": ("books/coder", "coder/examples", None, 1),
     "bitcoin": ("books/bitcoin", "bitcoin/examples", "bitcoin/README.md", 0),
-    "everglade": ("books/everglade", "everglade/examples", "everglade/README.md", 0),
+    "everglade": ("books/everglade", "metaverse/everglade/examples", "metaverse/everglade/README.md", 0),
     "claude-code": ("books/claude-code", None, None, 0),
 }
 ALIASES = {"metaverse-engine": "aethyr", "cc": "claude-code"}
@@ -61,7 +61,7 @@ FENCES = {
     "claude-code": ("```ts", "```tsx", "```js", "```json", "```sh", "```bash", "```markdown", "```mermaid"),
 }
 # The Metaverse Engine's engine-core tasks each own one chapter, named in its status block.
-TASKS = {"aethyr": "apps/metaverse-web/projects/verse/work/engine-core.json"}
+TASKS = {"aethyr": "metaverse/web/projects/verse/work/engine-core.json"}
 DRAFT = "> **Status: unimplemented — design draft.**"
 # The OpenAgents book's contract (openagents/book/CONTRACT.md): its provenance
 # file, and planned paths that must not duplicate a current owner.

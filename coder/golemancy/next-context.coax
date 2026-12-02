@@ -1,5 +1,5 @@
 // next-context: what an agent needs to pick the next issue to work on, from caches
-// (everglade/docs/next-issue-spec.md). It keeps a local copy of a repository's open issues and
+// (metaverse/everglade/docs/next-issue-spec.md). It keeps a local copy of a repository's open issues and
 // recent commits under ~/.openagents/cache/github/OWNER/REPO/ with the time of each fetch, reads
 // the owner's most recent Claude Code prompts, and prints one message for the model: the stable
 // part first (the issues, oldest first, so a new issue appends and the prompt cache's prefix

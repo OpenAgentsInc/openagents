@@ -5,11 +5,11 @@ Issues: [#13436](https://github.com/OpenAgentsInc/openagents/issues/13436)
 (effect and approval on each command), [#13437](https://github.com/OpenAgentsInc/openagents/issues/13437)
 (every action names what it touched). Source:
 [docs/research/summer-what-to-adapt.md](../research/summer-what-to-adapt.md).
-Code: `metaverse-engine/editor/op-result.coax` (the one codec and the one list
+Code: `metaverse/engine/editor/op-result.coax` (the one codec and the one list
 of codes), `apps/cli/commands.coax` (`REALM_COMMANDS`),
 `apps/cli/realm.coax` and `realm-world.coax`.
 Profile: `proto/world/result-v1.json`, checked by
-`coax/web/tool.sh metaverse-engine/tools/op-result-profile.coax proto/world/result-v1.json`.
+`coax/web/tool.sh metaverse/engine/tools/op-result-profile.coax proto/world/result-v1.json`.
 
 ## Each command says what it does
 

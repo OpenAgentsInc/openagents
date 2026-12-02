@@ -1,6 +1,6 @@
 # 26. Sand, snow and clay on a grid
 
-> **Status: partly implemented.** [`metaverse-engine/physics/sim/mpm.coax`](../../metaverse-engine/physics/sim/mpm.coax)
+> **Status: partly implemented.** [`metaverse/engine/physics/sim/mpm.coax`](../../metaverse/engine/physics/sim/mpm.coax)
 > (449 mutants: 437 killed, 12 marked equivalent with their reason)
 > runs MLS-MPM with APIC transfers in 2D on a dense grid, on the CPU in f64
 > (profile `mpm-mls-2d-f64-v1`), with neo-Hookean, fixed corotated and
@@ -50,7 +50,7 @@ Time steps obey `Δt ≤ C Δx / (|v|_max + c)`.
 
 ## What runs today
 
-[`metaverse-engine/physics/sim/mpm.coax`](../../metaverse-engine/physics/sim/mpm.coax) keeps up to 4096
+[`metaverse/engine/physics/sim/mpm.coax`](../../metaverse/engine/physics/sim/mpm.coax) keeps up to 4096
 particles (`Mpm`) over a grid of up to 64 by 64 cells on the unit square.
 Each particle carries its position, velocity, affine matrix `C` and
 deformation gradient `F`. `mpm_step` scatters mass and momentum to the
@@ -73,10 +73,10 @@ to the Drucker–Prager cone with a 30° friction angle (Klár et al., section
 7.3). A stretched grain cell lets go of all its strain, because sand cannot
 pull.
 
-The example [`sand-and-jelly.coax`](../../metaverse-engine/examples/sand-and-jelly.coax)
+The example [`sand-and-jelly.coax`](../../metaverse/engine/examples/sand-and-jelly.coax)
 drops a block of jelly and collapses two columns of sand against a wall:
 
-<!-- source: metaverse-engine/examples/sand-and-jelly.coax example -->
+<!-- source: metaverse/engine/examples/sand-and-jelly.coax example -->
 ```jai
 // The lowest particle's height and the mean height.
 Heights :: struct { low: f64; mean: f64; }
@@ -120,7 +120,7 @@ main :: () {
 Run it with:
 
 ```shell
-coax/bin/coax run metaverse-engine/examples/sand-and-jelly.coax
+coax/bin/coax run metaverse/engine/examples/sand-and-jelly.coax
 ```
 
 ```text
@@ -150,7 +150,7 @@ squat one runs about 17% short.
 The checks run with:
 
 ```shell
-coax/bin/coax test metaverse-engine/physics/sim/mpm.coax --library
+coax/bin/coax test metaverse/engine/physics/sim/mpm.coax --library
 ```
 
 They compare each material's stress with central differences of its energy,

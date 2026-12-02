@@ -56,7 +56,7 @@ analytic-plant learning profile. RB-07 is where it first becomes robot learning.
 | Checkpoint/interchange | `psionic/lib/checkpoint/record.coax`, `checkpoint/resume.coax`, `interchange.coax`, `onnx.coax`, `onnx-write.coax` | Core checkpoint holds at most 4,096 values; add versioned robotics companions, never repurpose tokenizer fields |
 | Small owned physical plant | `psionic/lib/physics/oscillator.coax`, its clock/replay/function companions | Useful collector/learner fixture, not a biped model or contact solver |
 | Control and supervision | `psionic/lib/robotics/panda-control.coax` and chapter 170's supervisor/clock components | Preserve the source-bound Panda profile while extracting only reusable interfaces |
-| Geometry/physics | `metaverse-engine/physics/sim/scene.coax`, `rigid.coax`, `broad.coax`, `narrow.coax`, `contact.coax` | Existing CPU components are partial; generic articulation and robot constraint/contact integration remain separate engine work |
+| Geometry/physics | `metaverse/engine/physics/sim/scene.coax`, `rigid.coax`, `broad.coax`, `narrow.coax`, `contact.coax` | Existing CPU components are partial; generic articulation and robot constraint/contact integration remain separate engine work |
 | Images and observations | `psionic/lib/pixels.coax`, `pixels-ir.coax`, `observe.coax` | Model-image preprocessing does not supply a calibrated physical depth sensor |
 | Evaluation and rows | `psionic/lib/suite.coax`, `noise.coax`, `verdict.coax`, `training-rows.coax` | Frozen task groups, exposure and three-way outcomes apply to actual robot trials |
 

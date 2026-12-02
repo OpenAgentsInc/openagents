@@ -105,7 +105,7 @@ This proposal extends [the components spec](../components/spec.md) and
 [the apps roadmap](../docs/apps/2026-11-10-apps-roadmap.md). It preserves
 [the context boundaries](../docs/architecture/contexts.md),
 [checked state](checked-state.md), and the published
-[realm host contract](../metaverse-engine/host/README.md). In particular,
+[realm host contract](../metaverse/engine/host/README.md). In particular,
 `aethyr-host-v1` retains its name, ABI and behavior. A Coax Native shell does
 not qualify a realm adapter merely by embedding it.
 
@@ -251,7 +251,7 @@ separately. A bounded Coax arena does not prove bounded total process memory.
 | Element semantics, layout, editing, skins and paint | Existing `components/` layers |
 | Platform lifecycle, windows, native controls, accessibility bridge and SDK calls | Existing `apps/shared/host/` adapters |
 | Web effects and DOM application | Existing `coax/web/` hosts |
-| World input, simulation, deeds, room authority and render/audio plans | Existing `metaverse-engine/` modules |
+| World input, simulation, deeds, room authority and render/audio plans | Existing `metaverse/engine/` modules |
 | Account, payments, agents and inference | Their existing contexts and shared libraries |
 | App build and drive orchestration | Coax tools under `coax/`, using existing build and driver entry points |
 
@@ -469,7 +469,7 @@ submission when unchanged; skipping application work additionally requires
 that no scheduled work is due. A vertex comparison alone does not prove that.
 
 Agent mode freezes UI/simulation scheduling before initialization. The pin
-comes from `metaverse-engine/agent/pin.coax` for engine consumers; ordinary
+comes from `metaverse/engine/agent/pin.coax` for engine consumers; ordinary
 apps use the same values through a shared lower-layer definition, moved or
 factored without introducing an app-to-engine dependency. The current pin is
 seed 13096, epoch 2026-01-01T00:00:00Z, en-US and UTC. Do not add another set

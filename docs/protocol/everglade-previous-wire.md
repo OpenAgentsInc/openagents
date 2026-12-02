@@ -1,8 +1,8 @@
 # The previous wires: a room speaks every version from production's page to its own
 
 Issue: [#13398](https://github.com/OpenAgentsInc/openagents/issues/13398).
-Code: `everglade/server/wire-prev.coax` (the rule and the room's hooks),
-`everglade/server/wire-prev-wire.coax` (the old frames' one codec).
+Code: `metaverse/everglade/server/wire-prev.coax` (the rule and the room's hooks),
+`metaverse/everglade/server/wire-prev-wire.coax` (the old frames' one codec).
 Profiles: `proto/verse/everglade-wire-prev-v5.json` and
 `everglade-wire-prev-v6.json`, one for each version served, each checked by
 `coax/web/tool.sh coax/web/room/wire-prev-profile.coax PROFILE`.
@@ -13,7 +13,7 @@ A room speaks its own session wire version (`WIRE_VERSION`) and every older
 one down to `WIRE_MIN`. A page speaks `WIRE_VERSION` alone.
 
 `WIRE_MIN` is the wire production's page speaks (`WIRE_LIVE` in
-`everglade/shared/everglade-wire.coax`), and never newer than the version
+`metaverse/everglade/shared/everglade-wire.coax`), and never newer than the version
 before `WIRE_VERSION`.
 
 A release moves its rooms before its page, and a page a player has open is the
@@ -44,12 +44,12 @@ a room seats the release before's pins for one release
 
 Do all of these in the commit that raises `WIRE_VERSION`:
 
-1. Raise `WIRE_VERSION` in `everglade/shared/everglade-wire.coax`. Leave
+1. Raise `WIRE_VERSION` in `metaverse/everglade/shared/everglade-wire.coax`. Leave
    `WIRE_LIVE` alone, so `WIRE_MIN` stays on production's wire.
-2. In `everglade/server/wire-prev-wire.coax`, add a constant for the new
+2. In `metaverse/everglade/server/wire-prev-wire.coax`, add a constant for the new
    version (as `WPREV_FAMILIARS :: 7`) and the codec for the frames the old
    wire had. Set `WPREV_UNDER` to the new version.
-3. In `everglade/server/wire-prev.coax`, add a branch to each hook for a seat
+3. In `metaverse/everglade/server/wire-prev.coax`, add a branch to each hook for a seat
    below the new version (`if w < WPREV_...`). Keep every older branch.
 4. Add `proto/verse/everglade-wire-prev-vN.json` for the version you leave
    behind and its row in `proto/registry.json`, and teach
@@ -128,9 +128,9 @@ seat and how each wire 6 request is read.
 
 Delete these with their writers once production's page speaks wire 7
 (`WIRE_LIVE` is 7): the frames' nine profiles and docs,
-`everglade/server/kit-wire.coax`, the old cases of `familiar-profile.coax`,
+`metaverse/everglade/server/kit-wire.coax`, the old cases of `familiar-profile.coax`,
 the `m2` and `u1` routes in `RM_WT_ROUTES`, and the room checks in
-`everglade/server/familiar.coax` that say `H 6`.
+`metaverse/everglade/server/familiar.coax` that say `H 6`.
 
 ## Wire 5 under wire 6 and after
 

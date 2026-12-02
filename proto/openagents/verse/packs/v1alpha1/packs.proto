@@ -7,7 +7,7 @@ package openagents.verse.packs.v1alpha1;
 // (and the same route under its first name, /api/verse/packs/<name>). One
 // codec, coax/lib/media/pack_session_wire.coax: verse_packs.c writes through
 // it (coax/web/api/packs-wire.coax, packs-wire.generated.c) and the native
-// host reads through it (metaverse-engine/host/private-pack.coax); the page
+// host reads through it (metaverse/engine/host/private-pack.coax); the page
 // host reads the same members in the browser. GET .../fetch/<sid> answers the
 // session's bytes, not JSON. A refusal is the API's ErrorReply
 // (openagents/api/v1alpha1/error.proto). Goldens:

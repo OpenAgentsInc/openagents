@@ -15,7 +15,7 @@ cxproc_pid_signal :: (pid: int, signal: int) -> int #foreign #effects(all);
 cxproc_pid_alive :: (pid: int) -> int #foreign #effects(all);
 cxproc_cmdline :: (pid: int, out: []u8) -> int #foreign #effects(all);
 
-FE_SOURCE :: "everglade/world/town-points.coax";
+FE_SOURCE :: "metaverse/everglade/world/town-points.coax";
 FE_NAME :: "door_ease";
 FE_CONSTANTS :: [3]string.["lo", "hi", "clamp"];
 FE_FILE :: 33554432;
@@ -83,11 +83,11 @@ ft_prepare :: (dir: string) -> int {
   if !p.ok || !fe_door_body(text[p.body..<p.end]) {tool_errln("fast-edit: unsupported baseline procedure");return 2;}
   if !ft_snapshot(dir,FE_SOURCE,text) {return 1;}
   prefix:[1]FeText;
-  helpers:[1048576]u8;hn:=fs_read("metaverse/grid.coax",helpers[..]);if hn<0 {return 1;}helper_source:=cast(string)helpers[0..<hn];
+  helpers:[1048576]u8;hn:=fs_read("metaverse/worlds/grid.coax",helpers[..]);if hn<0 {return 1;}helper_source:=cast(string)helpers[0..<hn];
   for c:FE_CONSTANTS {s:=fe_named(helper_source,c);if !s.ok {tool_errln("fast-edit: helper is not a complete declaration");return 2;}ft_add(prefix[..],helper_source[s.begin..<s.end]);ft_add(prefix[..],"\n");}
   // Both product load graphs, plus their compiler, seal the session's inputs.
   list:[1048576]u8;inputs:[4194304]u8;used:=0;file:[FE_FILE]u8;path:[1]FeText;hash:[64]u8;
-  for root:[8]string.["coax/web/room/room.coax","apps/metaverse-web/everglade.coax","everglade/shared/everglade-step.coax","metaverse/grid.coax","everglade/world/river.coax","everglade/npc/guard-guide-policy.coax","apps/metaverse-web/carriers/everglade5e.coax","coax/web/fast-edit.coax"] {
+  for root:[8]string.["coax/web/room/room.coax","metaverse/web/everglade.coax","metaverse/everglade/shared/everglade-step.coax","metaverse/worlds/grid.coax","metaverse/everglade/world/river.coax","metaverse/everglade/npc/guard-guide-policy.coax","metaverse/web/carriers/everglade5e.coax","coax/web/fast-edit.coax"] {
     argv:=[4]string.["coax/web/tool.sh","wasm-size","sources",root];
     list[0]=0;out:[1048576]u8;err:[4096]u8;r:=proc_run(argv[..],780000,out[..],err[..]);
     if r.status!=0 || r.cut {tool_errln("fast-edit: cannot enumerate complete source graph");return 1;}
@@ -100,7 +100,7 @@ ft_prepare :: (dir: string) -> int {
       if used+row[0].n>inputs.count {return 1;}for c:ft_text(row[..]) {inputs[used]=c;used+=1;}
     }
   }
-  for name:[16]string.["coax/web/fast-edit-policy.coax","coax/web/fast-edit-offer.coax","coax/web/fast-edit.coax","coax/web/fast-edit-native.c","coax/web/fast-edit-native.h","coax/web/fast-edit.js","coax/web/host.js","coax/web/room/room-host.c","coax/web/room/build.sh","coax/web/wasm.sh","coax/web/toolchain.sh","coax/platform/process-native.c","coax/platform/store-file-native.c","coax/platform/tool-native.c","coax/web/room/room-catalog.coax","apps/metaverse-web/realms/everglade/assets/everglade.pack"] {
+  for name:[16]string.["coax/web/fast-edit-policy.coax","coax/web/fast-edit-offer.coax","coax/web/fast-edit.coax","coax/web/fast-edit-native.c","coax/web/fast-edit-native.h","coax/web/fast-edit.js","coax/web/host.js","coax/web/room/room-host.c","coax/web/room/build.sh","coax/web/wasm.sh","coax/web/toolchain.sh","coax/platform/process-native.c","coax/platform/store-file-native.c","coax/platform/tool-native.c","coax/web/room/room-catalog.coax","metaverse/web/realms/everglade/assets/everglade.pack"] {
     k:=fs_read(name,file[..]);if k<0 || k>=file.count {return 1;}
     row:[1]FeText;ft_add(row[..],ft_sha(cast(string)file[0..<k],hash[..]));ft_add(row[..]," ");ft_add(row[..],name);ft_add(row[..],"\n");
     if used+row[0].n>inputs.count {return 1;}for c:ft_text(row[..]) {inputs[used]=c;used+=1;}
@@ -108,7 +108,7 @@ ft_prepare :: (dir: string) -> int {
   }
   // The resident SDK and C faces are part of the sealed program too. A
   // changed include or browser adapter requires an ordinary full rebuild.
-  for directory:[4]string.["coax/web","coax/web/room","metaverse/voice-host","apps/metaverse-web"] {
+  for directory:[4]string.["coax/web","coax/web/room","metaverse/worlds/voice-host","metaverse/web"] {
     entries:[1]FsList;total:=fs_list(directory,entries[..]);if total<0 {return 1;}
     for i:0..<total {
       entry:=fs_entry(entries[..],i);
@@ -260,7 +260,7 @@ ft_verify :: (dir: string) -> int {
   hashes:[64]u8;_:=ft_sha(cast(string)source[0..<n],hashes[..]);
   handles:[2]int;done:[2]bool;statuses:[2]int;started:=proc_now_ms();
   for i:0..<2 {
-    root:=ifx i==0 then "coax/web/room/room.coax" else "apps/metaverse-web/carriers/everglade5e.coax";
+    root:=ifx i==0 then "coax/web/room/room.coax" else "metaverse/web/carriers/everglade5e.coax";
     path:[1]FeText;ft_add(path[..],dir);ft_add(path[..],"/source/");ft_add(path[..],root);
     timings:[1]FeText;ft_add(timings[..],dir);ft_add(timings[..],ifx i==0 then "/room-check.json" else "/page-check.json");
     argv:=[8]string.["coax/bin/coax","check",ft_text(path[..]),"--library","--timings",ft_text(timings[..]),"--run-steps","128000"];

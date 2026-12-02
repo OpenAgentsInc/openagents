@@ -73,12 +73,12 @@ In production today:
 - **Presence and Lobby.** Realms on the web post their position over HTTP to
   [coax/web/api/room.c](../../coax/web/api/room.c), which answers with the
   others from SQL. Fairy Forest
-  ([fairyroom.coax](../../apps/metaverse-web/fairy/fairyroom.coax)) posts every
+  ([fairyroom.coax](../../metaverse/web/fairy/fairyroom.coax)) posts every
   0.25 seconds and draws the ten nearest others.
   [coax/web/presence-pair.coax](../../coax/web/presence-pair.coax) runs
   two headless Chromes and fails when either sees the other move later
   than its millisecond budget. In addition, the **GameBuilder Nostr Lobby**
-  (`#14045`, [`gamebuilder/core/lobby.coax`](../../gamebuilder/core/lobby.coax))
+  (`#14045`, [`metaverse/gamebuilder/core/lobby.coax`](../../metaverse/gamebuilder/core/lobby.coax))
   runs live over `wss://relay.openagents.com` using NIP-42 AUTH, NIP-38 kind
   `30315` presence (`150 s` expiration), kind `42` lobby chat (`6 h`
   expiration), and NIP-56 kind `1984` reports.
@@ -746,8 +746,8 @@ equivalent:
 
 ## What is not built yet
 
-- The OpenAgents Metaverse Engine's rooms and presence (`metaverse-engine/net/room.coax` and
-  `metaverse-engine/net/presence.coax`, Metaverse Engine chapter 49), and any realm that
+- The OpenAgents Metaverse Engine's rooms and presence (`metaverse/engine/net/room.coax` and
+  `metaverse/engine/net/presence.coax`, Metaverse Engine chapter 49), and any realm that
   publishes or reads NIP-MV frames.
 - Presence measured over real sockets: the example's 40 ms hops are an
   assumption. `presence-pair.coax` measures the HTTP path today; it was

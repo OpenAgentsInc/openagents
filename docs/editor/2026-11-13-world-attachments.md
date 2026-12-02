@@ -57,7 +57,7 @@ A **Files** pane, opened from the bar beside Assets, built from the kit:
 `/projects/SLUG` lists the project's own attachments too, for members: at the
 page's right, each with its note, kind, size and tags, and what the project
 holds against its limits
-(`apps/metaverse-web/project-files-web.coax`).
+(`metaverse/web/project-files-web.coax`).
 
 ## For agents
 
@@ -114,8 +114,8 @@ opens the right file and answers from it.
   `.../files/done` reads the object back, checks its size, hash and first
   bytes, and attaches it, or deletes it. The lists are rows of
   `verse.attachment_lists` (migration 0184). On the dev server the same
-  shared code (`metaverse-engine/editor/file-store.coax`) keeps the lists and
-  bytes under `apps/metaverse-web/build/.worlds`, and takes a file whole or
+  shared code (`metaverse/engine/editor/file-store.coax`) keeps the lists and
+  bytes under `metaverse/web/build/.worlds`, and takes a file whole or
   in parts. The wire is `docs/protocol/world-files-v1.md`.
 - **The pane.** The pin is a card at the top of the Things pane, so the image
   stays beside the scene while the Files pane is closed. Pins last for the
@@ -134,7 +134,7 @@ opens the right file and answers from it.
 
 ## How it was checked
 
-On a dev server (`coax/web/serve.sh apps/metaverse-web`), the eight images
+On a dev server (`coax/web/serve.sh metaverse/web`), the eight images
 from the Concept art folder and a Markdown note about the raiders' garage
 were attached to Splice: seven images and the note by `openagents realm
 attach`, and one image ("City") by a headless drop on the pane

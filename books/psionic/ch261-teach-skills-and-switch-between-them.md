@@ -85,7 +85,7 @@ statistical physical repeatability.
 
 Reuse the existing [Panda supervisor concepts](ch170-close-the-simulated-control-loop.md)
 through a deliberate generalized interface, preserving its old profile.
-The engine's [animation graph](../../metaverse-engine/character/graph.coax)
+The engine's [animation graph](../../metaverse/engine/character/graph.coax)
 can display skill state but must not decide motor authority. Shared UI and
 agent capabilities display/propose cues above the local supervisor.
 

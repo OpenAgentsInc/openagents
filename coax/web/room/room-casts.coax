@@ -1,6 +1,6 @@
-#load "../../../metaverse-engine/core/ids.coax";
+#load "../../../metaverse/engine/core/ids.coax";
 // What is left of v1's cast queue in the room (GitHub #12790; its rules, docs/metaverse/2026-11-04-everglade-cast-rules.md):
-// Everglade II casts go through everglade/server/casts.coax eg_e2_cast, so the queue's phases left with
+// Everglade II casts go through metaverse/everglade/server/casts.coax eg_e2_cast, so the queue's phases left with
 // v1 (#13267). Kept: the world's harm each tick, the line-of-sight questions the host's world answers
 // (rm_eg_sights, rm_eg_sight, rm_eg_sight_is: Everglade II's aid, familiar and monsters ask them), and
 // the test rooms.
@@ -26,7 +26,7 @@ rm_eg_sight_is :: (v: [] RmServer, k: int, q: int, clear: bool) #export_c #effec
 
 // What the rooms have scheduled (the agent clock's `clock settle`, #13096): a moment of its own still to
 // come. v1's queued casts were the only such; Everglade II's casts resolve on the tick they are heard
-// (everglade/server/casts.coax), so there are none.
+// (metaverse/everglade/server/casts.coax), so there are none.
 rm_scheduled :: (v: [] RmServer) -> int #export_c #effects(all) { return 0; }
 // Each tick, before the rules' step: the world's harm (a guard's blade, a fall), after the heals.
 rc_tick_first :: (v: [] RmServer, k: int) {

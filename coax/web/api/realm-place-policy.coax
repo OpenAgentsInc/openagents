@@ -1,7 +1,7 @@
 // A realm's placed things (COAX.md "Where API rules go", #13514): whether a `spawn` or a `despawn` of a
 // realm's world may stand. These were verse.realm_spawn's and verse.realm_despawn's rules in plpgsql
 // (migrations/0190_realm_places.sql); migration 0193 leaves SQL only the rows' writes (verse.realm_thing_add,
-// verse.realm_thing_mark). metaverse/edit/realm-world.coax reads the facts from the realm's spec and asks
+// verse.realm_thing_mark). metaverse/worlds/edit/realm-world.coax reads the facts from the realm's spec and asks
 // here for each edit of a batch, in order, so a batch's own earlier edits count; worlds.c carries out what
 // is taken, and a refusal takes the whole batch back. Placing on a realm's page goes through the same
 // world edits (#13514), so these are the only rules for a placed thing.

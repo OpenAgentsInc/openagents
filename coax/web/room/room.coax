@@ -1,15 +1,15 @@
-#run_steps 250000000;   // secp256k1's tables: the seat ticket's v5 check (metaverse-engine/session/seat-ticket.coax, #13260)
-#load "../../../metaverse-engine/core/ids.coax";
-#load "../../../everglade/shared/everglade-handles.coax";
+#run_steps 250000000;   // secp256k1's tables: the seat ticket's v5 check (metaverse/engine/session/seat-ticket.coax, #13260)
+#load "../../../metaverse/engine/core/ids.coax";
+#load "../../../metaverse/everglade/shared/everglade-handles.coax";
 #load "room-handles.coax";
 // The room server's decisions: which room a WebSocket's path names, who sits where, each realm's
 // tick and what each player hears. Two kinds of room share one host: the relay's rooms for any game
 // (room-relay.coax), Everglade II's among them, whose rooms the server simulates (room-everglade.coax,
-// everglade/server/), and the games that host their own rooms on their own paths, each behind the one
+// metaverse/everglade/server/), and the games that host their own rooms on their own paths, each behind the one
 // registration in room-games.coax, which names them. Up to CONNS sockets.
 //
 // room-host.c moves the bytes: TCP, the RFC 6455 handshake and frames
-// (metaverse/voice-host/ws.c), and the clock. It calls the exports here and
+// (metaverse/worlds/voice-host/ws.c), and the clock. It calls the exports here and
 // sends what they write. (The Coax WebSocket server, coax/lib/net/ws_server.coax,
 // is #authority, and an authority file runs every loaded check on every
 // build within 20,000,000 steps; the games' physics checks run longer, so the
@@ -18,48 +18,48 @@
 //   coax/web/room/build.sh && coax/web/room/bin/room --port 8830
 #load "room-relay.coax";
 #load "room-games.coax";   // the games on their own paths, behind one registration (#13347)
-#load "../../../everglade/server/battle.coax";   // Everglade II's battle: its layout and step over the SRD engine (#13346)
-#load "../../../everglade/shared/everglade-wire.coax";
-#load "../../../metaverse-engine/session/compat.coax";   // sessions pinned to a build (#12839)
-#load "../../../metaverse-engine/session/lifecycle.coax";   // the room's side of the session lifecycle: what it takes, how long it holds a seat (#12856)
-#load "../../../metaverse-engine/session/travel.coax";   // one owner per character (its fence, control.coax) and travel's admission (#12834, #12850, #12845)
-#load "../../../metaverse-engine/net/profile.coax";   // each realm's timing, trust, durability and fairness (#12845)
-#load "../../../metaverse-engine/net/realm.coax";
-#load "../../../metaverse-engine/net/command.coax";
-#load "../../../metaverse-engine/net/session.coax";
-#load "../../../metaverse-engine/net/diagnostics.coax";
-#load "../../../metaverse-engine/net/transport.coax";   // WebSocket or WebTransport: the channel each frame goes on (#13176)
-#load "../../../metaverse-engine/session/party.coax";   // a party's rules: who shows to whom (#12852, #12845)
+#load "../../../metaverse/everglade/server/battle.coax";   // Everglade II's battle: its layout and step over the SRD engine (#13346)
+#load "../../../metaverse/everglade/shared/everglade-wire.coax";
+#load "../../../metaverse/engine/session/compat.coax";   // sessions pinned to a build (#12839)
+#load "../../../metaverse/engine/session/lifecycle.coax";   // the room's side of the session lifecycle: what it takes, how long it holds a seat (#12856)
+#load "../../../metaverse/engine/session/travel.coax";   // one owner per character (its fence, control.coax) and travel's admission (#12834, #12850, #12845)
+#load "../../../metaverse/engine/net/profile.coax";   // each realm's timing, trust, durability and fairness (#12845)
+#load "../../../metaverse/engine/net/realm.coax";
+#load "../../../metaverse/engine/net/command.coax";
+#load "../../../metaverse/engine/net/session.coax";
+#load "../../../metaverse/engine/net/diagnostics.coax";
+#load "../../../metaverse/engine/net/transport.coax";   // WebSocket or WebTransport: the channel each frame goes on (#13176)
+#load "../../../metaverse/engine/session/party.coax";   // a party's rules: who shows to whom (#12852, #12845)
 #load "room-interest.coax";   // who may receive what, each tick (#12789)
 #load "room-input-policy.coax";
 #load "room-blocks.coax";     // and who each seat blocks
 #load "room-everglade.coax";
 #load "room-wt.coax";   // the seats on WebTransport: state as one datagram a tick, outcomes on streams (#13176)
 #load "room-casts.coax";   // casts under latency: their phases and a tick's order (#12790)
-#load "../../../everglade/shared/cast-limits.coax";
+#load "../../../metaverse/everglade/shared/cast-limits.coax";
 #load "room-sky.coax";
-#load "../../../metaverse-engine/session/room-report.coax";   // the reports a shard and the API exchange: the one codec (Protocol E8, #13250)
-#load "../../../metaverse-engine/session/player-answers.coax";   // the local API stand-in's bodies (room-dev.coax): the one writer (Protocol E11, #13250)
+#load "../../../metaverse/engine/session/room-report.coax";   // the reports a shard and the API exchange: the one codec (Protocol E8, #13250)
+#load "../../../metaverse/engine/session/player-answers.coax";   // the local API stand-in's bodies (room-dev.coax): the one writer (Protocol E11, #13250)
 #load "room-ticket.coax";
 #load "room-write.coax";   // this shard's own write key (#13260)
 #load "room-crash.coax";   // the crash report this shard posts after a crash (#13298)
 #load "room-vitals.coax";
 #load "room-checkpoint.coax";
-#load "../../../everglade/server/aid.coax";
-#load "../../../everglade/server/familiar.coax";
-#load "../../../metaverse-engine/ai/steer.coax";   // the engine's NPC navigation and steering (#13074)
-#load "../../../everglade/server/guard.coax";   // Everglade II's path guard
-#load "../../../everglade/server/admin.coax";   // Everglade II's admin mode: a local room's only (--dev on 127.0.0.1)
-#load "../../../everglade/server/creatures.coax";   // Everglade II's wolves and goblins
-#load "../../../everglade/shared/archery.coax";   // Everglade II's ground and bodies for an arrow, the page's too (#13157)
-#load "../../../metaverse-engine/net/projectile.coax";   // projectiles over a room: the launch, the flight, the end, the bodies' past
-#load "../../../everglade/server/riding.coax";   // riding: the zone's mounts, their step, asks and rows (#13268)
-#load "../../../everglade/server/arrows.coax";   // Everglade II's arrows: the room flies each one
-#load "../../../everglade/server/range-wire.coax";   // the Archery Range's tally: what each arrow on it scored, told to its archer (#13507)
+#load "../../../metaverse/everglade/server/aid.coax";
+#load "../../../metaverse/everglade/server/familiar.coax";
+#load "../../../metaverse/engine/ai/steer.coax";   // the engine's NPC navigation and steering (#13074)
+#load "../../../metaverse/everglade/server/guard.coax";   // Everglade II's path guard
+#load "../../../metaverse/everglade/server/admin.coax";   // Everglade II's admin mode: a local room's only (--dev on 127.0.0.1)
+#load "../../../metaverse/everglade/server/creatures.coax";   // Everglade II's wolves and goblins
+#load "../../../metaverse/everglade/shared/archery.coax";   // Everglade II's ground and bodies for an arrow, the page's too (#13157)
+#load "../../../metaverse/engine/net/projectile.coax";   // projectiles over a room: the launch, the flight, the end, the bodies' past
+#load "../../../metaverse/everglade/server/riding.coax";   // riding: the zone's mounts, their step, asks and rows (#13268)
+#load "../../../metaverse/everglade/server/arrows.coax";   // Everglade II's arrows: the room flies each one
+#load "../../../metaverse/everglade/server/range-wire.coax";   // the Archery Range's tally: what each arrow on it scored, told to its archer (#13507)
 
-#load "../../../everglade/server/rest.coax";   // Everglade II rests, room-authoritative on the shared rules (#13046)
+#load "../../../metaverse/everglade/server/rest.coax";   // Everglade II rests, room-authoritative on the shared rules (#13046)
 #load "room-control.coax";
-#load "../../../metaverse-engine/session/moderation.coax";   // moderation's rules and its one codec (#13302)
+#load "../../../metaverse/engine/session/moderation.coax";   // moderation's rules and its one codec (#13302)
 #load "room-mod.coax";   // a moderator's commands, logged before they are done
 #load "room-items.coax";   // loot, quests and what is worn: the room's ledger operations (#13291, #13292)
 #load "background-budget.coax";
@@ -67,12 +67,12 @@
 #load "tests/travel-combat.coax" #test;   // what a fight left on a character crosses with it (#13282)
 #load "native-local-policy.coax";
 #load "room-directory.coax";
-#load "../../../everglade/shared/player-name.coax";   // a chosen name's shape, as the API's (the dev stand-in's player/name)
+#load "../../../metaverse/everglade/shared/player-name.coax";   // a chosen name's shape, as the API's (the dev stand-in's player/name)
 #load "../api/checkpoint-policy.coax";   // the API's checkpoint ordering, which the dev stand-in's store keeps too (#13057)
 #load "room-dev.coax";
 #load "room-stats.coax";   // what the server counts of its own work, for the admins' room view (#12791)
 #load "room-work.coax";
-#load "../../../metaverse-engine/net/latency.coax";
+#load "../../../metaverse/engine/net/latency.coax";
 #load "room-latency.coax";
 
 CONNS :: 512;
@@ -120,21 +120,21 @@ RmServer :: struct {
   dir: RmDirectory;                      // what it last told the API's instance directory
   drain: bool;                           // draining: no new seats, the directory told (room-directory.coax rm_drain_ask, #12797)
   dir_gen: bool;                         // the directory report names this process's generation (OA_ROOM_DIR_GEN=1, #12797)
-  evc: RmEvents;                         // the realm's XP reward dial (everglade/server/progress.coax)
-  ev: [EG_ROOMS] EvRoom;                 // each everglade room's XP, rises and rests (everglade/server/progress.coax)
+  evc: RmEvents;                         // the realm's XP reward dial (metaverse/everglade/server/progress.coax)
+  ev: [EG_ROOMS] EvRoom;                 // each everglade room's XP, rises and rests (metaverse/everglade/server/progress.coax)
   dev: RmDev;                            // --dev: the API's stand-in for local development (room-dev.coax)
-  adm: RmE2Admin;                        // Everglade II's admin lines, a local room's only (everglade/server/admin.coax)
+  adm: RmE2Admin;                        // Everglade II's admin lines, a local room's only (metaverse/everglade/server/admin.coax)
   mod: RmMod;                            // moderators' commands and their log's outbox (room-mod.coax, #13302)
   itm: RmItems;                          // the content tables, each seat's character and the ledger's outbox (room-items.coax, #13291)
   st: RmStats;                           // refusals and rejoins, for the room view (room-stats.coax)
   trv: RmTravels;                        // journeys from one room to another in flight (room-travel.coax)
-  e2land: [] E2MoveGround;               // Everglade II's planting, room-world.c's (everglade/server/arrows.coax rm_e2_land)
-  zoo: [1] E2Zoo;                        // the creatures a room's monsters and guard are, from the content tables (everglade/server/creatures.coax, #13293)
-  nav: [1] E2NavShared;                  // the navigation pages every Everglade room shares, and their builder (everglade/server/nav.coax, #13281)
-  scr: [] EgScripts;                     // each Everglade room's realm scripts: the host's memory, only when a release names scripts (everglade/server/scripts.coax, #13467)
+  e2land: [] E2MoveGround;               // Everglade II's planting, room-world.c's (metaverse/everglade/server/arrows.coax rm_e2_land)
+  zoo: [1] E2Zoo;                        // the creatures a room's monsters and guard are, from the content tables (metaverse/everglade/server/creatures.coax, #13293)
+  nav: [1] E2NavShared;                  // the navigation pages every Everglade room shares, and their builder (metaverse/everglade/server/nav.coax, #13281)
+  scr: [] EgScripts;                     // each Everglade room's realm scripts: the host's memory, only when a release names scripts (metaverse/everglade/server/scripts.coax, #13467)
   scr_rows: EgsRows;                     // the scripts the release names, by its scripts table's rows
   dice_pool: [1] RsDice;                 // where each room's rules' dice come from: the host's OS random key (rm_dice_key, #13258); never on the wire
-  // a zone of more than EG_SEATS seats (everglade/server/seats.coax eg_zone_use, #13275): its battle's creatures and squares,
+  // a zone of more than EG_SEATS seats (metaverse/everglade/server/seats.coax eg_zone_use, #13275): its battle's creatures and squares,
   // the zone's storage as its seats are (EgRoom.seat); none in a process of rooms
   zone_c: [] RsCreature; zone_occ: [] int;
 }
@@ -340,7 +340,7 @@ rm_left :: (v: [] RmServer, conn: int) #export_c #effects(all) {
   if v[0].conns[conn].live && v[0].conns[conn].relay >= 0 { rl_left(v, conn); }
   v[0].conns[conn] = RmConn.{};
 }
-// The realms this server runs, each by its own profile (metaverse-engine/net/profile.coax) on the host's one beat:
+// The realms this server runs, each by its own profile (metaverse/engine/net/profile.coax) on the host's one beat:
 // the games on their own paths step on realm 0's (room-games.coax rm_games_beat: every beat, two
 // physics steps each, 120 Hz). Everglade steps every other beat, its seats earning
 // their steps by the clock (rm_eg_begin), and its progression waits for the API's receipts

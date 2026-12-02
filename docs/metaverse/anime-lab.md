@@ -63,7 +63,7 @@ mic ─► voice host ─► words ─► director (decision model) ─► direc
 ### 1. Speech to text: the voice host on Psionic
 
 - The page's voice path is the one Everglade's voice edits use
-  (`apps/metaverse-web/old/v1/everglade-voice.coax`, `coax/web/voice.js`): hold to
+  (`metaverse/web/old/v1/everglade-voice.coax`, `coax/web/voice.js`): hold to
   talk (action 7 "on"), let go to end the turn ("end"), the voice host
   sends the final words back as message 50 `heard|WORDS`.
 - The voice host runs speech to text on Psionic's Whisper
@@ -86,7 +86,7 @@ mic ─► voice host ─► words ─► director (decision model) ─► direc
 The words never reach the engine. A decision model reads them and answers
 typed questions over a fixed catalogue with bounded fields, the way
 Everglade's voice edits and the Sandbox's set pieces already do
-(`coax/web/api/npc.c`, `metaverse/setpiece.coax`), and the page checks the
+(`coax/web/api/npc.c`, `metaverse/worlds/setpiece.coax`), and the page checks the
 answer again against the same catalogue before anything plays.
 
 - **The state it sees:** the cast on stage (names, archetypes, where each
@@ -178,8 +178,8 @@ version:
   cut lands inside an action's anticipation, a close-up holds at least
   0.6 s, a flash cut is three white frames.
 - **The engine plays it** with the pieces that exist: camera flights
-  (`metaverse-engine/cam/cinematic.coax`), the cast and its clips (`metaverse/cast.coax`),
-  particles (`metaverse-engine/render/particles.coax`) and the anime style's lines, flats,
+  (`metaverse/engine/cam/cinematic.coax`), the cast and its clips (`metaverse/worlds/cast.coax`),
+  particles (`metaverse/engine/render/particles.coax`) and the anime style's lines, flats,
   speed lines and impact frames.
 - **The same document renders offline** at any size: `openagents labs anime
   render take.anime take.mp4 --size 1920x1080` drives the page's
@@ -220,7 +220,7 @@ prop, a costume), never blocks the scene.
 
 ## The demo
 
-`apps/metaverse-web/animelab.coax` implements the recorded demo.
+`metaverse/web/animelab.coax` implements the recorded demo.
 `/realms/anime-lab?stage=direct` plays a simulated directing session: a
 recorded list of spoken lines, each arriving at the time a person would
 have said it (the voice is simulated; the words, their timing and the
@@ -232,7 +232,7 @@ three hooded figures and a dark lord.
 
 Built (A2), November 2:
 
-- **The director** is `metaverse-engine/anime/director.coax`: the catalogue (the
+- **The director** is `metaverse/engine/anime/director.coax`: the catalogue (the
   table above, plus `hesitant` among the feelings), `anime_read` holding
   each of the decision model's answers (one flat JSON object a direction,
   catalogue words and a confidence `p`, as the typed selector returns them)
@@ -244,16 +244,16 @@ Built (A2), November 2:
   0.5 nothing plays, 0.5 to 0.85 plays with a "did you mean" chip. When a
   direction's subject is off the shot the engine adds its own framing
   (marked ENGINE in the caption). Its checks cover all of that.
-- **The stage** is `metaverse-engine/anime/stage.coax`: the timeline at a moment t
+- **The stage** is `metaverse/engine/anime/stage.coax`: the timeline at a moment t
   (poses blended, the cast's wind-up and release, feelings, who has
   entered, spells in flight and their bursts, smoke, rubble, the breach,
   the draw-in's phases, the frame's flash, impact frame, speed lines and
-  shake), and the camera, each shot's move flown with `metaverse-engine/cam/cinematic.coax`.
+  shake), and the camera, each shot's move flown with `metaverse/engine/cam/cinematic.coax`.
   The engine's own reactions are named there: the heroes turn to face what
   appears behind them, everyone recoils from a huge impact, whoever walks
   on from behind comes out of smoke.
-- **The realm** is `apps/metaverse-web/animelab.coax` (with
-  `animelab-cast.coax`, `animelab-world.coax`, `metaverse-engine/render/cel-mesh.coax`,
+- **The realm** is `metaverse/web/animelab.coax` (with
+  `animelab-cast.coax`, `animelab-world.coax`, `metaverse/engine/render/cel-mesh.coax`,
   `animelab-style.coax`, `gpu/animelab.coax`): Skyreach Academy's
   courtyard at dusk in the action variant, the cast built from primitives
   with anime faces whose marks change with the feeling, the effects, the

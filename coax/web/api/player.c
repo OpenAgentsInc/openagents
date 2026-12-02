@@ -63,7 +63,7 @@
 #include "moderation-policy.generated.h"
 #include "character-policy.generated.h"
 #include "player-wire.generated.h"
-#include "ticket-sign.generated.h"   /* the room reports' readers (metaverse-engine/session/room-report.coax, #13250) */
+#include "ticket-sign.generated.h"   /* the room reports' readers (metaverse/engine/session/room-report.coax, #13250) */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -230,7 +230,7 @@ static const char *legacy(const char *path) {
   return NULL;
 }
 
-/* metaverse-engine/session/moderation.coax's answers (#13302) */
+/* metaverse/engine/session/moderation.coax's answers (#13302) */
 #define MOD_OK 0
 #define MOD_SELF 2
 #define MOD_KICK 3
@@ -239,14 +239,14 @@ static const char *legacy(const char *path) {
 #define MOD_KIND_MUTE 2
 #define MOD_KIND_BAN 3
 // A seat ticket (#12712, spec 4.4): who the X-Verse-Player key is, for one room's socket, for
-// TICKET_MS. metaverse-engine/session/seat-ticket.coax writes every byte of it (docs/protocol/everglade-session-v7.md
+// TICKET_MS. metaverse/engine/session/seat-ticket.coax writes every byte of it (docs/protocol/everglade-session-v7.md
 // "The seat ticket"): v5 signed with OA_ROOM_TICKET_SIGNING_KEY (#13260), else v2/v3, or the v4 envelope
 // around one, under OA_ROOM_TICKET_KEY's HMAC (#13248). coax/web/room/room-ticket.coax reads and checks it.
 // The name is verse.player_name's, the one chat, presence and the inbox show too
 // (migrations/0116_one_player_name.sql), kept to letters, digits, spaces, '-' and '_', 24 at most.
 int room_write_signed(const request *q, const char *purpose, const char *body, size_t n);   /* rooms.c (#13260) */
 #define TICKET_MS 600000
-/* seat ticket v5's one writer (ticket-sign-unit.c, metaverse-engine/session/seat-ticket.coax; #13260) */
+/* seat ticket v5's one writer (ticket-sign-unit.c, metaverse/engine/session/seat-ticket.coax; #13260) */
 bool stk_secret_c(const char *text, unsigned char out[32]);
 size_t stk_write_c(const unsigned char secret[32], const char *pid, int acct, const char *name, const char *room, int shard,
                    long long expires, int hp, int xp, int wanted, long long owner, const char *ext, int profile, const char *saved,
@@ -255,7 +255,7 @@ size_t stk_write_c(const unsigned char secret[32], const char *pid, int acct, co
 size_t stk_hmac_write_c(const char *key, const char *pid, int acct, const char *name, const char *room, int shard,
                         long long expires, int hp, int xp, int wanted, long long owner, int envelope, const char *saved,
                         char *out, size_t cap);
-/* the EXT's class and level (metaverse-engine/session/seat-class.coax, #13259) */
+/* the EXT's class and level (metaverse/engine/session/seat-class.coax, #13259) */
 size_t stk_class_ext_c(const char *klass, int xp, int start, char *out, size_t cap);
 static size_t ticket_name(char *out, size_t cap, const char *in) {
   size_t m = 0;
@@ -346,7 +346,7 @@ fail:
 // ticket's class and level are then the record's. 1 kept (rec holds it), 0 none for this player (its
 // identity is not a record's: the ticket signs as before), -1 the database failed.
 /* The characters' levelled event (#13319, migrations/0176): when a stored record's level rose, its row in
-   the characters' outbox, in the caller's transaction (everglade/model/events.coax ev_levelled decides).
+   the characters' outbox, in the caller's transaction (metaverse/everglade/model/events.coax ev_levelled decides).
    before: the record as it was stored ("" none). False when the database failed. */
 static bool character_outbox(PGconn *db, const char *who, const char *before, const char *after) {
   int64_t level = ev_levelled((coax_string){before, (int64_t)strlen(before)}, (coax_string){after, (int64_t)strlen(after)});
@@ -396,7 +396,7 @@ fail:
 static void room_ticket(const request *q, PGconn *db, const char *key, bool site, const char *room, const char *body) {
   if (strcmp(q->method, "POST")) { api_error(q->fd, 405, "POST a ticket"); return; }
   const char *secret = getenv("OA_ROOM_TICKET_KEY");
-  /* v5 (#13260, metaverse-engine/session/seat-ticket.coax; docs/deployment/room-keys.md): set, the API signs with this
+  /* v5 (#13260, metaverse/engine/session/seat-ticket.coax; docs/deployment/room-keys.md): set, the API signs with this
      private key (64 hex) and rooms check with its public key only. Unset, v2/v3/v4 under OA_ROOM_TICKET_KEY. */
   const char *signing = getenv("OA_ROOM_TICKET_SIGNING_KEY");
   unsigned char v5_key[32]; bool v5 = signing && signing[0];
@@ -605,7 +605,7 @@ static void room_ticket(const request *q, PGconn *db, const char *key, bool site
       xp = (int)character_xp(rc); start = (int)character_floor(rc);
     }
   }
-  /* the ticket, every byte of it metaverse-engine/session/seat-ticket.coax's (ticket-sign-unit.c). HP, XP, WANTED and the
+  /* the ticket, every byte of it metaverse/engine/session/seat-ticket.coax's (ticket-sign-unit.c). HP, XP, WANTED and the
      owner generation ride in its HP field (the WANTED level the room saved, #12794: the room seats it wanted). */
   char ticket[4097];
   bool unclassed = false;
@@ -743,7 +743,7 @@ static void room_state(const request *q, PGconn *db, const char *key, const char
 // A database failure is a 500 with no receipt: the room sends the post again, and the lines already
 // applied answer d. AT is when the room changed the values; it orders HP and WANTED, and is taken
 // within the outbox's 15 minutes before the post's time.
-// The room reports' codec (metaverse-engine/session/room-report.coax, through ticket-sign-unit.c): the receipts
+// The room reports' codec (metaverse/engine/session/room-report.coax, through ticket-sign-unit.c): the receipts
 // this file answers a room's vitals post and checkpoint post with (Protocol E7 and E8, #13250), and the
 // vitals post's readers (room_report_vitals_head_read, room_report_vitals_line_read): they take from every
 // text what sscanf took here before, and this file keeps only what it does with the values.
@@ -796,7 +796,7 @@ static void room_vitals_receipt(const request *q, PGconn *db, coax_string post, 
 // hex HMAC-SHA256 of the body), within two minutes of now. Each seat's HP is kept by who the
 // player is, unless a newer one is already kept.
 // The inventory and reward ledger (#12849, migrations/0130_item_ledger.sql; #13291): one operation, signed
-// with the shard's write key, as everglade.item-op.v1 (everglade/model/item-op.coax,
+// with the shard's write key, as everglade.item-op.v1 (metaverse/everglade/model/item-op.coax,
 // docs/protocol/everglade-item-op-v1.md): {id, op, pid, gen, ver, item, to, kind, sent} and a claim on the
 // character's record; the answer is the ledger's status and the character as the store now has it.
 // Game items only.
@@ -820,7 +820,7 @@ static bool room_write_owner(const request *q, PGconn *db, int signer, const cha
 }
 // The item ledger's route (#13318, docs/decisions/0006-item-ledger-rules-in-coax.md): SQL keeps the
 // rows, locks (one writer an operation ID, the item, then the inventories in one order), keeps each
-// ID once and writes the outbox; item-policy.coax (metaverse-engine/session/ledger.coax's rules) decides.
+// ID once and writes the outbox; item-policy.coax (metaverse/engine/session/ledger.coax's rules) decides.
 #define ITEM_GO (-1)       /* ledger.coax LEDGER_GO: a new ID, in time */
 #define ITEM_REPLAY (-2)   /* ledger.coax LEDGER_REPLAY: answer the ID's record */
 #define ITEM_OK 0          /* ledger.coax LEDGER_OK */
@@ -858,7 +858,7 @@ static bool item_view(PGconn *db, const char *who, char *rec, size_t rec_cap, ch
   PQclear(r);
   return true;
 }
-/* The answer, every byte of it everglade/model/item-op.coax's (io_answer). */
+/* The answer, every byte of it metaverse/everglade/model/item-op.coax's (io_answer). */
 static void item_answer(const request *q, PGconn *db, const char *who, int64_t status, const char *item, bool replay) {
   char rec[4097], kinds[512], out[8193];
   long long ver = 0;
@@ -1227,7 +1227,7 @@ static void room_control(const request *q, PGconn *db) {
   free(out);
 }
 // Moderation (#13302; docs/protocol/moderation-v1.md, migrations/0170_moderation.sql). The rules and the
-// record's codec are Coax's (moderation-policy.coax over metaverse-engine/session/moderation.coax); this reads the
+// record's codec are Coax's (moderation-policy.coax over metaverse/engine/session/moderation.coax); this reads the
 // facts and writes what they answer. Every action a moderator takes is one row of verse.mod_log, which
 // no one can change, written in the same statement as the ban, mute or kick it sets or lifts.
 typedef struct { int verb; long long until; char outcome[12]; char pid[48]; bool logged; } mod_done;

@@ -1,6 +1,6 @@
 # Everglade II's flyover (coax/web/flyover.coax, GitHub #13303): one line a key,
 #   seconds   eye x y z   looked-at x y z   (metres, world space; the path runs from the glade at z 0
-#   north to the clearing at z -470, everglade/world/forest.coax e2_road_x)
+#   north to the clearing at z -470, metaverse/everglade/world/forest.coax e2_road_x)
 # It rises out of the glade, drops into the woods and follows the path low between the trees (the
 # cells streaming in ahead, the shadow tiles redrawn as the eye moves), comes out over the
 # clearing, then turns and climbs to look back down the whole path: every kit piece the zone

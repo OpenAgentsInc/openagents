@@ -137,7 +137,7 @@ don't leave its queue full (d14d704b62, chapter 89).
 
 What remains for a shared multiplayer engine, beyond Everglade, is tracked
 under the roadmap #12833: one owner per character (#12834), pinned releases
-(#12839), the shared `metaverse-engine/net` contracts (#12845), streamed cells
+(#12839), the shared `metaverse/engine/net` contracts (#12845), streamed cells
 (#12847), checkpoints (#12848), handoff (#12850), adjacent owners (#12851),
 NPC senses and navigation (#12854), model decisions (#12855), one host
 lifecycle (#12856), accessibility (#12857) and a WebTransport experiment

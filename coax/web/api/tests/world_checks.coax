@@ -3,7 +3,7 @@
 // Postgres and API. Who may write (an admin, signed), the revision fence (409), a refusal in words
 // naming the zone (422), the undo log, ORIGINAL, one outbox event a saved edit, and the dev and
 // live revisions with the now and next-session rule and the revision kept for one release.
-// Every body is read through the codec the API writes it with (metaverse-engine/editor/world-edit.coax).
+// Every body is read through the codec the API writes it with (metaverse/engine/editor/world-edit.coax).
 // And a world's imported assets (#13420): a file named before it is sent, the upload opened in the
 // bucket for an admin only, the object read back and checked against its name, the import, the
 // pack by lane, and a row that draws a pack mesh held to the pack. The bucket is a fake on
@@ -13,14 +13,14 @@
 // tool.sh: stack-gib 1
 #load "api_harness.coax";
 #load "../../../lib/sys/args.coax";
-#load "../../../../metaverse-engine/editor/world-edit.coax";
-#load "../../../../metaverse-engine/editor/world-live.coax";
-#load "../../../../metaverse-engine/editor/pack-import.coax";          // the files the checks import are made here, and their names
-#load "../../../../metaverse-engine/editor/pack-import-checks.coax";   // pit_box, pit_wav
-#load "../../../../metaverse-engine/editor/asset-wire.coax";
+#load "../../../../metaverse/engine/editor/world-edit.coax";
+#load "../../../../metaverse/engine/editor/world-live.coax";
+#load "../../../../metaverse/engine/editor/pack-import.coax";          // the files the checks import are made here, and their names
+#load "../../../../metaverse/engine/editor/pack-import-checks.coax";   // pit_box, pit_wav
+#load "../../../../metaverse/engine/editor/asset-wire.coax";
 
 WC_PATH :: "/api/worlds/splice-bots";
-// A palm by the scanner gate and a small crate by the rover's door, as metaverse/splice-bots/world-checks.coax places them.
+// A palm by the scanner gate and a small crate by the rover's door, as metaverse/worlds/splice-bots/world-checks.coax places them.
 WC_SPAWNS :: "{\"op\":\"spawn\",\"id\":0,\"kind\":113,\"x\":17720,\"y\":0,\"z\":-7060,\"yaw\":0,\"scale\":100},{\"op\":\"spawn\",\"id\":0,\"kind\":117,\"x\":280,\"y\":0,\"z\":150,\"yaw\":0,\"scale\":100}";
 WC_IN_GATE :: "{\"op\":\"spawn\",\"id\":0,\"kind\":113,\"x\":17500,\"y\":0,\"z\":-6700,\"yaw\":0,\"scale\":100}";
 
@@ -97,7 +97,7 @@ wc_checks :: (t: [] Ap, w: [] Wc, other: string) {
   ap_check(t, "world: a write from another site's page is refused", st == 403 && wc_refusal(t, w, edit[..]) == "cross-site", ap_body(t));
   st = wc_post(t, w, t[0].admin_key, 0, "save", "");
   ap_check(t, "world: what is no batch is refused, and nothing was written so far", st == 400 && ap_sql(t, "SELECT dev_rev || ' ' || steps || ' ' || (SELECT count(*) FROM verse.world_outbox WHERE world = 'splice-bots') FROM verse.world_docs WHERE id = 'splice-bots'", q[..]) == "0 0 0", ap_body(t));
-  // ---- an admin's edits (the first spawn is numbered SPW_SHIPPED_N + 1, metaverse/splice-bots/world.coax: 9 shipped pieces, so 10)
+  // ---- an admin's edits (the first spawn is numbered SPW_SHIPPED_N + 1, metaverse/worlds/splice-bots/world.coax: 9 shipped pieces, so 10)
   st = wc_post(t, w, t[0].admin_key, 0, "apply", WC_SPAWNS);
   ap_check(t, "world: an admin's batch is saved: the revision moves one an edit and the answer numbers the spawns", st == 200 && w[0].st.ok && w[0].st.rev == 2 && w[0].st.dev == 2 && w[0].st.undo == 1 && w[0].st.redo == 0 && ap_has(wc_did(w), "{\"op\":\"spawn\",\"id\":10,\"kind\":113,") && ap_has(wc_did(w), "{\"op\":\"spawn\",\"id\":11,\"kind\":117,"), ap_body(t));
   st = wc_post(t, w, t[0].admin_key, 0, "apply", WC_SPAWNS);

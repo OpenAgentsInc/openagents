@@ -20,7 +20,7 @@ explosion offsets are added after mechanical posing and never change angles.
 ## RBA1 record
 
 Registry identity: `metaverse.engine.rigid-assembly.v1`. One codec:
-`metaverse-engine/anim/assembly-wire.coax`. All integers and IEEE binary32
+`metaverse/engine/anim/assembly-wire.coax`. All integers and IEEE binary32
 words are little endian; the three SHA-256 identities are raw big-endian
 digest bytes. Reads stage a complete candidate and publish only after full
 admission. Writes require the exact complete size before touching output.

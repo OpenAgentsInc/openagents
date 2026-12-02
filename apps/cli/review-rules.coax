@@ -99,7 +99,7 @@ rv_is_test :: (p: string) -> bool {
 }
 // Generated files (baked project data, release snapshots) are not checks.
 rv_is_generated :: (p: string) -> bool {
-  return rv_contains(p, "apps/metaverse-web/projects/") || rv_ends(p, "baked.coax") || rv_starts(p, "coax/bootstrap/");
+  return rv_contains(p, "metaverse/web/projects/") || rv_ends(p, "baked.coax") || rv_starts(p, "coax/bootstrap/");
 }
 rv_is_doc :: (p: string) -> bool {
   return rv_ends(p, ".md") || rv_ends(p, ".txt") || rv_starts(p, "docs/") || rv_ends(p, ".json.gz") || rv_starts(p, "coax/reviews/");
@@ -107,8 +107,8 @@ rv_is_doc :: (p: string) -> bool {
 #test "kinds of files" {
   #assert rv_is_test("coax/tests/run.sh") && rv_is_test("tests/a.py") && rv_is_test("x/test/y") && rv_is_test("a.test.ts") && rv_is_test("x/test_a.py") && rv_is_test("test_.py");
   #assert !rv_is_test("contests/a") && !rv_is_test("x/tests") && !rv_is_test("test_a.pyc") && !rv_is_test("mytest_a.py") && !rv_is_test("a.ts");
-  #assert rv_is_generated("apps/metaverse-web/projects/coax/work.coax") && rv_is_generated("x/baked.coax") && rv_is_generated("coax/bootstrap/a.c");
-  #assert !rv_is_generated("apps/metaverse-web/project.coax") && !rv_is_generated("x/coax/bootstrap/a");
+  #assert rv_is_generated("metaverse/web/projects/coax/work.coax") && rv_is_generated("x/baked.coax") && rv_is_generated("coax/bootstrap/a.c");
+  #assert !rv_is_generated("metaverse/web/project.coax") && !rv_is_generated("x/coax/bootstrap/a");
   #assert rv_is_doc("a.md") && rv_is_doc("a.txt") && rv_is_doc("docs/a.coax") && rv_is_doc("a.json.gz") && rv_is_doc("coax/reviews/a.json");
   #assert !rv_is_doc("a.json") && !rv_is_doc("x/docs/a.coax");
 }
@@ -349,7 +349,7 @@ rv_tasks :: (subject: string, out: [] string) -> int {
   #assert o[0].n == 0;
   rv_parse("diff --git a/lib/a.coax b/lib/a.coax\n-#assert f(1)==2;\n+#assert f(1)==3;\n", d); rv_weakenings(d, auth[..], o);
   #assert o[0].n == 0;
-  rv_parse("diff --git a/apps/metaverse-web/projects/coax/work.coax b/apps/metaverse-web/projects/coax/work.coax\n-X :: \"#test a\";\n", d); rv_weakenings(d, auth[..], o);
+  rv_parse("diff --git a/metaverse/web/projects/coax/work.coax b/metaverse/web/projects/coax/work.coax\n-X :: \"#test a\";\n", d); rv_weakenings(d, auth[..], o);
   #assert o[0].n == 0;
   rv_parse("diff --git a/lib/a.coax b/lib/a.coax\n-S :: \"a #test inside a string\";\n", d); rv_weakenings(d, auth[..], o);
   #assert o[0].n == 0;

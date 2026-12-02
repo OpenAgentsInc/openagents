@@ -1,6 +1,6 @@
 # 20. Find the pairs that might touch
 
-> **Status: partly implemented.** [`metaverse-engine/physics/sim/broad.coax`](../../metaverse-engine/physics/sim/broad.coax)
+> **Status: partly implemented.** [`metaverse/engine/physics/sim/broad.coax`](../../metaverse/engine/physics/sim/broad.coax)
 > (589 mutants: 558 killed, 31 marked equivalent with their reason)
 > finds candidate pairs on the CPU in f64 by three named methods (all pairs,
 > sweep and prune, and a linear BVH) behind one filter, and returns the same
@@ -50,7 +50,7 @@ which on a GPU can beat both for a few thousand objects.
 
 ## What runs today
 
-[`metaverse-engine/physics/sim/broad.coax`](../../metaverse-engine/physics/sim/broad.coax) holds up to 1,024
+[`metaverse/engine/physics/sim/broad.coax`](../../metaverse/engine/physics/sim/broad.coax) holds up to 1,024
 bodies as a `Broad_Set`: one box per body, and the filter fields (a static
 flag, the joint parent link, a collision group and a mask). `broad_box`
 builds a body's box for one step: the box at the start of the step joined
@@ -75,10 +75,10 @@ counted (`lost`), and which are kept then follows the method's own order.
 Each call also counts its box tests, the part of its cost that does not
 depend on the machine.
 
-The example [`find-candidate-pairs.coax`](../../metaverse-engine/examples/find-candidate-pairs.coax)
+The example [`find-candidate-pairs.coax`](../../metaverse/engine/examples/find-candidate-pairs.coax)
 runs the three methods on random, clustered and stacked scenes:
 
-<!-- source: metaverse-engine/examples/find-candidate-pairs.coax example -->
+<!-- source: metaverse/engine/examples/find-candidate-pairs.coax example -->
 ```jai
 unit :: (seed: int, k: int) -> f64 { return cast(f64) rand_unit(seed, 20, k); }
 
@@ -137,7 +137,7 @@ main :: () {
 Run it with:
 
 ```shell
-coax/bin/coax run metaverse-engine/examples/find-candidate-pairs.coax
+coax/bin/coax run metaverse/engine/examples/find-candidate-pairs.coax
 ```
 
 ```text
@@ -176,7 +176,7 @@ each later step costs at most 7.
 The checks run with:
 
 ```shell
-coax/bin/coax test metaverse-engine/physics/sim/broad.coax --library
+coax/bin/coax test metaverse/engine/physics/sim/broad.coax --library
 ```
 
 They compare every method with a reference that tests separation on each

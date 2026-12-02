@@ -104,7 +104,7 @@ open, and how to check it.
 - **The Rust relay differential's** expected COUNT reply and
   `supported_nips` note are out of date. Refreshing them needs the Rust relay
   sandbox.
-- **`apps/metaverse-web/project-checks.coax`** wasn't run after chapter
+- **`metaverse/web/project-checks.coax`** wasn't run after chapter
   52's `N22_KINDS` refusal. It needs the web build's generated
   `projects/baked.coax`.
 - **The compiler's checker** wasn't mutation-tested again after

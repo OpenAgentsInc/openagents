@@ -100,7 +100,7 @@ verify it on that file.
 
 A check that passes no large record by value gets nothing from this. On
 coderos-4080, a suite that is almost all scalar arithmetic
-(`apps/metaverse-web/fairy.coax`, 437 checks in the evaluator alone) took
+(`metaverse/web/fairy.coax`, 437 checks in the evaluator alone) took
 65.3 s before and 67.1 s after, about 3% more. The profile shows no new
 function: the evaluator's own procedures are each slightly slower.
 

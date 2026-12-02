@@ -2,7 +2,7 @@
 // Everything borrows the caller's text; nothing allocates. A quoted field comes back without its
 // outer quotes, its doubled quotes ("") still doubled (`csv_unquote` writes the plain text into a
 // buffer when a reader needs it). A record may run over several lines inside quotes.
-// metaverse-engine/import/unreal/files.coax `uf_field` reads tables with no quoting; this one is
+// metaverse/engine/import/unreal/files.coax `uf_field` reads tables with no quoting; this one is
 // for tables that quote (Splice Bots' items.csv and robots.csv carry quoted notes).
 //   coax/bin/coax test coax/lib/text/csv.coax
 

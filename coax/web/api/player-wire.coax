@@ -14,7 +14,7 @@
 //   plw_none_write          {}: a refusal's body that could not be copied
 //   plw_list_none_write     []: no items, no kinds (to character-policy.coax and item-op.coax)
 // The seat ticket, the receipts, the item answer and the character record have their own codecs
-// (metaverse-engine/session/seat-ticket.coax and room-report.coax through ticket-sign-unit.c,
+// (metaverse/engine/session/seat-ticket.coax and room-report.coax through ticket-sign-unit.c,
 // item-policy.coax, character-policy.coax); most answers are SQL's, carried as they came. The
 // vitals post is read through room-report.coax too (room_report_vitals_head_read and
 // room_report_vitals_line_read, exported by the ticket-sign unit).

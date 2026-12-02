@@ -38,23 +38,23 @@ tasks) builds Part I and II's primitives first. Each task owns one chapter.
 
 | Task | Chapter | Module | Blocked by |
 | --- | --- | --- | --- |
-| `ec-loop` | [1](ch001-a-frame-has-a-fixed-step.md) | `metaverse-engine/core/loop.coax` | — |
-| `ec-space` | [2](ch002-spaces-and-units.md) | `metaverse-engine/core/space.coax` | — |
+| `ec-loop` | [1](ch001-a-frame-has-a-fixed-step.md) | `metaverse/engine/core/loop.coax` | — |
+| `ec-space` | [2](ch002-spaces-and-units.md) | `metaverse/engine/core/space.coax` | — |
 | `ec-state` | [3](ch003-state-starts-from-its-defaults.md) | realm state constructors | — |
-| `ec-input` | [4](ch004-input-becomes-typed-actions.md) | `metaverse-engine/core/input.coax` | `ec-loop` |
+| `ec-input` | [4](ch004-input-becomes-typed-actions.md) | `metaverse/engine/core/input.coax` | `ec-loop` |
 | `ec-replay` | [5](ch005-replay-a-session-exactly.md) | session records and replay | `ec-loop`, `ec-input`, `ec-state` |
 | `ec-entity` | [6](ch006-entities-are-born-and-die.md) | entity IDs and lifetime | `ec-state` |
-| `ec-query` | [7](ch007-ask-the-world-where-things-are.md) | `metaverse-engine/physics/query.coax` | `ec-space` |
-| `ec-camera` | [10](ch010-the-camera-follows.md) | `metaverse-engine/cam/follow.coax` | `ec-loop`, `ec-space`, `ec-query` |
+| `ec-query` | [7](ch007-ask-the-world-where-things-are.md) | `metaverse/engine/physics/query.coax` | `ec-space` |
+| `ec-camera` | [10](ch010-the-camera-follows.md) | `metaverse/engine/cam/follow.coax` | `ec-loop`, `ec-space`, `ec-query` |
 | `ec-budget` | [16](ch016-budgets-that-refuse.md) | asset identity and budgets | — |
 | `ec-migrate` | [64](ch064-every-realm-runs-on-the-metaverse-engine.md) | every realm on the core | all of the above |
 
 Chapter 8 now owns the admitted ground sampler, mesh contacts and bounded
-capsule publication in `metaverse-engine/physics/ground*.coax` and `metaverse-engine/physics/collide.coax`.
+capsule publication in `metaverse/engine/physics/ground*.coax` and `metaverse/engine/physics/collide.coax`.
 Chapter 9 consolidates the walking controller and its declared tuning;
 chapter 64 still owns the complete migration of realm adapters. Part III
 consolidates the existing triple-target Coax shader and host paths in
-`metaverse-engine/gpu/` and `metaverse/gpu/`.
+`metaverse/engine/gpu/` and `metaverse/worlds/gpu/`.
 
 ## Completion milestones
 
@@ -201,7 +201,7 @@ once they settle.
 These parts cover the systems in the
 [game-engine systems inventory](../../docs/research/game-engine-systems.md)
 that the realms already use but that no earlier chapter owns. Each one has a
-private copy in `metaverse/`, `coax/web/` or `apps/metaverse-web/` today; each
+private copy in `metaverse/`, `coax/web/` or `metaverse/web/` today; each
 chapter plans one Metaverse Engine module that replaces it.
 
 - Part IX moves world systems into the Metaverse Engine: water, sky and weather, particle

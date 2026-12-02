@@ -23,7 +23,7 @@
 #include "api.h"
 #include "progress-policy.generated.h"
 #include "rooms-wire.generated.h"
-#include "ticket-sign.generated.h"   /* the room reports' readers (metaverse-engine/session/room-report.coax, #13250) */
+#include "ticket-sign.generated.h"   /* the room reports' readers (metaverse/engine/session/room-report.coax, #13250) */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -151,7 +151,7 @@ static int signed_post(const request *q, const char *purpose) {
   if (q->body_len == 0 || q->body_len > 32768) { api_error(q->fd, 401, "unsigned"); return -1; }
   return room_write_signed(q, purpose, q->body, q->body_len);
 }
-// A directory post is read by the room reports' codec (metaverse-engine/session/room-report.coax through
+// A directory post is read by the room reports' codec (metaverse/engine/session/room-report.coax through
 // ticket-sign-unit.c, #13250). room_report_dir_read takes out the endpoint and health lines a VM shard
 // adds (#13179, migrations/0140_room_shard_endpoints.sql), so room_report reads the report it always has:
 //   e wss://HOST/api/room/sK/      h PLAYERS TICK_P95_US

@@ -1,7 +1,7 @@
 // The project domain: a project's public work queue on Nostr, the queue at
 // openagents.com/projects/SLUG (docs/protocol/2026-10-28-projects.md,
 // coax/web/project/QUEUE.md). It reads the project's events from its relay,
-// folds them the way the project page does (apps/metaverse-web/project-fold.coax),
+// folds them the way the project page does (metaverse/web/project-fold.coax),
 // and signs claims, notes, plans, statuses, the order and the work itself
 // with the project's key. project-rules.coax decides; this file does the I/O.
 //
@@ -10,12 +10,12 @@
 //   openagents project plan SLUG [set|add|start|check|uncheck|drop|file ...]
 //   openagents project claim|release|note|done|status|move|respread|publish ...
 //
-// The project is apps/metaverse-web/projects/SLUG (project.json and work/*.json)
+// The project is metaverse/web/projects/SLUG (project.json and work/*.json)
 // in the openagents checkout the command runs in, or --dir DIR. Its key is
 // ~/work/.secrets/openagents-project-SLUG.key (64 hex digits), or --key FILE;
 // its public key must be project.json's pubkey.
-#load "../metaverse-web/project-fold.coax";
-#load "../metaverse-web/project-names.coax";
+#load "../../metaverse/web/project-fold.coax";
+#load "../../metaverse/web/project-names.coax";
 #load "../../coax/lib/json/json.coax";
 #load "project-rules.coax";
 #load "project-write.coax";
@@ -159,13 +159,13 @@ pj_say :: (p: [] Proj, a: string, b: string, c: string) {
   for s: [3] string.[a, b, c] { for ch: s { if p[0].why_n < 512 { p[0].why[p[0].why_n] = ch; p[0].why_n += 1; } } }
 }
 
-// The checkout: the first folder up from here that holds apps/metaverse-web/projects.
+// The checkout: the first folder up from here that holds metaverse/web/projects.
 pj_find_root :: (p: [] Proj) -> bool {
   cw: [PJ_ROOT] u8;
   at := fs_cwd(cw[..]);
   while at.count > 0 {
     jb: [2048] u8;
-    if fs_kind(fs_join(at, "apps/metaverse-web/projects", jb[..])) == FS_DIR {
+    if fs_kind(fs_join(at, "metaverse/web/projects", jb[..])) == FS_DIR {
       p[0].root_n = copy(at, p[0].root[..]);
       return p[0].root_n > 0;
     }
@@ -188,7 +188,7 @@ pj_open :: (p: [] Proj, a: [] Args) -> string {
   } else {
     if !found { return "run this inside the openagents checkout, or give --dir DIR"; }
     jb: [2048] u8; kb: [2048] u8;
-    p[0].dir_n = copy(fs_join(fs_join(pj_root(p), "apps/metaverse-web/projects", jb[..]), slug, kb[..]), p[0].dir[..]);
+    p[0].dir_n = copy(fs_join(fs_join(pj_root(p), "metaverse/web/projects", jb[..]), slug, kb[..]), p[0].dir[..]);
   }
   if p[0].dir_n <= 0 { return "--dir is too long"; }
   bad := pc_load(p[0].cfg[..], pj_dir(p));

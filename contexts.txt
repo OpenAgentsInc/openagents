@@ -2,21 +2,21 @@
 # Checked by coax/web/tool.sh layer-check (GitHub #13317; docs/architecture/contexts.md;
 # proto/README.md "Owning contexts").
 # A file belongs to the context whose prefix is longest; files in no context are not judged.
-# everglade/server/legacy/ is the one allowed path from Everglade into v1 code (#13269).
+# metaverse/everglade/server/legacy/ is the one allowed path from Everglade into v1 code (#13269).
 # everglade/legacy/v1/ is v1 Everglade's town (plan, people, watch, river...), in no context. The edit codec
-# (everglade/world/edits.coax) and the guide's route (everglade/npc/guide-route.coax) still read it; it is
+# (metaverse/everglade/world/edits.coax) and the guide's route (metaverse/everglade/npc/guide-route.coax) still read it; it is
 # deleted with v1 after P2 (#13269). No new load into it.
 # A context may also own single files inside another's folder (the longest prefix wins): the decisions are in
 # docs/architecture/contexts.md, "Decisions on the seeded cross-context loads" (#13311).
 
-combat-rules folders: rules/srd/ may load: engine toolchain
-characters folders: everglade/model/ coax/web/api/character-policy.coax metaverse-engine/session/control.coax may load: combat-rules items engine protocol toolchain
-world folders: everglade/world/ everglade/server/ everglade/server/legacy/ everglade/client/ may load: combat-rules characters engine realm-authoring room-session toolchain
-creatures folders: everglade/model/ everglade/server/ may load: combat-rules world engine toolchain
-items folders: everglade/model/ metaverse-engine/session/ledger.coax coax/web/api/item-policy.coax may load: characters engine protocol toolchain
-quests folders: everglade/model/ may load: characters world items combat-rules toolchain
-room-session folders: metaverse-engine/session/ metaverse-engine/net/ coax/web/room/ coax/web/api/moderation-policy.coax coax/web/api/ticket-sign.coax coax/web/api/checkpoint-policy.coax coax/web/api/checkpoint-resume-policy.coax coax/web/api/progress-policy.coax coax/web/compat/character-checkpoint.coax may load: engine protocol combat-rules characters world creatures items identity toolchain
-realm-authoring folders: metaverse-engine/editor/ metaverse/aethyrforge/ apps/metaverse-web/worldbuilder coax/web/api/worldbuilder.c coax/web/api/realms.c coax/web/api/worlds.c coax/web/api/world-policy.coax coax/web/api/world-files.coax coax/web/api/scripts.c coax/web/api/script- may load: engine protocol chat coder toolchain
+combat-rules folders: metaverse/rules/srd/ may load: engine toolchain
+characters folders: metaverse/everglade/model/ coax/web/api/character-policy.coax metaverse/engine/session/control.coax may load: combat-rules items engine protocol toolchain
+world folders: metaverse/everglade/world/ metaverse/everglade/server/ metaverse/everglade/server/legacy/ metaverse/everglade/client/ may load: combat-rules characters engine realm-authoring room-session toolchain
+creatures folders: metaverse/everglade/model/ metaverse/everglade/server/ may load: combat-rules world engine toolchain
+items folders: metaverse/everglade/model/ metaverse/engine/session/ledger.coax coax/web/api/item-policy.coax may load: characters engine protocol toolchain
+quests folders: metaverse/everglade/model/ may load: characters world items combat-rules toolchain
+room-session folders: metaverse/engine/session/ metaverse/engine/net/ coax/web/room/ coax/web/api/moderation-policy.coax coax/web/api/ticket-sign.coax coax/web/api/checkpoint-policy.coax coax/web/api/checkpoint-resume-policy.coax coax/web/api/progress-policy.coax coax/web/compat/character-checkpoint.coax may load: engine protocol combat-rules characters world creatures items identity toolchain
+realm-authoring folders: metaverse/engine/editor/ metaverse/worlds/aethyrforge/ metaverse/web/worldbuilder coax/web/api/worldbuilder.c coax/web/api/realms.c coax/web/api/worlds.c coax/web/api/world-policy.coax coax/web/api/world-files.coax coax/web/api/scripts.c coax/web/api/script- may load: engine protocol chat coder toolchain
 identity folders: coax/web/api/auth coax/web/api/account-settings coax/web/api/messaging/ coax/web/api/nostr-messaging coax/web/api/agent-wire.coax may load: nostr toolchain
 payments folders: pay/ coax/lib/bitcoin/ coax/lib/lightning/ coax/lib/lnaddr/ coax/lib/nostr/nipkeys coax/lib/nostr/vault-wallet.coax nostr/examples/agent-treasury.coax nostr/examples/checks/agent-treasury.coax nostr/tools/treasury.coax may load: nostr identity toolchain
 coder folders: coder/ openagents/runtime/ openagents/daemon/ openagents/workers/ apps/desktop/ openagents/knowledge/ coax/lib/agent/ coax/lib/boat/ coax/web/boat.coax coax/lib/inky/ coax/lib/microcoder/ coax/lib/gateway/ coax/lib/rlm/ coax/lib/repo/ coax/lib/lean/ coax/lib/tbench/ coax/lib/gbench/ coax/web/repo/ coax/web/agent/ may load: psionic nostr protocol toolchain realm-seat agent-core
@@ -24,15 +24,15 @@ chat folders: coax/web/api/chat.c coax/web/api/chat-history coax/web/api/account
 projects folders: coax/lib/project/api-profile.coax coax/lib/project/api-wire.coax coax/lib/project/bindings-wire.coax coax/web/api/projects coax/web/api/private.c coax/web/api/drops.c coax/web/project/ may load: identity payments nostr psionic toolchain
 nostr folders: nostr/ coax/lib/nostr/ may load: toolchain
 psionic folders: psionic/ coax/lib/systemone/ coax/web/api/inference.c coax/web/api/mesh may load: nostr protocol payments toolchain
-engine folders: metaverse-engine/ metaverse-engine/session/lifecycle.coax coax/web/map-points.coax may load: toolchain
-splice folders: metaverse/splice-bots/ may load: engine realm-authoring toolchain
+engine folders: metaverse/engine/ metaverse/engine/session/lifecycle.coax coax/web/map-points.coax may load: toolchain
+splice folders: metaverse/worlds/splice-bots/ may load: engine realm-authoring toolchain
 realm-seat folders: coax/lib/media/realm_seat.coax may load: realm-authoring toolchain
-realms folders: metaverse/haunt metaverse/home.coax metaverse/icecream/ metaverse/gpu/ may load: engine protocol toolchain
-realm-tools folders: metaverse/tools/ may load: engine realm-authoring nostr toolchain
+realms folders: metaverse/worlds/haunt metaverse/worlds/home.coax metaverse/worlds/icecream/ metaverse/worlds/gpu/ may load: engine protocol toolchain
+realm-tools folders: metaverse/worlds/tools/ may load: engine realm-authoring nostr toolchain
 protocol folders: proto/ may load:
 toolchain folders: coax/ coax/lib/bitcoin/base58.coax coax/lib/bitcoin/hash160.coax coax/lib/bitcoin/hash.coax coax/lib/agent/engine/consent.coax psionic/tests/harness-consent-checks.coax may load:
 ops folders: coax/web/api/analytics.c coax/web/api/email.c coax/web/api/jobs.c coax/web/api/access.c may load: identity toolchain
 anime-lab folders: coax/web/api/anime- may load: engine toolchain
-gamebuilder folders: gamebuilder/ may load: engine realm-authoring psionic protocol coder chat nostr toolchain splice
+gamebuilder folders: metaverse/gamebuilder/ may load: engine realm-authoring psionic protocol coder chat nostr toolchain splice
 agent-core folders: openagents/core/ may load: protocol toolchain
 web folders: apps/web/ packages/ may load: toolchain

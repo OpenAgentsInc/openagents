@@ -26,7 +26,7 @@ including overlapping children. Nested affine clips and hit polygons share
 geometry; accessibility uses the clipped visible boxes.
 
 The existing generic GPU frame, types and resource ledger moved from
-`metaverse-engine/render/` into `coax/lib/gpu/`. Logical module/type identities
+`metaverse/engine/render/` into `coax/lib/gpu/`. Logical module/type identities
 remain unchanged, with old source-path compatibility wrappers. Engine
 consumers now use canonical imports. This avoids a second ledger or an
 upward component/toolchain dependency on the engine.
@@ -73,7 +73,7 @@ readback is an independent oracle, not the interactive rendering path.
 The selected touched-suite gate passed locally:
 
 ```sh
-OA_REMOTE=0 coax/remote/remote.sh run -- coax/remote/check.sh only coax/native/gpu-composition.coax,metaverse-engine/examples/admit-a-frame.coax,metaverse-engine/state/fixture.coax
+OA_REMOTE=0 coax/remote/remote.sh run -- coax/remote/check.sh only coax/native/gpu-composition.coax,metaverse/engine/examples/admit-a-frame.coax,metaverse/engine/state/fixture.coax
 ```
 
 The compositor suite also passed through `check.sh only` on Linux. The

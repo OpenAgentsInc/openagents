@@ -35,7 +35,7 @@
 //      sound and puffs are undone and fade (107, 108). With --shot, DIR/levels-K.jpg.
 //   --layer, after the runs and before the walk: page 0 runs (W held) and casts (key 1), and with --shot
 //      DIR/layer-run-0..2.jpg are three of its frames mid-cast (the legs in the run's stride, the arms
-//      casting: everglade/scene/bodies.coax bd_layer) and DIR/layer-remote-1.jpg page 1's view of it; then it
+//      casting: metaverse/everglade/scene/bodies.coax bd_layer) and DIR/layer-remote-1.jpg page 1's view of it; then it
 //      stands, casts again, and DIR/layer-stand-0.jpg is the standing cast, the whole body's.
 // Nothing opens on screen and no sound plays. Each Chrome this starts is closed before it exits.
 #import "Basic";
@@ -93,7 +93,7 @@ ec_enter :: (c: [] Cdp) -> bool {
   a := cdp_call(c, "Input.dispatchKeyEvent", "{\"type\":\"keyDown\",\"key\":\"Enter\",\"code\":\"Enter\",\"windowsVirtualKeyCode\":13,\"nativeVirtualKeyCode\":13}", CDP_CALL_MS) >= 0;
   return cdp_call(c, "Input.dispatchKeyEvent", "{\"type\":\"keyUp\",\"key\":\"Enter\",\"code\":\"Enter\",\"windowsVirtualKeyCode\":13,\"nativeVirtualKeyCode\":13}", CDP_CALL_MS) >= 0 && a;
 }
-// The names the pages take (Character Create's NAME), and the probes' hash of a name (everglade/client/client.coax e2_name_hash).
+// The names the pages take (Character Create's NAME), and the probes' hash of a name (metaverse/everglade/client/client.coax e2_name_hash).
 EC_NAMES :: [3] string.["Crowd Alpha", "Crowd Bravo", "Crowd Charlie"];
 ec_hash :: (t: string) -> int { h := 2166136261; for ch: t { h = ((h ^ cast(int) ch) * 16777619) & 0xffffffff; } return h & 0x7fffffff; }
 // NAME: pressed, the old text cleared, t typed and Enter; then its answer waited for (e2_probe 65).
@@ -145,7 +145,7 @@ ec_shot :: (c: [] Cdp, dir: string, what: string, k: int) {
   if n > 0 && fs_write(btext(q[..]), cast(string) pic[0..<n]) { print("  picture %\n", btext(q[..])); }
 }
 EC_CASTS :: 4;
-// A digit key pressed and let go (the class bar's slot keys, everglade/client/cast.coax e2k_key).
+// A digit key pressed and let go (the class bar's slot keys, metaverse/everglade/client/cast.coax e2k_key).
 ec_digit :: (c: [] Cdp, d: int) -> bool {
   q: [1] Buf;
   bput(q[..], "{\"type\":\"keyDown\",\"key\":\""); bint(q[..], d); bput(q[..], "\",\"code\":\"Digit"); bint(q[..], d);
@@ -197,7 +197,7 @@ ec_layer :: (c: [] Cdp, shot: string) -> bool {
   return ec_check(ec_probe(p, 82) >= sent + 2, "page 0 cast on the run and standing, and sent both to the room");
 }
 // The rest controls (#13046): their codes and requests as the room and the rules have them
-// (everglade-wire.coax WIRE_REST_*, rules/srd/rest-control.coax RS_REST_*).
+// (everglade-wire.coax WIRE_REST_*, metaverse/rules/srd/rest-control.coax RS_REST_*).
 EC_NONE :: 0; EC_SHORT :: 1; EC_SLEEP :: 3; EC_WATCH :: 4; EC_BROKEN :: 6;
 EC_R_SHORT :: 1; EC_R_SLEEP :: 2; EC_R_WATCH :: 3; EC_R_END :: 4;
 // The room's rest code once it is one of want or other (-2 for none), within ms.

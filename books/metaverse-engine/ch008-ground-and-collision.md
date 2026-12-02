@@ -2,7 +2,7 @@
 
 > **Status: implemented.** Profile: **native f32 meshes and capsule contacts**.
 > The checked ground, ray, sphere-contact and walking-capsule modules live in
-> `metaverse-engine/`. `metaverse-engine/physics/ground-point.coax` and the real fixed-step controller use them;
+> `metaverse/engine/`. `metaverse/engine/physics/ground-point.coax` and the real fixed-step controller use them;
 > each walking realm declares its collision profile. This profile qualifies
 > native arithmetic, state publication and the existing C boundaries. Whole-realm
 > coordinate migration remains in [chapter 64](ch064-every-realm-runs-on-the-metaverse-engine.md).
@@ -26,7 +26,7 @@ corner. Zero `rows` means `n` rows. The caller supplies `(n + 1)(rows + 1)`
 heights, ordered from the south. These are the same descriptor defaults and
 field order that the existing terrain C interface uses:
 
-<!-- source: metaverse-engine/physics/ground.coax types -->
+<!-- source: metaverse/engine/physics/ground.coax types -->
 ```jai
 Ground :: struct {
   n: int = 64; cell: f32 = 1.5; west: f32 = -48; south: f32 = -48;
@@ -61,7 +61,7 @@ when the origin is large or spacing is not exactly representable. Intervals
 and interpolation use f64; the public height and slopes are f32. An exact
 stored vertex is copied, including a negative zero.
 
-<!-- source: metaverse-engine/physics/ground.coax sample -->
+<!-- source: metaverse/engine/physics/ground.coax sample -->
 ```jai
 // A point beyond the rectangle reads its nearest edge. At the exact north/east edge the
 // last cell has fraction 1, not an epsilon below it, so every stored vertex is exact.
@@ -155,7 +155,7 @@ is independent of the player's physical step.
 
 ## Resolve the capsule
 
-`metaverse-engine/physics/collide.coax` owns the resolution. `CollideProfile` defaults to a radius
+`metaverse/engine/physics/collide.coax` owns the resolution. `CollideProfile` defaults to a radius
 of 0.3 m, a height of 1.8 m, a step height of 0.55 m, three passes and at most
 0.15 m horizontal travel. Its segment-degeneracy epsilon is fixed at 10⁻⁶.
 The admitted pass range is 1–16; each shape table holds at most 4,096 complete
@@ -212,7 +212,7 @@ Everglade faces retain their floor-relative controller/drawing adapters from
 [chapter 2](ch002-spaces-and-units.md); their full coordinate migration belongs
 to chapter 64.
 
-`metaverse-engine/physics/collision-profiles.coax` declares the same supported numeric profile
+`metaverse/engine/physics/collision-profiles.coax` declares the same supported numeric profile
 for these realm families:
 
 | Family | Accepted identities |
@@ -231,25 +231,25 @@ and preserves the input Player. The old C exports retain their signatures.
 Trusted direct helpers such as `move_across` retain their larger-move contract;
 new runtime movement uses the checked fixed-step entry.
 
-The resolver reads bodies but never pushes them back. `metaverse-engine/physics/sim/contact.coax`
-owns explicit rigid-body impulse and force calls. `metaverse/demolish.coax`
-resolves debris contacts and publishes floor views. `metaverse-engine/physics/throw.coax` owns
+The resolver reads bodies but never pushes them back. `metaverse/engine/physics/sim/contact.coax`
+owns explicit rigid-body impulse and force calls. `metaverse/worlds/demolish.coax`
+resolves debris contacts and publishes floor views. `metaverse/engine/physics/throw.coax` owns
 throwing and fetching. None of these connections implies an automatic
 walker-to-rigid-body impulse.
 
 ## Run the boundary cases
 
-The [example](../../metaverse-engine/examples/ground-and-contacts.coax) computes the worked triangle,
+The [example](../../metaverse/engine/examples/ground-and-contacts.coax) computes the worked triangle,
 resolves a wall, refuses an excessive move, and runs the real Player on raised
 terrain:
 
-<!-- source: metaverse-engine/examples/ground-and-contacts.coax example -->
+<!-- source: metaverse/engine/examples/ground-and-contacts.coax example -->
 ```jai
 #load "../physics/ground.coax" as ground;
 #load "../physics/collide.coax" as contact;
 #load "../physics/query.coax" as queries;
 #load "../core/space.coax" as world;
-#load "../../coax/lib/quantity.coax" as units;
+#load "../../../coax/lib/quantity.coax" as units;
 #load "../move/walk.coax" as walker;
 #import "Basic";
 
@@ -280,7 +280,7 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run metaverse-engine/examples/ground-and-contacts.coax
+coax/bin/coax run metaverse/engine/examples/ground-and-contacts.coax
 ```
 
 ```text
@@ -293,11 +293,11 @@ terrain landing: feet y 2.5, grounded true
 
 The refused 0.16 m move exceeds the 0.15 m declaration. Its feet remain at
 `z = 0.75`; it has not accepted a partly resolved candidate. The existing
-[push-out example](../../metaverse-engine/examples/push-out.coax) also checks the 0.55/0.56 m step
-boundary, a post, a reversed box and the static thin wall ([fixture](../../metaverse-engine/fixtures/push-out.out)):
+[push-out example](../../metaverse/engine/examples/push-out.coax) also checks the 0.55/0.56 m step
+boundary, a post, a reversed box and the static thin wall ([fixture](../../metaverse/engine/fixtures/push-out.out)):
 
 ```shell
-coax/bin/coax run metaverse-engine/examples/push-out.coax
+coax/bin/coax run metaverse/engine/examples/push-out.coax
 ```
 
 ```text
@@ -332,9 +332,9 @@ their source closures. Run each realm/profile command separately; sanitizer
 instrumentation can reuse the exact admitted debug C:
 
 ```shell
-python3 metaverse-engine/tests/check_native_gameplay.py --realm everglade --mode debug --work-dir /tmp/aethyr-everglade-debug
-python3 metaverse-engine/tests/check_native_gameplay.py --realm everglade --mode release --work-dir /tmp/aethyr-everglade-release
-python3 metaverse-engine/tests/check_native_gameplay.py --realm everglade --mode sanitized --reuse-emission /tmp/aethyr-everglade-debug/emission.json --work-dir /tmp/aethyr-everglade-sanitized
+python3 metaverse/engine/tests/check_native_gameplay.py --realm everglade --mode debug --work-dir /tmp/aethyr-everglade-debug
+python3 metaverse/engine/tests/check_native_gameplay.py --realm everglade --mode release --work-dir /tmp/aethyr-everglade-release
+python3 metaverse/engine/tests/check_native_gameplay.py --realm everglade --mode sanitized --reuse-emission /tmp/aethyr-everglade-debug/emission.json --work-dir /tmp/aethyr-everglade-sanitized
 ```
 
 Repeat with `--realm deadgears` and separate output directories. The runner

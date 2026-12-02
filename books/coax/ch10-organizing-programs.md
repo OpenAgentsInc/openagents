@@ -265,7 +265,7 @@ An ID says which declaration; a revision says whether it may have changed.
 it loads). Revisions are module-scoped and conservative: editing any member,
 even a comment, changes every declaration's revision in that module, while
 their IDs stay. Everglade's page and its guard policy are compiled
-separately and both load `everglade/npc/guard-types.coax`, which claims
+separately and both load `metaverse/everglade/npc/guard-types.coax`, which claims
 `verse.everglade.guard_types`; both report the same IDs and revisions for
 `GaObservation`, `GaInput` and `GaEffect`.
 
@@ -310,7 +310,7 @@ By default every declaration in a module is visible to every other module.
 An `#export` list makes a module's API explicit. The engine HUD does this:
 
 ```jai
-// metaverse/hud.coax
+// metaverse/worlds/hud.coax
 #module "metaverse.hud";
 #export HudRect, HudPoint, metaverse_hud_slot;
 #export metaverse_hud_frame_point, metaverse_hud_frame_arm, metaverse_hud_tone, metaverse_hud_cut, metaverse_hud_outline, metaverse_hud_arm_down;
@@ -319,7 +319,7 @@ An `#export` list makes a module's API explicit. The engine HUD does this:
 ```
 
 Once a module has a list, the rest of its declarations are private. The
-landing page's nostr board loads it as `#load "../../metaverse/hud.coax" as
+landing page's nostr board loads it as `#load "../../metaverse/worlds/hud.coax" as
 hud;` and calls `hud.metaverse_hud_slot(...)`; writing `hud.HUD_ARM`, or plain
 `HUD_ARM`, stops with E0389 (`'HUD_ARM' is private to module 'metaverse.hud'`).
 The files the module loads (`hud/frame.coax` here) are part of it, so they
@@ -329,7 +329,7 @@ module's name is E0390 and `#export other.Name;` (a reexport) is E0614.
 Visibility is a source rule only. It does not change C names: whether a
 procedure is a native symbol is still `#export_c`. A module without a list
 behaves as before, so you can add lists one module at a time.
-`coax deps metaverse/hud.coax --modules` prints the list as the module's
+`coax deps metaverse/worlds/hud.coax --modules` prints the list as the module's
 `exports`.
 
 ## Keep source, ABI and protocol identity distinct

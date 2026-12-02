@@ -11,8 +11,8 @@ hands you the walk. There is one page, one Wasm world, one renderer and one cloc
 the whole way: nothing loads, nothing fades, and no frame or iframe opens. The
 address bar changes to `/worlds/everglade2` in place (`history.replaceState`).
 
-The studio and the run are Coax in `everglade/client/create.coax`,
-loaded into `everglade/client/client.coax`. The wardrobe's choices and record are
+The studio and the run are Coax in `metaverse/everglade/client/create.coax`,
+loaded into `metaverse/everglade/client/client.coax`. The wardrobe's choices and record are
 `charactercreator.coax`'s (`Creator`, `change`, `value`, `save`), with the class
 added to the record (`CC3`). The glade is Everglade II's own
 (`docs/metaverse/everglade2.md`).
@@ -20,7 +20,7 @@ added to the record (`CC3`). The glade is Everglade II's own
 ## Through the portal from the lander at /newlander
 
 The lander at `https://openagents.com/newlander`, the homepage's module with `data-page="3"`
-(`newland.coax`, `newland-portal.coax`, `apps/metaverse-web/newlander/index.html`), has one
+(`newland.coax`, `newland-portal.coax`, `metaverse/web/newlander/index.html`), has one
 Everglade portal in the Grid and one button, CREATE YOUR CHARACTER. The homepage itself has
 neither. A press fades the lander's panels and flies the camera into the portal. As soon as the
 portal's light covers the view (about 1.3 s in, `PORTAL_COVER`), the tab goes on to
@@ -37,13 +37,13 @@ a lander the browser kept in memory shows it as it was before the press (message
 The old unlisted address of the lander answers 301 to `/newlander` (the Coaxial load balancer's URL
 map, `production` path matcher).
 
-The light is one function, `portal_field` in `metaverse-engine/render/shade/portal.coax`,
+The light is one function, `portal_field` in `metaverse/engine/render/shade/portal.coax`,
 drawn by both pages at the same scale (`PORTAL_HANDOFF`) and on the same clock
 (the wall clock's seconds, from each page's `now=` fact). Until Character
 Create's engine draws, its loading screen is the light, moving: a CSS swirl and
 rings in the light's colours, run by the compositor while the engine compiles,
 with the loading bar low on a dark strip (`"arrival": "portal"` in `realms.json`). A failure still shows the loading screen's message. The engine
-then draws the light (`e2_arrival` in `everglade/client/gpu/everglade2.coax`) and holds it until
+then draws the light (`e2_arrival` in `metaverse/everglade/client/gpu/everglade2.coax`) and holds it until
 the glade has drawn 2 frames and the page is in sight (not hidden, message 601). Over the next 2.9 s the glade opens through the
 light from the middle, the camera comes round and in to the studio's framing,
 your character pops up from its feet, and the wardrobe fades in. A key, click
@@ -90,7 +90,7 @@ Invalid records leave the current appearance intact.
 ## Rebuild the asset pack
 
 The checked-in pack and provenance receipt are in
-`apps/metaverse-web/realms/character-creator/assets/`. The exporter reads the
+`metaverse/web/realms/character-creator/assets/`. The exporter reads the
 source Blender files with embedded scripts disabled, evaluates clothing in the
 armature rest pose, preserves UVs/normals/skin weights, and uses the existing
 people vertex encoder. It retains the base pack's checked heads/hair and appends
@@ -101,12 +101,12 @@ fill and a soft warm front bounce; its private shader stays in linear HDR throug
 the shared output transform. Normal/ORM sampling is not yet implemented.
 
 ```sh
-SOURCE="$(coax/web/tool.sh metaverse/tools/assets/registry.coax source fantasy "$HOME/.openagents/assets")"
+SOURCE="$(coax/web/tool.sh metaverse/worlds/tools/assets/registry.coax source fantasy "$HOME/.openagents/assets")"
 '/Applications/Blender.app/Contents/MacOS/Blender' --background --disable-autoexec \
-  --python metaverse/tools/humans/pack_fantasy_source.py -- \
+  --python metaverse/worlds/tools/humans/pack_fantasy_source.py -- \
   "$SOURCE" \
-  apps/metaverse-web/realms/everglade/assets/everglade.pack \
-  apps/metaverse-web/realms/character-creator/assets/fantasy.pack
+  metaverse/web/realms/everglade/assets/everglade.pack \
+  metaverse/web/realms/character-creator/assets/fantasy.pack
 ```
 
 The receipt records source `.blend` hashes, every piece, palette joint names,
@@ -116,12 +116,12 @@ The source license is CC0 1.0 Universal (`License_Source.txt`).
 ## Build and check
 
 ```sh
-coax/bin/coax test --library everglade/client/client.coax --only "create:"
-coax/bin/coax test --library metaverse-engine/render/adoption.coax
-cd apps/metaverse-web && ../../coax/web/wasm.sh everglade/client/client.coax everglade2-face.c \
-  build/everglade2.wasm everglade-step.coax ../../metaverse-engine/core/sticks.coax
+coax/bin/coax test --library metaverse/everglade/client/client.coax --only "create:"
+coax/bin/coax test --library metaverse/engine/render/adoption.coax
+cd metaverse/web && ../../coax/web/wasm.sh metaverse/everglade/client/client.coax everglade2-face.c \
+  build/everglade2.wasm everglade-step.coax ../../metaverse/engine/core/sticks.coax
 bun coax/web/realms.ts
-coax/web/serve.sh apps/metaverse-web --listen 127.0.0.1:8873
+coax/web/serve.sh metaverse/web --listen 127.0.0.1:8873
 ```
 
 Rendering adoption binds the `character-creator`/`everglade2` pair as a tracked
@@ -140,7 +140,7 @@ replace the active player until explicitly saved. PLAYER SAVED confirms the
 write; RETRY SAVE reports refused browser storage and never navigates away.
 
 The versioned origin-wide key is `aethyr.player.appearance.v1`. Its bounded
-payload is the CC2 or CC3 record, parsed by `metaverse-engine/character/character-appearance.coax`
+payload is the CC2 or CC3 record, parsed by `metaverse/engine/character/character-appearance.coax`
 in both the creator and Everglade. Invalid records leave live choices intact.
 This is browser-local appearance, independent of login identity, quest saves,
 room permissions, movement or inventory. The class it carries sets your bar in
@@ -165,7 +165,7 @@ extents and all existing joint bounds stay unchanged.
 The pack writer runs the production `pack_read` before writing. It emits VPK2
 for the enlarged texture table and retains sequential CC0 source declarations.
 Build the normal local room worker with `coax/web/tool.sh coax/web/room/worker.coax
-apps/metaverse-web/build/everglade-room.wasm`. Everglade requires an admitted
+metaverse/web/build/everglade-room.wasm`. Everglade requires an admitted
 room seat for movement, including its default one-seat browser worker. A native
 development room and API are available with `coax/web/tool.sh coax/web/room/local.coax
 --room 8847 --page 8817 --static`.
@@ -173,14 +173,14 @@ development room and API are available with `coax/web/tool.sh coax/web/room/loca
 Rebuild and independently validate the appended wardrobe:
 
 ```sh
-coax/web/tool.sh metaverse/tools/assets/wardrobe_pack.coax \
-  apps/metaverse-web/realms/everglade/assets/everglade.pack \
-  apps/metaverse-web/realms/character-creator/assets/fantasy.pack \
-  apps/metaverse-web/realms/everglade/assets/everglade-avatar.pack
-python3 metaverse/tools/assets/wardrobe_pack_oracle.py \
-  apps/metaverse-web/realms/everglade/assets/everglade.pack \
-  apps/metaverse-web/realms/character-creator/assets/fantasy.pack \
-  apps/metaverse-web/realms/everglade/assets/everglade-avatar.pack
+coax/web/tool.sh metaverse/worlds/tools/assets/wardrobe_pack.coax \
+  metaverse/web/realms/everglade/assets/everglade.pack \
+  metaverse/web/realms/character-creator/assets/fantasy.pack \
+  metaverse/web/realms/everglade/assets/everglade-avatar.pack
+python3 metaverse/worlds/tools/assets/wardrobe_pack_oracle.py \
+  metaverse/web/realms/everglade/assets/everglade.pack \
+  metaverse/web/realms/character-creator/assets/fantasy.pack \
+  metaverse/web/realms/everglade/assets/everglade-avatar.pack
 coax/web/tool.sh coax/web/tests/player-appearance.coax \
   http://127.0.0.1:8817/worlds/character-creator
 ```
@@ -201,7 +201,7 @@ the character record (`CC3`), so a reload keeps it, and Everglade restores it
 with the rest of your appearance.
 
 Each class is a level 1 character built by the SRD 5e engine
-(`everglade/shared/fivebar.coax` `fb_cl_hero`), with the class's Hit Points,
+(`metaverse/everglade/shared/fivebar.coax` `fb_cl_hero`), with the class's Hit Points,
 Armor Class, ability scores and spell save DC. Its bar has one ability in slot 1
 (key 1) and Repair on R:
 
@@ -228,11 +228,11 @@ cast event arrives. Offline, the local room worker does the same. The room
 refuses any other slot for a class's seat. Each slot's card is the SRD's text
 for what the slot does here.
 
-The page's side is `apps/metaverse-web/old/v1/everglade-classes.coax`. The hello's
+The page's side is `metaverse/web/old/v1/everglade-classes.coax`. The hello's
 `KIND` word is `srd-barbarian` to `srd-wizard`. To show a class's bar without
 Character Create, add `?kit=srd-NAME` to Everglade's address; `&card=1` also
 shows slot 1's card. The icons and cards are generated with
-`coax/web/tool.sh metaverse/tools/everglade_hotbar.coax` (the `cl-*` pictures).
+`coax/web/tool.sh metaverse/worlds/tools/everglade_hotbar.coax` (the `cl-*` pictures).
 
 The legacy CHARACTER picker's druid and Warlock are unchanged. A record without a
 class (`CC2`) keeps Everglade's own druid.
@@ -257,10 +257,10 @@ USE IN EVERGLADE saves first. Nothing moves until the save is confirmed
 Any key or a click during the run skips to step 3. The key is used for the skip
 and does nothing else. The address bar says `/worlds/everglade2` from the start
 of the run (action 19, `history.replaceState`). The run is in
-`everglade/client/create.coax` (`e2c_walk`, `e2c_shot`, `e2c_frame`). Everglade II
+`metaverse/everglade/client/create.coax` (`e2c_walk`, `e2c_shot`, `e2c_frame`). Everglade II
 doesn't show the class bar yet.
 
-Check: `coax/bin/coax test --library everglade/client/create.coax`
+Check: `coax/bin/coax test --library metaverse/everglade/client/create.coax`
 (the "create:" tests).
 
 ## Compact sidebar

@@ -8,7 +8,7 @@
 #                                                      tests/engine-template.html (OA_ENGINE_TEMPLATE)
 #   coax/web/editor-access.coax (with --page)           keyboard, screen reader, lifecycle, guest and
 #                                                      controller in muted headless Chrome; needs
-#                                                      apps/metaverse-web/build/myrealm.wasm
+#                                                      metaverse/web/build/myrealm.wasm
 #   coax/web/api/realm-gate.sh [--page [--require-hardware]]
 # --require-hardware is handed to editor-access: the page must get a GPU's WebGPU adapter.
 # REALM_GATE_PAGE_ONLY=1 skips the database checks (the page alone, after they passed).
@@ -61,9 +61,9 @@ if [[ -z "${REALM_GATE_PAGE_ONLY:-}" ]]; then
   CLI="$cli" API="http://127.0.0.1:$api_port" PINNED=1 coax/web/tool.sh coax/web/api/tests/realm_cli_api.coax || { tail -30 "$work/api.log" >&2; exit 1; }
 fi
 if [[ "${1:-}" == --page ]]; then
-  [[ -s apps/metaverse-web/build/myrealm.wasm ]] || { echo "realm-gate: build apps/metaverse-web/build/myrealm.wasm first" >&2; exit 2; }
+  [[ -s metaverse/web/build/myrealm.wasm ]] || { echo "realm-gate: build metaverse/web/build/myrealm.wasm first" >&2; exit 2; }
   site_port=$((58000 + RANDOM % 1000))
-  coax/web/serve.sh apps/metaverse-web --static --listen 127.0.0.1:$site_port >"$work/site.log" 2>&1 & site_pid=$!
+  coax/web/serve.sh metaverse/web --static --listen 127.0.0.1:$site_port >"$work/site.log" 2>&1 & site_pid=$!
   for _ in $(seq 50); do curl -s "http://127.0.0.1:$site_port/worlds/built" >/dev/null && break; sleep 0.2; done
   curl -sf "http://127.0.0.1:$site_port/worlds/built" >/dev/null || { echo "realm-gate: the site server didn't answer:" >&2; cat "$work/site.log" >&2; exit 1; }
   SITE="http://127.0.0.1:$site_port" API="http://127.0.0.1:$api_port" coax/web/tool.sh editor-access "${@:2}"

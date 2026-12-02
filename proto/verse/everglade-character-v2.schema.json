@@ -4,7 +4,7 @@
   "title": "Everglade character v2",
   "profile": "everglade-character-v2",
   "version": 2,
-  "check": "coax/web/tool.sh everglade/model/tools/character-profile.coax proto/verse/everglade-character-v2.schema.json",
+  "check": "coax/web/tool.sh metaverse/everglade/model/tools/character-profile.coax proto/verse/everglade-character-v2.schema.json",
   "migration": "docs/protocol/everglade-character-v2.md#versions-and-migration",
   "type": "object",
   "additionalProperties": false,
@@ -122,7 +122,7 @@
         "minimum": 0,
         "maximum": 9999999
       },
-      "description": "the Archery Range's lasting tally (#13519, everglade/range/score.coax rg_tally_*): the longest run of hits, then for each way of shooting (on foot, from horseback, from dragonback) and each band of distance (to 15, 25, 40, 60 m, past 60) its shots, hits, points and golds. A cell's hits are at most its shots, its golds at most its hits, its points one to ten a hit; the run at most every hit. Changed only by a claim (an arrow's, or RESET's clear). A record whose tally is all 0 is written as v1"
+      "description": "the Archery Range's lasting tally (#13519, metaverse/everglade/range/score.coax rg_tally_*): the longest run of hits, then for each way of shooting (on foot, from horseback, from dragonback) and each band of distance (to 15, 25, 40, 60 m, past 60) its shots, hits, points and golds. A cell's hits are at most its shots, its golds at most its hits, its points one to ten a hit; the run at most every hit. Changed only by a claim (an arrow's, or RESET's clear). A record whose tally is all 0 is written as v1"
     }
   },
   "fixtures": [

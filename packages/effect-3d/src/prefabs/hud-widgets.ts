@@ -885,7 +885,7 @@ export const drawSegmentedMeter = (
 // 5. LeaderCallout — 3D projection, 0.15s settled fade & de-overlap layout
 // ============================================================================
 
-/** Exact fade duration in seconds matching `metaverse-engine/ui/hud-sight.coax` (`HUD_SIGHT_FADE`). */
+/** Exact fade duration in seconds matching `metaverse/engine/ui/hud-sight.coax` (`HUD_SIGHT_FADE`). */
 export const HUD_SIGHT_FADE_SEC = 0.15
 /** Consecutive disagreeing samples required before visibility toggles (`HUD_SIGHT_HOLD`). */
 export const HUD_SIGHT_HOLD_FRAMES = 2

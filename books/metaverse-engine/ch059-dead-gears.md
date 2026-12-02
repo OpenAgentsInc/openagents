@@ -2,8 +2,8 @@
 
 > **Status: unimplemented — design draft.** Dead Gears runs today on its own
 > private code at `/realms/dead-gears`: the rules in
-> [metaverse/deadgears/](../../metaverse/deadgears/rules.coax) and the page
-> [deadgears.coax](../../apps/metaverse-web/deadgears.coax). This chapter
+> [metaverse/worlds/deadgears/](../../metaverse/worlds/deadgears/rules.coax) and the page
+> [deadgears.coax](../../metaverse/web/deadgears.coax). This chapter
 > plans rebuilding it only from the OpenAgents Metaverse Engine's earlier chapters. Nothing here runs
 > yet.
 
@@ -55,22 +55,22 @@ deadgears_step :: (w: *DeadGears, a: Actions) {
 
 ## What exists today
 
-- [metaverse/deadgears/ecs.coax](../../metaverse/deadgears/ecs.coax): component
-  masks over `metaverse-engine/core/entity.coax`'s `EntityStore` (spawns join at the step's
+- [metaverse/worlds/deadgears/ecs.coax](../../metaverse/worlds/deadgears/ecs.coax): component
+  masks over `metaverse/engine/core/entity.coax`'s `EntityStore` (spawns join at the step's
   flush, as everywhere in the Metaverse Engine), `ecs_clock_frame`, per-system `Stats`.
   A rules check drives the same input through 30, 60, 120 and 144 FPS and
   uneven frames and finds the same fight at every fixed step.
-- [arena.coax](../../metaverse/deadgears/arena.coax) (the deck, swept spheres,
+- [arena.coax](../../metaverse/worlds/deadgears/arena.coax) (the deck, swept spheres,
   sliding walks, walking grid, flow fields) and
-  [rules.coax](../../metaverse/deadgears/rules.coax) (every system and every
+  [rules.coax](../../metaverse/worlds/deadgears/rules.coax) (every system and every
   check of the demo's `dead-gears-test.cpp`).
-- [deadgears.coax](../../apps/metaverse-web/deadgears.coax): the hull, the
+- [deadgears.coax](../../metaverse/web/deadgears.coax): the hull, the
   cover, the reactor, the cargo, the cutter's beams, the camera at your
   shoulder, the HUD, the deck's hour, lamps and alarms, the save; drawn by
   `deadgears.wgsl`.
-- [metaverse/deadgears/test.sh](../../metaverse/deadgears/test.sh) (both at
+- [metaverse/worlds/deadgears/test.sh](../../metaverse/worlds/deadgears/test.sh) (both at
   `--steps 4000000000`; a full game is about 2.8e9 steps) and
-  [bench.sh](../../metaverse/deadgears/bench.sh) (WebAssembly, 200 creatures in
+  [bench.sh](../../metaverse/worlds/deadgears/bench.sh) (WebAssembly, 200 creatures in
   2 ms).
 - Edit rows: alarms, radar, sparks; EDIT pauses the fight.
 
@@ -82,7 +82,7 @@ deadgears_step :: (w: *DeadGears, a: Actions) {
 ## Acceptance checks and oracles
 
 - Every check ported from `dead-gears-test.cpp` passes through the move
-  (`metaverse/deadgears/test.sh`).
+  (`metaverse/worlds/deadgears/test.sh`).
 - `bench.sh` holds 200 creatures within 2 ms a frame in WebAssembly, and an
   over-budget frame is a test failure, not silent clipping.
 - A stale handle never reaches a slot's next owner; destroying during

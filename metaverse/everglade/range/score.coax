@@ -1,0 +1,191 @@
+// The Archery Range's rules (metaverse/everglade/docs/archery-range-spec.md): what an arrow scores and how
+// good your shooting is. Nothing here moves, aims, flies or draws: the bow, the arrow and the
+// strike are the engine's (metaverse/engine/action/bow.coax, metaverse/engine/action/target.coax).
+//
+//   the faces (rg_targets): the range's seven faces as the engine's static targets, standing on
+//   the ground they are given;
+//   an arrow's points (rg_points): the ring it landed in, 10 for the gold's middle down to 1 for the
+//   outer white, a line counting for the ring inside it; off the face, 0;
+//   the tally (RgScore): shots, hits, points and golds, kept apart for each way of shooting (on
+//   foot, from horseback, from dragonback) and each band of distance, with the run of hits in a row.
+//   coax/bin/coax test --library metaverse/everglade/range/score.coax
+#module "everglade.range.score";
+#load "layout.coax";
+#load "../../engine/action/target.coax" as tg;
+
+RG_FOOT :: 0; RG_HORSE :: 1; RG_DRAGON :: 2; RG_MODES :: 3;
+// The bands of distance a shot is counted in, by how far you stood from the face: up to 15 m,
+// to 25, to 40, to 60, and beyond.
+RG_BANDS :: 5;
+RG_BAND_TO :: [4] f32.[15.0, 25.0, 40.0, 60.0];
+
+// The points for landing `off` metres from the middle of a face of `radius`.
+rg_points :: (off: f32, radius: f32) -> int {
+  if !(radius > 0) || !(off >= 0) || off > radius { return 0; }
+  ring := cast(int) floor(off / (radius * f32(RG_RING)));   // 0 the gold's middle
+  if ring >= RG_RINGS { ring = RG_RINGS - 1; }
+  return RG_RINGS - ring;
+}
+
+// The range's faces as the engine's targets, in the world: the five lanes' then the two sky faces'
+// (rg_face's order), each standing on `ground[i]`, the height of the ground under it.
+rg_target :: (i: int, ground: f32) -> tg.TargetFace {
+  f := rg_face(i);
+  return tg.TargetFace.{x = f32(RG_AT_X) + f.x, y = ground + f.y, z = f32(RG_AT_Z) + f.z, nx = f.nx, ny = f.ny, nz = f.nz, radius = f.radius};
+}
+rg_targets :: (t: [] tg.Targets, ground: [] f32) {
+  t[0].n = 0;
+  for i: 0..<RG_TARGETS { _ := tg.targets_add(t, rg_target(i, ifx i < ground.count then ground[i] else 0.0f32)); }
+}
+
+rg_band :: (distance: f32) -> int {
+  for i: 0..<RG_BANDS - 1 { if distance <= RG_BAND_TO[i] { return i; } }
+  return RG_BANDS - 1;
+}
+
+RgTally :: struct { shots: int; hits: int; points: int; golds: int; }
+RgScore :: struct {
+  cell: [RG_MODES * RG_BANDS] RgTally;
+  run: int; best_run: int;                 // hits in a row now, and the longest
+  last_points: int = -1; last_distance: f32; last_mode: int; last_at: f32 = -100;   // the last arrow to land, -1 none yet
+}
+// One arrow has landed: shot this `mode` from `distance` metres, for `points` (0 a miss), at clock `now`.
+rg_record :: (s: [] RgScore, mode: int, distance: f32, points: int, now: f32) {
+  m := mode; if m < 0 || m >= RG_MODES { m = 0; }
+  c := s[0].cell[m * RG_BANDS + rg_band(distance)..<m * RG_BANDS + rg_band(distance) + 1];
+  c[0].shots += 1;
+  if points > 0 { c[0].hits += 1; c[0].points += points; if points >= 9 { c[0].golds += 1; } s[0].run += 1; if s[0].run > s[0].best_run { s[0].best_run = s[0].run; } }
+  else { s[0].run = 0; }
+  s[0].last_points = points; s[0].last_distance = distance; s[0].last_mode = m; s[0].last_at = now;
+}
+// A way of shooting's tally over every band (mode -1: every way), or one band's over every way (band >= 0).
+rg_sum :: (s: RgScore, mode: int, band: int) -> RgTally {
+  t: RgTally;
+  for m: 0..<RG_MODES { for b: 0..<RG_BANDS {
+    if (mode >= 0 && m != mode) || (band >= 0 && b != band) { continue; }
+    c := s.cell[m * RG_BANDS + b];
+    t.shots += c.shots; t.hits += c.hits; t.points += c.points; t.golds += c.golds;
+  } }
+  return t;
+}
+// ---- the lasting tally (#13519): what of a tally the character's record keeps (metaverse/everglade/model/character.coax
+// `range`), as whole numbers: the longest run of hits, then for each way of shooting and each band (cell
+// m * RG_BANDS + b) its shots, hits, points and golds. The run now and the last arrow are not kept.
+RG_CELLS :: RG_MODES * RG_BANDS;
+RG_TALLY :: 1 + RG_CELLS * 4;
+RG_TALLY_MAX :: 9999999;   // a count's most
+rg_tally_of :: (s: RgScore, out: [] int) -> int {
+  if out.count < RG_TALLY { return 0; }
+  out[0] = s.best_run;
+  for c: 0..<RG_CELLS { t := s.cell[c]; out[1 + c * 4] = t.shots; out[2 + c * 4] = t.hits; out[3 + c * 4] = t.points; out[4 + c * 4] = t.golds; }
+  return RG_TALLY;
+}
+// Whether n numbers are a lasting tally: each 0 to RG_TALLY_MAX, a cell's hits no more than its shots,
+// its golds no more than its hits, its points from one a hit to RG_RINGS a hit, and the best run no
+// more than every hit there is.
+rg_tally_ok :: (v: [] const int, n: int) -> bool #effects(all) {
+  if n != RG_TALLY || v.count < n { return false; }
+  hits := 0;
+  for i: 0..<n { if v[i] < 0 || v[i] > RG_TALLY_MAX { return false; } }
+  for c: 0..<RG_CELLS {
+    s := v[1 + c * 4]; h := v[2 + c * 4]; p := v[3 + c * 4]; g := v[4 + c * 4];
+    if h > s || g > h || p < h || p > h * RG_RINGS { return false; }
+    hits += h;
+  }
+  return v[0] <= hits;
+}
+// A tally from its numbers: an empty one unless they are a lasting tally.
+rg_tally_score :: (v: [] const int, n: int) -> RgScore {
+  s := RgScore.{};
+  if !rg_tally_ok(v, n) { return s; }
+  s.best_run = v[0];
+  for c: 0..<RG_CELLS { s.cell[c] = RgTally.{shots = v[1 + c * 4], hits = v[2 + c * 4], points = v[3 + c * 4], golds = v[4 + c * 4]}; }
+  return s;
+}
+// One arrow as one whole number, for a claim on the record: 1 + its cell * 11 + its points (0 a miss);
+// RG_SHOT_CLEAR clears the tally; 0 is none. RG_SHOTS: every arrow's number is below it.
+RG_SHOT_CLEAR :: -1;
+RG_SHOTS :: 1 + RG_CELLS * (RG_RINGS + 1);
+rg_shot :: (mode: int, distance: f32, points: int) -> int {
+  m := ifx mode < 0 || mode >= RG_MODES then RG_FOOT else mode;
+  p := ifx points < 0 then 0 else ifx points > RG_RINGS then RG_RINGS else points;
+  return 1 + (m * RG_BANDS + rg_band(distance)) * (RG_RINGS + 1) + p;
+}
+// The tally's numbers after arrow `shot` (rg_shot's, or RG_SHOT_CLEAR) with `run` hits in a row after
+// it: false, and v as it was, when shot is no arrow, the run is less than 0, or the tally would break a rule.
+rg_tally_shot :: (v: [] int, n: int, shot: int, run: int) -> bool #effects(all) {
+  if n != RG_TALLY || v.count < n || run < 0 { return false; }
+  if shot == RG_SHOT_CLEAR { for i: 0..<n { v[i] = 0; } return true; }
+  if shot < 1 || shot >= RG_SHOTS { return false; }
+  was: [RG_TALLY] int; for i: 0..<n { was[i] = v[i]; }
+  c := (shot - 1) / (RG_RINGS + 1); p := (shot - 1) % (RG_RINGS + 1); o := 1 + c * 4;
+  v[o] += 1;
+  if p > 0 { v[o + 1] += 1; v[o + 2] += p; if p >= 9 { v[o + 3] += 1; } }
+  if run > v[0] { v[0] = run; }
+  if !rg_tally_ok(v, n) { for i: 0..<n { v[i] = was[i]; } return false; }
+  return true;
+}
+
+// Hits in a hundred shots, and points an arrow in tenths; 0 before any shot.
+rg_accuracy :: (t: RgTally) -> int { return ifx t.shots > 0 then (t.hits * 100 + t.shots / 2) / t.shots else 0; }
+rg_average_tenths :: (t: RgTally) -> int { return ifx t.shots > 0 then (t.points * 10 + t.shots / 2) / t.shots else 0; }
+
+#test "a face scores 10 at its middle down to 1 at its rim, a line for the ring inside, nothing off it" {
+  #assert rg_points(0, 0.61) == 10 && rg_points(0.06, 0.61) == 10 && rg_points(0.062, 0.61) == 9;
+  #assert rg_points(0.60, 0.61) == 1 && rg_points(0.61, 0.61) == 1 && rg_points(0.62, 0.61) == 0;
+  #assert rg_points(0.5, 1.0) == 5 && rg_points(0.45, 1.0) == 6 && rg_points(-1, 1) == 0 && rg_points(0.1, 0) == 0;
+  zero: f32 = 0; #assert rg_points(zero / zero, 1) == 0;
+  last := 11;
+  for i: 0..<100 { p := rg_points(f32(i) * 0.01, 1.0); #assert p <= last && p >= 1; last = p; }
+}
+#test "the range's faces stand as the engine's targets, and an arrow into the 30 m gold strikes it for 10" {
+  t: [1] tg.Targets; g: [RG_TARGETS] f32; for i: 0..<RG_TARGETS { g[i] = 2; }
+  rg_targets(t[..], g[..]); #assert t[0].n == RG_TARGETS;
+  f := t[0].face[2]; #assert f.y == 2 + RG_FACE_Y && f.z == RG_AT_Z + RG_LANE_Z[2] && f.radius == RG_LANE_RADIUS[2];
+  h := tg.targets_first(t[0], [3] f32.[f.x + 0.03, f.y, f.z + 1], [3] f32.[f.x + 0.03, f.y, f.z - 1]);
+  #assert h.i == 2 && rg_points(h.off, f.radius) == 10;
+  w := tg.targets_first(t[0], [3] f32.[f.x + 0.55, f.y, f.z + 1], [3] f32.[f.x + 0.55, f.y, f.z - 1]); #assert w.i == 2 && rg_points(w.off, f.radius) == 1;
+  // a sky face leans back: an arrow falling onto it from above and in front strikes it
+  k := t[0].face[RG_LANES];
+  #assert tg.targets_first(t[0], [3] f32.[k.x, k.y + 2, k.z + 2], [3] f32.[k.x, k.y - 1, k.z - 1]).i == RG_LANES;
+}
+#test "the tally keeps each way of shooting and each band apart, and the run of hits" {
+  s: [1] RgScore;
+  #assert rg_band(10) == 0 && rg_band(15) == 0 && rg_band(20) == 1 && rg_band(30) == 2 && rg_band(50) == 3 && rg_band(70) == 4 && rg_band(500) == 4;
+  rg_record(s[..], RG_FOOT, 10, 10, 1); rg_record(s[..], RG_FOOT, 10, 7, 2); rg_record(s[..], RG_HORSE, 30, 0, 3); rg_record(s[..], RG_DRAGON, 70, 9, 4);
+  foot := rg_sum(s[0], RG_FOOT, -1); all := rg_sum(s[0], -1, -1);
+  #assert foot.shots == 2 && foot.hits == 2 && foot.points == 17 && foot.golds == 1;
+  #assert all.shots == 4 && all.hits == 3 && all.points == 26 && all.golds == 2 && rg_sum(s[0], -1, 2).shots == 1 && rg_sum(s[0], RG_HORSE, 2).hits == 0;
+  #assert rg_accuracy(all) == 75 && rg_average_tenths(all) == 65 && rg_accuracy(RgTally.{}) == 0;
+  #assert s[0].run == 1 && s[0].best_run == 2 && s[0].last_points == 9 && s[0].last_mode == RG_DRAGON;
+  rg_record(s[..], 99, 5, 3, 5); #assert rg_sum(s[0], RG_FOOT, 0).shots == 3;
+}
+#test "the lasting tally: a tally's numbers and back, each rule, and each arrow added as the tally adds it (#13519)" {
+  s: [1] RgScore; rg_record(s[..], RG_FOOT, 10, 10, 1); rg_record(s[..], RG_FOOT, 10, 7, 2); rg_record(s[..], RG_HORSE, 30, 0, 3); rg_record(s[..], RG_DRAGON, 70, 9, 4);
+  v: [RG_TALLY] int; n := rg_tally_of(s[0], v[..]); #assert n == RG_TALLY && RG_TALLY == 61 && v[0] == 2 && rg_tally_ok(v[..], n) && !rg_tally_ok(v[..], n - 1);
+  short: [3] int; #assert rg_tally_of(s[0], short[..]) == 0;
+  back := rg_tally_score(v[..], n); #assert back.best_run == 2 && back.run == 0 && back.last_points == -1;
+  for c: 0..<RG_CELLS { #assert back.cell[c].shots == s[0].cell[c].shots && back.cell[c].hits == s[0].cell[c].hits && back.cell[c].points == s[0].cell[c].points && back.cell[c].golds == s[0].cell[c].golds; }
+  // each rule
+  w := v; w[1] = -1; #assert !rg_tally_ok(w[..], n);
+  w = v; w[5] = RG_TALLY_MAX; #assert rg_tally_ok(w[..], n); w[5] = RG_TALLY_MAX + 1; #assert !rg_tally_ok(w[..], n) && rg_tally_score(w[..], n).best_run == 0;
+  w = v; w[2] = w[1] + 1; w[3] = w[2] * 10; #assert !rg_tally_ok(w[..], n);
+  w = v; w[4] = w[2] + 1; #assert !rg_tally_ok(w[..], n); w[4] = w[2]; #assert rg_tally_ok(w[..], n);
+  w = v; w[3] = w[2] - 1; #assert !rg_tally_ok(w[..], n); w[3] = w[2]; #assert rg_tally_ok(w[..], n); w[3] = w[2] * RG_RINGS; #assert rg_tally_ok(w[..], n); w[3] += 1; #assert !rg_tally_ok(w[..], n);
+  w = v; w[0] = 3; #assert rg_tally_ok(w[..], n); w[0] = 4; #assert !rg_tally_ok(w[..], n);
+  // arrows one at a time are the tally rg_record keeps
+  t: [RG_TALLY] int; z: [1] RgScore;
+  for q: 0..<4 {
+    m := [4] int.[RG_FOOT, RG_FOOT, RG_HORSE, RG_DRAGON]; d := [4] f32.[10, 10, 30, 70]; p := [4] int.[10, 7, 0, 9];
+    rg_record(z[..], m[q], d[q], p[q], 1);
+    #assert rg_tally_shot(t[..], RG_TALLY, rg_shot(m[q], d[q], p[q]), z[0].run);
+  }
+  for i: 0..<RG_TALLY { #assert t[i] == v[i]; }
+  #assert rg_shot(RG_FOOT, 0, 0) == 1 && rg_shot(RG_DRAGON, 500, 10) == RG_SHOTS - 1 && rg_shot(9, 10, 12) == rg_shot(RG_FOOT, 10, 10) && rg_shot(RG_HORSE, 10, -3) == rg_shot(RG_HORSE, 10, 0);
+  // what is no arrow changes nothing; a run past every hit is refused whole; a clear empties it
+  for bad: [3] int.[0, RG_SHOTS, -2] { #assert !rg_tally_shot(t[..], RG_TALLY, bad, 0); }
+  #assert !rg_tally_shot(t[..], RG_TALLY, rg_shot(RG_FOOT, 10, 0), -1) && !rg_tally_shot(t[..], RG_TALLY - 1, rg_shot(RG_FOOT, 10, 0), 0);
+  #assert !rg_tally_shot(t[..], RG_TALLY, rg_shot(RG_FOOT, 10, 0), 9); for i: 0..<RG_TALLY { #assert t[i] == v[i]; }
+  full := t; full[1] = RG_TALLY_MAX; #assert !rg_tally_shot(full[..], RG_TALLY, rg_shot(RG_FOOT, 10, 0), 0) && full[1] == RG_TALLY_MAX;
+  #assert rg_tally_shot(t[..], RG_TALLY, RG_SHOT_CLEAR, 0); for i: 0..<RG_TALLY { #assert t[i] == 0; }
+}

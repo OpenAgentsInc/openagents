@@ -20,12 +20,12 @@
 // microphone at once and ends the turn; the socket stays only until the
 // heard words are answered and spoken (or LET_GO_WAIT), then voice is off.
 //
-// The host is the oa-voice Cloud Run service by default (metaverse/voice-host/deploy.sh);
-// ?voice=ws://127.0.0.1:8787 uses a host on this computer (metaverse/voice-host/run.sh).
+// The host is the oa-voice Cloud Run service by default (metaverse/worlds/voice-host/deploy.sh);
+// ?voice=ws://127.0.0.1:8787 uses a host on this computer (metaverse/worlds/voice-host/run.sh).
 export const VOICE_KIND = 50, ACT_VOICE = 7, ACT_VOICE_TO = 8, ACT_VOICE_SAY = 9;
 const ANSWER_WAIT = 20000;   // ms a heard question waits for the app's answer
 const LET_GO_WAIT = 20000;   // ms after push to talk is let go before voice is off whatever happens
-const DEFAULT_HOST = "wss://voice.openagents.com";   // Cloud Run oa-voice (metaverse/voice-host/deploy.sh)
+const DEFAULT_HOST = "wss://voice.openagents.com";   // Cloud Run oa-voice (metaverse/worlds/voice-host/deploy.sh)
 const OUT_RATE = 24000, AHEAD = 0.2;
 const EV = { TURN_START: 1, TURN_END: 2, BARGE_IN: 4, FORWARD: 8, TOO_LONG: 64, DROPPED: 128, UNDERRUN: 256 };
 const MSG = { WELCOME: 2, AUDIO: 3, CONTROL: 4, TURN_EVENT: 5, SPEECH: 6, ERROR: 9 };

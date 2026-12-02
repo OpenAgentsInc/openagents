@@ -6,7 +6,7 @@ The producer exports `coaxial_view_menu_v1(state)` and
 JSON recipe. Read length first, then address; copy before calling another
 export. Capacity is 32,768 bytes. No exports means no inspection menu.
 
-The one writer is `metaverse-engine/ui/menu-wire.coax`. The object has
+The one writer is `metaverse/engine/ui/menu-wire.coax`. The object has
 `schema`, `title`, and `items`. Each item has `label`, `group`, `key`,
 `current`, and `keep_open`. At most 128 items; title/group/label are printable
 ASCII, at most 127 bytes (group may be empty). Keys are positive signed

@@ -1,8 +1,8 @@
 # 4. Ground you can stand on
 
 > **Status: implemented.** Everglade II's ground is a set of Metaverse Engine
-> terrain tiles in [`everglade/world/ground.coax`](../../everglade/world/ground.coax),
-> built on [`metaverse-engine/world/terrain-tile.coax`](../../metaverse-engine/world/terrain-tile.coax)
+> terrain tiles in [`metaverse/everglade/world/ground.coax`](../../metaverse/everglade/world/ground.coax),
+> built on [`metaverse/engine/world/terrain-tile.coax`](../../metaverse/engine/world/terrain-tile.coax)
 > (#12995, #13059, #13509). The listings below are copied from `// book:begin`
 > markers in those two files.
 
@@ -24,13 +24,13 @@ looking solid.
 
 | Piece | Where |
 | --- | --- |
-| The land's height as a pure function | `e2_height` in [`everglade/world/forest.coax`](../../everglade/world/forest.coax) |
-| A tile's format, admission and sampler | [`metaverse-engine/world/terrain-tile.coax`](../../metaverse-engine/world/terrain-tile.coax) (`terrain_tile_sample`, `terrain_tile_stitched`) |
-| Everglade II's tiles, record and queries | [`everglade/world/ground.coax`](../../everglade/world/ground.coax) (`e2g_convert`, `e2g_seams`, `e2g_publish`, `e2g_record_read`, `e2g_y`) |
-| The ground's colour at a pixel | `e2_ground_albedo` in [`everglade/client/gpu/everglade2.coax`](../../everglade/client/gpu/everglade2.coax) |
+| The land's height as a pure function | `e2_height` in [`metaverse/everglade/world/forest.coax`](../../metaverse/everglade/world/forest.coax) |
+| A tile's format, admission and sampler | [`metaverse/engine/world/terrain-tile.coax`](../../metaverse/engine/world/terrain-tile.coax) (`terrain_tile_sample`, `terrain_tile_stitched`) |
+| Everglade II's tiles, record and queries | [`metaverse/everglade/world/ground.coax`](../../metaverse/everglade/world/ground.coax) (`e2g_convert`, `e2g_seams`, `e2g_publish`, `e2g_record_read`, `e2g_y`) |
+| The ground's colour at a pixel | `e2_ground_albedo` in [`metaverse/everglade/client/gpu/everglade2.coax`](../../metaverse/everglade/client/gpu/everglade2.coax) |
 
 Inside the glade, the land is exactly Character Create's own (`cg_height` in
-[`metaverse/character-glade.coax`](../../metaverse/character-glade.coax)). Outside it,
+[`metaverse/worlds/character-glade.coax`](../../metaverse/worlds/character-glade.coax)). Outside it,
 `e2_height` adds the path's valley and the wooded ridges.
 
 ## The method
@@ -43,7 +43,7 @@ Every tile lies on one lattice: the glade's 0.65 m samples, starting at
 same index on the same lattice, so it is the same point and the same height in
 both tiles, bit for bit.
 
-<!-- source: everglade/world/ground.coax lattice -->
+<!-- source: metaverse/everglade/world/ground.coax lattice -->
 ```jai
 e2g_s64 :: () -> f64 { return f64(f32(E2G_SPACING)); }
 // Lattice coordinate `index` (half-steps allowed through `half`) from base: one f64 sum, one rounding.
@@ -72,7 +72,7 @@ z = -385, the finer edge is stitched onto the coarser one
 draw at coarser levels (`E2G_LOD_NEAR` = 48 m, `E2G_LOD_MID` = 128 m), and
 `e2g_tile_code` stitches any side that meets a coarser neighbour.
 
-<!-- source: everglade/world/ground.coax seams -->
+<!-- source: metaverse/everglade/world/ground.coax seams -->
 ```jai
 // 0 when every seam holds, else 1 + the tile whose seam fails.
 e2g_seams :: (s: [] E2Tiles) -> int {
@@ -107,7 +107,7 @@ triangles with `terrain_tile_sample`, the same triangles the GPU draws. Past
 the tiles, it falls back to `e2_height` and counts the fallback (`e2_probe`
 98).
 
-<!-- source: everglade/world/ground.coax query -->
+<!-- source: metaverse/everglade/world/ground.coax query -->
 ```jai
 // Where you stand at (x, z), in the realm's frame: the admitted tile's triangle where a tile has
 // ground there, e2_height past them (counted).
@@ -138,7 +138,7 @@ and the set's revision are checked. Only then does `e2g_publish` switch the
 live set, whole. If anything refuses, the page counts the refusal and keeps
 the set it had. With no record, the page converts the land itself.
 
-<!-- source: everglade/world/ground.coax publish -->
+<!-- source: metaverse/everglade/world/ground.coax publish -->
 ```jai
 // Publishes the staged set (sets[1 - cur]) when its seams hold and every frame converts. The status.
 // The set may be any of the tiles (by cell, the cells' that are in); the bake needs the glade's.
@@ -178,7 +178,7 @@ heights are set on the straight line between the two coarse samples on either
 side. The fine edge then follows the coarse edge exactly, and no gap opens
 between them.
 
-<!-- source: metaverse-engine/world/terrain-tile.coax lod -->
+<!-- source: metaverse/engine/world/terrain-tile.coax lod -->
 ```jai
 // LOD profile v1: level L draws every 2^L-th sample (L 0..2; cells divisible by 2^L). Where a
 // side meets a neighbour drawn at a coarser level, its vertices between the coarse ones are
@@ -211,7 +211,7 @@ That is why the walk reads `e2g_y` on the tiles, not `e2_height`.
 
 ## The checks
 
-In `everglade/world/ground.coax`:
+In `metaverse/everglade/world/ground.coax`:
 
 - `#test "the glade's tile is the pack's old grid: admitted, its samples the
   land, its weights the layers"`.
@@ -224,12 +224,12 @@ In `everglade/world/ground.coax`:
 - `#test "the drawn ground: normals as the pack drew them, every level's corners
   filled, the GPU's slots and the far record"`.
 
-In `everglade/world/forest.coax`:
+In `metaverse/everglade/world/forest.coax`:
 
 - `#test "the land is the glade's inside the glade and the path leaves it to the
   north"`.
 
-In `metaverse-engine/world/terrain-tile.coax`:
+In `metaverse/engine/world/terrain-tile.coax`:
 
 - `#test "split tiles agree on their shared edges and sample as the whole"`.
 - `#test "hand-worked: height, slope and holes on both triangles of one
@@ -243,17 +243,17 @@ walks the glade, the path and the fine-to-coarse seam. It passes only on the
 pack route with no refusal and no memory growth.
 
 ```sh
-coax/bin/coax test everglade/world/ground.coax --library
-coax/bin/coax test everglade/world/forest.coax --library
-coax/bin/coax test --library metaverse-engine/world/terrain-tile.coax
-coax/bin/coax run everglade/examples/terrain-seams.coax
+coax/bin/coax test metaverse/everglade/world/ground.coax --library
+coax/bin/coax test metaverse/everglade/world/forest.coax --library
+coax/bin/coax test --library metaverse/engine/world/terrain-tile.coax
+coax/bin/coax run metaverse/everglade/examples/terrain-seams.coax
 ```
 
 ## Runnable example
 
-[`everglade/examples/terrain-seams.coax`](../../everglade/examples/terrain-seams.coax) builds two adjacent 8×8 fine tiles (0.65 m) and a 4×4 coarse tile (1.3 m) on Everglade II's shared f64 lattice, verifies admission, shared-edge bit-exactness, cross-seam triangle walk sampling (`seam_gap_mm=0`), fine-to-coarse LOD edge stitching, and fail-closed refusals on a perturbed edge or invalid hole byte (committed transcript [`everglade/examples/terrain-seams.out`](../../everglade/examples/terrain-seams.out)):
+[`metaverse/everglade/examples/terrain-seams.coax`](../../metaverse/everglade/examples/terrain-seams.coax) builds two adjacent 8×8 fine tiles (0.65 m) and a 4×4 coarse tile (1.3 m) on Everglade II's shared f64 lattice, verifies admission, shared-edge bit-exactness, cross-seam triangle walk sampling (`seam_gap_mm=0`), fine-to-coarse LOD edge stitching, and fail-closed refusals on a perturbed edge or invalid hole byte (committed transcript [`metaverse/everglade/examples/terrain-seams.out`](../../metaverse/everglade/examples/terrain-seams.out)):
 
-<!-- source: everglade/examples/terrain-seams.coax terrain-seams -->
+<!-- source: metaverse/everglade/examples/terrain-seams.coax terrain-seams -->
 ```jai
 ts_fill_tile :: (
   mats: [] e2tt.TerrainMaterial, ix0: int, iz0: int, step: int, n: int,
@@ -334,7 +334,7 @@ ts_run :: () -> bool {
 }
 ```
 
-Output (`coax/bin/coax run everglade/examples/terrain-seams.coax`, identical in `--release`):
+Output (`coax/bin/coax run metaverse/everglade/examples/terrain-seams.coax`, identical in `--release`):
 
 ```text
 admit_a=true admit_b=true shared_edge_bit_exact=true

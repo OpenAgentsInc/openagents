@@ -134,7 +134,7 @@ dv_answer :: (v: [] RmServer, status: string, body: string) -> int {
   n := dv_put(v[0].dev.out[..], 0, status); n = dv_put(v[0].dev.out[..], n, "\n"); n = dv_put(v[0].dev.out[..], n, body);
   return ifx n > DEV_OUT then 0 else n;
 }
-// The stand-in's bodies are player-answers.coax's (metaverse-engine/session/; Protocol E11, #13250): a body the
+// The stand-in's bodies are player-answers.coax's (metaverse/engine/session/; Protocol E11, #13250): a body the
 // codec wrote into b (n its length; -1: it refused, answered as a 500 with no body), a refusal, and ok.
 dv_wrote :: (v: [] RmServer, status: string, b: [] u8, n: int) -> int {
   if n < 0 { return dv_answer(v, "500", ""); }
@@ -459,7 +459,7 @@ dv_whole :: (t: string) -> int { n := 0; for c: t { if c < '0' || c > '9' || n >
   #assert v[0].dev.named_count == DEV_NAMED;
 }
 
-// ---- the realm's edit layer (metaverse/edit/edit.coax), as the API's verse.edit_spec, edit_switch and edit_settings
+// ---- the realm's edit layer (metaverse/worlds/edit/edit.coax), as the API's verse.edit_spec, edit_switch and edit_settings
 dv_realm :: (v: [] RmServer, req: string) -> int {
   base := "/api/playtest/realms/everglade";
   at := (ifx req[0] == 'G' then 4 else 5) + base.count;

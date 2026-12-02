@@ -2,8 +2,8 @@
 // in-process simulation stand-in. Every child and temporary file is ours.
 #load "../../../lib/net/relay_conn.coax";
 #load "../../../lib/sys/args.coax";
-#load "../../../../everglade/shared/everglade-wire.coax";
-#load "../../../../everglade/shared/pins-own.coax";   // this build's pins, from the one place a room reads them
+#load "../../../../metaverse/everglade/shared/everglade-wire.coax";
+#load "../../../../metaverse/everglade/shared/pins-own.coax";   // this build's pins, from the one place a room reads them
 cxproc_wall_us :: ()->int #foreign #effects(all);
 c2_word :: (text:string,which:int)->string {
   at:=0;field:=0;while at<=text.count{end:=at;while end<text.count&&text[end]!=' '{end+=1;}if field==which{return text[at..<end];}field+=1;at=end+1;}return "";

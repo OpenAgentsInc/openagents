@@ -220,25 +220,25 @@ Kept current as stages land (#13467). The contract as built is
 | Piece | State | Where |
 | --- | --- | --- |
 | `#script` profile in the compiler | built | `coax/lib/compiler/script-profile.coax`, `coax/src/effects.cpp` |
-| The script API as one table | built | `metaverse-engine/script/api-table.coax` |
-| The build: source to a checked module | built | `coax/web/script.sh`, `metaverse-engine/tools/script-build.coax` |
-| The module check | built | `metaverse-engine/script/wasm.coax` |
-| The interpreter: budget, owned memory, traps as values, rollback | built | `metaverse-engine/script/interp.coax` |
-| The host: a tick of a world's scripts, diagnostics, switch-off | built | `metaverse-engine/script/host.coax` |
-| The manifest and the frame and result bytes | built | `metaverse-engine/script/manifest.coax`, `frame.coax` |
-| Scripts in the world document: stored by hash behind the check, the edit rule, the publish rule | built | `coax/web/api/scripts.c`, `script-policy.coax`, `script-store.coax`, `metaverse-engine/script/store.coax`; [the contract](../protocol/world-scripts-v1.md) |
-| Other authors: the compile job, quotas, reports and the switch-off | built; the compile service's image is proven on a build host, not yet deployed | `metaverse-engine/tools/script-job.coax`, `coax/web/script-job.sh`, `coax/web/script-job/` (the Cloud Run service `oa-script-job`, `OA_SCRIPT_JOB_URL`), `OA_SCRIPT_JOB` |
-| A world's script rows (`ID\|NAME\|HASH\|FOR` in a content table) | built | `metaverse-engine/script/rows.coax`, Splice's `scripts` table |
-| Splice's raider and Imperial robot as scripts | built | `metaverse/splice-bots/scripts/`, `metaverse/splice-bots/scripts.coax` |
-| The page's script module and its loader | built | `apps/metaverse-web/script-host.coax`, `metaverse-engine/script/loader.coax`, `coax/web/host.js` "A realm's scripts" |
+| The script API as one table | built | `metaverse/engine/script/api-table.coax` |
+| The build: source to a checked module | built | `coax/web/script.sh`, `metaverse/engine/tools/script-build.coax` |
+| The module check | built | `metaverse/engine/script/wasm.coax` |
+| The interpreter: budget, owned memory, traps as values, rollback | built | `metaverse/engine/script/interp.coax` |
+| The host: a tick of a world's scripts, diagnostics, switch-off | built | `metaverse/engine/script/host.coax` |
+| The manifest and the frame and result bytes | built | `metaverse/engine/script/manifest.coax`, `frame.coax` |
+| Scripts in the world document: stored by hash behind the check, the edit rule, the publish rule | built | `coax/web/api/scripts.c`, `script-policy.coax`, `script-store.coax`, `metaverse/engine/script/store.coax`; [the contract](../protocol/world-scripts-v1.md) |
+| Other authors: the compile job, quotas, reports and the switch-off | built; the compile service's image is proven on a build host, not yet deployed | `metaverse/engine/tools/script-job.coax`, `coax/web/script-job.sh`, `coax/web/script-job/` (the Cloud Run service `oa-script-job`, `OA_SCRIPT_JOB_URL`), `OA_SCRIPT_JOB` |
+| A world's script rows (`ID\|NAME\|HASH\|FOR` in a content table) | built | `metaverse/engine/script/rows.coax`, Splice's `scripts` table |
+| Splice's raider and Imperial robot as scripts | built | `metaverse/worlds/splice-bots/scripts/`, `metaverse/worlds/splice-bots/scripts.coax` |
+| The page's script module and its loader | built | `metaverse/web/script-host.coax`, `metaverse/engine/script/loader.coax`, `coax/web/host.js` "A realm's scripts" |
 | The room's script unit | built | `coax/web/room/room-scripts.coax` |
-| A room runs a world's scripts: Everglade's monsters, under the per-tick budget, each call a transaction | built; the shipped release names no scripts | `everglade/server/scripts.coax`, `coax/web/room/room-host.c` `scripts_load` (`OA_ROOM_SCRIPTS`), `everglade/scripts/wary-wolf.coax` |
+| A room runs a world's scripts: Everglade's monsters, under the per-tick budget, each call a transaction | built; the shipped release names no scripts | `metaverse/everglade/server/scripts.coax`, `coax/web/room/room-host.c` `scripts_load` (`OA_ROOM_SCRIPTS`), `metaverse/everglade/scripts/wary-wolf.coax` |
 | Page and room agree step for step | proven | `coax/web/tool.sh coax/web/room/room-scripts-check.coax` |
-| The plan world and the scripted world play the same | proven natively | `coax/web/tool.sh metaverse/splice-bots/tools/script-play.coax` |
-| A fuzzer of the check, the interpreter, the host and the codecs | built | `metaverse-engine/tools/script-fuzz.coax` |
-| The interpreter against V8, on a compiled torture script | built | `metaverse-engine/tools/script-oracle.coax`, `metaverse-engine/tests/script-oracle.mjs`, `metaverse-engine/script/examples/torture.coax` |
-| The editor's Scripts pane: write, build, run, swap, publish with a yes, report; limits and live budgets on screen | built | `metaverse-engine/editor/shell-scripts.coax`, `docs/editor/2026-11-12-browser-editor.md` "Realm scripts", `docs/editor/acceptance/scripts-run.ops` |
-| Scripts in a maker's own realm: a `scripts` table in every realm's world, stored and run by its maker with no admin role, asked about at each edit since a realm has one lane; the realm's page runs them on its characters | built | `metaverse/edit/realm-world.coax`, `coax/web/api/worlds.c`, `metaverse/edit/realm-page.coax`, `apps/metaverse-web/myrealm.coax`, `docs/editor/acceptance/realm-scripts-run.ts` (#13496) |
+| The plan world and the scripted world play the same | proven natively | `coax/web/tool.sh metaverse/worlds/splice-bots/tools/script-play.coax` |
+| A fuzzer of the check, the interpreter, the host and the codecs | built | `metaverse/engine/tools/script-fuzz.coax` |
+| The interpreter against V8, on a compiled torture script | built | `metaverse/engine/tools/script-oracle.coax`, `metaverse/engine/tests/script-oracle.mjs`, `metaverse/engine/script/examples/torture.coax` |
+| The editor's Scripts pane: write, build, run, swap, publish with a yes, report; limits and live budgets on screen | built | `metaverse/engine/editor/shell-scripts.coax`, `docs/editor/2026-11-12-browser-editor.md` "Realm scripts", `docs/editor/acceptance/scripts-run.ops` |
+| Scripts in a maker's own realm: a `scripts` table in every realm's world, stored and run by its maker with no admin role, asked about at each edit since a realm has one lane; the realm's page runs them on its characters | built | `metaverse/worlds/edit/realm-world.coax`, `coax/web/api/worlds.c`, `metaverse/worlds/edit/realm-page.coax`, `metaverse/web/myrealm.coax`, `docs/editor/acceptance/realm-scripts-run.ts` (#13496) |
 
 Where the build differs from the proposal:
 
@@ -268,7 +268,7 @@ Where the build differs from the proposal:
   script row.
 - **Everglade's room is the first room that runs scripts.** Splice
   simulates on its page; Everglade's monsters are the room's, so the room
-  runs their scripts (`everglade/server/scripts.coax`), once a tick before
+  runs their scripts (`metaverse/everglade/server/scripts.coax`), once a tick before
   its monsters step, with the room's unit and the same budget. A release
   names them in a `scripts` table the host reads at start with each module
   (`OA_ROOM_SCRIPTS`: `scripts.content`, `HASH.wasm`, `HASH.json`), apart

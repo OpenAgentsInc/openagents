@@ -1,6 +1,6 @@
-// Everglade II's battle (everglade/server/battle.coax) with only the rules it stands on: its checks
+// Everglade II's battle (metaverse/everglade/server/battle.coax) with only the rules it stands on: its checks
 // alone, and its mutation gate (#13346):
-//   cd coax && bin/coax mutate ../coax/web/room/battle-check.coax --library --unit ../everglade/server/battle.coax
-#load "../../../rules/srd/battle.coax";
-#load "../../../everglade/shared/fivebar.coax";
-#load "../../../everglade/server/battle.coax";
+//   cd coax && bin/coax mutate ../coax/web/room/battle-check.coax --library --unit ../metaverse/everglade/server/battle.coax
+#load "../../../metaverse/rules/srd/battle.coax";
+#load "../../../metaverse/everglade/shared/fivebar.coax";
+#load "../../../metaverse/everglade/server/battle.coax";

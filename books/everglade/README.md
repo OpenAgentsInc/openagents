@@ -295,18 +295,18 @@ Everglade's code is currently spread across the repository:
 
 | What | Where it is now |
 | --- | --- |
-| The land, planting, ground and light, and the edit codec | `everglade/world/` |
-| The guard and guide AI and the people's words | `everglade/npc/` |
-| v1 Everglade's town and GPU passes (v1 gameplay retired in `#13269`; WGSL fixtures retained) | `apps/metaverse-web/gpu/everglade-v1/` |
-| The client: the page's units, casting, the room's client and Character Create in the world | `everglade/client/` |
-| What the client and the room both load: movement, the class kits, the casts' rules, the wire | `everglade/shared/` |
-| The room's rules | `everglade/server/` |
-| Character Create's scene and the figures, which Experimental shares | `everglade/scene/` |
-| The page's C face, which builds `build/everglade2.wasm` | `apps/metaverse-web/everglade2-face.c` |
-| The asset pack | `metaverse/tools/assets/everglade2_pack.coax` |
-| Experimental's combat and hostiles | `apps/metaverse-web/experimental-*.coax`, `metaverse/experimental-*.coax` |
-| SRD rules | `rules/srd/` |
-| The domain's pages | `apps/metaverse-web/realms/everglade2/domain/` |
+| The land, planting, ground and light, and the edit codec | `metaverse/everglade/world/` |
+| The guard and guide AI and the people's words | `metaverse/everglade/npc/` |
+| v1 Everglade's town and GPU passes (v1 gameplay retired in `#13269`; WGSL fixtures retained) | `metaverse/web/gpu/everglade-v1/` |
+| The client: the page's units, casting, the room's client and Character Create in the world | `metaverse/everglade/client/` |
+| What the client and the room both load: movement, the class kits, the casts' rules, the wire | `metaverse/everglade/shared/` |
+| The room's rules | `metaverse/everglade/server/` |
+| Character Create's scene and the figures, which Experimental shares | `metaverse/everglade/scene/` |
+| The page's C face, which builds `build/everglade2.wasm` | `metaverse/web/everglade2-face.c` |
+| The asset pack | `metaverse/worlds/tools/assets/everglade2_pack.coax` |
+| Experimental's combat and hostiles | `metaverse/web/experimental-*.coax`, `metaverse/experimental-*.coax` |
+| SRD rules | `metaverse/rules/srd/` |
+| The domain's pages | `metaverse/web/realms/everglade2/domain/` |
 
 Everglade's own code moves into this folder, so the book and the game live
 together:
@@ -316,7 +316,7 @@ everglade/
   README.md     what Everglade is and how to run it
   book/         this book
   world/        the land, planting, ground and light
-  game/         the page and its units (from apps/metaverse-web/everglade2*.coax)
+  game/         the page and its units (from metaverse/web/everglade2*.coax)
   tools/        the asset pack and capture tools
   docs/         design notes (from docs/metaverse/everglade*.md)
 ```
@@ -327,7 +327,7 @@ The line between the engine and the game:
   the bow system, NPC patrol and aggro, layered animation, the mouse-look
   camera, collision and terrain tiles.
 - **The SRD rules are neither:** they are their own context at root
-  `rules/srd/`, used by more than one world (#13270).
+  `metaverse/rules/srd/`, used by more than one world (#13270).
 - **Moves here:** what belongs only to Everglade, such as its land, planting,
   places, NPCs and tuning.
 

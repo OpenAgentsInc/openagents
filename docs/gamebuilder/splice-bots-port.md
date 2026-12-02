@@ -60,7 +60,7 @@ its transcript and from git; each is marked with a path or a commit.
   editor still shows the blockout).
 - **The whole route is one world** (2026-11-16, later). PLAY now draws and
   walks every route map the jam built in its one world frame, as the jam's
-  web port does (`metaverse/splice-bots/jam/jam-world.coax`): the solar
+  web port does (`metaverse/worlds/splice-bots/jam/jam-world.coax`): the solar
   farm, the Greek quarter, the plain, the garage ring and the lab, about
   4,600 instances, 870 boxes, 1,500 hulls and their floors, gathered into
   one set of colliders (`coax/farm.coax`). The farm's three stand-ins over
@@ -126,7 +126,7 @@ plain, garage ring, lab boss, rave. Ten maps; about 62,000 lines of C++ of
 which 14,000 are rules in 52 sets and 19,500 are tests.
 
 **The key finding of that session.** The jam build is itself a port of the
-Coax prototype already in openagents (`metaverse/splice-bots/`). 121 of the
+Coax prototype already in openagents (`metaverse/worlds/splice-bots/`). 121 of the
 138 tuning rows equal the prototype's constants and the maps sit in the
 prototype's world frame. So the port is mostly the jam's content and its
 newer rules on the prototype's systems, not a new game. Its plan is
@@ -138,10 +138,10 @@ newer rules on the prototype's systems, not a new game. Its plan is
 
 | Piece | State |
 | --- | --- |
-| Unreal importer: bundle format, converter, editor and cooked routes, rig retarget (`metaverse-engine/import/unreal/`, #13647 to #13651) | Landed |
-| The jam's rules in Coax (`metaverse/splice-bots/rules/`, 89 files, 12,000 lines) | Landed, 249 of 249 checks |
-| The jam game (`metaverse/splice-bots/jam/`, 18 files, 3,400 lines): the Director's body, raiders, collisions, boss numbers, night exit, jetpack, sounds, the cabin chest | Landed |
-| A walker for any imported world (`metaverse-engine/world/imported.coax`, page `/worlds/splice-bots-jam`) | Landed (`19ff5d7715`) |
+| Unreal importer: bundle format, converter, editor and cooked routes, rig retarget (`metaverse/engine/import/unreal/`, #13647 to #13651) | Landed |
+| The jam's rules in Coax (`metaverse/worlds/splice-bots/rules/`, 89 files, 12,000 lines) | Landed, 249 of 249 checks |
+| The jam game (`metaverse/worlds/splice-bots/jam/`, 18 files, 3,400 lines): the Director's body, raiders, collisions, boss numbers, night exit, jetpack, sounds, the cabin chest | Landed |
+| A walker for any imported world (`metaverse/engine/world/imported.coax`, page `/worlds/splice-bots-jam`) | Landed (`19ff5d7715`) |
 | The imported content as private packs, out of git, at `~/.openagents/unreal/splice-bots-jam/` (the editor pack is 58 MB) | On this machine |
 
 **What it left.** It stopped between 13:47 and 14:01 CST; the limit resets
@@ -196,7 +196,7 @@ reasons:
 
 Done so far, 2026-11-16: the pin is bumped to `42092fc2e9` and GameBuilder
 builds on it. The prototype realm builds natively from the pinned tree
-(`metaverse/native/build.sh splice-bots`): 15 seconds to C, 9 more to an
+(`metaverse/worlds/native/build.sh splice-bots`): 15 seconds to C, 9 more to an
 iOS simulator library of 1.9 MB. The jam realm (`splice-jam`) and whether
 play calls a server are still to check.
 
@@ -206,7 +206,7 @@ play calls a server are still to check.
   needs from its host (its GPU bindings for the pack's vertices, index
   buffer and instance store).
 - Check whether SPLICEBOTS builds natively today
-  (`metaverse/native/build.sh`). Everglade does; I have not confirmed
+  (`metaverse/worlds/native/build.sh`). Everglade does; I have not confirmed
   SPLICEBOTS does.
 - List the private packs, their sizes and what each holds.
 
@@ -283,8 +283,8 @@ work should stay general.
 
 | Work | Repo |
 | --- | --- |
-| Finishing the jam game, its rules and checks | openagents (`metaverse/splice-bots/`) |
-| The importer | openagents (`metaverse-engine/import/unreal/`) |
+| Finishing the jam game, its rules and checks | openagents (`metaverse/worlds/splice-bots/`) |
+| The importer | openagents (`metaverse/engine/import/unreal/`) |
 | A consumable page host; shared touch controls | openagents |
 | The games library, the editor screens for tables and maps, "make my own", publishing | GameBuilder |
 | The imported packs | Neither repo. Private files today; a bucket on the games domain later |

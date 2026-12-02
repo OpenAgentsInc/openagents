@@ -1,7 +1,7 @@
 // The one codec for agent accounts and their grants (GitHub #13211): the messages of
 // proto/openagents/account/v1alpha1/agents.proto, read and written with the codec Coax generates
 // from proto/descriptors/account-agents.pb, never by hand. The API (agents.c, through C), the
-// /settings/agents and /login/device page (apps/metaverse-web/agents.coax) and the `openagents`
+// /settings/agents and /login/device page (metaverse/web/agents.coax) and the `openagents`
 // CLI all use these functions, so the three can't drift.
 //
 // Reading a GrantRequest also checks it against agent-policy.coax (the scopes, caps, expiry,

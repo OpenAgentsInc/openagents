@@ -40,7 +40,7 @@ Quaternius Asset License v1.0 is retained in the registry and scene catalog.
 ## Housewright showcase
 
 Three levelled yards east and north-east of the food rows show each basic house
-from the [Housewright spec](../../everglade/docs/housewright-profession-spec.md)
+from the [Housewright spec](../../metaverse/everglade/docs/housewright-profession-spec.md)
 frozen at every stage of its build. Each tier is one row running west to east,
 from the bare site to the finished house: the branch lean-to (3 stages), the
 woven hut (4), the wattle-and-daub cottage (7), the timber house (5) and the
@@ -58,10 +58,10 @@ example "Woven hut" over "2 of 4: walls woven", when you are within 16 m. The
 nearest labels are drawn first, and a label that would overlap a nearer one is
 left out.
 
-The parts are data in `everglade/world/housewright.coax`; the staged-build
-piece is `metaverse-engine/world/build-site.coax`, and the packer meshes the parts
-with `metaverse-engine/world/build-site-mesh.coax`. The layout and the signs are in
-`metaverse/experimental-terrain.coax`. The timber house uses the Medieval Village
+The parts are data in `metaverse/everglade/world/housewright.coax`; the staged-build
+piece is `metaverse/engine/world/build-site.coax`, and the packer meshes the parts
+with `metaverse/engine/world/build-site-mesh.coax`. The layout and the signs are in
+`metaverse/worlds/experimental-terrain.coax`. The timber house uses the Medieval Village
 kit's wall, door, window and roof modules. Colliders match what each stage
 shows: you can walk between bare frame posts, and finished walls block you
 everywhere except through the doorway.
@@ -77,7 +77,7 @@ scene draws one instanced record per part. The record carries the part's pose
 and how far it has arrived, so a post swings up from the ground, a beam is
 raised into place, wattle is woven row by row, daub spreads in patches and
 thatch goes on course by course. `bs_fractions`, `bs_arrival` and `bs_used`
-in `metaverse-engine/world/build-site.coax` give each part's progress, the part that
+in `metaverse/engine/world/build-site.coax` give each part's progress, the part that
 is arriving and where, and the materials used so far. A whole-number progress
 draws exactly that stage. Open `?stage=build-cottage` to watch one
 wattle-and-daub cottage go up on the meadow at (62, 66), two seconds a stage.
@@ -86,14 +86,14 @@ wattle-and-daub cottage go up on the meadow at (62, 66), two seconds a stage.
 
 `?stage=house-leanto`, `house-hut`, `house-cottage`, `house-timber`, `house-stone` and
 `house-row` film one house building on the open grass at (-60, -38), south of the glade's village, or the five finished side by
-side. Each one owns the camera (a keyed track, `metaverse-engine/cam/track.coax`) and the sun (the
+side. Each one owns the camera (a keyed track, `metaverse/engine/cam/track.coax`) and the sun (the
 glade's day, `env_glade_day_profile`), and draws no HUD. On a local page, `&sx=` and `&sz=` (metres
 plus 1000) and `&turn=` stand it somewhere else. See [Gameplay clips](clips.md).
 
 ## Fight back
 
 You fight the monsters with your class's level 1 kit
-(`everglade/zone-combat.coax`, #13025).
+(`metaverse/everglade/zone-combat.coax`, #13025).
 
 - The bar at the bottom holds your class's level 1 abilities, on keys 1 to N. Slot 1 is the
   ability from Character Create's CLASS row. The others are the class's cantrips, 1st-level
@@ -113,7 +113,7 @@ You fight the monsters with your class's level 1 kit
   - Self and area abilities (Second Wind, Rage, Thunderwave, Entangle) work from where you stand,
     with the area set the way you face.
 - A heal adds to your Hit Points. One second passes between uses.
-- The SRD 5e engine (`rules/srd/`, through `fivebar.coax`) rolls every attack, save, and
+- The SRD 5e engine (`metaverse/rules/srd/`, through `fivebar.coax`) rolls every attack, save, and
   damage roll offline. The Imp has AC 13 and 10 Hit Points. The Gremlin has AC 12 and 13 Hit
   Points. Each monster shows its name and Hit Points, and damage numbers rise off it.
 - A monster at 0 Hit Points dies. It stops, a puff of dust rises, and it sinks into the ground
@@ -145,20 +145,20 @@ You fight the monsters with your class's level 1 kit
   takes the whole body, even on the run, and is blended over the two-handed hold, never over
   the jump. A jump with a two-hander blends in a tenth of the jump pose, not the usual 45%,
   because the jump's free arms would swing the weapon into you.
-- The two-handed clips are authored in Blender by `metaverse/tools/assets/two_hand_clips.py` over
+- The two-handed clips are authored in Blender by `metaverse/worlds/tools/assets/two_hand_clips.py` over
   the Universal Animation Library 1 rig: the haft is keyed in the chest's space, each wrist is
   pinned to it with IK, and the result is baked to plain keys at 60 frames a second.
 - The weapon keeps clear of your body. The head is a 12 cm sphere and the neck a capsule,
   and the weapon's real mesh boxes must stay at least 8 cm from both and outside a 15 cm
   torso capsule. The Blender script checks this every 1/120 s on the library rig and fails
-  the bake if the weapon comes closer. Tests in `everglade/scene/charactercreator.coax`
+  the bake if the weapon comes closer. Tests in `metaverse/everglade/scene/charactercreator.coax`
   check it again every 1/60 s after retargeting onto both game bodies, through every clip and
   through the blends into and out of the cleave, the jump and the idle-to-run change.
 - The `.blend` source, the GLB and
   their provenance are the registered package `openagents-two-hand-clips` (see
-  `assets/registry/README.md`). `metaverse/tools/clip_rig.py` retargets them from
-  `metaverse/packs/everglade-two-hand.json` into the `two-hand` set of `everglade/model/rigs.vrg`
-  (its names in `everglade/scene/two-hand-clips.coax`).
+  `assets/registry/README.md`). `metaverse/worlds/tools/clip_rig.py` retargets them from
+  `metaverse/worlds/packs/everglade-two-hand.json` into the `two-hand` set of `metaverse/everglade/model/rigs.vrg`
+  (its names in `metaverse/everglade/scene/two-hand-clips.coax`).
 
 Thirty-six additional flower, plant, fern, clover, mushroom, bush and grass variants grow in
 the eastern meadow. The remaining sixty nature models, including trees, rocks and paths,
@@ -176,7 +176,7 @@ A walled and roofed stone dungeon stands southwest of spawn. Its entrance is at 
 - An antechamber.
 - The Warlord's hall at the far end.
 
-`metaverse/experimental-dungeon.coax` holds the layout. The scene packer builds the Modular Dungeon pieces from it, and the walker, the camera and the monsters collide with boxes computed from the same layout:
+`metaverse/worlds/experimental-dungeon.coax` holds the layout. The scene packer builds the Modular Dungeon pieces from it, and the walker, the camera and the monsters collide with boxes computed from the same layout:
 
 - Floor_Modular and Wall_Modular are placed at 2.5 times, with walls 5 metres tall. The walls meet at corners and doorway jambs without gaps or overlapping faces.
 - Each doorway is an Arch. Its posts and lintel are also colliders.
@@ -213,17 +213,17 @@ candlestick on it, a wall lantern, a barrel of apples and a crate. The rest of
 the floor is left clear. The workbench has the stable id `home/workbench` and
 a place to stand in front of it at (-20.25, -5.6). It will become the crafting
 table and the place you command golems from
-([Golemancy](../../everglade/docs/golemancy-profession-spec.md)); crafting is not
+([Golemancy](../../metaverse/everglade/docs/golemancy-profession-spec.md)); crafting is not
 built yet. The parts live where they belong:
 
-- Engine: `metaverse-engine/world/building.coax` places a building at a frame turned in
+- Engine: `metaverse/engine/world/building.coax` places a building at a frame turned in
   quarters and holds the 4 m one-room house's wall boxes, its doorway and the
   way a monster walks round to the doorway. The neighbourhood's houses use the
-  same boxes. `metaverse-engine/world/interact.coax` holds interactable spots: a stable
+  same boxes. `metaverse/engine/world/interact.coax` holds interactable spots: a stable
   id, a place to stand, a facing and a reach.
-- Game: `everglade/world/home.coax` is the home itself: its kit pieces, its
+- Game: `metaverse/everglade/world/home.coax` is the home itself: its kit pieces, its
   furniture and the workbench's spot. Any Everglade zone can place it.
-- Zone wiring: `metaverse/experimental-terrain.coax` places it (`exp_home`), and
+- Zone wiring: `metaverse/worlds/experimental-terrain.coax` places it (`exp_home`), and
   the village, props, hostiles and the scene packer read that frame.
 
 The walls and the workbench stop you and the monsters, the doorway is open,
@@ -238,49 +238,49 @@ layout, wardrobe pack, generators, shader and runtime bytes. Rebuild from the
 shared library (the archived scene is read as data; its scripts are never run):
 
 ```sh
-nature_root="$(coax/web/tool.sh metaverse/tools/assets/registry.coax source nature "$HOME/.openagents/assets")"
-village_root="$(coax/web/tool.sh metaverse/tools/assets/registry.coax source village "$HOME/.openagents/assets")"
-props_root="$(coax/web/tool.sh metaverse/tools/assets/registry.coax source fantasy-props "$HOME/.openagents/assets")"
-food_root="$(coax/web/tool.sh metaverse/tools/assets/registry.coax source ultimate-food "$HOME/.openagents/assets")"
-rpg_root="$(coax/web/tool.sh metaverse/tools/assets/registry.coax source ultimate-rpg "$HOME/.openagents/assets")"
-dungeon_root="$(coax/web/tool.sh metaverse/tools/assets/registry.coax source dungeon "$HOME/.openagents/assets")"
-animal_root="$(coax/web/tool.sh metaverse/tools/assets/registry.coax source ultimate-animals-static "$HOME/.openagents/assets")"
-animal_original="$(coax/web/tool.sh metaverse/tools/assets/registry.coax source ultimate-animals-source "$HOME/.openagents/assets")"
+nature_root="$(coax/web/tool.sh metaverse/worlds/tools/assets/registry.coax source nature "$HOME/.openagents/assets")"
+village_root="$(coax/web/tool.sh metaverse/worlds/tools/assets/registry.coax source village "$HOME/.openagents/assets")"
+props_root="$(coax/web/tool.sh metaverse/worlds/tools/assets/registry.coax source fantasy-props "$HOME/.openagents/assets")"
+food_root="$(coax/web/tool.sh metaverse/worlds/tools/assets/registry.coax source ultimate-food "$HOME/.openagents/assets")"
+rpg_root="$(coax/web/tool.sh metaverse/worlds/tools/assets/registry.coax source ultimate-rpg "$HOME/.openagents/assets")"
+dungeon_root="$(coax/web/tool.sh metaverse/worlds/tools/assets/registry.coax source dungeon "$HOME/.openagents/assets")"
+animal_root="$(coax/web/tool.sh metaverse/worlds/tools/assets/registry.coax source ultimate-animals-static "$HOME/.openagents/assets")"
+animal_original="$(coax/web/tool.sh metaverse/worlds/tools/assets/registry.coax source ultimate-animals-source "$HOME/.openagents/assets")"
 animal_frames="$HOME/.openagents/assets/cache/ultimate-animals-run"
-monster_root="$(coax/web/tool.sh metaverse/tools/assets/registry.coax source bestiary-dungeon "$HOME/.openagents/assets")"
-ual_root="$(coax/web/tool.sh metaverse/tools/assets/registry.coax source ual1 "$HOME/.openagents/assets")"
+monster_root="$(coax/web/tool.sh metaverse/worlds/tools/assets/registry.coax source bestiary-dungeon "$HOME/.openagents/assets")"
+ual_root="$(coax/web/tool.sh metaverse/worlds/tools/assets/registry.coax source ual1 "$HOME/.openagents/assets")"
 monster_frames="$HOME/.openagents/assets/cache/bestiary-dungeon-scene"
 /Applications/Blender.app/Contents/MacOS/Blender --background --factory-startup --disable-autoexec \
-  --python-exit-code 1 --python metaverse/tools/assets/animal_bake.py -- "$animal_original" "$animal_frames"
+  --python-exit-code 1 --python metaverse/worlds/tools/assets/animal_bake.py -- "$animal_original" "$animal_frames"
 /Applications/Blender.app/Contents/MacOS/Blender --background --factory-startup --disable-autoexec \
-  --python-exit-code 1 --python metaverse/tools/assets/bestiary_bake.py -- "$monster_root" "$monster_frames" \
+  --python-exit-code 1 --python metaverse/worlds/tools/assets/bestiary_bake.py -- "$monster_root" "$monster_frames" \
   "$ual_root/Unreal-Godot/UAL1_Standard.glb"
 unzip -p "$village_root/Engine Projects/Godot.zip" \
   'Godot/addons/quaternius/medievalvillagemegakit/L_SampleScene_1.tscn' > /tmp/everglade-village-source.tscn
-coax/web/tool.sh metaverse/tools/assets/village_layout.coax /tmp/everglade-village-source.tscn \
+coax/web/tool.sh metaverse/worlds/tools/assets/village_layout.coax /tmp/everglade-village-source.tscn \
   > assets/registry/scenes/everglade-experimental-village.layout
-coax/web/tool.sh metaverse/tools/assets/character_glade_pack.coax "$nature_root" \
-  apps/metaverse-web/realms/character-creator/assets/fantasy.pack \
-  apps/metaverse-web/realms/everglade-experimental/assets/glade.pack --experimental \
+coax/web/tool.sh metaverse/worlds/tools/assets/character_glade_pack.coax "$nature_root" \
+  metaverse/web/realms/character-creator/assets/fantasy.pack \
+  metaverse/web/realms/everglade-experimental/assets/glade.pack --experimental \
   "$village_root" assets/registry/scenes/everglade-experimental-village.layout "$props_root" \
   assets/registry/scenes/everglade-experimental-showcase.layout "$HOME/.openagents/assets/objects" \
   "$food_root" "$rpg_root" "$dungeon_root" "$animal_root" "$animal_frames" \
   "$monster_root" "$monster_frames" assets/registry/scenes/everglade-experimental-extra-props.layout \
   assets/registry/scenes/everglade-experimental-extra-nature.layout \
-  metaverse/experimental-scene-colliders.coax "$HOME/.openagents/assets/cache/0ad-gltf"
-coax/web/tool.sh metaverse/tools/assets/village_collision.coax "$village_root" \
-  assets/registry/scenes/everglade-experimental-village.layout > metaverse/experimental-village-data.coax
-python3 metaverse/tools/assets/character_glade_oracle.py \
-  apps/metaverse-web/realms/everglade-experimental/assets/glade.pack \
-  apps/metaverse-web/realms/character-creator/assets/fantasy.pack --experimental --village --props --showcase --animal-run --bestiary --extra-props --extra-nature
+  metaverse/worlds/experimental-scene-colliders.coax "$HOME/.openagents/assets/cache/0ad-gltf"
+coax/web/tool.sh metaverse/worlds/tools/assets/village_collision.coax "$village_root" \
+  assets/registry/scenes/everglade-experimental-village.layout > metaverse/worlds/experimental-village-data.coax
+python3 metaverse/worlds/tools/assets/character_glade_oracle.py \
+  metaverse/web/realms/everglade-experimental/assets/glade.pack \
+  metaverse/web/realms/character-creator/assets/fantasy.pack --experimental --village --props --showcase --animal-run --bestiary --extra-props --extra-nature
 horse_frames="$HOME/.openagents/assets/cache/horse-white-mount"
 /Applications/Blender.app/Contents/MacOS/Blender --background --factory-startup --disable-autoexec \
-  --python-exit-code 1 --python metaverse/tools/assets/horse_bake.py -- "$animal_original" "$horse_frames"
-coax/web/tool.sh metaverse/tools/assets/character_glade_pack.coax --append-horse \
-  apps/metaverse-web/realms/everglade-experimental/assets/glade.pack /tmp/glade-horse.pack "$horse_frames"
-mv /tmp/glade-horse.pack apps/metaverse-web/realms/everglade-experimental/assets/glade.pack
-gzip -n -6 -c apps/metaverse-web/realms/everglade-experimental/assets/glade.pack \
-  > apps/metaverse-web/realms/everglade-experimental/assets/glade.pack.gz
+  --python-exit-code 1 --python metaverse/worlds/tools/assets/horse_bake.py -- "$animal_original" "$horse_frames"
+coax/web/tool.sh metaverse/worlds/tools/assets/character_glade_pack.coax --append-horse \
+  metaverse/web/realms/everglade-experimental/assets/glade.pack /tmp/glade-horse.pack "$horse_frames"
+mv /tmp/glade-horse.pack metaverse/web/realms/everglade-experimental/assets/glade.pack
+gzip -n -6 -c metaverse/web/realms/everglade-experimental/assets/glade.pack \
+  > metaverse/web/realms/everglade-experimental/assets/glade.pack.gz
 ```
 
 Run the oracle before you append the horse: it checks the scene pack's own vertex and index layout, which the appended horse meshes extend.
@@ -289,48 +289,48 @@ A full scene pack already holds the build parts. To add them to a pack that
 lacks them without a full repack, append them:
 
 ```sh
-coax/web/tool.sh metaverse/tools/assets/character_glade_pack.coax --append-build \
-  apps/metaverse-web/realms/everglade-experimental/assets/glade.pack /tmp/glade-build.pack "$village_root"
+coax/web/tool.sh metaverse/worlds/tools/assets/character_glade_pack.coax --append-build \
+  metaverse/web/realms/everglade-experimental/assets/glade.pack /tmp/glade-build.pack "$village_root"
 ```
 
 The append refuses a pack that already has build parts.
 
 The meadow's ground (`C glade/meadow`) is baked from `exp_height`. When a
 site moves, bake the ground again in place, check it and write the samples
-that the terrain's check reads (`metaverse/tools/assets/meadow_pack.coax`,
+that the terrain's check reads (`metaverse/worlds/tools/assets/meadow_pack.coax`,
 [#13129](https://github.com/OpenAgentsInc/openagents/issues/13129)):
 
 ```sh
-gzip -dc apps/metaverse-web/realms/everglade-experimental/assets/glade.pack.gz > /tmp/glade.pack
-coax/web/tool.sh metaverse/tools/assets/character_glade_pack.coax --replace-meadow /tmp/glade.pack /tmp/glade-new.pack
-coax/web/tool.sh metaverse/tools/assets/character_glade_pack.coax --check-meadow /tmp/glade-new.pack \
-  metaverse/experimental-meadow-baked.coax
-gzip -n -6 -c /tmp/glade-new.pack > apps/metaverse-web/realms/everglade-experimental/assets/glade.pack.gz
+gzip -dc metaverse/web/realms/everglade-experimental/assets/glade.pack.gz > /tmp/glade.pack
+coax/web/tool.sh metaverse/worlds/tools/assets/character_glade_pack.coax --replace-meadow /tmp/glade.pack /tmp/glade-new.pack
+coax/web/tool.sh metaverse/worlds/tools/assets/character_glade_pack.coax --check-meadow /tmp/glade-new.pack \
+  metaverse/worlds/experimental-meadow-baked.coax
+gzip -n -6 -c /tmp/glade-new.pack > metaverse/web/realms/everglade-experimental/assets/glade.pack.gz
 ```
 
 `--check-meadow` fails when a packed ground vertex is more than 2 mm off
 `exp_height`. The check "the packed meadow ground is exp_height's at every
-sampled point" in `metaverse/experimental-terrain.coax` fails when a site moves
+sampled point" in `metaverse/worlds/experimental-terrain.coax` fails when a site moves
 and the ground wasn't baked again.
 
 The glade's grass seeds (`C glade/grass0`, `1` and `2`: 50,690 tufts) are kept
-sorted by the 8 m cell they stand in (`metaverse/experimental-grass-grid.coax`,
+sorted by the 8 m cell they stand in (`metaverse/worlds/experimental-grass-grid.coax`,
 [#13147](https://github.com/OpenAgentsInc/openagents/issues/13147)), so the page
 draws only the cells in view, nearest first
 (`charactercreator.coax` `grass_cull`). A cell draws fewer of its seeds the
 farther it is, by the same law as every grass field in the engine
-(`everglade/world/meadow-grid.coax` `e2_meadow_density`): all of them to 16 m,
+(`metaverse/everglade/world/meadow-grid.coax` `e2_meadow_density`): all of them to 16 m,
 a quarter fewer every 12 m past that, none past 140 m, each distance scaled by
 the quality's grass reach. The builder sorts the seeds it writes.
 After any bake that changes the grass, write where each cell's seeds start and
 commit that file with the pack:
 
 ```sh
-gzip -dc apps/metaverse-web/realms/everglade-experimental/assets/glade.pack.gz > /tmp/glade.pack
-coax/web/tool.sh metaverse/tools/assets/grass_cells.coax --sort /tmp/glade.pack /tmp/glade-new.pack \
-  metaverse/experimental-grass-baked.coax
-coax/web/tool.sh metaverse/tools/assets/grass_cells.coax --check /tmp/glade-new.pack metaverse/experimental-grass-baked.coax
-gzip -n -6 -c /tmp/glade-new.pack > apps/metaverse-web/realms/everglade-experimental/assets/glade.pack.gz
+gzip -dc metaverse/web/realms/everglade-experimental/assets/glade.pack.gz > /tmp/glade.pack
+coax/web/tool.sh metaverse/worlds/tools/assets/grass_cells.coax --sort /tmp/glade.pack /tmp/glade-new.pack \
+  metaverse/worlds/experimental-grass-baked.coax
+coax/web/tool.sh metaverse/worlds/tools/assets/grass_cells.coax --check /tmp/glade-new.pack metaverse/worlds/experimental-grass-baked.coax
+gzip -n -6 -c /tmp/glade-new.pack > metaverse/web/realms/everglade-experimental/assets/glade.pack.gz
 ```
 
 `--sort` leaves a sorted pack as it is. A pack whose seed counts differ from
@@ -338,7 +338,7 @@ the file's is drawn whole, every seed, as before the sort.
 
 The glade's surfaces are material records
 ([#13550](https://github.com/OpenAgentsInc/openagents/issues/13550)), the same table
-Everglade II reads (`everglade/scene/surfaces.coax`). Each environment vertex carries
+Everglade II reads (`metaverse/everglade/scene/surfaces.coax`). Each environment vertex carries
 its surface's id in its normal word's top byte, 0 to 8, and the catalog's `U ID NAME`
 rows name the surface for each id. Seven of them are Everglade II's own (the sky, leaves,
 grass, flowers, bark, sand as `e2/surface/mushroom`, and a model in its vertex colour).
@@ -346,45 +346,45 @@ Two belong to the glade. `glade/surface/rock` is stone, a village atlas face whe
 vertex is marked 100 + its tile (`CM_S_VILLAGE`), and a town material where its tint is
 one (`CM_S_TOWN`). `glade/surface/ground` takes the vertex's colour, because these pages
 have no ground table. The page puts the records in its material table
-(`everglade/zone.coax` `zone_materials`), the face's third store, and
+(`metaverse/everglade/zone.coax` `zone_materials`), the face's third store, and
 `character-glade.coax` reads them, never an id. A tiled surface's record says how often
 its texture repeats (bark 64, a village face 8). `character_glade_pack.coax` writes the
 rows. To put them into the built pack:
 
 ```sh
-gzip -dc apps/metaverse-web/realms/everglade-experimental/assets/glade.pack.gz > /tmp/glade.pack
-coax/web/tool.sh everglade/model/tools/material-pack.coax --into /tmp/glade.pack /tmp/glade-new.pack glade
-coax/web/tool.sh everglade/model/tools/material-pack.coax --holds /tmp/glade-new.pack glade   # coax/remote/check.sh's glade-surfaces
-gzip -n -6 -c /tmp/glade-new.pack > apps/metaverse-web/realms/everglade-experimental/assets/glade.pack.gz
+gzip -dc metaverse/web/realms/everglade-experimental/assets/glade.pack.gz > /tmp/glade.pack
+coax/web/tool.sh metaverse/everglade/model/tools/material-pack.coax --into /tmp/glade.pack /tmp/glade-new.pack glade
+coax/web/tool.sh metaverse/everglade/model/tools/material-pack.coax --holds /tmp/glade-new.pack glade   # coax/remote/check.sh's glade-surfaces
+gzip -n -6 -c /tmp/glade-new.pack > metaverse/web/realms/everglade-experimental/assets/glade.pack.gz
 ```
 
-The Archery Range realm ([spec](../../everglade/docs/archery-range-spec.md))
+The Archery Range realm ([spec](../../metaverse/everglade/docs/archery-range-spec.md))
 draws its butts, sky faces, posts and chalk line from the same pack, as one mesh
-(`C glade/range`, built by `everglade/range/place.coax`). Append it the same way,
+(`C glade/range`, built by `metaverse/everglade/range/place.coax`). Append it the same way,
 then compress the pack again:
 
 ```sh
-coax/web/tool.sh metaverse/tools/assets/character_glade_pack.coax --append-range \
-  apps/metaverse-web/realms/everglade-experimental/assets/glade.pack /tmp/glade-range.pack
+coax/web/tool.sh metaverse/worlds/tools/assets/character_glade_pack.coax --append-range \
+  metaverse/web/realms/everglade-experimental/assets/glade.pack /tmp/glade-range.pack
 ```
 
-The scene packer also writes the placed assets’ world-space collision bounds to `metaverse/experimental-scene-colliders.coax`. Tree collision uses trunk geometry, and living hostiles use moving body capsules. Rebuild the bounds whenever the scene pack changes.
+The scene packer also writes the placed assets’ world-space collision bounds to `metaverse/worlds/experimental-scene-colliders.coax`. Tree collision uses trunk geometry, and living hostiles use moving body capsules. Rebuild the bounds whenever the scene pack changes.
 
 A white horse stands just ahead of the spawn at (4, 6). Walk up to it and press
 **E** (or tap MOUNT on a phone) to ride: W and S go and slow, A and D turn, Shift
 gallops at 14 m/s against 7.5 m/s running on foot, and E gets you off. It stays
 where you leave it. You can draw and loose the Longbow from the saddle. The
 horse is Quaternius's CC0 Horse_White, lightened to white and baked by
-`metaverse/tools/assets/horse_bake.py` (Idle, Walk and Gallop, appended to the pack
+`metaverse/worlds/tools/assets/horse_bake.py` (Idle, Walk and Gallop, appended to the pack
 as `glade/horse0` to `glade/horse35`). See the
-[mounts spec](../../everglade/docs/mounts-spec.md) for the engine
-(`metaverse-engine/action/mount.coax`, `metaverse-engine/action/ride-pose.coax`), game
-(`everglade/mounts.coax`: the horse, the dragon and the rider's keys;
-`everglade/zone-mounts.coax`: mounts standing in a zone, E, the saddle and the
-prompt; `everglade/zone-ride.coax`: a zone's keys handed to them and the
-dragon's Fire Breath) and zone (`apps/metaverse-web/old/experimental/experimental-stages.coax`:
+[mounts spec](../../metaverse/everglade/docs/mounts-spec.md) for the engine
+(`metaverse/engine/action/mount.coax`, `metaverse/engine/action/ride-pose.coax`), game
+(`metaverse/everglade/mounts.coax`: the horse, the dragon and the rider's keys;
+`metaverse/everglade/zone-mounts.coax`: mounts standing in a zone, E, the saddle and the
+prompt; `metaverse/everglade/zone-ride.coax`: a zone's keys handed to them and the
+dragon's Fire Breath) and zone (`metaverse/web/old/experimental/experimental-stages.coax`:
 the film stages) layers. Mounting and getting off go through the action
-pipeline (`metaverse-engine/action/deed.coax`): a press asks with your conditions, so you
+pipeline (`metaverse/engine/action/deed.coax`): a press asks with your conditions, so you
 can't mount while unconscious, paralyzed or grappled. To look at riding without
 playing, add `?ride=1` (in the saddle), `?ride=2` (galloping) or `?ride=3&class=7`
 (a Ranger drawing the bow in the saddle) to a local page.
@@ -404,7 +404,7 @@ for over a second, the grass under the cone catches and is left black, and each 
 it reaches flinches and cries out or falls. The mount's keys show as one small line
 under the bar, never over the horse or the dragon. It walks at 10 m/s and flies at 20 m/s
 (the SRD Adult Red Dragon's Speed 40 ft and Fly 80 ft), on the shared winged flight
-(`metaverse-engine/action/flight.coax`). Four staged shots ride on their own and hide the HUD:
+(`metaverse/engine/action/flight.coax`). Four staged shots ride on their own and hide the HUD:
 `?stage=dragonback` (up off the meadow and over the village and castle),
 `?stage=horseback` (a gallop down the meadow past the autumn trees),
 `?stage=dragon-fire` (a swoop down low over a band of gremlins in the meadow west of
@@ -417,7 +417,7 @@ hits flashes at the monster's chest.
 
 Experimental uses Everglade’s shared sound bank for ambience, footsteps and combat cues. The browser starts audio on the first click, tap or key; the ambient bed is offered again for visitors who interact after the scene loads.
 
-Every ability has its own sounds (`xc_sound` in `everglade/zone-combat.coax`): a cast or launch sound as you use it (a blow's whoosh as its swing starts), often with a second layer under it, an impact where it lands on a monster, and a fizzle where a spell meets no one or misses. A spell without its own entry sounds like its damage type, or else its school. No two abilities a class has at once, at any level from 1 to 6, share a cast sound. The greataxe and greatsword swing slower and lower than the one-handed swords and land a heavier hit. Imps and gremlins have their own hurt and death sounds. Most sounds are the Everglade bank's picks; the ones it has no file for (Vicious Mockery's warble, Sacred Flame's choir, Rage's roar, the heavy swing, the fizzle, the monsters' voices and a few more) are synthesized from recipes in `metaverse-engine/audio/experimental-sfx.coax` (see `metaverse-engine/audio/SOURCES.md`). Each play takes one of the sound's picks at random and varies its pitch by up to 7% and its level by up to 15%, so a repeat never sounds identical.
+Every ability has its own sounds (`xc_sound` in `metaverse/everglade/zone-combat.coax`): a cast or launch sound as you use it (a blow's whoosh as its swing starts), often with a second layer under it, an impact where it lands on a monster, and a fizzle where a spell meets no one or misses. A spell without its own entry sounds like its damage type, or else its school. No two abilities a class has at once, at any level from 1 to 6, share a cast sound. The greataxe and greatsword swing slower and lower than the one-handed swords and land a heavier hit. Imps and gremlins have their own hurt and death sounds. Most sounds are the Everglade bank's picks; the ones it has no file for (Vicious Mockery's warble, Sacred Flame's choir, Rage's roar, the heavy swing, the fizzle, the monsters' voices and a few more) are synthesized from recipes in `metaverse/engine/audio/experimental-sfx.coax` (see `metaverse/engine/audio/SOURCES.md`). Each play takes one of the sound's picks at random and varies its pitch by up to 7% and its level by up to 15%, so a repeat never sounds identical.
 
 The castle spans 56 by 54 metres, with nine towers surrounding four connected courtyards and a central keep. Its main arched entrance is at (34, -20). The walls and towers share a level foundation, with a smooth transition to the surrounding meadow. The walls and towers supply colliders to the player and camera.
 

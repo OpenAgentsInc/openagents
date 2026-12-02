@@ -72,5 +72,5 @@ tap worldbuilder.frame
 clock +600
 hit 57 35
 hit 640 400
-screenshot apps/metaverse-web/build/worldbuilder-run.png
+screenshot metaverse/web/build/worldbuilder-run.png
 logs

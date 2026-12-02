@@ -10,7 +10,7 @@
 > [`coax/web/release.sh`](../../coax/web/release.sh), and pre-release fault
 > qualification in
 > [`coax/web/room/mmo-fault-policy.coax`](../../coax/web/room/mmo-fault-policy.coax),
-> exercised by [`everglade/examples/release-set-gates.coax`](../../everglade/examples/release-set-gates.coax).
+> exercised by [`metaverse/everglade/examples/release-set-gates.coax`](../../metaverse/everglade/examples/release-set-gates.coax).
 > Unattended zero-human production promotion and automated schema roll-downs
 > remain out of scope (production promotion is owner-authorized and database
 > migrations stay forward-compatible).
@@ -104,16 +104,16 @@ canary immediately.
 
 ## Runnable example
 
-[`everglade/examples/release-set-gates.coax`](../../everglade/examples/release-set-gates.coax)
+[`metaverse/everglade/examples/release-set-gates.coax`](../../metaverse/everglade/examples/release-set-gates.coax)
 runs the forward/reverse order rules, wire & three-pin gates, staging promotion
 and lock arbitration, canary regression verdict, and fail-closed fault
 qualification check directly against
 [`coax/web/release-set-policy.coax`](../../coax/web/release-set-policy.coax)
 and [`coax/web/room/mmo-fault-policy.coax`](../../coax/web/room/mmo-fault-policy.coax)
 (committed transcript
-[`everglade/examples/release-set-gates.out`](../../everglade/examples/release-set-gates.out)):
+[`metaverse/everglade/examples/release-set-gates.out`](../../metaverse/everglade/examples/release-set-gates.out)):
 
-<!-- source: everglade/examples/release-set-gates.coax release-set-gates -->
+<!-- source: metaverse/everglade/examples/release-set-gates.coax release-set-gates -->
 ```jai
 ship_run :: () -> bool {
   // 1. Strict deploy order: API -> rooms -> page; rollback reverses: page -> rooms -> API.
@@ -158,7 +158,7 @@ ship_run :: () -> bool {
 }
 ```
 
-Output (`coax/bin/coax run everglade/examples/release-set-gates.coax`, identical in `--release`):
+Output (`coax/bin/coax run metaverse/everglade/examples/release-set-gates.coax`, identical in `--release`):
 
 ```text
 order_ok=true skip_refused=true rollback_order_ok=true
@@ -173,7 +173,7 @@ ok=true
 ```shell
 coax/bin/coax test --library coax/web/release-set-policy.coax
 coax/bin/coax test --library coax/web/room/mmo-fault-policy.coax
-coax/bin/coax run everglade/examples/release-set-gates.coax
+coax/bin/coax run metaverse/everglade/examples/release-set-gates.coax
 ```
 
 ## Mistakes

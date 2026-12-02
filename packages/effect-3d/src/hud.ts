@@ -7,10 +7,10 @@ import type { RgbaTuple, Vec3Tuple } from "./math.ts"
  *
  * All geometry constants and state-transition rules match the repository's canonical
  * references verbatim:
- *   - `metaverse-engine/ui/hud-frame.coax` (6-edge 45° cut-corner polygon, corner L-arms, greys + cyan)
- *   - `components/core/hud.coax` / `metaverse-engine/ui/hud-style.coax` (`HudTrail` 0.30s hold + catch-up)
- *   - `metaverse-engine/ui/hud.coax` (`hud_segment`, `hud_arc_point`)
- *   - `metaverse-engine/ui/hud-sight.coax` (`HUD_SIGHT_FADE = 0.15s`, `HUD_SIGHT_HOLD = 2`)
+ *   - `metaverse/engine/ui/hud-frame.coax` (6-edge 45° cut-corner polygon, corner L-arms, greys + cyan)
+ *   - `components/core/hud.coax` / `metaverse/engine/ui/hud-style.coax` (`HudTrail` 0.30s hold + catch-up)
+ *   - `metaverse/engine/ui/hud.coax` (`hud_segment`, `hud_arc_point`)
+ *   - `metaverse/engine/ui/hud-sight.coax` (`HUD_SIGHT_FADE = 0.15s`, `HUD_SIGHT_HOLD = 2`)
  */
 
 // ---- Canonical HUD Constants (`hud-frame.coax`) ----
@@ -186,7 +186,7 @@ export interface HudBox {
 
 /**
  * Exact 6-edge closed cut-corner frame vertex `i` in `0..6` (y-down screen coordinates),
- * matching `metaverse_hud_frame_point` (`metaverse-engine/ui/hud-frame.coax:26-30`).
+ * matching `metaverse_hud_frame_point` (`metaverse/engine/ui/hud-frame.coax:26-30`).
  *
  * Vertex order:
  * - `0`: top-left `(x0, y0)`
@@ -226,7 +226,7 @@ export const hudFramePoint = (
 
 /**
  * Exact corner L-bracket primary arm length matching `metaverse_hud_frame_arm`
- * (`metaverse-engine/ui/hud-frame.coax:32-34`): `min(22 * dpr, width * 0.25)`.
+ * (`metaverse/engine/ui/hud-frame.coax:32-34`): `min(22 * dpr, width * 0.25)`.
  */
 export const hudFrameArm = (width: number, dpr = 1): number => {
   const a = HUD_ARM * dpr
@@ -246,7 +246,7 @@ export const hudShare = (v: number): number => (!(v > 0) ? 0 : v > 1 ? 1 : v)
 
 /**
  * Maps a fractional value in `[0, 1]` to a bounded whole lit-segment count (`0..total`),
- * matching `hud_segment` (`metaverse-engine/ui/hud.coax:153-159`).
+ * matching `hud_segment` (`metaverse/engine/ui/hud.coax:153-159`).
  */
 export const hudSegmentCount = (value: number, total: number): number => {
   if (total <= 0 || !(value > 0)) return 0
@@ -257,7 +257,7 @@ export const hudSegmentCount = (value: number, total: number): number => {
 
 /**
  * Elliptical arc point in y-down screen coordinates, clockwise from the +X axis
- * (`hud_arc_point` in `metaverse-engine/ui/hud.coax:163-165`).
+ * (`hud_arc_point` in `metaverse/engine/ui/hud.coax:163-165`).
  */
 export const hudArcPoint = (
   cx: number,

@@ -3,13 +3,13 @@
 > **Status: partly implemented.** Multi-shard directory heartbeats and path
 > routing live in [`coax/web/room/room-directory.coax`](../../coax/web/room/room-directory.coax),
 > single-owner leases and store fencing live in
-> [`metaverse-engine/session/control.coax`](../../metaverse-engine/session/control.coax),
+> [`metaverse/engine/session/control.coax`](../../metaverse/engine/session/control.coax),
 > crash-safe five-step travel lives in
-> [`metaverse-engine/session/travel.coax`](../../metaverse-engine/session/travel.coax)
+> [`metaverse/engine/session/travel.coax`](../../metaverse/engine/session/travel.coax)
 > and [`coax/web/room/room-travel.coax`](../../coax/web/room/room-travel.coax),
 > and multi-town capacity harnesses live in
 > [`coax/web/room/room-fleet.coax`](../../coax/web/room/room-fleet.coax),
-> exercised by [`everglade/examples/many-rooms-travel.coax`](../../everglade/examples/many-rooms-travel.coax).
+> exercised by [`metaverse/everglade/examples/many-rooms-travel.coax`](../../metaverse/everglade/examples/many-rooms-travel.coax).
 > Dynamic 150-player zone scaling (`0003-150-a-zone.md`) and walk-through
 > cross-zone world portals remain in progress.
 
@@ -38,8 +38,8 @@ one room owner to another without split-brain twins or lost progress.
 | Piece | Role | Where |
 | --- | --- | --- |
 | Shard directory & routing | 5-second signed reports (`s`, `g`, `e`, `r`, `h`), `/api/room/sK/` shard unsharding, draining flag `d` | [`coax/web/room/room-directory.coax`](../../coax/web/room/room-directory.coax) |
-| Owner lease & fencing | Monotonic `#counter` owner generations, directory-clock leases, `CONTROL_ELSEWHERE`, `CONTROL_STALE` | [`metaverse-engine/session/control.coax`](../../metaverse-engine/session/control.coax) |
-| Five-step travel protocol | Durable travel record, 8-second cutover/reservation hold (`TRAVEL_HOLD_MS`), crash recovery (`travel_recover`) | [`metaverse-engine/session/travel.coax`](../../metaverse-engine/session/travel.coax) |
+| Owner lease & fencing | Monotonic `#counter` owner generations, directory-clock leases, `CONTROL_ELSEWHERE`, `CONTROL_STALE` | [`metaverse/engine/session/control.coax`](../../metaverse/engine/session/control.coax) |
+| Five-step travel protocol | Durable travel record, 8-second cutover/reservation hold (`TRAVEL_HOLD_MS`), crash recovery (`travel_recover`) | [`metaverse/engine/session/travel.coax`](../../metaverse/engine/session/travel.coax) |
 | Room travel integration | Handles `T SEQ CODE`, pauses casts, waits for durable vitals/checkpoint receipt, emits `g CODE`, carries auras | [`coax/web/room/room-travel.coax`](../../coax/web/room/room-travel.coax) |
 | Fleet capacity harness | Runs up to 16 towns × 16 seats (256 concurrent fighting bots) with injected SIGSTOP stalls | [`coax/web/room/room-fleet.coax`](../../coax/web/room/room-fleet.coax) |
 
@@ -60,7 +60,7 @@ draining state every `DIR_EVERY_MS` (5,000 ms), signed with `X-Room-Mac`. The
 API places incoming players onto a shard with free capacity and mints a signed
 seat ticket naming that shard and the character's new `owner` generation.
 
-In `metaverse-engine/session/control.coax`, leases run solely on the
+In `metaverse/engine/session/control.coax`, leases run solely on the
 directory's clock (`CONTROL_LEASE = 300` ticks, 10 s at 30 Hz), never on room
 clocks. A second room asking for a character with a live lease receives
 `CONTROL_ELSEWHERE`. Once ownership transfers, `control_transfer` increments
@@ -107,14 +107,14 @@ point:
 
 ## Runnable example
 
-[`everglade/examples/many-rooms-travel.coax`](../../everglade/examples/many-rooms-travel.coax)
+[`metaverse/everglade/examples/many-rooms-travel.coax`](../../metaverse/everglade/examples/many-rooms-travel.coax)
 runs the full lease, five-step travel, pre-commit abort, post-commit roll
 forward, and full-room refusal sequence directly against
-[`metaverse-engine/session/travel.coax`](../../metaverse-engine/session/travel.coax)
+[`metaverse/engine/session/travel.coax`](../../metaverse/engine/session/travel.coax)
 (committed transcript
-[`everglade/examples/many-rooms-travel.out`](../../everglade/examples/many-rooms-travel.out)):
+[`metaverse/everglade/examples/many-rooms-travel.out`](../../metaverse/everglade/examples/many-rooms-travel.out)):
 
-<!-- source: everglade/examples/many-rooms-travel.coax many-rooms-travel -->
+<!-- source: metaverse/everglade/examples/many-rooms-travel.coax many-rooms-travel -->
 ```jai
 travel_run :: () -> bool {
   w: [1] TravelWorld;
@@ -172,7 +172,7 @@ travel_run :: () -> bool {
 }
 ```
 
-Output (`coax/bin/coax run everglade/examples/many-rooms-travel.coax`, identical in `--release`):
+Output (`coax/bin/coax run metaverse/everglade/examples/many-rooms-travel.coax`, identical in `--release`):
 
 ```text
 joined=true gen=1 xp=50 refuse_elsewhere=true
@@ -185,10 +185,10 @@ ok=true
 ## The checks
 
 ```shell
-coax/bin/coax test --library metaverse-engine/session/control.coax
-coax/bin/coax test --library metaverse-engine/session/travel.coax
+coax/bin/coax test --library metaverse/engine/session/control.coax
+coax/bin/coax test --library metaverse/engine/session/travel.coax
 coax/bin/coax test --library coax/web/room/room-fleet.coax
-coax/bin/coax run everglade/examples/many-rooms-travel.coax
+coax/bin/coax run metaverse/everglade/examples/many-rooms-travel.coax
 ```
 
 ## Mistakes

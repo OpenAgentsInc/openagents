@@ -272,7 +272,7 @@ Unlike unified-memory Apple Silicon (≥ 32 GB shared), discrete Linux/Windows G
 #### Secondary / Optional Backend: Vulkan Compute (`coax spirv --kernel`)
 
 - **Why:** Covers AMD Radeon (RDNA 3/4), AMD Ryzen AI Max / Strix Halo (32–128 GB unified memory — ideal for Inkling 2 Mini on Linux & Windows!), and Intel Arc without vendor lock-in.
-- **Path:** Emit compute shaders from `psionic/lib/inkling/kernels-vulkan.coax` via `coax spirv --kernel` and run them through a thin Vulkan compute host sharing `metaverse/gpu/vkc.c` (`psionic/platform/inkling-vulkan.c`), then run the same C0–C3 parity and hillclimbing loop (subgroup ops + `VK_KHR_cooperative_matrix` where supported).
+- **Path:** Emit compute shaders from `psionic/lib/inkling/kernels-vulkan.coax` via `coax spirv --kernel` and run them through a thin Vulkan compute host sharing `metaverse/worlds/gpu/vkc.c` (`psionic/platform/inkling-vulkan.c`), then run the same C0–C3 parity and hillclimbing loop (subgroup ops + `VK_KHR_cooperative_matrix` where supported).
 - **Priority:** Strictly secondary to CUDA for v1.0; pursue only after CUDA clears C0–C2 or if targeting AMD Strix Halo specifically.
 
 ### 5.5 Cross-Platform Local Model Lifecycle & Feature Flags

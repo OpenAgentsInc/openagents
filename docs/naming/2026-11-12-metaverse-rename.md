@@ -34,8 +34,8 @@ Done and on main:
 | Names in docs and books | f0a4ec2000 |
 | Names in code comments | d6b0b150f0 |
 | UI text and page metadata | 299f00a840, 067579c4f0, ffe08f604c, 124b6985e0, 469b49fd96, 76f5825832 |
-| `aethyr/` → `metaverse-engine/`, `aethyr/forge/` → `metaverse-engine/editor/` | 2d99d8af62 (tools-check support: 0ff848bd85) |
-| `verse/` → `metaverse/`, `orbit/` → `metaverse/orbit-league/` | 7c56aa759b |
+| `aethyr/` → `metaverse/engine/`, `aethyr/forge/` → `metaverse/engine/editor/` | 2d99d8af62 (tools-check support: 0ff848bd85) |
+| `verse/` → `metaverse/`, `orbit/` → `metaverse/worlds/orbit-league/` | 7c56aa759b |
 | `apps/aethyrforge-desktop/` → `apps/metaverse-engine-desktop/` | 073d53e3ae |
 | `docs/verse/` → `docs/metaverse/` | d8a45b1ddb |
 | SQL-served page text (migration 0178) | 173977e2b1 |
@@ -43,7 +43,7 @@ Done and on main:
 | `/forge` and `/forge/*` → `/worlds/new` | 4a656659f4 |
 | Code symbols (`aethyr_` → `engine_`, `verse_` → `metaverse_`, `aethyrforge_` → `editor_`, and the CamelCase and upper-case forms) | ed22cd4c22 |
 | Module names (`aethyr.X` → `metaverse.engine.X`, `verse.X` → `metaverse.X`) | 68aefb0121 |
-| `assets/verse/` → `assets/metaverse/`, `components/skin/verse.coax` → `metaverse.coax` | 7a1e9b818f |
+| `assets/verse/` → `metaverse/assets/`, `components/skin/verse.coax` → `metaverse.coax` | 7a1e9b818f |
 | The pack API's settings read `OA_METAVERSE_PACKS*` first | 0cf642efdb |
 | A project realm's path tag says `metaverse/SLUG/` (migration 0180) | 91732e47b6 |
 | Environment variables read the new names first, the old names after | 96ad3d7cd9 |
@@ -55,14 +55,14 @@ Done and on main:
 
 `verse/everglade/` and `verse/everglade2/` moved into `everglade/` under
 #13269 and #13268 before the `verse/` move, so this rename did not move them.
-One string in `everglade/world/ground.coax`,
+One string in `metaverse/everglade/world/ground.coax`,
 `"verse/everglade2/forest.coax e2_height"`, is hashed into a committed pack
 and keeps its spelling.
 
 Not done yet:
 
 - **The landing page's module name.** The page at `/metaverse` is still the
-  module `verse`: `apps/metaverse-web/verse.coax`, `verse-face.c`,
+  module `verse`: `metaverse/web/verse.coax`, `verse-face.c`,
   `verse.wgsl`, `gpu/verse.*`, `carriers/verse.coax`, `build/verse.wasm` and
   `data-app="verse"`. The module name is the page's name in analytics rows,
   budgets, goldens and the served file names, so it is in the compatibility
@@ -71,7 +71,7 @@ Not done yet:
   packages `os/nix/` builds from them. They change with the next OS image.
 - **`~/.openagents/` folders, the app bundle's names and the scene tool's
   name.** They change with a signed desktop release. See the table.
-- **Unreal class and module names** under `metaverse-engine/export/`. They
+- **Unreal class and module names** under `metaverse/engine/export/`. They
   change with a core redirect. See the table.
 - **The published book's title.** The GitBook space is still "Building
   Aethyr, World Engine". Renaming it is a publish step (see Deploy order).
@@ -138,7 +138,7 @@ Counts leave out `docs/verification/`, which is recorded evidence.
 | Tracked files under `aethyr/` | 2,031 | |
 | Tracked files under `verse/` | 620 | |
 
-Where the prose names are: `aethyr/book/`, `apps/metaverse-web/` (pages,
+Where the prose names are: `aethyr/book/`, `metaverse/web/` (pages,
 project pages, link previews), `docs/verse/`, `docs/unreal/`, `docs/books/`,
 `coax/web/` (API text, room text), `books/psionic/`, `books/coax/`,
 `openagents/book/`, `books/nostr/`, `books/everglade/`, `os/nix/`,
@@ -155,18 +155,18 @@ service (a different, older product that keeps its name in history), the
 
 | Old path | New path | Notes |
 | --- | --- | --- |
-| `aethyr/` | `metaverse-engine/` | The engine, its book, tests and tools |
-| `aethyr/forge/` | `metaverse-engine/editor/` | Stays in the engine folder: `host/`, `world/`, `content/` and `tools/` load it |
+| `aethyr/` | `metaverse/engine/` | The engine, its book, tests and tools |
+| `aethyr/forge/` | `metaverse/engine/editor/` | Stays in the engine folder: `host/`, `world/`, `content/` and `tools/` load it |
 | `verse/` | `metaverse/` | The realms and their content |
-| `orbit/` | `metaverse/orbit-league/` | Orbit League's room server. A realm's code, so it is not a root folder (owner, 2026-11-12) |
-| `verse/everglade2/` | Stays until it moves to `everglade/world/` | Everglade II's live world. AAA P1.2 (#13268) moves it, so this rename does not move it twice |
+| `orbit/` | `metaverse/worlds/orbit-league/` | Orbit League's room server. A realm's code, so it is not a root folder (owner, 2026-11-12) |
+| `verse/everglade2/` | Stays until it moves to `metaverse/everglade/world/` | Everglade II's live world. AAA P1.2 (#13268) moves it, so this rename does not move it twice |
 | `verse/everglade/` | Stays until it is split or retired | Everglade v1 and pieces still in use (guard AI, rigs, edits). AAA P1.3 (#13269) |
 | `apps/aethyrforge-desktop/` | `apps/metaverse-engine-desktop/` | The desktop app |
 | `docs/verse/` | `docs/metaverse/` | |
-| `apps/metaverse-web/verse*`, `gpu/verse.*`, `carriers/verse.coax` | `metaverse*` | Page sources |
-| `apps/metaverse-web/verse/` | `apps/metaverse-web/metaverse/` | Done in stage 5: the landing's page folder is its address |
-| `apps/metaverse-web/projects/verse/` | Stays | The folder is the project's slug, its name on the relay and in the bucket. The address `/projects/metaverse` is an alias; see Routes |
-| `assets/verse/` | `assets/metaverse/` | |
+| `metaverse/web/verse*`, `gpu/verse.*`, `carriers/verse.coax` | `metaverse*` | Page sources |
+| `metaverse/web/verse/` | `metaverse/web/metaverse/` | Done in stage 5: the landing's page folder is its address |
+| `metaverse/web/projects/verse/` | Stays | The folder is the project's slug, its name on the relay and in the bucket. The address `/projects/metaverse` is an alias; see Routes |
+| `assets/verse/` | `metaverse/assets/` | |
 | `os/verse-*.coax` | `os/metaverse-*.coax` | |
 | `aethyr/layer-allowlist.txt`, `aethyr/consumers.txt`, `aethyr/model-files.txt` | Move with the folder | `contexts.txt`, `docs/architecture/contexts.md`, `docs/reuse.md`, `AGENTS.md` and `coax/web/tool.sh layer-check` change in the same commit |
 
@@ -208,7 +208,7 @@ the engine's symbol prefix. It is a prefix, not a product name.
 The rename is whole identifiers by script, with the names the compiler emits
 from them (`coax_p_…`, `coax_t_…`, `coax_v_t_…`, `coax_default_t_…`). It
 keeps: identifiers that SQL migrations or `proto/` name; every name the
-Unreal bridge under `metaverse-engine/export/` calls; upper-case names that
+Unreal bridge under `metaverse/engine/export/` calls; upper-case names that
 are quoted or that a script, service or data file spells out (environment
 variables); and the names `openagents project bake` writes from the slug
 `verse`.
@@ -243,26 +243,26 @@ condition that retires it.
 | `/realms/<slug>` | Published links | Already the right name; unchanged | |
 | `/worlds/splice`, the world ID `splice` | Published links, saved documents, the CLI and MCP calls | Splice is Splice Bots (#13486) | The address never: a permanent redirect. The ID: see [2026-11-13-splice-bots-rename.md](2026-11-13-splice-bots-rename.md) |
 | `OA_VERSE_PACKS`, `OA_VERSE_PACKS_SECRET`, `OA_VERSE_PACKS_GCS`, `OA_VERSE_PACKS_BUCKET`, `OA_VERSE_PACK_PER_HOUR`, `OA_VERSE_PACK_DAILY_GB` | The API's environment | A deployment may set one | The API reads `OA_METAVERSE_PACKS*` first and the old name after (0cf642efdb). Production sets none of them today. The old names go one release after the API deploy that has the new ones, once no service's environment names one |
-| `VERSE_PACK_DIR`, `VERSE_GCS_PORT`, `VERSE_PACK_CAPTURE`, `VERSE_PACKS_DIR`, `VERSE_PACKS_BUCKET` | The API suite and `metaverse/tools/humans/upload_packs.coax` | Scripts outside the repository may set them | `test.sh` sets `METAVERSE_…`; the checks and the upload tool read the new name first, the old after. Remove the fallback with the row above |
+| `VERSE_PACK_DIR`, `VERSE_GCS_PORT`, `VERSE_PACK_CAPTURE`, `VERSE_PACKS_DIR`, `VERSE_PACKS_BUCKET` | The API suite and `metaverse/worlds/tools/humans/upload_packs.coax` | Scripts outside the repository may set them | `test.sh` sets `METAVERSE_…`; the checks and the upload tool read the new name first, the old after. Remove the fallback with the row above |
 | `AETHYRFORGE_WORKSPACE`, `AETHYRFORGE_ENGINE`, `AETHYRFORGE_LAB_SOURCE`, `AETHYRFORGE_LAB_SELECTION_FILE`, `AETHYRFORGE_SCENE_SESSION` | The desktop app, set by its users and launchers | Installed machines set them | Done in the repository (96ad3d7cd9): the app reads `METAVERSE_ENGINE_WORKSPACE`, `METAVERSE_ENGINE_CODER_ENGINE`, `METAVERSE_ENGINE_LAB_SOURCE`, `METAVERSE_ENGINE_LAB_SELECTION_FILE` and `METAVERSE_ENGINE_SCENE_SESSION` first and the old name after, and sets both scene-session names for its scene tool. The old names go two desktop releases after the first release built from that commit, with `~/.openagents/aethyrforge/` |
 | `AETHYRFORGE_SCENE_TOOL` | Set by the desktop app for its coding agent; named in the agent's prompt (`scene-context.coax`) | The prompt is agent behavior | A prompt change with its own evaluation, which renames it to `METAVERSE_ENGINE_SCENE_TOOL` with both set for two releases |
 | `VERSE_RUN`, `VERSE_AUTOMATION`, `VERSE_HANDS_LOG`, `VERSE_KMS_FFMPEG`, `VERSE_KMS_CARD`, `VERSE_KMS_COPY`, `VERSE_KMS_GEN_ONLY`, `VERSE_KMS_REGEN`, `VERSE_NATIVE_CLOCK_MS`, `VERSE_NATIVE_LOCAL_ROOM`, `VERSE_NATIVE_NET_LOG`, `VERSE_WAYLAND_DISPLAY`, `VERSE_GPU_RENDERER`, `VERSE_GPU_CHECK_SIZES`, `VERSE_GPU_CHECK_FRAMES`, `VERSE_GPU_GEN_ONLY`, `VERSE_GPU_LIGHT`, `VERSE_DISPLAY_ESCAPE`, `VERSE_DISPLAY_BUILD_ONLY`, `VERSE_WINDOW_BUILD_ONLY` | Metaverse OS units, the native and KMS hosts, their build scripts | The NixOS modules, running machines and people's shells set them | Done in the repository (96ad3d7cd9): each program and script reads `METAVERSE_…` first and the old name after; the session sets both `METAVERSE_RUN` and `VERSE_RUN` for the realm it starts. The old names go one OS image after the first image built from that commit, once no unit or launcher sets one |
 | `VERSE_ANALYTICS_VIEWERS`, `VERSE_DATA` | The `aethyr-demo` Cloud Run service (the older product; not this repository's code) | That service keeps its names | With that service |
 | `AETHYR_PAGE_LOG`, `AETHYR_BLOCKS`, `AETHYR_MESH_CULL`, `AETHYR_PLAN`, `AETHYR_PAGE_TIMES` | The Apple page host (`PageHost.m`), set in people's shells | Developers' habits and notes | Done in the repository (96ad3d7cd9): the host reads `ENGINE_…` first and the old name after. The old names go two desktop releases after the first release built from that commit |
-| `AETHYR_SCRIPT`, `AETHYR_GAME`, `AETHYR_BUNDLE`, `AETHYR_REPORT`, `AETHYR_SHOTS`, `AETHYR_AXES_*`, `AETHYR_IMPORT`, `AETHYR_PROBE*` | The Unreal exporter under `metaverse-engine/export/` and the tools that start it | The Unreal project's scripts read them | With the Unreal core redirect (the last row) |
-| `AETHYR_DEMO` | `metaverse/icecream/` checks | It names a checkout of the older `aethyr-demo` product | Never; it is that product's name |
+| `AETHYR_SCRIPT`, `AETHYR_GAME`, `AETHYR_BUNDLE`, `AETHYR_REPORT`, `AETHYR_SHOTS`, `AETHYR_AXES_*`, `AETHYR_IMPORT`, `AETHYR_PROBE*` | The Unreal exporter under `metaverse/engine/export/` and the tools that start it | The Unreal project's scripts read them | With the Unreal core redirect (the last row) |
+| `AETHYR_DEMO` | `metaverse/worlds/icecream/` checks | It names a checkout of the older `aethyr-demo` product | Never; it is that product's name |
 | The slug alias in `openagents project bake` and `snapshot` (`pg_symbol`: the slug `verse` writes `METAVERSE_WORK_*`, `METAVERSE_COMMITS` and the rest) | `apps/cli/project-page.coax` | The project's slug is still `verse` | Done in the repository (cdc62f911a). The alias goes when the project is republished under the slug `metaverse` |
 | The page module `verse` (`verse.coax`, `build/verse.wasm`, `data-app="verse"`), the skin key `verse` | Analytics rows, budgets, goldens, served file names, saved skin settings | Stored and published identities | An analytics mapping from `verse` to `metaverse` lands with the module rename; the skin key with a settings version |
-| `~/.openagents/aethyrforge/`, `~/.openagents/bin/aethyrforge-scene`, `~/.openagents/verse/` | Installed machines | Users' workspaces, setup state and private builds | The desktop app reads `~/.openagents/metaverse-engine/` first and moves an old folder there on first start; the old path is dropped two releases later. `aethyrforge-scene` stays as a link to `metaverse-scene` for the same two releases |
+| `~/.openagents/aethyrforge/`, `~/.openagents/bin/aethyrforge-scene`, `~/.openagents/verse/` | Installed machines | Users' workspaces, setup state and private builds | The desktop app reads `~/.openagents/metaverse/engine/` first and moves an old folder there on first start; the old path is dropped two releases later. `aethyrforge-scene` stays as a link to `metaverse-scene` for the same two releases |
 | `Aethyrforge.app`, its executable `Aethyrforge`, `CFBundleName` and display name, the Swift module `Aethyrforge`, bundle IDs `com.openagents.aethyrforge`, `com.openagents.aethyrforge.experimental`, `com.openagents.aethyr`, `com.openagents.verse` | Installed apps, macOS permissions (microphone), signing, the microphone hint in `coax/web/voice.js` | A new bundle ID is a new app to macOS and loses granted permissions; the hint must name what System Settings shows | The app's own text (setup, labels, window titles, menu, errors) says "Metaverse Engine" (7998edbbec). The bundle's names and ID change together in one signed release that moves the user's data and permissions, with the hint |
 | `openagents-aethyrforge.service`, `verse.service`, the `services.verse*` NixOS options | Deployed NixOS machines | Unit names that running machines and deploy tooling address | The next OS image build renames the units and keeps the old names as aliases for one image |
 | `https://openagents.gitbook.io/building-aethyr-world-engine` | The published engine book | Published link | The space is renamed "Building the OpenAgents Metaverse Engine" and GitBook redirects the old slug. The publication file records both |
 | `https://github.com/OpenAgentsInc/openagents/blob/main/verse/SKILL.md` and other `blob/main/aethyr/…`, `blob/main/verse/…`, `blob/main/docs/verse/…` links | Agent discovery text, pages in production | GitHub does not redirect a moved file | Links in this repository change with the folder moves. Links outside it can't be fixed; `verse/SKILL.md` stays as a one-line pointer file until the pages that name it are redeployed |
-| `--aethyr` (the voice client's flag) | `metaverse/voice-host/client.c` | Scripts outside the repository may pass it | The flag is `--engine` (7998edbbec); `--aethyr` is still read. It goes one release after the voice host's next deploy |
+| `--aethyr` (the voice client's flag) | `metaverse/worlds/voice-host/client.c` | Scripts outside the repository may pass it | The flag is `--engine` (7998edbbec); `--aethyr` is still read. It goes one release after the voice host's next deploy |
 | `X-Verse-Player`, `X-Verse-Automation` (request headers), the `verse-automation` cookie | The API, every page and native client, the CLI | Wire names that deployed pages, apps and the API agree on | A header version: the API reads `X-Metaverse-Player` and `X-Metaverse-Automation` first for one release, then clients send them; the old names stay until no request has used one for 30 days |
 | `?forge=play` (page parameter), the room code `pair-aethyrforge`, the realm name `Aethyrforge Journey Test` | The desktop app's page address, local rooms, the realms the release check makes on staging | A page parameter and stored names that the app, the page and the room agree on | `?forge=` with the desktop release that also reads `?edit=`; the room code and the test realm's name with that release |
 | `openagents.aethyrforge.setup.v1`, `aethyrforge.linux.control.v1`, the client ID and unit name `openagents-aethyrforge`, `aethyr-engine 1` (the head of a published realm's engine manifest) | Saved setup files, the Linux control socket, transcripts, systemd units, publish records | Stored format IDs and names | The next version of each format; the unit name with the row above |
-| `AETHYR01` | The magic of a recorded session (`metaverse-engine/core/replay-wire.coax`) | Recorded replays start with it | Replay format v2, which reads v1 |
+| `AETHYR01` | The magic of a recorded session (`metaverse/engine/core/replay-wire.coax`) | Recorded replays start with it | Replay format v2, which reads v1 |
 | The book ID `aethyr` (`--book aethyr`, `aethyr:N` chapter references, `docs/books/publications/aethyr.json`) | Chapter registries, publication records, recorded route fixtures | A key in stored registries | A registry version that names the book `metaverse-engine` and reads the old key |
 | Unreal class and module names (`AethyrProbe`, `AethyrBridge`, …) | Unreal project files | Saved assets point at them | A core redirect lands with the rename |
 
@@ -276,7 +276,7 @@ asks staging and production.
 
 | Address | Answer |
 | --- | --- |
-| `/metaverse`, `/metaverse/index.md`, `/metaverse/og-verse.jpg` | The landing: `apps/metaverse-web/metaverse/` |
+| `/metaverse`, `/metaverse/index.md`, `/metaverse/og-verse.jpg` | The landing: `metaverse/web/metaverse/` |
 | `/verse`, `/verse/*` | 301 to `/metaverse`, `/metaverse/*`, path and query kept |
 | `/verse/galaxy`, `/metaverse/galaxy` and under them | 301 to `/worlds`, query dropped (the galaxy was retired on 2026-10-31) |
 | `/projects/metaverse`, `/projects/metaverse/*` | The project page: the site's `projects/verse/`, by a rewrite |
@@ -350,7 +350,7 @@ book. Realms and other world code without a book go under the realms folder,
 `verse/splice/` under #13404 and comes along. This rename creates no new
 root folder without a book.
 
-Root folders with a book: `aethyr/` (becomes `metaverse-engine/`),
+Root folders with a book: `aethyr/` (becomes `metaverse/engine/`),
 `bitcoin/`, `coax/`, `coder/`, `everglade/`, `nostr/`, `openagents/`,
 `psionic/`.
 
@@ -364,7 +364,7 @@ moves in this rename.
 | `bench/` | The voice benchmark (`bench/voice/`) | Maybe. It could sit under `psionic/`, which it measures |
 | `components/` | The one UI component system for every app | Maybe. It is a project with a spec and no book |
 | `docs/` | Documents | No |
-| `orbit/` | Orbit League's room code | Moved to `metaverse/orbit-league/` in 7c56aa759b |
+| `orbit/` | Orbit League's room code | Moved to `metaverse/worlds/orbit-league/` in 7c56aa759b |
 | `os/` | Metaverse OS: the machine's programs and the NixOS modules | Maybe. A project with a spec and no book |
 | `pay/` | The payments context's money rules | Maybe. A bounded context with no book; the Bitcoin book covers its subject |
 | `plans/` | Plan documents | Yes. Plans are documents and fit under `docs/` |
@@ -381,9 +381,9 @@ Found while changing UI text (stage 2b). Each needs more than a text edit.
 | --- | --- | --- | --- |
 | `coax/web/api/schema.sql`, served realm pages | Changed by migration `0178_metaverse_page_text.sql`: the pages say "the Metaverse" once the API with that migration is deployed | | Done in the repository; live with the next API deploy |
 | `coax/web/api/schema.sql` model prompts, `coax/web/agent/chat.coax` lines 150 and 152 | NPC and chat-agent prompts that say "the Verse" | Prompts are agent behaviour, which this rename must not change without an evaluation | A prompt change with its own check of the answers |
-| `apps/metaverse-web/metaverse/og-verse.jpg` | "ENTER THE VERSE" and "OPENAGENTS.COM/VERSE" drawn into the picture | A picture; `og-card.py` needs a page shot to redraw it | The card is redrawn after the web release that shows the new landing title |
+| `metaverse/web/metaverse/og-verse.jpg` | "ENTER THE VERSE" and "OPENAGENTS.COM/VERSE" drawn into the picture | A picture; `og-card.py` needs a page shot to redraw it | The card is redrawn after the web release that shows the new landing title |
 | `coax/web/goldens/landing.png`, `goldens/linux/landing.png` | The old landing title | Goldens are re-recorded from staging | The next staging release (`bun coax/web/goldens.ts … --only landing --update`) |
-| `metaverse-engine/ui/arwes-paint.coax` line 205 | Draws "AETHYR / ONLINE" in the HUD lab and on `/components` | A drawn string in pictures that goldens record | The next re-record of the goldens |
+| `metaverse/engine/ui/arwes-paint.coax` line 205 | Draws "AETHYR / ONLINE" in the HUD lab and on `/components` | A drawn string in pictures that goldens record | The next re-record of the goldens |
 | The macOS app name in `coax/web/voice.js` line 233 ("Microphone → Aethyrforge") | The installed app's name in System Settings | Must match the installed app | The app's display name changes |
 | The relay's copy of the project ("Verse") | `/projects` and the project pages read the relay | Needs `openagents project publish` with the project keys | The owner or the coordinator publishes the project |
 | "the old Rust Verse engine" in three comments | Names the pre-reset engine | History | Never |
@@ -399,9 +399,9 @@ Found while changing UI text (stage 2b). Each needs more than a text edit.
    #13404.
 4. **Symbols and modules.** One scripted commit per prefix.
 5. **Routes and aliases.** `/metaverse`, `/projects/metaverse`,
-   `/api/metaverse/packs/`, `~/.openagents/metaverse-engine/`, with the old forms
+   `/api/metaverse/packs/`, `~/.openagents/metaverse/engine/`, with the old forms
    redirecting or read as fallbacks, and tests for each. The web routes and
-   the served page text are done (see Routes); `~/.openagents/metaverse-engine/`
+   the served page text are done (see Routes); `~/.openagents/metaverse/engine/`
    is not.
 6. **Verification.** layer-check, wire-check, tools-check, the touched
    suites, page builds and a walk of saved links.

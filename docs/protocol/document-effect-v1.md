@@ -1,7 +1,7 @@
 # Consented document effect v1
 
 `metaverse.engine.document-effect.v1` uses action **35** over the existing
-bounded action outbox. `metaverse-engine/host/document-wire.coax` is its sole
+bounded action outbox. `metaverse/engine/host/document-wire.coax` is its sole
 writer. No new account, network or inference transport is introduced.
 
 The JSON request has `schema`, positive signed-31-bit `token`, `op` (`open`

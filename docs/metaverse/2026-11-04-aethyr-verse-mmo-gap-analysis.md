@@ -1,4 +1,4 @@
-History: see everglade/ARCHITECTURE.md.
+History: see metaverse/everglade/ARCHITECTURE.md.
 
 # The Metaverse Engine and the Metaverse: MMO architecture gap analysis
 
@@ -123,7 +123,7 @@ is [#12784](https://github.com/OpenAgentsInc/openagents/issues/12784).
 | 56–64: adoption | Grid session replay and cross-realm inventories; many realms share movement and camera modules. | Adoption is uneven. Made realms retain private movement (#12721); realm rebuild chapters remain drafts even where current gameplay works. |
 | 65–80: audio, world systems and AI | Offline deterministic synthesis; some spatial/live sound, effects, senses, followers, navigation and scatter modules. | Important player experience and NPC substrates. Navigation/senses adoption, crowd avoidance, remote decision budgeting and some shared world systems remain incomplete. |
 | 81–85: shipping | Versioned AESV saves, fallback slots, progress revisions, frame measurements, existing native/browser paths and some accessible controls. | Save containers detect corruption; they do not authenticate gameplay or prove economic durability. Shared lifecycle, hot-reload migration and broader accessibility remain work. |
-| 86–101: multiplayer | Everglade-specific authoritative server and client, with substantial current networking functionality. | A reusable `metaverse-engine/net/` API is still planned. Porting another realm currently requires Everglade-specific integration rather than selecting a qualified shared profile. |
+| 86–101: multiplayer | Everglade-specific authoritative server and client, with substantial current networking functionality. | A reusable `metaverse/engine/net/` API is still planned. Porting another realm currently requires Everglade-specific integration rather than selecting a qualified shared profile. |
 
 The core contracts are documented in [INVARIANTS.md](../../INVARIANTS.md),
 especially fixed clocks, event admission, strict math, entity flushes, asset
@@ -239,7 +239,7 @@ throttle. A second realm adopting the shared path is the reuse proof.
 [The interest module](../../coax/web/room/room-interest.coax) supplies hashed
 spatial cells, separate entry/exit radii, owner lists, block/reveal rules,
 priority and health-only party hooks. At this snapshot,
-[`wire_seat_frame`](../../apps/metaverse-web/everglade-wire.coax) still scans
+[`wire_seat_frame`](../../metaverse/web/everglade-wire.coax) still scans
 `WIRE_SLOTS` for each seat using `q == me || all || distance <= view`.
 [`eg_send`](../../coax/web/room/room-everglade.coax) does not call `im_pick`.
 Module comments describing intended integration should not be read as
@@ -577,8 +577,8 @@ than repeating whole gates.
 extensions. Tracking: #12746, #12610 and new shared-contract scope.**
 
 The core engine and product implementation have different maturity.
-`metaverse-engine/net/` is absent at this snapshot; wire state and the room simulation
-live under `apps/metaverse-web/` and `coax/web/room/`. That placement is
+`metaverse/engine/net/` is absent at this snapshot; wire state and the room simulation
+live under `metaverse/web/` and `coax/web/room/`. That placement is
 reasonable while proving one game, but a reusable engine needs explicit
 extension points for commands, world stepping, replicated fields,
 visibility, persistence and policy.
@@ -709,5 +709,5 @@ The required `coax/web/tool.sh tools-check` ran at `eeeea52fac`
 and reported 20 existing tracked tools without a `Firm reason:` header or
 port-list entry. They include `coax/web/api/test_room_stats.py`,
 `coax/web/room/cast-proof.sh`, `coax/web/room/local.coax` and the
-`metaverse/tools/humans/` tools. This document introduces no tool files and does
+`metaverse/worlds/tools/humans/` tools. This document introduces no tool files and does
 not repair or waive those baseline failures.

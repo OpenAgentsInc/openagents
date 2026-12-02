@@ -4,8 +4,8 @@
 // slot's size, a portrait's medallion, a map ring, a banner, a number that
 // rises off a creature. Each skin has one UiHud (UiSkin.hud). Everglade's and
 // the Metaverse's colours are the realm HUD's FANTASY and SCIFI tokens
-// (metaverse-engine/ui/hud-style.coax), and components/gallery/skin-parity.coax holds
-// them equal; their measures are everglade/hud/parts.coax's in CSS px.
+// (metaverse/engine/ui/hud-style.coax), and components/gallery/skin-parity.coax holds
+// them equal; their measures are metaverse/everglade/hud/parts.coax's in CSS px.
 // Sizes are the target's units: logical pixels, or cells in a terminal.
 //   coax/bin/coax test components/skin/all.coax
 
@@ -77,7 +77,7 @@ zeron_hud :: () -> UiHud {
     talk_w = 440};
 }
 
-// Everglade's: FANTASY's colours (hud_tokens(HUD_FANTASY)) and everglade/hud/parts.coax's measures.
+// Everglade's: FANTASY's colours (hud_tokens(HUD_FANTASY)) and metaverse/everglade/hud/parts.coax's measures.
 everglade_hud :: () -> UiHud {
   trim := rgba(0.86, 0.68, 0.36, 1);
   return UiHud.{

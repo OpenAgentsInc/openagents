@@ -6,7 +6,7 @@
 //   coax/web/tool.sh coax/web/wgsl-module.coax FILE.coax OUT.wgsl OPTIONS     (from the repo root)
 // OPTIONS is a file of `--vertices A,B --fragments C,D --bindings F [--strip P]`, apart by
 // spaces or lines, so the page's build and its checks lower the same entries
-// (apps/metaverse-web/gpu/everglade-v1/gpu.module). OUT is written only when the module changes.
+// (metaverse/web/gpu/everglade-v1/gpu.module). OUT is written only when the module changes.
 //   coax/web/tool.sh coax/web/wgsl-module.coax --site            every page's module (wm_site)
 // The committed .wgsl files are what the dev server, the GPU passes and the golden checks
 // read without a build, so they must be what their Coax writes. --check, after either form,
@@ -26,14 +26,14 @@
 
 WM_PAGE :: 4194304;
 WM_TIMEOUT_MS :: 300000;   // each coax wgsl (wm_module)
-// Every page's module, as apps/metaverse-web/build.sh writes them: v1 Everglade's two (its
-// passes and .module files in apps/metaverse-web/gpu/everglade-v1/, the puffs' source in
-// everglade/client/gpu/gpu-fx.coax), then each NAME.coax with NAME.module in a folder of WM_GPU (the web
-// app's, then the game's scene and client: everglade/scene/gpu/, everglade/client/gpu/) to
-// apps/metaverse-web/NAME.wgsl. gpu/nip.coax is the NIP pages' (nip01.wgsl, generated
+// Every page's module, as metaverse/web/build.sh writes them: v1 Everglade's two (its
+// passes and .module files in metaverse/web/gpu/everglade-v1/, the puffs' source in
+// metaverse/everglade/client/gpu/gpu-fx.coax), then each NAME.coax with NAME.module in a folder of WM_GPU (the web
+// app's, then the game's scene and client: metaverse/everglade/scene/gpu/, metaverse/everglade/client/gpu/) to
+// metaverse/web/NAME.wgsl. gpu/nip.coax is the NIP pages' (nip01.wgsl, generated
 // and ignored), which build.sh writes itself.
-WM_GPU :: [4] string.["apps/metaverse-web/gpu", "everglade/scene/gpu", "everglade/client/gpu", "metaverse/splice-bots/gpu"];
-WM_APP :: "apps/metaverse-web";
+WM_GPU :: [4] string.["metaverse/web/gpu", "metaverse/everglade/scene/gpu", "metaverse/everglade/client/gpu", "metaverse/worlds/splice-bots/gpu"];
+WM_APP :: "metaverse/web";
 WM_SKIP :: "nip";
 // wm_module's answers.
 WM_SAME :: 0; WM_FAILED :: 1; WM_WRITTEN :: 2; WM_STALE :: 3;
@@ -54,13 +54,13 @@ tool_main :: () -> int #export_c #effects(all) {
 }
 wm_stale :: (into: string) {
   tool_err("stale: "); tool_err(into);
-  tool_errln(" differs from what its Coax writes (apps/metaverse-web/build.sh writes it; commit the result)");
+  tool_errln(" differs from what its Coax writes (metaverse/web/build.sh writes it; commit the result)");
 }
 // Every page's module: written, or with check compared; 1 when one failed or is stale.
 wm_site :: (check: bool) -> int {
   t: WmTally;
-  t = wm_tally(t, wm_module("apps/metaverse-web/gpu/everglade-v1/gpu.coax", "apps/metaverse-web/everglade.wgsl", "apps/metaverse-web/gpu/everglade-v1/gpu.module", check), "apps/metaverse-web/everglade.wgsl");
-  t = wm_tally(t, wm_module("everglade/client/gpu/gpu-fx.coax", "apps/metaverse-web/everglade-fx.wgsl", "apps/metaverse-web/gpu/everglade-v1/gpu-fx.module", check), "apps/metaverse-web/everglade-fx.wgsl");
+  t = wm_tally(t, wm_module("metaverse/web/gpu/everglade-v1/gpu.coax", "metaverse/web/everglade.wgsl", "metaverse/web/gpu/everglade-v1/gpu.module", check), "metaverse/web/everglade.wgsl");
+  t = wm_tally(t, wm_module("metaverse/everglade/client/gpu/gpu-fx.coax", "metaverse/web/everglade-fx.wgsl", "metaverse/web/gpu/everglade-v1/gpu-fx.module", check), "metaverse/web/everglade-fx.wgsl");
   for g: 0..<WM_GPU.count {
     gpu := WM_GPU[g];
     l: [1] FsList;
@@ -264,9 +264,9 @@ wm_words :: (text: string, into: [] string) -> int {
   #assert wm_stem("realm.module") == "realm" && wm_stem("everglade-fx.module") == "everglade-fx";
   #assert wm_stem("realm.coax") == "" && wm_stem(".module") == "" && wm_stem("module") == "" && wm_stem("realm.bindings") == "";
   o: [40] u8;
-  #assert wm_path(o[..], "apps/metaverse-web/gpu", "realm", ".coax") == "apps/metaverse-web/gpu/realm.coax";
-  #assert wm_path(o[..], "apps/metaverse-web/gpu", "realmrealmX", ".module") == "";
-  #assert wm_path(o[..], WM_GPU[2], "fx", ".coax") == "everglade/client/gpu/fx.coax";
+  #assert wm_path(o[..], "metaverse/web/gpu", "realm", ".coax") == "metaverse/web/gpu/realm.coax";
+  #assert wm_path(o[..], "metaverse/web/gpu", "realmrealmrealmX", ".module") == "";
+  #assert wm_path(o[..], WM_GPU[2], "fx", ".coax") == "metaverse/everglade/client/gpu/fx.coax";
 }
 #test "a module's copy is kept, named stale, or written" {
   #assert wm_copy_answer(true, "fn a() {}\n", "fn a() {}\n", true) == WM_SAME;

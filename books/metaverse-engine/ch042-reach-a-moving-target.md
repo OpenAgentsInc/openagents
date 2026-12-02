@@ -3,7 +3,7 @@
 > **Status: unimplemented — design draft.** The OpenAgents Metaverse Engine already plans impulsive
 > transfers: Lambert by universal variables, Hohmann, and a planner over
 > flight times (`orbit_lambert`, `orbit_hohmann`, `orbit_transfer`,
-> `orbit_plan` in [`metaverse-engine/physics/orbit.coax`](../../metaverse-engine/physics/orbit.coax)). This
+> `orbit_plan` in [`metaverse/engine/physics/orbit.coax`](../../metaverse/engine/physics/orbit.coax)). This
 > chapter plans finite-thrust rendezvous with path constraints and gravity
 > assists. Nothing here runs yet.
 
@@ -60,7 +60,7 @@ energy change follows from that rotation.
 
 ## What exists today
 
-[`metaverse-engine/physics/orbit.coax`](../../metaverse-engine/physics/orbit.coax) has `Lambert` and
+[`metaverse/engine/physics/orbit.coax`](../../metaverse/engine/physics/orbit.coax) has `Lambert` and
 `orbit_lambert`, `Hohmann` and `orbit_hohmann`, `Transfer` and
 `orbit_transfer`, `orbit_plan` (the cheapest over a range of flight times,
 or the quickest under a delta-v budget), and `orbit_departure`,
@@ -68,15 +68,15 @@ or the quickest under a delta-v budget), and `orbit_departure`,
 reach a world. Its checks recover a known arc's velocities to a millimetre a
 second and give Earth to Mars by Hohmann as 2.94 + 2.65 km/s in 259 days,
 with the planner within 60 m/s. Belt 2200
-([`apps/metaverse-web/belt.coax`](../../apps/metaverse-web/belt.coax))
+([`metaverse/web/belt.coax`](../../metaverse/web/belt.coax))
 flies these impulsive plans. There is no finite-thrust solver, no path
 constraint and no flyby model.
 
 ## What it builds
 
-- `metaverse-engine/space/rendezvous.coax`: the benchmark, shooting and collocation
+- `metaverse/engine/space/rendezvous.coax`: the benchmark, shooting and collocation
   solvers over chapter 40 and 41's models, with constraint reporting.
-- `metaverse-engine/space/flyby.coax`: planet-frame flybys and their heliocentric
+- `metaverse/engine/space/flyby.coax`: planet-frame flybys and their heliocentric
   effect.
 
 ## Acceptance checks and oracles

@@ -84,7 +84,7 @@ clang for wasm32 without a libc, the linker and then the module check.
 The compiler is not a sandbox, and this profile does not make it one. The
 wall is the module: a WebAssembly module can call only what it imports, and
 the module check
-([metaverse-engine/script/wasm.coax](../metaverse-engine/script/wasm.coax))
+([metaverse/engine/script/wasm.coax](../metaverse/engine/script/wasm.coax))
 refuses any import outside the script API, any memory over the limit and any
 size over the budget, whatever produced the bytes. A compiler bug can refuse
 a good script or pass a bad one into C; it cannot grant a module a power.

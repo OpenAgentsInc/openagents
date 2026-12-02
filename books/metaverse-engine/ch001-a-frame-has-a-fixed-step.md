@@ -1,8 +1,8 @@
 # 1. A frame has a fixed step
 
 > Engine-core task: `ec-loop` (#12609), done in `3102756f8b`. The module is
-> [metaverse-engine/core/loop.coax](../../metaverse-engine/core/loop.coax). The walking controller in
-> [metaverse-engine/move/player.coax](../../metaverse-engine/move/player.coax), which every walking realm
+> [metaverse/engine/core/loop.coax](../../metaverse/engine/core/loop.coax). The walking controller in
+> [metaverse/engine/move/player.coax](../../metaverse/engine/move/player.coax), which every walking realm
 > uses, and Orbit League step on it.
 
 A display shows frames at its own rate: 60 frames a second on most phones,
@@ -74,7 +74,7 @@ frame. The clock also counts the frames it refused, the frames it clamped,
 the frames with too many steps, and the time it dropped. A realm and its
 checks can read these counts.
 
-<!-- source: metaverse-engine/core/loop.coax clock -->
+<!-- source: metaverse/engine/core/loop.coax clock -->
 ```jai
 LOOP_SECOND :: 1000000000;        // nanoseconds
 LOOP_STEP_NS :: 15625000;         // 1/64 s, exact: the walking realms' step
@@ -104,7 +104,7 @@ step, clamp, or step limit is zero or negative, the clock uses the declared
 default. A clock read from memory that was never constructed
 ([chapter 3](ch003-state-starts-from-its-defaults.md)) still runs.
 
-<!-- source: metaverse-engine/core/loop.coax accept -->
+<!-- source: metaverse/engine/core/loop.coax accept -->
 ```jai
 loop_accept_ns :: (c: FrameClock, frame_ns: int) -> FrameClock {
   next := c;
@@ -137,7 +137,7 @@ realm that could run only some of them (Belt 2200, waiting on its partner)
 calls `loop_ran_some`, and the rest stay owed for the next frame.
 `loop_alpha` returns the value that drawing mixes by.
 
-<!-- source: metaverse-engine/core/loop.coax ran -->
+<!-- source: metaverse/engine/core/loop.coax ran -->
 ```jai
 // How many steps to run now.
 loop_due :: (c: FrameClock) -> int { return c.due; }
@@ -192,9 +192,9 @@ The walking controller uses the clock as follows:
 
 No other code in the controller reads the frame's time.
 
-<!-- source: metaverse-engine/move/walk.coax advance -->
+<!-- source: metaverse/engine/move/walk.coax advance -->
 ```jai
-// Advances by a frame's time in fixed steps, on the player's clock (metaverse-engine/core/loop.coax):
+// Advances by a frame's time in fixed steps, on the player's clock (metaverse/engine/core/loop.coax):
 // the frame's time is clamped, at most LOOP_MAX_STEPS run, and a longer backlog is
 // dropped, so a stall never makes a frame slower.
 advance_in :: (w: World, p: Player, frame: f32) -> Player #effects(all) {
@@ -251,10 +251,10 @@ steps_in :: (w: World, p: Player, n: int) -> Player #effects(all) {
 ```
 
 Drawing reads only the last two steps and `α`. This applies to the feet, the
-facing, and the camera, whose mix is `metaverse-engine/cam/follow.coax`'s `follow_shot`
+facing, and the camera, whose mix is `metaverse/engine/cam/follow.coax`'s `follow_shot`
 (chapter 10).
 
-<!-- source: metaverse-engine/move/walk.coax drawn -->
+<!-- source: metaverse/engine/move/walk.coax drawn -->
 ```jai
 // The feet and facing to draw this frame.
 walk_feet :: (p: Player) -> Vec3 #effects(all) { return body_feet(p.body); }
@@ -279,7 +279,7 @@ FPS. After every frame, it requires the following:
 - The clock has run `⌊time / h⌋` steps.
 - The drawn time, `(ticks + α) h`, equals the time fed in.
 
-<!-- source: metaverse-engine/core/loop.coax rates -->
+<!-- source: metaverse/engine/core/loop.coax rates -->
 ```jai
 // The contract: a run's steps are the same whatever the frame rate. Fed five seconds in
 // frames of 30, 60, 120 or 144 a second, the clock has run floor(time / step) steps after
@@ -301,11 +301,11 @@ FPS. After every frame, it requires the following:
 }
 ```
 
-The example [metaverse-engine/examples/frame-rates.coax](../../metaverse-engine/examples/frame-rates.coax)
+The example [metaverse/engine/examples/frame-rates.coax](../../metaverse/engine/examples/frame-rates.coax)
 feeds the same five seconds, then a three-second pause, and prints what the
 clock did:
 
-<!-- source: metaverse-engine/examples/frame-rates.coax example -->
+<!-- source: metaverse/engine/examples/frame-rates.coax example -->
 ```jai
 #load "../core/loop.coax";
 #import "Basic";
@@ -335,7 +335,7 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run metaverse-engine/examples/frame-rates.coax
+coax/bin/coax run metaverse/engine/examples/frame-rates.coax
 ```
 
 ```text
@@ -354,7 +354,7 @@ drops the time of the other eight. The next frame runs one step, like any
 other frame.
 
 The controller has a stronger check, "a run and jump has the same states at
-30, 60, 120 and 144 FPS" in `metaverse-engine/move/player.coax`. It runs a jump at each rate
+30, 60, 120 and 144 FPS" in `metaverse/engine/move/player.coax`. It runs a jump at each rate
 and compares every step, bit for bit, with the same jump run one step at a
 time. It also requires the drawn feet to lie between the last two steps.
 
@@ -369,7 +369,7 @@ The check measures, through the jump, how much each frame's change in height
 differs from the previous frame's. It requires that difference to stay under
 a bound:
 
-<!-- source: metaverse-engine/move/walk.coax stutter -->
+<!-- source: metaverse/engine/move/walk.coax stutter -->
 ```jai
 // No stutter at 60 FPS: the 64 Hz steps do not land one to a frame (some frames run two),
 // yet what is drawn moves smoothly. Through a jump's flight the feet drawn each frame change
@@ -412,11 +412,11 @@ a bound:
 }
 ```
 
-The example [metaverse-engine/examples/jump-at-60.coax](../../metaverse-engine/examples/jump-at-60.coax)
+The example [metaverse/engine/examples/jump-at-60.coax](../../metaverse/engine/examples/jump-at-60.coax)
 prints the largest difference for the same jump:
 
 ```shell
-coax/bin/coax run metaverse-engine/examples/jump-at-60.coax
+coax/bin/coax run metaverse/engine/examples/jump-at-60.coax
 ```
 
 ```text
@@ -438,12 +438,12 @@ least three times over, so a change back to last-step drawing fails.
 ## Checks
 
 ```shell
-coax/bin/coax test metaverse-engine/core/loop.coax --library
-coax/bin/coax mutate metaverse-engine/core/loop.coax
-coax/bin/coax test metaverse-engine/move/player.coax --library --only FPS
+coax/bin/coax test metaverse/engine/core/loop.coax --library
+coax/bin/coax mutate metaverse/engine/core/loop.coax
+coax/bin/coax test metaverse/engine/move/player.coax --library --only FPS
 ```
 
-`metaverse-engine/core/loop.coax` has nine checks. They cover:
+`metaverse/engine/core/loop.coax` has nine checks. They cover:
 
 - rounding seconds to nanoseconds;
 - refusing and clamping a frame's time;
@@ -455,45 +455,45 @@ coax/bin/coax test metaverse-engine/move/player.coax --library --only FPS
 - a clock read from zeroed memory;
 - the step count at four frame rates.
 
-`coax mutate` makes 74 mutants of `metaverse-engine/core/loop.coax`, and the checks kill all
+`coax mutate` makes 74 mutants of `metaverse/engine/core/loop.coax`, and the checks kill all
 74.
 
 ## What it replaced
 
 Before this module, each realm kept its own accumulator:
 
-- `metaverse-engine/move/player.coax`: f32 seconds, 1/64 s, eight steps, 0.25 s.
+- `metaverse/engine/move/player.coax`: f32 seconds, 1/64 s, eight steps, 0.25 s.
 - Orbit League: f64, 1/120 s, at most eight steps of carried time.
 - Dead Gears' ECS clock in
-  [metaverse/deadgears/ecs.coax](../../metaverse/deadgears/ecs.coax): f64, 1/60 s, a
+  [metaverse/worlds/deadgears/ecs.coax](../../metaverse/worlds/deadgears/ecs.coax): f64, 1/60 s, a
   0.1 s limit, eight steps, and `1e-7` of slack so that 0.05 s counts as
   three steps.
-- `metaverse/demolish.coax`, Everglade's debris: f64, 1/60 s, 0.25 s, six steps.
+- `metaverse/worlds/demolish.coax`, Everglade's debris: f64, 1/60 s, 0.25 s, six steps.
 - Hold the Stair: f32, 1/60 s, 0.1 s of play times the speed, and a guard of
   64 steps a frame.
 - The page faces of the haunted house, Fairy Forest, the Garden, Everglade
   and the villa: a 0.1 s clamp in C before the player stepped.
 - The realm template, Star Catcher
-  ([metaverse/realm-template/starcatch.coax](../../metaverse/realm-template/starcatch.coax)),
+  ([metaverse/worlds/realm-template/starcatch.coax](../../metaverse/worlds/realm-template/starcatch.coax)),
   which every new realm copies, and Watchtower: f32, 1/60 s, 0.1 s, and a
   guard of 16 steps a frame.
 - Ice Cream Man's rules
-  ([metaverse/icecream/play.coax](../../metaverse/icecream/play.coax)): f32, 1/30 s,
+  ([metaverse/worlds/icecream/play.coax](../../metaverse/worlds/icecream/play.coax)): f32, 1/30 s,
   0.1 s, at most four steps, and the whole backlog thrown away at the cap.
 - The OpenAgents Metaverse landing's orbs
-  ([apps/metaverse-web/verse.coax](../../apps/metaverse-web/verse.coax)):
+  ([metaverse/web/verse.coax](../../metaverse/web/verse.coax)):
   f32, 1/60 s, at most 0.1 s owed.
 - The floats on Everglade's river
-  ([everglade/world/river.coax](../../everglade/world/river.coax)) and Fairy
+  ([metaverse/everglade/world/river.coax](../../metaverse/everglade/world/river.coax)) and Fairy
   Forest's lily pads
-  ([metaverse/fairy-forest/stream.coax](../../metaverse/fairy-forest/stream.coax)):
+  ([metaverse/worlds/fairy-forest/stream.coax](../../metaverse/worlds/fairy-forest/stream.coax)):
   f64, 1/120 s, 0.25 s, eight steps, and the whole backlog thrown away at
   the cap.
 - Belt 2200's tactical battle: 0.1 s battle steps, run until the frame's
   battle time (12 battle seconds a real second, 48 at 4X) was used up, with
   the last step overrunning it and no cap, so a 0.1 s frame at 4X ran 48.
 
-All of them now step on `metaverse-engine/core/loop.coax`. Dead Gears' clock keeps its
+All of them now step on `metaverse/engine/core/loop.coax`. Dead Gears' clock keeps its
 1/60 s step as 16,666,666 ns, rounded down, so 0.05 s is still three steps
 without the slack. The faces move their realm by `metaverse_player_counts`, the
 time the player's clock counts the frame for (`loop_counts`), so the frame's

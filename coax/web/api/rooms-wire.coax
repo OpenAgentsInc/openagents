@@ -7,8 +7,8 @@
 //   rmw_bucket_write    200 from POST /api/playtest/room-crash and app-crash: {"kept":true,"bucket":"..."}
 //   rmw_crashes_write   200 from GET /api/playtest/crashes: {"env":"...","now_ms":N,"buckets":[...]}
 // The rooms list, the shards and the crash buckets are SQL's, carried as they came; the rooms list
-// has its own codec (metaverse-engine/net/rooms-list.coax). The directory post is read through
-// metaverse-engine/session/room-report.coax (room_report_dir_read, exported by the ticket-sign
+// has its own codec (metaverse/engine/net/rooms-list.coax). The directory post is read through
+// metaverse/engine/session/room-report.coax (room_report_dir_read, exported by the ticket-sign
 // unit). The bytes are the ones rooms.c wrote before this file:
 // proto/verse/api-routes-v1alpha1.json holds what a running API answered and routes-goldens.coax
 // holds each answer's keys to its message. A bucket is 32 hex digits (service.c crash_keep), so

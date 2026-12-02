@@ -10,7 +10,7 @@
 // A file goes in parts of 384 KB, each a world.file.attach.v1 request that names the whole file's
 // SHA-256, so a 25 MB file needs no request larger than one part. --origin http://127.0.0.1:PORT
 // sends them to `coax serve`, which answers the same routes on this computer.
-#load "../../metaverse-engine/editor/file-wire.coax";
+#load "../../metaverse/engine/editor/file-wire.coax";
 #load "../../coax/lib/crypto/sha256-memory.coax";
 
 RF_PART :: 393216;       // a part of a file sent

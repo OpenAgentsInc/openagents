@@ -24,7 +24,7 @@
 //
 // This file moves facts in and answers out. The rules are script-policy.coax's (#authority): who may
 // store, the limits, what an edit may name, what a publish asks about (applied by script-store.coax). The module check, the manifest
-// and every byte answered are metaverse-engine/script's (host.coax, manifest.coax, store.coax). SQL
+// and every byte answered are metaverse/engine/script's (host.coax, manifest.coax, store.coax). SQL
 // (migrations/0186_world_scripts.sql) stores the rows and holds the world's row lock for a store; it
 // decides nothing. Storing a script is authoring: nothing here reaches the character record or the
 // ledger, and nothing here runs a script.
@@ -305,7 +305,7 @@ static void script_put(const request *q, PGconn *db, const char *id) {
   store_checked(q, db, id, who_of(q), q->body, q->body_len, NULL, today, left, false);
 }
 
-// ---- the compile job (metaverse-engine/tools/script-job.coax): a command that takes SOURCE NAME OUTDIR,
+// ---- the compile job (metaverse/engine/tools/script-job.coax): a command that takes SOURCE NAME OUTDIR,
 // writes OUTDIR/NAME.wasm and OUTDIR/NAME.json and exits 0, or says why not on its output and exits 1. It
 // runs tools that are not a sandbox, under limits of its own. This service runs it one of two ways:
 //   OA_SCRIPT_JOB_URL  the compile service (coax/web/script-job/serve.c, Cloud Run oa-script-job), asked with

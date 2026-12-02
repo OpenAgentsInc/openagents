@@ -20,7 +20,7 @@ seconds.
 ## What it does
 
 ```shell
-coax mutate rules/srd/battle.coax --library --unit rules/srd/battle-strike.coax --native
+coax mutate metaverse/rules/srd/battle.coax --library --unit metaverse/rules/srd/battle-strike.coax --native
 ```
 
 1. **Emit once.** After the unmutated checks pass in the evaluator, the
@@ -279,7 +279,7 @@ check reaches are not decided. `tests/run.sh --only native_mutants` runs it.
 ## Measured
 
 coderos-4080 (28 cores, `--jobs 20`, other jobs running), 2026-11-14:
-`rules/srd/battle-strike.coax` under the battle root, 1,132 mutants.
+`metaverse/rules/srd/battle-strike.coax` under the battle root, 1,132 mutants.
 
 | Step | Time |
 | --- | --- |

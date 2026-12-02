@@ -2,7 +2,7 @@
 
 > **Status: unimplemented — design draft.** The OpenAgents Metaverse Engine's space combat today
 > subtracts hull points (`tac_hurt` in
-> [`apps/metaverse-web/belt/belt-tactical.coax`](../../apps/metaverse-web/belt/belt-tactical.coax)).
+> [`metaverse/web/belt/belt-tactical.coax`](../../metaverse/web/belt/belt-tactical.coax)).
 > This chapter plans hypervelocity hits as calibrated penetration through a
 > ship's component graph. Nothing here runs yet.
 
@@ -54,18 +54,18 @@ Impulse from the hit, recoil and venting gas act on the ship's body.
 
 Belt 2200's tactical layer has `TacUnit`, `TacMissile`, `TacSlug`,
 `TacTracer`, `tac_pass` (a slug passing a target), `tac_hurt` (hull damage)
-and `tac_resolve`. [`metaverse-engine/physics/sim/contact.coax`](../../metaverse-engine/physics/sim/contact.coax)'s
+and `tac_resolve`. [`metaverse/engine/physics/sim/contact.coax`](../../metaverse/engine/physics/sim/contact.coax)'s
 `rigid_impulse_at` applies an impulse at a point and its rays
 (`ray_triangle`, `ray_sphere`) find entry points. There are no layers,
 components or graph.
 
 ## What it builds
 
-- `metaverse-engine/space/ship-graph.coax`: compartments, components and typed edges
+- `metaverse/engine/space/ship-graph.coax`: compartments, components and typed edges
   (thermal, power, pressure, structure), shared with chapters 43 and 44.
-- `metaverse-engine/space/penetration.coax`: layer stacks and fitted response tables
+- `metaverse/engine/space/penetration.coax`: layer stacks and fitted response tables
   with their source equations and fit errors.
-- `metaverse-engine/space/fragments.coax`: promotion of fragments to tracked bodies.
+- `metaverse/engine/space/fragments.coax`: promotion of fragments to tracked bodies.
 
 ## Acceptance checks and oracles
 

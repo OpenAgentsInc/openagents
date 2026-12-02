@@ -206,7 +206,7 @@ The current iOS app uses this shape with richer native adapters:
 The actual app's verification entry points are documented in
 [apps/ios/README.md](https://github.com/OpenAgentsInc/openagents/blob/main/apps/ios/README.md)
 and
-[metaverse/haunt/verification.md](https://github.com/OpenAgentsInc/openagents/blob/main/metaverse/haunt/verification.md).
+[metaverse/worlds/haunt/verification.md](https://github.com/OpenAgentsInc/openagents/blob/main/metaverse/worlds/haunt/verification.md).
 The capstone does not run those device or simulator tests for you.
 
 When extending it, keep the same discipline. Add a contract before a new

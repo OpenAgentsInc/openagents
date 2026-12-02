@@ -1,6 +1,6 @@
 // A seat in a running realm, for an agent (docs/metaverse/realm-seat.md, #12637): a made realm open in
 // headless Chrome, driven only through the controls a visitor has, and read through the page's
-// probe (apps/metaverse-web/myrealm.coax realm_probe) and the realm's spec route, never from pixels.
+// probe (metaverse/web/myrealm.coax realm_probe) and the realm's spec route, never from pixels.
 // coax/web/realm-seat.coax (a tool that runs an action file) and the CLI's `openagents realm play`
 // (apps/cli/realm-play.coax, one seat kept open between commands) both drive this file.
 //
@@ -22,7 +22,7 @@
 // It needs Basic (sqrt, abs, print): the program that loads it imports it.
 #load "../net/cdp.coax";
 #load "realm_seat_wire.coax";   // the action a seat reads and the observation it writes (seat.proto): one codec
-#load "../../../metaverse-engine/editor/spec.coax";   // the realm spec's one reader (contexts.txt: realm-seat may load realm-authoring)
+#load "../../../metaverse/engine/editor/spec.coax";   // the realm spec's one reader (contexts.txt: realm-seat may load realm-authoring)
 
 SEAT_SHOT :: 25165824;
 SEAT_NEAR :: 16;
@@ -269,7 +269,7 @@ seat_read_spec :: (s: [] Seat, c: [] Cdp) {
   seat_spec_people(s, seat_js_str(c, seat_text(b[..]), out[..]));
 }
 // The spec's "character NAME|ROLE" lines into s, in order, read by the spec's one reader
-// (metaverse-engine/editor/spec.coax; a line with no name is passed over).
+// (metaverse/engine/editor/spec.coax; a line with no name is passed over).
 seat_spec_people :: (s: [] Seat, text: string) {
   s[0].spec_people = 0;
   l := editor_spec_line(text, 0);

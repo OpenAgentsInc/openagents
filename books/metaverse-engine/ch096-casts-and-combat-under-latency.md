@@ -8,7 +8,7 @@
 > caster is held, and orders each tick heals before harm
 > ([room-casts.coax](../../coax/web/room/room-casts.coax)). The page runs
 > the same checks before it sends. `room-proof.coax cast` runs four players at
-> 250 ms with 2% loss. The rules are Everglade's; a shared `metaverse-engine/net`
+> 250 ms with 2% loss. The rules are Everglade's; a shared `metaverse/engine/net`
 > module for other realms is not extracted.
 
 Movement can be predicted and corrected. A hit can't be taken back once
@@ -39,7 +39,7 @@ the target walks during the bar. Line of sight runs from the caster's eyes
 to just over and short of where the cast lands, against the room's own copy
 of the town; low pieces such as crates and fences don't block it.
 
-<!-- source: everglade/shared/cast-limits.coax cast-reach -->
+<!-- source: metaverse/everglade/shared/cast-limits.coax cast-reach -->
 ```jai
 // ---- range and sight
 CR_SLACK :: 3.0;          // m past a spell's range at its start: where the page and the server have you differ a little
@@ -55,9 +55,9 @@ CR_NEAR :: 2.5;           // m: an aim this close needs no line of sight (a pres
 The retired Everglade v1 timing and repair constants below are retained as a
 historical reference; live room cast handling runs in
 [`coax/web/room/room-casts.coax`](../../coax/web/room/room-casts.coax) and
-[`everglade/server/casts.coax`](../../everglade/server/casts.coax):
+[`metaverse/everglade/server/casts.coax`](../../metaverse/everglade/server/casts.coax):
 
-<!-- historical excerpt: apps/metaverse-web/old/v1/everglade-cast-rules.coax cast-rules -->
+<!-- historical excerpt: metaverse/web/old/v1/everglade-cast-rules.coax cast-rules -->
 ```jai
 // ---- time
 CR_WAIT :: 15;            // ticks (0.5 s, the room's EG_BANK) a cast waits for the inputs sent before it
@@ -75,7 +75,7 @@ CR_REPAIR_MOVE :: 0.6;     // m you may shift on its bar
 // What a Repair names: a group of the town's pieces (a building, a house, a 16 m cell of the palisade or
 // the streets: everglade-spells.coax sp_group), or an admin's placed thing i as CR_REPAIR_PLACED0 + i.
 CR_REPAIR_PLACED0 :: 100000;
-CR_PLACED_MAX :: 64;       // an admin's placed things at most (everglade/world/edits.coax EG_EDIT_MAX)
+CR_PLACED_MAX :: 64;       // an admin's placed things at most (metaverse/everglade/world/edits.coax EG_EDIT_MAX)
 ```
 
 **Command age without a client clock.** The page sends no time and the room
@@ -121,7 +121,7 @@ the press feel immediate; it doesn't make the result arrive sooner.
 ## Run it
 
 ```shell
-coax/bin/coax test --library everglade/shared/cast-rules-checks.coax
+coax/bin/coax test --library metaverse/everglade/shared/cast-rules-checks.coax
 coax/web/room/build.sh
 coax/web/tool.sh coax/web/room/room-proof.coax cast coax/web/room/bin/room 8881 250 30 20
 ```

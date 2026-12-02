@@ -3,11 +3,11 @@
 The construction film is the SLAB world's build view
 (`/worlds/slab?view=build`) played from the empty yard to the commissioned
 platform. The view draws one run of the build simulation
-(`metaverse/slab-build.coax`; the method is in
+(`metaverse/worlds/slab-build.coax`; the method is in
 [slab-construction-method.md](slab-construction-method.md)) day by day. Each
 caisson, tow, tug, barge, gantry and line is drawn where the run puts it, at
 its own draft, and the upper structure and the city rise bay by bay as the
-run casts them. The film plan (`metaverse/slab-build-film.coax`) chooses the
+run casts them. The film plan (`metaverse/worlds/slab-build-film.coax`) chooses the
 days each second shows and where the camera flies: slow for the first pour,
 the first float-out, the first tow and the first joint at sea, fast for the
 years of repeated work.

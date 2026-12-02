@@ -1,0 +1,1979 @@
+// /projects, drawn by Coax: every project a person may see, in the HUD style
+// of /projects/coax. Each row is a project (its name, one line about it, its
+// open, ready and done tasks, who is working on it now and when it was last
+// active); a click or Enter opens its page. The filter is MINE or ALL.
+//
+// The rows are PROJECTS_ROWS (projects/list.coax, made by
+// `openagents project index`; its header says the columns). Who "me" is comes
+// from one place: the viewer's hex pubkey, sent in as message MSG_VIEWER by
+// whatever confirms it (a session the server checked, or a NIP-07 signer).
+// host.js sends MSG_ME on every page (/api/auth/me, the /login session), and MINE asks a
+// viewer who isn't logged in to log in.
+// NEW PROJECT (rc-drop-zone, docs/projects/new-project.md Part 2) opens the
+// drop area in the list's place: files dropped on the page or picked go to the
+// private drop store (coax/web/drop.js, /api/drops); MSG_DROPS says how each is
+// doing and this file draws it. Dragging files over the page opens it too, and
+// so does /projects#new.
+// The rules (docs/protocol/2026-10-28-projects.md, "Who sees a project"):
+//   a public project shows to everyone;
+//   an unlisted one is listed only to its members, though anyone with its link opens its page;
+//   a private one only to its members: the owner, a maintainer or a contributor;
+//   MINE is the projects the viewer is a member of, and it is the first
+//   choice when there are any.
+
+#load "../engine/ui/font.coax";
+#load "textkeys.coax";
+#load "projects/list.coax";
+#load "../../coax/web/analytics.coax";
+#load "../../coax/lib/project/draft.coax";
+
+VERTEX_FLOATS :: 12;
+MAX_VERTICES :: 60000;
+PANELS :: 10;
+UNIFORM_FLOATS :: 88;
+MODE_STROKE :: 0.0;
+GAP :: 0.34;
+SPACE :: 0.95;
+MAX_SHOWN :: 256;
+INBOX :: PJ_DRAFT_MAX + 1024;   // a review: its V line and the draft
+DROPS :: 65536;
+OUTBOX :: 6 * EDIT_MAX + 4096;   // an edit's body, its value escaped
+EDIT_MAX :: 20000;   // the most one field holds (0020_project_review.sql allows 20000)
+
+// the rows' columns
+C_SLUG :: 0; C_NAME :: 1; C_DESC :: 2; C_CONTRIB :: 3; C_VIS :: 4; C_OPEN :: 5; C_READY :: 6; C_DONE :: 7;
+C_WORKING :: 8; C_LAST :: 9; C_LAST_AT :: 10; C_PAGE :: 11; C_OWNER :: 12; C_MEMBERS :: 13;
+
+FILTER_AUTO :: 0; FILTER_MINE :: 1; FILTER_ALL :: 2;
+
+// input, as coax/web/host.js sends it
+K_ENTER :: -2; K_BACKSPACE :: -3; K_DELETE :: -12; K_LEFT :: -4; K_RIGHT :: -5; K_UP :: -6; K_DOWN :: -7; K_HOME :: -8; K_END :: -9;
+P_DOWN :: 0; P_MOVE :: 1; P_UP :: 2;
+MSG_TEXT :: 1;       // typed or pasted text
+MSG_VIEWER :: 3;     // the signed-in viewer's hex pubkey; empty: signed out
+MSG_ME :: 606;       // host.js on every page: /api/auth/me's lines (H| is the hex key); empty: nobody
+MSG_DROPS :: 40;     // the drop's state (coax/web/host.js, data-drops): "S|signed|signer|dragging|note", then a file a line
+ACT_NAVIGATE :: 1;
+ACT_HASH :: 3;       // the location's hash: "new" while the drop area is open
+ACT_PICK :: 20;      // open the browser's file picker
+ACT_SIGNIN :: 22;    // sign in with the browser's Nostr signer
+ACT_DRAFT :: 23;     // ask the agent to read the drop and draft the project
+MSG_REVIEW :: 41;    // the review: its V line, then the draft as JSON (rc-review): see review_message
+MSG_PUBLISHED :: 43; // /projects/published.txt (host.js, data-lines): rows like PROJECTS_ROWS, projects
+                     // published from a drop since this build (coax/web/api/drops.c, rc-publish)
+TABLE_CAP :: 16384;
+ACT_SAVE :: 25;      // the outbox is the edit route's body, {"path":[...],"value":"..."}: keep the change
+ACT_PUBLISH :: 26;   // PUBLISH the reviewed draft
+ACT_DISCARD :: 27;   // DISCARD the drop
+K_ESCAPE :: -1;
+
+// what the pointer is on
+HIT_NONE :: -1; HIT_MINE :: -2; HIT_ALL :: -3; HIT_HOME :: -4; HIT_NEW :: -5; HIT_CLOSE :: -6; HIT_ZONE :: -7; HIT_SIGNIN :: -8; HIT_DRAFT :: -9;
+HIT_REVIEW :: -10; HIT_BACK :: -11; HIT_PUBLISH :: -12; HIT_DISCARD :: -13; HIT_YES :: -14; HIT_NO :: -15;
+HIT_SAVE :: -16; HIT_CANCEL :: -17; HIT_TEXT :: -18;
+
+ProjectsState :: struct {
+  time: f32;
+  frames: int;
+  ready: bool;                       // set up on the first frame: nothing chosen, nothing under the mouse
+  width: f32; height: f32; d: f32;   // the last frame's canvas, for hit tests
+  filter: int;                       // FILTER_AUTO until the viewer picks
+  sel: int;                          // the row the keys are on (-1 none)
+  hot: int;                          // what the mouse is over: a row, a HIT_, or HIT_NONE
+  press: int; press_x: f32; press_y: f32; drag_y: f32; dragged: bool;
+  scroll: f32;                       // device pixels the list is scrolled
+  viewer: [64] u8; viewer_n: int;
+  drop_open: bool;                   // NEW PROJECT's drop area is in the list's place
+  drops: [DROPS] u8; drops_n: int;   // the last MSG_DROPS
+  review_open: bool;                 // the draft's review is in the drop area's place
+  review: [INBOX] u8; review_n: int; // the last MSG_REVIEW
+  vline_n: int;                      // its V line's length; the draft follows it
+  table: [TABLE_CAP] u8; table_n: int;   // PROJECTS_ROWS with the projects published since the build (MSG_PUBLISHED)
+  nodes: [PJ_NODES] JvNode; nodes_n: int;          // the draft, parsed (coax/lib/project/draft.coax)
+  form: [1] PjForm;                                // its rows
+  scratch: [PJ_DRAFT_MAX] u8;                      // a value, whole, while its preview is drawn
+  scroll_l: f32; scroll_r: f32; point_x: f32;      // the review's columns, scrolled; where the pointer was
+  confirm: int;                      // HIT_PUBLISH or HIT_DISCARD while asking, else 0
+  edit_row: int;                     // the row being changed, plus one; 0: none
+  edit: [EDIT_MAX] u8; edit_n: int; caret: int; edit_top: int;
+  edit_all: bool;                    // Cmd+A: everything typed is selected (textkeys.coax)
+  loaded: bool; saving: bool;        // its whole value has come; a save is on its way
+  field: [4] f32;                    // where the editor is, for the host's keyboard field
+  inbox: [INBOX] u8;
+  outbox: [OUTBOX] u8; out_n: int; action: int;
+}
+
+lo :: (a: f32, b: f32) -> f32 { if a < b { return a; } return b; }
+hi :: (a: f32, b: f32) -> f32 { if a > b { return a; } return b; }
+clamp :: (a: f32, low: f32, high: f32) -> f32 { return lo(high, hi(low, a)); }
+ease :: (x: f32) -> f32 { t := clamp(x, 0, 1); return t * t * (3 - 2 * t); }
+
+lit :: (out: [] f32, at: int, ax: f32, ay: f32, bx: f32, by: f32, core: f32, light: f32, glow: f32,
+        red: f32, green: f32, blue: f32, mode: f32) -> bool {
+  if at < 0 || (at + 6) * VERTEX_FLOATS > out.count || light <= 0.002 { return false; }
+  dx := bx - ax; dy := by - ay;
+  length := sqrt(dx * dx + dy * dy);
+  if length <= 0 { return false; }
+  ux := dx / length; uy := dy / length;
+  nx := -uy; ny := ux;
+  r := glow + core;
+  a := [6] f32.[-r, length + r, length + r, -r, length + r, -r];
+  c := [6] f32.[-r, -r, r, -r, r, r];
+  for v: 0..<6 {
+    o := (at + v) * VERTEX_FLOATS;
+    out[o] = ax + ux * a[v] + nx * c[v];
+    out[o + 1] = ay + uy * a[v] + ny * c[v];
+    out[o + 2] = a[v];
+    out[o + 3] = c[v];
+    out[o + 4] = length;
+    out[o + 5] = core;
+    out[o + 6] = light;
+    out[o + 7] = glow;
+    out[o + 8] = red;
+    out[o + 9] = green;
+    out[o + 10] = blue;
+    out[o + 11] = mode;
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------- ink and text
+
+Pen :: struct { d: f32; fade: f32; time: f32; }
+INK_WHITE :: 0; INK_DIM :: 1; INK_LIT :: 2; INK_PALE :: 3; INK_FAINT :: 4;
+ink :: (p: Pen, kind: int) -> Ink {
+  k := Ink.{core = 0.5 * p.d, light = 0.9 * p.fade, glow = 3.2 * p.d, red = 0.93, green = 0.93, blue = 0.95, mode = MODE_STROKE, scale = p.d};
+  if kind == INK_DIM { k.light = 0.48 * p.fade; k.red = 0.82; k.green = 0.84; k.blue = 0.9; }
+  if kind == INK_FAINT { k.light = 0.3 * p.fade; k.red = 0.8; k.green = 0.82; k.blue = 0.88; }
+  if kind == INK_LIT { k.light = 1.0 * p.fade; k.red = 0.5; k.green = 0.82; k.blue = 1.0; k.glow = 4.5 * p.d; }
+  if kind == INK_PALE { k.light = 0.95 * p.fade; k.red = 0.78; k.green = 0.9; k.blue = 1.0; }
+  // small text is set in the system sans; titles, accent labels and the chrome stay in Filament
+  k.sans = kind != INK_LIT;
+  return k;
+}
+
+text_width :: (text: string, cap: f32) -> f32 { return measure(text, GAP, SPACE, false) * cap; }
+put :: (out: [] f32, at: int, text: string, x: f32, y: f32, cap: f32, k: Ink) -> int {
+  return draw_text(out, at, text, x, y, cap, GAP, SPACE, k, false, false);
+}
+put_right :: (out: [] f32, at: int, text: string, x: f32, y: f32, cap: f32, k: Ink) -> int {
+  return put(out, at, text, x - ink_width(text, cap, GAP, SPACE, k), y, cap, k);
+}
+fits :: (text: string, cap: f32, width: f32, k: Ink) -> int {
+  if ink_width(text, cap, GAP, SPACE, k) <= width { return text.count; }
+  n := 0; i := 0;
+  while i < text.count {
+    r := decode(text, i);
+    if ink_width(text[0..<i + r.len], cap, GAP, SPACE, k) > width - ink_width("...", cap, GAP, SPACE, k) { break; }
+    i += r.len; n = i;
+  }
+  return n;
+}
+put_fit :: (out: [] f32, at: int, text: string, x: f32, y: f32, cap: f32, k: Ink, width: f32) -> int {
+  n := fits(text, cap, width, k);
+  if n >= text.count { return put(out, at, text, x, y, cap, k); }
+  v := put(out, at, text[0..<n], x, y, cap, k);
+  return put(out, v, "...", x + ink_width(text[0..<n], cap, GAP, SPACE, k) + (ifx uses_sans(k, cap) then 0.0f32 else GAP * cap), y, cap, k);
+}
+// Text wrapped to width, at most lines lines, the last cut with "..." when more is left.
+put_lines :: (out: [] f32, at: int, text: string, x: f32, y: f32, cap: f32, k: Ink, width: f32, step: f32, lines: int) -> int {
+  v := at; from := 0; n := 0;
+  next: [1] int;
+  while from < text.count && n < lines {
+    end := font_ink_line(text, from, width, cap, GAP, SPACE, k, next[..]);
+    if n == lines - 1 && next[0] < text.count && next[0] > from { v = put_fit(out, v, text[from..<text.count], x, y + step * cast(f32) n, cap, k, width); n += 1; break; }
+    v = put(out, v, text[from..<end], x, y + step * cast(f32) n, cap, k);
+    n += 1;
+    if next[0] <= from { break; }
+    from = next[0];
+  }
+  return v;
+}
+
+// Bytes of text into buf at at; returns how many fit.
+put_text :: (buf: [] u8, at: int, text: string) -> int {
+  n := 0;
+  while n < text.count && at + n < buf.count { buf[at + n] = text[n]; n += 1; }
+  return n;
+}
+
+// ---------------------------------------------------------------- HUD pieces
+
+Box :: struct { x0: f32; y0: f32; x1: f32; y1: f32; }
+box_w :: (b: Box) -> f32 { return b.x1 - b.x0; }
+box_h :: (b: Box) -> f32 { return b.y1 - b.y0; }
+inside :: (b: Box, x: f32, y: f32) -> bool { return x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1; }
+
+rule :: (out: [] f32, at: int, ax: f32, ay: f32, bx: f32, by: f32, k: Ink, light: f32) -> int {
+  if lit(out, at, ax, ay, bx, by, k.core, light, k.glow, k.red, k.green, k.blue, k.mode) { return at + 6; }
+  return at;
+}
+
+// A panel's frame, as /projects/coax draws it: faint outline, 45° cuts on the
+// plain corners, bright square brackets top left and bottom right.
+frame :: (out: [] f32, at: int, b: Box, cut: f32, p: Pen) -> int {
+  k := ink(p, INK_LIT);
+  v := at; f := 0.28 * p.fade;
+  xs := [7] f32.[b.x0, b.x1 - cut, b.x1, b.x1, b.x0 + cut, b.x0, b.x0];
+  ys := [7] f32.[b.y0, b.y0, b.y0 + cut, b.y1, b.y1, b.y1 - cut, b.y0];
+  for i: 0..<6 { v = rule(out, v, xs[i], ys[i], xs[i + 1], ys[i + 1], k, f); }
+  arm := lo(36 * p.d, box_w(b) * 0.25);
+  v = rule(out, v, b.x0, b.y0 + arm * 0.6, b.x0, b.y0, k, p.fade);
+  v = rule(out, v, b.x0, b.y0, b.x0 + arm, b.y0, k, p.fade);
+  v = rule(out, v, b.x1, b.y1 - arm * 0.6, b.x1, b.y1, k, p.fade);
+  v = rule(out, v, b.x1, b.y1, b.x1 - arm, b.y1, k, p.fade);
+  return v;
+}
+
+title_room :: (p: Pen) -> f32 { return 34 * p.d; }
+titled :: (out: [] f32, at: int, b: Box, title: string, note: string, p: Pen) -> int {
+  cap := 8 * p.d; y := b.y0 + 20 * p.d;
+  o := ink(p, INK_LIT);
+  v := rule(out, at, b.x0 + 12 * p.d, y - cap * 0.5, b.x0 + 18 * p.d, y - cap * 0.5, o, p.fade);
+  v = put(out, v, title, b.x0 + 24 * p.d, y, cap, o);
+  if note.count > 0 {
+    room := box_w(b) - 48 * p.d - text_width(title, cap);
+    n := fits(note, 6.5 * p.d, room, ink(p, INK_DIM));
+    v = put_right(out, v, note[0..<n], b.x1 - 14 * p.d, y, 6.5 * p.d, ink(p, INK_DIM));
+  }
+  return rule(out, v, b.x0 + 12 * p.d, y + 7 * p.d, b.x1 - 12 * p.d, y + 7 * p.d, ink(p, INK_DIM), 0.12 * p.fade);
+}
+
+chip_width :: (text: string, cap: f32, p: Pen) -> f32 { return text_width(text, cap) + 14 * p.d; }
+chip_height :: (cap: f32, p: Pen) -> f32 { return cap + 10 * p.d; }
+chip :: (out: [] f32, at: int, text: string, x: f32, y: f32, cap: f32, k: Ink, p: Pen) -> int {
+  w := chip_width(text, cap, p); h := chip_height(cap, p); c := 4 * p.d;
+  top := y - cap - 5 * p.d;
+  xs := [7] f32.[x + c, x + w, x + w, x + w - c, x, x, x + c];
+  ys := [7] f32.[top, top, top + h - c, top + h, top + h, top + c, top];
+  v := at;
+  for i: 0..<6 { v = rule(out, v, xs[i], ys[i], xs[i + 1], ys[i + 1], k, k.light * 0.55); }
+  f := k; f.sans = false;   // chips are chrome: Filament
+  return put(out, v, text, x + 7 * p.d, y, cap, f);
+}
+chip_box :: (text: string, x: f32, y: f32, cap: f32, p: Pen) -> Box {
+  return Box.{x0 = x, y0 = y - cap - 5 * p.d, x1 = x + chip_width(text, cap, p), y1 = y - cap - 5 * p.d + chip_height(cap, p)};
+}
+
+diamond :: (out: [] f32, at: int, x: f32, y: f32, r: f32, k: Ink, light: f32) -> int {
+  v := rule(out, at, x, y - r, x + r, y, k, light);
+  v = rule(out, v, x + r, y, x, y + r, k, light);
+  v = rule(out, v, x, y + r, x - r, y, k, light);
+  return rule(out, v, x - r, y, x, y - r, k, light);
+}
+
+// ---------------------------------------------------------------- the rows and who sees them
+
+row_start :: (text: string, row: int) -> int {
+  r := 0; i := 0;
+  while r < row && i < text.count { if text[i] == '\n' { r += 1; } i += 1; }
+  return i;
+}
+field :: (text: string, row: int, col: int) -> string {
+  i := row_start(text, row); c := 0;
+  while c < col && i < text.count && text[i] != '\n' { if text[i] == '|' { c += 1; } i += 1; }
+  j := i;
+  while j < text.count && text[j] != '|' && text[j] != '\n' { j += 1; }
+  return text[i..<j];
+}
+rows :: (text: string) -> int {
+  n := 0;
+  for i: 0..<text.count { if text[i] == '\n' { n += 1; } }
+  if text.count > 0 && text[text.count - 1] != '\n' { n += 1; }
+  return n;
+}
+same :: (a: string, b: string) -> bool {
+  if a.count != b.count { return false; }
+  for i: 0..<a.count { if a[i] != b[i] { return false; } }
+  return true;
+}
+// Whether word is one of list's space-separated words.
+listed :: (list: string, word: string) -> bool {
+  i := 0;
+  while i < list.count {
+    j := i;
+    while j < list.count && list[j] != ' ' { j += 1; }
+    if same(list[i..<j], word) { return true; }
+    i = j + 1;
+  }
+  return false;
+}
+parse :: (text: string) -> int {
+  n := 0;
+  for i: 0..<text.count { if text[i] >= '0' && text[i] <= '9' { n = n * 10 + cast(int) (text[i] - '0'); } }
+  return n;
+}
+
+// A signed-in viewer is 64 lowercase hex digits; anything else is nobody.
+signed_in :: (viewer: string) -> bool {
+  if viewer.count != 64 { return false; }
+  for i: 0..<64 { c := viewer[i]; if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return false; } }
+  return true;
+}
+// The owner, a maintainer or a contributor.
+member :: (table: string, r: int, viewer: string) -> bool {
+  if !signed_in(viewer) { return false; }
+  return same(field(table, r, C_OWNER), viewer) || listed(field(table, r, C_MEMBERS), viewer);
+}
+// Public shows to everyone; anything else (unlisted, private, or a value we don't know) only to members.
+can_see :: (table: string, r: int, viewer: string) -> bool {
+  return same(field(table, r, C_VIS), "public") || member(table, r, viewer);
+}
+mine_count :: (table: string, viewer: string) -> int {
+  n := 0;
+  for r: 0..<rows(table) { if member(table, r, viewer) { n += 1; } }
+  return n;
+}
+// The filter in force: what the viewer picked, else MINE when they have any.
+filter_in_force :: (filter: int, table: string, viewer: string) -> int {
+  if filter != FILTER_AUTO { return filter; }
+  return ifx mine_count(table, viewer) > 0 then FILTER_MINE else FILTER_ALL;
+}
+// The rows to draw, in the table's order; returns how many.
+shown :: (table: string, viewer: string, filter: int, out: [] int) -> int {
+  m := filter_in_force(filter, table, viewer); n := 0;
+  for r: 0..<rows(table) {
+    if n >= out.count { break; }
+    ok := ifx m == FILTER_MINE then member(table, r, viewer) else can_see(table, r, viewer);
+    if ok { out[n] = r; n += 1; }
+  }
+  return n;
+}
+
+viewer_of :: (s: [] ProjectsState) -> string { return cast(string) s[0].viewer[0..<s[0].viewer_n]; }
+
+// ---------------------------------------------------------------- layout
+
+Layout :: struct { wide: bool; header: Box; list: Box; mine: Box; all: Box; home: Box; newp: Box; row_h: f32; rows_top: f32; }
+
+WIDE :: 860.0;   // CSS pixels: the row's numbers get columns from here
+
+// Where the filter chips sit: MINE then ALL.
+FILTER_CAP :: 8.0;
+layout :: (width: f32, height: f32, d: f32) -> Layout {
+  w := width / d; h := height / d;
+  m := ifx w < 700 then 12.0f32 else 24.0f32;
+  g := ifx w < 700 then 8.0f32 else 16.0f32;
+  l: Layout;
+  l.wide = w >= WIDE;
+  head := ifx l.wide then 112.0f32 else 136.0f32;
+  l.header = Box.{x0 = m * d, y0 = m * d, x1 = (w - m) * d, y1 = (m + head) * d};
+  l.list = Box.{x0 = m * d, y0 = (m + head + g) * d, x1 = (w - m) * d, y1 = (h - m) * d};
+  p := Pen.{d = d, fade = 1, time = 0};
+  cap := FILTER_CAP * d;
+  y := ifx l.wide then l.header.y0 + 58 * d else l.header.y1 - 18 * d;
+  x := ifx l.wide then l.header.x1 - 18 * d - chip_width("MINE", cap, p) - chip_width("ALL", cap, p) - 8 * d else l.header.x0 + 18 * d;
+  l.mine = chip_box("MINE", x, y, cap, p);
+  l.all = chip_box("ALL", x + chip_width("MINE", cap, p) + 8 * d, y, cap, p);
+  ny := ifx l.wide then y else l.header.y0 + 58 * d;
+  nx := ifx l.wide then l.mine.x0 - 16 * d - chip_width("NEW PROJECT", cap, p) else l.header.x1 - 18 * d - chip_width("NEW PROJECT", cap, p);
+  l.newp = chip_box("NEW PROJECT", nx, ny, cap, p);
+  l.home = Box.{x0 = l.header.x0 + 18 * d, y0 = l.header.y0 + 10 * d, x1 = l.header.x0 + 18 * d + text_width("OPENAGENTS", 7 * d), y1 = l.header.y0 + 26 * d};
+  l.row_h = (ifx l.wide then 58.0f32 else 96.0f32) * d;
+  l.rows_top = l.list.y0 + title_room(p) + (ifx l.wide then 18.0f32 else 4.0f32) * d;
+  return l;
+}
+
+// The most the list scrolls: the rows below the panel's bottom.
+max_scroll :: (l: Layout, n: int, d: f32) -> f32 {
+  return hi(0, l.rows_top + l.row_h * cast(f32) n + 8 * d - l.list.y1);
+}
+row_box :: (l: Layout, k: int, scroll: f32, d: f32) -> Box {
+  y := l.rows_top + l.row_h * cast(f32) k - scroll;
+  return Box.{x0 = l.list.x0 + 8 * d, y0 = y, x1 = l.list.x1 - 8 * d, y1 = y + l.row_h};
+}
+// A row is drawn and clickable only while it's whole inside the list.
+row_visible :: (l: Layout, b: Box) -> bool { return b.y0 >= l.rows_top - 1 && b.y1 <= l.list.y1 + 1; }
+
+glass :: (uniforms: [] f32, k: int, b: Box, cut: f32, alpha: f32) {
+  if k >= PANELS { return; }
+  o := 8 + k * 8;
+  uniforms[o] = b.x0; uniforms[o + 1] = b.y0; uniforms[o + 2] = b.x1; uniforms[o + 3] = b.y1;
+  uniforms[o + 4] = cut; uniforms[o + 5] = alpha; uniforms[o + 6] = 0; uniforms[o + 7] = 0;
+}
+
+// ---------------------------------------------------------------- drawing
+
+header :: (out: [] f32, at: int, l: Layout, p: Pen, m: int, signed: bool, hot: int) -> int {
+  d := p.d; v := at; b := l.header;
+  white := ink(p, INK_WHITE); dim := ink(p, INK_DIM); accent := ink(p, INK_LIT);
+  white.sans = false; dim.sans = false;   // the top bar is Filament
+  x := b.x0 + 18 * d; right := b.x1 - 18 * d;
+  v = put(out, v, "OPENAGENTS", x, b.y0 + 22 * d, 7 * d, ifx hot == HIT_HOME then white else dim);
+  crumb := x + text_width("OPENAGENTS", 7 * d) + SPACE * 7 * d;
+  v = put(out, v, "/", crumb, b.y0 + 22 * d, 7 * d, dim);
+  v = put(out, v, "PROJECTS", crumb + text_width("/", 7 * d) + SPACE * 7 * d, b.y0 + 22 * d, 7 * d, accent);
+  ty := b.y0 + 58 * d;
+  v = put(out, v, "PROJECTS", x, ty, 26 * d, white);
+  buf: [64] u8;
+  n := put_text(buf[..], 0, "SNAPSHOT ");
+  n += put_text(buf[..], n, PROJECTS_AT);
+  snap := cast(string) buf[0..<n];
+  cap := FILTER_CAP * d;
+  if l.wide {
+    tx := x + text_width("PROJECTS", 26 * d) + 22 * d;
+    v = put_fit(out, v, "WORK PEOPLE AND AGENTS CAN PICK UP, FROM NOSTR", tx, ty - 10 * d, 8 * d, white, l.newp.x0 - tx - 40 * d);
+    v = chip(out, v, snap, tx, ty + 12 * d, 6.5 * d, dim, p);
+  } else {
+    v = put_fit(out, v, "WORK PEOPLE AND AGENTS CAN PICK UP", x, ty + 22 * d, 7.5 * d, white, right - x);
+    v = chip(out, v, snap, l.all.x1 + 14 * d, l.mine.y1 - 5 * d, 6.5 * d, dim, p);
+  }
+  // the filter: the one in force is lit; MINE says when it needs a sign-in
+  base := l.mine.y1 - 5 * d;
+  mk := ifx m == FILTER_MINE then accent else (ifx hot == HIT_MINE then white else dim);
+  ak := ifx m == FILTER_ALL then accent else (ifx hot == HIT_ALL then white else dim);
+  v = chip(out, v, "MINE", l.mine.x0, base, cap, mk, p);
+  v = chip(out, v, "ALL", l.all.x0, base, cap, ak, p);
+  v = chip(out, v, "NEW PROJECT", l.newp.x0, l.newp.y1 - 5 * d, cap, ifx hot == HIT_NEW then white else accent, p);
+  if !signed {
+    note := "LOG IN TO SEE MINE";
+    if l.wide { v = put_right(out, v, note, l.all.x1, l.mine.y0 - 8 * d, 6 * d, dim); }
+    else { v = put_right(out, v, note, right, b.y0 + 22 * d, 6 * d, dim); }
+  }
+  return frame(out, v, b, 10 * d, p);
+}
+
+// One project's row: wide, its numbers in columns; narrow, stacked lines.
+draw_row :: (out: [] f32, at: int, l: Layout, b: Box, table: string, r: int, p: Pen, lit_up: bool, focused: bool) -> int {
+  d := p.d; v := at;
+  white := ink(p, INK_WHITE); dim := ink(p, INK_DIM); accent := ink(p, INK_LIT); faint := ink(p, INK_FAINT);
+  name := field(table, r, C_NAME); desc := field(table, r, C_DESC); working := field(table, r, C_WORKING);
+  last := field(table, r, C_LAST_AT);
+  x := b.x0 + 18 * d; right := b.x1 - 14 * d;
+  if lit_up || focused {
+    // the row the pointer or the keys are on: a bracket at its left and a mark
+    k := ifx focused then accent else ink(p, INK_PALE);
+    v = rule(out, v, b.x0 + 2 * d, b.y0 + 6 * d, b.x0 + 2 * d, b.y1 - 6 * d, k, p.fade);
+    v = rule(out, v, b.x0 + 2 * d, b.y0 + 6 * d, b.x0 + 8 * d, b.y0 + 6 * d, k, p.fade);
+    v = rule(out, v, b.x0 + 2 * d, b.y1 - 6 * d, b.x0 + 8 * d, b.y1 - 6 * d, k, p.fade);
+  }
+  nk := ifx lit_up || focused then accent else white;
+  counts := [3] string.[field(table, r, C_OPEN), field(table, r, C_READY), field(table, r, C_DONE)];
+  labels := [3] string.["OPEN", "READY", "DONE"];
+  if l.wide {
+    cols := 5;
+    widths := [5] f32.[60, 60, 60, 210, 110];
+    total := 0.0f32;
+    for c: 0..<cols { total += widths[c] * d; }
+    left := right - total;
+    v = put_fit(out, v, name, x, b.y0 + 24 * d, 10 * d, nk, left - x - 16 * d);
+    v = put_fit(out, v, desc, x, b.y0 + 42 * d, 6.5 * d, dim, left - x - 16 * d);
+    cx := left;
+    for c: 0..<3 {
+      k := ifx c == 1 && parse(counts[c]) > 0 then accent else white;
+      v = put(out, v, counts[c], cx, b.y0 + 33 * d, 10 * d, k);
+      cx += widths[c] * d;
+    }
+    if working.count > 0 { v = put_fit(out, v, working, cx, b.y0 + 33 * d, 7 * d, accent, widths[3] * d - 14 * d); }
+    else { v = put(out, v, "NOBODY", cx, b.y0 + 33 * d, 7 * d, faint); }
+    cx += widths[3] * d;
+    v = put(out, v, last, cx, b.y0 + 33 * d, 7 * d, dim);
+  } else {
+    v = put_fit(out, v, name, x, b.y0 + 20 * d, 11 * d, nk, right - x - text_width(last, 6.5 * d) - 12 * d);
+    v = put_right(out, v, last, right, b.y0 + 20 * d, 6.5 * d, dim);
+    v = put_lines(out, v, desc, x, b.y0 + 38 * d, 6.5 * d, dim, right - x, 12 * d, 2);
+    cx := x;
+    for c: 0..<3 {
+      v = put(out, v, labels[c], cx, b.y0 + 70 * d, 6 * d, dim);
+      cx += text_width(labels[c], 6 * d) + 12 * d;
+      k := ifx c == 1 && parse(counts[c]) > 0 then accent else white;
+      v = put(out, v, counts[c], cx, b.y0 + 70 * d, 8 * d, k);
+      cx += text_width(counts[c], 8 * d) + 18 * d;
+    }
+    if working.count > 0 { v = put_fit(out, v, working, x, b.y0 + 86 * d, 6.5 * d, accent, right - x); }
+    else { v = put(out, v, "NOBODY WORKING NOW", x, b.y0 + 86 * d, 6.5 * d, faint); }
+  }
+  return rule(out, v, b.x0 + 10 * d, b.y1, b.x1 - 10 * d, b.y1, dim, 0.1 * p.fade);
+}
+
+draw_list :: (out: [] f32, at: int, l: Layout, p: Pen, table: string, viewer: string, m: int, order: [] int, n: int,
+         scroll: f32, hot: int, sel: int) -> int {
+  d := p.d; b := l.list;
+  white := ink(p, INK_WHITE); dim := ink(p, INK_DIM);
+  buf: [48] u8;
+  c := 0;
+  if n == 1 { c = put_text(buf[..], 0, "1 PROJECT"); }
+  else {
+    digits: [12] u8; k := 0; x := n;
+    if x == 0 { digits[0] = '0'; k = 1; }
+    while x > 0 && k < 12 { digits[k] = cast(u8) ('0' + x % 10); x = x / 10; k += 1; }
+    for i: 0..<k { buf[i] = digits[k - 1 - i]; }
+    c = k + put_text(buf[..], k, " PROJECTS");
+  }
+  if l.wide && n > 0 { c += put_text(buf[..], c, "  -  ENTER OPENS"); }
+  v := titled(out, at, b, ifx m == FILTER_MINE then "MY PROJECTS" else "ALL PROJECTS", cast(string) buf[0..<c], p);
+  if l.wide && n > 0 {
+    widths := [5] f32.[60, 60, 60, 210, 110];
+    names := [5] string.["OPEN", "READY", "DONE", "WORKING NOW", "LAST ACTIVE"];
+    total := 0.0f32;
+    for k: 0..<5 { total += widths[k] * d; }
+    cx := b.x1 - 22 * d - total;
+    y := l.rows_top - 6 * d;
+    v = put(out, v, "PROJECT", b.x0 + 26 * d, y, 6 * d, dim);
+    for k: 0..<5 { v = put(out, v, names[k], cx, y, 6 * d, dim); cx += widths[k] * d; }
+  }
+  if n == 0 {
+    y := l.rows_top + 30 * d; x := b.x0 + 26 * d; w := box_w(b) - 52 * d;
+    if m == FILTER_MINE && !signed_in(viewer) {
+      v = put_fit(out, v, "LOG IN TO SEE YOUR PROJECTS", x, y, 10 * d, white, w);
+      v = put_lines(out, v, "LOG IN AT OPENAGENTS.COM/LOGIN WITH YOUR EMAIL. ALL SHOWS EVERY PUBLIC PROJECT.", x, y + 22 * d, 7 * d, dim, w, 13 * d, 3);
+    } else if m == FILTER_MINE {
+      v = put_fit(out, v, "NONE OF THESE ARE YOURS YET", x, y, 10 * d, white, w);
+      v = put_lines(out, v, "ALL SHOWS EVERY PROJECT YOU CAN SEE.", x, y + 22 * d, 7 * d, dim, w, 13 * d, 3);
+    } else {
+      v = put_fit(out, v, "NO PUBLIC PROJECTS YET", x, y, 10 * d, white, w);
+    }
+    return frame(out, v, b, 10 * d, p);
+  }
+  for k: 0..<n {
+    rb := row_box(l, k, scroll, d);
+    if !row_visible(l, rb) { continue; }
+    v = draw_row(out, v, l, rb, table, order[k], p, hot == k, sel == k);
+  }
+  // more below or above: a small mark at the panel's edge
+  if scroll > 1 { v = diamond(out, v, b.x1 - 20 * d, l.rows_top + 4 * d, 3 * d, ink(p, INK_LIT), p.fade); }
+  if scroll < max_scroll(l, n, d) - 1 { v = diamond(out, v, b.x1 - 20 * d, b.y1 - 12 * d, 3 * d, ink(p, INK_LIT), p.fade); }
+  return frame(out, v, b, 10 * d, p);
+}
+
+// ---------------------------------------------------------------- NEW PROJECT: the drop area
+
+// The drop's state: row 0 "S|signed|signer|dragging|note", then "F|name|kind|bytes|permille|status|note" a
+// file, and "D|status|name|line|milestones|tasks|mechanics|questions|needs|note" for its draft (rc-read-drop).
+drops_of :: (s: [] ProjectsState) -> string { return cast(string) s[0].drops[0..<s[0].drops_n]; }
+drop_flag :: (text: string, col: int) -> bool { return rows(text) > 0 && same(field(text, 0, 0), "S") && same(field(text, 0, col), "1"); }
+// The draft's row, or -1.
+draft_row :: (text: string) -> int {
+  for r: 1..<rows(text) { if same(field(text, r, 0), "D") { return r; } }
+  return -1;
+}
+drop_kept :: (text: string) -> int {
+  n := 0;
+  for r: 1..<rows(text) { if same(field(text, r, 0), "F") && same(field(text, r, 5), "kept") { n += 1; } }
+  return n;
+}
+drop_files :: (text: string) -> int {
+  n := 0;
+  for r: 1..<rows(text) { if same(field(text, r, 0), "F") { n += 1; } }
+  return n;
+}
+
+// Digits of n into buf at at; returns how many.
+put_int :: (buf: [] u8, at: int, n: int) -> int {
+  digits: [20] u8; k := 0; x := ifx n < 0 then 0 else n;
+  if x == 0 { digits[0] = '0'; k = 1; }
+  while x > 0 && k < 20 { digits[k] = cast(u8) ('0' + x % 10); x = x / 10; k += 1; }
+  c := 0;
+  for i: 0..<k { if at + c < buf.count { buf[at + c] = digits[k - 1 - i]; c += 1; } }
+  return c;
+}
+// A size as people read it: 512 B, 12 KB, 4.2 MB, 64 MB.
+put_bytes :: (buf: [] u8, at: int, n: int) -> int {
+  if n < 1024 { c := put_int(buf, at, n); return c + put_text(buf, at + c, " B"); }
+  if n < 1048576 { c := put_int(buf, at, (n + 512) / 1024); return c + put_text(buf, at + c, " KB"); }
+  tenths := (n * 10 + 524288) / 1048576;
+  c := put_int(buf, at, tenths / 10);
+  if tenths < 100 { c += put_text(buf, at + c, "."); c += put_int(buf, at + c, tenths % 10); }
+  return c + put_text(buf, at + c, " MB");
+}
+
+// What a file's status says, into buf.
+put_status :: (buf: [] u8, status: string, permille: int) -> int {
+  if same(status, "queued") { return put_text(buf, 0, "QUEUED"); }
+  if same(status, "starting") { return put_text(buf, 0, "STARTING"); }
+  if same(status, "uploading") { c := put_text(buf, 0, "UPLOADING "); c += put_int(buf, c, permille / 10); return c + put_text(buf, c, "%"); }
+  if same(status, "scanning") { return put_text(buf, 0, "SCANNING"); }
+  if same(status, "kept") { return put_text(buf, 0, "KEPT, PRIVATE"); }
+  if same(status, "refused") { return put_text(buf, 0, "REFUSED"); }
+  return put_text(buf, 0, "");
+}
+// How far a file's bar is filled, 0..1.
+drop_progress :: (status: string, permille: int) -> f32 {
+  if same(status, "kept") || same(status, "scanning") || same(status, "refused") { return 1; }
+  if same(status, "uploading") { return clamp(cast(f32) permille / 1000, 0, 1); }
+  return 0;
+}
+
+DropLayout :: struct { panel: Box; close: Box; zone: Box; signin: Box; draft: Box; ask: Box; review: Box; rows_top: f32; row_h: f32; fit: int; }
+DRAFT_ROOM :: 86.0;
+drop_layout :: (l: Layout, d: f32, drafted: bool) -> DropLayout {
+  p := Pen.{d = d, fade = 1, time = 0};
+  k: DropLayout;
+  b := l.list;
+  k.panel = b;
+  cap := FILTER_CAP * d;
+  k.close = chip_box("CLOSE", b.x1 - 14 * d - chip_width("CLOSE", cap, p), b.y0 + 24 * d, cap, p);
+  top := b.y0 + title_room(p) + (ifx l.wide then 26.0f32 else 50.0f32) * d;
+  zh := clamp(box_h(b) * 0.36, 150 * d, 220 * d);
+  k.zone = Box.{x0 = b.x0 + 18 * d, y0 = top, x1 = b.x1 - 18 * d, y1 = top + zh};
+  sw := chip_width("LOG IN WITH NOSTR", 9 * d, p);
+  cx := (k.zone.x0 + k.zone.x1) * 0.5;
+  k.signin = chip_box("LOG IN WITH NOSTR", cx - sw * 0.5, k.zone.y0 + zh * 0.5 + 34 * d, 9 * d, p);
+  k.rows_top = k.zone.y1 + 22 * d;
+  k.row_h = (ifx l.wide then 34.0f32 else 44.0f32) * d;
+  bottom := b.y1 - 30 * d - (ifx drafted then DRAFT_ROOM * d else 0.0f32);
+  k.fit = int(hi(0, (bottom - k.rows_top) / k.row_h));
+  k.draft = Box.{x0 = b.x0 + 18 * d, y0 = b.y1 - 30 * d - DRAFT_ROOM * d + 6 * d, x1 = b.x1 - 18 * d, y1 = b.y1 - 30 * d};
+  ac := 8 * d;
+  k.ask = chip_box("READ MY DROP", b.x1 - 26 * d - chip_width("READ MY DROP", ac, p), b.y1 - 12 * d, ac, p);
+  k.review = chip_box("REVIEW", k.ask.x0 - 10 * d - chip_width("REVIEW", ac, p), b.y1 - 12 * d, ac, p);
+  return k;
+}
+
+// A dashed outline: the place things are dropped.
+dashed :: (out: [] f32, at: int, b: Box, k: Ink, light: f32, d: f32) -> int {
+  v := at; dash := 9 * d; gap := 6 * d;
+  xs := [5] f32.[b.x0, b.x1, b.x1, b.x0, b.x0];
+  ys := [5] f32.[b.y0, b.y0, b.y1, b.y1, b.y0];
+  for e: 0..<4 {
+    dx := xs[e + 1] - xs[e]; dy := ys[e + 1] - ys[e];
+    el := sqrt(dx * dx + dy * dy);
+    if el <= 0 { continue; }
+    t := 0.0f32;
+    while t < el {
+      t1 := lo(t + dash, el);
+      v = rule(out, v, xs[e] + dx * t / el, ys[e] + dy * t / el, xs[e] + dx * t1 / el, ys[e] + dy * t1 / el, k, light);
+      t = t1 + gap;
+    }
+  }
+  return v;
+}
+
+put_center :: (out: [] f32, at: int, text: string, cx: f32, y: f32, cap: f32, k: Ink, width: f32) -> int {
+  w := lo(ink_width(text, cap, GAP, SPACE, k), width);
+  return put_fit(out, at, text, cx - w * 0.5, y, cap, k, width);
+}
+
+// Wrapped text, each line centred on cx.
+put_center_lines :: (out: [] f32, at: int, text: string, cx: f32, y: f32, cap: f32, k: Ink, width: f32, step: f32, lines: int) -> int {
+  v := at; from := 0; n := 0;
+  next: [1] int;
+  while from < text.count && n < lines {
+    end := font_ink_line(text, from, width, cap, GAP, SPACE, k, next[..]);
+    if n == lines - 1 && next[0] < text.count { end = text.count; }
+    v = put_center(out, v, text[from..<end], cx, y + step * cast(f32) n, cap, k, width);
+    n += 1;
+    if next[0] <= from { break; }
+    from = next[0];
+  }
+  return v;
+}
+
+draw_drop :: (out: [] f32, at: int, l: Layout, p: Pen, text: string, hot: int) -> int {
+  d := p.d; dr := draft_row(text); k := drop_layout(l, d, dr >= 0); b := k.panel;
+  white := ink(p, INK_WHITE); dim := ink(p, INK_DIM); accent := ink(p, INK_LIT); faint := ink(p, INK_FAINT); pale := ink(p, INK_PALE);
+  signed := drop_flag(text, 1); signer := drop_flag(text, 2); dragging := drop_flag(text, 3);
+  // a drop on a project (its page's ADD TO PROJECT): S's sixth field is its name (rc-later-drops)
+  onto := ifx same(field(text, 0, 0), "S") then field(text, 0, 5) else "";
+  outsider := same(field(text, 0, 0), "S") && same(field(text, 0, 1), "2");   // signed in, not one of its members
+  v := titled(out, at, b, ifx onto.count > 0 then "ADD TO PROJECT" else "NEW PROJECT", "", p);
+  if onto.count > 0 {   // the project's name after the title, short of CLOSE
+    nx := b.x0 + 24 * d + text_width("ADD TO PROJECT", 8 * d) + 10 * d;
+    if k.close.x0 - 10 * d > nx { v = put_fit(out, v, onto, nx, b.y0 + 20 * d, 6.5 * d, pale, k.close.x0 - 10 * d - nx); }
+  }
+  v = chip(out, v, "CLOSE", k.close.x0, k.close.y1 - 5 * d, FILTER_CAP * d, ifx hot == HIT_CLOSE then white else dim, p);
+  v = put_lines(out, v, ifx onto.count > 0 then "Drop new notes, voice memos, art, models and sounds for it. We read them against its work and propose changes you accept or decline."
+                  else "Drop design notes, voice memos, concept art, 3D models, textures and sounds. They stay private to you until you publish.",
+                  b.x0 + 26 * d, b.y0 + title_room(p) + 12 * d, 6.5 * d, dim, box_w(b) - 52 * d, 12 * d, 3);
+  z := k.zone; cx := (z.x0 + z.x1) * 0.5; zw := box_w(z) - 24 * d; mid := (z.y0 + z.y1) * 0.5;
+  dragging = dragging && signed;
+  lit_zone := dragging || hot == HIT_ZONE;
+  v = dashed(out, v, z, ifx lit_zone then accent else dim, ifx dragging then p.fade else (ifx hot == HIT_ZONE then 0.8 * p.fade else 0.45 * p.fade), d);
+  if outsider {
+    v = put_center(out, v, "ONLY ITS MEMBERS ADD TO IT", cx, mid - 14 * d, 12 * d, white, zw);
+  } else if dragging {
+    v = put_center(out, v, "LET GO TO DROP", cx, mid + 6 * d, 16 * d, accent, zw);
+  } else if !signed {
+    v = put_center(out, v, "LOG IN TO DROP FILES", cx, mid - 22 * d, 12 * d, white, zw);
+    if signer {
+      v = chip(out, v, "LOG IN WITH NOSTR", k.signin.x0, k.signin.y1 - 5 * d, 9 * d, ifx hot == HIT_SIGNIN then white else accent, p);
+      v = put_center(out, v, "Your browser's Nostr signer signs you in.", cx, mid + 4 * d, 6.5 * d, dim, zw);
+    } else {
+      v = put_center_lines(out, v, "Use a Nostr signer in this browser, or open your admin login link.", cx, mid + 4 * d, 6.5 * d, dim, zw, 12 * d, 2);
+    }
+  } else {
+    v = put_center(out, v, ifx l.wide then "DROP FILES HERE" else "TAP TO PICK FILES", cx, mid - 14 * d, 16 * d, ifx hot == HIT_ZONE then accent else white, zw);
+    v = put_center(out, v, ifx l.wide then "or click to pick them" else "or drop them here", cx, mid + 10 * d, 7 * d, dim, zw);
+  }
+  v = put_center_lines(out, v, "Documents, images, audio, 3D models, textures, video and zip. 64 MB a file, 40 files a drop.",
+                         cx, z.y1 - (ifx l.wide then 14.0f32 else 24.0f32) * d, 6 * d, faint, zw, 11 * d, 2);
+  note := field(text, 0, 4);
+  if note.count > 0 && same(field(text, 0, 0), "S") { v = put_center(out, v, note, cx, z.y0 + 18 * d, 6.5 * d, pale, zw); }
+
+  n := drop_files(text);
+  first := ifx n > k.fit then n - k.fit else 0;
+  x := b.x0 + 26 * d; right := b.x1 - 26 * d; w := right - x;
+  row := 0; seen := 0; kept := 0; kept_bytes := 0;
+  for r: 1..<rows(text) {
+    if !same(field(text, r, 0), "F") { continue; }
+    status := field(text, r, 5); bytes := parse(field(text, r, 3));
+    if same(status, "kept") { kept += 1; kept_bytes += bytes; }
+    seen += 1;
+    if seen <= first { continue; }
+    y := k.rows_top + k.row_h * cast(f32) row;
+    row += 1;
+    permille := parse(field(text, r, 4));
+    sb: [48] u8; sn := put_status(sb[..], status, permille);
+    st := cast(string) sb[0..<sn];
+    refused := same(status, "refused");
+    bb: [24] u8; bn := put_bytes(bb[..], 0, bytes);
+    size := cast(string) bb[0..<bn];
+    sk := ifx refused then pale else (ifx same(status, "kept") then dim else accent);
+    sw := ink_width(st, 6.5 * d, GAP, SPACE, sk);
+    v = put_right(out, v, st, right, y, 6.5 * d, sk);
+    v = put_right(out, v, size, right - sw - 14 * d, y, 6.5 * d, faint);
+    v = put_fit(out, v, field(text, r, 1), x, y, 7.5 * d, white, w - sw - ink_width(size, 6.5 * d, GAP, SPACE, faint) - 34 * d);
+    sub := ifx refused then field(text, r, 6) else field(text, r, 2);
+    if sub.count > 0 { v = put_fit(out, v, sub, x, y + 12 * d, 6 * d, ifx refused then pale else faint, w); }
+    bar := y + (ifx l.wide then 18.0f32 else 22.0f32) * d;
+    v = rule(out, v, x, bar, right, bar, dim, 0.12 * p.fade);
+    f := drop_progress(status, permille);
+    if f > 0 { v = rule(out, v, x, bar, x + w * f, bar, ifx refused then pale else accent, (ifx same(status, "kept") then 0.4f32 else 0.9f32) * p.fade); }
+  }
+  fb: [96] u8; fc := 0;
+  if n == 0 { fc = put_text(fb[..], 0, "NOTHING DROPPED YET"); }
+  else {
+    fc = put_int(fb[..], 0, kept);
+    fc += put_text(fb[..], fc, ifx kept == 1 then " FILE KEPT, " else " FILES KEPT, ");
+    fc += put_bytes(fb[..], fc, kept_bytes);
+    if first > 0 { fc += put_text(fb[..], fc, ", "); fc += put_int(fb[..], fc, first); fc += put_text(fb[..], fc, " EARLIER NOT SHOWN"); }
+  }
+  v = put(out, v, cast(string) fb[0..<fc], x, b.y1 - 14 * d, 6 * d, dim);
+  if can_ask(text) { v = chip(out, v, "READ MY DROP", k.ask.x0, k.ask.y1 - 5 * d, 8 * d, ifx hot == HIT_DRAFT then white else accent, p); }
+  if can_review(text) { v = chip(out, v, "REVIEW", k.review.x0, k.review.y1 - 5 * d, 8 * d, ifx hot == HIT_REVIEW then white else accent, p); }
+  if dr >= 0 { v = draw_draft(out, v, k.draft, p, text, dr, l.wide); }
+  return frame(out, v, b, 10 * d, p);
+}
+
+// READ MY DROP shows once something is kept, and not while the agent reads.
+can_ask :: (text: string) -> bool {
+  if !drop_flag(text, 1) || drop_kept(text) == 0 { return false; }
+  r := draft_row(text);
+  return r < 0 || (!same(field(text, r, 1), "reading") && !same(field(text, r, 10), "1"));
+}
+// REVIEW shows once there is a draft to review ("D|ready|...", its 10th field 1 once published).
+can_review :: (text: string) -> bool {
+  r := draft_row(text);
+  return r >= 0 && same(field(text, r, 1), "ready");
+}
+
+// The draft, in short: what the agent made of the drop. rc-review shows all of it.
+draw_draft :: (out: [] f32, at: int, b: Box, p: Pen, text: string, r: int, wide: bool) -> int {
+  d := p.d; v := at;
+  white := ink(p, INK_WHITE); dim := ink(p, INK_DIM); accent := ink(p, INK_LIT); pale := ink(p, INK_PALE);
+  v = rule(out, v, b.x0, b.y0, b.x1, b.y0, dim, 0.2 * p.fade);
+  x := b.x0 + 8 * d; w := box_w(b) - 16 * d; y := b.y0 + 20 * d;
+  status := field(text, r, 1);
+  if same(status, "reading") {
+    v = put(out, v, "READING YOUR DROP", x, y, 9 * d, accent);
+    return put_lines(out, v, "An agent is reading every file and drafting the card, the design, the roadmap and what the engine needs. This takes a minute or two.",
+                       x, y + 18 * d, 6.5 * d, dim, w, 12 * d, 3);
+  }
+  if same(status, "failed") {
+    v = put(out, v, "THE DRAFT DIDN'T WORK", x, y, 9 * d, pale);
+    return put_lines(out, v, field(text, r, 9), x, y + 18 * d, 6.5 * d, dim, w, 12 * d, 2);
+  }
+  v = put(out, v, "DRAFT", x, y, 7 * d, accent);
+  v = put_fit(out, v, field(text, r, 2), x + text_width("DRAFT", 7 * d) + 14 * d, y, 11 * d, white, w - text_width("DRAFT", 7 * d) - 14 * d);
+  v = put_lines(out, v, field(text, r, 3), x, y + 18 * d, 6.5 * d, dim, w, 12 * d, ifx wide then 1 else 2);
+  sb: [160] u8; c := 0;
+  labels := [5] string.[" MILESTONES  ", " TASKS  ", " MECHANICS  ", " OPEN QUESTIONS  ", " ENGINE NEEDS"];
+  for i: 0..<5 { c += put_text(sb[..], c, field(text, r, 4 + i)); c += put_text(sb[..], c, labels[i]); }
+  return put_fit(out, v, cast(string) sb[0..<c], x, y + (ifx wide then 38.0f32 else 50.0f32) * d, 6.5 * d, accent, w);
+}
+
+// What's under (x, y) in the drop area.
+drop_hit :: (l: Layout, d: f32, text: string, x: f32, y: f32) -> int {
+  k := drop_layout(l, d, draft_row(text) >= 0);
+  if inside(k.close, x, y) { return HIT_CLOSE; }
+  if can_ask(text) && inside(k.ask, x, y) { return HIT_DRAFT; }
+  if can_review(text) && inside(k.review, x, y) { return HIT_REVIEW; }
+  if !drop_flag(text, 1) && drop_flag(text, 2) && inside(k.signin, x, y) { return HIT_SIGNIN; }
+  if drop_flag(text, 1) && inside(k.zone, x, y) { return HIT_ZONE; }
+  return HIT_NONE;
+}
+
+hash_to :: (s: [] ProjectsState, text: string) {
+  s[0].out_n = put_text(s[0].outbox[..], 0, text);
+  s[0].action = ACT_HASH;
+}
+open_drop :: (s: [] ProjectsState, open: bool) {
+  if s[0].drop_open == open { return; }
+  s[0].drop_open = open; s[0].hot = HIT_NONE; s[0].press = HIT_NONE;
+  hash_to(s, ifx open then "new" else "");
+}
+ask_host :: (s: [] ProjectsState, action: int) { s[0].out_n = 0; s[0].action = action; }
+
+coaxial_projects_frame :: (s: [] ProjectsState, out: [] f32, uniforms: [] f32, width: f32, height: f32, dpr: f32,
+                           dt: f32, still: bool) -> int #export_c #effects(all) {
+  return projects_frame(s, table_of(s), out, uniforms, width, height, dpr, dt, still);
+}
+// The list to draw: the build's, with what was published since in front of it.
+table_of :: (s: [] ProjectsState) -> string {
+  if s[0].table_n > 0 { return cast(string) s[0].table[0..<s[0].table_n]; }
+  return PROJECTS_ROWS;
+}
+// MSG_PUBLISHED: each whole row (14 fields) whose slug and owner the build's list doesn't have, newest
+// first, then the build's rows. A row that doesn't fit is left out; an empty file leaves the build's list.
+published_message :: (s: [] ProjectsState, length: int) {
+  text := cast(string) s[0].inbox[0..<length];
+  n := 0;
+  for r: 0..<rows(text) {
+    a := row_start(text, r); b := a;
+    while b < text.count && text[b] != '\n' { b += 1; }
+    line := text[a..<b];
+    bars := 0;
+    for i: 0..<line.count { if line[i] == '|' { bars += 1; } }
+    if bars != 13 || field(line, 0, 0).count == 0 || field(line, 0, 12).count != 64 { continue; }
+    known := false;
+    for k: 0..<rows(PROJECTS_ROWS) {
+      if same(field(PROJECTS_ROWS, k, 0), field(line, 0, 0)) && same(field(PROJECTS_ROWS, k, 12), field(line, 0, 12)) { known = true; }
+    }
+    if known || n + line.count + 1 + PROJECTS_ROWS.count > TABLE_CAP { continue; }
+    n += put_text(s[0].table[..], n, line); n += put_text(s[0].table[..], n, "\n");
+  }
+  if n == 0 { s[0].table_n = 0; return; }
+  s[0].table_n = n + put_text(s[0].table[..], n, PROJECTS_ROWS);
+}
+
+projects_frame :: (s: [] ProjectsState, table: string, out: [] f32, uniforms: [] f32, width: f32, height: f32, dpr: f32,
+                   dt: f32, still: bool) -> int {
+  if s.count < 1 || uniforms.count < UNIFORM_FLOATS || width < 1 || height < 1 { return 0; }
+  if !s[0].ready { s[0].ready = true; s[0].hot = HIT_NONE; s[0].sel = -1; s[0].press = HIT_NONE; }
+  s[0].time += clamp(dt, 0, 0.1);
+  s[0].frames += 1;
+  time := ifx still then 20.0f32 else s[0].time;
+  d := hi(dpr, 1);
+  s[0].width = width; s[0].height = height; s[0].d = d;
+  fade := ifx still then 1.0f32 else ease(time / 0.9);
+  p := Pen.{d = d, fade = fade, time = time};
+  l := layout(width, height, d);
+  viewer := viewer_of(s);
+  order: [MAX_SHOWN] int;
+  n := shown(table, viewer, s[0].filter, order[..]);
+  m := filter_in_force(s[0].filter, table, viewer);
+  s[0].scroll = clamp(s[0].scroll, 0, max_scroll(l, n, d));
+  if s[0].sel >= n { s[0].sel = n - 1; }
+  uniforms[0] = width; uniforms[1] = height; uniforms[2] = 20 + time; uniforms[3] = fade;
+  uniforms[4] = ifx still then 1.0f32 else 0.0f32; uniforms[5] = 2; uniforms[6] = 0; uniforms[7] = 0;
+  for k: 0..<PANELS { glass(uniforms, k, l.header, 0, 0); }
+  glass(uniforms, 0, l.header, 10 * d, 0.92);
+  glass(uniforms, 1, l.list, 10 * d, 0.92);
+  v := header(out, 0, l, p, m, signed_in(viewer), s[0].hot);
+  s[0].field = [4] f32.[0, 0, 0, 0];
+  if s[0].drop_open && s[0].review_open {
+    if s[0].edit_row > 0 { t := review_layout(l, d).text; s[0].field = [4] f32.[t.x0, t.y0, t.x1, t.y1]; }
+    return draw_review(out, v, s, l, p);
+  }
+  if s[0].drop_open { return draw_drop(out, v, l, p, drops_of(s), s[0].hot); }
+  return draw_list(out, v, l, p, table, viewer, m, order[..], n, s[0].scroll, s[0].hot, s[0].sel);
+}
+
+// ---------------------------------------------------------------- input
+
+// What's under (x, y): a row's place in the shown list, or a HIT_.
+hit :: (s: [] ProjectsState, table: string, x: f32, y: f32) -> int {
+  if s[0].d <= 0 { return HIT_NONE; }
+  l := layout(s[0].width, s[0].height, s[0].d);
+  if inside(l.newp, x, y) { return HIT_NEW; }
+  if s[0].drop_open {
+    if inside(l.home, x, y) { return HIT_HOME; }
+    if s[0].review_open { return review_hit(s, l, s[0].d, x, y); }
+    return drop_hit(l, s[0].d, drops_of(s), x, y);
+  }
+  if inside(l.mine, x, y) { return HIT_MINE; }
+  if inside(l.all, x, y) { return HIT_ALL; }
+  if inside(l.home, x, y) { return HIT_HOME; }
+  order: [MAX_SHOWN] int;
+  n := shown(table, viewer_of(s), s[0].filter, order[..]);
+  for k: 0..<n {
+    b := row_box(l, k, s[0].scroll, s[0].d);
+    if row_visible(l, b) && inside(b, x, y) && y <= l.list.y1 { return k; }
+  }
+  return HIT_NONE;
+}
+
+navigate :: (s: [] ProjectsState, url: string) {
+  if url.count == 0 || url.count > OUTBOX { return; }
+  s[0].out_n = put_text(s[0].outbox[..], 0, url);
+  s[0].action = ACT_NAVIGATE;
+}
+
+// Opens the k-th shown row's page (a row without one does nothing).
+open_row :: (s: [] ProjectsState, table: string, k: int) {
+  order: [MAX_SHOWN] int;
+  n := shown(table, viewer_of(s), s[0].filter, order[..]);
+  if k < 0 || k >= n { return; }
+  navigate(s, field(table, order[k], C_PAGE));
+}
+
+choose :: (s: [] ProjectsState, filter: int) {
+  s[0].filter = filter; s[0].sel = -1; s[0].scroll = 0;
+}
+
+act :: (s: [] ProjectsState, table: string, target: int) {
+  if s[0].drop_open && s[0].review_open && target != HIT_NEW && target != HIT_HOME { review_act(s, target); return; }
+  if target == HIT_REVIEW { s[0].review_open = true; s[0].confirm = 0; s[0].edit_row = 0; s[0].hot = HIT_NONE; return; }
+  if target == HIT_NEW { open_drop(s, !s[0].drop_open); }
+  else if target == HIT_CLOSE { open_drop(s, false); }
+  else if target == HIT_ZONE { ask_host(s, ACT_PICK); }
+  else if target == HIT_SIGNIN { ask_host(s, ACT_SIGNIN); }
+  else if target == HIT_DRAFT { ask_host(s, ACT_DRAFT); }
+  else if target == HIT_MINE { choose(s, FILTER_MINE); open_drop(s, false); }
+  else if target == HIT_ALL { choose(s, FILTER_ALL); open_drop(s, false); }
+  else if target == HIT_HOME { navigate(s, "/"); }
+  else if target >= 0 { s[0].sel = target; open_row(s, table, target); }
+}
+
+projects_pointer :: (s: [] ProjectsState, table: string, x: f32, y: f32, phase: int, kind: int) -> bool {
+  if s.count < 1 { return false; }
+  d := hi(s[0].d, 1);
+  if phase == P_DOWN {
+    s[0].press = hit(s, table, x, y); s[0].press_x = x; s[0].press_y = y; s[0].drag_y = y; s[0].dragged = false;
+    s[0].hot = ifx kind == 0 then s[0].press else HIT_NONE;
+    return true;
+  }
+  if phase == P_MOVE {
+    s[0].point_x = x;
+    if kind == 0 { s[0].hot = hit(s, table, x, y); }
+    if s[0].press != HIT_NONE || kind != 0 {
+      // a finger drags the list
+      if absf(y - s[0].press_y) > 10 * d || absf(x - s[0].press_x) > 10 * d { s[0].dragged = true; }
+      if s[0].dragged && kind != 0 { scroll_by(s, s[0].press_x, s[0].drag_y - y); }
+      s[0].drag_y = y;
+    }
+    return true;
+  }
+  if phase == P_UP {
+    target := hit(s, table, x, y);
+    if !s[0].dragged && target == s[0].press && target != HIT_NONE { act(s, table, target); }
+    s[0].press = HIT_NONE;
+    if kind != 0 { s[0].hot = HIT_NONE; }
+    return true;
+  }
+  s[0].press = HIT_NONE;
+  return true;
+}
+absf :: (x: f32) -> f32 { if x < 0 { return -x; } return x; }
+// The list, or in the review the column at x, scrolled by dy device pixels.
+scroll_by :: (s: [] ProjectsState, x: f32, dy: f32) {
+  if !(s[0].drop_open && s[0].review_open) { s[0].scroll += dy; return; }
+  if s[0].edit_row > 0 { return; }
+  if s[0].d > 0 && layout(s[0].width, s[0].height, s[0].d).wide && x > s[0].width * 0.5 { s[0].scroll_r += dy; } else { s[0].scroll_l += dy; }
+}
+
+// Keys: up and down choose a row, Enter opens it, m and a (or left and right) pick the filter.
+projects_key :: (s: [] ProjectsState, table: string, key: int) -> bool { return projects_key_mods(s, table, key, 0); }
+projects_key_mods :: (s: [] ProjectsState, table: string, key: int, mods: int) -> bool {
+  if s.count < 1 { return false; }
+  if s[0].drop_open && s[0].review_open && s[0].edit_row > 0 { return edit_key(s, key, mods); }
+  if tk_command(key, mods) != TK_KEY { return false; }   // Cmd or Ctrl letters are the browser's
+  if s[0].drop_open && s[0].review_open {
+    if key == K_ESCAPE { if s[0].confirm != 0 { s[0].confirm = 0; } else { s[0].review_open = false; } return true; }
+    if key == K_DOWN || key == K_UP { scroll_by(s, s[0].point_x, (ifx key == K_DOWN then 60.0f32 else -60.0f32) * hi(s[0].d, 1)); return true; }
+    return false;
+  }
+  if s[0].drop_open {
+    if key == K_ESCAPE { open_drop(s, false); return true; }
+    if key == K_ENTER { ask_host(s, ACT_PICK); return true; }
+    if (key == 'r' || key == 'R') && can_review(drops_of(s)) { act(s, table, HIT_REVIEW); return true; }
+    return false;
+  }
+  if key == 'n' || key == 'N' { open_drop(s, true); return true; }
+  order: [MAX_SHOWN] int;
+  n := shown(table, viewer_of(s), s[0].filter, order[..]);
+  m := filter_in_force(s[0].filter, table, viewer_of(s));
+  if key == K_DOWN { s[0].sel = ifx s[0].sel < 0 then 0 else (ifx s[0].sel + 1 < n then s[0].sel + 1 else n - 1); }
+  else if key == K_UP { s[0].sel = ifx s[0].sel <= 0 then 0 else s[0].sel - 1; }
+  else if key == K_HOME { s[0].sel = 0; }
+  else if key == K_END { s[0].sel = n - 1; }
+  else if key == K_ENTER { if s[0].sel >= 0 { open_row(s, table, s[0].sel); } return true; }
+  else if key == 'm' || key == 'M' { choose(s, FILTER_MINE); return true; }
+  else if key == 'a' || key == 'A' { choose(s, FILTER_ALL); return true; }
+  else if key == K_LEFT || key == K_RIGHT { choose(s, ifx m == FILTER_MINE then FILTER_ALL else FILTER_MINE); return true; }
+  else { return false; }
+  if n == 0 { s[0].sel = -1; return true; }
+  // keep the chosen row in view
+  if s[0].d > 0 {
+    l := layout(s[0].width, s[0].height, s[0].d);
+    b := row_box(l, s[0].sel, s[0].scroll, s[0].d);
+    if b.y0 < l.rows_top { s[0].scroll -= l.rows_top - b.y0; }
+    if b.y1 > l.list.y1 { s[0].scroll += b.y1 - l.list.y1; }
+  }
+  return true;
+}
+
+// The viewer: MSG_VIEWER with a hex pubkey from the inbox signs in; an empty one signs out.
+projects_message :: (s: [] ProjectsState, kind: int, length: int) {
+  if s.count < 1 || length < 0 || length > INBOX { return; }
+  if kind == MSG_REVIEW || kind == MSG_TEXT { review_message(s, kind, length); return; }
+  if kind == MSG_PUBLISHED { published_message(s, length); return; }
+  if kind == MSG_DROPS {
+    if length > DROPS { return; }
+    for i: 0..<length { s[0].drops[i] = s[0].inbox[i]; }
+    s[0].drops_n = length;
+    if drop_flag(drops_of(s), 3) { open_drop(s, true); }   // files dragged over the page open the drop area
+    return;
+  }
+  if kind == MSG_ME {   // the line "H|<64 hex>", else signed out
+    s[0].viewer_n = 0;
+    for i: 0..<length - 1 {
+      if s[0].inbox[i] == 'H' && s[0].inbox[i + 1] == '|' && (i == 0 || s[0].inbox[i - 1] == '\n') && i + 66 <= length {
+        if signed_in(cast(string) s[0].inbox[i + 2..<i + 66]) { for j: 0..<64 { s[0].viewer[j] = s[0].inbox[i + 2 + j]; } s[0].viewer_n = 64; }
+        return;
+      }
+    }
+    return;
+  }
+  if kind != MSG_VIEWER { return; }
+  text := cast(string) s[0].inbox[0..<length];
+  if length == 0 || !signed_in(text) { s[0].viewer_n = 0; return; }
+  for i: 0..<64 { s[0].viewer[i] = s[0].inbox[i]; }
+  s[0].viewer_n = 64;
+}
+
+coaxial_projects_pointer :: (s: [] ProjectsState, x: f32, y: f32, phase: int, kind: int) -> bool #export_c #effects(all) {
+  return projects_pointer(s, table_of(s), x, y, phase, kind);
+}
+coaxial_projects_key :: (s: [] ProjectsState, key: int, mods: int) -> bool #export_c #effects(all) { return projects_key_mods(s, table_of(s), key, mods); }
+coaxial_projects_wheel :: (s: [] ProjectsState, dy: f32) #export_c #effects(all) { if s.count > 0 { scroll_by(s, s[0].point_x, dy * hi(s[0].d, 1)); } }
+coaxial_projects_wants_text :: (s: [] ProjectsState) -> bool #export_c #effects(all) { return s.count > 0 && s[0].drop_open && s[0].review_open && s[0].edit_row > 0; }
+coaxial_projects_message :: (s: [] ProjectsState, kind: int, length: int) #export_c #effects(all) { projects_message(s, kind, length); }
+// The location's hash, in the inbox: "new" opens the drop area, anything else closes it.
+projects_hash :: (s: [] ProjectsState, length: int) {
+  if s.count < 1 || length < 0 || length > INBOX { return; }
+  want := same(cast(string) s[0].inbox[0..<length], "new");
+  if !want { s[0].review_open = false; s[0].edit_row = 0; }
+  if s[0].drop_open != want { s[0].drop_open = want; s[0].hot = HIT_NONE; }
+}
+coaxial_projects_hash :: (s: [] ProjectsState, length: int) #export_c #effects(all) { projects_hash(s, length); }
+coaxial_projects_cursor :: (s: [] ProjectsState) -> int #export_c #effects(all) {
+  if s.count < 1 { return 0; }
+  return ifx s[0].hot != HIT_NONE then 1 else 0;
+}
+coaxial_projects_action :: (s: [] ProjectsState) -> int #export_c #effects(all) { if s.count < 1 { return 0; } return s[0].action; }
+coaxial_projects_action_done :: (s: [] ProjectsState) #export_c #effects(all) { if s.count > 0 { s[0].action = 0; s[0].out_n = 0; } }
+coaxial_projects_inbox_cap :: () -> int #export_c #effects(all) { return INBOX; }
+coaxial_projects_max_vertices :: () -> int #export_c #effects(all) { return MAX_VERTICES; }
+coaxial_projects_vertex_floats :: () -> int #export_c #effects(all) { return VERTEX_FLOATS; }
+coaxial_projects_uniform_floats :: () -> int #export_c #effects(all) { return UNIFORM_FLOATS; }
+
+// ---------------------------------------------------------------- REVIEW: the owner corrects the draft (rc-review)
+
+// MSG_REVIEW: "V|state|edits|note|name|grow|bytes" (state ready, saving, approved, published or discarded;
+// grow 1 when the draft is proposals for a project a drop grows, rc-later-drops; bytes the draft's length), then
+// the draft as JSON once it is ready. Its rows are coax/lib/project/draft.coax's, the apps' rows too:
+// kind N a notice, H a section, G a group (a milestone, a task), T a text, B a yes or no, A a list's "add one".
+// (fields 1 to 6 are read, never the V itself, so the line from byte 1 reads the same)
+review_line :: (s: [] ProjectsState) -> string { return cast(string) s[0].review[0..<s[0].vline_n]; } // mutant: equivalent
+review_jv :: (s: [] ProjectsState) -> Jv {
+  at := ifx s[0].vline_n < s[0].review_n then s[0].vline_n + 1 else s[0].review_n;
+  // (a draft of one value has no rows, so no row reads ok for it)
+  return Jv.{text = cast(string) s[0].review[at..<s[0].review_n], nodes = s[0].nodes[..], count = s[0].nodes_n,
+    ok = s[0].nodes_n > 0}; // mutant: equivalent
+}
+review_items :: (s: [] ProjectsState) -> int { return s[0].form[0].n; }
+item_kind :: (s: [] ProjectsState, i: int) -> u8 { return ifx i >= 0 && i < review_items(s) then s[0].form[0].rows[i].kind else cast(u8) '?'; }
+item_col :: (s: [] ProjectsState, i: int) -> int { return ifx i >= 0 && i < review_items(s) then s[0].form[0].rows[i].col else 0; }
+item_label :: (s: [] ProjectsState, i: int, out: [] u8) -> string { return pj_label(review_jv(s), s[0].form[..], i, out); }
+editable :: (kind: u8) -> bool { return pj_editable(kind); }
+review_state :: (s: [] ProjectsState) -> string { return field(review_line(s), 0, 1); }
+review_grows :: (s: [] ProjectsState) -> bool { return same(field(review_line(s), 0, 5), "1"); }
+review_approved :: (s: [] ProjectsState) -> bool { return same(review_state(s), "approved") || same(review_state(s), "published"); }
+
+// The draft after the V line, read into its rows; one the host cut short, or past the bounds, says so in a notice row.
+read_review :: (s: [] ProjectsState) {
+  s[0].nodes_n = 0; s[0].form[0].n = 0; s[0].form[0].notice = 0;
+  at := ifx s[0].vline_n < s[0].review_n then s[0].vline_n + 1 else s[0].review_n;
+  json := cast(string) s[0].review[at..<s[0].review_n];
+  if json.count == 0 { return; } // mutant: equivalent (a one-byte draft is a number or a word: no rows either way)
+  bytes := parse(field(review_line(s), 0, 6));
+  if bytes > json.count { pj_form_refused(s[0].form[..], PJ_NOTICE_SIZE, bytes); return; }
+  d: [1] Jv;
+  if !pj_draft_read(d[..], json, s[0].nodes[..], s[0].form[..]) { return; }
+  s[0].nodes_n = d[0].count;
+  pj_form(review_jv(s), 0, s[0].form[..]);
+}
+
+item_h :: (kind: u8, d: f32) -> f32 {
+  if kind == 'H' || kind == 'N' { return 32 * d; }
+  if kind == 'G' { return 26 * d; }
+  if kind == 'A' { return 22 * d; }
+  return 44 * d;
+}
+
+ReviewLayout :: struct { panel: Box; back: Box; publish: Box; discard: Box; yes: Box; no: Box; save: Box; cancel: Box;
+                         col0: Box; col1: Box; text: Box; wide: bool; }
+review_layout :: (l: Layout, d: f32) -> ReviewLayout {
+  p := Pen.{d = d, fade = 1, time = 0};
+  k: ReviewLayout; b := l.list; cap := FILTER_CAP * d;
+  k.panel = b; k.wide = l.wide;
+  y := b.y0 + 24 * d;
+  x := b.x1 - 14 * d - chip_width("BACK", cap, p);
+  k.back = chip_box("BACK", x, y, cap, p);
+  x -= 8 * d + chip_width("DISCARD", cap, p);
+  k.discard = chip_box("DISCARD", x, y, cap, p);
+  x -= 8 * d + chip_width("PUBLISH", cap, p);
+  k.publish = chip_box("PUBLISH", x, y, cap, p);
+  cy := b.y0 + title_room(p) + 40 * d;
+  k.yes = chip_box("YES", b.x0 + 26 * d, cy, cap, p);
+  k.no = chip_box("NO", k.yes.x1 + 10 * d, cy, cap, p);
+  top := b.y0 + title_room(p) + 52 * d; bottom := b.y1 - 12 * d;
+  if l.wide {
+    mid := (b.x0 + b.x1) * 0.5;
+    k.col0 = Box.{x0 = b.x0 + 26 * d, y0 = top, x1 = mid - 14 * d, y1 = bottom};
+    k.col1 = Box.{x0 = mid + 14 * d, y0 = top, x1 = b.x1 - 26 * d, y1 = bottom};
+  } else {
+    k.col0 = Box.{x0 = b.x0 + 18 * d, y0 = top, x1 = b.x1 - 18 * d, y1 = bottom};
+    k.col1 = k.col0;
+  }
+  sy := top + 12 * d;
+  k.cancel = chip_box("CANCEL", b.x1 - 26 * d - chip_width("CANCEL", cap, p), sy, cap, p);
+  k.save = chip_box("SAVE", k.cancel.x0 - 10 * d - chip_width("SAVE", cap, p), sy, cap, p);
+  tall := ifx l.wide then 460.0f32 else 260.0f32;
+  k.text = Box.{x0 = b.x0 + 26 * d, y0 = top + 26 * d, x1 = b.x1 - 26 * d, y1 = lo(bottom, top + (26 + tall) * d)};
+  return k;
+}
+
+// Each column's rows from its top, scrolled; the narrow page is one column.
+col_of :: (k: ReviewLayout, s: [] ProjectsState, i: int) -> int { return ifx k.wide then item_col(s, i) else 0; }
+col_box :: (k: ReviewLayout, c: int) -> Box { return ifx c == 1 then k.col1 else k.col0; }
+col_scroll :: (s: [] ProjectsState, c: int) -> f32 { return ifx c == 1 then s[0].scroll_r else s[0].scroll_l; }
+col_height :: (s: [] ProjectsState, k: ReviewLayout, c: int, d: f32) -> f32 {
+  h := 0.0f32;
+  for i: 0..<review_items(s) { if col_of(k, s, i) == c { h += item_h(item_kind(s, i), d); } }
+  return h;
+}
+clamp_review :: (s: [] ProjectsState, k: ReviewLayout, d: f32) {
+  s[0].scroll_l = clamp(s[0].scroll_l, 0, hi(0, col_height(s, k, 0, d) - box_h(k.col0) + 8 * d));
+  s[0].scroll_r = clamp(s[0].scroll_r, 0, hi(0, col_height(s, k, 1, d) - box_h(k.col1) + 8 * d));
+}
+
+// The row under (x, y), or -1.
+review_row_at :: (s: [] ProjectsState, k: ReviewLayout, d: f32, x: f32, y: f32) -> int {
+  ys := [2] f32.[0, 0];
+  for i: 0..<review_items(s) {
+    c := col_of(k, s, i); kind := item_kind(s, i);
+    cb := col_box(k, c); h := item_h(kind, d);
+    y0 := cb.y0 + ys[c] - col_scroll(s, c);
+    ys[c] += h;
+    if y0 < cb.y0 - 1 || y0 + h > cb.y1 + 1 { continue; }
+    if editable(kind) && x >= cb.x0 - 8 * d && x <= cb.x1 && y >= y0 && y < y0 + h { return i; }
+  }
+  return -1;
+}
+
+draw_item :: (out: [] f32, at: int, s: [] ProjectsState, i: int, b: Box, p: Pen, lit_up: bool, open: bool) -> int {
+  d := p.d; v := at; kind := item_kind(s, i); lb: [512] u8; pb: [1024] u8; label := item_label(s, i, lb[..]);
+  preview := pj_preview(review_jv(s), s[0].form[..], i, s[0].scratch[..], pb[..]);
+  white := ink(p, INK_WHITE); dim := ink(p, INK_DIM); accent := ink(p, INK_LIT); faint := ink(p, INK_FAINT); pale := ink(p, INK_PALE);
+  w := box_w(b);
+  if kind == 'H' {
+    v = put_fit(out, v, label, b.x0, b.y0 + 20 * d, 8 * d, accent, w);
+    return rule(out, v, b.x0, b.y0 + 26 * d, b.x1, b.y0 + 26 * d, accent, 0.25 * p.fade);
+  }
+  if kind == 'G' { return put_fit(out, v, label, b.x0, b.y0 + 17 * d, 7.5 * d, pale, w); }
+  if kind == 'N' { return put_lines(out, v, label, b.x0, b.y0 + 12 * d, 6.5 * d, pale, w, 11 * d, 2); }
+  if kind == 'A' { return put_fit(out, v, label, b.x0, b.y0 + 14 * d, 6.5 * d, ifx lit_up then accent else faint, w); }
+  if lit_up && open { v = rule(out, v, b.x0 - 7 * d, b.y0 + 4 * d, b.x0 - 7 * d, b.y1 - 6 * d, accent, 0.9 * p.fade); }
+  v = put_fit(out, v, label, b.x0, b.y0 + 11 * d, 5.5 * d, ifx lit_up then accent else dim, w);
+  if preview.count == 0 { return put(out, v, "empty", b.x0, b.y0 + 24 * d, 6.5 * d, faint); }
+  return put_lines(out, v, preview, b.x0, b.y0 + 24 * d, 6.5 * d, white, w, 11 * d, 2);
+}
+
+draw_review :: (out: [] f32, at: int, s: [] ProjectsState, l: Layout, p: Pen) -> int {
+  d := p.d; k := review_layout(l, d); b := k.panel; hot := s[0].hot;
+  white := ink(p, INK_WHITE); dim := ink(p, INK_DIM); accent := ink(p, INK_LIT); faint := ink(p, INK_FAINT); pale := ink(p, INK_PALE);
+  approved := review_approved(s);
+  grows := review_grows(s);
+  v := titled(out, at, b, ifx grows then "REVIEW CHANGES" else "REVIEW DRAFT", "", p);
+  cap := FILTER_CAP * d;
+  v = chip(out, v, "BACK", k.back.x0, k.back.y1 - 5 * d, cap, ifx hot == HIT_BACK then white else dim, p);
+  v = chip(out, v, ifx grows then "DECLINE" else "DISCARD", k.discard.x0, k.discard.y1 - 5 * d, cap, ifx hot == HIT_DISCARD || s[0].confirm == HIT_DISCARD then white else dim, p);
+  if !approved { v = chip(out, v, ifx grows then "ACCEPT" else "PUBLISH", k.publish.x0, k.publish.y1 - 5 * d, cap, ifx hot == HIT_PUBLISH then white else accent, p); }
+  tx := b.x0 + 26 * d; ty := b.y0 + title_room(p) + 12 * d; tw := box_w(b) - 52 * d;
+  note := field(review_line(s), 0, 3);
+  if s[0].confirm == HIT_PUBLISH {
+    v = put_fit(out, v, ifx grows then "Accept these changes? The project's key signs them and they go live on its page."
+                else "Publish this project? Its key, page, roadmap and files go public.", tx, ty, 6.5 * d, white, tw);
+  } else if s[0].confirm == HIT_DISCARD {
+    v = put_fit(out, v, ifx grows then "Decline them? The drop's files leave the bucket and the proposals are gone."
+                else "Discard this drop? Its files leave the bucket and the draft is gone.", tx, ty, 6.5 * d, white, tw);
+  } else if approved && note.count == 0 {
+    v = put_lines(out, v, "Queued to publish. Nothing is public until the publisher runs.", tx, ty, 6.5 * d, pale, tw, 11 * d, 2);
+  } else if note.count > 0 {
+    v = put_lines(out, v, note, tx, ty, 6.5 * d, pale, tw, 11 * d, 2);
+  } else {
+    v = put_lines(out, v, ifx grows then (ifx l.wide then "Click any field to change it. Nothing changes on the project until you ACCEPT." else "Tap any field to change it. Nothing changes on the project until you ACCEPT.")
+                    else (ifx l.wide then "Click any field to change it. Nothing is public until you PUBLISH." else "Tap any field to change it. Nothing is public until you PUBLISH."),
+                    tx, ty, 6.5 * d, dim, tw, 11 * d, 2);
+  }
+  if s[0].confirm != 0 {
+    v = chip(out, v, "YES", k.yes.x0, k.yes.y1 - 5 * d, cap, ifx hot == HIT_YES then white else accent, p);
+    v = chip(out, v, "NO", k.no.x0, k.no.y1 - 5 * d, cap, ifx hot == HIT_NO then white else dim, p);
+  }
+  if s[0].edit_row > 0 { v = draw_editor(out, v, s, k, p); return frame(out, v, b, 10 * d, p); }
+  clamp_review(s, k, d);
+  ys := [2] f32.[0, 0];
+  for i: 0..<review_items(s) {
+    c := col_of(k, s, i); kind := item_kind(s, i);
+    cb := col_box(k, c); h := item_h(kind, d);
+    y0 := cb.y0 + ys[c] - col_scroll(s, c);
+    ys[c] += h;
+    if y0 < cb.y0 - 1 || y0 + h > cb.y1 + 1 { continue; }
+    v = draw_item(out, v, s, i, Box.{x0 = cb.x0, y0 = y0, x1 = cb.x1, y1 = y0 + h}, p, hot == i || s[0].sel == i, !approved);
+  }
+  if l.wide { mid := (b.x0 + b.x1) * 0.5; v = rule(out, v, mid, k.col0.y0, mid, k.col0.y1, dim, 0.1 * p.fade); }
+  if review_items(s) == 0 { v = put(out, v, "No draft yet.", k.col0.x0, k.col0.y0 + 20 * d, 7 * d, faint); }
+  return frame(out, v, b, 10 * d, p);
+}
+
+// ---- the editor: one field's text, its caret, SAVE and CANCEL
+
+edit_text :: (s: [] ProjectsState) -> string { return cast(string) s[0].edit[0..<s[0].edit_n]; }
+cont :: (b: u8) -> bool { return (cast(int) b & 0xC0) == 0x80; }
+prev_at :: (s: [] ProjectsState, i: int) -> int {
+  j := i - 1;
+  while j > 0 && cont(s[0].edit[j]) { j -= 1; }
+  return ifx j < 0 then 0 else j;
+}
+next_at :: (s: [] ProjectsState, i: int) -> int {
+  if i >= s[0].edit_n { return s[0].edit_n; }
+  j := i + 1;
+  while j < s[0].edit_n && cont(s[0].edit[j]) { j += 1; }
+  return j;
+}
+line_start :: (s: [] ProjectsState, i: int) -> int { j := i; while j > 0 && s[0].edit[j - 1] != '\n' { j -= 1; } return j; }
+line_end :: (s: [] ProjectsState, i: int) -> int { j := i; while j < s[0].edit_n && s[0].edit[j] != '\n' { j += 1; } return j; }
+on_char :: (s: [] ProjectsState, i: int, low: int) -> int { j := i; while j > low && j < s[0].edit_n && cont(s[0].edit[j]) { j -= 1; } return j; }
+
+edit_insert :: (s: [] ProjectsState, text: string) {
+  n := 0;
+  for i: 0..<text.count { if text[i] != '\r' { n += 1; } }
+  if n == 0 { return; }
+  if s[0].edit_all { s[0].edit_n = 0; s[0].caret = 0; s[0].edit_all = false; }
+  if s[0].edit_n + n > EDIT_MAX { return; }
+  c := s[0].caret;
+  i := s[0].edit_n - 1;
+  while i >= c { s[0].edit[i + n] = s[0].edit[i]; i -= 1; }
+  k := 0;
+  for j: 0..<text.count { if text[j] != '\r' { s[0].edit[c + k] = text[j]; k += 1; } }
+  s[0].edit_n += n; s[0].caret += n;
+}
+edit_cut :: (s: [] ProjectsState, a: int, b: int) {
+  if b <= a { return; }
+  for i: b..<s[0].edit_n { s[0].edit[i - (b - a)] = s[0].edit[i]; }
+  s[0].edit_n -= b - a;
+  s[0].caret = a;
+}
+
+// A field opens with its whole value, from the draft the page holds.
+open_edit :: (s: [] ProjectsState, i: int) {
+  if review_approved(s) || !editable(item_kind(s, i)) { return; }
+  s[0].edit_row = i + 1; s[0].edit_n = 0; s[0].caret = 0; s[0].edit_top = 0; s[0].edit_all = false; s[0].saving = false;
+  s[0].confirm = 0; s[0].hot = HIT_NONE;
+  n := pj_value(review_jv(s), s[0].form[..], i, s[0].scratch[..]);
+  // (inserting nothing changes nothing, so n >= 0 reads the same)
+  if n > 0 { edit_insert(s, cast(string) s[0].scratch[0..<n]); } // mutant: equivalent
+  s[0].loaded = true;
+}
+close_edit :: (s: [] ProjectsState) { s[0].edit_row = 0; s[0].saving = false; s[0].hot = HIT_NONE; }
+save_edit :: (s: [] ProjectsState) {
+  if s[0].saving || !s[0].loaded || !editable(item_kind(s, s[0].edit_row - 1)) { return; }   // no field open: row -1, which isn't one
+  n := pj_edit_body(review_jv(s), s[0].form[..], s[0].edit_row - 1, edit_text(s), s[0].outbox[..]);
+  if n < 0 { return; } // mutant: equivalent (a body is never empty: it is at least {"path":[],"value":""})
+  s[0].out_n = n; s[0].action = ACT_SAVE; s[0].saving = true;
+}
+
+edit_key :: (s: [] ProjectsState, key: int, mods: int) -> bool {
+  shift := (mods & 1) != 0; command := (mods & 10) != 0;
+  cmd := tk_command(key, mods);
+  if cmd == TK_BROWSER { return false; }
+  if cmd == TK_ALL { s[0].edit_all = s[0].edit_n > 0; return true; }
+  if cmd == TK_COPY || cmd == TK_CUT {
+    if !s[0].edit_all { return true; }
+    s[0].out_n = tk_copy(s[0].outbox[..], edit_text(s)); s[0].action = TK_ACT_COPY;
+    if cmd == TK_CUT && s[0].loaded { s[0].edit_n = 0; s[0].caret = 0; s[0].edit_all = false; }
+    return true;
+  }
+  if s[0].edit_all && (key == K_BACKSPACE || key == K_DELETE) { s[0].edit_n = 0; s[0].caret = 0; s[0].edit_all = false; return true; }
+  if s[0].edit_all && key < 32 { s[0].edit_all = false; }   // a named key lets the selection go; typing replaces it
+  c := s[0].caret;
+  if key == K_ESCAPE { close_edit(s); return true; }
+  if key == K_ENTER { if shift { edit_insert(s, "\n"); } else { save_edit(s); } return true; }
+  if key == K_BACKSPACE { if c > 0 { edit_cut(s, prev_at(s, c), c); } return true; }
+  if key == K_DELETE { if c < s[0].edit_n { edit_cut(s, c, next_at(s, c)); } return true; }
+  if key == K_LEFT { s[0].caret = prev_at(s, c); return true; }
+  if key == K_RIGHT { s[0].caret = next_at(s, c); return true; }
+  if key == K_HOME { s[0].caret = line_start(s, c); return true; }
+  if key == K_END { s[0].caret = line_end(s, c); return true; }
+  if key == K_UP {
+    ls := line_start(s, c);
+    if ls == 0 { s[0].caret = 0; return true; }
+    pls := line_start(s, ls - 1);
+    s[0].caret = on_char(s, pls + least(c - ls, ls - 1 - pls), pls);
+    return true;
+  }
+  if key == K_DOWN {
+    le := line_end(s, c);
+    if le >= s[0].edit_n { s[0].caret = s[0].edit_n; return true; }
+    ls := line_start(s, c); nls := le + 1;
+    s[0].caret = on_char(s, nls + least(c - ls, line_end(s, nls) - nls), nls);
+    return true;
+  }
+  if key >= 32 && !command && s[0].loaded {
+    b: [4] u8; n := encode(cast(u32) key, b[..], 0);
+    edit_insert(s, cast(string) b[0..<n]);
+    return true;
+  }
+  return false;
+}
+least :: (a: int, b: int) -> int { if a < b { return a; } return b; }
+
+draw_editor :: (out: [] f32, at: int, s: [] ProjectsState, k: ReviewLayout, p: Pen) -> int {
+  d := p.d; v := at; hot := s[0].hot; cap := FILTER_CAP * d;
+  white := ink(p, INK_WHITE); dim := ink(p, INK_DIM); accent := ink(p, INK_LIT); faint := ink(p, INK_FAINT);
+  row := s[0].edit_row - 1; lb: [512] u8;
+  v = put_fit(out, v, item_label(s, row, lb[..]), k.text.x0, k.save.y1 - 5 * d, 7 * d, accent, k.save.x0 - k.text.x0 - 12 * d);
+  v = chip(out, v, ifx s[0].saving then "SAVING" else "SAVE", k.save.x0, k.save.y1 - 5 * d, cap, ifx hot == HIT_SAVE then white else accent, p);
+  v = chip(out, v, "CANCEL", k.cancel.x0, k.cancel.y1 - 5 * d, cap, ifx hot == HIT_CANCEL then white else dim, p);
+  tb := k.text;
+  xs := [5] f32.[tb.x0, tb.x1, tb.x1, tb.x0, tb.x0];
+  ys := [5] f32.[tb.y0, tb.y0, tb.y1, tb.y1, tb.y0];
+  for e: 0..<4 { v = rule(out, v, xs[e], ys[e], xs[e + 1], ys[e + 1], dim, 0.35 * p.fade); }
+  hint := ifx item_kind(s, row) == 'B' then "yes or no.  Enter saves, Esc cancels." else
+          (ifx item_kind(s, row) == 'A' then "A new item at the list's end.  Enter saves, Esc cancels." else
+          "Enter saves, Shift+Enter starts a new line, Esc cancels. Emptied, a list's item leaves the list.");
+  v = put_fit(out, v, hint, tb.x0, tb.y1 + 14 * d, 6 * d, faint, box_w(tb));
+  if !s[0].loaded { return put(out, v, "...", tb.x0 + 10 * d, tb.y0 + 20 * d, 7 * d, dim); }
+  x := tb.x0 + 10 * d; w := box_w(tb) - 20 * d; tc := 7 * d; step := 13 * d;
+  fit := int(hi(1, (box_h(tb) - 12 * d) / step));
+  text := edit_text(s); caret := s[0].caret;
+  next: [1] int;
+  from := 0; n := 0; cl := -1; cfrom := 0; last := 0;
+  while from < text.count {
+    end := font_ink_line(text, from, w, tc, GAP, SPACE, white, next[..]);
+    nx := next[0]; if nx <= from { nx = text.count; }
+    if cl < 0 && caret >= from && caret < nx { cl = n; cfrom = from; }
+    last = from; n += 1; from = nx;
+  }
+  if cl < 0 {
+    if text.count > 0 && text[text.count - 1] != '\n' { cl = n - 1; cfrom = last; } else { cl = n; cfrom = text.count; }
+  }
+  if cl < s[0].edit_top { s[0].edit_top = cl; }
+  if cl >= s[0].edit_top + fit { s[0].edit_top = cl - fit + 1; }
+  top := s[0].edit_top;
+  base := tb.y0 + 18 * d;
+  from = 0; n = 0;
+  while from < text.count && n < top + fit {
+    end := font_ink_line(text, from, w, tc, GAP, SPACE, white, next[..]);
+    nx := next[0]; if nx <= from { nx = text.count; }
+    if n >= top {
+      ly := base + step * cast(f32) (n - top);
+      if s[0].edit_all && end > from {
+        b := x + ink_width(text[from..<end], tc, GAP, SPACE, white);
+        if lit(out, v, x - 1 * d, ly - tc * 0.5, b + 1 * d, ly - tc * 0.5, tc * 1.6, 0.42 * p.fade, 2 * d, accent.red, accent.green, accent.blue, MODE_STROKE) { v += 6; }
+      }
+      v = put(out, v, text[from..<end], x, ly, tc, white);
+    }
+    n += 1; from = nx;
+  }
+  blink := p.time - floor(p.time);
+  if p.time >= 19.9 || blink < 0.6 {
+    cx := x + ink_width(text[cfrom..<caret], tc, GAP, SPACE, white);
+    cy := base + step * cast(f32) (cl - top);
+    v = rule(out, v, cx + 1 * d, cy - tc - 2 * d, cx + 1 * d, cy + 3 * d, accent, 0.9 * p.fade);
+  }
+  return v;
+}
+
+// What's under (x, y) in the review: a row's number, or a HIT_.
+review_hit :: (s: [] ProjectsState, l: Layout, d: f32, x: f32, y: f32) -> int {
+  k := review_layout(l, d);
+  if inside(k.back, x, y) { return HIT_BACK; }
+  if inside(k.discard, x, y) { return HIT_DISCARD; }
+  if !review_approved(s) && inside(k.publish, x, y) { return HIT_PUBLISH; }
+  if s[0].confirm != 0 && inside(k.yes, x, y) { return HIT_YES; }
+  if s[0].confirm != 0 && inside(k.no, x, y) { return HIT_NO; }
+  if s[0].edit_row > 0 {
+    if inside(k.save, x, y) { return HIT_SAVE; }
+    if inside(k.cancel, x, y) { return HIT_CANCEL; }
+    if inside(k.text, x, y) { return HIT_TEXT; }
+    return HIT_NONE;
+  }
+  return review_row_at(s, k, d, x, y);
+}
+
+review_act :: (s: [] ProjectsState, target: int) {
+  if target == HIT_BACK { if s[0].edit_row > 0 { close_edit(s); } else { s[0].review_open = false; s[0].confirm = 0; } }
+  else if target == HIT_PUBLISH || target == HIT_DISCARD { close_edit(s); s[0].confirm = ifx s[0].confirm == target then 0 else target; }
+  else if target == HIT_NO { s[0].confirm = 0; }
+  else if target == HIT_YES { ask_host(s, ifx s[0].confirm == HIT_PUBLISH then ACT_PUBLISH else ACT_DISCARD); s[0].confirm = 0; }
+  else if target == HIT_SAVE { save_edit(s); }
+  else if target == HIT_CANCEL { close_edit(s); }
+  else if target >= 0 { open_edit(s, target); }
+}
+
+review_message :: (s: [] ProjectsState, kind: int, length: int) {
+  if kind == MSG_REVIEW {
+    for i: 0..<length { s[0].review[i] = s[0].inbox[i]; } // mutant: equivalent (byte 0 is the V, as review_line says)
+    s[0].review_n = length;
+    s[0].vline_n = 0; while s[0].vline_n < length && s[0].review[s[0].vline_n] != '\n' { s[0].vline_n += 1; }
+    read_review(s);
+    state := review_state(s);
+    if same(state, "discarded") { s[0].review_open = false; s[0].edit_row = 0; s[0].confirm = 0; }
+    if s[0].saving && !same(state, "saving") {
+      s[0].saving = false;
+      if field(review_line(s), 0, 3).count == 0 { s[0].edit_row = 0; }
+    }
+    return;
+  }
+  if kind == MSG_TEXT && s[0].edit_row > 0 && s[0].loaded && !s[0].saving { edit_insert(s, cast(string) s[0].inbox[0..<length]); }
+}
+
+// ---------------------------------------------------------------- checks
+
+ALICE :: "a11ce00000000000000000000000000000000000000000000000000000000001";
+BOB :: "b0b0000000000000000000000000000000000000000000000000000000000002";
+CAROL :: "ca401000000000000000000000000000000000000000000000000000000000003";
+OWNER :: "0000000000000000000000000000000000000000000000000000000000000abc";
+// three projects: open and public; private, with Bob a maintainer; public, Alice the owner
+FIXTURE :: "coax|Coax|A language.|open|public|71|16|8|claude-live-1, codex-coax|1793218894|10-28 15:21|/projects/coax|0000000000000000000000000000000000000000000000000000000000000abc|\nvault|Vault|Secret.|closed|private|3|1|0||1793218000|10-28 15:00|/projects/vault|0000000000000000000000000000000000000000000000000000000000000abc|b0b0000000000000000000000000000000000000000000000000000000000002\nverse|Verse|Worlds.|invited|public|19|1|0||1793217000|10-28 14:40|/projects/verse/index.md|a11ce00000000000000000000000000000000000000000000000000000000001|\n";
+
+#test "a guest sees the public projects, ALL, and MINE asks for a sign-in" {
+  order: [8] int;
+  #assert !signed_in("") && !signed_in("abc") && signed_in(ALICE) && !signed_in(CAROL);
+  #assert filter_in_force(FILTER_AUTO, FIXTURE, "") == FILTER_ALL;
+  n := shown(FIXTURE, "", FILTER_AUTO, order[..]);
+  #assert n == 2 && order[0] == 0 && order[1] == 2;
+  #assert shown(FIXTURE, "", FILTER_MINE, order[..]) == 0;
+  // a viewer that isn't 64 hex digits is nobody
+  #assert shown(FIXTURE, "B0B0000000000000000000000000000000000000000000000000000000000002", FILTER_ALL, order[..]) == 2;
+}
+
+#test "a member sees their private project, and MINE is the first choice" {
+  order: [8] int;
+  // Bob maintains the private Vault: he sees all three, and MINE (the default) is just Vault
+  #assert filter_in_force(FILTER_AUTO, FIXTURE, BOB) == FILTER_MINE;
+  #assert shown(FIXTURE, BOB, FILTER_AUTO, order[..]) == 1 && order[0] == 1;
+  #assert shown(FIXTURE, BOB, FILTER_ALL, order[..]) == 3;
+  // Alice owns Verse only: MINE is Verse, ALL is the two public ones
+  #assert shown(FIXTURE, ALICE, FILTER_AUTO, order[..]) == 1 && order[0] == 2;
+  #assert shown(FIXTURE, ALICE, FILTER_ALL, order[..]) == 2;
+  // the owner of Coax and Vault
+  #assert shown(FIXTURE, OWNER, FILTER_AUTO, order[..]) == 2 && order[0] == 0 && order[1] == 1;
+  // someone signed in with no projects: ALL by default, and MINE is empty
+  nobody := "1111111111111111111111111111111111111111111111111111111111111111";
+  #assert filter_in_force(FILTER_AUTO, FIXTURE, nobody) == FILTER_ALL && shown(FIXTURE, nobody, FILTER_MINE, order[..]) == 0;
+}
+
+#test "a private project never shows to a non-member, whatever the filter" {
+  order: [8] int;
+  viewers := [4] string.["", ALICE, "1111111111111111111111111111111111111111111111111111111111111111", BOB];
+  for v: 0..<3 {
+    for f: 0..<3 {
+      n := shown(FIXTURE, viewers[v], f, order[..]);
+      for k: 0..<n { #assert !same(field(FIXTURE, order[k], C_VIS), "private"); }
+    }
+  }
+  // a visibility we don't know counts as private
+  // unlisted: listed to members only, under MINE and ALL
+  hidden := "dg|Dead Gears|A realm.|open|unlisted|13|4|0||1793219000|10-28 15:30|/projects/dg|0000000000000000000000000000000000000000000000000000000000000abc|b0b0000000000000000000000000000000000000000000000000000000000002\n";
+  #assert shown(hidden, "", FILTER_ALL, order[..]) == 0 && shown(hidden, ALICE, FILTER_ALL, order[..]) == 0;
+  #assert shown(hidden, BOB, FILTER_AUTO, order[..]) == 1 && shown(hidden, BOB, FILTER_ALL, order[..]) == 1;
+  odd := "x|X|y|open|secret|0|0|0||0000000001|10-28 00:00||0000000000000000000000000000000000000000000000000000000000000abc|\n";
+  #assert shown(odd, "", FILTER_ALL, order[..]) == 0 && shown(odd, OWNER, FILTER_ALL, order[..]) == 1;
+}
+
+#test "the login every page gets (MSG_ME): its H| line is the viewer; nobody logged in signs out" {
+  s: [1] ProjectsState;
+  me := "K|npub1x\nJ|cakbam\nH|";
+  n := 0;
+  for i: 0..<me.count { s[0].inbox[n] = me[i]; n += 1; }
+  for i: 0..<64 { s[0].inbox[n] = BOB[i]; n += 1; }
+  s[0].inbox[n] = '\n'; n += 1;
+  projects_message(s[..], MSG_ME, n);
+  #assert s[0].viewer_n == 64 && same(viewer_of(s[..]), BOB);
+  projects_message(s[..], MSG_ME, 0);
+  #assert s[0].viewer_n == 0;
+  bad := "K|npub1x\nH|12\n";
+  for i: 0..<bad.count { s[0].inbox[i] = bad[i]; }
+  projects_message(s[..], MSG_ME, bad.count);
+  #assert s[0].viewer_n == 0;
+}
+
+#test "a project published since the build joins the list in front; one it has, a broken row and an empty file don't" {
+  s: [1] ProjectsState;
+  row := "moon-villa|Moon Villa|A villa.|open|public|3|3|0||1793300000|10-29 09:00|/projects/moon-villa|a11ce00000000000000000000000000000000000000000000000000000000002|b0b0000000000000000000000000000000000000000000000000000000000002\n";
+  had := field(PROJECTS_ROWS, 0, 0);
+  text: [1024] u8;
+  n := put_text(text[..], 0, row);
+  n += put_text(text[..], n, "broken|row\n");
+  n += put_text(text[..], n, field(PROJECTS_ROWS, 0, 0)); n += put_text(text[..], n, "|x|x|open|public|0|0|0||0|x|/x|");
+  n += put_text(text[..], n, field(PROJECTS_ROWS, 0, 12)); n += put_text(text[..], n, "|\n");
+  for i: 0..<n { s[0].inbox[i] = text[i]; }
+  projects_message(s[..], MSG_PUBLISHED, n);
+  t := table_of(s[..]);
+  #assert rows(t) == rows(PROJECTS_ROWS) + 1;
+  #assert same(field(t, 0, 0), "moon-villa") && same(field(t, 1, 0), had);
+  projects_message(s[..], MSG_PUBLISHED, 0);
+  #assert same(table_of(s[..]), PROJECTS_ROWS);
+}
+
+#test "the viewer arrives by message, and a bad one signs out" {
+  s: [1] ProjectsState;
+  for i: 0..<64 { s[0].inbox[i] = BOB[i]; }
+  projects_message(s[..], MSG_VIEWER, 64);
+  #assert same(viewer_of(s[..]), BOB);
+  for i: 0..<3 { s[0].inbox[i] = 'z'; }
+  projects_message(s[..], MSG_VIEWER, 3);
+  #assert s[0].viewer_n == 0;
+  for i: 0..<64 { s[0].inbox[i] = BOB[i]; }
+  projects_message(s[..], MSG_VIEWER, 64);
+  projects_message(s[..], MSG_VIEWER, 0);
+  #assert s[0].viewer_n == 0;
+}
+
+fits_in :: (b: Box, w: f32, h: f32) -> bool { return b.x0 >= 0 && b.y0 >= 0 && b.x1 <= w && b.y1 <= h && b.x1 > b.x0 && b.y1 > b.y0; }
+apart :: (a: Box, b: Box) -> bool { return a.x1 <= b.x0 || b.x1 <= a.x0 || a.y1 <= b.y0 || b.y1 <= a.y0; }
+within :: (a: Box, b: Box) -> bool { return a.x0 >= b.x0 && a.x1 <= b.x1 && a.y0 >= b.y0 && a.y1 <= b.y1; }
+on_canvas :: (out: [] f32, n: int, w: f32, h: f32, d: f32) -> bool {
+  for v: 0..<n {
+    x := out[v * VERTEX_FLOATS]; y := out[v * VERTEX_FLOATS + 1];
+    if x < -12 * d || y < -12 * d || x > w + 12 * d || y > h + 12 * d { return false; }
+  }
+  return true;
+}
+
+#test "the layout fits a desktop, a tablet and a 320 px phone" {
+  sizes := [8] f32.[1440, 900, 1080, 760, 768, 1024, 320, 568];
+  dprs := [4] f32.[1, 2, 2, 3];
+  for k: 0..<4 {
+    w := sizes[k * 2] * dprs[k]; h := sizes[k * 2 + 1] * dprs[k]; d := dprs[k];
+    l := layout(w, h, d);
+    #assert fits_in(l.header, w, h) && fits_in(l.list, w, h) && apart(l.header, l.list);
+    #assert within(l.mine, l.header) && within(l.all, l.header) && apart(l.mine, l.all) && within(l.home, l.header);
+    #assert box_h(l.list) >= 200 * d;
+    // the first row sits inside the list
+    #assert row_visible(l, row_box(l, 0, 0, d)) && within(row_box(l, 0, 0, d), l.list);
+  }
+  #assert layout(1440, 900, 1).wide && !layout(320 * 3, 568 * 3, 3).wide;
+}
+
+#test "a frame draws inside the canvas at desktop and phone sizes, within the vertex budget" #steps 400000000 {
+  out: [MAX_VERTICES * VERTEX_FLOATS] f32;
+  uniforms: [UNIFORM_FLOATS] f32;
+  sizes := [6] f32.[1440, 900, 768, 1024, 320, 568];
+  for f: 0..<3 {
+    for k: 0..<3 {
+      s: [1] ProjectsState;
+      s[0].filter = f;
+      w := sizes[k * 2] * 2; h := sizes[k * 2 + 1] * 2;
+      n := projects_frame(s[..], FIXTURE, out[..], uniforms[..], w, h, 2, 0, true);
+      #assert n > 600 && n < MAX_VERTICES && n % 6 == 0;
+      #assert on_canvas(out[..], n, w, h, 2) && uniforms[5] == 2 && uniforms[0] == w;
+    }
+  }
+  // the real table draws too
+  s: [1] ProjectsState;
+  #assert projects_frame(s[..], PROJECTS_ROWS, out[..], uniforms[..], 1440, 900, 1, 0, true) > 600;
+  // a fresh page has nothing chosen and nothing under the mouse
+  #assert s[0].hot == HIT_NONE && s[0].sel == -1 && s[0].press == HIT_NONE;
+}
+
+#test "a click opens a row's page; the chips pick the filter; keys do the same" {
+  out: [MAX_VERTICES * VERTEX_FLOATS] f32;
+  uniforms: [UNIFORM_FLOATS] f32;
+  sizes := [4] f32.[1440, 900, 390, 844];
+  for k: 0..<2 {
+    s: [1] ProjectsState;
+    w := sizes[k * 2] * 2; h := sizes[k * 2 + 1] * 2;
+    #assert projects_frame(s[..], FIXTURE, out[..], uniforms[..], w, h, 2, 0, true) > 0;
+    l := layout(w, h, 2);
+    b := row_box(l, 1, 0, 2);
+    x := (b.x0 + b.x1) * 0.5; y := (b.y0 + b.y1) * 0.5;
+    #assert projects_pointer(s[..], FIXTURE, x, y, P_DOWN, 0) && projects_pointer(s[..], FIXTURE, x, y, P_UP, 0);
+    #assert s[0].action == ACT_NAVIGATE && same(cast(string) s[0].outbox[0..<s[0].out_n], "/projects/verse/index.md");
+    coaxial_projects_action_done(s[..]);
+    // a drag isn't a click
+    #assert projects_pointer(s[..], FIXTURE, x, y, P_DOWN, 1);
+    #assert projects_pointer(s[..], FIXTURE, x, y - 60, P_MOVE, 1);
+    #assert projects_pointer(s[..], FIXTURE, x, y, P_UP, 1);
+    #assert s[0].action == 0;
+    // MINE, signed out: nothing to open, and the frame says why
+    mx := (l.mine.x0 + l.mine.x1) * 0.5; my := (l.mine.y0 + l.mine.y1) * 0.5;
+    #assert projects_pointer(s[..], FIXTURE, mx, my, P_DOWN, 0);
+    #assert projects_pointer(s[..], FIXTURE, mx, my, P_UP, 0);
+    #assert s[0].filter == FILTER_MINE;
+    #assert projects_frame(s[..], FIXTURE, out[..], uniforms[..], w, h, 2, 0, true) > 300;
+    ax := (l.all.x0 + l.all.x1) * 0.5;
+    #assert projects_pointer(s[..], FIXTURE, ax, my, P_DOWN, 0);
+    #assert projects_pointer(s[..], FIXTURE, ax, my, P_UP, 0);
+    #assert s[0].filter == FILTER_ALL;
+  }
+  s: [1] ProjectsState;
+  #assert projects_frame(s[..], FIXTURE, out[..], uniforms[..], 1440, 900, 1, 0, true) > 0;
+  #assert projects_key(s[..], FIXTURE, K_DOWN) && s[0].sel == 0;
+  #assert projects_key(s[..], FIXTURE, K_DOWN) && projects_key(s[..], FIXTURE, K_DOWN) && s[0].sel == 1;
+  #assert projects_key(s[..], FIXTURE, K_ENTER) && same(cast(string) s[0].outbox[0..<s[0].out_n], "/projects/verse/index.md");
+  #assert projects_key(s[..], FIXTURE, 'm') && s[0].filter == FILTER_MINE && projects_key(s[..], FIXTURE, K_LEFT) && s[0].filter == FILTER_ALL;
+  #assert !projects_key(s[..], FIXTURE, 'q');
+}
+
+#test "a long list scrolls, and the chosen row stays in view" {
+  long: [4096] u8; n := 0;
+  for k: 0..<30 { n += put_text(long[..], n, "p|P|d|open|public|1|1|1||0000000001|10-28 00:00|/projects/p|0000000000000000000000000000000000000000000000000000000000000abc|\n"); }
+  table := cast(string) long[0..<n];
+  out: [MAX_VERTICES * VERTEX_FLOATS] f32;
+  uniforms: [UNIFORM_FLOATS] f32;
+  s: [1] ProjectsState;
+  #assert projects_frame(s[..], table, out[..], uniforms[..], 390 * 2, 844 * 2, 2, 0, true) > 0;
+  #assert projects_key(s[..], table, K_END);
+  #assert s[0].sel == 29 && s[0].scroll > 0;
+  l := layout(390 * 2, 844 * 2, 2);
+  #assert row_visible(l, row_box(l, 29, s[0].scroll, 2));
+  coaxial_projects_wheel(s[..], -100000);
+  #assert projects_frame(s[..], table, out[..], uniforms[..], 390 * 2, 844 * 2, 2, 0, true) > 0;
+  #assert s[0].scroll == 0;
+}
+
+DROPS_FIXTURE :: "S|1|0|0|\nF|Villa notes.md|document|2048|1000|kept|\nF|moon.glb|model|5452595|420|uploading|\nF|cover.png|image|64|1000|refused|it is a program\nF|theme.wav|audio|1200000|0|queued|\n";
+
+drop_message :: (s: [] ProjectsState, text: string) {
+  for i: 0..<text.count { s[0].inbox[i] = text[i]; }
+  projects_message(s, MSG_DROPS, text.count);
+}
+
+#test "sizes read as people say them" {
+  b: [24] u8;
+  #assert same(cast(string) b[0..<put_bytes(b[..], 0, 512)], "512 B");
+  #assert same(cast(string) b[0..<put_bytes(b[..], 0, 2048)], "2 KB");
+  #assert same(cast(string) b[0..<put_bytes(b[..], 0, 5452595)], "5.2 MB");
+  #assert same(cast(string) b[0..<put_bytes(b[..], 0, 67108864)], "64 MB");
+  #assert same(cast(string) b[0..<put_status(b[..], "uploading", 420)], "UPLOADING 42%");
+  #assert same(cast(string) b[0..<put_status(b[..], "queued", 0)], "QUEUED");
+  #assert drop_progress("uploading", 420) == 0.42f32 && drop_progress("queued", 0) == 0 && drop_progress("kept", 0) == 1;
+}
+
+#test "NEW PROJECT opens the drop area and CLOSE, Escape or MINE put the list back" {
+  sizes := [4] f32.[1440, 900, 390, 844];
+  out: [MAX_VERTICES * VERTEX_FLOATS] f32;
+  uniforms: [UNIFORM_FLOATS] f32;
+  for k: 0..<2 {
+    s: [1] ProjectsState;
+    w := sizes[k * 2] * 2; h := sizes[k * 2 + 1] * 2;
+    #assert projects_frame(s[..], FIXTURE, out[..], uniforms[..], w, h, 2, 0, true) > 0;
+    l := layout(w, h, 2);
+    #assert within(l.newp, l.header) && apart(l.newp, l.mine) && apart(l.newp, l.all) && apart(l.newp, l.home);
+    nx := (l.newp.x0 + l.newp.x1) * 0.5; ny := (l.newp.y0 + l.newp.y1) * 0.5;
+    #assert projects_pointer(s[..], FIXTURE, nx, ny, P_DOWN, 0) && projects_pointer(s[..], FIXTURE, nx, ny, P_UP, 0);
+    #assert s[0].drop_open && s[0].action == ACT_HASH && same(cast(string) s[0].outbox[0..<s[0].out_n], "new");
+    coaxial_projects_action_done(s[..]);
+    // signed out: the zone picks nothing until the viewer logs in
+    #assert projects_frame(s[..], FIXTURE, out[..], uniforms[..], w, h, 2, 0, true) > 300;
+    dl := drop_layout(l, 2, false);
+    #assert within(dl.zone, l.list) && within(dl.close, l.list) && apart(dl.close, dl.zone) && dl.fit >= 3;
+    zx := (dl.zone.x0 + dl.zone.x1) * 0.5; zy := dl.zone.y0 + 10;
+    #assert projects_pointer(s[..], FIXTURE, zx, zy, P_DOWN, 0) && projects_pointer(s[..], FIXTURE, zx, zy, P_UP, 0);
+    #assert s[0].action != ACT_PICK;
+    // a Nostr signer: SIGN IN WITH NOSTR asks the host to sign in
+    drop_message(s[..], "S|0|1|0|\n");
+    sx := (dl.signin.x0 + dl.signin.x1) * 0.5; sy := (dl.signin.y0 + dl.signin.y1) * 0.5;
+    #assert within(dl.signin, dl.zone);
+    #assert projects_pointer(s[..], FIXTURE, sx, sy, P_DOWN, 0) && projects_pointer(s[..], FIXTURE, sx, sy, P_UP, 0);
+    #assert s[0].action == ACT_SIGNIN;
+    coaxial_projects_action_done(s[..]);
+    // signed in with files on their way: each one drawn
+    drop_message(s[..], DROPS_FIXTURE);
+    #assert drop_files(drops_of(s[..])) == 4 && drop_flag(drops_of(s[..]), 1) && !drop_flag(drops_of(s[..]), 3);
+    nv := projects_frame(s[..], FIXTURE, out[..], uniforms[..], w, h, 2, 0, true);
+    #assert nv > 900 && nv < MAX_VERTICES && on_canvas(out[..], nv, w, h, 2);
+    cx := (dl.close.x0 + dl.close.x1) * 0.5; cy := (dl.close.y0 + dl.close.y1) * 0.5;
+    #assert projects_pointer(s[..], FIXTURE, cx, cy, P_DOWN, 0) && projects_pointer(s[..], FIXTURE, cx, cy, P_UP, 0);
+    #assert !s[0].drop_open && same(cast(string) s[0].outbox[0..<s[0].out_n], "");
+    coaxial_projects_action_done(s[..]);
+  }
+  s: [1] ProjectsState;
+  #assert projects_frame(s[..], FIXTURE, out[..], uniforms[..], 1440, 900, 1, 0, true) > 0;
+  #assert projects_key(s[..], FIXTURE, 'n') && s[0].drop_open;
+  #assert projects_key(s[..], FIXTURE, K_ENTER) && s[0].action == ACT_PICK;
+  coaxial_projects_action_done(s[..]);
+  #assert projects_key(s[..], FIXTURE, K_ESCAPE) && !s[0].drop_open;
+  // files dragged over the page open it; the hash opens and closes it
+  drop_message(s[..], "S|1|0|1|\n");
+  #assert s[0].drop_open;
+  coaxial_projects_action_done(s[..]);
+  s[0].inbox[0] = 'x';
+  projects_hash(s[..], 1);
+  #assert !s[0].drop_open;
+  for i: 0..<3 { s[0].inbox[i] = "new"[i]; }
+  projects_hash(s[..], 3);
+  #assert s[0].drop_open;
+}
+
+#test "a full drop shows its newest files and counts the rest" {
+  big: [8192] u8; n := put_text(big[..], 0, "S|1|0|0|\n");
+  for k: 0..<40 { n += put_text(big[..], n, "F|a file with a long name of its own.png|image|1048576|1000|kept|\n"); }
+  s: [1] ProjectsState;
+  for i: 0..<n { s[0].inbox[i] = big[i]; }
+  projects_message(s[..], MSG_DROPS, n);
+  s[0].drop_open = true;
+  out: [MAX_VERTICES * VERTEX_FLOATS] f32;
+  uniforms: [UNIFORM_FLOATS] f32;
+  v := projects_frame(s[..], FIXTURE, out[..], uniforms[..], 390 * 3, 844 * 3, 3, 0, true);
+  #assert v > 900 && v < MAX_VERTICES && on_canvas(out[..], v, 390 * 3, 844 * 3, 3);
+  #assert drop_files(drops_of(s[..])) == 40;
+  // too long a message is dropped, not cut
+  projects_message(s[..], MSG_DROPS, INBOX + 1);
+  #assert drop_files(drops_of(s[..])) == 40;
+}
+
+#test "READ MY DROP asks for a draft once a file is kept, and the draft shows in short" {
+  out: [MAX_VERTICES * VERTEX_FLOATS] f32;
+  uniforms: [UNIFORM_FLOATS] f32;
+  sizes := [4] f32.[1440, 900, 390, 844];
+  for k: 0..<2 {
+    s: [1] ProjectsState;
+    w := sizes[k * 2] * 2; h := sizes[k * 2 + 1] * 2;
+    s[0].drop_open = true;
+    #assert projects_frame(s[..], FIXTURE, out[..], uniforms[..], w, h, 2, 0, true) > 0;
+    drop_message(s[..], "S|1|0|0|\nF|notes.md|document|20|0|queued|\n");
+    #assert !can_ask(drops_of(s[..]));
+    drop_message(s[..], DROPS_FIXTURE);
+    #assert can_ask(drops_of(s[..]));
+    l := layout(w, h, 2);
+    dl := drop_layout(l, 2, false);
+    #assert within(dl.ask, l.list) && apart(dl.ask, dl.zone);
+    ax := (dl.ask.x0 + dl.ask.x1) * 0.5; ay := (dl.ask.y0 + dl.ask.y1) * 0.5;
+    #assert projects_pointer(s[..], FIXTURE, ax, ay, P_DOWN, 0) && projects_pointer(s[..], FIXTURE, ax, ay, P_UP, 0);
+    #assert s[0].action == ACT_DRAFT;
+    coaxial_projects_action_done(s[..]);
+    drop_message(s[..], "S|1|0|0|\nF|notes.md|document|20|1000|kept|\nD|reading|||0|0|0|0|0|\n");
+    #assert !can_ask(drops_of(s[..])) && draft_row(drops_of(s[..])) == 2;
+    #assert projects_frame(s[..], FIXTURE, out[..], uniforms[..], w, h, 2, 0, true) > 600;
+    drop_message(s[..], "S|1|0|0|\nF|notes.md|document|20|1000|kept|\nD|ready|Planetary Villa|A world on the OpenAgents Metaverse with game expansions.|9|31|28|7|12|\n");
+    nv := projects_frame(s[..], FIXTURE, out[..], uniforms[..], w, h, 2, 0, true);
+    #assert nv > 900 && nv < MAX_VERTICES && on_canvas(out[..], nv, w, h, 2);
+    dd := drop_layout(l, 2, true);
+    #assert within(dd.draft, l.list) && dd.draft.y0 > dd.rows_top + dd.row_h && apart(dd.draft, dd.ask);
+  }
+}
+
+REVIEW_DRAFT :: "{\"card\":{\"name\":\"Moon Villa\"},\"design\":{\"markdown\":\"# Planetary Villa. A world on the OpenAgents Metaverse where two moons rise over a garden of glowing flowers.\"},\"mechanics\":[],\"roadmap\":{\"milestones\":[{\"title\":\"Flowers\",\"reuses\":true}]}}";
+
+send_to :: (s: [] ProjectsState, kind: int, text: string) {
+  for i: 0..<text.count { s[0].inbox[i] = text[i]; }
+  projects_message(s, kind, text.count);
+}
+tap :: (s: [] ProjectsState, b: Box) -> bool {
+  x := (b.x0 + b.x1) * 0.5; y := (b.y0 + b.y1) * 0.5;
+  return projects_pointer(s, FIXTURE, x, y, P_DOWN, 0) && projects_pointer(s, FIXTURE, x, y, P_UP, 0);
+}
+outbox_is :: (s: [] ProjectsState, text: string) -> bool { return same(cast(string) s[0].outbox[0..<s[0].out_n], text); }
+// MSG_REVIEW as drop.js sends it: the V line, the draft's length, then the draft.
+send_review :: (s: [] ProjectsState, line: string, draft: string) {
+  n := put_text(s[0].inbox[..], 0, line); n += put_text(s[0].inbox[..], n, "|");
+  n += put_int(s[0].inbox[..], n, draft.count); n += put_text(s[0].inbox[..], n, "\n"); n += put_text(s[0].inbox[..], n, draft);
+  projects_message(s, MSG_REVIEW, n);
+}
+item_is :: (s: [] ProjectsState, i: int, kind: u8, label: string) -> bool { b: [512] u8; return item_kind(s, i) == kind && same(item_label(s, i, b[..]), label); }
+
+#test "REVIEW shows every field; a field is changed and saved; PUBLISH and DISCARD ask first" {
+  out: [MAX_VERTICES * VERTEX_FLOATS] f32;
+  uniforms: [UNIFORM_FLOATS] f32;
+  sizes := [4] f32.[1440, 900, 390, 844];
+  for z: 0..<2 {
+    s: [1] ProjectsState;
+    w := sizes[z * 2] * 2; h := sizes[z * 2 + 1] * 2;
+    s[0].drop_open = true;
+    #assert projects_frame(s[..], FIXTURE, out[..], uniforms[..], w, h, 2, 0, true) > 0;
+    drop_message(s[..], "S|1|0|0|\nF|notes.md|document|20|1000|kept|\nD|ready|Moon Villa|A world.|1|1|1|1|1||0\n");
+    #assert can_review(drops_of(s[..])) && can_ask(drops_of(s[..]));
+    l := layout(w, h, 2);
+    dl := drop_layout(l, 2, true);
+    #assert within(dl.review, l.list) && apart(dl.review, dl.ask) && apart(dl.review, dl.draft);
+    #assert tap(s[..], dl.review) && s[0].review_open;
+    send_review(s[..], "V|ready|0||Moon Villa|0", REVIEW_DRAFT);
+    #assert review_items(s[..]) == 10 && item_is(s[..], 0, 'H', "CARD") && item_is(s[..], 1, 'T', "Name") && item_is(s[..], 3, 'A', "+ add a mechanic");
+    #assert item_is(s[..], 7, 'G', "MILESTONE 1  Flowers") && item_is(s[..], 9, 'B', "Reuses an engine task") && item_col(s[..], 9) == 1 && item_col(s[..], 5) == 0;
+    nv := projects_frame(s[..], FIXTURE, out[..], uniforms[..], w, h, 2, 0, true);
+    #assert nv > 600 && nv < MAX_VERTICES && on_canvas(out[..], nv, w, h, 2);
+    k := review_layout(l, 2);
+    #assert within(k.publish, l.list) && apart(k.publish, k.discard) && apart(k.discard, k.back) && within(k.text, l.list);
+    // a heading isn't a field; the name is
+    hy := k.col0.y0 + 10; ny := k.col0.y0 + 32 * 2 + 20;
+    #assert review_row_at(s[..], k, 2, k.col0.x0 + 20, hy) == -1 && review_row_at(s[..], k, 2, k.col0.x0 + 20, ny) == 1;
+    #assert tap(s[..], Box.{x0 = k.col0.x0 + 10, y0 = ny, x1 = k.col0.x0 + 30, y1 = ny + 2});
+    // the field opens with its whole value, from the draft the page holds
+    #assert s[0].action == 0 && s[0].edit_row == 2 && coaxial_projects_wants_text(s[..]);
+    #assert s[0].loaded && s[0].edit_n == 10 && s[0].caret == 10 && same(edit_text(s[..]), "Moon Villa");
+    send_to(s[..], MSG_TEXT, " II");
+    #assert projects_key_mods(s[..], FIXTURE, K_BACKSPACE, 0) && same(edit_text(s[..]), "Moon Villa I");
+    #assert projects_key_mods(s[..], FIXTURE, K_HOME, 0) && projects_key_mods(s[..], FIXTURE, 'A', 1) && same(edit_text(s[..]), "AMoon Villa I");
+    #assert projects_key_mods(s[..], FIXTURE, K_LEFT, 0) && projects_key_mods(s[..], FIXTURE, K_DELETE, 0) && same(edit_text(s[..]), "Moon Villa I");
+    #assert projects_key_mods(s[..], FIXTURE, K_END, 0) && projects_key_mods(s[..], FIXTURE, K_ENTER, 1) && same(edit_text(s[..]), "Moon Villa I\n");
+    // Cmd+A selects it all, Cmd+C copies it, typing replaces it; Cmd+R is the browser's
+    #assert !projects_key_mods(s[..], FIXTURE, 'r', 8) && same(edit_text(s[..]), "Moon Villa I\n");
+    #assert projects_key_mods(s[..], FIXTURE, 'a', 8) && s[0].edit_all;
+    #assert projects_key_mods(s[..], FIXTURE, 'c', 8) && s[0].action == TK_ACT_COPY && same(cast(string) s[0].outbox[0..<s[0].out_n], "Moon Villa I\n");
+    s[0].action = 0;
+    #assert projects_key_mods(s[..], FIXTURE, 'Z', 0) && same(edit_text(s[..]), "Z") && !s[0].edit_all;
+    #assert projects_key_mods(s[..], FIXTURE, 'a', 8) && projects_key_mods(s[..], FIXTURE, 'x', 8) && same(edit_text(s[..]), "");
+    #assert same(cast(string) s[0].outbox[0..<s[0].out_n], "Z");
+    edit_insert(s[..], "Moon Villa I\n");
+    #assert projects_key_mods(s[..], FIXTURE, K_UP, 0) && s[0].caret == 0 && projects_key_mods(s[..], FIXTURE, K_DOWN, 0) && s[0].caret == 13;
+    #assert projects_key_mods(s[..], FIXTURE, K_BACKSPACE, 0);
+    ev := projects_frame(s[..], FIXTURE, out[..], uniforms[..], w, h, 2, 0, true);
+    #assert ev > 300 && ev < MAX_VERTICES && on_canvas(out[..], ev, w, h, 2) && s[0].field[2] > s[0].field[0] && s[0].field[3] > s[0].field[1];
+    // Enter saves; a refusal keeps the editor open with the text
+    #assert projects_key_mods(s[..], FIXTURE, K_ENTER, 0) && s[0].action == ACT_SAVE && outbox_is(s[..], "{\"path\":[\"card\",\"name\"],\"value\":\"Moon Villa I\"}") && s[0].saving;
+    coaxial_projects_action_done(s[..]);
+    send_review(s[..], "V|ready|0|Not saved: that would leave no name|Moon Villa|0", "{\"card\":{\"name\":\"Moon Villa\"}}");
+    #assert !s[0].saving && s[0].edit_row == 2 && same(edit_text(s[..]), "Moon Villa I");
+    #assert tap(s[..], k.save) && s[0].action == ACT_SAVE;
+    coaxial_projects_action_done(s[..]);
+    send_review(s[..], "V|ready|0||Moon Villa|0", REVIEW_DRAFT);
+    #assert s[0].edit_row == 0 && !coaxial_projects_wants_text(s[..]);
+    // PUBLISH asks first; NO and Escape take it back
+    #assert tap(s[..], k.publish) && s[0].confirm == HIT_PUBLISH && s[0].action == 0;
+    #assert tap(s[..], k.no) && s[0].confirm == 0;
+    #assert tap(s[..], k.publish) && tap(s[..], k.yes) && s[0].action == ACT_PUBLISH;
+    coaxial_projects_action_done(s[..]);
+    send_review(s[..], "V|approved|1||Moon Villa|0", "{\"card\":{\"name\":\"Moon Villa I\"}}");
+    #assert hit(s[..], FIXTURE, (k.publish.x0 + k.publish.x1) * 0.5, (k.publish.y0 + k.publish.y1) * 0.5) != HIT_PUBLISH;
+    #assert tap(s[..], Box.{x0 = k.col0.x0 + 10, y0 = k.col0.y0 + 10, x1 = k.col0.x0 + 30, y1 = k.col0.y0 + 12}) && s[0].edit_row == 0;
+    #assert tap(s[..], k.discard) && s[0].confirm == HIT_DISCARD && projects_key(s[..], FIXTURE, K_ESCAPE) && s[0].confirm == 0 && s[0].review_open;
+    #assert tap(s[..], k.discard) && tap(s[..], k.yes) && s[0].action == ACT_DISCARD;
+    coaxial_projects_action_done(s[..]);
+    send_to(s[..], MSG_REVIEW, "V|discarded|0||\n");
+    #assert !s[0].review_open && s[0].drop_open;
+  }
+}
+
+#test "a drop on a project says whose it is, tells a non-member, and its review ACCEPTs or DECLINEs" {
+  out: [MAX_VERTICES * VERTEX_FLOATS] f32;
+  uniforms: [UNIFORM_FLOATS] f32;
+  s: [1] ProjectsState;
+  w := 2880.0f32; h := 1800.0f32;
+  s[0].drop_open = true;
+  drop_message(s[..], "S|0|0|0||Planetary Villa\n");
+  out_signed_out := projects_frame(s[..], FIXTURE, out[..], uniforms[..], w, h, 2, 0, true);
+  drop_message(s[..], "S|2|0|0|Only Planetary Villa's members add to it.|Planetary Villa\n");
+  nv := projects_frame(s[..], FIXTURE, out[..], uniforms[..], w, h, 2, 0, true);
+  #assert nv > 0 && nv != out_signed_out && on_canvas(out[..], nv, w, h, 2);
+  #assert !drop_flag(drops_of(s[..]), 1);   // not one of its members: nothing is taken
+  drop_message(s[..], "S|1|0|0||Planetary Villa\nF|dusk.md|document|20|1000|kept|\nD|ready|Planetary Villa|Fireflies.|1|1|1|1|0||0\n");
+  l := layout(w, h, 2);
+  dl := drop_layout(l, 2, true);
+  #assert tap(s[..], dl.review) && s[0].review_open;
+  send_review(s[..], "V|ready|0||Planetary Villa|1", "{\"grow\":{\"project\":\"pv\"},\"card\":{\"name\":\"PV\",\"line\":\"Fireflies at dusk.\"},\"roadmap\":{\"milestones\":[{\"existing\":true}]}}");
+  #assert review_grows(s[..]) && review_items(s[..]) == 5 && item_is(s[..], 0, 'H', "WHAT IT ADDS") && item_is(s[..], 1, 'T', "One line") && item_is(s[..], 4, 'B', "Adds to a milestone it has");
+  nv = projects_frame(s[..], FIXTURE, out[..], uniforms[..], w, h, 2, 0, true);
+  #assert nv > 300 && on_canvas(out[..], nv, w, h, 2);
+  send_review(s[..], "V|ready|0||Moon Villa|0", "{\"card\":{\"name\":\"Moon Villa\"}}");
+  #assert !review_grows(s[..]) && item_is(s[..], 0, 'H', "CARD");
+}
+
+#test "a long review scrolls each column, and the editor takes a long text" {
+  s: [1] ProjectsState;
+  big: [32768] u8; o: [1] Jo; jo_start(o[..], big[..]); jo_obj(o[..]);
+  long: [16000] u8; m := 0;
+  for r: 0..<300 { m += put_text(long[..], m, "Line of the design document, long enough to wrap. "); }
+  jo_key(o[..], "mechanics"); jo_arr(o[..]); jo_str(o[..], cast(string) long[0..<m]);
+  for r: 1..<100 { jo_str(o[..], "A check someone could run, with words enough to wrap onto a second line here."); }
+  jo_end(o[..]); jo_key(o[..], "to_make"); jo_arr(o[..]); for r: 0..<100 { jo_str(o[..], "b"); } jo_end(o[..]); jo_end(o[..]);
+  #assert !o[0].bad;
+  s[0].drop_open = true; s[0].review_open = true;
+  send_review(s[..], "V|ready|0||X|0", jo_text(o[..]));
+  #assert review_items(s[..]) == 204 && s[0].form[0].notice == 0;
+  out: [MAX_VERTICES * VERTEX_FLOATS] f32;
+  uniforms: [UNIFORM_FLOATS] f32;
+  #assert projects_frame(s[..], FIXTURE, out[..], uniforms[..], 1440, 900, 1, 0, true) > 0;
+  s[0].point_x = 1300;
+  coaxial_projects_wheel(s[..], 100000);
+  coaxial_projects_wheel(s[..], -50);
+  v := projects_frame(s[..], FIXTURE, out[..], uniforms[..], 1440, 900, 1, 0, true);
+  #assert s[0].scroll_r > 0 && s[0].scroll_l == 0 && v > 600 && v < MAX_VERTICES && on_canvas(out[..], v, 1440, 900, 1);
+  k := review_layout(layout(1440, 900, 1), 1);
+  #assert s[0].scroll_r <= col_height(s[..], k, 1, 1);
+  open_edit(s[..], 1);
+  #assert s[0].loaded && s[0].edit_n == m && s[0].action == 0;
+  e := projects_frame(s[..], FIXTURE, out[..], uniforms[..], 1440, 900, 1, 0, true);
+  #assert e > 600 && e < MAX_VERTICES && on_canvas(out[..], e, 1440, 900, 1) && s[0].edit_top > 0;
+}
+
+#test "a draft the review can't hold whole says so in a notice row, and what it holds stays editable" {
+  s: [1] ProjectsState; b: [512] u8;
+  s[0].drop_open = true; s[0].review_open = true;
+  // the host cut the message: the draft is longer than what came
+  n := put_text(s[0].inbox[..], 0, "V|ready|0||X|0|300000\n{\"card\":{");
+  projects_message(s[..], MSG_REVIEW, n);
+  #assert review_items(s[..]) == 1 && item_is(s[..], 0, 'N', "This draft is 293 KB; the editor reads drafts up to 256 KB.") && !editable(item_kind(s[..], 0));
+  open_edit(s[..], 0);
+  #assert s[0].edit_row == 0;
+  // nothing ready yet: no rows; a discarded drop: none
+  send_review(s[..], "V|reading|0||X|0", "");
+  #assert review_items(s[..]) == 0;
+  out: [MAX_VERTICES * VERTEX_FLOATS] f32; uniforms: [UNIFORM_FLOATS] f32;
+  send_review(s[..], "V|ready|0||X|0", "{\"card\":{\"a\":{\"b\":{\"c\":{\"d\":{\"e\":{\"f\":{\"g\":{\"h\":{\"i\":{\"j\":\"x\"}}}}}}}}},\"name\":\"N\"}}");
+  #assert item_is(s[..], 0, 'N', "Some of it is nested too deeply to show here.") && item_is(s[..], 1, 'H', "CARD") && item_is(s[..], 2, 'T', "Name");
+  #assert projects_frame(s[..], FIXTURE, out[..], uniforms[..], 1440, 900, 1, 0, true) > 0;
+  open_edit(s[..], 2);
+  #assert s[0].loaded && same(edit_text(s[..]), "N");
+}
+
+#test "the review takes only messages that fit, its rows end where they end, and a field opens fresh and saves only when open" {
+  s: [1] ProjectsState; b: [512] u8;
+  s[0].drop_open = true; s[0].review_open = true;
+  // a roadmap alone starts in the second column
+  send_review(s[..], "V|ready|0||X|0", "{\"roadmap\":{\"milestones\":[{\"title\":\"M\"}]}}");
+  #assert review_items(s[..]) == 3 && item_col(s[..], 0) == 1 && item_kind(s[..], 0) == 'H' && same(field(review_line(s[..]), 0, 6), "42");
+  send_review(s[..], "V|ready|0||X|0", "{\"roadmap\":{\"milestones\":[{\"title\":\"M\"}]},\"card\":{\"name\":\"N\",\"line\":\"L\"}}");
+  #assert review_items(s[..]) == 6 && item_kind(s[..], -1) == '?' && item_kind(s[..], 6) == '?' && item_col(s[..], -1) == 0 && item_col(s[..], 6) == 0;
+  #assert item_col(s[..], 3) == 1 && !item_is(s[..], 0, 'T', "CARD") && !item_is(s[..], 0, 'H', "Name") && item_is(s[..], 4, 'G', "MILESTONE 1  M");
+  #assert item_h('H', 2) == 64 && item_h('N', 1) == 32 && item_h('G', 1) == 26 && item_h('A', 1) == 22 && item_h('T', 1) == 44 && item_h('B', 2) == 88;
+  wide := review_layout(layout(1440, 900, 1), 1); narrow := review_layout(layout(390, 844, 1), 1);
+  #assert wide.wide && !narrow.wide && col_height(s[..], wide, 0, 1) == 120 && col_height(s[..], wide, 1, 1) == 102 && col_of(narrow, s[..], 3) == 0 && col_height(s[..], narrow, 0, 1) == 222;
+  // a message that is no length, or longer than the inbox, changes nothing; one as long as the inbox is read
+  n := s[0].review_n;
+  projects_message(s[..], MSG_REVIEW, -1); projects_message(s[..], MSG_REVIEW, INBOX + 1);
+  #assert s[0].review_n == n && review_items(s[..]) == 6;
+  k := put_text(s[0].inbox[..], 0, "V|ready|0||X|0|300000\n"); for i: k..<INBOX { s[0].inbox[i] = ' '; }
+  projects_message(s[..], MSG_REVIEW, INBOX);
+  #assert review_items(s[..]) == 1 && item_kind(s[..], 0) == 'N' && s[0].form[0].notice == PJ_NOTICE_SIZE;
+  // a V line alone (nothing ready) clears what was read before, notice and values too
+  send_to(s[..], MSG_REVIEW, "V|reading|0||X|0|0");
+  #assert review_items(s[..]) == 0 && s[0].form[0].notice == 0 && s[0].nodes_n == 0 && same(review_state(s[..]), "reading");
+  send_to(s[..], MSG_DROPS, "S|0|0|0|\n");
+  d := s[0].drops_n;
+  for i: 0..<DROPS { s[0].inbox[i] = 'x'; }
+  projects_message(s[..], MSG_DROPS, DROPS + 1);
+  #assert s[0].drops_n == d;
+  projects_message(s[..], MSG_DROPS, DROPS);
+  #assert s[0].drops_n == DROPS;
+  // a field opens with only its own value and a fresh editor
+  send_review(s[..], "V|ready|0||X|0", "{\"card\":{\"name\":\"Nm\",\"line\":\"L\"}}");
+  open_edit(s[..], 1);
+  #assert s[0].edit_row == 2 && same(edit_text(s[..]), "Nm");
+  s[0].edit_all = true; s[0].edit_top = 5; s[0].confirm = HIT_PUBLISH; s[0].hot = 0; s[0].saving = true;
+  open_edit(s[..], 2);
+  #assert s[0].edit_row == 3 && same(edit_text(s[..]), "L") && s[0].caret == 1 && s[0].edit_top == 0 && !s[0].edit_all && !s[0].saving && s[0].confirm == 0 && s[0].hot == HIT_NONE;
+  // typing reaches only an open, loaded field that isn't saving
+  send_to(s[..], MSG_TEXT, "x"); #assert same(edit_text(s[..]), "Lx");
+  s[0].loaded = false; send_to(s[..], MSG_TEXT, "y"); save_edit(s[..]); #assert same(edit_text(s[..]), "Lx") && s[0].action == 0;
+  s[0].loaded = true; s[0].saving = true; send_to(s[..], MSG_TEXT, "y"); save_edit(s[..]); #assert same(edit_text(s[..]), "Lx") && s[0].action == 0;
+  s[0].saving = false;
+  // a review that comes while a field is open, and nothing is saving, leaves it open
+  send_review(s[..], "V|ready|0||X|0", "{\"card\":{\"name\":\"Nm\",\"line\":\"L\"}}");
+  #assert s[0].edit_row == 3 && same(edit_text(s[..]), "Lx");
+  save_edit(s[..]); #assert s[0].action == ACT_SAVE && outbox_is(s[..], "{\"path\":[\"card\",\"line\"],\"value\":\"Lx\"}");
+  coaxial_projects_action_done(s[..]); s[0].saving = false;
+  close_edit(s[..]); send_to(s[..], MSG_TEXT, "z"); save_edit(s[..]);
+  #assert s[0].edit_row == 0 && same(edit_text(s[..]), "Lx") && s[0].action == 0;
+  // a heading isn't saved even when it is the open row
+  s[0].edit_row = 1; save_edit(s[..]); #assert s[0].action == 0;
+  // a discard closes the editor and any question
+  s[0].edit_row = 2; s[0].confirm = HIT_DISCARD;
+  send_to(s[..], MSG_REVIEW, "V|discarded|0||\n");
+  #assert !s[0].review_open && s[0].edit_row == 0 && s[0].confirm == 0;
+}

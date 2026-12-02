@@ -20,13 +20,13 @@ cache/lock primitives, migrations, and unified `coax web` CLI.
     `lock-policy.coax`, `queue.c`, `signed-url.coax`, `cursor-wire.coax`,
     `auth.c` + `auth-policy.coax`)
   - Release & staging pipeline (`deploy.sh`, `release.sh`, `rollback.sh`)
-- **Application (`apps/<site>/`, e.g. `apps/metaverse-web/`, `gamebuilder/web/`):**
+- **Application (`apps/<site>/`, e.g. `metaverse/web/`, `metaverse/gamebuilder/web/`):**
   Site-specific pages, routes, domain `#authority` policies, wire codecs, thin
   HTTP handlers, Postgres migrations, fixtures, and tests.
 
 ## Canonical Application Layout
 
-New Coax Web applications — and `apps/metaverse-web/` as it zero-bases — follow
+New Coax Web applications — and `metaverse/web/` as it zero-bases — follow
 this predictable directory layout so both humans and AI coding agents locate
 every layer immediately:
 
@@ -74,7 +74,7 @@ apps/<site>/
    manifests are derived from checked declarations — never duplicated across
    hand-maintained lists.
 
-## Migration Path from Current `apps/metaverse-web/` & `coax/web/api/`
+## Migration Path from Current `metaverse/web/` & `coax/web/api/`
 
 | Existing Location | Canonical Role |
 | --- | --- |
@@ -82,5 +82,5 @@ apps/<site>/
 | `coax/web/api/*-wire.coax` | `app/wire/` (and shared wire primitives in `coax/web/api/`) |
 | `coax/web/api/*.c` | Thin adapters (`app/handlers/`); core HTTP/queue/config/http_client kernel stays in `coax/web/api/` |
 | `coax/web/api/migrations/` + `schema.sql` | `database/migrations/` + `database/schema.sql` |
-| `apps/metaverse-web/build.sh` | Replaced incrementally by `coax web build` reading declarative page entries |
+| `metaverse/web/build.sh` | Replaced incrementally by `coax web build` reading declarative page entries |
 | `coax/web/site-routes.coax` + `coax/web/api/lb.sh` | Unified under `routes/web.coax` |

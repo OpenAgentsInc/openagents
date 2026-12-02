@@ -2,8 +2,8 @@
 
 > **Status: unimplemented — design draft.** Ice Cream Man runs today both on
 > its original realm code at `/realms/ice-cream-man`
-> ([metaverse/icecream/](../../metaverse/icecream/play.coax) and
-> [icecream.coax](../../apps/metaverse-web/icecream.coax)) and as a published
+> ([metaverse/worlds/icecream/](../../metaverse/worlds/icecream/play.coax) and
+> [icecream.coax](../../metaverse/web/icecream.coax)) and as a published
 > GameBuilder world on `gamebuilder.org` (with iPad touch, stamina, closet, and
 > bot playtest parity). This chapter plans rebuilding the full realm solely
 > from the OpenAgents Metaverse Engine's earlier chapters. Nothing here runs yet.
@@ -59,20 +59,20 @@ icecream_tick :: (g: *IceCream, a: Actions, step: u64) {
 
 ## What exists today
 
-- [metaverse/icecream/rules.coax](../../metaverse/icecream/rules.coax),
-  [play.coax](../../metaverse/icecream/play.coax) (the play loop, 30 steps a
-  second, trace lines), [trace.coax](../../metaverse/icecream/trace.coax),
-  [trace-text.coax](../../metaverse/icecream/trace-text.coax),
-  [replay.c](../../metaverse/icecream/replay.c),
-  [mesh.coax](../../metaverse/icecream/mesh.coax) (the seeded house),
-  [scene.coax](../../metaverse/icecream/scene.coax) (stores 0 and 1),
-  [camera.coax](../../metaverse/icecream/camera.coax) (from the demo's
+- [metaverse/worlds/icecream/rules.coax](../../metaverse/worlds/icecream/rules.coax),
+  [play.coax](../../metaverse/worlds/icecream/play.coax) (the play loop, 30 steps a
+  second, trace lines), [trace.coax](../../metaverse/worlds/icecream/trace.coax),
+  [trace-text.coax](../../metaverse/worlds/icecream/trace-text.coax),
+  [replay.c](../../metaverse/worlds/icecream/replay.c),
+  [mesh.coax](../../metaverse/worlds/icecream/mesh.coax) (the seeded house),
+  [scene.coax](../../metaverse/worlds/icecream/scene.coax) (stores 0 and 1),
+  [camera.coax](../../metaverse/worlds/icecream/camera.coax) (from the demo's
   `camera.cpp`).
-- [metaverse/icecream/test.sh](../../metaverse/icecream/test.sh): the Coax checks,
+- [metaverse/worlds/icecream/test.sh](../../metaverse/worlds/icecream/test.sh): the Coax checks,
   then every recorded Rust trace replayed natively under sanitizers (the
   checked-in `fixtures/*.trace.gz` always; all thirteen when the demo's
   fixtures are present).
-- [icecream.coax](../../apps/metaverse-web/icecream.coax): the HUD in Coax.
+- [icecream.coax](../../metaverse/web/icecream.coax): the HUD in Coax.
 - Edit rows: minions, weapons, backrooms
   ([realm-edit.md](../../docs/metaverse/realm-edit.md)).
 
@@ -80,13 +80,13 @@ Its loop, input mapping and camera are its own and match no other realm's.
 
 ## What it builds
 
-- The rules, house and HUD over `metaverse-engine/`'s loop, actions, replay, queries
+- The rules, house and HUD over `metaverse/engine/`'s loop, actions, replay, queries
   and follow camera; the private camera and input path deleted.
 
 ## Acceptance checks and oracles
 
 - Every recorded Rust trace still replays step for step, fingerprint for
-  fingerprint, after the move (`metaverse/icecream/test.sh`).
+  fingerprint, after the move (`metaverse/worlds/icecream/test.sh`).
 - A round played in the browser replays natively to the same fingerprints.
 - The boom never puts the eye inside a wall, a lintel, the floor or the
   ceiling over a recorded round (a swept-sphere check per frame).

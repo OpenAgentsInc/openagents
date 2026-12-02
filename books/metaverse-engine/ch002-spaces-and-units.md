@@ -1,8 +1,8 @@
 # 2. Spaces and units
 
 > Engine-core task: `ec-space` (#12609). The module
-> [metaverse-engine/core/space.coax](../../metaverse-engine/core/space.coax) and its refusal check
-> [metaverse-engine/core/refusals.coax](../../metaverse-engine/core/refusals.coax) landed in `a93d35c2dd`.
+> [metaverse/engine/core/space.coax](../../metaverse/engine/core/space.coax) and its refusal check
+> [metaverse/engine/core/refusals.coax](../../metaverse/engine/core/refusals.coax) landed in `a93d35c2dd`.
 > This chapter's profile is native f32 spatial boundaries: typed conversions,
 > compiler refusals, and the interpolated world anchor consumed by every
 > current avatar renderer. It does not qualify browser pixels or consolidate
@@ -41,7 +41,7 @@ types apart: if you pass a `GridPoint` to a function that takes a
 | screen | `ScreenPoint` | CSS pixels. `+y` is down. |
 | grid | `GridPoint` | The Grid's drawing units, two metres each, measured from the middle of the places. |
 
-<!-- source: metaverse-engine/core/space.coax types -->
+<!-- source: metaverse/engine/core/space.coax types -->
 ```jai
 WorldPoint :: struct { x: f32; y: f32; z: f32; }
 LocalPoint :: struct { x: f32; y: f32; z: f32; }
@@ -69,7 +69,7 @@ Distances use Coax's `quantity` library, the first part of roadmap item R12.
 A grid unit is a unit of length equal to two metres. Two is a power of two, so
 the conversion is exact. Use `grid_metres` to convert; there is no other way.
 
-<!-- source: metaverse-engine/core/space.coax units -->
+<!-- source: metaverse/engine/core/space.coax units -->
 ```jai
 // A grid unit is two metres (the Grid draws a metre as half a unit, newland-walkers.coax
 // WALK_SCALE): a power of two, so converting is exact.
@@ -84,7 +84,7 @@ The Grid draws one metre as half a unit. It must scale heights by the same
 factor as the ground. `world_to_grid` is the only function that converts a
 world point for the Grid's drawing, and it scales all three axes:
 
-<!-- source: metaverse-engine/core/space.coax grid -->
+<!-- source: metaverse/engine/core/space.coax grid -->
 ```jai
 // The world as the Grid draws it: `mid` is the places' middle in grid units, and grid
 // heights are metres times GRID_PER_METRE too, so a figure's feet are drawn at its physics height.
@@ -101,7 +101,7 @@ screen. If a point is nearer than the near plane, or behind the camera,
 `view_to_screen` returns `Seen.ok` as `false`. It doesn't project the point
 to the wrong side of the screen.
 
-<!-- source: metaverse-engine/core/space.coax screen -->
+<!-- source: metaverse/engine/core/space.coax screen -->
 ```jai
 world_to_view :: (l: Lens, w: WorldPoint) -> ViewPoint {
   v := world_sub(w, l.eye);
@@ -118,10 +118,10 @@ world_to_screen :: (l: Lens, w: WorldPoint) -> Seen { return view_to_screen(l, w
 ```
 
 The example
-[metaverse-engine/examples/feet-in-every-space.coax](../../metaverse-engine/examples/feet-in-every-space.coax)
+[metaverse/engine/examples/feet-in-every-space.coax](../../metaverse/engine/examples/feet-in-every-space.coax)
 converts a figure's feet at the top of a jump into every space:
 
-<!-- source: metaverse-engine/examples/feet-in-every-space.coax example -->
+<!-- source: metaverse/engine/examples/feet-in-every-space.coax example -->
 ```jai
 #load "../core/space.coax";
 #import "Basic";
@@ -150,7 +150,7 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run metaverse-engine/examples/feet-in-every-space.coax
+coax/bin/coax run metaverse/engine/examples/feet-in-every-space.coax
 ```
 
 ```text
@@ -181,7 +181,7 @@ the interpolation on all three axes.
 The existing realm boundary keeps its `Point` layout for C callers, but
 the conversion goes through the Metaverse Engine's distinct local and world types:
 
-<!-- source: metaverse-engine/core/points.coax feet -->
+<!-- source: metaverse/engine/core/points.coax feet -->
 ```jai
 // A realm that steps its controller on a flat floor supplies that floor's world
 // height from its terrain or bridge once. Figures and cameras share the resulting
@@ -206,10 +206,10 @@ remote drawing kept only horizontal position and put every visitor on the
 floor, even when the presence record said they were jumping.
 
 The runnable example
-[feet-at-a-realm-boundary.coax](../../metaverse-engine/examples/feet-at-a-realm-boundary.coax)
+[feet-at-a-realm-boundary.coax](../../metaverse/engine/examples/feet-at-a-realm-boundary.coax)
 performs that calculation, then converts to Grid units with a nonzero origin:
 
-<!-- source: metaverse-engine/examples/feet-at-a-realm-boundary.coax example -->
+<!-- source: metaverse/engine/examples/feet-at-a-realm-boundary.coax example -->
 ```jai
 #load "../core/points.coax";
 #load "../core/space.coax" as engine;
@@ -227,7 +227,7 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run metaverse-engine/examples/feet-at-a-realm-boundary.coax
+coax/bin/coax run metaverse/engine/examples/feet-at-a-realm-boundary.coax
 ```
 
 ```text
@@ -237,7 +237,7 @@ Grid feet: (5.0, 4.5, -8.0) units
 ```
 
 The production-boundary check is
-[metaverse-engine/tests/check_drawn_feet.py](../../metaverse-engine/tests/check_drawn_feet.py). It compiles
+[metaverse/engine/tests/check_drawn_feet.py](../../metaverse/engine/tests/check_drawn_feet.py). It compiles
 separate Coax probes against the real realm code and checks their native
 render records against independently calculated coordinates. Each probe
 also receives deliberately wrong producer values: a dropped height, a
@@ -247,20 +247,20 @@ world point. They test the boundary comparison; they do not establish that
 every possible fault in the renderer is detected.
 
 ```shell
-python3 metaverse-engine/tests/check_drawn_feet.py --coax coax/bin/coax
+python3 metaverse/engine/tests/check_drawn_feet.py --coax coax/bin/coax
 ```
 
 ## Check that mixed spaces don't compile
 
 A type error is only useful if a check keeps it in place. Otherwise, a later
 cast can remove it without anyone noticing. Each fixture in
-`metaverse-engine/tests/spaces/` states on its first line what the compiler must
-report. The tool `metaverse-engine/core/refusals.coax` compiles each fixture and compares
+`metaverse/engine/tests/spaces/` states on its first line what the compiler must
+report. The tool `metaverse/engine/core/refusals.coax` compiles each fixture and compares
 the result.
 
 This fixture passes a grid point where a world point is required:
 
-<!-- source: metaverse-engine/tests/spaces/grid-as-world.coax fixture -->
+<!-- source: metaverse/engine/tests/spaces/grid-as-world.coax fixture -->
 ```jai
 #load "../../core/space.coax";
 f :: (l: Lens, g: GridPoint) -> Seen { return world_to_screen(l, g); }
@@ -268,12 +268,12 @@ main :: () {}
 ```
 
 ```text
-metaverse-engine/tests/spaces/grid-as-world.coax:4:66: error[E0317]: argument 2 of 'world_to_screen' is WorldPoint, given GridPoint
+metaverse/engine/tests/spaces/grid-as-world.coax:4:66: error[E0317]: argument 2 of 'world_to_screen' is WorldPoint, given GridPoint
 ```
 
 This fixture adds metres to grid units:
 
-<!-- source: metaverse-engine/tests/spaces/metres-plus-grid.coax fixture -->
+<!-- source: metaverse/engine/tests/spaces/metres-plus-grid.coax fixture -->
 ```jai
 #load "../../core/space.coax";
 f :: (a: WorldPoint, g: GridPoint) -> f32 { d := world_distance(a, a) + grid_distance(g, g); return d.value; }
@@ -281,7 +281,7 @@ main :: () {}
 ```
 
 ```text
-metaverse-engine/tests/spaces/metres-plus-grid.coax:4:71: error[E0822]: incompatible quantity operands: Quantity(Metre, f32) and Quantity(GridUnit, f32)
+metaverse/engine/tests/spaces/metres-plus-grid.coax:4:71: error[E0822]: incompatible quantity operands: Quantity(Metre, f32) and Quantity(GridUnit, f32)
   fix: write convert_unit(Metre, value) explicitly
 ```
 
@@ -297,29 +297,29 @@ There are six fixtures:
   reason; the control catches that.
 
 ```shell
-coax/web/tool.sh metaverse-engine/core/refusals.coax
+coax/web/tool.sh metaverse/engine/core/refusals.coax
 ```
 
 ```text
-ok   metaverse-engine/tests/spaces/grid-as-world.coax (E0317)
-ok   metaverse-engine/tests/spaces/local-as-world.coax (E0325)
-ok   metaverse-engine/tests/spaces/metres-plus-grid.coax (E0822)
-ok   metaverse-engine/tests/spaces/ok-every-space-by-name.coax (ok)
-ok   metaverse-engine/tests/spaces/screen-as-view.coax (E0317)
-ok   metaverse-engine/tests/spaces/world-as-view.coax (E0317)
+ok   metaverse/engine/tests/spaces/grid-as-world.coax (E0317)
+ok   metaverse/engine/tests/spaces/local-as-world.coax (E0325)
+ok   metaverse/engine/tests/spaces/metres-plus-grid.coax (E0822)
+ok   metaverse/engine/tests/spaces/ok-every-space-by-name.coax (ok)
+ok   metaverse/engine/tests/spaces/screen-as-view.coax (E0317)
+ok   metaverse/engine/tests/spaces/world-as-view.coax (E0317)
 6 fixtures, 6 held, 0 failed
 ```
 
 ## Checks
 
 ```shell
-coax/bin/coax test metaverse-engine/core/space.coax --library
-coax/bin/coax mutate metaverse-engine/core/space.coax
-coax/bin/coax test metaverse-engine/core/refusals.coax --library
-coax/bin/coax mutate metaverse-engine/core/refusals.coax
+coax/bin/coax test metaverse/engine/core/space.coax --library
+coax/bin/coax mutate metaverse/engine/core/space.coax
+coax/bin/coax test metaverse/engine/core/refusals.coax --library
+coax/bin/coax mutate metaverse/engine/core/refusals.coax
 ```
 
-The checks in `metaverse-engine/core/space.coax` cover:
+The checks in `metaverse/engine/core/space.coax` cover:
 
 - world arithmetic;
 - distances in their units, and the exact grid conversion;
@@ -328,8 +328,8 @@ The checks in `metaverse-engine/core/space.coax` cover:
 - the lens: ahead, right, up, a point exactly on the near plane, and points
   behind the camera.
 
-`coax mutate` kills 78 of 78 mutants of `metaverse-engine/core/space.coax`. It kills 47 of
-47 mutants of `metaverse-engine/core/refusals.coax`, whose checks read a fixture's
+`coax mutate` kills 78 of 78 mutants of `metaverse/engine/core/space.coax`. It kills 47 of
+47 mutants of `metaverse/engine/core/refusals.coax`, whose checks read a fixture's
 expectation and decide whether the compiler met it.
 
 ## The qualified boundary
@@ -371,11 +371,11 @@ pixels are separate qualifications in chapters 11 and 84.
 The realm migration ([chapter 64](ch064-every-realm-runs-on-the-metaverse-engine.md))
 replaces the older vector types behind the existing C interfaces:
 
-- `Point` in [metaverse-engine/core/points.coax](../../metaverse-engine/core/points.coax);
-- `Vec3` in [metaverse-engine/move/player.coax](../../metaverse-engine/move/player.coax);
+- `Point` in [metaverse/engine/core/points.coax](../../metaverse/engine/core/points.coax);
+- `Vec3` in [metaverse/engine/move/player.coax](../../metaverse/engine/move/player.coax);
 - the f64 `D3` type with a floating origin in
-  [metaverse-engine/physics/sim/rigid.coax](../../metaverse-engine/physics/sim/rigid.coax) and
-  [metaverse-engine/cam/spacecam.coax](../../metaverse-engine/cam/spacecam.coax). When these move, this
+  [metaverse/engine/physics/sim/rigid.coax](../../metaverse/engine/physics/sim/rigid.coax) and
+  [metaverse/engine/cam/spacecam.coax](../../metaverse/engine/cam/spacecam.coax). When these move, this
   module gains f64 spaces. These types and floating-origin arithmetic are
   outside this chapter's native f32 profile.
 

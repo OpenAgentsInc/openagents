@@ -72,7 +72,7 @@ layer. The page made two layers at a time, but both on its own thread, so the
 same thread changed nothing: 2, 4, 8 and 16 all took 2.2 to 2.4 s.
 
 **Everglade II waited behind its own first frame.** Its first frame plants the
-woods (`everglade/world/plant.coax`: 194,000 samples of the land) and takes
+woods (`metaverse/everglade/world/plant.coax`: 194,000 samples of the land) and takes
 1.8 to 1.9 s on the page's thread. The pack's 297 pages were fetched and
 inflated on the same thread, so they waited for it, and then took 1 s more.
 
@@ -127,7 +127,7 @@ without it.
 
 Since #13280 the browser's pack carries the woods by world cell, not as one record: see
 [One world in cells](one-world.md), "Paged by cell". The catalog's `P` lines now hold only the
-planting no cell carries, written by `everglade/model/tools/cell-pack.coax`. What follows is how
+planting no cell carries, written by `metaverse/everglade/model/tools/cell-pack.coax`. What follows is how
 it was until then, and is still how a pack with whole `P` lines is read.
 
 Everglade II's first frame planted the woods (`e2_plant`, 71,384 pieces from
@@ -174,7 +174,7 @@ rewrite.
   is unzipped. Everglade Experimental spends 0.5 s on its layers after
   `pack-buffers` (1.5 to 1.7 s in all, measured 2026-11-10 21:07); written
   first, they would be decoded while the 290 MB of vertices unzip. Two things
-  stand in the way. The format (`metaverse-engine/editor/pack.coax`, `#authority`) says
+  stand in the way. The format (`metaverse/engine/editor/pack.coax`, `#authority`) says
   the entries lie in table order, and its table puts the catalog, vertices and
   indices first, so a layers-first file is refused by `pack_read` (the page's
   legacy `unpack` and the Mac app read by offset and would take it). And the

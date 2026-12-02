@@ -10,9 +10,11 @@
 # A folder that has moved since says so in a line "# moved: OLD/ -> NEW/", and a
 # listed path under NEW/ must have been tracked there under OLD/.
 # moved: apps/aethyrforge-desktop/ -> apps/metaverse-engine-desktop/
-# moved: verse/ -> metaverse/
-# moved: aethyr/forge/ -> metaverse-engine/editor/
-# moved: aethyr/ -> metaverse-engine/
+# moved: verse/ -> metaverse/worlds/
+# moved: aethyr/forge/ -> metaverse/engine/editor/
+# moved: aethyr/ -> metaverse/engine/
+# moved: metaverse/ -> metaverse/worlds/
+# moved: metaverse-engine/ -> metaverse/engine/
 # moved: coder/tui/ -> openagents/workers/tests/
 # moved: coder/tui/ -> coder/tui/tests/
 # moved: tools/coax-nostr/ -> nostr/coax-nostr/
@@ -324,43 +326,43 @@ nostr/coax-nostr/signer-verification/test_compare.py
 nostr/coax-nostr/timing/browser.ts
 nostr/coax-nostr/zeroize/test_zeroize.py
 coax/tests/unicode-tools/tables.py
-metaverse/benchmarks/run.py
-metaverse/deadgears/bench.sh
-metaverse/deadgears/page-bench.sh
-metaverse/icecream/test.sh
-metaverse/icecream/tools/browser-trace.ts
-metaverse/icecream/tools/prefixes.py
-metaverse/test_guard_ai.sh
-metaverse/test_home.py
-metaverse/test_voice.sh
-metaverse/tools/check_haunt_doors.py
-metaverse/tools/pack_cast.py
-metaverse/tools/pack_grid.py
-metaverse/tools/pack_haunt.py
-metaverse/tools/pack_realm.py
-metaverse/tools/pack_sandbox.py
-metaverse/tools/people.py
-metaverse/tools/test_pack_style.py
-metaverse/voice-host/build.sh
-metaverse/voice-host/deploy.sh
-metaverse/voice-host/run.sh
-metaverse/voice-host/test.sh
+metaverse/worlds/benchmarks/run.py
+metaverse/worlds/deadgears/bench.sh
+metaverse/worlds/deadgears/page-bench.sh
+metaverse/worlds/icecream/test.sh
+metaverse/worlds/icecream/tools/browser-trace.ts
+metaverse/worlds/icecream/tools/prefixes.py
+metaverse/worlds/test_guard_ai.sh
+metaverse/worlds/test_home.py
+metaverse/worlds/test_voice.sh
+metaverse/worlds/tools/check_haunt_doors.py
+metaverse/worlds/tools/pack_cast.py
+metaverse/worlds/tools/pack_grid.py
+metaverse/worlds/tools/pack_haunt.py
+metaverse/worlds/tools/pack_realm.py
+metaverse/worlds/tools/pack_sandbox.py
+metaverse/worlds/tools/people.py
+metaverse/worlds/tools/test_pack_style.py
+metaverse/worlds/voice-host/build.sh
+metaverse/worlds/voice-host/deploy.sh
+metaverse/worlds/voice-host/run.sh
+metaverse/worlds/voice-host/test.sh
 
 # 2026-11-02: found by tools-check's first enforced run (release.sh) with neither a
 # Firm reason: line nor a place on this list; written after the 2026-10-30 rule or
 # missed by the first sweep. Each is ported, or gets a Firm reason: header and leaves.
 books/metaverse-engine/tools/move-from-psionic.py
-metaverse-engine/tests/check_collide.py
-metaverse-engine/tests/check_ground.sh
-metaverse-engine/tests/check_ground_contact.sh
-metaverse-engine/tests/check_ground_ray.sh
-metaverse-engine/tests/check_native_gameplay.py
-metaverse-engine/tests/check_render_native.py
-metaverse-engine/tests/check_walk.py
-metaverse-engine/tests/qualify_book.py
-metaverse-engine/tests/test_follower_hosts_tooling.py
-metaverse-engine/tests/test_native_gameplay_runner.py
-metaverse-engine/tests/test_qualify_book.py
+metaverse/engine/tests/check_collide.py
+metaverse/engine/tests/check_ground.sh
+metaverse/engine/tests/check_ground_contact.sh
+metaverse/engine/tests/check_ground_ray.sh
+metaverse/engine/tests/check_native_gameplay.py
+metaverse/engine/tests/check_render_native.py
+metaverse/engine/tests/check_walk.py
+metaverse/engine/tests/qualify_book.py
+metaverse/engine/tests/test_follower_hosts_tooling.py
+metaverse/engine/tests/test_native_gameplay_runner.py
+metaverse/engine/tests/test_qualify_book.py
 books/coax/capability-claims.py
 coax/lib/text/fixtures/regex_suite.py
 coax/tests/bounded.sh
@@ -472,18 +474,18 @@ psionic/web/book-search/receipt.py
 scripts/book_routes.py
 scripts/test_publish_coax_book.py
 scripts/tests/test_book_routes.py
-metaverse/benchmarks/loop.py
-metaverse/benchmarks/tails.py
-metaverse/benchmarks/test_tails.py
-metaverse/gpu/display.sh
-metaverse/gpu/frame-check.sh
-metaverse/gpu/light-check.sh
-metaverse/gpu/realm.sh
-metaverse/gpu/shader-check.sh
-metaverse/gpu/window.sh
-metaverse/kms/build.sh
-metaverse/kms/run.sh
-metaverse/native/build.sh
-metaverse/native/check.sh
-metaverse/native/musl-math.sh
+metaverse/worlds/benchmarks/loop.py
+metaverse/worlds/benchmarks/tails.py
+metaverse/worlds/benchmarks/test_tails.py
+metaverse/worlds/gpu/display.sh
+metaverse/worlds/gpu/frame-check.sh
+metaverse/worlds/gpu/light-check.sh
+metaverse/worlds/gpu/realm.sh
+metaverse/worlds/gpu/shader-check.sh
+metaverse/worlds/gpu/window.sh
+metaverse/worlds/kms/build.sh
+metaverse/worlds/kms/run.sh
+metaverse/worlds/native/build.sh
+metaverse/worlds/native/check.sh
+metaverse/worlds/native/musl-math.sh
 psionic/tests/check_draft_length.sh

@@ -1,7 +1,7 @@
 # The realm-script API
 
-Generated from `metaverse-engine/script/api-table.coax` by
-`coax/web/tool.sh metaverse-engine/tools/script-api.coax --write`. Do not edit: change the table.
+Generated from `metaverse/engine/script/api-table.coax` by
+`coax/web/tool.sh metaverse/engine/tools/script-api.coax --write`. Do not edit: change the table.
 
 A realm script calls the engine only through these. A read asks this tick's frame. A write changes
 running state of the thing the handler was called for, and is refused for any other thing. An engine

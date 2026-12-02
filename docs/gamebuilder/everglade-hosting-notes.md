@@ -9,11 +9,11 @@ any new world is made here. The code is in git history: `b30f4cb`, reverted by
 
 ## What worked
 
-- The realm builds from the pinned tree as a library (`metaverse/native/build.sh
+- The realm builds from the pinned tree as a library (`metaverse/worlds/native/build.sh
   everglade2`), with its eight shader pairs emitted for Metal and its pack's
   layers as GPU blocks (BC7 on the Mac, ASTC on iOS), for the Mac, the
   simulator and a device.
-- The app compiled the page host (`metaverse-engine/host/apple/PageHost.m`),
+- The app compiled the page host (`metaverse/engine/host/apple/PageHost.m`),
   the audio host and the deep-stack thread from the pinned tree, and drew the
   realm at 60 frames a second on both platforms, with sound, the site's room
   and touch controls.

@@ -3,7 +3,7 @@
 > **Status: partly implemented.** Every realm in `realms.json` is measured
 > the same way. [coax/web/realm-perf.coax](../../coax/web/realm-perf.coax)
 > times each one in headless Chrome at three sizes and judges every case by
-> one rule: [metaverse-engine/core/frame-report.coax](../../metaverse-engine/core/frame-report.coax), the
+> one rule: [metaverse/engine/core/frame-report.coax](../../metaverse/engine/core/frame-report.coax), the
 > 60 FPS rule and the frame statistics as one checked module, together with
 > the record of one frame's stages. Goldens compare each page's frame, read
 > back from the GPU, in 8 px blocks
@@ -51,7 +51,7 @@ it is the frame with at most k frames shorter than it and more than k at
 most as long. Counting both ways leaves no tie for a sort's comparison to
 round:
 
-<!-- source: metaverse-engine/core/frame-report.coax rule -->
+<!-- source: metaverse/engine/core/frame-report.coax rule -->
 ```jai
 FRAME_P95_MAX :: 17500;    // microseconds: the 95th percentile frame at most this
 FRAME_MAX :: 33000;        // and no frame longer than this
@@ -100,7 +100,7 @@ run is one of them.
 
 ## Every realm, three ways
 
-`coax/web/tool.sh realm-perf [BASE_URL]` reads `apps/metaverse-web/realms.json`
+`coax/web/tool.sh realm-perf [BASE_URL]` reads `metaverse/web/realms.json`
 and makes three cases for every open realm, listed or not:
 
 - 1440x900 at a device pixel ratio of 1;
@@ -215,9 +215,9 @@ staging before promoting a release.
   in headless Chrome. It compares the state byte for byte with the native
   defaults of its type, and every face global too
   ([chapter 3](ch003-state-starts-from-its-defaults.md)). On Linux, after
-  `apps/metaverse-web/build.sh`, it passes 27 states and 34 face globals.
+  `metaverse/web/build.sh`, it passes 27 states and 34 face globals.
 - **The GPU ledger.** A host asks
-  [metaverse-engine/render/registry.coax](../../metaverse-engine/render/registry.coax) before it makes a
+  [metaverse/engine/render/registry.coax](../../metaverse/engine/render/registry.coax) before it makes a
   buffer or a texture, and tells it when it destroys one. Each object has a
   slot and a generation, within 512 slots and 1 GiB. A handle to a released
   object, or to one from a lost device, is refused. The browser Grid and the
@@ -245,7 +245,7 @@ GPU. A report holds when every stage is a time, the steps are at most the
 8 a frame may run, and the stages leave at most 0.5 ms of the frame
 unaccounted:
 
-<!-- source: metaverse-engine/core/frame-report.coax report -->
+<!-- source: metaverse/engine/core/frame-report.coax report -->
 ```jai
 // One frame's own time (from the frame's start to its submit), in microseconds, by stage.
 FRAME_STAGES :: 4;
@@ -275,16 +275,16 @@ frame_report_ok :: (r: FrameReport) -> bool {
 
 ## The example
 
-[metaverse-engine/examples/profile-a-frame.coax](../../metaverse-engine/examples/profile-a-frame.coax)
+[metaverse/engine/examples/profile-a-frame.coax](../../metaverse/engine/examples/profile-a-frame.coax)
 judges three runs of 252 frames, runs a hitch and a 3 s stall through
 [chapter 1](ch001-a-frame-has-a-fixed-step.md)'s clock, checks two frame
 reports, and walks the Grid with a report kept for every frame, beside the
 same walk without:
 
-<!-- source: metaverse-engine/examples/profile-a-frame.coax example -->
+<!-- source: metaverse/engine/examples/profile-a-frame.coax example -->
 ```jai
 #load "../core/frame-report.coax";
-#load "../../metaverse/gridwalk.coax";
+#load "../../worlds/gridwalk.coax";
 #import "Basic";
 
 FRAMES :: 252;   // what a 4.2 s walk gives at 60 FPS (realm-perf's one round)
@@ -388,12 +388,12 @@ holds.
 
 ## Checks
 
-- `coax/bin/coax test metaverse-engine/core/frame-report.coax --library`: 4 of 4. The
+- `coax/bin/coax test metaverse/engine/core/frame-report.coax --library`: 4 of 4. The
   percentiles, late frames and the rule; the rule's edges (17.5 ms at the
   95th percentile and 33 ms at most hold, a microsecond more doesn't; a late
   frame is over 20 ms, not at it; rounding of the frame rate); a run of 100
   frames with no two alike, shuffled; and a frame's report.
-- `coax/bin/coax mutate metaverse-engine/core/frame-report.coax --library`: 86 mutants,
+- `coax/bin/coax mutate metaverse/engine/core/frame-report.coax --library`: 86 mutants,
   86 killed.
 - `coax/bin/coax test coax/web/realm-perf.coax --library`: 153 of 153,
   with the rule's checks now on `frame_stats`. A run longer than its
@@ -420,7 +420,7 @@ holds.
 
 ## What exists today
 
-- [metaverse-engine/core/frame-report.coax](../../metaverse-engine/core/frame-report.coax): the 60 FPS
+- [metaverse/engine/core/frame-report.coax](../../metaverse/engine/core/frame-report.coax): the 60 FPS
   rule, frame statistics and a frame's report.
 - [coax/web/realm-perf.coax](../../coax/web/realm-perf.coax): every realm's
   60 FPS cases, from `realms.json`.
@@ -433,7 +433,7 @@ holds.
 - [coax/web/host.js](../../coax/web/host.js): `?probe`, `at` and `do`.
 - [coax/web/state-defaults.coax](../../coax/web/state-defaults.coax): every
   engine's state from its defaults in the browser.
-- [metaverse-engine/render/registry.coax](../../metaverse-engine/render/registry.coax): the GPU ledger.
+- [metaverse/engine/render/registry.coax](../../metaverse/engine/render/registry.coax): the GPU ledger.
 - [docs/metaverse/analytics-events.md](../../docs/metaverse/analytics-events.md):
   what each realm records.
 - [coax/DEBUGGING.md](../../coax/DEBUGGING.md): native debugging and the

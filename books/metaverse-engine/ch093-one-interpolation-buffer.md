@@ -3,8 +3,8 @@
 > **Status: partly implemented.** The page keeps each remote entity's last 8
 > server states and draws it a delay behind the server clock, a delay that
 > adapts to how late and how irregular the frames are (#12706). The buffer is
-> the engine's since #13277: [metaverse-engine/net/interp.coax](../../metaverse-engine/net/interp.coax), with
-> Everglade's entity record beside it in `everglade/client/net-core.coax`. Since wire 3 every remote entity is drawn from this one buffer,
+> the engine's since #13277: [metaverse/engine/net/interp.coax](../../metaverse/engine/net/interp.coax), with
+> Everglade's entity record beside it in `metaverse/everglade/client/net-core.coax`. Since wire 3 every remote entity is drawn from this one buffer,
 > townsfolk included: 100 ms or more as jitter grows, velocity for
 > `NET_AHEAD` ms on a gap, then held. Townsfolk drawn walking in place fell
 > from 31-47% of their walking frames to 0% headless (#12783, commit
@@ -29,7 +29,7 @@ entity at the server time `now − delay`, between the two states that
 bracket it, the yaw turning the short way. Past the newest state, the
 entity goes on by its velocity for at most `NET_AHEAD` 150 ms, then holds.
 
-<!-- source: metaverse-engine/net/interp.coax interp-buffer -->
+<!-- source: metaverse/engine/net/interp.coax interp-buffer -->
 ```jai
 // A state into a ring holding n states, oldest first: one no newer than the newest replaces it. The
 // ring is the realm's (NET_RING long at most); the new count comes back.
@@ -124,7 +124,7 @@ buffer for townsfolk.
 The page's network checks run with Everglade's:
 
 ```shell
-coax/bin/coax test apps/metaverse-web/everglade5e.coax --only "net:"
+coax/bin/coax test metaverse/web/everglade5e.coax --only "net:"
 ```
 
 ## What is left

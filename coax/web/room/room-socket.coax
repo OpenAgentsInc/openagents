@@ -5,7 +5,7 @@
 // (ws:// and wss://, TLS through tls-native.c), so tool.sh links TLS for
 // these tools (the "tool.sh: tls" line below).
 // tool.sh: tls
-#run_steps 250000000;   // secp256k1's tables: the seat ticket's v5 check (metaverse-engine/session/seat-ticket.coax, #13260)
+#run_steps 250000000;   // secp256k1's tables: the seat ticket's v5 check (metaverse/engine/session/seat-ticket.coax, #13260)
 #import "Basic";
 #load "../../lib/net/relay_conn.coax";
 #load "../../lib/json/json.coax";
@@ -13,7 +13,7 @@
 #load "../../lib/sys/args.coax";
 #load "../../lib/sys/proc.coax";
 #load "room-ticket.coax";
-#load "../../../everglade/shared/everglade-wire.coax";   // an everglade check reads D as the page does (WireMirror)
+#load "../../../metaverse/everglade/shared/everglade-wire.coax";   // an everglade check reads D as the page does (WireMirror)
 
 cxproc_wall_us :: () -> int #foreign #effects(all);
 
@@ -144,7 +144,7 @@ rs_atan2 :: (y: f32, x: f32) -> f32 {
 // The classes a bot can say in its hello (fivebar.coax FB_CL_KIND, in order): bot K plays the K-th round.
 RS_CL_N :: 12;
 RS_CL_KIND :: [12] string.["srd-barbarian", "srd-bard", "srd-cleric", "srd-druid", "srd-fighter", "srd-monk", "srd-paladin", "srd-ranger", "srd-rogue", "srd-sorcerer", "srd-warlock", "srd-wizard"];
-// The path's middle at z (everglade/world/forest.coax e2_road_x and metaverse/character-glade.coax
+// The path's middle at z (metaverse/everglade/world/forest.coax e2_road_x and metaverse/worlds/character-glade.coax
 // cg_road_x, cg_path_x, cg_ramp, copied: the tools link no world), so a tool's players run along it (e2-restart-check.coax,
 // bots.coax).
 rs_ramp :: (a: f32, b: f32, x: f32) -> f32 { t := (x - a) / (b - a); t = ifx t < 0 then 0.0f32 else ifx t > 1 then 1.0f32 else t; return t * t * (3 - 2 * t); }

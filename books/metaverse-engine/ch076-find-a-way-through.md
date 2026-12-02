@@ -1,19 +1,19 @@
 # 76. Find a way through
 
 > **Status: partly implemented.** The walking grid is built and shared:
-> [metaverse-engine/world/nav/grid.coax](../../metaverse-engine/world/nav/grid.coax) holds a grid of any
+> [metaverse/engine/world/nav/grid.coax](../../metaverse/engine/world/nav/grid.coax) holds a grid of any
 > size up to 16,384 cells, eight-neighbour steps that never cut a blocked
 > corner, and Dijkstra flow fields with a fixed tie-break, bounded by a cost
 > and by a number of settled cells, with typed results. Its checks compare
 > every cell's cost, the order cells settle in and every next cell with a
 > brute-force oracle
-> ([metaverse-engine/tests/nav-oracle.coax](../../metaverse-engine/tests/nav-oracle.coax)), and
-> [metaverse-engine/tests/nav-deadgears.coax](../../metaverse-engine/tests/nav-deadgears.coax)
+> ([metaverse/engine/tests/nav-oracle.coax](../../metaverse/engine/tests/nav-oracle.coax)), and
+> [metaverse/engine/tests/nav-deadgears.coax](../../metaverse/engine/tests/nav-deadgears.coax)
 > shows that on Dead Gears' deck it gives the same costs, bit for bit, and
-> the same next cells as `metaverse/deadgears/arena.coax`. Dead Gears
+> the same next cells as `metaverse/worlds/deadgears/arena.coax`. Dead Gears
 > runs on the module; Everglade's townsfolk keep their
 > road graph and Hecate's Cemetery its garden paths
-> ([metaverse-engine/world/path-graph.coax](../../metaverse-engine/world/path-graph.coax)). Path graphs, following
+> ([metaverse/engine/world/path-graph.coax](../../metaverse/engine/world/path-graph.coax)). Path graphs, following
 > and crowd avoidance retain their separate adapter work. See [Still to do](#still-to-do).
 
 A character that walks to a place needs a route that avoids what it can't
@@ -42,7 +42,7 @@ so cell numbers run west to east and then south to north. The caller owns
 the storage: a walkable flag and a cost for each cell, and the search's
 heap and slot arrays. A grid has at most `NAV_GRID_MOST` cells.
 
-<!-- source: metaverse-engine/world/nav/grid.coax grid -->
+<!-- source: metaverse/engine/world/nav/grid.coax grid -->
 ```jai
 NAV_GRID_MOST :: 16384;       // cells a grid may have
 NAV_GRID_FAR :: 1000000.0;    // the cost of a cell the search never reached
@@ -65,7 +65,7 @@ A straight step costs one cell and a diagonal `NAV_GRID_DIAG` cells, Dead
 Gears' 1.4142135. A diagonal is refused when either cell it passes between
 is blocked, so a character's circle never clips a wall's corner:
 
-<!-- source: metaverse-engine/world/nav/grid.coax step -->
+<!-- source: metaverse/engine/world/nav/grid.coax step -->
 ```jai
 // The cell one step from c in direction k (0 to 7), or -1 when that leaves the grid, isn't
 // walkable, or is a diagonal past a blocked corner.
@@ -92,7 +92,7 @@ when it settles a cell beyond `max_cost`, leaving cells further away at
 Every step costs more than nothing, so a settled cell is never lowered
 again and needs no mark:
 
-<!-- source: metaverse-engine/world/nav/grid.coax flow -->
+<!-- source: metaverse/engine/world/nav/grid.coax flow -->
 ```jai
 // Fills cost with every cell's walking distance to `goal`. A cell settled beyond max_cost
 // ends the search, so cells further away keep NAV_GRID_FAR; after `steps` settled cells it
@@ -143,7 +143,7 @@ A character reads the field one cell at a time. It goes to the neighbour
 lowest on the field, the first of equals in direction order, so it keeps
 no route and can be restarted from anywhere:
 
-<!-- source: metaverse-engine/world/nav/grid.coax downhill -->
+<!-- source: metaverse/engine/world/nav/grid.coax downhill -->
 ```jai
 // The neighbour of c lowest on the field (the first of equals in direction order), or -1 when
 // none is lower than c.
@@ -163,7 +163,7 @@ next cell, or `no_way`. With no way, `nearest` names the reachable cell
 nearest to it, by squared cell distance and then by cell number, so a
 character can walk as near as it can get:
 
-<!-- source: metaverse-engine/world/nav/grid.coax way -->
+<!-- source: metaverse/engine/world/nav/grid.coax way -->
 ```jai
 NavWayStatus :: enum u8 { there; step; no_way; refused; }
 // From one cell: there (it is the goal), a step to `next`, or no way, with `nearest` the
@@ -243,14 +243,14 @@ nearer than cell 3 at 4.
 
 ## The example
 
-[metaverse-engine/examples/flow-round-a-wall.coax](../../metaverse-engine/examples/flow-round-a-wall.coax)
+[metaverse/engine/examples/flow-round-a-wall.coax](../../metaverse/engine/examples/flow-round-a-wall.coax)
 fills the field, prints every cell's cost row by row from the north, the
 first eight cells to settle and the way from cell 5. It then cuts a search
 short at 10 settled cells, bounds one by a cost of 2 m, walls cell 5 in and
 asks for three goals the field refuses: a wall cell and two cells off the
 grid.
 
-<!-- source: metaverse-engine/examples/flow-round-a-wall.coax example -->
+<!-- source: metaverse/engine/examples/flow-round-a-wall.coax example -->
 ```jai
 #load "../world/nav/grid.coax";
 #import "Basic";
@@ -322,7 +322,7 @@ is `cut`, and `nav_grid_way` refuses to read a field that isn't `ok`.
 
 ## Checks
 
-- `coax/bin/coax test metaverse-engine/world/nav/grid.coax --library`: 13 of 13. The step
+- `coax/bin/coax test metaverse/engine/world/nav/grid.coax --library`: 13 of 13. The step
   costs and the corner rule on the chapter's grid. Every goal on that grid
   against the oracle. 90 seeded grids up to 10 by 8 with a third of the
   cells blocked: every cost, every next cell and every nearest reachable
@@ -332,16 +332,16 @@ is `cut`, and `nav_grid_way` refuses to read a field that isn't `ok`.
   swaps moved it. The cost and step bounds, refusals of a bad grid, short
   storage and an unusable goal (nothing written), the largest grid, a cell
   from a point, and the typed ways.
-- `coax/bin/coax mutate metaverse-engine/world/nav/grid.coax --library --root-only`: 276
+- `coax/bin/coax mutate metaverse/engine/world/nav/grid.coax --library --root-only`: 276
   mutants, 276 killed.
-- `coax/bin/coax test metaverse-engine/tests/nav-deadgears.coax --library`: 33 of 33,
+- `coax/bin/coax test metaverse/engine/tests/nav-deadgears.coax --library`: 33 of 33,
   with Dead Gears' own checks. Dead Gears' `nav_flow_to` and `nav_downhill`
   call the module (#12854). On its deck (64 by 76 cells of 0.5 m, 11 boxes),
   for six goals, the field equals the private search it replaced, kept in the
   test as the trace, in all 4,864 cells, bit for bit, and so does every step
   and every next cell.
 
-The oracle in [metaverse-engine/tests/nav-oracle.coax](../../metaverse-engine/tests/nav-oracle.coax)
+The oracle in [metaverse/engine/tests/nav-oracle.coax](../../metaverse/engine/tests/nav-oracle.coax)
 shares no code with the module. It writes the step rules again and relaxes
 every step out of every cell until nothing changes (Bellman-Ford), with no
 heap and no order. It then sorts the reachable cells by cost and cell number
@@ -354,7 +354,7 @@ the costs a search lowers.
   it since #12854, and its private search is gone; `nav-deadgears.coax` keeps
   that search as the consumer's trace and holds the module to it. Everglade's townsfolk and guide, and Hecate's dog, use path
   graphs instead.
-- **Path graphs.** Today [metaverse-engine/world/path-graph.coax](../../metaverse-engine/world/path-graph.coax)
+- **Path graphs.** Today [metaverse/engine/world/path-graph.coax](../../metaverse/engine/world/path-graph.coax)
   holds them: nodes (x, z pairs) and links (two node numbers each), each
   link a strip `half` metres either side of its line. `costs` is Dijkstra
   over at most `MAX_NODES` (48) nodes, where a metre over grass costs
@@ -362,7 +362,7 @@ the costs a search lowers.
   from where a follower stands, and `metaverse_route_points` lists the whole
   route for a guide line. Everglade's streets (`EG_NODE_XZ`, `EG_LINK_AB`,
   `EG_PATH_HALF` 1.5 m) and its townsfolk (`everglade/legacy/v1/routines.coax`)
-  have their own. A shared `metaverse-engine/world/nav/graph.coax` with typed results and
+  have their own. A shared `metaverse/engine/world/nav/graph.coax` with typed results and
   the same tie-break is not built.
 - **Following and avoidance.** `metaverse_follower_step_among` walks at
   `FOLLOW_WALK` (2.6 m/s), runs at `FOLLOW_RUN` (5.2 m/s) beyond
@@ -371,7 +371,7 @@ the costs a search lowers.
   Separation between characters and a rule for two characters meeting in a
   narrow street are not built.
 - **Changes in the world.** Everglade's guide checks whether an edit, a
-  spell's wall or rubble touches a route (`everglade/npc/guide-route.coax`).
+  spell's wall or rubble touches a route (`metaverse/everglade/npc/guide-route.coax`).
   Marking the cells and links an edit covers, so only routes over them
   replan ([chapter 52](ch052-edit-a-realm-in-place.md)), is not built.
 - **Stuck characters.** A character that makes no progress for a stated time
@@ -379,27 +379,27 @@ the costs a search lowers.
 - **Replay in the browser.** The module runs natively in debug and release;
   a field built in Wasm and compared with native is not recorded.
 - **Other domains.** Swimming at half pace in water, as townsfolk do through
-  `metaverse/water-wade.coax`, and flying routes over roofs, as made-realm owls
+  `metaverse/worlds/water-wade.coax`, and flying routes over roofs, as made-realm owls
   do. Space navigation stays in [chapter 42](ch042-reach-a-moving-target.md).
 
 ## What exists today
 
-- [metaverse-engine/world/nav/grid.coax](../../metaverse-engine/world/nav/grid.coax): walking grids and flow
+- [metaverse/engine/world/nav/grid.coax](../../metaverse/engine/world/nav/grid.coax): walking grids and flow
   fields, with its oracle and the Dead Gears identity check.
-- [metaverse-engine/world/path-graph.coax](../../metaverse-engine/world/path-graph.coax): the path graph,
+- [metaverse/engine/world/path-graph.coax](../../metaverse/engine/world/path-graph.coax): the path graph,
   `metaverse_route_next` and `metaverse_route_points`.
-  [metaverse-engine/move/path-follower.coax](../../metaverse-engine/move/path-follower.coax): `Follower`,
+  [metaverse/engine/move/path-follower.coax](../../metaverse/engine/move/path-follower.coax): `Follower`,
   `metaverse_follower_step` and `metaverse_follower_step_among`.
-- [metaverse/deadgears/arena.coax](../../metaverse/deadgears/arena.coax): Dead
+- [metaverse/worlds/deadgears/arena.coax](../../metaverse/worlds/deadgears/arena.coax): Dead
   Gears' own walking grid (`NAV_CELL` 0.5 m, 64 × 76 cells, `NAV_CLEAR`
   0.38 m) and its three flow fields: to you, to where the support engineer
   heads, and to the reactor.
-- [everglade/world/plan.coax](../../everglade/world/plan.coax),
+- [metaverse/everglade/world/plan.coax](../../metaverse/everglade/world/plan.coax),
   routines.coax and
-  [guide-route.coax](../../everglade/npc/guide-route.coax): Everglade's
+  [guide-route.coax](../../metaverse/everglade/npc/guide-route.coax): Everglade's
   street graph, daily walks at `FOLK_WALK` (1.2 m/s), and the route a
   guard's directions describe.
-- [apps/metaverse-web/villa/villaguide.coax](../../apps/metaverse-web/villa/villaguide.coax):
+- [metaverse/web/villa/villaguide.coax](../../metaverse/web/villa/villaguide.coax):
   the way to your tombstone along the garden paths.
 - [docs/research/game-engine-systems.md](../../docs/research/game-engine-systems.md),
   section 38: the navigation inventory.
@@ -411,7 +411,7 @@ The chapter is done when:
 - Routes on a fixed graph match an independent shortest-path reference for
   every pair of nodes, including ties. (Done for grids: every cell and every
   goal on the chapter's grid, and every cell on 114 seeded grids.)
-- Dead Gears' flow-field check passes on `metaverse-engine/world/nav/grid.coax` with the
+- Dead Gears' flow-field check passes on `metaverse/engine/world/nav/grid.coax` with the
   same next cells, and its demo checks still pass. (The same fields and next
   cells are shown; Dead Gears doesn't call the module yet.)
 - Over a recorded minute, Hecate's dog never crosses a hedge or plot

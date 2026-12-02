@@ -2,9 +2,9 @@
   "schema": 1,
   "examples": [
     {
-      "source": "metaverse-engine/examples/a-flight-and-a-flower.coax",
+      "source": "metaverse/engine/examples/a-flight-and-a-flower.coax",
       "chapter": "books/metaverse-engine/ch078-cinematics-and-close-ups.md",
-      "stdout": "metaverse-engine/fixtures/a-flight-and-a-flower.out",
+      "stdout": "metaverse/engine/fixtures/a-flight-and-a-flower.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -12,9 +12,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/closeup-refuses-projection.coax",
+      "source": "metaverse/engine/examples/closeup-refuses-projection.coax",
       "chapter": "books/metaverse-engine/ch078-cinematics-and-close-ups.md",
-      "stdout": "metaverse-engine/fixtures/closeup-refuses-projection.out",
+      "stdout": "metaverse/engine/fixtures/closeup-refuses-projection.out",
       "exit_status": 2,
       "modes": [
         "debug",
@@ -22,9 +22,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/talk-and-replay.coax",
+      "source": "metaverse/engine/examples/talk-and-replay.coax",
       "chapter": "books/metaverse-engine/ch077-people-who-talk-back.md",
-      "stdout": "metaverse-engine/fixtures/talk-and-replay.out",
+      "stdout": "metaverse/engine/fixtures/talk-and-replay.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -32,9 +32,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/talk-refuses-empty-question.coax",
+      "source": "metaverse/engine/examples/talk-refuses-empty-question.coax",
       "chapter": "books/metaverse-engine/ch077-people-who-talk-back.md",
-      "stdout": "metaverse-engine/fixtures/talk-refuses-empty-question.out",
+      "stdout": "metaverse/engine/fixtures/talk-refuses-empty-question.out",
       "exit_status": 2,
       "modes": [
         "debug",
@@ -42,9 +42,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/power-boundaries.coax",
+      "source": "metaverse/engine/examples/power-boundaries.coax",
       "chapter": "books/metaverse-engine/ch005-replay-a-session-exactly.md",
-      "stdout": "metaverse-engine/fixtures/power-boundaries.out",
+      "stdout": "metaverse/engine/fixtures/power-boundaries.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -52,9 +52,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/frame-rates.coax",
+      "source": "metaverse/engine/examples/frame-rates.coax",
       "chapter": "books/metaverse-engine/ch001-a-frame-has-a-fixed-step.md",
-      "stdout": "metaverse-engine/fixtures/frame-rates.out",
+      "stdout": "metaverse/engine/fixtures/frame-rates.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -62,9 +62,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/jump-at-60.coax",
+      "source": "metaverse/engine/examples/jump-at-60.coax",
       "chapter": "books/metaverse-engine/ch001-a-frame-has-a-fixed-step.md",
-      "stdout": "metaverse-engine/fixtures/jump-at-60.out",
+      "stdout": "metaverse/engine/fixtures/jump-at-60.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -72,9 +72,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/feet-in-every-space.coax",
+      "source": "metaverse/engine/examples/feet-in-every-space.coax",
       "chapter": "books/metaverse-engine/ch002-spaces-and-units.md",
-      "stdout": "metaverse-engine/fixtures/feet-in-every-space.out",
+      "stdout": "metaverse/engine/fixtures/feet-in-every-space.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -82,9 +82,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/state-defaults.coax",
+      "source": "metaverse/engine/examples/state-defaults.coax",
       "chapter": "books/metaverse-engine/ch003-state-starts-from-its-defaults.md",
-      "stdout": "metaverse-engine/fixtures/state-defaults.out",
+      "stdout": "metaverse/engine/fixtures/state-defaults.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -92,9 +92,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/sound-from-numbers.coax",
+      "source": "metaverse/engine/examples/sound-from-numbers.coax",
       "chapter": "books/metaverse-engine/ch065-sound-from-numbers.md",
-      "stdout": "metaverse-engine/fixtures/sound-from-numbers.out",
+      "stdout": "metaverse/engine/fixtures/sound-from-numbers.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -102,9 +102,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/beat-grid.coax",
+      "source": "metaverse/engine/examples/beat-grid.coax",
       "chapter": "books/metaverse-engine/ch066-a-sequencer-on-the-beat-grid.md",
-      "stdout": "metaverse-engine/fixtures/beat-grid.out",
+      "stdout": "metaverse/engine/fixtures/beat-grid.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -112,9 +112,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/promo-epic.coax",
+      "source": "metaverse/engine/examples/promo-epic.coax",
       "chapter": "books/metaverse-engine/ch067-scores-mixing-and-a-soundtrack.md",
-      "stdout": "metaverse-engine/fixtures/promo-epic.out",
+      "stdout": "metaverse/engine/fixtures/promo-epic.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -122,9 +122,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/one-press.coax",
+      "source": "metaverse/engine/examples/one-press.coax",
       "chapter": "books/metaverse-engine/ch004-input-becomes-typed-actions.md",
-      "stdout": "metaverse-engine/fixtures/one-press.out",
+      "stdout": "metaverse/engine/fixtures/one-press.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -132,9 +132,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/replay-a-walk.coax",
+      "source": "metaverse/engine/examples/replay-a-walk.coax",
       "chapter": "books/metaverse-engine/ch005-replay-a-session-exactly.md",
-      "stdout": "metaverse-engine/fixtures/replay-a-walk.out",
+      "stdout": "metaverse/engine/fixtures/replay-a-walk.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -142,9 +142,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/born-and-gone.coax",
+      "source": "metaverse/engine/examples/born-and-gone.coax",
       "chapter": "books/metaverse-engine/ch006-entities-are-born-and-die.md",
-      "stdout": "metaverse-engine/fixtures/born-and-gone.out",
+      "stdout": "metaverse/engine/fixtures/born-and-gone.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -152,9 +152,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/four-questions.coax",
+      "source": "metaverse/engine/examples/four-questions.coax",
       "chapter": "books/metaverse-engine/ch007-ask-the-world-where-things-are.md",
-      "stdout": "metaverse-engine/fixtures/four-questions.out",
+      "stdout": "metaverse/engine/fixtures/four-questions.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -162,9 +162,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/push-out.coax",
+      "source": "metaverse/engine/examples/push-out.coax",
       "chapter": "books/metaverse-engine/ch008-ground-and-collision.md",
-      "stdout": "metaverse-engine/fixtures/push-out.out",
+      "stdout": "metaverse/engine/fixtures/push-out.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -172,9 +172,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/run-and-jump.coax",
+      "source": "metaverse/engine/examples/run-and-jump.coax",
       "chapter": "books/metaverse-engine/ch009-a-character-moves.md",
-      "stdout": "metaverse-engine/fixtures/run-and-jump.out",
+      "stdout": "metaverse/engine/fixtures/run-and-jump.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -182,9 +182,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/follow-a-wall.coax",
+      "source": "metaverse/engine/examples/follow-a-wall.coax",
       "chapter": "books/metaverse-engine/ch010-the-camera-follows.md",
-      "stdout": "metaverse-engine/fixtures/follow-a-wall.out",
+      "stdout": "metaverse/engine/fixtures/follow-a-wall.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -192,9 +192,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/one-camera-at-a-time.coax",
+      "source": "metaverse/engine/examples/one-camera-at-a-time.coax",
       "chapter": "books/metaverse-engine/ch010-the-camera-follows.md",
-      "stdout": "metaverse-engine/fixtures/one-camera-at-a-time.out",
+      "stdout": "metaverse/engine/fixtures/one-camera-at-a-time.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -202,9 +202,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/budget-a-frame.coax",
+      "source": "metaverse/engine/examples/budget-a-frame.coax",
       "chapter": "books/metaverse-engine/ch016-budgets-that-refuse.md",
-      "stdout": "metaverse-engine/fixtures/budget-a-frame.out",
+      "stdout": "metaverse/engine/fixtures/budget-a-frame.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -212,9 +212,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/feet-at-a-realm-boundary.coax",
+      "source": "metaverse/engine/examples/feet-at-a-realm-boundary.coax",
       "chapter": "books/metaverse-engine/ch002-spaces-and-units.md",
-      "stdout": "metaverse-engine/fixtures/feet-at-a-realm-boundary.out",
+      "stdout": "metaverse/engine/fixtures/feet-at-a-realm-boundary.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -222,9 +222,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/ground-and-contacts.coax",
+      "source": "metaverse/engine/examples/ground-and-contacts.coax",
       "chapter": "books/metaverse-engine/ch008-ground-and-collision.md",
-      "stdout": "metaverse-engine/fixtures/ground-and-contacts.out",
+      "stdout": "metaverse/engine/fixtures/ground-and-contacts.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -232,9 +232,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/tune-a-walk.coax",
+      "source": "metaverse/engine/examples/tune-a-walk.coax",
       "chapter": "books/metaverse-engine/ch009-a-character-moves.md",
-      "stdout": "metaverse-engine/fixtures/tune-a-walk.out",
+      "stdout": "metaverse/engine/fixtures/tune-a-walk.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -242,9 +242,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/admit-a-frame.coax",
+      "source": "metaverse/engine/examples/admit-a-frame.coax",
       "chapter": "books/metaverse-engine/ch011-the-wgsl-renderer.md",
-      "stdout": "metaverse-engine/fixtures/admit-a-frame.out",
+      "stdout": "metaverse/engine/fixtures/admit-a-frame.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -252,9 +252,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/shade-a-material.coax",
+      "source": "metaverse/engine/examples/shade-a-material.coax",
       "chapter": "books/metaverse-engine/ch012-materials.md",
-      "stdout": "metaverse-engine/fixtures/shade-a-material.out",
+      "stdout": "metaverse/engine/fixtures/shade-a-material.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -262,9 +262,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/light-a-frame.coax",
+      "source": "metaverse/engine/examples/light-a-frame.coax",
       "chapter": "books/metaverse-engine/ch013-light-and-shadow.md",
-      "stdout": "metaverse-engine/fixtures/light-a-frame.out",
+      "stdout": "metaverse/engine/fixtures/light-a-frame.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -272,9 +272,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/pose-a-ranger.coax",
+      "source": "metaverse/engine/examples/pose-a-ranger.coax",
       "chapter": "books/metaverse-engine/ch014-figures-and-animation.md",
-      "stdout": "metaverse-engine/fixtures/pose-a-ranger.out",
+      "stdout": "metaverse/engine/fixtures/pose-a-ranger.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -282,9 +282,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/focus-a-menu.coax",
+      "source": "metaverse/engine/examples/focus-a-menu.coax",
       "chapter": "books/metaverse-engine/ch015-ui-and-the-hud.md",
-      "stdout": "metaverse-engine/fixtures/focus-a-menu.out",
+      "stdout": "metaverse/engine/fixtures/focus-a-menu.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -292,9 +292,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/hold-to-talk.coax",
+      "source": "metaverse/engine/examples/hold-to-talk.coax",
       "chapter": "books/metaverse-engine/ch069-voices-in-a-realm.md",
-      "stdout": "metaverse-engine/fixtures/hold-to-talk.out",
+      "stdout": "metaverse/engine/fixtures/hold-to-talk.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -302,9 +302,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/read-a-realm.coax",
+      "source": "metaverse/engine/examples/read-a-realm.coax",
       "chapter": "books/metaverse-engine/ch051-a-realm-is-a-document.md",
-      "stdout": "metaverse-engine/fixtures/read-a-realm.out",
+      "stdout": "metaverse/engine/fixtures/read-a-realm.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -312,9 +312,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/edit-a-realm.coax",
+      "source": "metaverse/engine/examples/edit-a-realm.coax",
       "chapter": "books/metaverse-engine/ch052-edit-a-realm-in-place.md",
-      "stdout": "metaverse-engine/fixtures/edit-a-realm.out",
+      "stdout": "metaverse/engine/fixtures/edit-a-realm.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -322,9 +322,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/bring-in-assets.coax",
+      "source": "metaverse/engine/examples/bring-in-assets.coax",
       "chapter": "books/metaverse-engine/ch053-bring-in-assets.md",
-      "stdout": "metaverse-engine/fixtures/bring-in-assets.out",
+      "stdout": "metaverse/engine/fixtures/bring-in-assets.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -332,9 +332,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/publish-a-realm.coax",
+      "source": "metaverse/engine/examples/publish-a-realm.coax",
       "chapter": "books/metaverse-engine/ch054-publish-a-realm.md",
-      "stdout": "metaverse-engine/fixtures/publish-a-realm.out",
+      "stdout": "metaverse/engine/fixtures/publish-a-realm.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -342,9 +342,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/fork-a-realm.coax",
+      "source": "metaverse/engine/examples/fork-a-realm.coax",
       "chapter": "books/metaverse-engine/ch055-fork-a-realm.md",
-      "stdout": "metaverse-engine/fixtures/fork-a-realm.out",
+      "stdout": "metaverse/engine/fixtures/fork-a-realm.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -352,9 +352,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/walk-the-grid.coax",
+      "source": "metaverse/engine/examples/walk-the-grid.coax",
       "chapter": "books/metaverse-engine/ch056-the-grid.md",
-      "stdout": "metaverse-engine/fixtures/walk-the-grid.out",
+      "stdout": "metaverse/engine/fixtures/walk-the-grid.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -362,9 +362,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/save-and-come-back.coax",
+      "source": "metaverse/engine/examples/save-and-come-back.coax",
       "chapter": "books/metaverse-engine/ch081-save-and-come-back.md",
-      "stdout": "metaverse-engine/fixtures/save-and-come-back.out",
+      "stdout": "metaverse/engine/fixtures/save-and-come-back.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -372,9 +372,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/scatter-from-a-seed.coax",
+      "source": "metaverse/engine/examples/scatter-from-a-seed.coax",
       "chapter": "books/metaverse-engine/ch080-terrain-and-scatter-from-a-seed.md",
-      "stdout": "metaverse-engine/fixtures/scatter-from-a-seed.out",
+      "stdout": "metaverse/engine/fixtures/scatter-from-a-seed.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -382,9 +382,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/profile-a-frame.coax",
+      "source": "metaverse/engine/examples/profile-a-frame.coax",
       "chapter": "books/metaverse-engine/ch083-inspect-and-profile-a-running-realm.md",
-      "stdout": "metaverse-engine/fixtures/profile-a-frame.out",
+      "stdout": "metaverse/engine/fixtures/profile-a-frame.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -392,9 +392,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/one-walk-every-realm.coax",
+      "source": "metaverse/engine/examples/one-walk-every-realm.coax",
       "chapter": "books/metaverse-engine/ch064-every-realm-runs-on-the-metaverse-engine.md",
-      "stdout": "metaverse-engine/fixtures/one-walk-every-realm.out",
+      "stdout": "metaverse/engine/fixtures/one-walk-every-realm.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -402,9 +402,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/watch-and-follow.coax",
+      "source": "metaverse/engine/examples/watch-and-follow.coax",
       "chapter": "books/metaverse-engine/ch075-creatures-that-follow-and-watch.md",
-      "stdout": "metaverse-engine/fixtures/watch-and-follow.out",
+      "stdout": "metaverse/engine/fixtures/watch-and-follow.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -412,9 +412,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/flow-round-a-wall.coax",
+      "source": "metaverse/engine/examples/flow-round-a-wall.coax",
       "chapter": "books/metaverse-engine/ch076-find-a-way-through.md",
-      "stdout": "metaverse-engine/fixtures/flow-round-a-wall.out",
+      "stdout": "metaverse/engine/fixtures/flow-round-a-wall.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -422,9 +422,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/scene-three-shapes.coax",
+      "source": "metaverse/engine/examples/scene-three-shapes.coax",
       "chapter": "books/metaverse-engine/ch017-a-scene-owns-the-state.md",
-      "stdout": "metaverse-engine/fixtures/scene-three-shapes.out",
+      "stdout": "metaverse/engine/fixtures/scene-three-shapes.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -432,9 +432,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/read-an-ephemeris.coax",
+      "source": "metaverse/engine/examples/read-an-ephemeris.coax",
       "chapter": "books/metaverse-engine/ch039-ephemerides-time-scales-and-frames.md",
-      "stdout": "metaverse-engine/fixtures/read-an-ephemeris.out",
+      "stdout": "metaverse/engine/fixtures/read-an-ephemeris.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -442,9 +442,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/spin-rigid-bodies.coax",
+      "source": "metaverse/engine/examples/spin-rigid-bodies.coax",
       "chapter": "books/metaverse-engine/ch018-rigid-bodies-and-time-steps.md",
-      "stdout": "metaverse-engine/fixtures/spin-rigid-bodies.out",
+      "stdout": "metaverse/engine/fixtures/spin-rigid-bodies.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -452,9 +452,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/find-candidate-pairs.coax",
+      "source": "metaverse/engine/examples/find-candidate-pairs.coax",
       "chapter": "books/metaverse-engine/ch020-find-the-pairs-that-might-touch.md",
-      "stdout": "metaverse-engine/fixtures/find-candidate-pairs.out",
+      "stdout": "metaverse/engine/fixtures/find-candidate-pairs.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -462,9 +462,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/find-where-they-touch.coax",
+      "source": "metaverse/engine/examples/find-where-they-touch.coax",
       "chapter": "books/metaverse-engine/ch021-find-where-they-touch.md",
-      "stdout": "metaverse-engine/fixtures/find-where-they-touch.out",
+      "stdout": "metaverse/engine/fixtures/find-where-they-touch.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -472,9 +472,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/particle-neighbors.coax",
+      "source": "metaverse/engine/examples/particle-neighbors.coax",
       "chapter": "books/metaverse-engine/ch023-particles-and-their-neighbors.md",
-      "stdout": "metaverse-engine/fixtures/particle-neighbors.out",
+      "stdout": "metaverse/engine/fixtures/particle-neighbors.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -482,9 +482,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/rope-and-cloth.coax",
+      "source": "metaverse/engine/examples/rope-and-cloth.coax",
       "chapter": "books/metaverse-engine/ch025-cloth-and-rope-from-constraints.md",
-      "stdout": "metaverse-engine/fixtures/rope-and-cloth.out",
+      "stdout": "metaverse/engine/fixtures/rope-and-cloth.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -492,9 +492,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/water-column.coax",
+      "source": "metaverse/engine/examples/water-column.coax",
       "chapter": "books/metaverse-engine/ch024-liquids-from-particles.md",
-      "stdout": "metaverse-engine/fixtures/water-column.out",
+      "stdout": "metaverse/engine/fixtures/water-column.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -502,9 +502,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/smoke-and-vortex.coax",
+      "source": "metaverse/engine/examples/smoke-and-vortex.coax",
       "chapter": "books/metaverse-engine/ch028-smoke-on-a-grid.md",
-      "stdout": "metaverse-engine/fixtures/smoke-and-vortex.out",
+      "stdout": "metaverse/engine/fixtures/smoke-and-vortex.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -512,9 +512,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/sand-and-jelly.coax",
+      "source": "metaverse/engine/examples/sand-and-jelly.coax",
       "chapter": "books/metaverse-engine/ch026-sand-snow-and-clay-on-a-grid.md",
-      "stdout": "metaverse-engine/fixtures/sand-and-jelly.out",
+      "stdout": "metaverse/engine/fixtures/sand-and-jelly.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -522,9 +522,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/resource-stream-parity.coax",
+      "source": "metaverse/engine/examples/resource-stream-parity.coax",
       "chapter": "books/metaverse-engine/ch016-budgets-that-refuse.md",
-      "stdout": "metaverse-engine/fixtures/resource-stream-parity.out",
+      "stdout": "metaverse/engine/fixtures/resource-stream-parity.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -532,9 +532,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/resource-cost-parity.coax",
+      "source": "metaverse/engine/examples/resource-cost-parity.coax",
       "chapter": "books/metaverse-engine/ch016-budgets-that-refuse.md",
-      "stdout": "metaverse-engine/fixtures/resource-cost-parity.out",
+      "stdout": "metaverse/engine/fixtures/resource-cost-parity.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -542,9 +542,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/query-world.coax",
+      "source": "metaverse/engine/examples/query-world.coax",
       "chapter": "books/metaverse-engine/ch007-ask-the-world-where-things-are.md",
-      "stdout": "metaverse-engine/fixtures/query-world.out",
+      "stdout": "metaverse/engine/fixtures/query-world.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -552,9 +552,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/transport-cost-parity.coax",
+      "source": "metaverse/engine/examples/transport-cost-parity.coax",
       "chapter": "books/metaverse-engine/ch016-budgets-that-refuse.md",
-      "stdout": "metaverse-engine/fixtures/transport-cost-parity.out",
+      "stdout": "metaverse/engine/fixtures/transport-cost-parity.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -562,9 +562,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/one-world.coax",
+      "source": "metaverse/engine/examples/one-world.coax",
       "chapter": "books/metaverse-engine/ch103-one-world.md",
-      "stdout": "metaverse-engine/fixtures/one-world.out",
+      "stdout": "metaverse/engine/fixtures/one-world.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -572,9 +572,9 @@
       ]
     },
     {
-      "source": "metaverse-engine/examples/part12-server-scene.coax",
+      "source": "metaverse/engine/examples/part12-server-scene.coax",
       "chapter": "books/metaverse-engine/ch086-one-server-owns-the-scene.md",
-      "stdout": "metaverse-engine/fixtures/part12-server-scene.out",
+      "stdout": "metaverse/engine/fixtures/part12-server-scene.out",
       "exit_status": 0,
       "modes": [
         "debug",
@@ -584,12 +584,12 @@
   ],
   "libraries": [
     {
-      "source": "metaverse-engine/examples/ple-data-hall.coax",
+      "source": "metaverse/engine/examples/ple-data-hall.coax",
       "kind": "native-library",
       "chapter": "books/metaverse-engine/ch053-bring-in-assets.md",
-      "consumer": "metaverse-engine/import/ple-scene-out.coax",
+      "consumer": "metaverse/engine/import/ple-scene-out.coax",
       "evidence": [
-        "metaverse-engine/import/ple-scene.coax"
+        "metaverse/engine/import/ple-scene.coax"
       ]
     }
   ]

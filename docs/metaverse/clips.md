@@ -54,7 +54,7 @@ realm, a feature being shown off, or a moment a player really had.
 
 ## Staged demos
 
-- **Grid Crowd** (`/demos/grid-crowd?stage=crowd`, `apps/metaverse-web/gridcrowd.coax`):
+- **Grid Crowd** (`/demos/grid-crowd?stage=crowd`, `metaverse/web/gridcrowd.coax`):
   380 characters: 260 players from Cast.bin sprint (and hop) across the Grid
   into the Everglade gate while 120 Grid robots stand along the way and round
   the gate watching, under a high-wide-then-drift camera. Each player gets a
@@ -68,7 +68,7 @@ realm, a feature being shown off, or a moment a player really had.
   coax/web/tool.sh clip "http://127.0.0.1:8800/demos/grid-crowd?stage=crowd" ~/Desktop/verse-crowd-portal.mp4 --size 1920x1080 --seconds 18 --skip 2
   ```
 
-- **Speedrun HUD** (`/demos/speedrun-hud?stage=NAME`, `apps/metaverse-web/speedrunhud.coax`):
+- **Speedrun HUD** (`/demos/speedrun-hud?stage=NAME`, `metaverse/web/speedrunhud.coax`):
   Expanse-style HUD consoles over a dim Grid floor, one for each beat of the
   speedrun pitch video (`ident`, `years`, `coax`, `wallet`, `compute`, `cost`,
   `pipeline`, `hub`, `realms`, `identity`, `open`, `timeline`, `rules`,
@@ -76,7 +76,7 @@ realm, a feature being shown off, or a moment a player really had.
   Lightning and Wavelength payment storm), `reed` and `fleet`. The
   `frame_meteor`, `frame_grid` and `frame_play` stages are overlays for
   `labs cut over=`: black, with the middle 60% left clear. Instruments come
-  from `metaverse-engine/ui/draw.coax`. Frames draw in, labels decipher and settle, and
+  from `metaverse/engine/ui/draw.coax`. Frames draw in, labels decipher and settle, and
   packets travel the links. Everything stays above y=900 so captions fit
   underneath. Stepped on whole ticks, so the frames are the same every time.
 
@@ -85,7 +85,7 @@ realm, a feature being shown off, or a moment a player really had.
   ```
 
 - **Darian Odiodei** (`/worlds/everglade?stage=darian` or `?stage=darian-15`,
-  `apps/metaverse-web/old/v1/everglade-raid-preview.coax`): while the Cultist Raid's
+  `metaverse/web/old/v1/everglade-raid-preview.coax`): while the Cultist Raid's
   leader is drawn, the camera stands 4 m (or 15 m) off his left side, looking
   at him and his staff. It works in the offline preview (`&raid=preview`) and
   in a room with the raid running (`&relay=...&room=...`). Until he is drawn,
@@ -99,8 +99,8 @@ realm, a feature being shown off, or a moment a player really had.
   `house-cottage`, `house-timber`, `house-stone`, `house-row`; Episode 293, #13107): one house
   builds on the open grass at (-60, -38), south of the glade's village, from its bare site to finished, drawn by the build sites
   at any progress (#13106), with no HUD. The game layer
-  (`everglade/world/housewright-stage.coax`) holds each shot's progress keys, its camera track
-  (`metaverse-engine/cam/track.coax`) and its sky clock. The sun moves over the build: the stone cottage
+  (`metaverse/everglade/world/housewright-stage.coax`) holds each shot's progress keys, its camera track
+  (`metaverse/engine/cam/track.coax`) and its sky clock. The sun moves over the build: the stone cottage
   passes a full day and night. The corner shows the speed (the tier's workdays over the clip) and
   the workday. Under the house, the text gives its starting materials and its work. `house-row`
   stands the five finished houses small to large, with the tool that unlocks each under it. The
@@ -115,14 +115,14 @@ realm, a feature being shown off, or a moment a player really had.
 ## Native film frames
 
 A realm that runs natively renders a clip without Chrome: `vk-realm`
-(`metaverse/gpu/vk-realm.c`) steps it headless, and writes every frame in a
+(`metaverse/worlds/gpu/vk-realm.c`) steps it headless, and writes every frame in a
 range as it was drawn, at a film rate (#13003, phase F0 of
 [film mode](../research/vork/2026-11-07-desktop-film-renderer.md)):
 
 ```sh
 ./vk-realm DRAWDIR GIVEN... --size 1920x1080 --headless 300 --fps 24 \
   --frames-dir OUT --film-start 48 --film-end 287 [--facts STAGE.facts] [--replay ROOM.log] [--keys F:KEY:DOWN,...]
-coax/web/tool.sh metaverse-engine/tools/film-frames.coax OUT --out OUT/film.mp4 [--audio MIX.wav]
+coax/web/tool.sh metaverse/engine/tools/film-frames.coax OUT --out OUT/film.mp4 [--audio MIX.wav]
 ```
 
 `--fps N` advances each frame 1/N s through the realm's own fixed step and
@@ -140,7 +140,7 @@ vendors.
 ### The film profile
 
 Each written frame can instead be the average of N samples (#13004, phase
-F1; the record and its checks are `metaverse-engine/render/film.coax`):
+F1; the record and its checks are `metaverse/engine/render/film.coax`):
 
 ```sh
 ./vk-realm DRAWDIR GIVEN... --size 1920x1080 --headless 300 --fps 24 \
@@ -173,13 +173,13 @@ shutter and f/2.8 took 1.6 to 2.0 s a frame (85cfc9d1b1's producer).
 ### EXR layers
 
 `film-frames.coax OUT --exr` also writes `OUT/exr/fNNNNN.exr` (#13005, phase
-F2): one OpenEXR file a frame, written by `metaverse-engine/render/exr.coax`. Each file is
+F2): one OpenEXR file a frame, written by `metaverse/engine/render/exr.coax`. Each file is
 single-part scanline, ZIP compression (zlib over 16 lines, from
 `coax/lib/image/deflate.coax`), half channels, scene-linear and
 premultiplied. The screen target is `R`, `G`, `B`, `A`; any other target K is
 `targetK.R` and so on. ffmpeg's EXR decoder reads the files.
-`metaverse-engine/render/exr.coax` also reads any channel back as f32, for `labs cut`.
-`metaverse-engine/tests/exr_oracle.py` decodes the files on its own and checks every
+`metaverse/engine/render/exr.coax` also reads any channel back as f32, for `labs cut`.
+`metaverse/engine/tests/exr_oracle.py` decodes the files on its own and checks every
 value bit for bit: run it bare for the sample files, or with `--frame
 FRAME.rgba16f FILE.exr` for a film frame. A 1920x1080 Everglade frame
 writes in under a second and takes 4.4 MB; its raw halves take 16.6 MB.

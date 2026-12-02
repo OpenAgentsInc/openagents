@@ -1,8 +1,8 @@
 # 65. Sound from numbers: oscillators and envelopes
 
-> Module: [metaverse-engine/audio/synth.coax](../../metaverse-engine/audio/synth.coax). Checks:
-> `coax/bin/coax test metaverse-engine/audio/synth.coax --library` (20 checks) and
-> `coax/bin/coax mutate metaverse-engine/audio/synth.coax --library` (254 mutants: 237
+> Module: [metaverse/engine/audio/synth.coax](../../metaverse/engine/audio/synth.coax). Checks:
+> `coax/bin/coax test metaverse/engine/audio/synth.coax --library` (20 checks) and
+> `coax/bin/coax mutate metaverse/engine/audio/synth.coax --library` (254 mutants: 237
 > killed, 17 marked equivalent, 0 survivors).
 
 A realm needs sound that is the same every time it runs. A soundtrack that
@@ -52,7 +52,7 @@ An oscillator maps a phase to a sample. The saw is the phase's top 17 bits,
 shifted to be centered on zero. The square is full scale for the first half
 of the cycle and negative full scale for the second half.
 
-<!-- source: metaverse-engine/audio/synth.coax saw -->
+<!-- source: metaverse/engine/audio/synth.coax saw -->
 ```jai
 au_saw :: (p: int) -> int { return (p >> 15) - AU_ONE; }
 au_square :: (p: int) -> int { return ifx p < AU_CYCLE / 2 then AU_ONE else -AU_ONE; }
@@ -63,7 +63,7 @@ other three quarters. The coefficients are fitted by least squares with the
 constraint `a + b + c = 1`, so the sine is exactly full scale at a quarter
 cycle. The largest error against `sin` is 1.04 × 10⁻⁴ of full scale.
 
-<!-- source: metaverse-engine/audio/synth.coax sine -->
+<!-- source: metaverse/engine/audio/synth.coax sine -->
 ```jai
 AU_SIN_A :: 102914; AU_SIN_B :: -42081; AU_SIN_C :: 4703;
 au_sine :: (p: int) -> int {
@@ -88,7 +88,7 @@ the same sequence on every run. A zero seed would stay zero, so
 `au_noise(0)` takes the fixed seed `AU_NOISE_SEED` instead. The module never
 reads a clock.
 
-<!-- source: metaverse-engine/audio/synth.coax noise -->
+<!-- source: metaverse/engine/audio/synth.coax noise -->
 ```jai
 au_noise_next :: (n: Noise) -> Noise {
   x := n.state;
@@ -120,7 +120,7 @@ held `held` samples:
 The release starts from the gate's level, not from the sustain level, so a
 note released during its attack doesn't jump.
 
-<!-- source: metaverse-engine/audio/synth.coax adsr -->
+<!-- source: metaverse/engine/audio/synth.coax adsr -->
 ```jai
 au_adsr_level :: (e: Adsr, held: int, i: int) -> int {
   if i < 0 { return 0; }   // mutant: equivalent (i <= 0 and i < 1 add only i == 0, where the gate is 0 too)
@@ -141,7 +141,7 @@ the level halves after 693 samples for a `tau` of 1,000, within 0.2%.
 `au_pole` is the one-pole lowpass filter `y ← y + c(x − y)`. A small `c`
 removes more of the high frequencies.
 
-<!-- source: metaverse-engine/audio/synth.coax decay -->
+<!-- source: metaverse/engine/audio/synth.coax decay -->
 ```jai
 au_decay_rate :: (tau: int) -> int { return AU_Q30 - AU_Q30 / au_max(1, tau); }
 au_decay_step :: (level: int, rate: int) -> int { return level * rate / AU_Q30; }
@@ -161,7 +161,7 @@ two gains stays at full power. At the center, both gains are 46,344
 (0.7072). The check `constant-power pan` confirms the power within 0.04% at
 41 positions.
 
-<!-- source: metaverse-engine/audio/synth.coax pan -->
+<!-- source: metaverse/engine/audio/synth.coax pan -->
 ```jai
 au_pan :: (pan: int) -> Pan {
   p := au_clamp(pan, -AU_PAN_WIDE, AU_PAN_WIDE);
@@ -179,7 +179,7 @@ decreases. Dividing by the curve's value at the drive maps full scale in to
 full scale out. At the scores' drive of 1.3, a quarter of full scale comes
 out as 23,375, about 0.357.
 
-<!-- source: metaverse-engine/audio/synth.coax saturate -->
+<!-- source: metaverse/engine/audio/synth.coax saturate -->
 ```jai
 au_tanh :: (u: int) -> int {
   if u < 0 { return -au_tanh(-u); }
@@ -201,11 +201,11 @@ scale.
 ## Run it
 
 The example
-[`metaverse-engine/examples/sound-from-numbers.coax`](../../metaverse-engine/examples/sound-from-numbers.coax)
+[`metaverse/engine/examples/sound-from-numbers.coax`](../../metaverse/engine/examples/sound-from-numbers.coax)
 prints A4's phase step, each oscillator at four phases, an envelope, five pan
 positions, four noise values, and the saturation curve:
 
-<!-- source: metaverse-engine/examples/sound-from-numbers.coax example -->
+<!-- source: metaverse/engine/examples/sound-from-numbers.coax example -->
 ```jai
 // A4 at 44.1 kHz: its phase step, one cycle of each oscillator at four points, an
 // envelope's shape, pan gains, seeded noise and the saturation curve. Every value is an
@@ -233,7 +233,7 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run metaverse-engine/examples/sound-from-numbers.coax
+coax/bin/coax run metaverse/engine/examples/sound-from-numbers.coax
 ```
 
 ```text
@@ -254,7 +254,7 @@ saturate at drive 1.3: 0 23375 42918 56846 65536
 
 The book checker runs it in debug and release builds and compares both
 transcripts byte for byte with
-[`metaverse-engine/fixtures/sound-from-numbers.out`](../../metaverse-engine/fixtures/sound-from-numbers.out).
+[`metaverse/engine/fixtures/sound-from-numbers.out`](../../metaverse/engine/fixtures/sound-from-numbers.out).
 
 ## The checks
 

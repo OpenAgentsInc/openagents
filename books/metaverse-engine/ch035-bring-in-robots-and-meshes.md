@@ -67,7 +67,7 @@ remain required for physical imports; a visual exchange does not pass them.
 
 ## What it builds
 
-- `metaverse-engine/physics/sim/import/`: URDF and MJCF readers, mesh readers,
+- `metaverse/engine/physics/sim/import/`: URDF and MJCF readers, mesh readers,
   validators, decomposition and tetrahedralization, asset writer.
 - The Panda and a quadruped imported and checked.
 

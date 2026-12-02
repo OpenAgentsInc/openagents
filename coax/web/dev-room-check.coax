@@ -1,6 +1,6 @@
 // A plain dev server gives room-backed pages their room, and a page with no room says so (#13589).
 //   coax/web/tool.sh dev-room-check [--page PORT]
-// Starts coax/web/serve.sh apps/metaverse-web on PORT (default 8977) with a throwaway database and
+// Starts coax/web/serve.sh metaverse/web on PORT (default 8977) with a throwaway database and
 // no Coder, then, in headless Chrome (coax/web/tool.sh shot):
 //   1. /worlds/archery-range with no query string sits in the room serve.sh started, and Attack (7)
 //      looses an arrow the room counts: the tally's shots go up.
@@ -87,7 +87,7 @@ tool_main :: () -> int #export_c #effects(all) {
   if sn <= 0 || sn > sb.count { tool_errln("dev-room-check: can't find this tool's own path"); return 1; }
   root := dr_root(cast(string) sb[0..<sn]);
   serve: [1] Dr; dr_s(serve[..], root); dr_s(serve[..], "/coax/web/serve.sh");
-  app: [1] Dr; dr_s(app[..], root); dr_s(app[..], "/apps/metaverse-web");
+  app: [1] Dr; dr_s(app[..], root); dr_s(app[..], "/metaverse/web");
   listen: [1] Dr; dr_s(listen[..], "127.0.0.1:"); dr_i(listen[..], port);
   h := proc_new();
   if h < 0 { tool_errln("dev-room-check: can't start serve.sh"); return 1; }

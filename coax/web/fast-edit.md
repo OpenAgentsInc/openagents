@@ -18,16 +18,16 @@ Run these commands from an isolated repository worktree. Use the qualified
 On coderos-4080, run builds at nice 15 and keep each command under 15 minutes.
 
 ```sh
-session="$PWD/apps/metaverse-web/build/fast-edit"
+session="$PWD/metaverse/web/build/fast-edit"
 coax/web/tool.sh fast-edit prepare "$session"
 COAX_FAST_EDIT="$session" coax/web/room/build.sh "$session/room"
 COAX_FAST_EDIT="$session" COAXIAL_MODE=dev \
-  coax/web/wasm.sh apps/metaverse-web/everglade5e.coax \
-  apps/metaverse-web/everglade5e-face.c \
-  apps/metaverse-web/build/everglade5e.wasm \
-  everglade/shared/everglade-step.coax metaverse/grid.coax \
-  everglade/world/river.coax everglade/npc/guard-guide-policy.coax \
-  apps/metaverse-web/old/v1/everglade5e-rules.coax
+  coax/web/wasm.sh metaverse/web/everglade5e.coax \
+  metaverse/web/everglade5e-face.c \
+  metaverse/web/build/everglade5e.wasm \
+  metaverse/everglade/shared/everglade-step.coax metaverse/worlds/grid.coax \
+  metaverse/everglade/world/river.coax metaverse/everglade/npc/guard-guide-policy.coax \
+  metaverse/web/old/v1/everglade5e-rules.coax
 ```
 
 Preparation seals the compiler, toolchain paths and versions, checking

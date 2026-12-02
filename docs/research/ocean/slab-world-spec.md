@@ -3,7 +3,7 @@
 Status: phases S1–S7 built, November 18, 2026, as
 **SLAB Simulation** at `/worlds/slab` (the older `/realms/slab` moves
 there). The hull floats on column buoyancy
-with damping, moorings, wind and current (`metaverse/slab-sim.coax`); the
+with damping, moorings, wind and current (`metaverse/worlds/slab-sim.coax`); the
 `prime` deck is built and can be walked with GameBuilder's character
 controller; the seven sites, six sea states, OTEC, nuclear and hybrid power,
 the `demo10` preset and the dispatcher run, with a motion and power panel and
@@ -12,7 +12,7 @@ against it; the section view (V) cuts the hull open and the underwater view
 (U) shows the bottom, the cold-water pipes and the moorings; the flow
 overlay (L) animates the plant's water and the power lines; the section draws
 the hull's first bending mode 100 times exaggerated. One ledger,
-`metaverse/hull.coax`, weighs the hull for the world, its cards, the section
+`metaverse/worlds/hull.coax`, weighs the hull for the world, its cards, the section
 and the build simulation the build view draws (section 3.1). The `dome` and
 `cluster` layouts (K) draw the Silone domes, their bridges and, with nuclear
 power, the moored powership. The golden is still to be taken on staging. Measured numbers are in section 12. The spec was
@@ -66,7 +66,7 @@ inside the world (section 8).
 
 ## 2. The realm
 
-Register one row in `apps/metaverse-web/realms.json`, then run
+Register one row in `metaverse/web/realms.json`, then run
 `bun coax/web/realms.ts` to write the generated files. Do not edit them by
 hand. `bun coax/web/realms.ts --check` must pass.
 
@@ -98,22 +98,22 @@ Files, following the water lab's pattern (`waterlab.coax`, `waterlab.wgsl`,
 
 | File | Holds |
 |---|---|
-| `apps/metaverse-web/slab.coax` | The realm: state, input, HUD and frame loop |
-| `apps/metaverse-web/slab.wgsl` | Shaders: sea (start from `waterlab.wgsl`), hull, deck, buildings |
-| `apps/metaverse-web/slab-face.c` | Host face, as in `waterlab-face.c` |
-| `metaverse/hull.coax` (new) | Floating-hull physics: column buoyancy, added mass, damping, moorings, flooding. Kept out of the realm so other worlds can reuse it |
-| `metaverse/slab-plan.coax` (new) | The platform's dimensions, compartments, districts, building and plant layout as data |
+| `metaverse/web/slab.coax` | The realm: state, input, HUD and frame loop |
+| `metaverse/web/slab.wgsl` | Shaders: sea (start from `waterlab.wgsl`), hull, deck, buildings |
+| `metaverse/web/slab-face.c` | Host face, as in `waterlab-face.c` |
+| `metaverse/worlds/hull.coax` (new) | Floating-hull physics: column buoyancy, added mass, damping, moorings, flooding. Kept out of the realm so other worlds can reuse it |
+| `metaverse/worlds/slab-plan.coax` (new) | The platform's dimensions, compartments, districts, building and plant layout as data |
 
 Units are metres, seconds, kilograms and radians. **+Y is up**, matching
-`metaverse/water.coax` and `metaverse-engine/physics/sim/rigid.coax`. The
+`metaverse/worlds/water.coax` and `metaverse/engine/physics/sim/rigid.coax`. The
 world origin is the platform's centre at the calm waterline. +X runs along
 the platform's length toward the bow (east), and +Z points north.
 
-**The realm page.** `apps/metaverse-web/realms/slab/index.md` is what a
+**The realm page.** `metaverse/web/realms/slab/index.md` is what a
 visitor without WebGPU reads, as plain text. It leads with five stills and
 the plain story (how big, why it floats, how it is built, where it could
 go), then the feature notes. The stills are in
-`apps/metaverse-web/realms/slab/pictures/` and are served at
+`metaverse/web/realms/slab/pictures/` and are served at
 `/worlds/slab/pictures/NAME.jpg`. Retake them when the world's look
 changes, with a dev server on PORT:
 
@@ -127,7 +127,7 @@ changes, with a dev server on PORT:
 
 Each is `coax/web/tool.sh shot ADDRESS OUT.png 1600x900 6000`, then
 `sips -Z 1280 -s format jpeg -s formatOptions 72 OUT.png --out NAME.jpg`.
-The link-preview card `apps/metaverse-web/og/realms/slab.jpg` is retaken
+The link-preview card `metaverse/web/og/realms/slab.jpg` is retaken
 with `bun coax/web/og-render.ts /realms/slab` on a staged site
 (docs/web/og-tags.md).
 
@@ -143,7 +143,7 @@ watertight cellular hull 50 m deep does all the floating. On it stands a
 lighter structure that carries the city deck 93 m higher, to where the
 picture's wall ends.
 
-Every figure in this section comes from one ledger, `metaverse/hull.coax`.
+Every figure in this section comes from one ledger, `metaverse/worlds/hull.coax`.
 The simulation, the hull's card, the section view and the build
 simulation all read it, and checks fail if any of them gives a different
 depth, concrete volume, mass or ballast. To change a figure, change the
@@ -284,11 +284,11 @@ Cₐ is the added-mass coefficient. It is a parameter (section 4.2), not a
 measured value. The raised deck lifts KG from 25 m to 53.5 m, which costs
 29 m of a GM over a thousand metres: the platform is still very stiff.
 
-**The build simulation builds this hull.** `metaverse/slab-build.coax`
+**The build simulation builds this hull.** `metaverse/worlds/slab-build.coax`
 casts the ledger's caissons, tows them in pairs, joins them at sea, raises
 the upper structure and lands the city; its run ends on day 1,510 at the
 ledger's hull (15,374,950 t at 24.9999 m, level). The build view draws that
-run (`apps/metaverse-web/slab-build-draw.coax`), and its check "every
+run (`metaverse/web/slab-build-draw.coax`), and its check "every
 caisson is drawn where the simulation has it, and the last day is the hull's
 ledger" fails if the last day's draft, caisson count or concrete differs
 from the ledger's.
@@ -347,7 +347,7 @@ Ballast and payload make up the remaining 75,000 t, with KG = 10 m.
 The dome's roll period falls inside the band of common wave periods. The
 world should show this as a finding rather than tune it away.
 
-**Simulated (metaverse/slab-sim.coax, `sim_dome_shape`):** mass 0.1436 Mt,
+**Simulated (metaverse/worlds/slab-sim.coax, `sim_dome_shape`):** mass 0.1436 Mt,
 GM 73.4 m; it floats at its 12 m draft within 0.12 m; it heaves more than
 `prime` in the same sea; one flooded sector (cells below the waterline, 12 m
 high) takes on about 18,000 t and heels it 3.4°.
@@ -434,7 +434,7 @@ machine's noise. The buoyancy is linearised about the design draft
 
 ### 4.2 The rigid body
 
-Use the 6-degree-of-freedom body in `metaverse-engine/physics/sim/rigid.coax`.
+Use the 6-degree-of-freedom body in `metaverse/engine/physics/sim/rigid.coax`.
 
 **Mass and inertia** come from section 3: a box for `prime`, and a solid
 cylinder with a shell dome for `dome`. Use radii of gyration
@@ -471,7 +471,7 @@ beyond the line's resting length. Use T₀ = 4 MN and k₁ = 0.05 MN/m per line
 for `prime`, and a quarter of each for `dome`. Choose k₃ so that a line
 reaches its 40 MN breaking load at a 150 m offset.
 
-Check `metaverse-engine/physics/sim/pbd.coax` for an existing distance
+Check `metaverse/engine/physics/sim/pbd.coax` for an existing distance
 constraint. Use it if it gives this force law; otherwise apply the law as
 an external force at each fairlead. Draw each line as a straight segment
 from the fairlead to the anchor, fading out with depth.
@@ -487,7 +487,7 @@ by side and each on an end is one, 20 lines in all. They are made fast at a
 storm warning: when the sixteen alone, at rest in the forecast weather,
 would carry more than their breaking load over 1.67 (23.95 MN). The
 construction simulation lays the same legs on the growing hull
-(`moor_storm_leg` in `metaverse/slab-moor.coax`), so the build and the world
+(`moor_storm_leg` in `metaverse/worlds/slab-moor.coax`), so the build and the world
 have one mooring. The 1.67 is our assumption, after offshore practice's
 intact-line safety factor. The number of legs and lines is the build's
 design-storm sizing (`cs_mooring`), not tuned to the world's tests.
@@ -603,7 +603,7 @@ so `guam` is the default.
 | `texas` | The Gulf of Mexico, 40 nautical miles off the Port Aransas jetties (27.55°N, 96.37°W): the berth the build view builds at | Not in the report's atlas | **20.5 °C in February to 29.9 °C in August** (NASA JPL MUR monthly means, 2015–2024, sourced) | Hurricanes, June to November |
 | `fjord` | Yrkefjorden, Norway (59.42°N, 5.78°E): a sheltered fjord, a place to join a hull and not to run one | None | **5.2 °C in March to 16.3 °C in August** (the same source) | Sheltered |
 
-**Each site is a real place on a chart** (`metaverse/slab-where.coax`, on the
+**Each site is a real place on a chart** (`metaverse/worlds/slab-where.coax`, on the
 engine's chart module, `docs/metaverse/chart.md`). The coast is Natural Earth
 1:10m and the depths are NOAA ETOPO1, both public domain. The world reads the
 water's depth, the distance to land and the legal zone from the chart, at the
@@ -679,7 +679,7 @@ is now `rough`: 4 m is the top of the World Meteorological Organization's
 
 Check the spectral sea's working range: the water lab's default wind is
 7–8 m/s. If `gale` and `hurricane` break the tiles (patch size, cascades or
-foam), extend `metaverse/water-spectrum.coax` with its own checks. Do not
+foam), extend `metaverse/worlds/water-spectrum.coax` with its own checks. Do not
 clamp silently.
 
 ### 5.3 Where the sea comes from (`?winddir=`)
@@ -691,7 +691,7 @@ travel the other way), the wind and wave forces on the hull, which walls meet
 the sea and which lie in its lee, the foam's drift, and the words on the
 dock's card and in the "What would it take?" panel. `?winddir=DEGREES` sets
 it at any site and in any sea; without it each site has its normal bearing
-(`apps/metaverse-web/slab-bearing.coax`, `slab_site_from`):
+(`metaverse/web/slab-bearing.coax`, `slab_site_from`):
 
 | Site | Bearing | From | Source (the direction is the source's; the round number is ours) |
 |---|---|---|---|
@@ -723,7 +723,7 @@ the site's usual sea it is sheltered off Guam, Puerto Rico, Kona, the equator
 and California, and exposed off Texas (135°) and in the fjord (225°). The
 dock's card says which for the site it is at, and what the sea does now. The
 basin's 48,000 m³ under water (0.3% of what the picture's hull displaces) is
-not taken out of `metaverse/hull.coax`'s ledger, which is one box; the card
+not taken out of `metaverse/worlds/hull.coax`'s ledger, which is one box; the card
 says so.
 
 The sea surface must reach the horizon with detail around the hull. The
@@ -799,7 +799,7 @@ load. This is ours, following the report's point that critical loads need
 independent backup. A hall drops out only when both its share of OTEC
 power and the backup are gone.
 
-The world runs this (`sim_backup` in `metaverse/slab-sim.coax`). When the
+The world runs this (`sim_backup` in `metaverse/worlds/slab-sim.coax`). When the
 plant gives the halls less than they draw, the batteries carry the gap at
 once and the generators take up to 40 MW of it after 60 seconds. Fifteen
 minutes of the world's clock after the halls went short, the batteries are
@@ -999,7 +999,7 @@ module needs, so `hybrid` there adds a powership and draws the dome level
 beside it. A dome should open rolling on the swell, alone. A power picked
 in the address or with the control is kept when the layout changes; the
 opening power is applied only while nothing has been picked
-(`sim_opening_power` in `metaverse/slab-sim.coax`).
+(`sim_opening_power` in `metaverse/worlds/slab-sim.coax`).
 
 **Amber means a fixed load is short.** The panel's loads line used to turn
 amber whenever fewer than 50 mining containers ran. Mining is the flexible
@@ -1039,7 +1039,7 @@ the sea comes from within 70° of south, and sheltered in the picture's sea,
 which comes from the east-north-east. The one data
 hall that stood over the basin moves back from its quay. The basin takes
 48,000 m³ out of the hull's displacement at 25 m of draft (about 49,200 t
-of lift, 0.3%), which `metaverse/hull.coax`'s ledger does not count yet.
+of lift, 0.3%), which `metaverse/worlds/hull.coax`'s ledger does not count yet.
 Temples and the tholos are traced as distance fields in the shader
 (`slab_temple_sd`, `slab_tholos_sd`), and cypresses as cones, so the
 colonnades have real columns.
@@ -1125,9 +1125,9 @@ remain only as the fallback when the page has no pane.
 
 The HUD is three parts. `components/kit/scene.coax` is the kit's scene set
 (bar, sheet, card, caption, tags, the tag that says where a number is
-from), with its rules in `mono_scene_css`. `apps/metaverse-web/scene-pane.coax`
+from), with its rules in `mono_scene_css`. `metaverse/web/scene-pane.coax`
 is the pane any world can use, and `scene-hud.coax` is how a world says what
-its HUD holds. `apps/metaverse-web/slab-hud.coax` is SLAB's own content; its
+its HUD holds. `metaverse/web/slab-hud.coax` is SLAB's own content; its
 first lines say how another file adds a control, a menu entry or a panel.
 
 **Time.** The world runs a day in 24 minutes, sun included. A world year of
@@ -1139,10 +1139,10 @@ SLAB's real design is unpublished." Help opens with the full sentence: the
 sizes and the systems are our assumptions, worked out from the picture.
 
 **The tour.** A first visit by the plain address opens on a guided tour of
-seven stops (`apps/metaverse-web/slab-tour.coax`). Each stop is one
+seven stops (`metaverse/web/slab-tour.coax`). Each stop is one
 sentence and one number with a comparison, and the tag that says where the
 number is from. The camera flies a track of
-`metaverse-engine/cam/track.coax` to each stop. A stop moves on by itself
+`metaverse/engine/cam/track.coax` to each stop. A stop moves on by itself
 after about fifteen seconds; Next, Back and "Leave the tour" are always
 there, a tap on the scene or the right arrow goes on, the left arrow goes
 back, and Escape leaves. Pressing anything inside a stop makes it wait.
@@ -1174,7 +1174,7 @@ card covers the lower half too, so the orbit tips down the same way and
 what you clicked stays in view. While the tour runs, short notes (toasts)
 and the place's tags are not shown: the caption has the screen.
 
-**Names in the scene** (`apps/metaverse-web/slab-labels.coax`). The pane
+**Names in the scene** (`metaverse/web/slab-labels.coax`). The pane
 draws names over the canvas in the kit's body size:
 
 - The nine districts' names over the deck while the camera is more than
@@ -1189,7 +1189,7 @@ draws names over the canvas in the kit's body size:
 No two names overlap: each takes its own place or the nearest clear row
 above or below it, and one with no clear place is left out.
 
-**Cards** (`apps/metaverse-web/slab-cards.coax`). A click or a tap on
+**Cards** (`metaverse/web/slab-cards.coax`). A click or a tap on
 anything opens its card, and every card has one pattern:
 
 1. What it is, in one plain sentence.
@@ -1268,8 +1268,8 @@ the column approximation.
 | Phase | Delivers | Done when |
 |---|---|---|
 | S1 Shell | Realm row, page, sea from the water lab, static `prime` hull and deck slab, fly camera, golden | `/worlds/slab` opens, the release walk passes, the golden is committed |
-| S2 Hull physics | `metaverse/hull.coax`: columns, rigid body, added mass, damping, moorings, wind and current; motion panel; site and sea selectors | Tests 1–4, 6, 9 and 10 pass |
-| S3 Deck | `metaverse/slab-plan.coax` districts and generated buildings; walking in the deck frame; travel stations | Walk the deck in `gale` without the character sliding off or jittering; draw budgets hold |
+| S2 Hull physics | `metaverse/worlds/hull.coax`: columns, rigid body, added mass, damping, moorings, wind and current; motion panel; site and sea selectors | Tests 1–4, 6, 9 and 10 pass |
+| S3 Deck | `metaverse/worlds/slab-plan.coax` districts and generated buildings; walking in the deck frame; travel stations | Walk the deck in `gale` without the character sliding off or jittering; draw budgets hold |
 | S4 Systems | OTEC, data halls and backup, seawater cooling, mining and revenue, desalination, industry, dispatch, `demo10` preset, nuclear and hybrid options with module placement and the powership, systems panel, flow overlay, pipes | Tests 7, 8, 11–14 pass; `california` shows OTEC at zero in winter and nuclear at full power |
 | S5 Domes | `dome` and `cluster` layouts, the Silone interior, bridges | Test 3 (dome) passes; bridges show relative motion in `equator-max` |
 | S6 Events and views | Ballast transfer, damage, section view, underwater view | Test 5 passes |
@@ -1301,16 +1301,16 @@ the column approximation.
 
 ### What would it take? (#13686)
 
-One panel under **Change** (`apps/metaverse-web/slab-panel.coax`), drawn
+One panel under **Change** (`metaverse/web/slab-panel.coax`), drawn
 with the components kit in the mono skin. Its settings and their limits are
-`metaverse/slab-whatif.coax`; what they do to the world is
-`apps/metaverse-web/slab-change.coax`. Every hull figure is
-`metaverse/hull.coax`'s ledger.
+`metaverse/worlds/slab-whatif.coax`; what they do to the world is
+`metaverse/web/slab-change.coax`. Every hull figure is
+`metaverse/worlds/hull.coax`'s ledger.
 
 | Part | Controls (range) |
 |---|---|
 | The hull | Buildings and equipment (0–6 Mt), length (100–2,000 m), width (50–1,000 m), depth keel to deck (30–150 m), sea walls and bottom slab (0.5–3 m), the draft the ballast holds (2–60 m) |
-| Building it | Concrete in place ($100–$1,000 a cubic metre), casting positions in the yard (1–8), each concrete plant's pour (1,000–6,000 m³ a day). The days to build, the tows, the weather days and the pours done again are one run of the build simulation (`metaverse/slab-build.coax`), run again when the settings stand still |
+| Building it | Concrete in place ($100–$1,000 a cubic metre), casting positions in the yard (1–8), each concrete plant's pour (1,000–6,000 m³ a day). The days to build, the tows, the weather days and the pours done again are one run of the build simulation (`metaverse/worlds/slab-build.coax`), run again when the settings stand still |
 | Where | The chart (press it to move the platform), distance from shore (0–250 nautical miles) |
 | Weather | Wind (0–40 m/s), month. It also says which way the sea comes from, which walls face it and which side is sheltered |
 | Power | Ocean thermal plant (30–240 MW), reactor modules (1–8), and each tenant on or off with its size: data halls, desalination, industry, miners |
@@ -1352,9 +1352,9 @@ picture's hull only and say so. The hull's motion is still the picture
 hull's: a smaller hull would move more than the world shows, and the panel
 says that too.
 
-**The chart.** `metaverse-engine/world/chart.coax` is the engine's chart:
+**The chart.** `metaverse/engine/world/chart.coax` is the engine's chart:
 coast, heights, distance to land, level lines, a view and a skyline
-(`docs/metaverse/chart.md` has its API). `apps/metaverse-web/slab-chart.coax`
+(`docs/metaverse/chart.md` has its API). `metaverse/web/slab-chart.coax`
 draws it for this world: the coast, the 200 m and 1,000 m depth lines, the
 state's line and the 12, 24 and 200 mile lines, the platform, and off Texas
 the construction route (the casting yard at Corpus Christi, the Port Aransas
@@ -1377,8 +1377,8 @@ water (the build simulation's depth). Entering the build view moves the
 world there, and leaving it keeps the world off Texas, where the build
 ended.
 
-Measured on November 18, 2026, from the checks in `metaverse/slab-sim.coax`,
-`metaverse/slab-plan.coax` and `apps/metaverse-web/slab.coax`. The targets
+Measured on November 18, 2026, from the checks in `metaverse/worlds/slab-sim.coax`,
+`metaverse/worlds/slab-plan.coax` and `metaverse/web/slab.coax`. The targets
 in sections 3–9 are unchanged.
 
 | Quantity | Target | Measured |
@@ -1417,7 +1417,7 @@ in sections 3–9 are unchanged.
 
 **The water at the walls, measured** (ten minutes of each sea on the `prime`
 hull; the wind sea in the hull's own wave band; `coax/bin/coax test
-metaverse/water-wall.coax`):
+metaverse/worlds/water-wall.coax`):
 
 | Sea | Bursts in 10 min | Highest run-up | Highest spray | Fastest jet |
 |---|---|---|---|---|
@@ -1476,8 +1476,8 @@ under a third.
 ### The sea's look, the weather and the view under the sea
 
 Measured on November 18, 2026, from the checks in
-`metaverse-engine/render/shade/water-optics.coax`, `metaverse/water-sea.coax`
-and `apps/metaverse-web/slab-sea.coax`, and from pictures of the six sea
+`metaverse/engine/render/shade/water-optics.coax`, `metaverse/worlds/water-sea.coax`
+and `metaverse/web/slab-sea.coax`, and from pictures of the six sea
 states. Issue 13688 asked for these. `docs/metaverse/water.md` ("The open sea
 by its optics") has the method and its sources.
 
@@ -1542,7 +1542,7 @@ spray is about 10 m at most. The concept's plumes need a much bigger sea
 (about a 10 m gale, `?sea=gale`) or a much steeper one than a 4 m sea at a
 vertical wall in deep water makes. The foam lace far out from the wall is
 the open sea's residual foam, which the engine's foam field
-(`metaverse/water-foam.coax`) models and the page now draws (next section).
+(`metaverse/worlds/water-foam.coax`) models and the page now draws (next section).
 
 Frame time, headless Chrome on an M-series GPU on a heavily loaded machine
 (load 28 to 40), GPU p50: the opening at 1440×900 2.4 to 3.5 ms after
@@ -1556,7 +1556,7 @@ Issue 13688, November 18, 2026. Before this change the opening's whitecaps
 were drawn from cascade 0's 20 m texels and a noise texture: separate white
 blobs with hard edges, spread evenly, and teal patches between them. Now
 every white thing on the open sea comes from the engine's foam field
-(`metaverse/water-foam.coax`), which `apps/metaverse-web/slab-foam.coax`
+(`metaverse/worlds/water-foam.coax`), which `metaverse/web/slab-foam.coax`
 runs and `gpu/slab-foam.coax` draws:
 
 - **Where.** A texel breaks where the sea's own Jacobian (cascade 0's, plus
@@ -1607,7 +1607,7 @@ page draws spindrift in the shader instead), and a ship's or the hull's
 wake as a source of field foam. The field repeats every cascade-0 patch
 (1.2 to 1.9 km), so a moving source in it would be drawn again a patch
 away; a wake's foam belongs in the wake's own draw-time path
-(`metaverse/water-wake.coax`).
+(`metaverse/worlds/water-wake.coax`).
 
 **Near the eye: streaks, not floes.** Issue 13688, November 18, 2026. Near
 the camera the field's foam drew as flat white patches with torn edges: 40
@@ -1646,8 +1646,8 @@ from other agents (load average 20 to 170), so single runs varied by 2 to
 ### Gardens, water and night (photoreal)
 
 Measured on November 18, 2026, with `?style=photoreal`, from the checks in
-`apps/metaverse-web/slab.coax` ("SLAB's groves", "the fountain's jet",
-"SLAB at night") and `metaverse-engine/render/shade/photoreal-lights.coax`,
+`metaverse/web/slab.coax` ("SLAB's groves", "the fountain's jet",
+"SLAB at night") and `metaverse/engine/render/shade/photoreal-lights.coax`,
 and from pictures at noon, 18:00, 19:00 and midnight from the orbit, the
 gardens, the canal, a street and the fountain, at 1440×900 and 390×844.
 Issue 13687 asked for these. `docs/metaverse/photoreal.md` has the method.
@@ -1725,9 +1725,9 @@ alternating the foam build before this and this one on a busy machine:
 ### The hull on its moorings
 
 Measured on November 18, 2026, from the checks in
-`metaverse-engine/physics/moor.coax`, `metaverse/slab-moor.coax`,
-`metaverse/slab-drift.coax`, `metaverse/water-hull.coax` and
-`metaverse/slab-station.coax` (H1 to H8, and tests 9 and 10 run on the
+`metaverse/engine/physics/moor.coax`, `metaverse/worlds/slab-moor.coax`,
+`metaverse/worlds/slab-drift.coax`, `metaverse/worlds/water-hull.coax` and
+`metaverse/worlds/slab-station.coax` (H1 to H8, and tests 9 and 10 run on the
 moorings). Issue 13688 asked for these.
 
 **What the hull's step now does.**
@@ -1801,7 +1801,7 @@ moorings). Issue 13688 asked for these.
 | Determinism (test 9) | two runs of 5,000 ticks in `winter`, with a line lost at tick 2,000, end in the same hull bit for bit, and a hull handed over at tick 5,000 steps on the same (10,000 and 4,000 until #13690, which halved them to keep the check inside a native check's time limit on a loaded host) |
 | Ledger (test 10) | over 300 s of `trade` from rest (600 s until #13690, which halved it to keep the check inside a native check's time limit on a loaded host), each step's change in velocity is that step's summed force over the mass it moves, and the yaw and heave ledgers close to one part in a million |
 
-**On the page.** `apps/metaverse-web/slab-lines.coax` runs this in the
+**On the page.** `metaverse/web/slab-lines.coax` runs this in the
 world. Each frame it makes the three weighted tiles once, makes the storm
 legs fast if the weather is a storm warning and puts the hull at rest when
 the place, the layout, the wind or the depth changes (`sim_hull_weathered`),
@@ -1822,7 +1822,7 @@ the camera, the walker, the drawing and the cards follow the turned hull.
 - **The panel's hull.** A hull set with **What would it take?** moves as
   that hull: `sim_shape_of_hull` gives the step its plan, draft, depth,
   centre of gravity and wind area (by `SIM_WINDAGE`'s rule) from
-  `metaverse/hull.coax`'s ledger, and its lines are laid afresh at its own
+  `metaverse/worlds/hull.coax`'s ledger, and its lines are laid afresh at its own
   corners for the site's depth. The lines are still `prime`'s sixteen 40 MN
   lines; they are not resized for the hull. A hull whose ledger says it
   would not float is held at a metre of freeboard in the step. The picture's
@@ -1843,7 +1843,7 @@ the camera, the walker, the drawing and the cards follow the turned hull.
   others. A broken line lies on the seabed from its anchor.
 - **What the hull samples.** The hull feels the spectral sea's waves at its
   place, each weighted by its length against the draft, in the sea the hull
-  changes round itself. `metaverse/slab-shelter.coax` takes the wall and lee
+  changes round itself. `metaverse/worlds/slab-shelter.coax` takes the wall and lee
   models' sea (`wall_water`, the page's `ww_height`) and hands it to the
   force model as a gain under each buoyancy column and at each piece of
   waterline. Under the hull a wave's pressure fades from the weather side to
@@ -1894,7 +1894,7 @@ the camera, the walker, the drawing and the cards follow the turned hull.
 ### Built detail on the deck (#13687)
 
 Measured on November 18, 2026, from the checks in
-`apps/metaverse-web/slab-content-city.coax` and from pictures with
+`metaverse/web/slab-content-city.coax` and from pictures with
 `?style=photoreal` at 1440 × 900 and 390 × 844. Issue 13687 asked for the
 deck to read as a built place from walking height. `docs/metaverse/photoreal.md`
 ("The detail set") says what each rule places.
@@ -1917,7 +1917,7 @@ temples' columns stay the materials set's fluted drums.
 ### Life on the deck and the sea (#13687)
 
 Measured on November 18, 2026, from the checks in
-`apps/metaverse-web/slab-content-life.coax` and from pictures with
+`metaverse/web/slab-content-life.coax` and from pictures with
 `?style=photoreal` at 1440 × 900 and 390 × 844. Issue 13687 asked for people,
 vehicles, ships, a helicopter, birds and flags that follow the wind.
 `docs/metaverse/photoreal.md` ("Things that move") lists the counts.
@@ -1944,8 +1944,8 @@ crowds do not change with the shift or the hour.
 ### The construction, simulated
 
 Measured on November 18, 2026, from the checks in
-`metaverse/slab-build.coax`, `metaverse/slab-build-view.coax` and
-`metaverse-engine/physics/afloat.coax`. Issue 13682 asked for these (its
+`metaverse/worlds/slab-build.coax`, `metaverse/worlds/slab-build-view.coax` and
+`metaverse/engine/physics/afloat.coax`. Issue 13682 asked for these (its
 phases 0 to 2). The method, with every number marked sourced or assumed, is
 in [slab-construction-method.md](slab-construction-method.md).
 
@@ -1955,7 +1955,7 @@ Ingleside by tugs on towlines, joins at sea that wait for a calm, the
 sea-wall lining, the upper structure rising bay by bay, barges and lifts
 for the city, storm stand-downs and the final ballast. It reads the hull
 from `hull.coax`. The page's build view (`?view=build`,
-`apps/metaverse-web/slab-build-draw.coax`) draws this simulation day by
+`metaverse/web/slab-build-draw.coax`) draws this simulation day by
 day: every caisson, tow, tug, barge, gantry and line where the run has it,
 at its draft, the upper structure bay by bay and the city as its modules
 land. The earlier closed-form timelapse is gone.

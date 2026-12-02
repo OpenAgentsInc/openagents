@@ -11,7 +11,7 @@ The room binary served two games: Everglade v1 (the city, its town, raid and wat
 ## Decision
 
 - Production rooms run Everglade II only. No production room runs the v1 room, and the default room build (`coax/web/room/build.sh`, `stage.sh`, `compile.sh`) carries no v1 code.
-- v1's room is frozen at one commit. Its room server, its offline room for the browser and its drift check build by name from that commit's own tree with that tree's own compiler: `everglade/server/legacy/v1.sh room|worker|drift`.
+- v1's room is frozen at one commit. Its room server, its offline room for the browser and its drift check build by name from that commit's own tree with that tree's own compiler: `metaverse/everglade/server/legacy/v1.sh room|worker|drift`.
 - v1 keeps building by name this way until P1.3 (#13269) retires v1, Experimental and the labs from the default build.
 
 ## Consequences

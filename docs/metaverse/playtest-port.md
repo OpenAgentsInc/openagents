@@ -249,7 +249,7 @@ and 303 at `/admin`, so `/api/` and `/admin/analytics` are free for new rules.
 
 ## 5. What openagents.com already covers
 
-`/realms/haunted-house` (`apps/metaverse-web/realm.coax`, `realm-face.c`,
+`/realms/haunted-house` (`metaverse/web/realm.coax`, `realm-face.c`,
 `metareal/haunt*.coax`, `player.coax`, `grid.coax`): walking (keys, mouse
 look, two thumbs), jump, run, zoom, doors, the nine haunts and HAUNTS FOUND,
 talking to characters (scripted lines, a hint), the map, views, sounds, the

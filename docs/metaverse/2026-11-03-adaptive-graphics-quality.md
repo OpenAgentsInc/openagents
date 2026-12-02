@@ -47,7 +47,7 @@ the CPU growth that scales with the destroy.
 
 ## The strategy
 
-A shared module, `metaverse-engine/core/quality.coax`, owns the quality. A world keeps one
+A shared module, `metaverse/engine/core/quality.coax`, owns the quality. A world keeps one
 `Quality`, gives it the page's facts once, gives it every frame's length, and
 reads its knobs. Worlds never make their own ad hoc quality checks.
 
@@ -82,7 +82,7 @@ What each column turns down:
   (40), and of the chunks one break makes (24). A break still breaks, into
   fewer and bigger chunks. When the budget drops below what is there, the
   oldest rubble lying still goes at once (`demo_caps` in
-  `metaverse/demolish.coax`).
+  `metaverse/worlds/demolish.coax`).
 - **Splinters and dust.** The share of the splinters (120) and dust (56)
   alive at once, and of how long a splinter lies (40 s).
 - **Puffs.** The share of the fire, smoke and glow puffs (1,400) drawn a
@@ -216,33 +216,33 @@ before (`coaxial_pixel_budget` returns 0) and don't show the tier.
 
 | File | What |
 | --- | --- |
-| `metaverse-engine/core/quality.coax` | The ladder, the start rung, the governor, the label. Checks for each rule. |
-| `metaverse-engine/core/quality-page.coax` | A page's wiring round its `Quality`, written once (`QualityPage`): the facts, the GPU's facts, the frame, the pixel budget, the eased knobs, what the host keeps, the label and a pick. |
-| `everglade/zone.coax` | A zone's governor (`zone_quality_frame`, `zone_pixel_budget`), so Experimental, the Druid's meadow and the Archery Range all run it; the tier shows beside the frame rate. |
-| `metaverse-engine/render/geometry/grid-cull.coax` | The cells of a grid round the eye that the view can see, as runs: the open meadow draws those, not the whole grid (`charactercreator.coax` `meadow_cull`). |
-| `metaverse-engine/render/geometry/mesh-cull.coax` | A big static mesh drawn as the runs of 1,024 triangles the view can see. The host boxes each run once from the pack's bytes (`coaxial_mesh_bounds_v1`; host.js and PageHost.m `meshBounds`), so no pack changes. Experimental's glade mesh draws through it (`everglade/zone.coax` `zone_mesh_cull`); `coax/web/mesh-cull-check.coax` times it on and off. |
-| `metaverse/demolish.coax` | `demo_caps`: the debris, splinter and dust budgets. |
-| `apps/metaverse-web/old/v1/everglade-quality.coax` | Everglade's side: facts, the per-frame call, the pixel budget, the control, a cost probe. |
-| `apps/metaverse-web/old/v1/everglade-spells.coax` | The debris budgets each frame; `sp_fx_thin`. |
-| `apps/metaverse-web/everglade.coax` | The far trees; the control in the HUD and its taps. |
-| `apps/metaverse-web/everglade-face.c`, `everglade5e-face.c` | The governor each frame; `coaxial_pixel_budget`; `coaxial_quality_probe`. |
+| `metaverse/engine/core/quality.coax` | The ladder, the start rung, the governor, the label. Checks for each rule. |
+| `metaverse/engine/core/quality-page.coax` | A page's wiring round its `Quality`, written once (`QualityPage`): the facts, the GPU's facts, the frame, the pixel budget, the eased knobs, what the host keeps, the label and a pick. |
+| `metaverse/everglade/zone.coax` | A zone's governor (`zone_quality_frame`, `zone_pixel_budget`), so Experimental, the Druid's meadow and the Archery Range all run it; the tier shows beside the frame rate. |
+| `metaverse/engine/render/geometry/grid-cull.coax` | The cells of a grid round the eye that the view can see, as runs: the open meadow draws those, not the whole grid (`charactercreator.coax` `meadow_cull`). |
+| `metaverse/engine/render/geometry/mesh-cull.coax` | A big static mesh drawn as the runs of 1,024 triangles the view can see. The host boxes each run once from the pack's bytes (`coaxial_mesh_bounds_v1`; host.js and PageHost.m `meshBounds`), so no pack changes. Experimental's glade mesh draws through it (`metaverse/everglade/zone.coax` `zone_mesh_cull`); `coax/web/mesh-cull-check.coax` times it on and off. |
+| `metaverse/worlds/demolish.coax` | `demo_caps`: the debris, splinter and dust budgets. |
+| `metaverse/web/old/v1/everglade-quality.coax` | Everglade's side: facts, the per-frame call, the pixel budget, the control, a cost probe. |
+| `metaverse/web/old/v1/everglade-spells.coax` | The debris budgets each frame; `sp_fx_thin`. |
+| `metaverse/web/everglade.coax` | The far trees; the control in the HUD and its taps. |
+| `metaverse/web/everglade-face.c`, `everglade5e-face.c` | The governor each frame; `coaxial_pixel_budget`; `coaxial_quality_probe`. |
 | `coax/web/host.js` | `auto` as a fourth tier, `cores`, `memory` and the kept tier in the page's facts, `globalThis.coaxial.quality(field)`. |
 | `coax/web/destroy-fps.coax` | The measuring tool. |
 
-A new world uses it the same way: `#load "../../metaverse-engine/core/quality.coax"`, start
+A new world uses it the same way: `#load "../../metaverse/engine/core/quality.coax"`, start
 it from the facts (`quality_device_from_facts`, `quality_mode_from_facts`),
 call `quality_frame` each frame, and read `quality_knobs`. Before the governor
 starts, `quality_start_pixels` gives the start rung's pixel budget.
 
-Simpler: keep one `QualityPage` (`#load "../../metaverse-engine/core/quality-page.coax"`). It
+Simpler: keep one `QualityPage` (`#load "../../metaverse/engine/core/quality-page.coax"`). It
 does all of that. Call `qp_facts` on host message 600, `qp_gpu` on 613,
 `qp_frame` each frame, answer `coaxial_pixel_budget` with `qp_pixels`, read
 the knobs from `kn`, and send what `qp_tell` asks when the page has no other
-action. An Everglade zone gets this from `everglade/zone.coax`.
+action. An Everglade zone gets this from `metaverse/everglade/zone.coax`.
 
 ### Everglade II
 
-Everglade II (`apps/metaverse-web/everglade2.coax`, Character Create at
+Everglade II (`metaverse/web/everglade2.coax`, Character Create at
 `/play`) keeps the page's facts and starts the governor from them on the first
 frame with a size (`e2_quality_facts`, `e2_quality_frame`). Its GFX control
 sits left of the FPS counter on the same line, at least 44 CSS pixels tall so

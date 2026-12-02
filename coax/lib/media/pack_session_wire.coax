@@ -2,7 +2,7 @@
 // proto/openagents/verse/packs/v1alpha1/packs.proto, profile api-routes): what
 // POST /api/metaverse/packs/<name> answers, {"url","key","iv","sha256","bytes","size","expires"}.
 // coax/web/api/verse_packs.c writes it through coax/web/api/packs-wire.coax, and the native host
-// reads it through here (metaverse-engine/host/private-pack.coax), which then holds the values to
+// reads it through here (metaverse/engine/host/private-pack.coax), which then holds the values to
 // its own bounds. proto/verse/pack-session-v1alpha1.json holds sessions as a running API answered
 // them; coax/web/api/packs-wire-goldens.coax reads each through this file and writes it back.
 //   coax/bin/coax test coax/lib/media/pack_session_wire.coax --library

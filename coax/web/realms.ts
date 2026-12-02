@@ -1,11 +1,11 @@
-// The realm host's one table (apps/metaverse-web/realms.json) into what
+// The realm host's one table (metaverse/web/realms.json) into what
 // the site builds from it (docs/metaverse/realm-host.md):
 //
-//   apps/metaverse-web/realms.coax           the galaxy's worlds (verse.coax loads it)
-//   apps/metaverse-web/realms/<slug>/index.html  each realm's page: its module, assets and save slot
-//   apps/metaverse-web/realms/list.coax      /worlds' rows (worlds-web.coax): every open realm, listed or not
-//   apps/metaverse-web/realms/index.md       /worlds as text
-//   apps/metaverse-web/realms/index.html     /worlds: the page, its links for agents and readers without a GPU
+//   metaverse/web/realms.coax           the galaxy's worlds (verse.coax loads it)
+//   metaverse/web/realms/<slug>/index.html  each realm's page: its module, assets and save slot
+//   metaverse/web/realms/list.coax      /worlds' rows (worlds-web.coax): every open realm, listed or not
+//   metaverse/web/realms/index.md       /worlds as text
+//   metaverse/web/realms/index.html     /worlds: the page, its links for agents and readers without a GPU
 //
 // Adding a realm is data: a world with a realm in realms.json, its module
 // (<module>.coax, <module>-face.c, <module>.wgsl, built by build.sh) and
@@ -20,14 +20,14 @@ import { execFileSync } from "node:child_process"
 import { LOADER_CSS, loaderMarkup } from "./loader.js"
 import { brief, renderedCard, DEFAULT_IMAGE } from "./og"
 
-const SITE = join(import.meta.dir, "../../apps/metaverse-web")
+const SITE = join(import.meta.dir, "../../metaverse/web")
 let renderProfiles: Map<string, number> | undefined
 // Renderer identity comes from the compiled Coax catalog. A fork keeps this
 // base profile even when its own realm/save-slot slug changes.
 export function renderProfile(slug: string): number {
   if (!renderProfiles) {
     const root = join(import.meta.dir, "../..")
-    const rows = execFileSync(join(root, "coax/web/tool.sh"), ["metaverse-engine/render/build.coax", "--profile-table"], { cwd: root, encoding: "utf8" }).trim().split("\n")
+    const rows = execFileSync(join(root, "coax/web/tool.sh"), ["metaverse/engine/render/build.coax", "--profile-table"], { cwd: root, encoding: "utf8" }).trim().split("\n")
     renderProfiles = new Map(rows.map((row) => {
       const match = /^(\d+) ([a-z0-9-]+)$/.exec(row)
       if (!match) throw new Error("invalid compiled renderer profile row")
@@ -46,7 +46,7 @@ export function renderAttributes(slug: string, module: string): string {
   const cached = renderAttributeRows.get(key)
   if (cached !== undefined) return cached
   const root = join(import.meta.dir, "../..")
-  const row = execFileSync(join(root, "coax/web/tool.sh"), ["metaverse-engine/render/page-render.coax", slug, module], { cwd: root, encoding: "utf8" })
+  const row = execFileSync(join(root, "coax/web/tool.sh"), ["metaverse/engine/render/page-render.coax", slug, module], { cwd: root, encoding: "utf8" })
   renderAttributeRows.set(key, row)
   return row
 }
@@ -58,7 +58,7 @@ export type Golden = { lit: number; settle: number; blocks: number }
 // clock: how its time of day runs (cycle, fixed:T with T 0 midnight to 1, or real: the visitor's time).
 export const STYLES = ["lowpoly", "painterly", "photoreal", "flat", "anime"] as const
 export type Style = (typeof STYLES)[number]
-// variant: an anime realm's or zone's look (metaverse/style-preset.coax ANIME_*); none is pastoral. Only anime has variants.
+// variant: an anime realm's or zone's look (metaverse/worlds/style-preset.coax ANIME_*); none is pastoral. Only anime has variants.
 export const ANIME_VARIANTS = ["pastoral", "action", "dusk", "neon"] as const
 export type AnimeVariant = (typeof ANIME_VARIANTS)[number]
 // ruleset: the rules a realm plays by (everglade/legacy/v1/srd5.coax), read by its page as ruleset=; none casts nothing.
@@ -86,8 +86,8 @@ const ID = /^[a-z0-9][a-z0-9-]{0,47}$/
 export const ADDED = /^20\d\d-[01]\d-[0-3]\dT[0-2]\d:[0-5]\d$/
 export const CLOCK = /^(cycle|real|fixed:(0(\.\d{1,4})?|1(\.0{1,4})?))$/
 // What coax wgsl writes into a realm's WGSL from the style presets: a painterly, photoreal, flat or
-// anime realm draws with it. Required once metaverse/style.coax exists (as-presets).
-export const STYLE_BLOCK = "// ---- generated: metaverse/style.coax"
+// anime realm draws with it. Required once metaverse/worlds/style.coax exists (as-presets).
+export const STYLE_BLOCK = "// ---- generated: metaverse/worlds/style.coax"
 // A module coax wgsl writes whole carries the style as its own functions (coax/web/wgsl-module.coax).
 export const STYLE_MODULE = "fn coax_p_metaverse_style_"
 // Or the module's Coax source (its first line names it, from the repo root) loads the presets,
@@ -98,10 +98,10 @@ export function styled(text: string, root = join(import.meta.dir, "../..")): boo
   const m = MODULE_SOURCE.exec(text)
   if (!m || m[1].includes("..")) return false
   const src = join(root, m[1])
-  return existsSync(src) && /#load "[^"]*verse\/style\.coax";/.test(readFileSync(src, "utf8"))
+  return existsSync(src) && /#load "[^"]*(?:verse|worlds)\/style\.coax";/.test(readFileSync(src, "utf8"))
 }
-const STYLE_SOURCE = join(import.meta.dir, "../../metaverse/style.coax")
-const PACKS = join(import.meta.dir, "../../metaverse/packs")
+const STYLE_SOURCE = join(import.meta.dir, "../../metaverse/worlds/style.coax")
+const PACKS = join(import.meta.dir, "../../metaverse/worlds/packs")
 // Painterly realms whose pack isn't painted yet: each leaves this set with its pack task
 // (Everglade: eg-paint-pack, #f300). A pack that names a style never passes by it.
 const PACK_STYLE_PENDING = new Set(["everglade"])
@@ -135,12 +135,12 @@ export function worlds(file = join(SITE, "realms.json"), opts: { site?: string; 
     }
     if (typeof r.clock !== "string" || !CLOCK.test(r.clock)) throw new Error(`realms.json: ${r.slug}: clock is cycle, real or fixed:T (T 0 to 1), not ${JSON.stringify(r.clock)}`)
     if (styleBlock && [r.style, ...(r.zones ?? []).map((z) => z.style)].some((st) => st === "painterly" || st === "photoreal" || st === "flat" || st === "anime")) {
-      // the shader the page loads: the one its row names (metaverse-engine/render/page-render.coax data-wgsl), else its module's
+      // the shader the page loads: the one its row names (metaverse/engine/render/page-render.coax data-wgsl), else its module's
       const named = /data-wgsl="\/([^"]+)"/.exec(renderAttributes(r.slug, r.module))?.[1]
       const wgsl = join(site, named ?? `${r.module}.wgsl`)
-      if (!existsSync(wgsl) || !styled(readFileSync(wgsl, "utf8"))) throw new Error(`realms.json: ${r.slug} is drawn ${r.style === "lowpoly" ? "partly painterly or photoreal" : r.style} but ${r.module}.wgsl has no style block (coax/web/wgsl-block.coax metaverse/style.coax ... --into it)`)
+      if (!existsSync(wgsl) || !styled(readFileSync(wgsl, "utf8"))) throw new Error(`realms.json: ${r.slug} is drawn ${r.style === "lowpoly" ? "partly painterly or photoreal" : r.style} but ${r.module}.wgsl has no style block (coax/web/wgsl-block.coax metaverse/worlds/style.coax ... --into it)`)
     }
-    // its pack's style (metaverse/packs/<pack>.json "style", none is lowpoly) is one the realm draws in
+    // its pack's style (metaverse/worlds/packs/<pack>.json "style", none is lowpoly) is one the realm draws in
     for (const a of r.assets) {
       const pack = /^pack:.*\/([a-z0-9-]+)\.(?:pack|vpk3)$/.exec(a)?.[1]
       const manifest = pack && join(packs, `${pack}.json`)
@@ -148,7 +148,7 @@ export function worlds(file = join(SITE, "realms.json"), opts: { site?: string; 
       const declared = JSON.parse(readFileSync(manifest, "utf8")).style, ps = declared ?? "lowpoly"
       const drawn = [r.style, ...(r.zones ?? []).map((z) => z.style ?? r.style)]
       if (!drawn.includes(ps) && !(declared === undefined && PACK_STYLE_PENDING.has(r.slug)))
-        throw new Error(`realms.json: ${r.slug} is drawn ${drawn.join(" and ")} but its pack ${pack} is ${ps} (metaverse/packs/${pack}.json "style")`)
+        throw new Error(`realms.json: ${r.slug} is drawn ${drawn.join(" and ")} but its pack ${pack} is ${ps} (metaverse/worlds/packs/${pack}.json "style")`)
     }
     // its ruleset (v1: everglade/legacy/v1/srd5.coax): a realm without one casts nothing
     if (r.share !== undefined && !(typeof r.share === "string" && r.share.length >= 20 && r.share.length <= 200)) throw new Error(`realms.json: ${r.slug}: share is a line of 20 to 200 characters`)
@@ -211,7 +211,7 @@ export function coax(list: World[]): string {
     `PLANET_LISTED :: ${col("bool", (w) => String(w.listed !== false))};`,
     `PLANET_PATH :: ${col("string", (w) => lit(w.realm ? `/worlds/${w.realm.slug}` : ""))};`,
     "// Its art style (docs/metaverse/art-styles.md; a world without a realm is lowpoly) and its clock.",
-    "PLANET_LOWPOLY :: 0; PLANET_PAINTERLY :: 1; PLANET_PHOTOREAL :: 2; PLANET_FLAT :: 3; PLANET_ANIME :: 4;   // metaverse/style-preset.coax STYLE_*",
+    "PLANET_LOWPOLY :: 0; PLANET_PAINTERLY :: 1; PLANET_PHOTOREAL :: 2; PLANET_FLAT :: 3; PLANET_ANIME :: 4;   // metaverse/worlds/style-preset.coax STYLE_*",
     `PLANET_STYLE :: ${col("int", (w) => `PLANET_${(w.realm?.style ?? "lowpoly").toUpperCase()}`)};`,
     `PLANET_CLOCK :: ${col("string", (w) => lit(w.realm?.clock ?? ""))};`,
     "",
@@ -304,11 +304,11 @@ ${links}
 export const hasMaker = (slug: string, site = SITE) => existsSync(join(site, "realms", slug, "tip", "index.html"))
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;")
 // A page opened through Everglade's portal on the homepage (?via=portal, newland-portal.coax): until
-// the engine draws, the loading screen is the portal's light (metaverse-engine/render/shade/portal.coax's colours at the
+// the engine draws, the loading screen is the portal's light (metaverse/engine/render/shade/portal.coax's colours at the
 // hand-over's scale), still moving: a slow swirl and rings running out, on the compositor, so it
 // moves while the engine compiles. No black panel, but the bar stays, low on a dark strip, so a
 // slow first load shows real progress (owner, 2026-11-09); the engine then
-// draws the same light and opens the world through it (everglade/client/create.coax). A failure still
+// draws the same light and opens the world through it (metaverse/everglade/client/create.coax). A failure still
 // says what failed.
 const PORTAL_ARRIVAL_CSS = `html.portal.gpu,html.portal.gpu body{background:#86c39d}
 html.portal.gpu #coaxial-load{overflow:hidden;background:radial-gradient(ellipse at 50% 50%,#a1e2be 0%,#91d5b1 40%,#87cfac 75%,#7fcaaa 100%)}

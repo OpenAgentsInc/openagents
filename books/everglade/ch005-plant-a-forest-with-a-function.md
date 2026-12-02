@@ -1,8 +1,8 @@
 # 5. Plant a forest with a function
 
 > **Status: partly implemented.** The planting lives in
-> [`everglade/world/plant.coax`](../../everglade/world/plant.coax) and the
-> grass in [`everglade/world/field.coax`](../../everglade/world/field.coax).
+> [`metaverse/everglade/world/plant.coax`](../../metaverse/everglade/world/plant.coax) and the
+> grass in [`metaverse/everglade/world/field.coax`](../../metaverse/everglade/world/field.coax).
 > A standalone runnable book example remains to be extracted.
 
 This chapter answers the player's question: "Why does this forest feel real?"
@@ -32,7 +32,7 @@ pieces (`E2_KIT_NAME`): 15 trees (oaks, birches and pines), bushes, ferns,
 rocks, flowers, mushrooms, clover and pebbles.
 
 The planting reads only the land functions in
-[`everglade/world/forest.coax`](../../everglade/world/forest.coax):
+[`metaverse/everglade/world/forest.coax`](../../metaverse/everglade/world/forest.coax):
 
 | Function | What it says |
 | --- | --- |
@@ -101,7 +101,7 @@ cells that have woods, the total comes to about 100,000. The planting stops at
 
 ## The checks
 
-In `everglade/world/plant.coax`:
+In `metaverse/everglade/world/plant.coax`:
 
 - `#test "the woods are planted, dense beside the path, none on it or in the
   clearing"`. It asserts that the planting makes more than 20,000 pieces and
@@ -110,21 +110,21 @@ In `everglade/world/plant.coax`:
   are more than 8,000 trees, and that more than 200 trees stand within 9 m of
   the path.
 
-In `everglade/world/forest.coax`:
+In `metaverse/everglade/world/forest.coax`:
 
 - `#test "the woods close round the glade and leave its open ground alone"`.
 - `#test "nothing of the glade's stands on the path out"`: the glade's own
   composition, which isn't planted by this function, is filtered by
   `e2_glade_kept` ([chapter 8](ch008-if-you-can-see-it-you-can-walk-to-it.md)).
 
-In `everglade/world/field.coax`:
+In `metaverse/everglade/world/field.coax`:
 
 - `#test "the grass covers the land, leaves the path bare and thins in the
   woods"`.
 
 ```sh
-coax/bin/coax test --library everglade/world/plant.coax
-coax/bin/coax test --library everglade/world/field.coax
+coax/bin/coax test --library metaverse/everglade/world/plant.coax
+coax/bin/coax test --library metaverse/everglade/world/field.coax
 ```
 
 ## Mistakes

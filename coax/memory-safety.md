@@ -48,7 +48,7 @@ Enforcement is still proposed.
 | Raw pointers | Not implemented. |
 | Allocation | Not implemented in Coax; native hosts own allocation. |
 | View lifetimes | Partial. E0383 rejects known local backing returned directly or retained in caller or static storage ([verification-return-borrows.md](verification-return-borrows.md), [verification-retained-stores.md](verification-retained-stores.md)). Recursive and unmodeled helper relations, regions and transfer lifetimes are open (R3). |
-| Views in records | Allowed and common (for example `EntityStore.gen: [] int` in `metaverse-engine/core/entity.coax`). Their lifetime isn't tracked. |
+| Views in records | Allowed and common (for example `EntityStore.gen: [] int` in `metaverse/engine/core/entity.coax`). Their lifetime isn't tracked. |
 | Persistent references | `Handle(T)` and `Store(T)` check generation and retire exhausted slots. The Metaverse Engine and Everglade use typed lifetimes; saved state uses stable IDs. Store provenance and view regions remain caller obligations. |
 | Foreign calls | About 1,100 `#foreign` declarations in 184 files. Each is trusted. |
 | Concurrency | No jobs, atomics or race checking yet (§12). |
@@ -155,7 +155,7 @@ after the CPU may safely touch it. Our hosts already show this:
   it into caller storage and requeues it before returning. The mapping
   outlives the requeue; the frame's contents don't. A view without copying
   would have to end before the requeue. Today's copy is already safe.
-- [The Vulkan helper](../metaverse/gpu/vkc.c) keeps buffers mapped for their
+- [The Vulkan helper](../metaverse/worlds/gpu/vkc.c) keeps buffers mapped for their
   whole life, but reads them only after a host-read barrier and a fence
   wait. The CPU may read between the fence and the next submission, not
   for as long as the buffer is mapped.
@@ -232,7 +232,7 @@ S3 is split into three issues (see the roadmap in
 
 - **S3a: scoped `#lease` blocks in the compiler.** Views can't escape;
   release and conflicting submission inside the block are refused.
-- **S3b: the Vulkan readback adapter** in `metaverse/gpu`, the first real
+- **S3b: the Vulkan readback adapter** in `metaverse/worlds/gpu`, the first real
   consumer. It already has the fence.
 - **S3c: camera and dmabuf leases without copying.** Only after a
   measurement shows the copy costs too much.
@@ -298,7 +298,7 @@ Do all of these, in this order:
 3. **Regions for views (option 1).** Finish R3's view lifetimes as regions,
    including records that hold views and the lease-scoped host regions
    decided above. Foreign acquisition stays at the unsafe boundary.
-4. **`Handle(T)` with failable lookup.** Move `metaverse-engine/core/entity.coax` from
+4. **`Handle(T)` with failable lookup.** Move `metaverse/engine/core/entity.coax` from
    packed `int` handles to the nominal type.
 5. **Structured jobs before any parallelism.** R15's jobs bind scratch and
    views to the job's scope and allow overlapping writes only on proven

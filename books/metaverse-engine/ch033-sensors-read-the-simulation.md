@@ -52,7 +52,7 @@ picture or sensor request never advances physics. These remain planned checks.
 
 ## What it builds
 
-- `metaverse-engine/physics/sim/sensors.coax`: joint, IMU, force/torque, contact,
+- `metaverse/engine/physics/sim/sensors.coax`: joint, IMU, force/torque, contact,
   tactile, lidar and depth ray casting, noise and delay models.
 
 ## Acceptance checks and oracles

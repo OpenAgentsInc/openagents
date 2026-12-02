@@ -9,7 +9,7 @@
 // the display name in unpadded base64url ("-" none), ROOM the relay code,
 // EXPIRES wall-clock milliseconds, HP the hit points the player left with in the last 10 minutes
 // ("-" none: full; #12715, room-vitals.coax), optionally followed by "x" and the XP the player has
-// (#12739, everglade/server/progress.coax: "14x320", "-x320"; none, 0 XP), then optionally "w" and the WANTED level
+// (#12739, metaverse/everglade/server/progress.coax: "14x320", "-x320"; none, 0 XP), then optionally "w" and the WANTED level
 // the room saved in the last 5 minutes (#12794, room-vitals.coax: "14x320w3"; none, 0), then optionally "g" and the
 // character's owner generation the API issued with this ticket (#12834, migrations/0127: "14x320w3g12"; none, 0),
 // which the room's vitals lines carry so an older owner's can't overwrite a newer one's, and MAC the lowercase hex HMAC-SHA256 of
@@ -19,14 +19,14 @@
 // account bit, so a page cannot claim another player's id. SHARD (1 to 99) is the oa-room service that
 // holds the room (room-relay.coax: a shard seats only its own tickets); a v2 ticket is shard 1's.
 //
-// v5 (#13260, metaverse-engine/session/seat-ticket.coax; docs/protocol/seat-ticket-v5.md): the API signs with its
+// v5 (#13260, metaverse/engine/session/seat-ticket.coax; docs/protocol/seat-ticket-v5.md): the API signs with its
 // private key and the room checks with public keys only (OA_ROOM_TICKET_PUBKEYS, one or two during a
 // rotation), so nothing a room holds can mint a ticket. tk_check_keys reads v5 with the public keys and
 // v2, v3 and v4 with the HMAC key while a room still has one; with no HMAC key they are refused.
 #run_steps 250000000;   // secp256k1's tables (seat-ticket.coax); an entry that loads this file declares its own
 #load "../../lib/crypto/hmac.coax";
-#load "../../../metaverse-engine/session/resume-envelope.coax";
-#load "../../../metaverse-engine/session/seat-ticket.coax";
+#load "../../../metaverse/engine/session/resume-envelope.coax";
+#load "../../../metaverse/engine/session/seat-ticket.coax";
 
 TICKET_KEY :: 128;        // the key's most bytes
 TICKET_TEXT :: 256;       // a ticket's most bytes
@@ -42,12 +42,12 @@ Ticket :: struct {
   ok: bool;
   pid: [TICKET_PID] u8; pid_n: int;
   account: bool;
-  admin: bool;            // ACCT 2: an account who is one of the realm's admins (its demo character, everglade/server/progress.coax)
+  admin: bool;            // ACCT 2: an account who is one of the realm's admins (its demo character, metaverse/everglade/server/progress.coax)
   name: [TICKET_NAME] u8; name_n: int;
   expires: int;
   hp: int = -1;           // the HP it brings back (-1 none)
   shard: int = 1;         // the oa-room shard it was signed for (v2: 1)
-  xp: int;                // the XP it brings back (everglade/server/progress.coax)
+  xp: int;                // the XP it brings back (metaverse/everglade/server/progress.coax)
   wanted: int;            // the WANTED level it brings back (1 to 5; 0 none; #12794)
   owner: int;             // the character's owner generation the API issued with it (#12834; 0 none): its vitals lines carry it
   schema: int = TICKET_SCHEMA;   // the format of what it brings back (HP, XP, WANTED): the room admits it only up to RV_SCHEMA (#12839)
@@ -256,7 +256,7 @@ tk_sign_admin :: (key: string, pid: string, room: string, expires: int, out: [] 
   return tk_sign_admin_on(key, pid, "", room, 0, expires, out);
 }
 // The same with a name and a shard: the checks sit as an admin, who may play Everglade's own
-// character (the hello's EV_DEMO_FLAG, everglade/server/progress.coax) whatever the levels switch says.
+// character (the hello's EV_DEMO_FLAG, metaverse/everglade/server/progress.coax) whatever the levels switch says.
 tk_sign_admin_on :: (key: string, pid: string, name: string, room: string, shard: int, expires: int, out: [] u8) -> int {
   return tk_sign_admin_wanted(key, pid, name, room, shard, expires, 0, out);
 }
@@ -277,7 +277,7 @@ tk_sign_owner :: (key: string, pid: string, account: bool, name: string, room: s
   return tk_sign_acct(key, pid, ifx account then 1 else 0, name, room, shard, expires, hp, xp, wanted, owner, out);
 }
 // Every signer above ends here, and this file writes no ticket bytes of its own (Protocol E5, #13250):
-// the one v2 and v3 writer is metaverse-engine/session/seat-ticket.coax seat_ticket_hmac_write, the
+// the one v2 and v3 writer is metaverse/engine/session/seat-ticket.coax seat_ticket_hmac_write, the
 // one the API signs with, so a dev room's and a check's ticket has the API's bytes and the API's
 // bounds (a pid and a room of a-z, 0-9 and "-", a name tk_name_ok takes, a key of 32 bytes or more,
 // XP 0 and none written the same). The ticket's count in out, 0 when a value is out of the format.

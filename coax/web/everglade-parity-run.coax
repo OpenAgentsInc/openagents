@@ -1,0 +1,84 @@
+// Impure host I/O runner for coax/web/everglade-parity.coax (#effects(all) CLI entry point).
+tool_main :: () -> int #export_c #effects(all) {
+  argv := [6] string.["git", "ls-files", "metaverse/web", "metaverse/worlds", "coax/web/room", "metaverse/everglade"];
+  listing: [4194304] u8; err: [4096] u8;
+  r := proc_run(argv[..], 60000, listing[..], err[..]);
+  if r.started != 0 || r.status != 0 || r.cut { tool_errln("everglade-parity: git ls-files failed (run from the repository root)"); return 2; }
+  all := cast(string) listing[0..<r.out_n];
+  text: [EP_TEXT] u8;
+  closure: [1] EpFiles;
+  seen: [EP_KNOWN_MAX] bool;   // burn-down rows still found
+  fails := 0; burn := 0; gaps := 0;
+  for z: EF_ZONES {
+    warns: [64] int;           // burn-down copies in this zone, by feature
+    // 1. a zone's own copy of a shared feature: by its file's name, then by what it defines
+    i := 0;
+    while i < all.count {
+      j := i;
+      while j < all.count && all[j] != '\n' { j += 1; }
+      path := all[i..<j]; i = j + 1;
+      if !ep_in_zone(z, path) { continue; }
+      for f: EF_FEATURES {
+        if ep_owner(f, path) { continue; }
+        m := ep_mark(ep_base(path), f.files);
+        if m.count > 0 { fails += ep_copy(z, f, path, 0, "-", m, seen[..], warns[..]); }
+      }
+      n := fs_read(path, text[..]);
+      if n < 0 { continue; }
+      s := cast(string) text[0..<n];
+      a := 0; line := 1;
+      while a < s.count {
+        e := a;
+        while e < s.count && s[e] != '\n' { e += 1; }
+        ln := s[a..<e]; a = e + 1;
+        k := 0;
+        while true {
+          name := ep_define_at(ln, k);
+          if name.count == 0 { break; }
+          for f: EF_FEATURES {
+            if ep_owner(f, path) { continue; }
+            m := ep_mark(name, f.marks);
+            if m.count > 0 { fails += ep_copy(z, f, path, line, name, m, seen[..], warns[..]); }
+          }
+          k += 1;
+        }
+        line += 1;
+      }
+    }
+    for f, q: EF_FEATURES {
+      if warns[q] > 0 { burn += warns[q]; print("warn %: % zone-local cop% of % (burn-down #%)\n", z.name, warns[q], ifx warns[q] == 1 then "y" else "ies", f.title, f.issue); }
+    }
+    // 2. what the zone declares, it loads; 3. what the game requires, the zone wires
+    if !ep_closure(z, closure[..], text[..]) { print("everglade-parity: %'s load closure is past % files\n", z.name, EP_PATHS); return 2; }
+    for f: EF_FEATURES {
+      loads := false;
+      for c: 0..<closure[0].n { if ep_owner(f, ep_files_at(closure[..], c)) { loads = true; } }
+      declared := ep_has_word(z.uses, f.name);
+      if declared && !loads { fails += 1; print("FAIL %: declares % but loads none of %\n", z.name, f.title, f.owners); }
+      if !declared && loads { print("note %: loads % (%) but doesn't declare it in its uses\n", z.name, f.title, f.owners); }
+      if f.required && !declared {
+        if ep_gap(z.name, f.name) >= 0 { gaps += 1; print("warn %: lacks shared % (burn-down #%)\n", z.name, f.title, f.issue); }
+        else { fails += 1; print("FAIL %: lacks %, which every zone wires: %\n", z.name, f.title, f.owners); }
+      }
+    }
+  }
+  // 4. the page's copy of the content tables is the tables (#13381): a page built with other bytes
+  // than the room reads would word your quests and items from rows the room doesn't have
+  cn := fs_read("metaverse/everglade/content/everglade.content", text[..]);
+  if cn <= 0 || cast(string) text[0..<cn] != EC_SHIPPED {
+    fails += 1;
+    print("FAIL content: metaverse/everglade/content/shipped.coax is not metaverse/everglade/content/everglade.content's bytes; write it again: coax/web/tool.sh metaverse/everglade/model/tools/content-check.coax metaverse/everglade/content/everglade.content --carry\n");
+  }
+  // and the room's copy of the tables before is the kept file's bytes (#13408)
+  pn := fs_read("metaverse/everglade/content/everglade.previous.content", text[..]);
+  if pn <= 0 || cast(string) text[0..<pn] != EC_PREVIOUS {
+    fails += 1;
+    print("FAIL content: metaverse/everglade/content/previous.coax is not metaverse/everglade/content/everglade.previous.content's bytes; write it again: coax/web/tool.sh metaverse/everglade/model/tools/content-check.coax metaverse/everglade/content/everglade.content --carry\n");
+  }
+  for d, k: EF_KNOWN {
+    if d.count > 0 && !seen[k] { print("burned down: \"%\" is no longer found; take it off EF_KNOWN (metaverse/everglade/features.coax)\n", d); }
+  }
+  print("everglade-parity: % zones, % features: % new problem%; burn-down % zone-local cop%, % gap%\n", EF_ZONES.count, EF_FEATURES.count,
+    fails, ifx fails == 1 then "" else "s", burn, ifx burn == 1 then "y" else "ies", gaps, ifx gaps == 1 then "" else "s");
+  return ifx fails == 0 then 0 else 1;
+}

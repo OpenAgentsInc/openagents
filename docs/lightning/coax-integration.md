@@ -1,10 +1,10 @@
 # The Spark wallet in the iOS app, with Coax
 
 `apps/ios` is a Swift and UIKit shell around Coax. Its home
-(`metaverse/home.coax`) compiles to C11 and a header in an Xcode build
+(`metaverse/worlds/home.coax`) compiles to C11 and a header in an Xcode build
 phase. Swift calls the `#export_c` procedures, and Coax calls back through
 scalar `#foreign` hooks (`host_load`, `host_dot`, `host_output_byte`, …)
-that are implemented in `metaverse/platform/host.c` and the Swift platform
+that are implemented in `metaverse/worlds/platform/host.c` and the Swift platform
 layer. The wallet uses the same split.
 
 ## Who does what

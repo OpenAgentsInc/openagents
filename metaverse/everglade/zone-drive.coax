@@ -1,0 +1,149 @@
+#load "shared/mount-why.coax";
+// An Everglade zone's wiring for the agent driver (metaverse/engine/agent/drive.coax, GitHub #13095):
+// what it lists (you, the imps, gremlins and puglins by their slot in the hostiles' list, so an id
+// stays the same while that creature lives, and the horses and dragons by their mount slot), and
+// how its world operations turn into a player's input: walking is the keys' forward along the way drv_steer says, a use presses the bar's slot
+// as 1 to 9 would (zone-combat.coax xc_press, a deed the local rules answer), and a mount
+// presses E beside the horse or dragon (zone-ride.coax zone_mount_key).
+// zone.coax loads this after zone-combat.coax. The Drive lives in the face (zone_drive_attach),
+// not in the zone, so its checks stay inside the compile-time value budget;
+// with none attached (the checks) every call here does nothing.
+
+FD_FACE_IDS :: [7] string.["butt-10m", "butt-20m", "butt-30m", "butt-50m", "butt-70m", "sky-14m", "sky-20m"];   // rg_piece order (metaverse/everglade/range/place.coax)
+fd_on :: (s: [] EgZone) -> bool { return s[0].creator[0].experimental && s[0].you_on; }
+// The face's Drive, given once at start.
+zone_drive_attach :: (s: [] EgZone, d: [] Drive) #export_c #effects(all) { d[0] = Drive.{}; s[0].drive = d; }
+// The frame's entities and the bar's slots, after the frame is drawn.
+fd_frame :: (s: [] EgZone) {
+  if s[0].drive.count == 0 { return; }
+  d := s[0].drive; x := s[0].xc[..];
+  drv_frame(d, x[0].w, x[0].h, x[0].k, false);
+  if !d[0].on || !fd_on(s) { return; }
+  h := s[0].creator[0].hostiles[..]; b := x[0].b[..];
+  drv_add(d, DRV_PLAYER, "you", -1, FB_CL_NAME[ifx x[0].klass >= 0 && x[0].klass < 12 then x[0].klass else 3], s[0].you_x, s[0].you_y, s[0].you_z, h[0].hp, h[0].max_hp, h[0].hp <= 0);
+  // a bare zone (zone.coax `bare`: Bitcoin Lab, WorldBuilder's walk) has no monsters, no bar and no portrait
+  for i: 0..<XC_FOES {
+    e := h[0].enemies[i];
+    if s[0].bare || e.inactive || 1 + i >= b[0].n { continue; }
+    k := hostile.hostile_kind(i); name := XC_FOE_NAMES[ifx k >= 0 && k < XC_FOE_NAMES.count then k else 1];
+    c := b[0].c[1 + i];
+    drv_add(d, DRV_MONSTER, name, i, name, e.x, s[0].you_y, e.z, c.hp, c.hp_max, e.dead);
+  }
+  m := s[0].creator[0].mounts[..];
+  for k: 0..<m[0].n {
+    if !m[0].mounts[k].on { continue; }
+    dragon := m[0].kind[k] == egm.EG_DRAGON;
+    drv_add(d, DRV_MOUNT, ifx dragon then "dragon" else "horse", k, ifx dragon then "Dragon" else "Horse", m[0].mounts[k].x, s[0].you_y, m[0].mounts[k].z, -1, -1, false);
+  }
+  // a range's faces on a zone (the Archery Range itself is Everglade II's now: metaverse/everglade/client/range.coax): its butts by their distance downrange, its sky faces by their height
+  if s[0].creator[0].range_on {
+    ft := x[0].ar[0].targets[0];
+    for i: 0..<ft.n { if i < FD_FACE_IDS.count { f := ft.face[i]; drv_add(d, DRV_OBJECT, FD_FACE_IDS[i], i, FD_FACE_IDS[i], f.x, f.y, f.z, -1, -1, false); } }
+  }
+  t := drv_trace(d);
+  if t.count == 0 || !x[0].started || s[0].bare { return; }
+  uit_part(t, "bar");
+  for i: 0..<x[0].bar_n { r := xc_slot(x, i); uit_add(t, UIT_NONE, UIT_BUTTON, r[0], r[1], r[2], r[3], x[0].bar[i].name); }
+  // your portrait (a press opens the class menus) and the open menu's rows (metaverse/everglade/hud/class-bar.coax)
+  side_g := xc_side_geo(s); side_f := xc_facts(s);
+  if side_g.n > 0 { uit_part(t, "portrait"); uit_add(t, UIT_NONE, UIT_BUTTON, side_g.anchor.x0, side_g.anchor.y0, side_g.anchor.x1, side_g.anchor.y1, "portrait"); }
+  if eg_menu_on(side_g, x[0].side.menu) {
+    side_rows: [EG_MENU_ROWS] int; side_n := eg_menu_rows(side_f, x[0].side.menu, side_rows[..]); side_menu := eg_menu_of(side_f, side_g, x[0].side.menu);
+    uit_part(t, "menu");
+    for q: 0..<side_n { rb := cc.hud_menu_row(side_menu, q); lb: [48] u8; ln := eg_menu_label(side_f, side_rows[q], lb[..]); uit_add(t, UIT_NONE, UIT_BUTTON, rb.x0, rb.y0, rb.x1, rb.y1, cast(string) lb[0..<ln]); }
+  }
+}
+// The input a world operation makes this frame, in place of the keys' (ok false: none going). A use
+// near and facing its target presses the slot it names.
+FdIn :: struct { ok: bool; in: EgMoveIn; }
+fd_move_in :: (s: [] EgZone) -> FdIn {
+  if s[0].drive.count == 0 { return FdIn.{}; }
+  d := s[0].drive;
+  if !d[0].on || d[0].status != DRV_GOING || !fd_on(s) { return FdIn.{}; }
+  st := drv_steer(d, s[0].you_x, s[0].you_z, s[0].you_face, s[0].creator[0].clock);
+  if st.press { fd_press(s); return FdIn.{}; }
+  if !st.go { return FdIn.{}; }
+  // forward goes along -(sin theta, cos theta): theta is the heading turned half round
+  return FdIn.{ok = true, in = EgMoveIn.{key_y = 1, run = st.dist > 6, theta = figs.wrap_angle(figs.atan2(st.dx, st.dz) + 3.14159265)}};
+}
+// In the saddle a world operation steers the mount (#13449): from where it stands and faces, forward,
+// and A or D toward the way to go (shared/mount-kinds.coax mk_rein). ok false: no operation is going,
+// or you are on foot.
+FdRide :: struct { ok: bool; forward: f32; turn: f32; gallop: bool; }
+fd_ride :: (s: [] EgZone) -> FdRide {
+  if s[0].drive.count == 0 { return FdRide.{}; }
+  d := s[0].drive; m := s[0].creator[0].mounts[..];
+  if !d[0].on || d[0].status != DRV_GOING || !fd_on(s) || m[0].riding < 0 { return FdRide.{}; }
+  h := m[0].mounts[m[0].riding];
+  st := drv_steer(d, h.x, h.z, h.face, s[0].creator[0].clock);
+  if st.press { fd_press(s); return FdRide.{}; }
+  if !st.go { return FdRide.{}; }
+  return FdRide.{ok = true, forward = 1, turn = egm.eg_rein(h.face, st.dx, st.dz), gallop = st.dist > 12};
+}
+fd_press :: (s: [] EgZone) {
+  d := s[0].drive; x := s[0].xc[..];
+  if d[0].op == DRV_RIDE { drv_pressed(d, zone_mount_key(s), "E (mount)"); return; }   // zone-ride.coax: the key a player presses
+  names: [256] u8; nn := 0;
+  for i: 0..<x[0].bar_n {
+    if drv_ability_is(d, x[0].bar[i].name, i + 1) { drv_pressed(d, xc_press(s, i), x[0].bar[i].name); return; }
+    nn = drv_put_s(names[..], nn, ifx i == 0 then ": " else ", "); nn = drv_put_s(names[..], nn, x[0].bar[i].name);
+  }
+  if x[0].bar_n == 0 { nn = drv_put_s(names[..], 0, ": the bar is empty"); }
+  drv_no_ability(d, cast(string) names[0..<nn]);
+}
+// A driver's command (host message 700): the answer goes back through coaxial_drive_out.
+fd_message :: (s: [] EgZone, t: string) {
+  if s[0].drive.count == 0 { return; }
+  d := s[0].drive; id := why_asks(t);
+  if id == "-" { _ := drv_command(d, t, s[0].creator[0].clock); return; }
+  d[0].on = true;
+  c := s[0].creator[..]; m := c[0].mounts[..];
+  for k: 0..<m[0].n {
+    nb: [32] u8; nn := drv_put_s(nb[..], 0, ifx m[0].kind[k] == egm.EG_DRAGON then "dragon-" else "horse-"); nn = drv_put_i(nb[..], nn, k);
+    if id != cast(string) nb[0..<nn] { continue; }
+    h := m[0].mounts[k]; near: [1] village.EvNear; n := cc.xh_walls(c, h.x, h.z, cc.xh_reach(c, k), near[..]);
+    step := ifx h.speed < 0 then -0.25f32 else 0.25f32;
+    edge := !c[0].field && !mount_aloft(h) && xdungeon.dg_inside(h.x + sin(h.face) * step, h.z + cos(h.face) * step, 1.5);
+    ready := ifx m[0].kind[k] == egm.EG_DRAGON then egm.eg_dragon_ready(m[0]) else egm.eg_mounts_ready(m[0]);
+    _ := emw_mount(d, id, h, egm.eg_tune(m[0], k), ready, near[0].walls[..], n, edge); return;
+  }
+  _ := emw_entity(d, id);
+}
+zone_drive_out :: (s: [] EgZone) -> [] u8 #export_c #effects(all) { return ifx s[0].drive.count > 0 then s[0].drive[0].out[0..<s[0].drive[0].out_n] else s[0].outbox[0..<0]; }
+#test "the driver does nothing until the face attaches one, then answers" {
+  s: [1] EgZone; fd_message(s[..], "tree"); #assert zone_drive_out(s[..]).count == 0 && !fd_move_in(s[..]).ok;
+  d: [1] Drive; zone_drive_attach(s[..], d[..]);
+  fd_message(s[..], "status"); #assert cast(string) zone_drive_out(s[..]) == "none: idle" && d[0].on;
+  fd_message(s[..], "walk-to imp-0"); #assert cast(string) zone_drive_out(s[..]) == "no entity imp-0 in the tree";
+}
+#test "a bare zone lists no monsters and no bar for the driver (#13470)" {
+  s: [1] EgZone; d: [1] Drive; zone_drive_attach(s[..], d[..]);
+  fd_message(s[..], "status");
+  s[0].creator[0].experimental = true; s[0].you_on = true; s[0].bare = true;
+  x := s[0].xc[..]; x[0].w = 1280; x[0].h = 800; x[0].k = 1; x[0].started = true; x[0].bar_n = 2;
+  fd_frame(s[..]);
+  #assert d[0].n == 1 && d[0].ents[0].kind == DRV_PLAYER && d[0].trace[0].n == 0;
+}
+
+#test "zone driver why reads the mount's actual props and missing frames (#13491)" #steps 400000000 {
+  s: [1] EgZone; d: [1] Drive; zone_drive_attach(s[..], d[..]);
+  c := s[0].creator[..]; c[0].experimental = true; c[0].field = true;
+  c[0].mounts[0].n = 1; c[0].mounts[0].mounts[0] = mount_place(0, 0, 0);
+  fd_message(s[..], "why horse-0"); #assert cp_has(drv_said(d[..]), "asset-missing");
+  c[0].mounts[0].frames = egm.EG_HORSE_FRAMES;
+  for f: 0..<egm.EG_HORSE_FRAMES { c[0].mounts[0].count[f] = 3; }
+  b := [6] f32.[-2, 0, 1.4, 2, 10, 2]; _ := wprops.props_set(c[0].props[..], b[..], 1);
+  fd_message(s[..], "why horse-0"); #assert cp_has(drv_said(d[..]), "box-0");
+  #assert d[0].status == DRV_IDLE && c[0].mounts[0].mounts[0].z == 0;
+}
+
+#test "the village stop after the corner is a real box, with no added zone props (#13491)" #steps 400000000 {
+  s: [1] EgZone; d: [1] Drive; zone_drive_attach(s[..], d[..]);
+  c := s[0].creator[..]; c[0].experimental = true;
+  m := c[0].mounts[..]; m[0].n = 1; m[0].frames = egm.EG_HORSE_FRAMES;
+  for f: 0..<egm.EG_HORSE_FRAMES { m[0].count[f] = 3; }
+  m[0].mounts[0] = mount_place(6.45, -15.59, atan2(17 - 6.45, 18 + 15.59));
+  #assert c[0].props[0].n == 0;
+  fd_message(s[..], "why horse-0");
+  #assert cp_has(drv_said(d[..]), "box-0 [4.9 -0.5 -14.3 6.6 4.9 -12.0]");
+}

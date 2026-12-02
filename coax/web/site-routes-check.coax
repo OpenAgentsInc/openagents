@@ -60,7 +60,7 @@ src_page :: (port:int,path:string,b:[]u8,n:[]int)->int {
 tool_main :: ()->int #export_c #effects(all) {
   args:[1]Args;if !args_load(args[..]) {return 2;}
   serve:=ifx args_count(args[..])>0 then args_at(args[..],0) else "coax/web/build/serve";
-  app:=ifx args_count(args[..])>1 then args_at(args[..],1) else "apps/metaverse-web";
+  app:=ifx args_count(args[..])>1 then args_at(args[..],1) else "metaverse/web";
   if fs_kind(serve)!=FS_FILE {tool_errln("site-routes-check: no dev server at coax/web/build/serve (coax/web/serve.sh builds it)");return 2;}
   listener:=cxsock_listen(0);if listener<0 {return 1;}port:=cxsock_port(listener);closed:=cxsock_close(listener);
   address:[64]u8;an:=ws_put(address[..],0,"127.0.0.1:");an=ws_digits(address[..],an,port);

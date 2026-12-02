@@ -34,7 +34,7 @@ were deleted in #13207 and answer 404; their tables (`signin.*`,
 `auth.identities`, `auth.v0_sessions`, `auth.workos_states`) are dropped.
 Checks: `coax/web/api/tests/agent_checks.coax` (device login);
 `coax/web/api/test_realm_edit.py` and `test_access.py` (the old routes are 404);
-`apps/metaverse-web/private.coax` (page 7 approves only on the press).
+`metaverse/web/private.coax` (page 7 approves only on the press).
 
 ## A listed first-party site logs in by email code, may ask the account chat, and does nothing else
 

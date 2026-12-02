@@ -3,7 +3,7 @@
 - **Schema:** `openagents.sarah.mvp_validation.v1`
 - **Date:** 2026-11-23
 - **Code validated:**
-  - `metaverse/voice-host/speech.c`, `client.c`, `build.sh`, `test.sh` (live Sarah voice on `en-US-Chirp3-HD-Leda` + Vertex Gemini)
+  - `metaverse/worlds/voice-host/speech.c`, `client.c`, `build.sh`, `test.sh` (live Sarah voice on `en-US-Chirp3-HD-Leda` + Vertex Gemini)
   - `coax/web/sarah-lib.coax` (97/97 Coax checks passing) + `coax/web/sarah.coax` (`coax/web/tool.sh sarah`)
   - `docs/sarah/sarah-direction.json` (`openagents.sarah.avatar_direction.v2`)
 - **Local media output (not committed to git):** `~/.openagents/sarah-mvp/2026-11-23/`
@@ -11,15 +11,15 @@
 
 ---
 
-## 1. Live Voice Validation (`metaverse/voice-host`)
+## 1. Live Voice Validation (`metaverse/worlds/voice-host`)
 
 Command:
 
 ```sh
-metaverse/voice-host/test.sh
+metaverse/worlds/voice-host/test.sh
 ```
 
-Pre-existing build blockers found and fixed in `metaverse/voice-host/build.sh`:
+Pre-existing build blockers found and fixed in `metaverse/worlds/voice-host/build.sh`:
 1. `pay/voice-meter.coax` was missing from the build loop after the DDD.9 move (`VoiceMeter.h` not found).
 2. Linking both `libpsionic-parakeet.a` and `libpsionic-whisper.a` on macOS collided on 6 shared `#export_c` symbols from `psionic/lib/{ops,tensor}.coax`; fixed by scoping Whisper to its 3 C API symbols (`_psionic_stt_{open,text,gpu}`).
 
@@ -86,5 +86,5 @@ Both lip-sync models received the **exact same portrait PNG** and **exact same l
 1. **Audio-first decoupling works cleanly:** Driving both Pruna and Kling from the **same locked Google Chirp 3 HD `Leda` WAV** eliminates video-vendor TTS lock-in, guarantees identical pronunciation/voice across live calls and produced clips, and gates bad audio before spending video credits.
 2. **Remux required after lip-sync:** Kling attenuated audio by `-3.0 dB` (`-16.6` → `-19.6 LUFS`) and Pruna padded `725 ms` of trailing video. Next step: add an automatic post-render `ffmpeg` remux step in `coax/web/sarah.coax` that swaps the compressed AAC back to the full-band 48 kHz `-16 LUFS` master WAV and trims dead video tail.
 3. **Expression control vs. resolution/speed tradeoff:** Pruna is fast (`47 s`) and crisp (`1080p`) but smiles too brightly; Kling obeys composed expression better at `30 fps` with tighter A/V sync (`129 ms`), but takes `236 s` and outputs `720p` on `standard`. Next A/B: `kling-v2-pro-avatar` (1080p) and `veed-fabric-1.0` once the owner watches these two MP4s.
-4. **Live voice latency gap confirmed:** Cold REST Chirp 3 HD `Leda` took `600 ms` (`1,466 ms` total `TURN_END → first audio`) in `metaverse/voice-host`. Upgrading `speech_synthesize` in `metaverse/voice-host/speech.c` to streaming Chirp 3 HD recovers the proven `163–198 ms` TTFA.
+4. **Live voice latency gap confirmed:** Cold REST Chirp 3 HD `Leda` took `600 ms` (`1,466 ms` total `TURN_END → first audio`) in `metaverse/worlds/voice-host`. Upgrading `speech_synthesize` in `metaverse/worlds/voice-host/speech.c` to streaming Chirp 3 HD recovers the proven `163–198 ms` TTFA.
 5. **Original Midjourney assets not in GCS:** `gs://openagentsgemini-oa-artifacts` returned `404` (only Sep 4 SQL dumps remain in `openagentsgemini-sarah-export`). `coax/web/sarah.coax mvp --image <PATH>` lets the owner drop their local original portrait straight into this same pipeline without regenerating.

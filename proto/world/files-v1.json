@@ -2,7 +2,7 @@
  "profile": "world-files-v1",
  "version": 1,
  "title": "Attachments on a project and its worlds v1 (world.files.v1 and the world.file.* requests)",
- "check": "coax/web/tool.sh metaverse-engine/tools/files-profile.coax proto/world/files-v1.json",
+ "check": "coax/web/tool.sh metaverse/engine/tools/files-profile.coax proto/world/files-v1.json",
  "spec": "docs/protocol/world-files-v1.md",
  "schema": "world.files.v1",
  "url": "/api/worlds/ID/files",

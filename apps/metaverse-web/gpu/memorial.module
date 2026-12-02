@@ -1,3 +1,0 @@
---vertices memorial_bg_vs,memorial_fx_vs
---fragments memorial_bg_fs,memorial_fx_fs
---bindings apps/metaverse-web/gpu/memorial.bindings --strip memorial_

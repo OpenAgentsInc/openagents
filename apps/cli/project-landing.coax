@@ -1,11 +1,11 @@
-// The public homepage's warm start (apps/metaverse-web/newland-data.coax):
+// The public homepage's warm start (metaverse/web/newland-data.coax):
 // each featured project's tasks, folded from its relay, its recent commits
 // from git, and the Pylons on the relay.
 //
 //   openagents project landing [--out FILE] [--relay URL]
-//       apps/metaverse-web/newland-data.coax      LAND_* tables the homepage draws
-//       apps/metaverse-web/newland-targets.coax   the featured projects' public keys
-//       apps/metaverse-web/build/home-seed/<captured>-<i>.txt   this capture's admitted
+//       metaverse/web/newland-data.coax      LAND_* tables the homepage draws
+//       metaverse/web/newland-targets.coax   the featured projects' public keys
+//       metaverse/web/build/home-seed/<captured>-<i>.txt   this capture's admitted
 //           events, as the page's cache entries (landing-cache.coax)
 //
 // With --out or --relay it writes that one file and no seed or targets.
@@ -247,7 +247,7 @@ LdGit :: struct {
 // Commits are never matched by their message. git log names each file at its path in that commit,
 // so the folders' paths before #13405 moved verse/ to metaverse/ count too.
 ld_owner :: (file: string) -> int {
-  if starts(file, "metaverse/planetary-villa/") || starts(file, "verse/planetary-villa/") || starts(file, "apps/metaverse-web/villa") { return 5; }
+  if starts(file, "metaverse/worlds/planetary-villa/") || starts(file, "verse/planetary-villa/") || starts(file, "metaverse/web/villa") { return 5; }
   if starts(file, "coax/web/goldens/hecate") || starts(file, "coax/web/goldens/villa") { return 5; }
   // the realms' goldens and docs are the worlds', though they sit in coax/web and docs/
   worlds := [5] string.["everglade", "fairy-forest", "icecream", "deadgears", "haunt"];
@@ -255,7 +255,7 @@ ld_owner :: (file: string) -> int {
   for root: roots { for w: worlds { wb: [64] u8; k := copy(root, wb[..]); k += copy(w, wb[k..<64]); k += copy("/", wb[k..<64]); if starts(file, cast(string) wb[0..<k]) { return 4; } } }
   pages := [20] string.["realm", "realms/", "everglade", "fairy", "icecream", "deadgears", "garden", "thegrid", "waterlab", "characters",
     "fixture", "droprealm", "myrealm", "builder", "verse", "room", "world", "place", "save", "socket"];
-  web := "apps/metaverse-web/";
+  web := "metaverse/web/";
   if starts(file, web) {
     rest := file[web.count..<file.count];
     for p: pages { if starts(rest, p) { return 4; } }
@@ -650,7 +650,7 @@ project_landing :: (a: [] Args, r: [] Rep) -> int {
   if !pj_find_root(p[..]) { return fail(r, EXIT_USAGE, "run this inside the openagents checkout"); }
   root := pj_root(p[..]);
   db: [2048] u8; ob: [2048] u8;
-  usual := fs_join(root, "apps/metaverse-web/newland-data.coax", db[..]);
+  usual := fs_join(root, "metaverse/web/newland-data.coax", db[..]);
   out := args_value(a, "--out", usual);
   override := args_value(a, "--relay", "");
   whole := override.count == 0 && out == usual;   // the release's capture: also the seed and the targets
@@ -681,7 +681,7 @@ project_landing :: (a: [] Args, r: [] Rep) -> int {
     slug := LD_SLUGS[k];
     sb: [2048] u8; pb: [2048] u8; jb: [2048] u8;
     cfg_text: [65536] u8;
-    dir := fs_join(fs_join(root, "apps/metaverse-web/projects", sb[..]), slug, pb[..]);
+    dir := fs_join(fs_join(root, "metaverse/web/projects", sb[..]), slug, pb[..]);
     cn := fs_read(fs_join(dir, "project.json", jb[..]), cfg_text[..]);
     if cn < 0 { tool_err("landing: no project.json for "); tool_errln(slug); return EXIT_FAIL; }
     nodes: [2048] JvNode; d_: [1] Jv;
@@ -968,9 +968,9 @@ project_landing :: (a: [] Args, r: [] Rep) -> int {
     pg_s(tg, "HOME_KEY_JSON :: "); pg_lit(tg, pg_text(kj)); pg_ln(tg, ";");
     pg_s(tg, "HOME_RELAY :: "); pg_s(tg, pg_text(relays)); pg_ln(tg, ";");
     tb: [2048] u8;
-    if !pg_write(fs_join(root, "apps/metaverse-web/newland-targets.coax", tb[..]), pg_text(tg)) { return fail(r, EXIT_FAIL, "landing: can't write newland-targets.coax"); }
+    if !pg_write(fs_join(root, "metaverse/web/newland-targets.coax", tb[..]), pg_text(tg)) { return fail(r, EXIT_FAIL, "landing: can't write newland-targets.coax"); }
     // the seed parts, named by this capture
-    sd: [2048] u8; seed := fs_join(root, "apps/metaverse-web/build/home-seed", sd[..]);
+    sd: [2048] u8; seed := fs_join(root, "metaverse/web/build/home-seed", sd[..]);
     err: [1024] u8; quiet: [16] u8;
     rm := [3] string.["rm", "-rf", seed];
     gone := proc_run(rm[..], 60000, quiet[..], err[..]);

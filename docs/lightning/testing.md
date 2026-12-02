@@ -77,7 +77,7 @@ mutants today.
 takes a `[] u8` target, adds coverage counters in the emitter, and turns
 crashes into fixtures. Until it lands:
 
-- **Harness.** A small C file in `metaverse/platform/` reads fuzz bytes as a
+- **Harness.** A small C file in `metaverse/worlds/platform/` reads fuzz bytes as a
   stream of host calls:
   - quote fields;
   - confirm and cancel;

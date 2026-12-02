@@ -1851,7 +1851,7 @@ Checks and finite original-weight/NeMo evidence:
 
 ## The public Pylon board verifies original events and labels live observation
 
-`apps/metaverse-web/pylon.coax` displays read-only Pylon state. Its private
+`metaverse/web/pylon.coax` displays read-only Pylon state. Its private
 C byte bridge passes the identical original event to the shared Coax
 `landing-nostr.coax` reader: beacon projection requires the event ID,
 BIP-340 signature, decoded-content SHA-256, provider binding, schema and

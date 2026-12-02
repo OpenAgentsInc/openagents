@@ -168,7 +168,7 @@ evaluator supplies a separate algorithmic reference over the actual app asset;
 the Debug iOS capture exercises the real Grid and Metal command buffers.
 Original-source breakpoints, stepping, values, stacks, diagnostics and sanitizer
 traces are tested on Mac LLDB, with an actual Simulator app attachment too.
-See [methodology](../metaverse/benchmarks/README.md), [debugging](DEBUGGING.md) and
+See [methodology](../metaverse/worlds/benchmarks/README.md), [debugging](DEBUGGING.md) and
 [retained results](../docs/verification/coax-r0-2026-10-28.md).
 
 **Pose median gap closed; R0 remains open.** The follow-up Coax kernel rewrite
@@ -184,7 +184,7 @@ is not a frame-tail guarantee. Finish physical-device/tail budgets, complete
 asset/install/launch/GPU-preparation attribution and
 independent reference/gate review before closing R0.
 
-1. Retain the frozen live pose kernel in `HomeRenderer.swift`/`metaverse/cast.coax`,
+1. Retain the frozen live pose kernel in `HomeRenderer.swift`/`metaverse/worlds/cast.coax`,
    corpus, tolerance, reference revision and algorithms. Independently review
    its reader adaptation and assumptions before adoption sign-off. Add a new
    reference or representative kernel only with a documented reason and its own
@@ -749,7 +749,7 @@ floating-origin camera already does by hand.
 **Consumer/gate:** move one Metaverse camera/world transform path and the joint
 and pose values of the simulated robot (Psionic chapters 168–170) onto these
 types, then the spacecraft scenario's heliocentric, body-fixed, ship and
-drum-interior states (`metaverse-engine/physics/orbit.coax`, `metaverse-engine/physics/gravity.coax`). Fixtures cover point/vector algebra, refused frame and unit mixing,
+drum-interior states (`metaverse/engine/physics/orbit.coax`, `metaverse/engine/physics/gravity.coax`). Fixtures cover point/vector algebra, refused frame and unit mixing,
 composition through a frame chain, exact and rounded conversions, a jumping
 frame, a refused position-only transform of a velocity, a rotating-frame state
 round trip against the inertial result, an f32 astronomical position refused

@@ -22,13 +22,13 @@ live camera over a declared interval.
 
 ## One output for every camera
 
-[CameraShot](../../metaverse-engine/cam/shot.coax) contains two `WorldPoint` values, `eye` and `at`.
-The new [flight](../../metaverse-engine/shot/flight.coax) and [close-up](../../metaverse-engine/shot/closeup.coax)
-producers return that same type. The [legacy adapter](../../metaverse-engine/shot/legacy.coax)
+[CameraShot](../../metaverse/engine/cam/shot.coax) contains two `WorldPoint` values, `eye` and `at`.
+The new [flight](../../metaverse/engine/shot/flight.coax) and [close-up](../../metaverse/engine/shot/closeup.coax)
+producers return that same type. The [legacy adapter](../../metaverse/engine/shot/legacy.coax)
 copies all six components to or from the existing `Point`/`Shot` record at a
 page boundary. It changes no units or coordinate axes.
 
-[The blend](../../metaverse-engine/shot/blend.coax) clamps a share to its endpoints, applies
+[The blend](../../metaverse/engine/shot/blend.coax) clamps a share to its endpoints, applies
 `shot_ease`, then interpolates both points. Its curve is:
 
 ```text
@@ -50,7 +50,7 @@ share once.
 
 ## Author the actual arrival
 
-[metaverse-engine/cam/cinematic.coax](../../metaverse-engine/cam/cinematic.coax) retains the flight state and key
+[metaverse/engine/cam/cinematic.coax](../../metaverse/engine/cam/cinematic.coax) retains the flight state and key
 admission. A flight holds at most 16 keys. Times must be finite, nonnegative
 and strictly increasing. A key with a nonfinite shot is refused. Easing is
 `EASE_LINEAR`, `EASE_SMOOTH`, `EASE_IN` or `EASE_OUT`.
@@ -61,7 +61,7 @@ the cut's time, then jumps to the cut key. `metaverse_flight_take` tells the pag
 which take is visible so it can change the scene at that boundary.
 
 Hecate's keys now live in
-[metaverse/planetary-villa/arrival.coax](../../metaverse/planetary-villa/arrival.coax).
+[metaverse/worlds/planetary-villa/arrival.coax](../../metaverse/worlds/planetary-villa/arrival.coax).
 The page and this chapter's checks load that same function. The planet centre
 is (-17, -40, 120); the table shows the resulting world coordinates.
 
@@ -99,7 +99,7 @@ distance from A to that live eye over the interval. A teleport needs a
 separate cut policy; easing cannot promise both a universal speed cap and
 completion in 0.9 seconds.
 
-[The path fixture](../../metaverse-engine/tests/camera-take.coax) uses the actual Hecate keys and
+[The path fixture](../../metaverse/engine/tests/camera-take.coax) uses the actual Hecate keys and
 a declared stationary live eye (-17, 2, -30), looking at (-17, 1, -23).
 At 30, 60 and 144 FPS it checks:
 
@@ -118,7 +118,7 @@ stated path and live camera, not every possible realm camera or browser FPS.
 
 ## Point through the close-up
 
-[metaverse-engine/cam/arrange.coax](../../metaverse-engine/cam/arrange.coax) owns the vase, orbit, opening and up to
+[metaverse/engine/cam/arrange.coax](../../metaverse/engine/cam/arrange.coax) owns the vase, orbit, opening and up to
 24 stems. It frames the opening from 1.05 m away, pitched down 0.6 radians,
 looking 0.2 m above the opening. Opening preserves the approach direction;
 closing clears the current selection and returns the view over 0.7 seconds.
@@ -138,7 +138,7 @@ and the return control. Camera input is held while the close-up owns it.
 
 ## Record the camera take
 
-[The worked fixture](../../metaverse-engine/tests/camera-take.coax) runs 256 ticks at 64 Hz. It
+[The worked fixture](../../metaverse/engine/tests/camera-take.coax) runs 256 ticks at 64 Hz. It
 records accepted control envelopes through chapter 5's `ReplaySession`.
 Recording and replay both take the event before stepping the camera.
 
@@ -156,14 +156,14 @@ applies the five recorded events on their ticks. Omitting the click diverges
 at tick 176. This bounded fixture does not serialize the full realm, its
 network traffic, persistence or rendered pixels.
 
-Run [a-flight-and-a-flower.coax](../../metaverse-engine/examples/a-flight-and-a-flower.coax):
+Run [a-flight-and-a-flower.coax](../../metaverse/engine/examples/a-flight-and-a-flower.coax):
 
 ```shell
-coax/bin/coax run metaverse-engine/examples/a-flight-and-a-flower.coax
-coax/bin/coax run metaverse-engine/examples/a-flight-and-a-flower.coax --release
+coax/bin/coax run metaverse/engine/examples/a-flight-and-a-flower.coax
+coax/bin/coax run metaverse/engine/examples/a-flight-and-a-flower.coax --release
 ```
 
-<!-- source: metaverse-engine/examples/a-flight-and-a-flower.coax example -->
+<!-- source: metaverse/engine/examples/a-flight-and-a-flower.coax example -->
 ```jai
 #load "../tests/camera-take.coax";
 #load "../tests/replay-oracle.coax";   // this program runs the fixture as code
@@ -185,7 +185,7 @@ main :: () #effects(all) {
 }
 ```
 
-Both modes exit 0 and match [the exact transcript](../../metaverse-engine/fixtures/a-flight-and-a-flower.out):
+Both modes exit 0 and match [the exact transcript](../../metaverse/engine/fixtures/a-flight-and-a-flower.out):
 
 ```text
 30 FPS: 258 source frames skipped; one authored cut; below 128 m/s
@@ -196,14 +196,14 @@ replay: all six camera components and flower count match
 missing click: first divergent tick 176
 ```
 
-[closeup-refuses-projection.coax](../../metaverse-engine/examples/closeup-refuses-projection.coax)
+[closeup-refuses-projection.coax](../../metaverse/engine/examples/closeup-refuses-projection.coax)
 is the deliberate refusal example. It supplies a zero horizontal projection
 scale with a stale stem selection. In both modes it prints
-[the refusal fixture](../../metaverse-engine/fixtures/closeup-refuses-projection.out) and exits 2:
+[the refusal fixture](../../metaverse/engine/fixtures/closeup-refuses-projection.out) and exits 2:
 
 ```shell
-coax/bin/coax run metaverse-engine/examples/closeup-refuses-projection.coax
-coax/bin/coax run metaverse-engine/examples/closeup-refuses-projection.coax --release
+coax/bin/coax run metaverse/engine/examples/closeup-refuses-projection.coax
+coax/bin/coax run metaverse/engine/examples/closeup-refuses-projection.coax --release
 ```
 
 ```text
@@ -212,7 +212,7 @@ refused zero projection scale; no stale selection
 
 ## Capture a staged page clip
 
-[metaverse-engine/tools/staged-clip.coax](../../metaverse-engine/tools/staged-clip.coax) delegates frame capture and encoding
+[metaverse/engine/tools/staged-clip.coax](../../metaverse/engine/tools/staged-clip.coax) delegates frame capture and encoding
 to the existing [shared recorder](../../coax/web/clip.coax). Headless, muted
 Chrome draws one fixed step, captures it and repeats. ffmpeg encodes those
 frames. Slow capture changes the time spent recording, not the game-time
@@ -235,9 +235,9 @@ normal motion; a probe without `at` requests the reduced-motion endpoint. It
 is a reproducible test setup, not a saved player's session.
 
 ```shell
-coax/web/serve.sh apps/metaverse-web --static --listen 127.0.0.1:8990
+coax/web/serve.sh metaverse/web --static --listen 127.0.0.1:8990
 # In another terminal, use the source commit you built for COMMIT_SHA40.
-coax/web/tool.sh metaverse-engine/tools/staged-clip.coax \
+coax/web/tool.sh metaverse/engine/tools/staged-clip.coax \
   'http://127.0.0.1:8990/realms/garden?golden=1&probe&at=0.1&do=kw;t3.2;ke;t1' \
   /tmp/garden-close-up.mp4 --game garden --commit COMMIT_SHA40 \
   --stage close-up --seed 0 --size 960x600 --fps 30 --seconds 1 \
@@ -254,13 +254,13 @@ from a saved realm replay.
 ## Checks and evidence
 
 ```shell
-coax/bin/coax test metaverse-engine/tests/camera-take.coax
-coax/bin/coax mutate metaverse-engine/shot/blend.coax --library --root-only
-coax/bin/coax mutate metaverse-engine/shot/flight.coax --library --root-only
-coax/bin/coax mutate metaverse-engine/shot/closeup.coax --library --root-only
-coax/bin/coax mutate metaverse-engine/tools/clip-label.coax --library --root-only
-coax/bin/coax test apps/metaverse-web/villa.coax --library
-coax/bin/coax test apps/metaverse-web/garden.coax --library
+coax/bin/coax test metaverse/engine/tests/camera-take.coax
+coax/bin/coax mutate metaverse/engine/shot/blend.coax --library --root-only
+coax/bin/coax mutate metaverse/engine/shot/flight.coax --library --root-only
+coax/bin/coax mutate metaverse/engine/shot/closeup.coax --library --root-only
+coax/bin/coax mutate metaverse/engine/tools/clip-label.coax --library --root-only
+coax/bin/coax test metaverse/web/villa.coax --library
+coax/bin/coax test metaverse/web/garden.coax --library
 python3 psionic/tests/book.py --book aethyr
 ```
 

@@ -1,6 +1,6 @@
 # 25. Cloth and rope from constraints
 
-> **Status: partly implemented.** [`metaverse-engine/physics/sim/pbd.coax`](../../metaverse-engine/physics/sim/pbd.coax)
+> **Status: partly implemented.** [`metaverse/engine/physics/sim/pbd.coax`](../../metaverse/engine/physics/sim/pbd.coax)
 > (441 mutants: 412 killed, 29 marked equivalent with their reason)
 > runs XPBD distance constraints over chapter 23's particle store on the CPU
 > in f64, with a deterministic graph coloring, Gauss–Seidel and Jacobi
@@ -47,7 +47,7 @@ in one step ([Macklin et al., SCA 2019](https://doi.org/10.1145/3309486.3340247)
 
 ## What runs today
 
-[`metaverse-engine/physics/sim/pbd.coax`](../../metaverse-engine/physics/sim/pbd.coax) keeps distance
+[`metaverse/engine/physics/sim/pbd.coax`](../../metaverse/engine/physics/sim/pbd.coax) keeps distance
 constraints in fixed arrays (`Pbd`): two particle indices, a rest length, a
 compliance `α` in metres per newton and a multiplier `λ`. A particle of mass
 zero in chapter 23's store is pinned. `pbd_rope` and `pbd_cloth` build a
@@ -78,10 +78,10 @@ Coulomb friction to positions: the substep's sliding is undone up to the
 friction coefficient times the depth pushed out
 ([Macklin et al., 2014](https://doi.org/10.1145/2601097.2601152)).
 
-The example [`rope-and-cloth.coax`](../../metaverse-engine/examples/rope-and-cloth.coax)
+The example [`rope-and-cloth.coax`](../../metaverse/engine/examples/rope-and-cloth.coax)
 runs the three fixtures:
 
-<!-- source: metaverse-engine/examples/rope-and-cloth.coax example -->
+<!-- source: metaverse/engine/examples/rope-and-cloth.coax example -->
 ```jai
 // The period of a 1 kg mass on a link of compliance 0.01 m/N from an anchor,
 // from two upward crossings of the rest length.
@@ -142,7 +142,7 @@ main :: () {
 Run it with:
 
 ```shell
-coax/bin/coax run metaverse-engine/examples/rope-and-cloth.coax
+coax/bin/coax run metaverse/engine/examples/rope-and-cloth.coax
 ```
 
 ```text
@@ -174,7 +174,7 @@ radius plus the thickness.
 The checks run with:
 
 ```shell
-coax/bin/coax test metaverse-engine/physics/sim/pbd.coax --library
+coax/bin/coax test metaverse/engine/physics/sim/pbd.coax --library
 ```
 
 They hold the link's period within 0.2% of the spring's for 1, 4 and 16

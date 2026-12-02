@@ -15,7 +15,7 @@
 # traps), for a long numerical tool such as a training run (psionic/examples/fit-mnist.coax).
 # A "// tool.sh: stack-gib N" line gives tool_main an N GiB stack (address space, committed
 # as it is touched) in place of 1 GiB, for a tool whose buffers are larger
-# (metaverse/tools/humans/pack_human.coax).
+# (metaverse/worlds/tools/humans/pack_human.coax).
 #   coax/web/tool.sh shot URL OUT.png [WxH] [WAIT_MS] [--eval JS]
 #   coax/web/tool.sh clip URL OUT.mp4 [--size WxH] [--seconds S] ...
 set -euo pipefail
@@ -37,7 +37,7 @@ bin="$here/build/tools/$name-$compiler_hash"
 # stale, so a change elsewhere in the repository doesn't rebuild the tool.
 sources="$bin.sources"
 # The image is named by its file's name, which two tools can share (apps/openagents-desktop/linux/check.coax
-# and apps/metaverse-web/demos/hud/check.coax are both "check"), so each image records the entry file it
+# and metaverse/web/demos/hud/check.coax are both "check"), so each image records the entry file it
 # was built from, and another entry with the same name rebuilds it rather than running the wrong program.
 entry="$bin.entry"
 # `// tool.sh: objc FILE.m FRAMEWORK...` (macOS): one Objective-C unit (repo-relative) for platform
@@ -87,7 +87,7 @@ if [[ -n "$why" ]]; then
   mkdir -p "$(dirname "$bin")"
   # IEEE arithmetic as written (no fused multiply-adds, as coax/web/wasm.sh, and pow() the C
   # library's, not folded to x * x): a tool that reproduces another program's floats
-  # (metaverse/tools/humans/pack_human.coax) needs each rounding
+  # (metaverse/worlds/tools/humans/pack_human.coax) needs each rounding
   build=("${cc[@]}" -std=c11 -O2 -ffp-contract=off -fno-fast-math -fno-builtin-pow ${stack[@]+"${stack[@]}"})
   units=("$p/tool-native.c" "$p/process-native.c" "$p/store-file-native.c" "$p/read-file-native.c" "$p/socket-native.c" "$p/entropy-native.c" "$p/entropy-foreign.c" "$p/agent-signer-none.c")
   # Every checkout shares the compiled tools (#13139): the C compiler takes most of a build

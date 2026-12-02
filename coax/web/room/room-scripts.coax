@@ -1,6 +1,6 @@
 // The room's side of realm scripts (GitHub #13467, docs/protocol/realm-script-v1.md): a world's scripts
 // run natively, by the same module check, interpreter and host the page's script module holds
-// (metaverse-engine/script/world.coax), over the same bytes. A room game that simulates a world with
+// (metaverse/engine/script/world.coax), over the same bytes. A room game that simulates a world with
 // script rows keeps one RoomScripts, loads each module it fetched by hash, and each tick hands it the
 // frame its world fills and applies the result's commands, as a page does between its steps.
 //
@@ -9,11 +9,11 @@
 // undone; calls past the tick's are skipped and said once. Nothing a script does can stop the room: a trap
 // is a status, and every call is a transaction.
 //
-// Everglade's rooms link it for their monsters (everglade/server/scripts.coax); Splice simulates on its
-// page (metaverse-engine/editor/authority.coax). coax/web/room/room-scripts-check.coax runs this unit
+// Everglade's rooms link it for their monsters (metaverse/everglade/server/scripts.coax); Splice simulates on its
+// page (metaverse/engine/editor/authority.coax). coax/web/room/room-scripts-check.coax runs this unit
 // beside the page's module to hold the two to the same answers, instruction for instruction.
 //   coax/bin/coax test coax/web/room/room-scripts.coax --library
-#load "../../../metaverse-engine/script/world.coax";
+#load "../../../metaverse/engine/script/world.coax";
 
 RoomScripts :: struct { w: [1] ScriptWorld; ticks: int; calls: int; failed: int; spent: int; }
 

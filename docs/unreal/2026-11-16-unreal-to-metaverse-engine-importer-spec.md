@@ -23,7 +23,7 @@ Background:
 - [Learning from UE 5.9](2026-11-11-learning-from-unreal-5-9.md), section 5 (licensing)
 - [Web-built Unreal games in the Metaverse](web-games-in-the-verse.md), section 7 (legal)
 - [MCP tools](mcp-tools.md) and [UE6](ue6.md)
-- The exporter's own guide: `metaverse-engine/export/unreal/README.md`
+- The exporter's own guide: `metaverse/engine/export/unreal/README.md`
 
 ## 1. Decision
 
@@ -31,16 +31,16 @@ Background:
 
 | Part of an Unreal project | What it becomes in the Metaverse Engine |
 |---|---|
-| Static meshes | Pack meshes in the pack's 48-byte vertex (`metaverse-engine/editor/vertices.coax`), one per source asset, drawn as instances |
-| Placements (actors, instanced and foliage components) | One row per instance: mesh, position, rotation, scale, stable name, in the pack's cell content (`metaverse-engine/host/pack-cells.coax`) |
+| Static meshes | Pack meshes in the pack's 48-byte vertex (`metaverse/engine/editor/vertices.coax`), one per source asset, drawn as instances |
+| Placements (actors, instanced and foliage components) | One row per instance: mesh, position, rotation, scale, stable name, in the pack's cell content (`metaverse/engine/host/pack-cells.coax`) |
 | Textures | Pack texture layers (colour) and data layers (normal and ORM, linear) |
 | Materials | A material record: the textures it uses and its scalar and vector parameters. The material graph is not translated (section 6) |
 | Simple collision | Boxes, spheres, capsules and convex hulls, checked against the visible mesh |
-| Landscape | Terrain tiles in the `aethyr.terrain.tile.v1` profile (`metaverse-engine/world/terrain-tile.coax`) |
+| Landscape | Terrain tiles in the `aethyr.terrain.tile.v1` profile (`metaverse/engine/world/terrain-tile.coax`) |
 | Named spots (player start, tagged actors, our markers) | Named placements, like the exporter's `placements` |
 | Lights | A key light, point and spot lights, as numbers. The look is set by the realm, not copied |
 | Sound waves | Pack sounds |
-| Skeletal meshes and animation | The existing animation path (`metaverse-engine/tools/anim-unreal-export.coax`), extended, not rebuilt |
+| Skeletal meshes and animation | The existing animation path (`metaverse/engine/tools/anim-unreal-export.coax`), extended, not rebuilt |
 | Blueprints, Verse, C++ gameplay, StateTree, GAS, widgets | Nothing. Each is listed by name in the bundle's `skipped.json` |
 | Niagara, Sequencer, MetaSounds, sound cues | Nothing in the first version. Listed in `skipped.json` |
 
@@ -53,12 +53,12 @@ Why this is the minimum:
   project arrives as a world to write Coax rules for.
 - **The boundary already exists in the repo, three times.** The animation
   importer reads skeletal meshes and clips from an isolated project
-  (`metaverse-engine/anim/unreal-source.coax`, `anim-unreal-export.coax`).
+  (`metaverse/engine/anim/unreal-source.coax`, `anim-unreal-export.coax`).
   Valley Lab read a World Partition map's actors, instances, materials and
-  textures into a private pack (`metaverse/tools/valley-world-export.py`,
+  textures into a private pack (`metaverse/worlds/tools/valley-world-export.py`,
   `valley-world-assets.py`, `valley-world-pack.coax`). The browser editor
   admits dropped glTF, PNG and sound files into a pack under a licence
-  (`metaverse-engine/editor/pack-import.coax`). This spec generalizes those
+  (`metaverse/engine/editor/pack-import.coax`). This spec generalizes those
   three into one engine tool. It does not start again.
 - **The Unreal side stays thin.** Python in the editor only reads and
   writes files (firm reason 6, `coax/tools-in-coax.md`). Coax owns the
@@ -119,7 +119,7 @@ What the importer reads, and how, for UE 5.9. "In repo" means a script on
 | Landscape heights and layers | `ALandscapeProxy` | Heightmap and weightmap export | Unverified headless |
 | Lights | Directional, point, spot, rect light components | Component properties | Unverified |
 | Sound waves | `SoundWave` | `AssetExportTask` to WAV | Unverified |
-| Skeletal meshes, clips | `SkeletalMesh`, `AnimSequence` | `EchoSourceSDK` commandlet (`metaverse-engine/tools/unreal-echo-sdk/`) | In repo |
+| Skeletal meshes, clips | `SkeletalMesh`, `AnimSequence` | `EchoSourceSDK` commandlet (`metaverse/engine/tools/unreal-echo-sdk/`) | In repo |
 
 ## 3. The bundle
 
@@ -193,7 +193,7 @@ wins and this section is corrected.
 
 glTF files from Unreal's exporter are already in glTF's frame (right-handed,
 y up, metres). The Coax side reads them with the engine's own glTF reader
-(`metaverse-engine/anim/gltf-access.coax`) and applies no second flip.
+(`metaverse/engine/anim/gltf-access.coax`) and applies no second flip.
 Step 0 confirms that a mesh and its placement agree.
 
 ### 3.3 Stable names
@@ -232,7 +232,7 @@ It names:
 
 ### 4.2 Unreal side
 
-A Python script for the editor, `metaverse-engine/import/unreal/export_level.py`.
+A Python script for the editor, `metaverse/engine/import/unreal/export_level.py`.
 Firm reason 6: the editor's asset API exists only in Python and C++.
 
 - It runs headless with `UnrealEditor-Cmd` in an **isolated data-only
@@ -254,21 +254,21 @@ Firm reason 6: the editor's asset API exists only in Python and C++.
 
 | File | Role |
 |---|---|
-| `metaverse-engine/import/unreal/plan.coax` | Admits a `world.unreal.source.v1` plan. `#authority`, with refusal fixtures |
-| `metaverse-engine/import/unreal/bundle.coax` | Reads `manifest.json` and checks every file's hash and count |
-| `metaverse-engine/import/unreal/axes.coax` | The one conversion of section 3.2. `#authority`, with `#forall` checks that it inverts the exporter's mapping |
-| `metaverse-engine/import/unreal/convert.coax` | Meshes into pack vertices, placements into cell rows, collision, terrain tiles, spots, lights |
-| `metaverse-engine/tools/unreal-level-import.coax` | The command: admits the plan, runs the editor, reads the bundle, writes the pack |
-| `metaverse/splice-bots/splice-import.coax` | Splice's round trip: maps override rows to Splice's kit slots and kinds |
+| `metaverse/engine/import/unreal/plan.coax` | Admits a `world.unreal.source.v1` plan. `#authority`, with refusal fixtures |
+| `metaverse/engine/import/unreal/bundle.coax` | Reads `manifest.json` and checks every file's hash and count |
+| `metaverse/engine/import/unreal/axes.coax` | The one conversion of section 3.2. `#authority`, with `#forall` checks that it inverts the exporter's mapping |
+| `metaverse/engine/import/unreal/convert.coax` | Meshes into pack vertices, placements into cell rows, collision, terrain tiles, spots, lights |
+| `metaverse/engine/tools/unreal-level-import.coax` | The command: admits the plan, runs the editor, reads the bundle, writes the pack |
+| `metaverse/worlds/splice-bots/splice-import.coax` | Splice's round trip: maps override rows to Splice's kit slots and kinds |
 
-The pack bytes are `metaverse-engine/editor/pack.coax`'s `pack_write`, and
+The pack bytes are `metaverse/engine/editor/pack.coax`'s `pack_write`, and
 the writer reads its own output back with `pack_read` before it reports
 success, as the browser editor's import does. The editor run is the
 animation importer's `au_sdk_run`: no stdout pipe, an owned process id, a
 time limit.
 
 ```
-coax/web/tool.sh metaverse-engine/tools/unreal-level-import.coax PLAN.unreal.json NEW_DIR
+coax/web/tool.sh metaverse/engine/tools/unreal-level-import.coax PLAN.unreal.json NEW_DIR
 ```
 
 Rules for the tool:
@@ -294,7 +294,7 @@ Rules for the tool:
 ### 4.4 Cooked route
 
 For a build without its source project. `UnrealPak` unpacks the build's
-containers (section 7.1), and `metaverse-engine/import/unreal/cooked/`
+containers (section 7.1), and `metaverse/engine/import/unreal/cooked/`
 reads the packages into the same bundle the editor route writes: static
 and skeletal meshes from their render data, textures from their mips,
 materials' parameters, sounds, and each map's actors and components. A
@@ -318,13 +318,13 @@ editor route's bundle of the same build.
   import, it is not moved to the ground, because the placements depend on
   the pivot.
 - A mesh over the policy's triangle limit is refused in the first version.
-  Large meshes need the cluster path (`metaverse-engine/render/geometry/`,
+  Large meshes need the cluster path (`metaverse/engine/render/geometry/`,
   as Valley's clusters use), which steps 1 to 5 do not need.
 
 ### 5.2 Placements
 
 - One row per instance, in the cell its position falls in (64 m cells,
-  `metaverse-engine/world/cells.coax`), with the cell's content digest in
+  `metaverse/engine/world/cells.coax`), with the cell's content digest in
   the catalog's `Z` line.
 - Instanced and foliage components keep their instancing: one mesh, many
   rows. A Blueprint actor's static mesh components are carried as plain
@@ -340,7 +340,7 @@ importer does.
 - Simple collision shapes come across as boxes, spheres, capsules and
   convex hulls, in the mesh's space.
 - A mesh with no simple collision and "use complex as simple" gets a mesh
-  collider through the existing mesh BVH (`metaverse/tools/mesh-bvh.coax`).
+  collider through the existing mesh BVH (`metaverse/worlds/tools/mesh-bvh.coax`).
 - A mesh with no collision at all is drawn and not collided. It is listed,
   so nobody mistakes a wall that lets players through for a working wall.
 - A collider that reaches more than a set distance outside its visible
@@ -438,7 +438,7 @@ inside IoStore containers: `SPLICEBOTS-Windows.ucas` (196 MB), `.utoc`,
 
 The extracted packages are cooked "zen" packages. The editor route
 (section 4.2) does not need them. The cooked route reads them with our own
-reader (section 4.4) into the same bundle (`metaverse-engine/import/unreal/BUNDLE.md`),
+reader (section 4.4) into the same bundle (`metaverse/engine/import/unreal/BUNDLE.md`),
 and the editor route's bundle for the same build is its answer key.
 
 ### 7.2 What the build does give us
@@ -540,7 +540,7 @@ Each step ends on a check a script runs. No step is done on a claim.
 1. **Axes.** Export a fixture of cubes, rotated on three axes and scaled
    unevenly, from a new Unreal level. Import them and compare the
    positions, rotations and winding with the cubes' known values. Extend
-   `metaverse-engine/tools/unreal-axes-fixture.coax` rather than writing a
+   `metaverse/engine/tools/unreal-axes-fixture.coax` rather than writing a
    second fixture.
 2. **Headless glTF export.** Export one static mesh with vertex colour, UVs
    and two material slots from `UnrealEditor-Cmd` 5.9 in an isolated
@@ -613,7 +613,7 @@ Step 0 points both importers at the 5.9 source build, through
 
 **Step 4. Round trip of a designer's content.**
 
-- Use the stand-in designer (`metaverse-engine/export/unreal/probe/make_overrides.py`)
+- Use the stand-in designer (`metaverse/engine/export/unreal/probe/make_overrides.py`)
   and add one textured `kit.` mesh and one `world.` mesh.
 - The import carries every `kit.`, `thing.`, `world.` and `event.` row, and
   lists every other row by name in `skipped.json`.

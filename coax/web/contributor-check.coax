@@ -48,7 +48,7 @@ cc_shaders :: (changed: string) -> bool {
   return cc_has(changed, ".coax") || cc_has(changed, ".wgsl") || cc_has(changed, ".module") || cc_has(changed, ".bindings") || cc_has(changed, "connect-pylon-page.ts");
 }
 cc_changelog :: (changed: string) -> bool {
-  return cc_has(changed, "coax/CHANGELOG.md") || cc_has(changed, "coax/web/changelog-page.coax") || cc_has(changed, "changelog-content.coax") || cc_has(changed, "apps/metaverse-web/coax/changelog/");
+  return cc_has(changed, "coax/CHANGELOG.md") || cc_has(changed, "coax/web/changelog-page.coax") || cc_has(changed, "changelog-content.coax") || cc_has(changed, "metaverse/web/coax/changelog/");
 }
 
 cc_add :: (p: [] CcPlan, name: string, argv: [] string) {
@@ -99,7 +99,7 @@ cc_command :: (p: [] CcPlan, k: int, out: [] u8) -> string {
   #assert cc_command(p[..], 5, b[..]) == "coax/web/tool.sh suites --since B --mutate-changed B";
 }
 #test "a change to Coax adds the wgsl check, to the changelog its page, to the engine book its registry" {
-  p: [1] CcPlan; cc_plan(p[..], "B", "metaverse-engine/core/loop.coax\n");
+  p: [1] CcPlan; cc_plan(p[..], "B", "metaverse/engine/core/loop.coax\n");
   #assert p[0].n == 7 && p[0].name[5] == "wgsl" && p[0].name[6] == "suites";
   cc_plan(p[..], "B", "coax/CHANGELOG.md\n");
   #assert p[0].n == 7 && p[0].name[5] == "changelog-page";

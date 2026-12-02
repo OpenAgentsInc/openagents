@@ -9,10 +9,10 @@
 #                                           still holds raised: one line each,
 #                                           "count NAME CULPRIT BASELINE NOW"; status 1 when any
 #
-# The counts: parity-known and parity-gaps (everglade/features.coax EF_KNOWN and
+# The counts: parity-known and parity-gaps (metaverse/everglade/features.coax EF_KNOWN and
 # EF_GAPS), components-to-move (coax/web/components-check.coax CC_TO_MOVE),
 # wire-allowlist (the lines of proto/wire-allowlist.txt), tools-port (the lines of
-# coax/tools-port.txt), layer-RULE (metaverse-engine/layer-allowlist.txt's lines per rule)
+# coax/tools-port.txt), layer-RULE (metaverse/engine/layer-allowlist.txt's lines per rule)
 # and sql-rules-routes (coax/web/api/*.c calling plpgsql functions in schema.sql, directly or
 # through sql functions that call them).
 #
@@ -27,16 +27,23 @@
 # the growth is not red. A count that falls is the new baseline.
 set -uo pipefail
 export LC_ALL=C
-CN_FILES=(everglade/features.coax proto/wire-allowlist.txt coax/tools-port.txt metaverse-engine/layer-allowlist.txt contexts.txt coax/web/api/schema.sql ':(glob)coax/web/api/*.c')
+CN_FILES=(metaverse/everglade/features.coax everglade/features.coax proto/wire-allowlist.txt coax/tools-port.txt metaverse/engine/layer-allowlist.txt metaverse-engine/layer-allowlist.txt contexts.txt coax/web/api/schema.sql ':(glob)coax/web/api/*.c')
 CN_NAMES="parity-known parity-gaps wire-allowlist tools-port layer-engine-up layer-everglade-up layer-tests layer-context sql-rules-routes"
 cn_show() {   # rev: NAME VALUE lines (a count whose file is missing at REV is left out)
-  local r="$1"
-  git show "$r:everglade/features.coax" 2> /dev/null | awk '
-    /^EF_KNOWN_COUNT :: [0-9]+/ { sub(/^EF_KNOWN_COUNT :: /, ""); sub(/;.*/, ""); pk = $0; next }
-    /^EF_GAPS_COUNT :: [0-9]+/  { sub(/^EF_GAPS_COUNT :: /, "");  sub(/;.*/, ""); pg = $0; next }
-    /^EF_KNOWN :: \[[0-9]+\]/ && pk == "" { sub(/^EF_KNOWN :: \[/, ""); sub(/\].*/, ""); pk = $0 }
-    /^EF_GAPS :: \[[0-9]+\]/  && pg == "" { sub(/^EF_GAPS :: \[/, "");  sub(/\].*/, ""); pg = $0 }
-    END { if (pk != "") print "parity-known " pk; if (pg != "") print "parity-gaps " pg }'
+  local r="$1" feat_path="" allow_path=""
+  if git cat-file -e "$r:metaverse/everglade/features.coax" 2> /dev/null; then
+    feat_path="metaverse/everglade/features.coax"
+  elif git cat-file -e "$r:everglade/features.coax" 2> /dev/null; then
+    feat_path="everglade/features.coax"
+  fi
+  if [[ -n "$feat_path" ]]; then
+    git show "$r:$feat_path" 2> /dev/null | awk '
+      /^EF_KNOWN_COUNT :: [0-9]+/ { sub(/^EF_KNOWN_COUNT :: /, ""); sub(/;.*/, ""); pk = $0; next }
+      /^EF_GAPS_COUNT :: [0-9]+/  { sub(/^EF_GAPS_COUNT :: /, "");  sub(/;.*/, ""); pg = $0; next }
+      /^EF_KNOWN :: \[[0-9]+\]/ && pk == "" { sub(/^EF_KNOWN :: \[/, ""); sub(/\].*/, ""); pk = $0 }
+      /^EF_GAPS :: \[[0-9]+\]/  && pg == "" { sub(/^EF_GAPS :: \[/, "");  sub(/\].*/, ""); pg = $0 }
+      END { if (pk != "") print "parity-known " pk; if (pg != "") print "parity-gaps " pg }'
+  fi
   git show "$r:coax/web/components-check.coax" 2> /dev/null | awk '
     /^CC_TO_MOVE_COUNT :: [0-9]+/ { sub(/^CC_TO_MOVE_COUNT :: /, ""); sub(/;.*/, ""); n = $0; next }
     /^CC_TO_MOVE :: \[[0-9]+\]/ && n == "" { sub(/^CC_TO_MOVE :: \[/, ""); sub(/\].*/, ""); n = $0 }
@@ -46,10 +53,15 @@ cn_show() {   # rev: NAME VALUE lines (a count whose file is missing at REV is l
     git cat-file -e "$r:${f#*:}" 2> /dev/null || continue
     echo "${f%%:*} $(git show "$r:${f#*:}" | grep -cvE '^[[:space:]]*(#|$)')"
   done
-  if git cat-file -e "$r:metaverse-engine/layer-allowlist.txt" 2> /dev/null; then
+  if git cat-file -e "$r:metaverse/engine/layer-allowlist.txt" 2> /dev/null; then
+    allow_path="metaverse/engine/layer-allowlist.txt"
+  elif git cat-file -e "$r:metaverse-engine/layer-allowlist.txt" 2> /dev/null; then
+    allow_path="metaverse-engine/layer-allowlist.txt"
+  fi
+  if [[ -n "$allow_path" ]]; then
     local has_ctx=0
     git cat-file -e "$r:contexts.txt" 2> /dev/null && has_ctx=1
-    git show "$r:metaverse-engine/layer-allowlist.txt" |
+    git show "$r:$allow_path" |
       awk -v has_ctx="$has_ctx" '!/^[[:space:]]*(#|$)/ { n[$1]++ } END { m = has_ctx ? 4 : 3; split("engine-up everglade-up tests context", k, " "); for (i = 1; i <= m; i++) print "layer-" k[i], n[k[i]] + 0 }'
   fi
   if git cat-file -e "$r:coax/web/api/schema.sql" 2> /dev/null; then

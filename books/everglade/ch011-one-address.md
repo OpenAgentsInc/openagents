@@ -3,9 +3,9 @@
 > **Status: partly implemented.** everglade.world is live. Its pages are
 > written by [`coax/web/realms.ts`](../../coax/web/realms.ts) from the
 > `domain` block of the `everglade2` entry in
-> [`apps/metaverse-web/realms.json`](../../apps/metaverse-web/realms.json),
-> into `apps/metaverse-web/realms/everglade2/domain/`. The page side is in
-> `everglade/client/create.coax` and `everglade/client/client.coax`. The load balancer's routes
+> [`metaverse/web/realms.json`](../../metaverse/web/realms.json),
+> into `metaverse/web/realms/everglade2/domain/`. The page side is in
+> `metaverse/everglade/client/create.coax` and `metaverse/everglade/client/client.coax`. The load balancer's routes
 > are set by hand and written down in
 > [`docs/metaverse/everglade-domain.md`](../../docs/metaverse/everglade-domain.md).
 > Not built yet: the release smoke and golden for the domain, and
@@ -94,19 +94,19 @@ room's checkpoint restores your class, level and health. The address bar says
 
 ## The checks
 
-In `everglade/client/create.coax`:
+In `metaverse/everglade/client/create.coax`:
 
 - `#test "/play is Character Create without a kept character, the world with
   one"`. It also asserts that `/player` and openagents.com's
   `/worlds/everglade2` are not the play page.
 
-In `everglade/client/client.coax`:
+In `metaverse/everglade/client/client.coax`:
 
 - `#test "/play keeps where you stand, once you have moved"`.
 - `#test "/play starts you where you stood, told to the room; never in the
   studio, the woods or a broken text"`.
 
-In `everglade/zone-combat.coax`:
+In `metaverse/everglade/zone-combat.coax`:
 
 - `#test "experimental combat: every class's level 1 bar holds its Character
   Create ability first, each slot with its picture"`. It asserts that every
@@ -119,7 +119,7 @@ In `everglade/zone-combat.coax`:
 
 The class bar's spell pictures are shared with the 5E MMO realm. They load from
 `/worlds/5e-mmo/hotbar/` (`XC_MMO_URL` in
-[`everglade/shared/class-kit.coax`](../../everglade/shared/class-kit.coax)).
+[`metaverse/everglade/shared/class-kit.coax`](../../metaverse/everglade/shared/class-kit.coax)).
 On openagents.com that path works. On everglade.world, the load balancer's
 matcher had no rewrite for `/worlds/5e-mmo/`, so each picture's request fell
 through to the catch-all rule and got Everglade's 404 page. The bar showed its

@@ -2,9 +2,9 @@
 
 > **Status: unimplemented — design draft.** The OpenAgents Metaverse Engine already catches a fast
 > ball with swept tests (`sweep_sphere_plane`, `sweep_sphere_sphere` in
-> [`metaverse-engine/physics/sim/contact.coax`](../../metaverse-engine/physics/sim/contact.coax)) and runs Belt 2200 in
+> [`metaverse/engine/physics/sim/contact.coax`](../../metaverse/engine/physics/sim/contact.coax)) and runs Belt 2200 in
 > lockstep (`lock_tick`, `belt_hash` in
-> [`apps/metaverse-web/belt/belt-lockstep.coax`](../../apps/metaverse-web/belt/belt-lockstep.coax)).
+> [`metaverse/web/belt/belt-lockstep.coax`](../../metaverse/web/belt/belt-lockstep.coax)).
 > This chapter plans time acceleration as event scheduling. Nothing here
 > runs yet.
 
@@ -50,7 +50,7 @@ knew when it acted, from chapter 45's stamps.
 
 ## What exists today
 
-[`metaverse-engine/physics/sim/contact.coax`](../../metaverse-engine/physics/sim/contact.coax) has `sweep_sphere_plane`
+[`metaverse/engine/physics/sim/contact.coax`](../../metaverse/engine/physics/sim/contact.coax) has `sweep_sphere_plane`
 and `sweep_sphere_sphere`; its check catches a ball at 200 m/s before it
 passes a wall, and games split the step at the hit. Belt 2200's lockstep
 applies ordered commands per tick and compares state hashes
@@ -60,9 +60,9 @@ finding across a coast.
 
 ## What it builds
 
-- `metaverse-engine/space/events.coax`: the event registry, root finding on dense
+- `metaverse/engine/space/events.coax`: the event registry, root finding on dense
   output, and the canonical tie order.
-- `metaverse-engine/space/warp.coax`: the warp scheduler and the shared-time policy for
+- `metaverse/engine/space/warp.coax`: the warp scheduler and the shared-time policy for
   encounters.
 - Swept curved-arc impact tests, built on
   [chapter 21](ch021-find-where-they-touch.md)'s time of impact.

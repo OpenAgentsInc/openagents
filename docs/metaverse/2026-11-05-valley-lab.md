@@ -90,11 +90,11 @@ view. Station changes clear held input and freeze walking while inspecting.
 Only one rock identity remains retained after a detail replacement.
 
 The reusable admission primitive is
-[`metaverse-engine/render/geometry/indexed.coax`](../../metaverse-engine/render/geometry/indexed.coax):
+[`metaverse/engine/render/geometry/indexed.coax`](../../metaverse/engine/render/geometry/indexed.coax):
 finite positions, matching near-unit normals, nonempty triangle-aligned
 indices, valid index ranges, positive triangle area, provenance and byte
 limits. Its authority root mutation gate has zero survivors. The original
-source is [`metaverse/valley/rock.coax`](../../metaverse/valley/rock.coax), which uses
+source is [`metaverse/worlds/valley/rock.coax`](../../metaverse/worlds/valley/rock.coax), which uses
 shared random streams, material admission and lighting functions, plus the
 existing content-hash asset registry. Canonical bytes include generator
 version, seed, subdivision count, little-endian f32 geometry and u32 indices.
@@ -107,7 +107,7 @@ The source and generated art use the repository's Apache-2.0 licence.
 | 32 | 6,534 | 12,288 | 304,296 |
 
 Generate the identical native assets and import-style provenance report with
-`coax/web/tool.sh metaverse/tools/valley-rock.coax OUTPUT_DIRECTORY`.
+`coax/web/tool.sh metaverse/worlds/tools/valley-rock.coax OUTPUT_DIRECTORY`.
 Browser tests compare all three hashes to the native writer and check actual
 GPU readback differences between inspection views. Test/build records and
 pictures are in the [rock slice receipt](../verification/valley-lab-rock-2026-11-05/README.md).
@@ -126,7 +126,7 @@ those declared capacities together after measuring its larger submission.
 ## Landed: bounded leaf clusters
 
 The next slice builds source-order leaves over the same admitted indexed rock.
-[`clusters.coax`](../../metaverse-engine/render/geometry/clusters.coax) owns the reusable
+[`clusters.coax`](../../metaverse/engine/render/geometry/clusters.coax) owns the reusable
 atomic builder: at most 64 local vertices and 124 triangles per leaf, with a
 512-leaf physical ceiling. Each leaf carries its source-vertex remap, local
 u8 triangle indices, source triangle range and conservative position bounds.
@@ -162,12 +162,12 @@ compare the decoded lit reference patch with the original path and inspect
 cluster-ID pixels on desktop/phone viewports.
 
 Run the native builder/report with
-`coax/web/tool.sh metaverse/tools/valley-clusters.coax`.
+`coax/web/tool.sh metaverse/worlds/tools/valley-clusters.coax`.
 Evidence is in the [cluster slice receipt](../verification/valley-lab-clusters-2026-11-05/README.md).
 
 ## Landed: ownership hierarchy and boundary-preserving fixtures
 
-[`hierarchy.coax`](../../metaverse-engine/render/geometry/hierarchy.coax) builds a bounded
+[`hierarchy.coax`](../../metaverse/engine/render/geometry/hierarchy.coax) builds a bounded
 binary ownership tree above the existing leaves. Every parent owns consecutive
 children, sums their triangles and unions their bounds. An odd tail is promoted
 without duplicating it. Height-limited frontiers partition the leaves exactly
@@ -188,7 +188,7 @@ rock, or the patch's original bounds. The HUD reports level, groups, source
 and drawn triangles, and geometric error. Phone controls expose VIEW, LEVEL
 and NEXT SOURCE. `L` still changes the rock's source tessellation.
 
-[`fan.coax`](../../metaverse-engine/render/geometry/fan.coax) supplies a deliberately
+[`fan.coax`](../../metaverse/engine/render/geometry/fan.coax) supplies a deliberately
 constrained square-pyramid patch family. Removing only the interior apex
 reduces four triangles to two and preserves all four boundary edges. A flat
 patch has zero error; the bent patch's 0.75 m apex produces exactly 0.75 m
@@ -204,7 +204,7 @@ preserve the three original rock hashes. Actual hardware WebGPU checks cover
 parent colors/counts, both patch resolutions/errors, keyboard and phone touch,
 and the existing reference-pixel and controller regressions. Evidence is in
 the [hierarchy receipt](../verification/valley-lab-hierarchy-2026-11-05/README.md).
-Run `coax/web/tool.sh metaverse/tools/valley-hierarchy.coax` for the native report.
+Run `coax/web/tool.sh metaverse/worlds/tools/valley-hierarchy.coax` for the native report.
 
 This slice does not simplify the rock, choose levels by screen error, stream
 pages or qualify a shared/native renderer. It establishes the ownership and
@@ -217,7 +217,7 @@ and visible stations. Keys `4`/`5`/`6` and the second row of touch tabs open
 PARENT, LOD and PAGES; their direct links are `#parents`, `#lod`, `#pages`.
 The original walk, asset, full-detail, cluster and hierarchy views remain.
 
-**Parent meshes.** [`parent.coax`](../../metaverse-engine/render/geometry/parent.coax)
+**Parent meshes.** [`parent.coax`](../../metaverse/engine/render/geometry/parent.coax)
 extracts directed external edges from source triangles, identifies a common
 interior apex and retains every boundary vertex and segment. The bounded
 supported class is a strictly convex fan with a horizontal boundary plane.
@@ -228,7 +228,7 @@ parent error adds the child's error, rounding upward in f32. This composes
 errors monotonically rather than resetting them at each level.
 
 Two original irregular adjacent patches in
-[`metaverse/valley/parents.coax`](../../metaverse/valley/parents.coax) each have six
+[`metaverse/worlds/valley/parents.coax`](../../metaverse/worlds/valley/parents.coax) each have six
 source triangles and four parent triangles. Their shared edge has identical
 positions and segmentation in source, mixed and coarse views. `H` cycles
 12 / 10 / 8 drawn triangles. The planar parent has zero error and the bent
@@ -236,7 +236,7 @@ parent has 0.75 m error. The same reducer is attempted on the first two rock
 leaves; their topology is unsupported, so the unchanged rock reference is
 retained. This is explicit refusal, not a claim that the rock was simplified.
 
-**Screen-error cuts.** [`cut.coax`](../../metaverse-engine/render/geometry/cut.coax)
+**Screen-error cuts.** [`cut.coax`](../../metaverse/engine/render/geometry/cut.coax)
 bounds perspective displacement with
 `focal * error * (1 + radial / near) / (near - error)`.
 The inspector derives near depth and radial extent from the source bounds
@@ -248,7 +248,7 @@ changes remain separate. A missing requested parent draws pinned full-detail
 children, never a hole. The two-patch frontier has full-source, mixed and
 coarse choices; the general rock hierarchy still has identity parents.
 
-**Page residency.** [`pages.coax`](../../metaverse-engine/render/geometry/pages.coax)
+**Page residency.** [`pages.coax`](../../metaverse/engine/render/geometry/pages.coax)
 serializes VGP1 geometry pages, validates bounded decoding and admits only
 bytes matching the expected SHA-256 and current request epoch/ticket. The
 native Coax author writes the two committed `.vgp.hex` files; the existing
@@ -294,7 +294,7 @@ all three original profiles, `T` changes the pixel threshold, and `E` flushes
 pages. In the rock pager, `B` changes the exact 256-byte resident budget to
 255 bytes, demonstrating full-detail fallback when the parent cannot fit.
 
-The new Coax primitive [`star.coax`](../../metaverse-engine/render/geometry/star.coax)
+The new Coax primitive [`star.coax`](../../metaverse/engine/render/geometry/star.coax)
 constructs a canonical nonplanar star from an ordered boundary and one interior
 apex. Projected strict convexity checks the supported disk. Collapsing the
 apex onto the first boundary vertex produces the boundary fan; its
@@ -304,7 +304,7 @@ bound, rather than a fitted or sampled error, drives the existing perspective
 selector. Unsupported inputs refuse atomically. The authority gate kills all
 90 root mutants, with no survivors or equivalents.
 
-[`rock-parent.coax`](../../metaverse/valley/rock-parent.coax) extracts and verifies
+[`rock-parent.coax`](../../metaverse/worlds/valley/rock-parent.coax) extracts and verifies
 one six-triangle star on the +X face of each original rock. This is an
 intentionally narrow first real-geometry qualification: **one interior vertex**,
 not a reducer for arbitrary cluster groups with several interior vertices.
@@ -386,7 +386,7 @@ No book draft is upgraded.
 
 ## Landed: a general cluster DAG (#13015)
 
-`metaverse-engine/render/geometry/dag.coax` builds a cluster LOD DAG from any indexed
+`metaverse/engine/render/geometry/dag.coax` builds a cluster LOD DAG from any indexed
 mesh, the way Solstice does (see
 [the comparison](2026-11-07-solstice-comparison.md), item 5):
 
@@ -419,17 +419,17 @@ of them mix levels. Random residency sequences through `res_*` always draw a
 watertight cut. Foliage drawn far away has at most half the triangles and
 keeps its area within 15%.
 
-Run `coax/bin/coax test metaverse-engine/render/geometry/dag.coax --library` to check
+Run `coax/bin/coax test metaverse/engine/render/geometry/dag.coax --library` to check
 it. It doesn't reuse `clusters.coax`: those leaves hold 124 triangles and 64
 vertices, sized for Valley Lab's narrow simplifiers.
 
 ## Landed: GPU cut, requests and two-phase Hi-Z (#13008)
 
-`metaverse-engine/render/geometry/cull.coax` holds the GPU cull's procedures, with CPU
+`metaverse/engine/render/geometry/cull.coax` holds the GPU cull's procedures, with CPU
 tests. `coax wgsl --computes` emits them as compute entries in
-`apps/metaverse-web/cull.wgsl`, and the cluster draw goes to `cull-draw.wgsl`.
+`metaverse/web/cull.wgsl`, and the cluster draw goes to `cull-draw.wgsl`.
 Atomics are Coax procedures (`gpu_atomic_add`, `gpu_atomic_max`,
-`gpu_atomic_min` in `metaverse-engine/gpu/shader.coax`) over a binding marked `atomic`.
+`gpu_atomic_min` in `metaverse/engine/gpu/shader.coax`) over a binding marked `atomic`.
 No WGSL is written by hand.
 
 - One thread a cluster applies `dag_draw`'s rule: the cluster is fine enough
@@ -440,7 +440,7 @@ No WGSL is written by hand.
   was made from.
 - Requests are one `u32` a page. Each LOD-passing cluster does `atomicMax` with
   its projected error. A frustum-culled or occluded one writes `KEEP = 1`.
-  `apps/metaverse-web/old/labs/cullstream.coax` passes them to `residency.coax` every
+  `metaverse/web/old/labs/cullstream.coax` passes them to `residency.coax` every
   frame, and the installed flags go back to the GPU.
 - Phase 1 tests each chosen cluster's box against last frame's depth pyramid
   and draws the visible ones with `drawIndirect`. The pyramid is then rebuilt
@@ -456,7 +456,7 @@ clusters, and the image doesn't change by a pixel. The receipt is
 
 Since #13051, pages stream into a fixed pool of GPU slots. Each scene's
 geometry is a VPK3 file with one page per DAG page. The page fetches each
-page by HTTP Range, and `apps/metaverse-web/old/labs/cullstream.coax` inflates it and
+page by HTTP Range, and `metaverse/web/old/labs/cullstream.coax` inflates it and
 admits it by its SHA-256. On install, Coax rewrites the page's triangle indices
 and its clusters' first triangles for the slot, and the host copies the bytes
 in. The shaders don't change.
@@ -493,7 +493,7 @@ feedback or indirect submission capabilities that workstream may need.
 ## One world, individually inspectable stations
 
 Use the built-in lab catalogue pattern (`splat-lab` in
-`apps/metaverse-web/realms.json`): planned ID `valley-lab`, `listed: false`,
+`metaverse/web/realms.json`): planned ID `valley-lab`, `listed: false`,
 direct slug access, absent from public discovery and Grid catalogue lists.
 Unlisted means accessible by URL, not private. Test every discovery consumer
 and the direct route. Do not change made-realm visibility or access rules.
@@ -613,7 +613,7 @@ hash. Coax owns import, simplification, packing and validation. Preserve the
 existing VPK1 contract; use small cell packs under its limits or introduce a
 new version for paged geometry rather than changing VPK1 in place.
 
-Use shared `metaverse-engine/core/assets.coax`, `metaverse-engine/editor/pack.coax` and renderer ledger
+Use shared `metaverse/engine/core/assets.coax`, `metaverse/engine/editor/pack.coax` and renderer ledger
 admission. A pack is admitted whole; progressive residency is composed from
 separately admitted packs/pages. Put reusable caches under `~/.openagents/`
 with explicit overrides, not an app-private location. Missing optional art
@@ -640,14 +640,14 @@ working deep links; do not wait for milestone 6 to make the lab useful.
 
 Planned locations, to refine against existing APIs before adding files:
 
-- `metaverse/valley/`: original scene data, route, session, stations and encounter.
-- `apps/metaverse-web/old/labs/valleylab.coax` and `gpu/valleylab.coax`: thin realm
+- `metaverse/worlds/valley/`: original scene data, route, session, stations and encounter.
+- `metaverse/web/old/labs/valleylab.coax` and `gpu/valleylab.coax`: thin realm
   composition and Coax shader entry points using shared renderer contracts.
-- `metaverse-engine/render/geometry/`: reusable cluster, hierarchy, error, cut,
-  visibility and page contracts; `metaverse-engine/world/`: chapter 38's shared cells,
+- `metaverse/engine/render/geometry/`: reusable cluster, hierarchy, error, cut,
+  visibility and page contracts; `metaverse/engine/world/`: chapter 38's shared cells,
   streaming and origin; shared material/light/pose modules extended in place.
-- `metaverse-engine/tools/`: Coax import/build/inspection tools, invoked with
-  `coax/web/tool.sh FILE.coax`; small `metaverse-engine/examples/` teaching fixtures.
+- `metaverse/engine/tools/`: Coax import/build/inspection tools, invoked with
+  `coax/web/tool.sh FILE.coax`; small `metaverse/engine/examples/` teaching fixtures.
 - `docs/verification/valley-lab/`: source/build hashes, profile definitions,
   test and mutation receipts, routes, captures and performance tables.
 

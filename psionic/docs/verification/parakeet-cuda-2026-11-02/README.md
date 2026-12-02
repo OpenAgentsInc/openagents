@@ -258,9 +258,9 @@ python3 -I psionic/tests/parakeet_reference_native.py "$PARAKEET_MODEL" /tmp/pk/
 and the 25 FLEURS clips in `psionic/fixtures/parakeet-reference/`, in the
 reference record's order.
 
-End to end, after `apps/cli/build.sh` and `metaverse/voice-host/build.sh`:
+End to end, after `apps/cli/build.sh` and `metaverse/worlds/voice-host/build.sh`:
 
 ```shell
 coax/web/tool.sh apps/cli/tests/dictate-check.coax "$PARAKEET_MODEL"
-coax/web/tool.sh metaverse/voice-host/parakeet-check.coax "$PARAKEET_MODEL"
+coax/web/tool.sh metaverse/worlds/voice-host/parakeet-check.coax "$PARAKEET_MODEL"
 ```

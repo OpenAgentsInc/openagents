@@ -54,7 +54,7 @@ with an independent distance-query oracle.
 
 ## What it builds
 
-- `metaverse-engine/physics/sim/sap.coax` and later `metaverse-engine/physics/sim/ipc.coax`.
+- `metaverse/engine/physics/sim/sap.coax` and later `metaverse/engine/physics/sim/ipc.coax`.
 - Fixtures: a finger squeezing a pad and holding it for 10 s, a cube
   grasped and lifted, two cloths stacked on a sphere (IPC).
 

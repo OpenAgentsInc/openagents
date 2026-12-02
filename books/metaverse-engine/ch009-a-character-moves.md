@@ -1,8 +1,8 @@
 # 9. A character moves
 
 > **Status: runnable — native and Wasm fixed-step walking.**
-> `metaverse-engine/move/walk.coax` owns the controller and declared locomotion tuning;
-> `metaverse-engine/move/player.coax` retains its C facade. The Garden and villa's fetching
+> `metaverse/engine/move/walk.coax` owns the controller and declared locomotion tuning;
+> `metaverse/engine/move/player.coax` retains its C facade. The Garden and villa's fetching
 > dogs consume the same paid steps and drawing alpha. The core, facade,
 > replay and actual scene adapters have separate qualification records.
 > Complete special realm adapters remain chapter 64's migration.
@@ -23,7 +23,7 @@ order, and the numbers it gives on the 1/64 s step.
 
 ## The declared tuning
 
-<!-- source: metaverse-engine/move/locomotion.coax profile -->
+<!-- source: metaverse/engine/move/locomotion.coax profile -->
 ```jai
 LocomotionProfile :: struct {
   walk_speed: f32 = 3.5; run_speed: f32 = 7.5;
@@ -50,7 +50,7 @@ rather than paying one duration and integrating another.
 
 `SLIDE_GRIP` (0.1) is the share of your push you keep on a slope too steep
 to stand on. `STEP_UP`, the steep slope and the floor pad come from
-`metaverse-engine/physics/query.coax` (chapter 7).
+`metaverse/engine/physics/query.coax` (chapter 7).
 
 ## The wish
 
@@ -65,9 +65,9 @@ world with the camera's turn, `theta`, using `math_sin` and `math_cos`
 An admitted step first takes a waiting jump press. Chapter 4's input buffer makes sure
 each press is taken by exactly one step. From the ground, the press sets the
 vertical speed to `JUMP`. The engine's `jump_take`
-([metaverse-engine/move/jump.coax](../../metaverse-engine/move/jump.coax)) holds that rule:
+([metaverse/engine/move/jump.coax](../../metaverse/engine/move/jump.coax)) holds that rule:
 
-<!-- source: metaverse-engine/move/walk.coax take -->
+<!-- source: metaverse/engine/move/walk.coax take -->
 ```jai
 // One fixed step. It first takes a waiting jump press: from the ground, it jumps.
 body_step_fixed :: (w: World, given: Body, dt: f32) -> Body #effects(all) {
@@ -97,7 +97,7 @@ The rest of the step runs in this order:
    (chapter 10). A refused step leaves the physical state and queued press
    intact and skips camera tracking; the scheduler still pays its time.
 
-<!-- source: metaverse-engine/move/walk.coax move -->
+<!-- source: metaverse/engine/move/walk.coax move -->
 ```jai
   next := p;
   dir := body_wish(p);
@@ -180,7 +180,7 @@ The rest of the step runs in this order:
 }
 ```
 
-A realm that flies declares a `FlightProfile` (`metaverse-engine/move/flight.coax`; Fairy
+A realm that flies declares a `FlightProfile` (`metaverse/engine/move/flight.coax`; Fairy
 Forest is the one that does). In the air, after gravity, the step hands the
 vertical speed to `flight_vertical`: a press taken in the air is a wing
 beat, the jump held climbs, between beats you glide, and the dive held
@@ -208,10 +208,10 @@ Work them out by hand before you run the program.
    a 50 degree slope holds you. `tan 60° = 1.73` is above it, so a 60 degree
    slope slides you to its low edge, and you drop onto the ground beyond it.
 
-The example [metaverse-engine/examples/run-and-jump.coax](../../metaverse-engine/examples/run-and-jump.coax)
+The example [metaverse/engine/examples/run-and-jump.coax](../../metaverse/engine/examples/run-and-jump.coax)
 measures each of these:
 
-<!-- source: metaverse-engine/examples/run-and-jump.coax example -->
+<!-- source: metaverse/engine/examples/run-and-jump.coax example -->
 ```jai
 #load "../move/player.coax";
 #import "Basic";
@@ -252,7 +252,7 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run metaverse-engine/examples/run-and-jump.coax
+coax/bin/coax run metaverse/engine/examples/run-and-jump.coax
 ```
 
 ```text
@@ -269,10 +269,10 @@ edge, on the ground.
 
 ## Change a realm's tuning
 
-The second example, [tune-a-walk.coax](../../metaverse-engine/examples/tune-a-walk.coax), declares
+The second example, [tune-a-walk.coax](../../metaverse/engine/examples/tune-a-walk.coax), declares
 a slower run, gentler acceleration and a different jump:
 
-<!-- source: metaverse-engine/examples/tune-a-walk.coax profile -->
+<!-- source: metaverse/engine/examples/tune-a-walk.coax profile -->
 ```jai
 tuned_walk_world :: () -> World {
   world: World;
@@ -291,7 +291,7 @@ under 16 m/s² gravity loses 0.25 m/s each step. Its last rising step is 23:
 has zero vertical speed; the controller lands on step 48.
 
 ```shell
-coax/bin/coax run metaverse-engine/examples/tune-a-walk.coax
+coax/bin/coax run metaverse/engine/examples/tune-a-walk.coax
 ```
 
 ```text
@@ -319,7 +319,7 @@ and the Grid's persistent digest. A refused physical step still has a target:
 the unchanged pose for that paid tick. Drawing consumes the resulting clock's
 alpha and never adds another follower accumulator.
 
-<!-- source: metaverse-engine/examples/tune-a-walk.coax trace -->
+<!-- source: metaverse/engine/examples/tune-a-walk.coax trace -->
 ```jai
 main :: () {
   measured := tuned_walk_measure();
@@ -356,12 +356,12 @@ animation, rather than instances of this follower controller.
 ## Checks
 
 ```shell
-coax/bin/coax test metaverse-engine/move/walk.coax --library
-coax/bin/coax test metaverse-engine/move/player.coax --library
-coax/bin/coax test metaverse/gridwalk.coax --library
+coax/bin/coax test metaverse/engine/move/walk.coax --library
+coax/bin/coax test metaverse/engine/move/player.coax --library
+coax/bin/coax test metaverse/worlds/gridwalk.coax --library
 ```
 
-Checks in `metaverse-engine/move/player.coax` for this chapter:
+Checks in `metaverse/engine/move/player.coax` for this chapter:
 
 - "jump acts on the press, not the hold, and only from the ground";
 - "placed in the air, you fall to the floor", "standing eases onto a floor
@@ -390,10 +390,10 @@ last target, use variable frame time, or drop the terrain origin all fail.
 This qualifies the supplied-height walking/fetch profile. Procedural terrain
 generation, raster images and special movement remain separate checks.
 
-The [Walk gate](../../metaverse-engine/tests/walk-qualification.json),
-[profile gate](../../metaverse-engine/tests/locomotion-qualification.json),
-[follower gate](../../metaverse-engine/tests/follower-qualification.json) and
-[Grid adoption](../../metaverse-engine/tests/grid-walk-adoption-qualification.json) record 1,053
+The [Walk gate](../../metaverse/engine/tests/walk-qualification.json),
+[profile gate](../../metaverse/engine/tests/locomotion-qualification.json),
+[follower gate](../../metaverse/engine/tests/follower-qualification.json) and
+[Grid adoption](../../metaverse/engine/tests/grid-walk-adoption-qualification.json) record 1,053
 root mutants killed with no survivors or waivers. Dependency gates retain
 their own scope. The chapter evidence
 records the C facade parity, actual scene checks and complete Wasm links.
@@ -401,10 +401,10 @@ records the C facade parity, actual scene checks and complete Wasm links.
 ## Creative flight
 
 A building game lets its builder fly: press jump twice quickly and gravity
-lets go. [`metaverse-engine/move/creative-fly.coax`](../../metaverse-engine/move/creative-fly.coax)
+lets go. [`metaverse/engine/move/creative-fly.coax`](../../metaverse/engine/move/creative-fly.coax)
 is that rule on its own, beside the walk and not inside it.
 
-<!-- source: metaverse-engine/move/creative-fly.coax creative-fly -->
+<!-- source: metaverse/engine/move/creative-fly.coax creative-fly -->
 ```jai
 FlyTuning :: struct {
   tap: f32 = 0.3;      // s: two presses of the jump control no further apart than this toggle flying
@@ -441,10 +441,10 @@ the landing, and the realm's own stop; its first mutation pass had 44 mutants,
 
 ## The module and the realm boundary
 
-`metaverse-engine/move/walk.coax` owns Body (what the step reads and writes, and all a
+`metaverse/engine/move/walk.coax` owns Body (what the step reads and writes, and all a
 server holds), Camera (the orbit, which the step never reads), Player (a page's
 body and camera), World, physical stepping and interpolation.
-The Walk unit declares no C exports of its own. `metaverse-engine/move/player.coax` retains
+The Walk unit declares no C exports of its own. `metaverse/engine/move/player.coax` retains
 the published `metaverse_player_*` C signatures as thin adapters to `walk_*`.
 Coax consumers that qualify names load Walk directly; an alias cannot
 re-export a different module's types. Related generated C headers must still

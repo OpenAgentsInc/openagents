@@ -781,7 +781,7 @@ bad2.coax:2:11: error[E0404]: compile-time execution cannot call the host proced
 1 error
 ```
 
-The iOS home is built on exactly this pattern. `metaverse/home.coax` begins
+The iOS home is built on exactly this pattern. `metaverse/worlds/home.coax` begins
 with a list of host procedures:
 
 ```jai
@@ -793,7 +793,7 @@ host_dot :: (h: int, x: f64, y: f64, size: f64, light: f64, soft: f64, crisp: f6
 host_line :: (h: int, ax: f64, ay: f64, bx: f64, by: f64, light_a: f64, light_b: f64, width: f64) #foreign;
 ```
 
-`metaverse/platform/host.c` implements them over bounded, generation-checked
+`metaverse/worlds/platform/host.c` implements them over bounded, generation-checked
 storage: `h` is a handle, and a stale or unknown handle makes the call do
 nothing instead of touching freed memory.
 
@@ -810,8 +810,8 @@ One Coax file is easy. The iOS app has several, each compiled to its own
 library and header, and Swift includes their headers through one
 bridging header. That's where the team hit the next problem.
 
-`metaverse-engine/move/player.coax` has a 3D vector type called `Vec3`. When
-`metaverse-engine/cam/camera.coax` was written, it needed a 3D vector too. Let's see
+`metaverse/engine/move/player.coax` has a 3D vector type called `Vec3`. When
+`metaverse/engine/cam/camera.coax` was written, it needed a 3D vector too. Let's see
 what happens when two files both define one. Here are two tiny files:
 
 Filename: walker.coax
@@ -850,7 +850,7 @@ a host includes both. The view typedefs for built-in element types, like
 `coax_v_f32`, are guarded so they can repeat, but struct types aren't.
 
 The fix in the app was to give the camera's struct a different name.
-That's why `metaverse-engine/cam/camera.coax` says `Point` where you'd expect `Vec3`:
+That's why `metaverse/engine/cam/camera.coax` says `Point` where you'd expect `Vec3`:
 
 ```jai
 Point :: struct { x: f32; y: f32; z: f32; }
@@ -928,7 +928,7 @@ tells Clang where the generated headers are:
 
 ```yaml
 SWIFT_OBJC_BRIDGING_HEADER: OpenAgents/Platform/Bridge.h
-HEADER_SEARCH_PATHS: ["$(SRCROOT)/Generated", "$(SRCROOT)/../../metaverse/platform"]
+HEADER_SEARCH_PATHS: ["$(SRCROOT)/Generated", "$(SRCROOT)/../../metaverse/worlds/platform"]
 ```
 
 and `Bridge.h` includes the host's header and the generated Coax headers.
@@ -1096,9 +1096,9 @@ ease.coax:16:3: error[E0377]: a loop is outside the Metal scalar profile
 1 error
 ```
 
-The app uses this for `metaverse/light.coax`, its sky, dots, glass bar,
+The app uses this for `metaverse/worlds/light.coax`, its sky, dots, glass bar,
 bloom and tone mapping. Originally `generate.sh` ran `coax metal
-metaverse/light.coax` and appended hand-written stage functions from a
+metaverse/worlds/light.coax` and appended hand-written stage functions from a
 companion Metal stage file (`Stages.metal`); today full Coax graphics shaders
 compile directly via `coax metal`, `coax wgsl`, and `coax spirv`. The tests
 run the C build of the same file, so one source is checked on the CPU and

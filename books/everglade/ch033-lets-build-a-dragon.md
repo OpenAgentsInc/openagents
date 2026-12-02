@@ -3,22 +3,22 @@
 > **Implemented profile (`dragon-shapechange-flight-v1`).** The procedural model
 > script is [`scripts/blender/dragon.py`](../../scripts/blender/dragon.py),
 > baked into zone packs by
-> [`metaverse/tools/assets/dragon_bake.py`](../../metaverse/tools/assets/dragon_bake.py)
+> [`metaverse/worlds/tools/assets/dragon_bake.py`](../../metaverse/worlds/tools/assets/dragon_bake.py)
 > and into standalone GameBuilder `GBD1` worlds (`/fated-dragon`, `#13973`) by
 > the pure-Coax baker
-> [`gamebuilder/tools/dragon-bake.coax`](../../gamebuilder/tools/dragon-bake.coax).
-> Its clips live in [`everglade/dragon-clips.coax`](../../everglade/dragon-clips.coax),
-> shared flight in [`metaverse-engine/action/flight.coax`](../../metaverse-engine/action/flight.coax),
-> SRD rules in [`rules/srd/shapechange.coax`](../../rules/srd/shapechange.coax)
-> and [`rules/srd/dragon-actions.coax`](../../rules/srd/dragon-actions.coax),
-> shapeshift presentation in [`everglade/shapeshift.coax`](../../everglade/shapeshift.coax),
+> [`metaverse/gamebuilder/tools/dragon-bake.coax`](../../metaverse/gamebuilder/tools/dragon-bake.coax).
+> Its clips live in [`metaverse/everglade/dragon-clips.coax`](../../metaverse/everglade/dragon-clips.coax),
+> shared flight in [`metaverse/engine/action/flight.coax`](../../metaverse/engine/action/flight.coax),
+> SRD rules in [`metaverse/rules/srd/shapechange.coax`](../../metaverse/rules/srd/shapechange.coax)
+> and [`metaverse/rules/srd/dragon-actions.coax`](../../metaverse/rules/srd/dragon-actions.coax),
+> shapeshift presentation in [`metaverse/everglade/shapeshift.coax`](../../metaverse/everglade/shapeshift.coax),
 > and the `/druid` / `/dragon-lab` zone in
-> [`everglade/zone-shapechange.coax`](../../everglade/zone-shapechange.coax). Mounted
+> [`metaverse/everglade/zone-shapechange.coax`](../../metaverse/everglade/zone-shapechange.coax). Mounted
 > riding and room authority (`#13268`) are implemented in
-> [`everglade/mounts.coax`](../../everglade/mounts.coax),
-> [`everglade/server/riding.coax`](../../everglade/server/riding.coax),
-> [`everglade/shared/mount-rules.coax`](../../everglade/shared/mount-rules.coax), and
-> [`everglade/zone-ride.coax`](../../everglade/zone-ride.coax).
+> [`metaverse/everglade/mounts.coax`](../../metaverse/everglade/mounts.coax),
+> [`metaverse/everglade/server/riding.coax`](../../metaverse/everglade/server/riding.coax),
+> [`metaverse/everglade/shared/mount-rules.coax`](../../metaverse/everglade/shared/mount-rules.coax), and
+> [`metaverse/everglade/zone-ride.coax`](../../metaverse/everglade/zone-ride.coax).
 
 This chapter answers the player's question: "Can I turn into a dragon and fly?"
 
@@ -32,13 +32,13 @@ Each piece of that lives in one place, and every Everglade zone reuses it:
 | Piece | Layer | Where |
 | --- | --- | --- |
 | The dragon's mesh, bones and clips | Asset script | `scripts/blender/dragon.py` |
-| Its baked frames in the pack | Asset pipeline | `metaverse/tools/assets/dragon_bake.py`, `gamebuilder/tools/dragon-bake.coax` (`GBD1`, `#13973`) |
-| Riding & room-authoritative mounts | Everglade | `everglade/mounts.coax`, `everglade/server/riding.coax`, `everglade/shared/mount-rules.coax` (`#13268`) |
-| Walking, takeoff, flight, banking and landing | Engine | `metaverse-engine/action/flight.coax` |
+| Its baked frames in the pack | Asset pipeline | `metaverse/worlds/tools/assets/dragon_bake.py`, `metaverse/gamebuilder/tools/dragon-bake.coax` (`GBD1`, `#13973`) |
+| Riding & room-authoritative mounts | Everglade | `metaverse/everglade/mounts.coax`, `metaverse/everglade/server/riding.coax`, `metaverse/everglade/shared/mount-rules.coax` (`#13268`) |
+| Walking, takeoff, flight, banking and landing | Engine | `metaverse/engine/action/flight.coax` |
 | Shapechange and the dragon's actions | Engine (SRD rules) | `shapechange.coax`, `dragon-actions.coax` |
-| The change on screen, the breath's aim, the clip to play | Everglade | `everglade/shapeshift.coax` |
-| The change, breath, burning, sweep, buffet and roar effects | Engine | `metaverse-engine/fx/dragon.coax` |
-| The druid, the field and the bar | Zone | `everglade/zone-shapechange.coax` |
+| The change on screen, the breath's aim, the clip to play | Everglade | `metaverse/everglade/shapeshift.coax` |
+| The change, breath, burning, sweep, buffet and roar effects | Engine | `metaverse/engine/fx/dragon.coax` |
+| The druid, the field and the bar | Zone | `metaverse/everglade/zone-shapechange.coax` |
 
 The zone holds no rules. It places the druid and passes your keys to the
 shared layers.
@@ -101,8 +101,8 @@ The three-angle renders (`dragon-model-front.png`, `dragon-model-side.png`, and
 `dragon-model-below.png`, originally archived under `druid-demo-2026-11-09`)
 verify silhouette, wing span, and saddle placement. For standalone GameBuilder
 worlds (`/fated-dragon`, `#13973`),
-[`gamebuilder/tools/dragon-bake.coax`](../../gamebuilder/tools/dragon-bake.coax)
-also bakes `assets/metaverse/beasts/dragon.gltf` directly into a compact
+[`metaverse/gamebuilder/tools/dragon-bake.coax`](../../metaverse/gamebuilder/tools/dragon-bake.coax)
+also bakes `metaverse/assets/beasts/dragon.gltf` directly into a compact
 pure-Coax `GBD1` binary with zero Python or Blender dependency.
 
 The clips are idle, walk, fly, glide, bite, breath, roar and sweep for the
@@ -111,9 +111,9 @@ mount. The baker evaluates each clip's frames and writes them in that order.
 `dragon-clips.coax` holds the same order, so frame `n` of the pack is frame `n`
 of the clips:
 
-- `everglade/dragon-clips.coax`, `#test "the dragon's clips cover every baked
+- `metaverse/everglade/dragon-clips.coax`, `#test "the dragon's clips cover every baked
   frame once, in order"`.
-- `everglade/dragon-clips.coax`, `#test "a loop goes round; a clip played once
+- `metaverse/everglade/dragon-clips.coax`, `#test "a loop goes round; a clip played once
   holds its last pose"`.
 
 The rider's place is the `saddle` bone at rest, `DR_SADDLE_X`, `DR_SADDLE_Y`
@@ -126,7 +126,7 @@ its own pace: how many metres a second a 30-foot Speed walks. The flight
 profile converts both speeds against that pace, so the dragon flies twice as
 fast as it walks in every realm:
 
-<!-- source: metaverse-engine/action/flight.coax wing-profile-srd -->
+<!-- source: metaverse/engine/action/flight.coax wing-profile-srd -->
 ```jai
 // A profile from SRD speeds in feet: walk_ft on the ground, fly_ft in the air, against the realm's
 // pace (pace_mps metres a second for a 30-ft Speed).
@@ -158,7 +158,7 @@ saving throw and takes 17d6 Fire damage on a failure, half on a success. A
 cone's width at any distance equals that distance, so a point is inside when
 it is no further to the side than half the distance along the aim:
 
-<!-- source: rules/srd/dragon-actions.coax breath-cone -->
+<!-- source: metaverse/rules/srd/dragon-actions.coax breath-cone -->
 ```jai
 // Whether point (dx, dy) from a cone's origin is inside a cone of `length` aimed along (fx, fy),
 // any units so long as they're the same: no further than length along the aim, and no further to
@@ -183,7 +183,7 @@ rule: a creature that fails the save burns for 1d4 Fire at the start of each of
 its turns for three rounds. Both run from the engine's turn start, so any world
 that steps turns gets them:
 
-<!-- source: rules/srd/dragon-actions.coax recharge-burning -->
+<!-- source: metaverse/rules/srd/dragon-actions.coax recharge-burning -->
 ```jai
 // The start of i's turn: Burning, then the Recharge roll.
 rs_dragon_turn_start :: (b: [] RsBattle, i: int) #effects(all) {
@@ -204,7 +204,7 @@ Shapechange is a 9th-level spell, so the druid is level 17. Casting it takes an
 Action, the 9th-level slot, Concentration and a jade circlet. The form must not
 be Undead, and its Challenge Rating must be no higher than your level:
 
-<!-- source: rules/srd/shapechange.coax shapechange -->
+<!-- source: metaverse/rules/srd/shapechange.coax shapechange -->
 ```jai
 // The acting i casts Shapechange with a 9th-level slot and takes block m's form (its Action, the slot,
 // Concentration). A Wild Shape form ends first.
@@ -230,13 +230,13 @@ creature. Only the few creatures that cast Shapechange need them, and a battle
 holds `RS_SHAPE_KEEPS` (4) at once. A fifth caster's Shapechange is refused
 before it spends a slot:
 
-- `rules/srd/shapechange.coax`, `#test "Shapechange keeps the caster's
+- `metaverse/rules/srd/shapechange.coax`, `#test "Shapechange keeps the caster's
   own numbers in the battle's side table, and refuses when the table is full"`.
 
 The zone doesn't decide which body to draw. It reads the engine's creature and
 draws that:
 
-<!-- source: everglade/zone-shapechange.coax druid-form -->
+<!-- source: metaverse/everglade/zone-shapechange.coax druid-form -->
 ```jai
 // The engine's body, as the shapeshift layer's kinds.
 xd_form :: (c: RsCreature) -> int { return ifx c.shape_form == MON_ADULT_RED_DRAGON then SH_DRAGON else ifx c.wild_form != 0 then SH_WOLF else SH_DRUID; }
@@ -258,7 +258,7 @@ Three things differ:
   for you through the same rule the bar's button calls, `rs_shapechange`. The
   cast spends your 9th-level slot and takes Concentration, as it does at
   `/druid`. The zone casts it in a setup turn, so your own Action is still free.
-- **The change doesn't play.** `sh_arrive` in `everglade/shapeshift.coax` puts
+- **The change doesn't play.** `sh_arrive` in `metaverse/everglade/shapeshift.coax` puts
   the picture in the dragon's body with the change already finished: no rune
   circle, no flash and no roar. The dragon is standing there when the page
   opens.
@@ -274,7 +274,7 @@ are at 0 Hit Points, the zone asks again on the next frame.
 
 The setting's whole procedure:
 
-<!-- source: everglade/zone-shapechange.coax dragon-lab-keep -->
+<!-- source: metaverse/everglade/zone-shapechange.coax dragon-lab-keep -->
 ```jai
 xd_keep :: (s: [] EgZone) {
   x := s[0].xc[..]; b := x[0].b[..]; cr := s[0].creator[..];
@@ -298,21 +298,21 @@ Mounted riding (`#13268`) is implemented across both the client/zone layer and
 the authoritative room server:
 
 - **Shared mount rules and terrain step:**
-  [`everglade/shared/mount-rules.coax`](../../everglade/shared/mount-rules.coax) is the
+  [`metaverse/everglade/shared/mount-rules.coax`](../../metaverse/everglade/shared/mount-rules.coax) is the
   authority on who may mount and dismount, and
-  [`everglade/shared/mount-land.coax`](../../everglade/shared/mount-land.coax) (`e2ml_step`)
+  [`metaverse/everglade/shared/mount-land.coax`](../../metaverse/everglade/shared/mount-land.coax) (`e2ml_step`)
   steps the mount among the land's colliders identically on client and server.
-- **Game mounts & dragon saddle:** [`everglade/mounts.coax`](../../everglade/mounts.coax)
+- **Game mounts & dragon saddle:** [`metaverse/everglade/mounts.coax`](../../metaverse/everglade/mounts.coax)
   builds horses (`eg_mount_add`) and winged dragons (`eg_dragon_add`) over
-  [`metaverse-engine/action/mount.coax`](../../metaverse-engine/action/mount.coax),
-  [`metaverse-engine/action/ride-pose.coax`](../../metaverse-engine/action/ride-pose.coax),
+  [`metaverse/engine/action/mount.coax`](../../metaverse/engine/action/mount.coax),
+  [`metaverse/engine/action/ride-pose.coax`](../../metaverse/engine/action/ride-pose.coax),
   and `wing_step`, seating the rider on the dragon's `saddle` bone.
-- **Room authority & wire:** [`everglade/server/riding.coax`](../../everglade/server/riding.coax)
+- **Room authority & wire:** [`metaverse/everglade/server/riding.coax`](../../metaverse/everglade/server/riding.coax)
   steps each ridden mount one input at a time, replicates it as `WK_MOUNT`,
-  answers mount/dismount requests (`everglade/server/mount-wire.coax`), and
-  dismounts riders who leave or fall (`everglade/server/riding-checks.coax`).
-- **Zone wiring:** [`everglade/zone-mounts.coax`](../../everglade/zone-mounts.coax) and
-  [`everglade/zone-ride.coax`](../../everglade/zone-ride.coax) connect input prompts and
+  answers mount/dismount requests (`metaverse/everglade/server/mount-wire.coax`), and
+  dismounts riders who leave or fall (`metaverse/everglade/server/riding-checks.coax`).
+- **Zone wiring:** [`metaverse/everglade/zone-mounts.coax`](../../metaverse/everglade/zone-mounts.coax) and
+  [`metaverse/everglade/zone-ride.coax`](../../metaverse/everglade/zone-ride.coax) connect input prompts and
   Fire Breath from the saddle (`rs_fire_breath_on`).
 
 ## Worked hand calculation
@@ -341,54 +341,54 @@ Shapechange CR eligibility (Adult Red Dragon = CR 17):
 
 ## The checks
 
-- `metaverse-engine/action/flight.coax`, `#test "SRD speeds: an Adult Red Dragon walks 40
+- `metaverse/engine/action/flight.coax`, `#test "SRD speeds: an Adult Red Dragon walks 40
   ft and flies 80 ft against a 30-ft pace"`, `#test "flight is faster than
   walking: the dragon covers much more ground in the air"`, `#test "climb,
   glide and dive: a held jump climbs, letting go glides down, a dive drops
   faster and speeds up"` and `#test "it lands: gliding or pressing land reaches
   the ground, settles, then walks"`.
-- `rules/srd/battle.coax` runs `dragon-actions.coax`'s `#test "the cone:
+- `metaverse/rules/srd/battle.coax` runs `dragon-actions.coax`'s `#test "the cone:
   60 feet long, a half-angle of atan(1/2); in front and inside, never behind or
   wide"`, `#test "Fire Breath: DC 21 Dexterity, 17d6 Fire to each foe in the
   cone, half on a success; then it's spent"`, `#test "Recharge 5–6: a 5 or a 6
   at the start of its turn brings Fire Breath back"` and `#test "Burning: 1d4
   Fire at the start of each turn for three rounds; an action Prone puts it
   out"`.
-- `rules/srd/battle.coax` runs `shapechange.coax`'s `#test "Shapechange:
+- `metaverse/rules/srd/battle.coax` runs `shapechange.coax`'s `#test "Shapechange:
   a level 17 Druid becomes an Adult Red Dragon with its 9th-level slot, Action
   and Concentration"` and `#test "Shapechange ends with Concentration and gives
   everything back; its Temporary Hit Points go"`.
-- `everglade/shapeshift.coax`, `#test "the fire cone: inside 18 m and its angle
+- `metaverse/everglade/shapeshift.coax`, `#test "the fire cone: inside 18 m and its angle
   it hits, outside it misses; a flier aims down"`.
-- `everglade/zone.coax` runs `everglade/zone-shapechange.coax`'s `#test "druid:
+- `metaverse/everglade/zone.coax` runs `metaverse/everglade/zone-shapechange.coax`'s `#test "druid:
   Fire Breath held and let go burns the monsters in its cone and none behind"`
   and `#test "druid: the dragon takes off with Jump, flies faster than it walks,
   and glides down to land"`.
-- `everglade/zone.coax` runs `everglade/zone-shapechange.coax`'s `#test "dragon
+- `metaverse/everglade/zone.coax` runs `metaverse/everglade/zone-shapechange.coax`'s `#test "dragon
   lab: on the first frame you are the dragon, by the rules, with its change
   already done and its five actions on the bar"`, `#test "dragon lab: Jump
   takes off from the first frame"` and `#test "dragon lab: when Concentration
   ends, the lab casts again before the next picture, so the dragon never
   leaves"`.
-- `everglade/shapeshift.coax`, `#test "arriving in a body plays no change: it
+- `metaverse/everglade/shapeshift.coax`, `#test "arriving in a body plays no change: it
   is whole at once, with none of the change's moments"`.
-- `metaverse-engine/fx/puff.coax` runs `dragon.coax`'s `#test "dragon: the breath's fire
+- `metaverse/engine/fx/puff.coax` runs `dragon.coax`'s `#test "dragon: the breath's fire
   stays inside its cone, half as wide as it is far"`.
 
 ```sh
-coax/bin/coax test --library metaverse-engine/action/flight.coax
-coax/bin/coax test --library rules/srd/battle.coax --only "Shapechange"
-coax/bin/coax test --library everglade/shapeshift.coax
-coax/bin/coax test --library everglade/zone.coax --only "druid"
-coax/bin/coax test --library everglade/zone.coax --only "dragon lab"
-coax/bin/coax run everglade/examples/dragon-flight-breath.coax
+coax/bin/coax test --library metaverse/engine/action/flight.coax
+coax/bin/coax test --library metaverse/rules/srd/battle.coax --only "Shapechange"
+coax/bin/coax test --library metaverse/everglade/shapeshift.coax
+coax/bin/coax test --library metaverse/everglade/zone.coax --only "druid"
+coax/bin/coax test --library metaverse/everglade/zone.coax --only "dragon lab"
+coax/bin/coax run metaverse/everglade/examples/dragon-flight-breath.coax
 ```
 
 ## Runnable example
 
-[`everglade/examples/dragon-flight-breath.coax`](../../everglade/examples/dragon-flight-breath.coax) drives the Adult Red Dragon end to end across [`metaverse-engine/action/flight.coax`](../../metaverse-engine/action/flight.coax), [`rules/srd/dragon-actions.coax`](../../rules/srd/dragon-actions.coax), and [`rules/srd/shapechange.coax`](../../rules/srd/shapechange.coax): SRD speed conversion and 1.0 s takeoff climb (`y_cm=590`), 60-foot cone geometry and Recharge 5–6, level-16 CR refusal, and level-17 Druid Shapechange → Fire Breath → clean restoration (committed transcript [`everglade/examples/dragon-flight-breath.out`](../../everglade/examples/dragon-flight-breath.out)):
+[`metaverse/everglade/examples/dragon-flight-breath.coax`](../../metaverse/everglade/examples/dragon-flight-breath.coax) drives the Adult Red Dragon end to end across [`metaverse/engine/action/flight.coax`](../../metaverse/engine/action/flight.coax), [`metaverse/rules/srd/dragon-actions.coax`](../../metaverse/rules/srd/dragon-actions.coax), and [`metaverse/rules/srd/shapechange.coax`](../../metaverse/rules/srd/shapechange.coax): SRD speed conversion and 1.0 s takeoff climb (`y_cm=590`), 60-foot cone geometry and Recharge 5–6, level-16 CR refusal, and level-17 Druid Shapechange → Fire Breath → clean restoration (committed transcript [`metaverse/everglade/examples/dragon-flight-breath.out`](../../metaverse/everglade/examples/dragon-flight-breath.out)):
 
-<!-- source: everglade/examples/dragon-flight-breath.coax dragon-flight-breath -->
+<!-- source: metaverse/everglade/examples/dragon-flight-breath.coax dragon-flight-breath -->
 ```jai
 dfb_try_l16 :: () -> bool {
   b: [1] RsBattle; r: [1] RsRoom;
@@ -446,7 +446,7 @@ dfb_run :: () -> bool {
 }
 ```
 
-Output (`coax/bin/coax run everglade/examples/dragon-flight-breath.coax`, identical in `--release`):
+Output (`coax/bin/coax run metaverse/everglade/examples/dragon-flight-breath.coax`, identical in `--release`):
 
 ```text
 walk_mps=60 fly_mps=120 airborne=true phase=2 y_cm=590

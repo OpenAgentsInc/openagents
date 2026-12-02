@@ -2,12 +2,12 @@
 // API rules go"; docs/protocol/world-scripts-v1.md): what coax/web/api/scripts.c and worlds.c call.
 // Every decision is script-policy.coax's (#authority), which this unit carries: here they are
 // applied to the rows of a world's content tables and the facts of its stored modules, and the
-// answers are written with the one codec (metaverse-engine/script/store.coax). A module is checked
+// answers are written with the one codec (metaverse/engine/script/store.coax). A module is checked
 // with the engine's own check and load (host.coax), and its manifest is written from the checked
 // bytes (manifest.coax).
 //   coax/bin/coax test coax/web/api/script-store.coax --library
 #load "script-policy.coax";
-#load "../../../metaverse-engine/script/store.coax";
+#load "../../../metaverse/engine/script/store.coax";
 
 // ---- the bytes, for C
 

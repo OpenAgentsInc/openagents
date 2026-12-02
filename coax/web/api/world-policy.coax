@@ -10,25 +10,25 @@
 //   the undo log          an undo takes the newest standing step's inverse, a redo the next step's
 //                         batch; an apply cuts the steps after where the log stands (wr_log)
 //   dev and live          a publish copies dev to live for sessions now or next, and a session
-//                         joins the revision its build reads: metaverse-engine/editor/world-live.coax's
+//                         joins the revision its build reads: metaverse/engine/editor/world-live.coax's
 //                         rule, named here for C with plain numbers
 //   an import             who may import a file is who may write (wr_asset_write); a file is named
 //                         by its content before it is sent, and what storage then holds is the
 //                         file only when its size and its SHA-256 are the ones asked
 //                         (wr_asset_stored); a wrong object is deleted (#13420)
-//   the bytes             metaverse-engine/editor/world-edit.coax's: a batch's head and edits, an
+//   the bytes             metaverse/engine/editor/world-edit.coax's: a batch's head and edits, an
 //                         event, a state, a refusal; a card's are coax/lib/agent/world/turn.coax's
-// Whether an edit may stand is the world's own Coax (Splice: metaverse/splice-bots/world-api.coax).
+// Whether an edit may stand is the world's own Coax (Splice: metaverse/worlds/splice-bots/world-api.coax).
 //   coax/bin/coax test coax/web/api/world-policy.coax --library
 //   coax/bin/coax mutate coax/web/api/world-policy.coax --library --root-only
 #authority;
-#load "../../../metaverse-engine/editor/world-live.coax";
-#load "../../../metaverse-engine/editor/world-edit.coax";
-#load "../../../metaverse-engine/editor/authority.coax";
-#load "../../../metaverse-engine/editor/world-alias.coax";   // a renamed world's old ID (#13486)
+#load "../../../metaverse/engine/editor/world-live.coax";
+#load "../../../metaverse/engine/editor/world-edit.coax";
+#load "../../../metaverse/engine/editor/authority.coax";
+#load "../../../metaverse/engine/editor/world-alias.coax";   // a renamed world's old ID (#13486)
 #load "../../lib/agent/world/turn.coax";   // a world's card (world.card.v1)
 #load "world-files.coax";   // attachments on a world and its project (#13468)
-#load "../../../metaverse/edit/realm-world.coax";   // a realm's world: its board and settings as tables, a switch as a cell (#13422)
+#load "../../../metaverse/worlds/edit/realm-world.coax";   // a realm's world: its board and settings as tables, a switch as a cell (#13422)
 #load "realm-role.coax";   // a realm's role for the asker, from facts worlds.c reads (verse.edit_role's rule)
 
 // The asker's role in realm `id`, in verse.edit_role's words ("" for none), from the facts worlds.c reads with
@@ -67,7 +67,7 @@ wr_write :: (same_site: bool, known: bool, may: bool, exists: bool, batch_ok: bo
   if what == WB_REDO && done >= steps { return WR_NO_REDO; }
   return WR_OK;
 }
-// The realm's row of the authority table (metaverse-engine/editor/authority.coax, #13431): a world
+// The realm's row of the authority table (metaverse/engine/editor/authority.coax, #13431): a world
 // is served only for a realm that has declared who decides its state, and a write here is an
 // authoring operation, which writes authored state and never a durable store.
 wr_op :: (what: int) -> int #effects(all) {
@@ -89,7 +89,7 @@ wr_may :: (id: string, kind: string, site_admin: bool, role: string) -> bool #ex
 // (X-Verse-Player), since a made realm's maker may be a player with no account (0048).
 wr_known :: (kind: string, signed_in: bool, player: bool) -> bool #export_c #effects(all) { return signed_in || (kind == REALM_KIND && player); }
 
-// ---- a realm's world (metaverse/edit/realm-world.coax, #13422)
+// ---- a realm's world (metaverse/worlds/edit/realm-world.coax, #13422)
 
 // A realm's switches reach everyone at once: its world has one lane, dev, which a read of live is
 // answered with, and nothing to publish.

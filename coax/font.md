@@ -1,9 +1,9 @@
 # Filament: a stroke font for Coax Native Web
 
-Proposal, 2026-10-28. Status: stages 1, 2, 6 and the HUD's symbols are built (`metaverse-engine/ui/font.coax`); lowercase draws as capitals until stage 3. Stage 6 covers Latin-1 Supplement and Latin Extended-A (U+00C0 to U+017F): a base letter plus one of 20 marks, or a glyph of its own for ß, Æ, Þ, Œ, Ĳ and Ŋ. Common emoji (about 70) draw as 8 × 8 pixel pictures in colour, and any other character draws as a tofu box, never `?` (#12786).
+Proposal, 2026-10-28. Status: stages 1, 2, 6 and the HUD's symbols are built (`metaverse/engine/ui/font.coax`); lowercase draws as capitals until stage 3. Stage 6 covers Latin-1 Supplement and Latin Extended-A (U+00C0 to U+017F): a base letter plus one of 20 marks, or a glyph of its own for ß, Æ, Þ, Œ, Ĳ and Ŋ. Common emoji (about 70) draw as 8 × 8 pixel pictures in colour, and any other character draws as a tofu box, never `?` (#12786).
 
 The openagents.com splash writes COMING SOON in seven hand-drawn glyphs
-(`apps/metaverse-web/splash.coax`). Each one is a single line through points
+(`metaverse/web/splash.coax`). Each one is a single line through points
 on a small grid, drawn on the GPU as a sharp core with a soft glow. This
 proposal turns those seven glyphs into a complete typeface, kept as its own
 project so the splash, the docs and blog pages, the HUD and later the OpenAgents Metaverse
@@ -140,7 +140,7 @@ to make it a font renderer:
 ## Steps
 
 1. Stage 1 capitals in `filament.coax`, with the rule tests, and the
-   contact-sheet page under `apps/metaverse-web/`.
+   contact-sheet page under `metaverse/web/`.
 2. Move the splash onto it, so `splash.coax` stops carrying its own glyphs.
 3. Stages 2 and 3, then layout and wrapping, which unlock the Markdown docs
    and blog pages in Coaxial (`web.md`, phase W3).

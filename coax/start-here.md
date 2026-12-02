@@ -23,7 +23,7 @@ CODE` for a diagnostic, [LIBRARIES.md](LIBRARIES.md) for shared code, and the
    from the worktree root through `coax/remote/remote.sh run --`:
 
    ```sh
-   coax/remote/remote.sh run -- coax/bin/coax test apps/metaverse-web/everglade.coax --only "the bar"
+   coax/remote/remote.sh run -- coax/bin/coax test metaverse/web/everglade.coax --only "the bar"
    coax/remote/remote.sh run -- coax/web/wasm.sh ...      # a page or realm module
    coax/remote/remote.sh status                           # hosts and free slots
    ```
@@ -34,8 +34,8 @@ CODE` for a diagnostic, [LIBRARIES.md](LIBRARIES.md) for shared code, and the
    puts main's built pages (every module and render package) into your
    worktree in about 10 seconds; a fresh worktree has none, and a page without
    them never draws a frame. Then rebuild only the module you changed with
-   `wasm.sh`. Don't run a full `apps/metaverse-web/build.sh` for this.
-   `coax/web/serve.sh apps/metaverse-web --listen 127.0.0.1:9123`
+   `wasm.sh`. Don't run a full `metaverse/web/build.sh` for this.
+   `coax/web/serve.sh metaverse/web --listen 127.0.0.1:9123`
    serves the site with hot reload. Pick a port above 9000 that no one else
    uses.
 6. **Test the page the way a player uses it.** Drive it (next section), and
@@ -58,7 +58,7 @@ New tools are Coax too ([tools-in-coax.md](tools-in-coax.md)): write
 ## A realm's reference for agents
 
 Each realm with a row in the authority table has a generated reference,
-`apps/metaverse-web/realms/PAGE/llms.txt`, served at `/worlds/PAGE/llms.txt`:
+`metaverse/web/realms/PAGE/llms.txt`, served at `/worlds/PAGE/llms.txt`:
 its wire version and pins, content tables, the shapes its contexts own, who
 decides each kind of state, its limits, the driver's operations and the
 diagnostic codes. Read it before you write against a realm; it describes the
@@ -69,7 +69,7 @@ content table, a registry row or a diagnostic code, run
 `coax/web/tool.sh agent-reference --write` and commit the files. The pre-push
 check runs `--check` and refuses a stale one. To add a realm, add its
 `ar_realm` entry in `coax/web/agent-reference.coax` and its row in
-`metaverse-engine/editor/authority.coax`.
+`metaverse/engine/editor/authority.coax`.
 
 ## Drive a page or realm
 
@@ -78,7 +78,7 @@ operation per shell argument, in order. It answers from the engine, not
 from the pixels, and names targets by stable ids, never by coordinates.
 
 ```sh
-coax/web/tool.sh drive web apps/metaverse-web /worlds/everglade-ii \
+coax/web/tool.sh drive web metaverse/web /worlds/everglade-ii \
   "tree" "walk-to guard" "use attack on goblin-1" "clock settle" \
   "state you_x" "screenshot out.png"
 ```
@@ -196,7 +196,7 @@ Each is symptom, cause and fix.
   `[] const T`. A temporary goes into a local first.
 - f32 and f64 don't mix: apply the cast the fix line names.
 
-- Build features engine-wide in `metaverse-engine/` or game-wide in the game's shared
+- Build features engine-wide in `metaverse/engine/` or game-wide in the game's shared
   code, never for one zone.
 - Kill only the processes you started, by PID. Never `pkill` by name.
 - Dev servers use ports above 9000.

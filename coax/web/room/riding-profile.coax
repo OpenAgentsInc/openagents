@@ -1,12 +1,12 @@
 // Riding's profile check (#13268): proto/verse/everglade2-riding-v1.json names the mount's row, each
 // ask (an E kind), the room's answer (e ride) and its codes. This program holds the one codec
-// (everglade/server/mount-wire.coax, which the room and the page both load) to that file: the row's
+// (metaverse/everglade/server/mount-wire.coax, which the room and the page both load) to that file: the row's
 // kind, ids, count, first slot and fields are the codec's table; each ask's text reads as its values
 // and writes back as the text; each answer the same; the codes are the room's (mounts.coax E2R_*);
 // what is malformed is refused whole. The file's texts are written by hand, not by this codec.
 // Prints "PROFILE: profile holds" (exit 0), or what differs and "profile fails" (exit 1).
 //   coax/web/tool.sh coax/web/room/riding-profile.coax proto/verse/everglade2-riding-v1.json
-#run_steps 250000000;   // secp256k1's tables, which the room loads (metaverse-engine/session/seat-ticket.coax)
+#run_steps 250000000;   // secp256k1's tables, which the room loads (metaverse/engine/session/seat-ticket.coax)
 #import "Basic";
 #load "room.coax";
 #load "../../lib/json/json.coax";

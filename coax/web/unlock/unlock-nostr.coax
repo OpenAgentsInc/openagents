@@ -13,7 +13,7 @@
 // signed event or a payload: it decides nothing. A verdict is the whole
 // check: the id recomputed from the event's fields (event.coax) and, for
 // unlock_verify, the BIP-340 signature (schnorr_fast.coax), as the project
-// page checks each relay frame (apps/metaverse-web/project-verify.coax).
+// page checks each relay frame (metaverse/web/project-verify.coax).
 // NIP-44 is nip44-key.coax (ECDH, then HKDF-extract) and nip44.coax at its
 // 2-byte-prefix profile, NIP44_COMPAT (1 to 65,535 bytes), the one
 // nostr-effect and NIP-07 signers read: a payload opens only when its MAC

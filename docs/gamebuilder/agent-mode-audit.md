@@ -11,8 +11,8 @@ Trees read:
 
 PIN is 78 commits **ahead** of MAIN's checkout, not behind it. Every file this
 audit relies on (`coax/lib/agent/claude/`, `coax/lib/agent/engine/claude.coax`,
-`coax/lib/agent/world/`, `metaverse-engine/agent/`, `metaverse-engine/editor/`,
-`metaverse-engine/host/apple/page-host.h`, `apps/cli/commands.coax`)
+`coax/lib/agent/world/`, `metaverse/engine/agent/`, `metaverse/engine/editor/`,
+`metaverse/engine/host/apple/page-host.h`, `apps/cli/commands.coax`)
 is byte-identical in both (`diff -q`). Paths below without a repo prefix are in
 openagents and valid in PIN, so GameBuilder can `#load` them through
 `vendor/openagents` today.
@@ -321,12 +321,12 @@ Three generations live side by side.
 - **State:** working on Mac for the Everglade scene. The Linux port has no
   scene service (`linux-scene-context.txt:11-13`).
 
-### 4.7 `apps/metaverse-web`
+### 4.7 `metaverse/web`
 
 - `chat-web.coax:993-1029`: in a world, the chat asks a hosted model for a
   typed plan (`world.plan.v1`) through `/api/chat/complete`, then the editor
   shell turns the plan into a `world.edit.v1` batch
-  (`metaverse-engine/editor/shell.coax:901-958`). No subprocess; hosted models.
+  (`metaverse/engine/editor/shell.coax:901-958`). No subprocess; hosted models.
 - `machine-web.coax:1-14`: pairs the browser with a computer's resident
   service over the relay.
 
@@ -340,7 +340,7 @@ shared pieces already described.
 
 ### 5.1 In OpenAgents
 
-**Typed edits: `world.edit.v1`** (`metaverse-engine/editor/world-edit.coax`).
+**Typed edits: `world.edit.v1`** (`metaverse/engine/editor/world-edit.coax`).
 
 - One JSON object per edit: `spawn`, `despawn`, `set`, `move`, `rotate`,
   `scale`, `cell`, `terrain` (lines 1-38). Whole centimetres, degrees, percent.
@@ -361,18 +361,18 @@ shared pieces already described.
   (616), `wp_reply` validates the model's answer against the world it was
   shown (660-728).
 
-**The saved document: `world.doc.v1`** (`metaverse-engine/editor/world-doc.coax`).
+**The saved document: `world.doc.v1`** (`metaverse/engine/editor/world-doc.coax`).
 Line-based text with a digest; `world_save` (95) and `world_load` (202). It is
 meant to be written by the engine, not by hand.
 
 **The editor model: `editor.model.v1`**
-(`metaverse-engine/editor/shell-model.coax`). What a page tells an editor
+(`metaverse/engine/editor/shell-model.coax`). What a page tells an editor
 shell. The Apple page host exposes it read-only: `editorModel`,
-`editorRevision`, `editorOwned` (`metaverse-engine/host/apple/page-host.h:100-103`).
+`editorRevision`, `editorOwned` (`metaverse/engine/host/apple/page-host.h:100-103`).
 I found no method there that pushes an edit in; that would go through
 `message:text:` (line 104).
 
-**The agent driver** (`metaverse-engine/agent/drive.coax`). This is for
+**The agent driver** (`metaverse/engine/agent/drive.coax`). This is for
 *playing*, not authoring: it never changes the world (lines 1-18). Commands:
 `tree`, `layout`, `status`, `quiet`, `target ID`, `taps`, `hit X Y`, `stop`,
 `walk-to ID`, `face ID`, `mount ID`, `use ABILITY on ID` (lines 478-511). The

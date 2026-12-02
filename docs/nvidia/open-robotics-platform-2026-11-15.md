@@ -384,7 +384,7 @@ propose a task or bounded action chunk; network arrival grants no motor authorit
 | Owner | Responsibility and reuse |
 | --- | --- |
 | `coax/` and `coax/lib/` | Compiler guarantees, checked units/frames/clocks, common formats, crypto, transport and truly generic shared math |
-| `metaverse-engine/` | Scene, geometry, articulated/contact physics, sensors, rendering and deterministic simulation; extend the existing physics modules |
+| `metaverse/engine/` | Scene, geometry, articulated/contact physics, sensors, rendering and deterministic simulation; extend the existing physics modules |
 | `psionic/` | Models, preprocessing, training, policies, uncertainty, evaluation and existing robot-control mathematics in `lib/robotics/` |
 | Proposed robotics integration context | Device registry, assembly/embodiment admission, calibration, local scheduling, command authority, recovery and hardware adapters; propose its ownership in the context map before code lands |
 | `components/` and Coax Native apps | Workbench controls, timelines, tables, inspection, documentation and embedded scene views; reuse the editor edit log and shared controls |

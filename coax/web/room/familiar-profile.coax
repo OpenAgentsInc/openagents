@@ -1,8 +1,8 @@
 // Hold Everglade II's familiar and Healer's Kit profiles (proto/verse/everglade-familiar*-v1.json,
 // everglade-find-familiar-v1.json and everglade-healers-kit-v1.json; #13244) to the room's codec for
-// them, the functions its handlers call: everglade/server/wire-prev-wire.coax (e2_familiar_read and the
-// e2_familiar_put_* writers) and, for the kit, everglade/server/kit-wire.coax, the one codec the room
-// (aid.coax) and the page (everglade/client/net.coax) both load: egk_ask_put and egk_ask_read for U1,
+// them, the functions its handlers call: metaverse/everglade/server/wire-prev-wire.coax (e2_familiar_read and the
+// e2_familiar_put_* writers) and, for the kit, metaverse/everglade/server/kit-wire.coax, the one codec the room
+// (aid.coax) and the page (metaverse/everglade/client/net.coax) both load: egk_ask_put and egk_ask_read for U1,
 // egk_used_put and egk_used_read for u1, each frame written and read back (#13245). A profile's format
 // strings ("request": "M1 SEQ FORM SLOT", ...) name its frames' fields in order; each "frames" entry's
 // values name those fields in that order; a request's text read by the room gives back its values; a
@@ -10,9 +10,9 @@
 // room's reader (the kit's "malformed_accepted" by the page's); and the enumerations (forms, spirits,
 // orders, status, modes, max_rows, the kit's max_left) are the room's.
 // Those are the wire 6 frames, which the room still speaks to a wire 6 page behind the previous wire's hooks
-// (everglade/server/wire-prev.coax; their codec moved to wire-prev-wire.coax and kit-wire.coax, #13398).
+// (metaverse/everglade/server/wire-prev.coax; their codec moved to wire-prev-wire.coax and kit-wire.coax, #13398).
 // Since wire 7 (#13276, #13245) the profile is proto/verse/everglade2-familiar-v2.json and the codec
-// everglade/server/familiar-wire.coax, the one file the room and the page both load: a familiar's row
+// metaverse/everglade/server/familiar-wire.coax, the one file the room and the page both load: a familiar's row
 // kind, each request as an E kind and each answer as an e entry (fp_v2).
 //   coax/web/tool.sh coax/web/room/familiar-profile.coax proto/verse/everglade-familiar-v1.json
 #import "Basic";

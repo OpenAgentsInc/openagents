@@ -8,24 +8,24 @@ is built for each cell, is on [its own page](navigation.md).
 ## The model
 
 - **A cell** is 64 m a side, keyed by whole numbers `(cx, cz)`. The engine's controller is
-  `metaverse-engine/world/cells.coax`. Each step it gives every cell a level from its distance to the
+  `metaverse/engine/world/cells.coax`. Each step it gives every cell a level from its distance to the
   nearest player: absent, loading, resident (within 256 m), simulate (160 m) or draw (96 m), with
   8 m of hysteresis. It asks for loads nearest first, inside a budget of resident cells and loads
   in flight.
 - **A zone is a manifest**: the cells with ground, each with the digest of its content.
-  Everglade's is `everglade/world/zone-cells.coax`, 21 cells from the glade to the far clearing,
-  loaded by `everglade/world/zone.coax`. The glade and the forest path are neighbouring cells of
+  Everglade's is `metaverse/everglade/world/zone-cells.coax`, 21 cells from the glade to the far clearing,
+  loaded by `metaverse/everglade/world/zone.coax`. The glade and the forest path are neighbouring cells of
   that one manifest. A new stretch of the world is more rows, not more code.
 - **A cell's content** has a digest. A load is admitted only when its digest is the manifest's
   (`cell_complete`). Today the digest is the navigation page's, and a room keeps a page only at
   that digest.
-- **Ground** is already terrain tiles (`metaverse-engine/world/terrain-tile.coax`,
-  `everglade/world/ground.coax`): the glade's tile and the path's 65 m tiles share a lattice and
+- **Ground** is already terrain tiles (`metaverse/engine/world/terrain-tile.coax`,
+  `metaverse/everglade/world/ground.coax`): the glade's tile and the path's 65 m tiles share a lattice and
   their edges, with a stitched seam where a fine row meets a coarse one.
 
 ## The room
 
-The room is the authority (`everglade/server/nav.coax`):
+The room is the authority (`metaverse/everglade/server/nav.coax`):
 
 - Each tick it steps the controller on every placed seat (`cell_step_from`). A cell's distance is
   to the nearest seat, so two players far apart each hold their own cells, and an empty room holds
@@ -42,13 +42,13 @@ The room is the authority (`everglade/server/nav.coax`):
 ## The page
 
 The page holds the same manifest and steps the same controller
-(`everglade/client/cells.coax`), once a frame, on where you stand and where the eye is:
+(`metaverse/everglade/client/cells.coax`), once a frame, on where you stand and where the eye is:
 
 - **Rings.** A cell draws within 272 m of you, which is past the farthest a planted piece shows
   (240 m) with room for the eye behind you. You may stand where a cell draws. A cell is asked for
   at 336 m, a cell's width sooner. So the controller never cuts off something you can see: a
   piece's own dither does the fading, and a cell changing level changes no pixel.
-- **Content.** A planting cell (16 m, `everglade/world/plant.coax`) whose middle is in a world
+- **Content.** A planting cell (16 m, `metaverse/everglade/world/plant.coax`) whose middle is in a world
   cell is that cell's, and its pieces and the grass field's blocks draw only while the cell
   draws. Land off the manifest is the zone's backdrop: nobody walks it, and it draws by distance.
 - **Loads.** The controller asks for a cell and something answers. The seam is three calls
@@ -77,18 +77,18 @@ set of terrain tiles, and no hand-over between them.
 Everglade II's pack in the browser carries the world by cell, and the page fetches a cell when
 its controller asks for it.
 
-- **The pack.** `apps/metaverse-web/build.sh` runs `everglade/model/tools/cell-pack.coax` on the
+- **The pack.** `metaverse/web/build.sh` runs `metaverse/everglade/model/tools/cell-pack.coax` on the
   tracked pack (after `rig-pack --into`, before `page-pack`). It moves this tree's planting and
   the ground's record out of the catalog into one more entry, kind 8 (`PACK_CELLS`, "cells"),
   which `page-pack` never makes a root. The entry is a run of blobs
-  (`everglade/world/cell-content.coax`): for each cell of the manifest, its own ground, then its
+  (`metaverse/everglade/world/cell-content.coax`): for each cell of the manifest, its own ground, then its
   planting. The catalog gets a `W` line (the entry's licence) and a `Z` line a cell
-  (`metaverse-engine/host/pack-cells.coax`): the cell's digest and its run. Today the entry is
+  (`metaverse/engine/host/pack-cells.coax`): the cell's digest and its run. Today the entry is
   3.3 MB: the ground 1.0 MB in 14 cells' runs, and 68,604 pieces in 21 cells, the largest run
   0.35 MB.
 - **Who carries what.** A planting cell (16 m) whose middle is in a world cell is that cell's. A
   backdrop planting cell rides with the manifest's nearest cell when that cell draws from
-  everywhere the backdrop's pieces can show (`everglade/world/cell-pack.coax`, checked every 8 m
+  everywhere the backdrop's pieces can show (`metaverse/everglade/world/cell-pack.coax`, checked every 8 m
   of the manifest). The rest stay in the catalog's `P` record and come with the catalog: 28 of
   the 1,242 planting cells, 1,252 pieces.
 - **The host.** A page that exports `coaxial_cell_asks_v1` gets its `.vpk3` with
@@ -131,25 +131,25 @@ The ground's tiles come with their cells and draw at a level by distance (#13509
 - **The pack.** The tracked pack holds no tile mesh, only the coarse 4 m ground under the tiles.
   The catalog's `G` lines are the tiles' record, version 2: each live sample's height and
   weights, and its drawn normal (the pack tool's own central difference,
-  `everglade/world/ground.coax` `e2g_normal_code`), under a digest. `cell-pack.coax` splits the
+  `metaverse/everglade/world/ground.coax` `e2g_normal_code`), under a digest. `cell-pack.coax` splits the
   record by cell: a tile goes with the manifest cell its middle is in, or the nearest one
   (`e2cp_tile_carrier`), as that cell's `E2CG` blob, a record of its tiles only. The far tiles'
   coarsest level (26 by 26 samples each) goes into the catalog as `F` lines, so a tile whose cell
-  is not in still draws from afar. `everglade/model/tools/ground-cut.coax` took the tiles' mesh
+  is not in still draws from afar. `metaverse/everglade/model/tools/ground-cut.coax` took the tiles' mesh
   out of the tracked pack: 79,855 vertices and 463,266 indices, 4.4 MB of the roots.
 - **The page.** `e2g_record_take` takes a cell's tiles into the ground set, `e2g_drop_cell` drops
   them when the cell leaves, and `e2g_gpu` writes each tile to a slot of the ground store
   (store 4): its samples' heights and normals, and its cells' solidity at each level. A tile that
   is not in keeps its far slot.
-- **The draw.** `e2_ground_draws` (`everglade/client/client.coax`) draws each slot as its own
+- **The draw.** `e2_ground_draws` (`metaverse/everglade/client/client.coax`) draws each slot as its own
   non-indexed draw after the environment's, in the scene and shadow passes. The vertex stage
-  (`everglade/client/gpu/everglade2.coax` `e2_tile_vs`) pulls each vertex from the store. A
+  (`metaverse/everglade/client/gpu/everglade2.coax` `e2_tile_vs`) pulls each vertex from the store. A
   0.65 m tile draws every sample within 48 m of the eye, every second within 128 m and every
   fourth past that; a 1.3 m tile every sample within 128 m and every second past it. A coarser
   cell draws where any of its own cells is solid.
 - **No cracks.** Where two tiles meet at different levels, the finer one's edge vertices take the
-  coarser one's line (`terrain_tile_stitched`, `metaverse-engine/world/terrain-tile.coax`, checked
-  to level 3). `everglade/client/gpu/ground-tiles-check.coax` runs the real store through the
+  coarser one's line (`terrain_tile_stitched`, `metaverse/engine/world/terrain-tile.coax`, checked
+  to level 3). `metaverse/everglade/client/gpu/ground-tiles-check.coax` runs the real store through the
   shader's own vertex placing at every mix of neighbouring levels and at the levels the page picks
   along the walk.
 - **The origin.** The vertex stage works in world coordinates, in f32. Everglade's land lies within
@@ -172,8 +172,8 @@ The ground's tiles come with their cells and draw at a level by distance (#13509
 
 ## Cells and the spatial index
 
-The engine's `World` (`metaverse-engine/core/world.coax`, #13274) has one spatial index
-(`metaverse-engine/core/spatial.coax`): a uniform grid over one zone, in the zone's own frame, queried by
+The engine's `World` (`metaverse/engine/core/world.coax`, #13274) has one spatial index
+(`metaverse/engine/core/spatial.coax`): a uniform grid over one zone, in the zone's own frame, queried by
 radius. Cells sit above it:
 
 - A cell is the paging unit. The index is the query structure. World-cell coordinates never go
@@ -191,32 +191,32 @@ radius. Cells sit above it:
 
 ## Checks
 
-- `metaverse-engine/world/cells.coax`: the controller, with a step for many players. `coax mutate
+- `metaverse/engine/world/cells.coax`: the controller, with a step for many players. `coax mutate
   --root-only` leaves no survivor.
-- `everglade/world/zone.coax`: the manifest is one the controller takes; the glade and the path
+- `metaverse/everglade/world/zone.coax`: the manifest is one the controller takes; the glade and the path
   are neighbours; a player in the glade holds both with no load between them.
-- `everglade/server/nav-checks.coax`: a room holds the cells round its players, and builds a
+- `metaverse/everglade/server/nav-checks.coax`: a room holds the cells round its players, and builds a
   cell's page on first need, kept only at the manifest's digest.
-- `everglade/model/tools/zone-cells.coax --check`: the committed manifest is what the land builds,
+- `metaverse/everglade/model/tools/zone-cells.coax --check`: the committed manifest is what the land builds,
   and a creature walks from the spawn to every named point and back.
-- `everglade/client/cells.coax`: the page's controller. You walk the world's length and back with
+- `metaverse/everglade/client/cells.coax`: the page's controller. You walk the world's length and back with
   your cell always simulating and everything in reach drawing, inside the budget; a loader 3 s
   late at a gallop never holds you after your first cell; a wrong, old or failed answer is refused;
   a step toward a cell that is not in is held, and one back or off the manifest is not.
-- `everglade/world/cell-content.coax`: cells' planting put in one by one in any order is the
+- `metaverse/everglade/world/cell-content.coax`: cells' planting put in one by one in any order is the
   whole planting, and taken out again it is gone; a blob that does not read or is another
   planting's is refused.
-- `everglade/world/cell-pack.coax`: every planting cell has a carrier that is in wherever its
+- `metaverse/everglade/world/cell-pack.coax`: every planting cell has a carrier that is in wherever its
   pieces show, or stays in the catalog; every piece is in one blob or the catalog's planting.
-- `everglade/model/tools/cell-pack.coax`: a pack takes the cells entry last, each cell's line
+- `metaverse/everglade/model/tools/cell-pack.coax`: a pack takes the cells entry last, each cell's line
   finds its bytes, and the catalog's planting and every cell's together are the whole planting.
-- `everglade/client/client.coax` ("the world by cell"): a cell's content is taken for its own
+- `metaverse/everglade/client/client.coax` ("the world by cell"): a cell's content is taken for its own
   cell once, and given back when the cell leaves.
-- `everglade/world/ground.coax`: the cells' records together publish the whole land's ground; a
+- `metaverse/everglade/world/ground.coax`: the cells' records together publish the whole land's ground; a
   cell that leaves takes its tiles; a damaged record or far record changes nothing; the drawn
   normals are the pack's; every level's corners are filled.
-- `everglade/client/gpu/ground-tiles-check.coax`: no level shows a crack (above).
-- `everglade/client/walk-test.coax`: you walk the path through the real controller, and a route
+- `metaverse/everglade/client/gpu/ground-tiles-check.coax`: no level shows a crack (above).
+- `metaverse/everglade/client/walk-test.coax`: you walk the path through the real controller, and a route
   walk for each place (the Glade, the Sunlit Path, the Deep Canopy, the Clearing, the Goblin Camp)
   with the cells stepped as the page steps them. Every place you may stand is on the manifest.
 
@@ -227,7 +227,7 @@ These are not built. Each is tracked on #13280.
 - **Meshes and textures by cell.** The planting and the ground are paged by cell; the pack's
   meshes and textures are roots (#13303).
 - **The native apps** bundle the tracked pack and hold the world whole. Their reader has the same
-  three steps (`aethyr_pack_cell_ranges`, `metaverse-engine/host/README.md`).
+  three steps (`aethyr_pack_cell_ranges`, `metaverse/engine/host/README.md`).
 - **What the hold is not.** Every push the page makes goes through `e2_move_in` and is held: your
   keys and stick, the run after Character Create, a film stage's walk and an agent's walk-to
   (`drive.coax`). A mount's input has to go through it too when riding lands (#13268). A move the
@@ -235,6 +235,6 @@ These are not built. Each is tracked on #13280.
   step, and the room holds every cell. If one carries you into a cell that is not in, the page
   follows the room and counts the frames (probe 184). A page that could refuse the room's step
   could stall its own character, so the fix for that case is cells that load sooner, not a hold.
-- **`everglade-parity` and `everglade/features.coax`** stay until every zone is data.
+- **`everglade-parity` and `metaverse/everglade/features.coax`** stay until every zone is data.
 - **Proof on a phone and in a visible Chrome.** A headless pass is not a claim that the walk is
   seamless.

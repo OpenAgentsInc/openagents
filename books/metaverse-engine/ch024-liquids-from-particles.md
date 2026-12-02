@@ -1,6 +1,6 @@
 # 24. Liquids from particles
 
-> **Status: partly implemented.** [`metaverse-engine/physics/sim/sph.coax`](../../metaverse-engine/physics/sim/sph.coax)
+> **Status: partly implemented.** [`metaverse/engine/physics/sim/sph.coax`](../../metaverse/engine/physics/sim/sph.coax)
 > (266 mutants: 256 killed, 10 marked equivalent with their reason)
 > runs weakly compressible SPH (profile `wcsph-f64-v1`) on chapter 23's
 > particles on the CPU in f64: the cubic spline kernel, density, Tait
@@ -48,7 +48,7 @@ coupling with rigid bodies.
 
 ## What runs today
 
-[`metaverse-engine/physics/sim/sph.coax`](../../metaverse-engine/physics/sim/sph.coax) computes the
+[`metaverse/engine/physics/sim/sph.coax`](../../metaverse/engine/physics/sim/sph.coax) computes the
 fluid on chapter 23's store and neighbor search. A particle of material
 `SPH_FLUID` moves; one of `SPH_WALL` is a fixed boundary sample.
 
@@ -79,10 +79,10 @@ an interior particle starts at exactly `ρ₀`. With mass `ρ₀a³` the lattice
 starts squeezed or stretched by the kernel's discretization error, and
 Tait's equation turns a few percent of that into a burst.
 
-The example [`water-column.coax`](../../metaverse-engine/examples/water-column.coax)
+The example [`water-column.coax`](../../metaverse/engine/examples/water-column.coax)
 settles a column of water in a tank:
 
-<!-- source: metaverse-engine/examples/water-column.coax example -->
+<!-- source: metaverse/engine/examples/water-column.coax example -->
 ```jai
 main :: () {
   p: [1] Pstore; s: [1] Sph; g: [1] Pgrid; n: [1] Pneighbors;
@@ -135,7 +135,7 @@ main :: () {
 Run it with:
 
 ```shell
-coax/bin/coax run metaverse-engine/examples/water-column.coax
+coax/bin/coax run metaverse/engine/examples/water-column.coax
 ```
 
 ```text
@@ -159,7 +159,7 @@ splashes out of the tank within half a second.
 The checks run with:
 
 ```shell
-coax/bin/coax test metaverse-engine/physics/sim/sph.coax --library
+coax/bin/coax test metaverse/engine/physics/sim/sph.coax --library
 ```
 
 They integrate the kernel to 1 within 0.2% for three supports, match the

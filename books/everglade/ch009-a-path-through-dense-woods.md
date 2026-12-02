@@ -1,9 +1,9 @@
 # 9. A path through dense woods
 
 > **Status: partly implemented.** The path is a set of pure functions in
-> [`everglade/world/forest.coax`](../../everglade/world/forest.coax)
+> [`metaverse/everglade/world/forest.coax`](../../metaverse/everglade/world/forest.coax)
 > (`e2_road_x`, `e2_road_dist`, `e2_level`, `e2_path`). The walk along it is in
-> [`everglade/client/client.coax`](../../everglade/client/client.coax). A standalone
+> [`metaverse/everglade/client/client.coax`](../../metaverse/everglade/client/client.coax). A standalone
 > runnable book example remains to be extracted.
 
 This chapter answers the player's question: "Where does this path go?"
@@ -112,7 +112,7 @@ So the dirt is about 2.3 m wide.
 
 ## The checks
 
-In `everglade/world/forest.coax`:
+In `metaverse/everglade/world/forest.coax`:
 
 - `#test "the land is the glade's inside the glade and the path leaves it to the
   north"`.
@@ -120,12 +120,12 @@ In `everglade/world/forest.coax`:
   asserts that the path swings more than 25 m from side to side.
 - `#test "the valley rises away from the path into wooded ridges"`.
 
-In `everglade/client/client.coax`:
+In `metaverse/everglade/client/client.coax`:
 
 - `#test "a page's ?at= says how far down the path you start"`.
 - `#test "the walk steers along the path and into the clearing"`.
 
-In `everglade/client/walk-test.coax`:
+In `metaverse/everglade/client/walk-test.coax`:
 
 - The three whole-path runs, at the middle and a metre to each side
   ([chapter 8](ch008-if-you-can-see-it-you-can-walk-to-it.md)).

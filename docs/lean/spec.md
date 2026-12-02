@@ -71,7 +71,7 @@ flowchart TB
 Per [docs/architecture/contexts.md](../architecture/contexts.md) and [proto/README.md](../../proto/README.md):
 
 - **Owning context:** `coder` (`coax/lib/lean/` is loaded by `coder/tui/lean-run.coax`, `coax/lib/agent/desktop/`, and `apps/openagents-desktop/`).
-- **Strict downward dependencies:** `coax/lib/lean/` depends ONLY on `coax/lib/` (`json/`, `sys/`, `crypto/` SHA-256, `text/`, `nostr/atif/`). It never loads `apps/`, `components/`, `metaverse-engine/`, or `everglade/`.
+- **Strict downward dependencies:** `coax/lib/lean/` depends ONLY on `coax/lib/` (`json/`, `sys/`, `crypto/` SHA-256, `text/`, `nostr/atif/`). It never loads `apps/`, `components/`, `metaverse/engine/`, or `everglade/`.
 - **Platform effects stay thin:** Process spawning, UNIX sockets, and filesystem I/O use the existing Coax system libraries (`coax/lib/sys/proc.coax`, `fs.coax`, `clock.coax`, `cxsock_*` — identical to `coder/tui/oasim.coax`). Desktop UI host bridges only forward socket lines and file-system read/write effects through `host.c` / `Window+Gym.swift` / `linux/main.c` / `windows/main.c`.
 
 ---

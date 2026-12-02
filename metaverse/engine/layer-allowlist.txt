@@ -1,0 +1,36 @@
+# Loads that go up the layers today (metaverse/engine/README.md, "Layers"; GitHub #13264).
+# coax/web/tool.sh layer-check reads this file. It only shrinks: take a line out when its
+# load goes. A new line fails unless it ends with a reason and an issue number
+# ("# why (#1234)"), and a line that excuses nothing now fails. Lines:
+#   engine-up FROM -> TO      an engine or rules file loads from metaverse/, apps/, everglade/ or coax/web/
+#   everglade-up FROM -> TO   a game file loads from apps/
+#   tests FROM -> TO          an engine, game, API or room file that is not support code loads a tests/ file with a
+#                             plain #load; a module loads its checks with #load "FILE" #test; (#13383).
+#                             None is listed and none may be added.
+#   context FROM -> TO        a file in one bounded context loads another not in its contexts.txt "may load" list
+# Seeded when the check landed: engine-up 57, everglade-up 7, tests 126.
+
+# The engine loads from a realm, a page or the game
+
+# The game loads from the web app
+
+# Product code loads test code
+# The tests rule covers coax/web/api/ and coax/web/room/ since 94d1194a42 (#13315), and pay/ since #13320; its seeded lines only shrink.
+
+# Cross-context loads outside contexts.txt (#13317)
+context metaverse/engine/audio/host-convolution.coax -> psionic/lib/spectral.coax  # seeded (#13317)
+context metaverse/engine/core/decision-trace.coax -> psionic/lib/game/decision.coax  # seeded (#13317)
+context metaverse/engine/fx/battle.coax -> metaverse/rules/srd/battle.coax  # seeded (#13317)
+context metaverse/engine/fx/spell-light.coax -> metaverse/rules/srd/battle.coax  # seeded (#13317)
+context metaverse/engine/host/pack-stream.coax -> metaverse/engine/editor/pack.coax  # seeded (#13317)
+context metaverse/engine/host/page-stream.coax -> metaverse/engine/editor/page-pack.coax  # seeded (#13317)
+context metaverse/engine/world/resource-cost.coax -> metaverse/engine/editor/vertices.coax  # seeded (#13317)
+context coax/lib/nostr/dec/answer.coax -> coax/lib/agent/claude/fields.coax  # seeded (#13317)
+context coax/lib/nostr/eval/report.coax -> coax/lib/agent/claude/fields.coax  # seeded (#13317)
+context coax/lib/systemone/answers.coax -> coax/lib/agent/claude/fields.coax  # seeded (#13317)
+context coax/lib/systemone/transport.coax -> coax/lib/agent/claude/transport.coax  # seeded (#13317)
+context coax/web/api/agent-attest.coax -> coax/lib/nostr/nipoa.coax  # seeded (#13317)
+context coax/web/unlock/unlock-nostr.coax -> coax/lib/nostr/event_sign.coax  # seeded (#13317)
+context coax/web/unlock/unlock-nostr.coax -> coax/lib/nostr/nip44-key.coax  # seeded (#13317)
+context coax/lib/media/media.coax -> metaverse/engine/ui/font.coax  # the stroke font moved from metaverse/web/ to the engine's UI, beside draw.coax; the load is as old (#13268)
+context metaverse/worlds/aethyrforge/scene-policy.coax -> metaverse/everglade/world/edits.coax  # the editor's scene policy reads Everglade's edit codec, which moved from verse/everglade/ into the world context; the load is as old (#13269, #14260)

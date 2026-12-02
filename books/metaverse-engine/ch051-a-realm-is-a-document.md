@@ -2,7 +2,7 @@
 
 > **Status: partly implemented.** A made realm is a versioned JSON document
 > the server keeps (`aethyr.realm`, version 1, with a revision and a SHA-256
-> hash), and [metaverse-engine/editor/doc.coax](../../metaverse-engine/editor/doc.coax) reads it into
+> hash), and [metaverse/engine/editor/doc.coax](../../metaverse/engine/editor/doc.coax) reads it into
 > The OpenAgents Metaverse Engine's edit model: moves, turns, sizes and removals as entity
 > overrides, and the setup, tools, placed things, lore and quests as named
 > slots. The reader knows every version the server has written, moves an
@@ -68,7 +68,7 @@ bytes and its hash.
 
 The reader names the one kind and the newest version it knows:
 
-<!-- source: metaverse-engine/editor/doc.coax read -->
+<!-- source: metaverse/engine/editor/doc.coax read -->
 ```jai
 EDITOR_DOC_KIND :: "aethyr.realm";
 EDITOR_DOC_NEWEST :: 1;   // the newest version this reader knows
@@ -89,7 +89,7 @@ forward. A version above `EDITOR_DOC_NEWEST` is refused, never read in part.
 Positions are read as whole centimetres, never as floating point, so the same
 document gives the same model everywhere:
 
-<!-- source: metaverse-engine/editor/doc.coax metres -->
+<!-- source: metaverse/engine/editor/doc.coax metres -->
 ```jai
 // Metres with at most two decimals, as the server writes them, to whole centimetres; 4001 when not.
 editor_cm_of :: (raw: string) -> int {
@@ -134,7 +134,7 @@ Two models are the same realm exactly when their texts are the same bytes.
 The text lists every override and slot in name order, so the order a
 document wrote them in doesn't matter:
 
-<!-- source: metaverse-engine/editor/edit.coax text -->
+<!-- source: metaverse/engine/editor/edit.coax text -->
 ```jai
 // The whole document as text, every override and slot in name order: two documents are the same
 // realm exactly when their texts are the same bytes (replays are compared this way).
@@ -173,9 +173,9 @@ editor_doc_text :: (d: [] EditorDoc, buf: [] u8) -> int {
 The program reads the document above, prints the model's text, then gives
 the reader three broken documents: a version this reader doesn't know, a move
 past the reach and a placed thing with no name. The program is
-[metaverse-engine/examples/read-a-realm.coax](../../metaverse-engine/examples/read-a-realm.coax):
+[metaverse/engine/examples/read-a-realm.coax](../../metaverse/engine/examples/read-a-realm.coax):
 
-<!-- source: metaverse-engine/examples/read-a-realm.coax example -->
+<!-- source: metaverse/engine/examples/read-a-realm.coax example -->
 ```jai
 #load "../editor/doc.coax";
 #import "Basic";
@@ -202,7 +202,7 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run metaverse-engine/examples/read-a-realm.coax
+coax/bin/coax run metaverse/engine/examples/read-a-realm.coax
 ```
 
 ```text
@@ -232,7 +232,7 @@ wrote it, the names the server's undo log uses.
 
 ## Checks
 
-- `coax/bin/coax test metaverse-engine/editor/doc.coax --library`: a version 1 document
+- `coax/bin/coax test metaverse/engine/editor/doc.coax --library`: a version 1 document
   from before shapes reads as the same realm with none; shapes, lore and
   quests from 0109 and 0111 are read as the slots the server's undo log names,
   and six broken lore and quest fields are refused; 22 broken documents (a
@@ -246,7 +246,7 @@ wrote it, the names the server's undo log uses.
   refused with its own reason while the same field as a number reads; and every
   bound (revision, turn, size, the 256 KiB limit, slug and key lengths) is
   checked at its edge and one past it. `coax/bin/coax mutate
-  metaverse-engine/editor/doc.coax --library --root-only`: 409 mutants, 0 survivors.
+  metaverse/engine/editor/doc.coax --library --root-only`: 409 mutants, 0 survivors.
 - The independent check is the server. `coax/web/tool.sh
   coax/web/api/tests/realm_walkthrough.coax` runs the made-realm route against
   PostgreSQL with every migration applied
@@ -265,11 +265,11 @@ wrote it, the names the server's undo log uses.
   `coax/web/api/migrations/0048_realm_builder.sql`, extended by 0097's
   `enclosure`, `centre`, `layout` and `path`), limits (200 placed things, 50
   waiting cards) and the composition rules.
-- [apps/metaverse-web/builder.coax](../../apps/metaverse-web/builder.coax):
+- [metaverse/web/builder.coax](../../metaverse/web/builder.coax):
   the board page. It never reads the words; it shows the board and sends back
   which rows are checked.
-- [apps/metaverse-web/myrealm.coax](../../apps/metaverse-web/myrealm.coax)
-  and [myrealm-shapes.coax](../../apps/metaverse-web/myrealm/myrealm-shapes.coax): the
+- [metaverse/web/myrealm.coax](../../metaverse/web/myrealm.coax)
+  and [myrealm-shapes.coax](../../metaverse/web/myrealm/myrealm-shapes.coax): the
   line spec `GET /api/playtest/realms/<slug>` answers, laid out from the slug
   (`SLOT_A`, `NEAR_A`, `owl_home`, `roofs_out`). The spec carries the
   document's identity: `rev N`, `published N`, `listed 0|1`, `from SLUG
@@ -284,7 +284,7 @@ wrote it, the names the server's undo log uses.
 The document has an identity and one reader; its types and its layout are
 still split between SQL and the page.
 
-- **The catalogue as one table.** `metaverse-engine/editor/catalogue.coax`: each feature's
+- **The catalogue as one table.** `metaverse/engine/editor/catalogue.coax`: each feature's
   id, enumerated values and count range, from which the SQL catalogue and the
   planner's JSON schema are generated. Today the catalogue lives in SQL
   (0048, 0097) and the page's `#test`s and the API tests are the only check
@@ -293,7 +293,7 @@ still split between SQL and the page.
   model. A typed `Feature` read with its bounds (an unknown feature, a count
   out of range or a value outside its enum refused with its field named)
   needs the catalogue first.
-- **A pure layout.** `metaverse-engine/editor/layout.coax`: `layout(doc, seed)` giving
+- **A pure layout.** `metaverse/engine/editor/layout.coax`: `layout(doc, seed)` giving
   chapter 6 entities under chapter 16's budgets, byte-identical natively and
   in the browser, with adding a feature leaving every other feature's
   entities unchanged. Today `myrealm.coax` lays the realm out on the page.
@@ -324,4 +324,4 @@ that mapping; constructing the document does not require the physics engine.
 
 ## Declared-state adoption (#12991)
 
-A document adapter may declare persistent facts and compile typed variant predicates offline. Profile 1 pins placements, collision, navigation, fluid, lighting and rendering together. Existing forge document encoding remains unchanged; migrating arbitrary document fields is a residual adapter. See [the runtime guide](../../metaverse-engine/state/README.md) and [qualification](../../docs/verification/declared-state-12991/README.md). This addition does not promote the chapter’s remaining teaching or qualification scope.
+A document adapter may declare persistent facts and compile typed variant predicates offline. Profile 1 pins placements, collision, navigation, fluid, lighting and rendering together. Existing forge document encoding remains unchanged; migrating arbitrary document fields is a residual adapter. See [the runtime guide](../../metaverse/engine/state/README.md) and [qualification](../../docs/verification/declared-state-12991/README.md). This addition does not promote the chapter’s remaining teaching or qualification scope.

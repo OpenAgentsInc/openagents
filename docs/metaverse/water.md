@@ -14,7 +14,7 @@ swimming) is done too.
 
 ## W1: the physics (done)
 
-[`metaverse/water.coax`](../../metaverse/water.coax) is a port of the previous
+[`metaverse/worlds/water.coax`](../../metaverse/worlds/water.coax) is a port of the previous
 engine's `physics::water` at its W1 commit (`git show
 b399fa2dbe:crates/physics/src/water/`), with the same formulas, constants
 and tests. It covers what the specification's "Coupling with
@@ -42,7 +42,7 @@ and tests. It covers what the specification's "Coupling with
 - **Ledger terms.** Each force is a `Push` under `water.buoyancy` or
   `water.drag`; `water_record` enters them into a momentum `Ledger`.
 
-[`metaverse-engine/physics/sim/rigid.coax`](../../metaverse-engine/physics/sim/rigid.coax) holds the rigid bodies water
+[`metaverse/engine/physics/sim/rigid.coax`](../../metaverse/engine/physics/sim/rigid.coax) holds the rigid bodies water
 pushes on: the old `body.rs`, `World::step` without contacts, sleep with
 support, and `ledger.rs`.
 
@@ -51,8 +51,8 @@ scenes, durations and tolerances (rigid.coax adds four of its own). Run
 them with:
 
 ```sh
-coax/bin/coax test --library metaverse/water.coax --steps 500000000
-coax/bin/coax test --library metaverse-engine/physics/sim/rigid.coax
+coax/bin/coax test --library metaverse/worlds/water.coax --steps 500000000
+coax/bin/coax test --library metaverse/engine/physics/sim/rigid.coax
 ```
 
 ### Differences from the Rust W1
@@ -81,7 +81,7 @@ The old W2 (`git show 03b7bbe2b0`: `assets/shaders/water.wgsl` v1 and
 `crates/verse-world/src/water/{terms,presets,frame,shore}.rs`) on the
 Coax WebGPU renderer (`coax/web/host.js`):
 
-- [`metaverse/water-look.coax`](../../metaverse/water-look.coax) is the CPU half:
+- [`metaverse/worlds/water-look.coax`](../../metaverse/worlds/water-look.coax) is the CPU half:
   the seven presets (Jerlov absorption, in-scatter, foam, roughness, shore
   band, crest scattering), each wave's term and the angle constant from
   W1's integer phase counters in f64 so the GPU's f32 never sees a large
@@ -91,7 +91,7 @@ Coax WebGPU renderer (`coax/web/host.js`):
   120 m, one foam octave; desktop: 16, 400 m, two), the exact Euclidean
   shore distance the shore foam reads, and the uniform block
   (`WATER_FLOATS` numbers, `W_*` rows).
-- `apps/metaverse-web/everglade.wgsl` (the water section) is the GPU
+- `metaverse/web/everglade.wgsl` (the water section) is the GPU
   half: the Gerstner mesh over baked nodes, Fresnel, the sky reflection
   blurred by roughness and pixel footprint, Beer-Lambert absorption over
   the baked depth, in-scatter, GGX glints, crest scattering, the shore,
@@ -115,7 +115,7 @@ covers it), the GLES path (the Coax renderer is WebGPU only), and
 screen-space refraction (the bed comes through by absorption only).
 
 ```sh
-coax/bin/coax test --library metaverse/water-look.coax --steps 500000000
+coax/bin/coax test --library metaverse/worlds/water-look.coax --steps 500000000
 ```
 
 ## W3: Everglade's river (done, adapted)
@@ -138,7 +138,7 @@ bridge, so W3 is that river (docs/metaverse/everglade.md, "The river"):
   breath): ground, wading past 0.4 m, swimming past 1.25 m or off the
   bed, diving with the eye under; a swimmer settles at the float line, an
   idle diver rises at 0.6 m/s. Half speed wading and swimming (SRD 5.2.1),
-  a sixth less each Exhaustion level; `metaverse-engine/move/player.coax`'s walk and run
+  a sixth less each Exhaustion level; `metaverse/engine/move/player.coax`'s walk and run
   speeds are unchanged on land (its new `pace` is 1 there). Breath: a
   minute (the Ranger's Constitution is +0), then an Exhaustion level
   every 6 s; the sixth puts you on the nearer bank. No jumping afloat; the
@@ -184,7 +184,7 @@ bridge, so W3 is that river (docs/metaverse/everglade.md, "The river"):
   `rowboat`). You board and row them (W6, below).
 
 Townsfolk (W3's rest): the people walking their day wade and swim by the
-same rules as you (`metaverse/water-wade.coax`, shared with `river.coax`): past
+same rules as you (`metaverse/worlds/water-wade.coax`, shared with `river.coax`): past
 0.4 m they wade, past 1.25 m they swim with only their head out, at half
 pace either way. Pip the stable hand swims the Lantern Pond after lunch.
 Not ported: underwater combat. You swim with the walk clip (there is no swim clip yet), and a
@@ -227,7 +227,7 @@ the bridge, facing its piles.
 ## The painted preset (art-styles.md 12, as-painted-water)
 
 `water_preset(WATER_PAINTED)` ("painted", the eighth preset in
-[`metaverse/water-look.coax`](../../metaverse/water-look.coax)) sets `W_ABSORB + 3`
+[`metaverse/worlds/water-look.coax`](../../metaverse/worlds/water-look.coax)) sets `W_ABSORB + 3`
 to 1, and the shader's `water_painted` (everglade.wgsl) draws it in place
 of the optics: depth bands (shallow (0.30, 0.72, 0.74) under 0.4 m, mid
 (0.10, 0.45, 0.55) to 1.5 m, deep (0.05, 0.22, 0.36) below, each edge soft
@@ -325,7 +325,7 @@ depth and faded right at the eye.
 the sill's lip down to the pool on a ballistic curve, streaked, white at its
 foot, across the wet width only.
 
-**Debris** (`metaverse/demolish.coax` `demo_step_wet`). What a spell breaks over
+**Debris** (`metaverse/worlds/demolish.coax` `demo_step_wet`). What a spell breaks over
 the water falls in with a splash (a ring and spray, no dust), and its
 chunks float or sink by their matter: wood and cloth at 600 kg/m3 ride the
 surface and the current carries them for up to 90 s before they lodge;
@@ -356,7 +356,7 @@ ms either way).
 
 ```sh
 coax/bin/coax test --library everglade/legacy/v1/river.coax --steps 2000000000
-coax/bin/coax test --library metaverse/demolish.coax --steps 2000000000
+coax/bin/coax test --library metaverse/worlds/demolish.coax --steps 2000000000
 ```
 
 ## W8: spells and water (done)
@@ -388,7 +388,7 @@ coax/bin/coax test --library everglade/legacy/v1/water-spells.coax
 
 ## W4: the spectral sea (done)
 
-[`metaverse/water-spectrum.coax`](../../metaverse/water-spectrum.coax) is a port of
+[`metaverse/worlds/water-spectrum.coax`](../../metaverse/worlds/water-spectrum.coax) is a port of
 the previous engine's `physics::water::{spectrum, fft}` and `verse-pbr`'s
 baked tile (`git show 0b401561a0^:crates/physics/src/water/spectrum.rs`,
 `fft.rs`, `spectrum_tests.rs`, `crates/verse-pbr/src/water/tile.rs`), with
@@ -427,18 +427,18 @@ budget they use 64-texel tiles (the old moderate sea used 128), 8 ticks
 over the loop is held to 6% (2%) and the whole surface to 4% (2%).
 
 ```sh
-coax/bin/coax test --library metaverse/water-spectrum.coax --steps 2000000000
+coax/bin/coax test --library metaverse/worlds/water-spectrum.coax --steps 2000000000
 ```
 
 Not ported: the old `Field` cache (a caller keeps its own tile), the
 `water_fft_cost` example (W11 measures the lab instead), and the
-WaveSet's spectral mode in `metaverse/water.coax`: Everglade's 4 m river has
+WaveSet's spectral mode in `metaverse/worlds/water.coax`: Everglade's 4 m river has
 no fetch for a spectral sea, so it keeps its Gerstner waves.
 
 ### The water lab (/realms/waterlab)
 
 Where the water system shows what Everglade has no place for: an unlisted
-realm ([`waterlab.coax`](../../apps/metaverse-web/waterlab.coax),
+realm ([`waterlab.coax`](../../metaverse/web/waterlab.coax),
 `waterlab-face.c`, `waterlab.wgsl`) with no assets, one traced pass. A sea
 to the horizon on a 7 m/s wind (`?wind=`) breaks on a sloping beach, in the
 painted look of the river (depth bands, the painted sky in Fresnel on a
@@ -459,7 +459,7 @@ devices.
 
 ## W7: under the water (done)
 
-[`metaverse/water-under.coax`](../../metaverse/water-under.coax) ports the old
+[`metaverse/worlds/water-under.coax`](../../metaverse/worlds/water-under.coax) ports the old
 underwater module as numbers the shaders mirror, with its tests:
 
 - **The waterline across the view.** `water_under_line` finds where the
@@ -499,12 +499,12 @@ Measured headless (`frametime.ts`, GPU p50). Everglade diving: 3.09 ms at
 at device pixel ratio 2 (12.1 ms on the surface; the shafts cost 3 ms).
 
 ```sh
-coax/bin/coax test --library metaverse/water-under.coax --steps 2000000000
+coax/bin/coax test --library metaverse/worlds/water-under.coax --steps 2000000000
 ```
 
 ## W9: weather (done)
 
-[`metaverse-engine/world/water-weather.coax`](../../metaverse-engine/world/water-weather.coax) ports the old
+[`metaverse/engine/world/water-weather.coax`](../../metaverse/engine/world/water-weather.coax) ports the old
 `physics::water::weather` with its tests. The weather is a pure function of
 the zone's climate, its seed and the world tick (120 Hz from the page's
 clock), so every visitor, a late joiner and a replay see the same sky with
@@ -550,12 +550,12 @@ on the phone tier (3.60 ms clear), and 12.5 ms at 1440x900 at device pixel
 ratio 2 (8.7 ms clear).
 
 ```sh
-coax/bin/coax test --library metaverse-engine/world/water-weather.coax --steps 2000000000
+coax/bin/coax test --library metaverse/engine/world/water-weather.coax --steps 2000000000
 ```
 
 ## W10: ocean and scale (done)
 
-[`metaverse/water-ocean.coax`](../../metaverse/water-ocean.coax) holds the CPU half
+[`metaverse/worlds/water-ocean.coax`](../../metaverse/worlds/water-ocean.coax) holds the CPU half
 of the old W10, with its checks:
 
 - **The clipmap** (Losasso and Hoppe 2004, the plan's M2). The sea is nested
@@ -622,7 +622,7 @@ its capture example's PNG set (the lab's golden covers it), and its bay
 scene, which is [the coast](coast.md)'s C1 to C6.
 
 ```sh
-coax/bin/coax test --library metaverse/water-ocean.coax --steps 2000000000
+coax/bin/coax test --library metaverse/worlds/water-ocean.coax --steps 2000000000
 ```
 
 
@@ -631,18 +631,18 @@ coax/bin/coax test --library metaverse/water-ocean.coax --steps 2000000000
 SLAB's sea (`/worlds/slab`) is drawn by what light does at the water, not by a
 painted preset. The shared pieces are two modules any realm can load:
 
-- `metaverse-engine/render/shade/water-optics.coax` is W2's optics as shader
+- `metaverse/engine/render/shade/water-optics.coax` is W2's optics as shader
   arithmetic with no uniforms of its own (`wo_*`): Fresnel's reflectance and
   its mean over a rough sea, Beer–Lambert attenuation, the deep water's
   reflectance, the GGX glint, the crest's phase function, Snell's window and
   the caustic net. Every number is in light's own scale, so a realm decodes
   its sky before it calls them and tones the result after.
-- `metaverse/water-sea.coax` is the CPU half (`sea_*`): the slope statistics
+- `metaverse/worlds/water-sea.coax` is the CPU half (`sea_*`): the slope statistics
   of a spectral sea, a finer cascade's whitecaps, the Beaufort scale's foam
   streaks and spindrift, a water type's optics, and the weather that goes
   with a wind.
 
-`apps/metaverse-web/gpu/slab-sea.coax` and `apps/metaverse-web/slab-sea.coax`
+`metaverse/web/gpu/slab-sea.coax` and `metaverse/web/slab-sea.coax`
 are SLAB's use of them. Everglade's W2 shader still carries its own copy of
 the same terms (`eg_water_*` in `gpu/everglade-v1/gpu.coax`); moving it onto
 `wo_*` without a change to its pictures is not done yet.
@@ -756,12 +756,12 @@ ms with its rain, cloud deck and streaks, and the view under the sea takes
 tile: 0.40 (0.44) ms before, 0.62 (2.39) ms after.
 
 **Checks.** `coax/bin/coax test --library
-metaverse-engine/render/shade/water-optics.coax` and `coax/bin/coax test
---library metaverse/water-sea.coax --steps 2000000000`.
+metaverse/engine/render/shade/water-optics.coax` and `coax/bin/coax test
+--library metaverse/worlds/water-sea.coax --steps 2000000000`.
 
 ## Foam as a state of the sea
 
-`metaverse/water-foam.coax` keeps the white water of an open sea as a field
+`metaverse/worlds/water-foam.coax` keeps the white water of an open sea as a field
 the simulation carries, not a pattern a shader draws. It is N by N texels over
 cascade 0's patch, so it repeats as the sea does, and its origin rides the
 drift of what floats (the current and 3% of the wind), so the drift blurs
@@ -791,7 +791,7 @@ a storage buffer: a 16-float head (size, patch, origin, the windrows'
 lattice, the mean cover) and two texels a word (the whitecap over 255, the
 lane foam over 126, so no word is a NaN's pattern).
 
-SLAB is the first page to draw it (`apps/metaverse-web/slab-foam.coax`,
+SLAB is the first page to draw it (`metaverse/web/slab-foam.coax`,
 `gpu/slab-foam.coax`): 256 squared texels on a desktop and 128 squared on a
 phone, stepped every 0.2 s and sent through the frame store when it steps.
 Under a texel the drawing decides only where the white goes (a soft crest
@@ -810,8 +810,8 @@ rank pattern. Spindrift is drawn downwind of fresh whitecaps; spume through
 the particle pass is not wired yet. A moving source (a ship's wake) does not belong in the field: it
 would repeat every patch.
 
-Checks: `coax/bin/coax test --library metaverse/water-foam.coax --steps
-6000000000`, and `coax/bin/coax test apps/metaverse-web/slab.coax --only
+Checks: `coax/bin/coax test --library metaverse/worlds/water-foam.coax --steps
+6000000000`, and `coax/bin/coax test metaverse/web/slab.coax --only
 "foam field" --steps 12000000000`.
 
 ## Large floating bodies: the wall, the lee and the wake (SLAB)
@@ -822,10 +822,10 @@ them. Each states its model at the top of its file and checks it.
 
 | Module | What it gives | Model |
 |---|---|---|
-| `metaverse/water-lee.coax` (`lee_*`) | How much of the open sea's height reaches a point round a body (1 is the open sea). `lee_bake` fills a 24 × 24 grid stretched round the body, with one gain for the long waves and one for the short | Fresnel diffraction round the body's edges (two knife edges, summed as energy over 15 wave trains a band), plus the waves that pass under the hull (Macagno's transmission for a box of that beam and draft). A bay in a wall is a slit |
-| `metaverse/water-wall.coax` (`wall_*`) | The sea in front of a wall, the run-up, and the spray: `wall_water` is the height at a point; `wall_step` reads the sea at stations round the waterline and throws a burst where a breaking crest meets the wall | Method of images: each face sends back its share of the sea travelling toward it, times R from Macagno (R² + Kt² = 1). Sainflou's set-up lifts the standing wave's mean level. A crest breaks at the wall when its sharpness there passes the sea's own whitecap threshold. The jet's speed is the standing wave's rise and the breaker's impact, 0.8 × min(peak phase speed, wind speed), together. Under 5 m/s the water slops and nothing is thrown |
-| `metaverse-engine/fx/spray.coax` (`spray_*`) | Where each puff of a burst is at an age, in closed form, for the CPU's checks and the GPU's vertex stage | Gravity and a drag in proportion to speed: v(t) = vt + (v0 − vt) e^(−t/τ). Two puffs in three are drops (τ 0.9 to 2.5 s), one in three is mist (τ 0.15 to 0.4 s) that the wind carries |
-| `metaverse/water-wake.coax` (`wake_*`, `plume_*`, `moonpool_*`) | The wake's width and slack water downstream, a cold discharge's sinking and reach, a moonpool's surge | A bluff body's turbulent wake (width D √(1 + x/D), Strouhal 0.15); Kelvin waves only where the Froude number allows them; Morton, Taylor and Turner's plume settling at 2.8 B^¼ N^−¾; a piston of water with the mouth's added length and a quadratic loss |
+| `metaverse/worlds/water-lee.coax` (`lee_*`) | How much of the open sea's height reaches a point round a body (1 is the open sea). `lee_bake` fills a 24 × 24 grid stretched round the body, with one gain for the long waves and one for the short | Fresnel diffraction round the body's edges (two knife edges, summed as energy over 15 wave trains a band), plus the waves that pass under the hull (Macagno's transmission for a box of that beam and draft). A bay in a wall is a slit |
+| `metaverse/worlds/water-wall.coax` (`wall_*`) | The sea in front of a wall, the run-up, and the spray: `wall_water` is the height at a point; `wall_step` reads the sea at stations round the waterline and throws a burst where a breaking crest meets the wall | Method of images: each face sends back its share of the sea travelling toward it, times R from Macagno (R² + Kt² = 1). Sainflou's set-up lifts the standing wave's mean level. A crest breaks at the wall when its sharpness there passes the sea's own whitecap threshold. The jet's speed is the standing wave's rise and the breaker's impact, 0.8 × min(peak phase speed, wind speed), together. Under 5 m/s the water slops and nothing is thrown |
+| `metaverse/engine/fx/spray.coax` (`spray_*`) | Where each puff of a burst is at an age, in closed form, for the CPU's checks and the GPU's vertex stage | Gravity and a drag in proportion to speed: v(t) = vt + (v0 − vt) e^(−t/τ). Two puffs in three are drops (τ 0.9 to 2.5 s), one in three is mist (τ 0.15 to 0.4 s) that the wind carries |
+| `metaverse/worlds/water-wake.coax` (`wake_*`, `plume_*`, `moonpool_*`) | The wake's width and slack water downstream, a cold discharge's sinking and reach, a moonpool's surge | A bluff body's turbulent wake (width D √(1 + x/D), Strouhal 0.15); Kelvin waves only where the Froude number allows them; Morton, Taylor and Turner's plume settling at 2.8 B^¼ N^−¾; a piston of water with the mouth's added length and a quadratic loss |
 
 **Drawing the white water so it is seen.** The foam at a wall's foot is a
 band a few metres wide, so from a kilometre it covers a few pixels.
@@ -842,7 +842,7 @@ by the sky that reaches down it. SLAB's deck stands 118 m over the water, so
 from the rim the water is a small dark disc at the bottom of a well: a surge
 of half a metre does not show from up there, and it is not drawn larger.
 
-**A page uses them in three steps** (`apps/metaverse-web/slab-water.coax` is
+**A page uses them in three steps** (`metaverse/web/slab-water.coax` is
 the worked example):
 
 1. Describe each body as a `Floater` (half length, half beam, draft, place,
@@ -853,9 +853,9 @@ the worked example):
 3. Pack the grid, the faces' reflections and the foam at the walls' feet into
    the page's uniforms. The shader scales the sea by the lee's gain, adds each
    face's mirror image in front of it, and draws the white water from the
-   foam cells (`apps/metaverse-web/gpu/slab-water.coax`). The spray is the
+   foam cells (`metaverse/web/gpu/slab-water.coax`). The spray is the
    host's particle pass: each instance is one puff of one burst
-   (`apps/metaverse-web/gpu/slab-fx.coax`).
+   (`metaverse/web/gpu/slab-fx.coax`).
 
 The hull's own motion should float on the same water. `ww_height(w, tile,
 patch, x, z)` in `slab-water.coax` is that height: the tile, times the lee's
@@ -886,11 +886,11 @@ it; a body that has only moved keeps its spray and foam.
 **SLAB's numbers** are in `docs/research/ocean/slab-world-spec.md`, sections
 4.7, 5.3 and 12.
 
-**Checks.** `coax/bin/coax test metaverse/water-lee.coax`, `coax/bin/coax
-test metaverse/water-wall.coax`, `coax/bin/coax test
-metaverse/water-wake.coax`, `coax/bin/coax test
-metaverse-engine/fx/spray.coax` and `coax/bin/coax test
-apps/metaverse-web/slab-water.coax`. They hold that reflection doubles a
+**Checks.** `coax/bin/coax test metaverse/worlds/water-lee.coax`, `coax/bin/coax
+test metaverse/worlds/water-wall.coax`, `coax/bin/coax test
+metaverse/worlds/water-wake.coax`, `coax/bin/coax test
+metaverse/engine/fx/spray.coax` and `coax/bin/coax test
+metaverse/web/slab-water.coax`. They hold that reflection doubles a
 wave that meets a perfect wall squarely, that the lee is calmer than the open
 sea by the model's amount, that spray appears only where and when a wave
 hits, and that a 0.5 m calm throws no white water.

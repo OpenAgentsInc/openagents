@@ -14,7 +14,7 @@ Historical forensics, media/voice/lip-sync architecture audit, and completion pl
 
 ```sh
 # 1. Live interactive Sarah voice (en-US-Chirp3-HD-Leda + Vertex Gemini + barge-in):
-metaverse/voice-host/test.sh
+metaverse/worlds/voice-host/test.sh
 
 # 2. Pure-Coax Sarah unit checks (paste lint, voice anchor, STT matcher, GCS V4, Segmind payloads, SQ-1 law):
 ./coax/bin/coax test coax/web/sarah-lib.coax --library

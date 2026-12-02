@@ -330,7 +330,7 @@ aid_invalid_tests :: (t: [] Aid, body: string) {
 }
 
 // The animation director, POST /api/playtest/labs/anim/direct (#13250): the same route function,
-// identity, quota and selector, with metaverse-engine/anim/direction-select.coax's bodies. The
+// identity, quota and selector, with metaverse/engine/anim/direction-select.coax's bodies. The
 // replies are required byte for byte; the route goldens are read from these calls.
 AI_ANIM_ROUTE :: "/api/playtest/labs/anim/direct";
 AI_ANIM_ANIME :: "{\"v\":1,\"words\":\"Draconia casts a fireball.\",\"state\":{\"cast\":[],\"shot\":{\"framing\":\"wide\",\"place\":\"courtyard\"},\"last\":[]}}";

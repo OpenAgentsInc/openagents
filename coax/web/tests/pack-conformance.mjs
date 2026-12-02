@@ -1,5 +1,5 @@
 // Firm reason: 1 (drives the browser SDK module coax/web/pack-host.js: fetch with Range, DecompressionStream and the pack reactor's Wasm)
-// The browser's driver of the host core's conformance suite (metaverse-engine/host/core/conformance.coax,
+// The browser's driver of the host core's conformance suite (metaverse/engine/host/core/conformance.coax,
 // GitHub #13304): the browser's pack module reads the suite's pack as it is (openPackTable) and
 // through its paged file (loadPaged), and prints each entry and the two cells in the lines the C
 // core's driver prints. It judges nothing: the Coax tool compares.

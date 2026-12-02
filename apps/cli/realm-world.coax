@@ -1,16 +1,16 @@
 // The realm commands that edit a world with an ID (GitHub #13415, the browser editor's E6;
 // docs/protocol/world-edit-v1.md). They are rows of REALM_COMMANDS like every other realm command
 // (route "world"), so the CLI, the realm_* MCP tools and `coax drive` all take them from one table.
-// Each turns its bounded arguments into world.edit.v1 (metaverse-engine/editor/world-edit.coax),
+// Each turns its bounded arguments into world.edit.v1 (metaverse/engine/editor/world-edit.coax),
 // sends it to /api/worlds/ID made from the revision it read, and answers one result
-// (metaverse-engine/editor/op-result.coax, realm.result.v1): done with the new revision, a dry run
+// (metaverse/engine/editor/op-result.coax, realm.result.v1): done with the new revision, a dry run
 // with its level, or a refusal in words with its code.
 //   realm world ID                       the world as an agent needs it to aim an edit
 //   realm world-place ID KIND X Z        a spawn; KIND is a content ID from `realm world`
 //   realm world-move ID N X Z, world-turn ID N DEG, world-set ID N COLUMN VALUE, world-remove ID N
 //   realm world-switch ID ROW on|off, world-tools ID --tools a,b
 //                                        a realm's board row, the tools its visitors get: cell edits of its
-//                                        rows and tools tables (metaverse/edit/realm-world.coax, #13514)
+//                                        rows and tools tables (metaverse/worlds/edit/realm-world.coax, #13514)
 //   realm world-undo ID, world-redo ID, world-original ID
 //   realm world-apply ID FILE            edits as JSON lines, one batch: all are saved or none
 //   realm world-publish ID now|next --yes
@@ -20,10 +20,10 @@
 //   realm world-plan ID FOE WHEN DO, world-route ID FOE WHEN "X Z, X Z", world-time ID WHEN
 //                                        an actor's plan, its route, the editor's time of day: each a
 //                                        cell edit of the world's plans or clock table (one undo step;
-//                                        metaverse-engine/ai/npc-plan.coax holds what a plan takes)
+//                                        metaverse/engine/ai/npc-plan.coax holds what a plan takes)
 //   realm world-board ID on|off [--casual CM/S] [--fast CM/S]
 //                                        the player's hoverboard and its two speeds: a cell edit of the
-//                                        world's board table (metaverse-engine/action/hoverboard.coax, #13485)
+//                                        world's board table (metaverse/engine/action/hoverboard.coax, #13485)
 //   realm world-scripts ID               the world's stored scripts and the store's limits (#13467)
 //   realm world-script-compile ID FILE.coax --name NAME, world-script-put ID FILE.wasm --name NAME
 //                                        store a script: its source compiled by the server, or a built module
@@ -33,10 +33,10 @@
 //   realm world-publish ID now --confirm HASH,HASH --yes   a publish that adds or grows scripts
 // Places are whole centimetres, as the wire carries them. --origin http://127.0.0.1:PORT sends
 // them to `coax serve`, which answers the same routes on this computer.
-#load "../../metaverse-engine/editor/op-result.coax";
-#load "../../metaverse-engine/ai/npc-plan.coax";   // an actor's plan: its words, a route reshaped, its row (#13466)
-#load "../../metaverse-engine/script/store.coax";  // a world's stored scripts: the list, a refusal, a report's answer (#13467)
-#load "../../metaverse-engine/action/hoverboard.coax";   // the board table's row (#13485)
+#load "../../metaverse/engine/editor/op-result.coax";
+#load "../../metaverse/engine/ai/npc-plan.coax";   // an actor's plan: its words, a route reshaped, its row (#13466)
+#load "../../metaverse/engine/script/store.coax";  // a world's stored scripts: the list, a refusal, a report's answer (#13467)
+#load "../../metaverse/engine/action/hoverboard.coax";   // the board table's row (#13485)
 
 RW_ANSWER :: 400000;     // a state with its document
 RW_LINES :: 65536;       // an apply file
@@ -171,7 +171,7 @@ rw_holds :: (content: string, edit: WorldEdit) -> bool #effects(all) {
   for k: 2..<ct_parts(head, ' ') { if ct_part(ct_part(head, ' ', k), ':', 0) == col { return ct_part(row, '|', k - 2) == text; } }
   return false;
 }
-// A realm's board, its things and its settings as world edits (#13514; metaverse/edit/realm-world.coax's tables):
+// A realm's board, its things and its settings as world edits (#13514; metaverse/worlds/edit/realm-world.coax's tables):
 //   world-switch ID ROW on|off    the cell `on` of the rows table's row whose key is ROW
 //   world-tools ID --tools a,b    the cell `on` of each row of the tools table: on for a tool named, off for the rest
 // (a thing is placed with world-place, by its kind's ID in the kinds table)
@@ -577,7 +577,7 @@ rw_foes :: (a: [] Args, r: [] Rep, profile: string, slug: string, w: [] RwWork) 
   print("routes: stand, dance, sleep \"X Z\"; guard the post, then where it looks; patrol 2 to 8 points (a loop ends where it starts); wander \"X Z R\"; follow \"foe N\". The world refuses a route it cannot hold, in words.\n");
   return code;
 }
-// realm world-why ID THING: the page's own answer (metaverse-engine/agent/why.coax), asked of the
+// realm world-why ID THING: the page's own answer (metaverse/engine/agent/why.coax), asked of the
 // world's page in headless Chrome.
 rw_why :: (a: [] Args, r: [] Rep, profile: string, slug: string, w: [] RwWork) -> int {
   thing := positional(a, 3);
@@ -628,7 +628,7 @@ rw_main :: (a: [] Args, r: [] Rep, profile: string, verb: string) -> int {
 }
 
 // ---- a world's realm scripts (#13467, docs/protocol/world-scripts-v1.md). Every answer is read
-// through its one codec (metaverse-engine/script/store.coax: the list, a refusal, a report's answer;
+// through its one codec (metaverse/engine/script/store.coax: the list, a refusal, a report's answer;
 // manifest.coax: a stored script), and a script's row of the world's content tables through rows.coax.
 //   world-scripts          GET  /api/worlds/ID/scripts
 //   world-script-compile   POST /api/worlds/ID/scripts/compile?name=NAME   body: the source

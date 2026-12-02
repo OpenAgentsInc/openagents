@@ -5,7 +5,7 @@ The path guard and the monsters are rows of the
 This profile pins what each did, or had done to it: two entries of the `D`
 frame. Profile:
 [`everglade2-combat-v2.json`](../../proto/verse/everglade2-combat-v2.json).
-Codec: `everglade/server/creature-wire.coax`; the room writes these entries
+Codec: `metaverse/everglade/server/creature-wire.coax`; the room writes these entries
 with it and the page reads them with it.
 
 | Entry | Fields |

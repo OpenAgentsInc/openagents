@@ -97,7 +97,7 @@ and takes them into it.
 | lanterns | gold, orange, red, green, blue, violet, white; 4 to 16 | lights in cages on dark posts, a pool of light each after dark |
 | flock | crow, bat, owl, parrot, gull, dragon, fairy, firefly, butterfly; 1 to 12 | wings circling low ahead of whoever walks (owls: tawny, broad, slow, a round pale-faced head; 0083); a dragon high and wide; fairies, fireflies and butterflies flit low, fairies and fireflies glowing (0088) |
 | props | crates, barrels, wagon, fence, camp, campfire, boat, bridge, signpost, well, treasure, graves, tumbleweeds, statue, fountain, wall, wreck, dock (up to 8) | the fixture pack's props (two wagons: "Wagons"); a campfire with its light, boats on the water (sails at sea), a bridge across the river, a well, a chest and gold, gravestones, rolling tumbleweeds, a stone statue (0088); a fountain (a stone basin, water and glowing jets), a stone wall with a gap, a shipwreck (a broken hull on its side, ribs and a mast) (0092) |
-| character | a name and a role (up to 4) | a figure (metaverse-engine/anim/figure.coax, drawn bone by bone as round cones: myrealm-shapes.coax) with its name and role |
+| character | a name and a role (up to 4) | a figure (metaverse/engine/anim/figure.coax, drawn bone by bone as round cones: myrealm-shapes.coax) with its name and role |
 | house | white, red, blue, green, yellow, brown, grey; small to large; 1 to 5 | walls, a gabled roof, a door and lit windows (0065); a small one is "a cottage" (0092) |
 | herd | bison, deer, horse, sheep, goat, cow, pig, wolf, fox, dog, camel, chicken, dinosaur, elephant, giraffe, monkey, squirrel; 1 to 10; up to two herds (10 animals in all) | animals roaming their own patches of the land and stopping to graze (0079); elephants with trunks, tusks and big ears, giraffes with long patched necks, monkeys with pale faces, squirrels with bushy tails (0092) |
 | mist | (on or off) | mist lying low over the land: the haze starts at once, four times as thick, and greys the horizon (0092; `uniforms[RAY_AT + 11]`) |
@@ -127,9 +127,9 @@ A realm's revision in edit mode sets it too, and an ask's DELETE puts the one be
 
 Grounds: meadow, forest, desert, snow, stone, beach. Times: day, dawn, dusk, night. Styles:
 lowpoly, painterly and flat (photoreal is not built yet, so it is not offered). A painterly or flat
-realm draws with `metaverse/style-preset.coax`: painterly is `STYLE_PAINTERLY`, flat is
+realm draws with `metaverse/worlds/style-preset.coax`: painterly is `STYLE_PAINTERLY`, flat is
 `metaverse_style_flat(FLAT_GARDEN, tier)`, each at the realm's time of day (`metaverse_style_at`) and the
-phone tier under 600 CSS pixels wide; `myrealm.wgsl` carries `metaverse/style.coax`'s functions
+phone tier under 600 CSS pixels wide; `myrealm.wgsl` carries `metaverse/worlds/style.coax`'s functions
 (`build.sh` splices them). Low poly draws as before.
 
 ## The site
@@ -215,7 +215,7 @@ In the realm, the owner gets a row over the tools, each control shown only when 
 (the nearest thing: a tree, a rock, a prop, a building, a lantern, a house or a thing placed; a tap
 picks another), PUT IT HERE (in front of you, further for a big thing; refused where any of it would
 be in a rock or another thing, in the water or off the ground), UNDO, SAVE and PUBLISH; anyone who
-may make realms gets FORK. Moves are `metaverse-engine/editor/edit.coax`'s typed operations with undo in the
+may make realms gets FORK. Moves are `metaverse/engine/editor/edit.coax`'s typed operations with undo in the
 page, and this browser keeps unsaved moves across a reload of the same revision. Every edit the
 server keeps is one undo step too: with no unsaved moves left, UNDO asks `POST .../<slug>/undo`,
 which puts back the revision before the newest step (64 steps kept).
@@ -256,7 +256,7 @@ realm, and `release.sh` never copies staging's made realms over production's. `/
 
 ## Files
 
-`apps/metaverse-web/builder.coax`, `builder-face.c`, `builder.wgsl`, `realms/new/`;
+`metaverse/web/builder.coax`, `builder-face.c`, `builder.wgsl`, `realms/new/`;
 `myrealm.coax`, `myrealm-face.c`, `myrealm.wgsl`, `realms/built/`; `coax/web/api/realms.c`,
 `migrations/0048_realm_builder.sql`, `0049_realm_builder_setup.sql`, `test_realm_builder.py`.
 
@@ -269,7 +269,7 @@ between you and them (`NEAR_A`). The ground has its own look whatever was asked:
 clumps of flowers and a few stones (dry tufts on sand and stone, stones on snow), broad patches of
 warmer and cooler ground, and soft hills on the horizon (a floating island instead has islands in
 sight and clouds at its edge). None of it is a feature or a listed line. People and animals are
-metaverse-engine/anim/figure.coax rigs drawn bone by bone as round cones (myrealm.wgsl `round_vertex`); owls are
+metaverse/engine/anim/figure.coax rigs drawn bone by bone as round cones (myrealm.wgsl `round_vertex`); owls are
 round with pale faces, three of them perched on the giant tree's branches; the rest are owl-sized
 (about a metre of wing, broad plain plates tapering to a rounded tip). Owls and every other bird
 but a dragon and the low fliers circle a round placed inside the view from where you start, on a

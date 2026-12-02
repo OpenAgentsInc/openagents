@@ -5,7 +5,7 @@ import subprocess
 import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
-APP = ROOT/'apps/metaverse-web'
+APP = ROOT/'metaverse/web'
 
 
 class NipPages(unittest.TestCase):

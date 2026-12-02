@@ -5,7 +5,7 @@ import { smoothstep } from "./stroke.ts"
  * Declarative multi-pass HDR WebGPU RenderGraph, quadratic-knee bloom, exponential tone mapping,
  * straight-alpha HUD overlay, and on-demand `r32uint` picking shaders for `@openagentsinc/effect-3d`.
  *
- * Bloom & display tone response formulas match `metaverse-engine/render/shade/post.coax` exactly:
+ * Bloom & display tone response formulas match `metaverse/engine/render/shade/post.coax` exactly:
  *   - `bloomShare(lum, threshold=0.85, knee=0.25)` (`metaverse_style_bloom_share`)
  *   - `bloomMix(c, bloom, amount=0.28)` (`metaverse_style_bloom_mix`)
  *   - `tonemapExponential(c, exposure=1.35)` (`metaverse_style_tone`: `1 - exp(-max(c, 0) * exposure)`)
@@ -124,7 +124,7 @@ export const evaluateHudQuadCoverage = (
   return 1.0
 }
 
-// ---- Exact `metaverse-engine/render/shade/post.coax` Math Helpers ----
+// ---- Exact `metaverse/engine/render/shade/post.coax` Math Helpers ----
 
 /** Rec.709 linear luminance matching `metaverse_style_luma`. */
 export const luminanceRgb = (r: number, g: number, b: number): number =>

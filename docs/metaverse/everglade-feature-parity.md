@@ -6,26 +6,26 @@ describes the feature manifest and the parity check that keep zones from
 growing new copies (GitHub #13075).
 
 The owner's rule (2026-11-09): no one-off zone code. A feature is engine-wide
-(`metaverse-engine/`) or game-wide (the Everglade layer, `everglade/`), and a zone only
+(`metaverse/engine/`) or game-wide (the Everglade layer, `everglade/`), and a zone only
 wires it in.
 
 ## The zones
 
 | Zone | Its files | Entry units the check follows |
 | --- | --- | --- |
-| Everglade II (`everglade-ii`) | `apps/metaverse-web/everglade2*.coax`, the room's `everglade/server/*.coax` and `room-everglade.coax` | `everglade/client/client.coax`, `room-everglade.coax` |
-| Experimental (`experimental`) | `apps/metaverse-web/fivelab*.coax`, `charactercreator*.coax`, `experimental-*.coax`, and `metaverse/experimental-*.coax` | `fivelab.coax` (the module for both `/worlds/everglade-experimental` and the 5E Lab) |
-| Everglade v1 (`everglade-v1`) | `apps/metaverse-web/everglade.coax` and `everglade-*.coax` | `everglade.coax` |
+| Everglade II (`everglade-ii`) | `metaverse/web/everglade2*.coax`, the room's `metaverse/everglade/server/*.coax` and `room-everglade.coax` | `metaverse/everglade/client/client.coax`, `room-everglade.coax` |
+| Experimental (`experimental`) | `metaverse/web/fivelab*.coax`, `charactercreator*.coax`, `experimental-*.coax`, and `metaverse/experimental-*.coax` | `fivelab.coax` (the module for both `/worlds/everglade-experimental` and the 5E Lab) |
+| Everglade v1 (`everglade-v1`) | `metaverse/web/everglade.coax` and `everglade-*.coax` | `everglade.coax` |
 
 Some files sit under one zone's paths but serve more than one zone:
 
 - Everglade II loads Experimental's `charactercreator.coax` (as `cc`, for its
-  text and font) and `everglade/scene/bodies.coax` (the figures).
+  text and font) and `metaverse/everglade/scene/bodies.coax` (the figures).
 - Everglade II and Experimental both load v1's `everglade-move-types.coax`,
   and Experimental's movement runs on v1's `everglade-step.coax`.
 
 The game layer that the zones already share still lives in
-`apps/metaverse-web/`, outside every zone's paths: `class-kit.coax` (the class
+`metaverse/web/`, outside every zone's paths: `class-kit.coax` (the class
 kits and how each ability aims), `class-look.coax` (looks, colours and the
 bar's boxes), `cast-pose.coax` (the cast clip),
 `class-menu.coax` (the CLASSES column) and `fivebar.coax` (the hotbar on the
@@ -38,74 +38,74 @@ describes.
 Each row says where a zone gets the feature. **Shared** means the zone wires a
 module outside its own paths. **Local** means the zone carries its own code;
 the burn-down section below lists every such definition. **Absent** means the
-zone doesn't have the feature. Paths are under `apps/metaverse-web/` unless
-they start with `metaverse-engine/`, `metaverse/`, `coax/` or `everglade/`.
+zone doesn't have the feature. Paths are under `metaverse/web/` unless
+they start with `metaverse/engine/`, `metaverse/`, `coax/` or `everglade/`.
 
 ### Bow carry and draw
 
-The shared modules are `metaverse-engine/action/bow.coax` (the draw, the arrows and the
-aim), `metaverse-engine/action/archery.coax` (the archer's frame, the sight line, the
-flight and what an arrow meets), `everglade/longbow.coax` (the Longbow's hand,
-sounds and dust), `metaverse-engine/action/bow-pose.coax` (the keyed draw pose) and
-`everglade/held-kit.coax` (the bow in the hand, its string and arrow, and
+The shared modules are `metaverse/engine/action/bow.coax` (the draw, the arrows and the
+aim), `metaverse/engine/action/archery.coax` (the archer's frame, the sight line, the
+flight and what an arrow meets), `metaverse/everglade/longbow.coax` (the Longbow's hand,
+sounds and dust), `metaverse/engine/action/bow-pose.coax` (the keyed draw pose) and
+`metaverse/everglade/held-kit.coax` (the bow in the hand, its string and arrow, and
 `held_bow_layer`, the pose over the upper body; moved out of
 `charactercreator.coax` for #13079). The Archery Range realm wires the same
 three, as Experimental does.
 
 | Zone | Draw and arrows | Carry (the bow in hand or on the back) |
 | --- | --- | --- |
-| Everglade II | Shared: `E2Mouse` holds a `bow.BowDraw` (everglade/client/mouse.coax); `e2m_draw` and `e2m_loose` wire it; `everglade/held-kit.coax` `held_bow_layer` lays the pose (`e2m_figure`). | Shared: `e2_held` places the kit through `held_pieces` (everglade/held-kit.coax). |
-| Experimental | Shared: `xc_bow_begin`, `xc_bow_loose` and `xc_bow_step` (everglade/zone-bow.coax) call `bow.coax`; arrows draw through `metaverse-engine/fx/puff.coax` `fxp_arrow_at`. | Shared: `held_weapon`, `bow_string`, `bow_basis` and `bow_matrix` are `everglade/held-kit.coax`'s; `experimental_figure` calls its `held_bow_layer`. No bow on the back. |
+| Everglade II | Shared: `E2Mouse` holds a `bow.BowDraw` (metaverse/everglade/client/mouse.coax); `e2m_draw` and `e2m_loose` wire it; `metaverse/everglade/held-kit.coax` `held_bow_layer` lays the pose (`e2m_figure`). | Shared: `e2_held` places the kit through `held_pieces` (metaverse/everglade/held-kit.coax). |
+| Experimental | Shared: `xc_bow_begin`, `xc_bow_loose` and `xc_bow_step` (metaverse/everglade/zone-bow.coax) call `bow.coax`; arrows draw through `metaverse/engine/fx/puff.coax` `fxp_arrow_at`. | Shared: `held_weapon`, `bow_string`, `bow_basis` and `bow_matrix` are `metaverse/everglade/held-kit.coax`'s; `experimental_figure` calls its `held_bow_layer`. No bow on the back. |
 | Everglade v1 | Absent for players. NPC bows are local sticks (`rp_person_at` everglade-raid-preview.coax:325, `watch_missiles_draw` everglade-watch.coax:451). | Absent. |
 
 ### Damage numbers
 
-The shared module is `everglade/hud/numbers.coax` (`eg_numbers_word`,
+The shared module is `metaverse/everglade/hud/numbers.coax` (`eg_numbers_word`,
 `eg_numbers_amount`, `eg_numbers_draw`, the fold of a spell's damage to many,
-`eg_struck_from`), on the engine's numbers (`metaverse-engine/action/floats.coax`), which
-the shared presentation queue feeds (`metaverse-engine/action/react.coax`, #13072).
+`eg_struck_from`), on the engine's numbers (`metaverse/engine/action/floats.coax`), which
+the shared presentation queue feeds (`metaverse/engine/action/react.coax`, #13072).
 
 | Zone | Where |
 | --- | --- |
-| Everglade II | Shared: `everglade/client/client.coax` adds its numbers with `fl.floats_*` and draws them with `eg_numbers_look` and `eg_numbers_ink`. |
-| Experimental | Shared: the combat, the 5E Lab, the Archery Range and the damage over you (`Hostiles.taken`) all call `everglade/hud/numbers.coax`. |
+| Everglade II | Shared: `metaverse/everglade/client/client.coax` adds its numbers with `fl.floats_*` and draws them with `eg_numbers_look` and `eg_numbers_ink`. |
+| Experimental | Shared: the combat, the 5E Lab, the Archery Range and the damage over you (`Hostiles.taken`) all call `metaverse/everglade/hud/numbers.coax`. |
 | Everglade v1 | Local: `WatchPop` everglade-watch.coax:34, `watch_pop` :617, `watch_pops_draw` :656; condition words through `st_pops_frame` everglade-status.coax:139. |
 
 ### Area targeting
 
-The shared modules are `metaverse-engine/action/area-aim.coax` (the SRD's areas as
+The shared modules are `metaverse/engine/action/area-aim.coax` (the SRD's areas as
 shapes on the ground: a Sphere's circle, a Cube's square or box, a Cone and a
 Line; placing one within range; its outline and guides; which creatures it
 holds), `class-kit.coax` (`XC_AIM_AREA`, `xc_aim_for`, `xc_aim_point`, and
 `xk_spell_area`, `xk_area`, `xk_zone_area`: the area each ability or battle
-zone opens) and `rules/srd/area-origin.coax` (whether an area includes
+zone opens) and `metaverse/rules/srd/area-origin.coax` (whether an area includes
 its caster).
 
 | Zone | Where |
 | --- | --- |
-| Everglade II | Shared: Entangle's square is armed and placed through `area-aim.coax`; Thunderwave's cube shows ahead of you over its slot and where it opened after a cast; monsters inside the area light their plates (`e2k_area_marks`, `e2k_area_holds` everglade/client/cast.coax). |
+| Everglade II | Shared: Entangle's square is armed and placed through `area-aim.coax`; Thunderwave's cube shows ahead of you over its slot and where it opened after a cast; monsters inside the area light their plates (`e2k_area_marks`, `e2k_area_holds` metaverse/everglade/client/cast.coax). |
 | Experimental | Shared: Thunderwave's cube is `xk_spell_area` drawn by `xc_area_draw` and resolved by `area_aim_contains`; the 5E Lab's `board_areas` outlines each battle zone through `xk_zone_area`. |
 | Everglade v1 | Local: `sp_aim` everglade-spells.coax:627, `sp_ring` :1989, `ab_aim_ring` everglade-abilities.coax:1175, and one ring a spell family (`gv_aim_ring` everglade-grove.coax:819, `ci_aim_ring` everglade-circle.coax:1064, `po_aim_ring` everglade-polar.coax:337, `st_aim_ring` everglade-storm.coax:529, `wd_aim_ring` everglade-wild.coax:828). |
 
 ### Conditions
 
-The SRD conditions are shared: `rules/srd/` (`RS_CONDITIONS`
-engine.coax:124, `rs_has`), and so is showing them: `rules/srd/condition-display.coax`
+The SRD conditions are shared: `metaverse/rules/srd/` (`RS_CONDITIONS`
+engine.coax:124, `rs_has`), and so is showing them: `metaverse/rules/srd/condition-display.coax`
 (#13082) has their words (`cd_held_text`), their icons over a creature (`cd_icons`) and the
 clock of an effect a page counts down (`CdClock`).
 
 | Zone | Where |
 | --- | --- |
-| Everglade II | Shared rules and display: `e2k_vitals_text` everglade/client/cast.coax says them with `cd_held_text`; the room keeps its effects' clocks as `CdClock` (`rm_eg_held_left` room-everglade.coax). |
+| Everglade II | Shared rules and display: `e2k_vitals_text` metaverse/everglade/client/cast.coax says them with `cd_held_text`; the room keeps its effects' clocks as `CdClock` (`rm_eg_held_left` room-everglade.coax). |
 | Experimental | Shared rules and display: `fx_marks` fivelab.coax takes its conditions' marks from `cd_icons`. |
 | Everglade v1 | Local: its own status table (`StEffect` everglade-status.coax:22, `st_cond` :79, `st_tags_draw` :209) and wire bits (`WC_SLOWED`, `WC_BOUND`, `WC_HALTED` everglade-wire.coax:139-142) that mirror `RS_*` without loading the engine. |
 
 ### HUD parts
 
-The shared modules are `metaverse-engine/ui/` (HUD atlas boxes, settings, feed),
-`metaverse/hud.coax` and `metaverse/hud/` (slot geometry and frames), `class-look.coax`
+The shared modules are `metaverse/engine/ui/` (HUD atlas boxes, settings, feed),
+`metaverse/worlds/hud.coax` and `metaverse/hud/` (slot geometry and frames), `class-look.coax`
 (`xc_slot_at`, the bar's boxes), `class-menu.coax` (the CLASSES column) and
-`everglade/hud/`: `parts.coax` (the portrait plate, the bar's tray, the map,
+`metaverse/everglade/hud/`: `parts.coax` (the portrait plate, the bar's tray, the map,
 plates, numbers), `class-bar.coax` (the side bar), `windows.coax` (the prompt
 plaque, a character's talk, the Golemancer's Workbench, the marks over the bar's
 slots and its card, the graphics control, a readout, the wedge toward a blow from
@@ -118,8 +118,8 @@ rate's corner and where the top buttons, the picker and the hotbar go).
 
 | Zone | Where |
 | --- | --- |
-| Everglade II | Shared: `e2_overlay` wires `everglade/hud/` (`e2k_bar_draw`, `e2c_draw`, `e2p_overlay`, `e2b_overlay`, `e2mn_wedge`, `e2_gfx_control`, `e2_light_readout`, `e2_floats_draw`, `e2k_down_line`). |
-| Experimental | Shared: the 5E Lab (`lab_layout`, `lab_panel_view`, `lab_player_bar`, `lab_top_bar`, `lab_sliders`) draws through `everglade/hud/lines.coax`; Character Create (`creator_layout`, `dev_panel`, `combat_overlay`) and the combat's slot boxes, frames and the ride prompt (`lab_ride_prompt`) through `everglade/hud/screens.coax`. |
+| Everglade II | Shared: `e2_overlay` wires `metaverse/everglade/hud/` (`e2k_bar_draw`, `e2c_draw`, `e2p_overlay`, `e2b_overlay`, `e2mn_wedge`, `e2_gfx_control`, `e2_light_readout`, `e2_floats_draw`, `e2k_down_line`). |
+| Experimental | Shared: the 5E Lab (`lab_layout`, `lab_panel_view`, `lab_player_bar`, `lab_top_bar`, `lab_sliders`) draws through `metaverse/everglade/hud/lines.coax`; Character Create (`creator_layout`, `dev_panel`, `combat_overlay`) and the combat's slot boxes, frames and the ride prompt (`lab_ride_prompt`) through `metaverse/everglade/hud/screens.coax`. |
 | Everglade v1 | Local: `hud` everglade.coax:4084, the spell bar `spells_hud` everglade-spells.coax:2023 and `sp_bar` :2254, the generated icon table everglade-hotbar.coax, party frames `pt_draw` everglade-party.coax:222, and a HUD a subsystem (`watch_hud`, `st_hud`, `ege_hud`, `ega_hud` and more). Shared `metaverse/hud/frame.coax` for the forge panels only (everglade-editor.coax:20). |
 
 ### Class bars
@@ -127,7 +127,7 @@ rate's corner and where the top buttons, the picker and the hotbar go).
 The shared modules are `class-kit.coax` (`xk_bar_at`, `xk_entry_at`) and
 `fivebar.coax` (`fb_ready`, `fb_left`, `fb_use`, and the per-class lists
 `fb_class_bar` and `fb_lab_bar`). The class resource bar (Rages, Focus) is
-`everglade/hud/class-resource.coax`.
+`metaverse/everglade/hud/class-resource.coax`.
 
 | Zone | Where |
 | --- | --- |
@@ -137,26 +137,26 @@ The shared modules are `class-kit.coax` (`xk_bar_at`, `xk_entry_at`) and
 
 ### Dash
 
-The shared module is `rules/srd/dash.coax` (`rs_dash_speed`), reached
+The shared module is `metaverse/rules/srd/dash.coax` (`rs_dash_speed`), reached
 through `battle.coax` (`rs_dash`, `rs_cunning_dash`) and `fivebar.coax`
 (`FB_DASH`).
 
 | Zone | Where |
 | --- | --- |
-| Everglade II | Shared: `everglade/shared/cast-rules.coax:87-95` passes Dash to `fb_use`. Running is the walk toggle (`e2_pace` everglade/shared/move.coax:17). |
-| Experimental | The combat is shared (`fb_seat_use` everglade/zone-combat.coax:1502). The 5E Lab keeps its own kinds and dispatch: `AB_DASH`, `AB_CDASH` fivelab.coax:1756-1757, `player_turn` :1714. |
+| Everglade II | Shared: `metaverse/everglade/shared/cast-rules.coax:87-95` passes Dash to `fb_use`. Running is the walk toggle (`e2_pace` metaverse/everglade/shared/move.coax:17). |
+| Experimental | The combat is shared (`fb_seat_use` metaverse/everglade/zone-combat.coax:1502). The 5E Lab keeps its own kinds and dispatch: `AB_DASH`, `AB_CDASH` fivelab.coax:1756-1757, `player_turn` :1714. |
 | Everglade v1 | Shared movement flag only: `eg_step_begin` everglade-step.coax:43 runs forward on link flag 512; the page never sets it. |
 
 ### Mounts
 
 Mounts are arriving from another agent. The spec
-([mounts-spec.md](../../everglade/docs/mounts-spec.md)) puts the engine in
-`metaverse-engine/action/mount.coax` and `metaverse-engine/action/ride-pose.coax`, and the game
-layer in `everglade/mounts.coax` (with the rider's keys) and
-`everglade/zone-mounts.coax` (mounts standing in a zone: E, the saddle, the
-prompt) and `everglade/zone-ride.coax` (a zone's keys handed to them, the
+([mounts-spec.md](../../metaverse/everglade/docs/mounts-spec.md)) puts the engine in
+`metaverse/engine/action/mount.coax` and `metaverse/engine/action/ride-pose.coax`, and the game
+layer in `metaverse/everglade/mounts.coax` (with the rider's keys) and
+`metaverse/everglade/zone-mounts.coax` (mounts standing in a zone: E, the saddle, the
+prompt) and `metaverse/everglade/zone-ride.coax` (a zone's keys handed to them, the
 dragon's Fire Breath). Experimental and the Archery Range ride through them
-(`bd_ride_posed` everglade/scene/bodies.coax poses the rider). The manifest
+(`bd_ride_posed` metaverse/everglade/scene/bodies.coax poses the rider). The manifest
 lists the feature as not required yet, and any zone-local mount code (`Mount`,
 `mount_up`, `Horse`, a zone's own `ride_pose` and so on) fails the check. A
 wrapper of the shared `ride_pose` and a wiring file named for its horse pass
@@ -164,52 +164,52 @@ wrapper of the shared `ride_pose` and a wiring file named for its horse pass
 
 ### Name plates
 
-The engine places plates in `metaverse-engine/ui/hud-plates.coax`: a realm adds each
+The engine places plates in `metaverse/engine/ui/hud-plates.coax`: a realm adds each
 plate it wants a frame (a point over a head, a name, a health share and its own
-fade, such as the body's sight share from `metaverse-engine/ui/hud-sight.coax`), and the
+fade, such as the body's sight share from `metaverse/engine/ui/hud-sight.coax`), and the
 module places them from the camera. It fades them with distance, keeps them out
 of boxes the realm keeps clear, puts the ones always shown first and the rest
 nearest first, and lifts a covered name clear or folds it into a count on the
 name over it. A plate can set its own height, so a label of two lines (the
 housewright showcase's signs in the 5E Lab) takes its full box. Everglade draws
-placed plates in FANTASY with `eg_plates` in `everglade/hud/parts.coax`.
+placed plates in FANTASY with `eg_plates` in `metaverse/everglade/hud/parts.coax`.
 
 | Zone | Where |
 | --- | --- |
-| Everglade II | Wired: `e2_heads` everglade/client/client.coax adds the others, the familiars, the monsters (`e2mn_plate_add`) and the guard (`e2gd_plate_add`) and draws them with `eg_plates`. |
-| Experimental | Wired: `xc_frame` everglade/zone-combat.coax adds the crates, the monsters and your familiar, and `lab_pack_titles` fivelab.coax the private packs' titles; both draw with `eg_plates`. The 5E Lab (`lab_heads3` fivelab.coax) places with the shared module and draws in its own strokes, because it keeps SCIFI's blend. |
+| Everglade II | Wired: `e2_heads` metaverse/everglade/client/client.coax adds the others, the familiars, the monsters (`e2mn_plate_add`) and the guard (`e2gd_plate_add`) and draws them with `eg_plates`. |
+| Experimental | Wired: `xc_frame` metaverse/everglade/zone-combat.coax adds the crates, the monsters and your familiar, and `lab_pack_titles` fivelab.coax the private packs' titles; both draw with `eg_plates`. The 5E Lab (`lab_heads3` fivelab.coax) places with the shared module and draws in its own strokes, because it keeps SCIFI's blend. |
 | Everglade v1 | Local: `Label` and `labels` everglade.coax:3734, `name_point` :3817, other players' plates (`remote_plate_at` everglade-rangers.coax:525, `rangers_labels` :543), `room_labels` everglade-room.coax:109, and the moderator's `md_plate` everglade-moderate.coax:86. |
 
 ### Spell effects
 
-The shared modules are `metaverse-engine/fx/` (`puff.coax` recipes, `abilities.coax`;
+The shared modules are `metaverse/engine/fx/` (`puff.coax` recipes, `abilities.coax`;
 `spell-light.coax`, each spell's colour; `battle.coax`, which effect each SRD
 battle event starts; `flat.coax`, a cause drawn from above),
 `class-look.coax` (`xc_look_of`, `xc_look_start`: which recipe a kit cast
-starts) and `everglade/client/gpu/gpu-fx.coax`.
+starts) and `metaverse/everglade/client/gpu/gpu-fx.coax`.
 
 | Zone | Where |
 | --- | --- |
-| Everglade II | Shared: `e2k_play` everglade/client/cast.coax:84 and `e2k_step` :154 start and emit puffs through `class-look.coax` and `puff.coax`. |
-| Experimental | Shared: the combat (`xc_look` everglade/zone-combat.coax) through `class-look.coax`; the 5E Lab, its Siege and its Warlock hand each battle event to `fxe_event` (metaverse-engine/fx/battle.coax) through `lab_effect` fivelab.coax, and the flat view draws the same causes with `fxf_of` (metaverse-engine/fx/flat.coax). |
+| Everglade II | Shared: `e2k_play` metaverse/everglade/client/cast.coax:84 and `e2k_step` :154 start and emit puffs through `class-look.coax` and `puff.coax`. |
+| Experimental | Shared: the combat (`xc_look` metaverse/everglade/zone-combat.coax) through `class-look.coax`; the 5E Lab, its Siege and its Warlock hand each battle event to `fxe_event` (metaverse/engine/fx/battle.coax) through `lab_effect` fivelab.coax, and the flat view draws the same causes with `fxf_of` (metaverse/engine/fx/flat.coax). |
 | Everglade v1 | Local: its own puff system in everglade-spells.coax (`SpPuff` :156, `sp_fx` :1097, `sp_glow` :1199) and net-drawn effects (`net_draw_*` everglade-net.coax:1766-1863). The Warlock uses `puff.coax` (everglade-warlock.coax:27). |
 
 ### Camera
 
-The shared modules are `metaverse-engine/cam/camera.coax` (the orbit), `metaverse-engine/cam/` (modes,
+The shared modules are `metaverse/engine/cam/camera.coax` (the orbit), `metaverse/engine/cam/` (modes,
 mouselook, attention, the reticle, first person, and the zones' follow layer:
-`chase.coax`, `studio.coax`, `boom.coax` and `overhead.coax`), `metaverse-engine/cam/shot.coax`
-and `metaverse-engine/cam/follow.coax`.
+`chase.coax`, `studio.coax`, `boom.coax` and `overhead.coax`), `metaverse/engine/cam/shot.coax`
+and `metaverse/engine/cam/follow.coax`.
 
 | Zone | Where |
 | --- | --- |
-| Everglade II | Shared: the follow step, ground ring, trunks and mouselook framing (`metaverse-engine/cam/chase.coax`, wired in `e2_chase_step` everglade/client/client.coax), and Character Create's studio, run and lens (`metaverse-engine/cam/studio.coax`, wired in `e2c_view` and `e2c_view_lens` everglade/client/create.coax). |
-| Experimental | Shared: the 5E Lab's follow step (`chase.coax`, `lab_chase_step` fivelab.coax) and spectator camera (`metaverse-engine/cam/overhead.coax`, `lab_view_zoom`, `lab_view_home`, `lab_view_pan`); the world's over-the-shoulder boom (`metaverse-engine/cam/boom.coax`, `cc_view` charactercreator.coax), studio and walk (`studio.coax`, `cc_view` and `walk_view` charactercreator-walk.coax). |
-| Everglade v1 | Shared orbit (`metaverse-engine/cam/camera.coax`, everglade.coax:62); local framing in `camera_frame` everglade.coax:3547, `cz_frame_shot` everglade-create.coax:500 and `everglade_place_camera` everglade-place.coax:63. |
+| Everglade II | Shared: the follow step, ground ring, trunks and mouselook framing (`metaverse/engine/cam/chase.coax`, wired in `e2_chase_step` metaverse/everglade/client/client.coax), and Character Create's studio, run and lens (`metaverse/engine/cam/studio.coax`, wired in `e2c_view` and `e2c_view_lens` metaverse/everglade/client/create.coax). |
+| Experimental | Shared: the 5E Lab's follow step (`chase.coax`, `lab_chase_step` fivelab.coax) and spectator camera (`metaverse/engine/cam/overhead.coax`, `lab_view_zoom`, `lab_view_home`, `lab_view_pan`); the world's over-the-shoulder boom (`metaverse/engine/cam/boom.coax`, `cc_view` charactercreator.coax), studio and walk (`studio.coax`, `cc_view` and `walk_view` charactercreator-walk.coax). |
+| Everglade v1 | Shared orbit (`metaverse/engine/cam/camera.coax`, everglade.coax:62); local framing in `camera_frame` everglade.coax:3547, `cz_frame_shot` everglade-create.coax:500 and `everglade_place_camera` everglade-place.coax:63. |
 
 ## The manifest
 
-`everglade/features.coax` is one table for the whole game:
+`metaverse/everglade/features.coax` is one table for the whole game:
 
 - `EF_FEATURES`: each feature's name, whether every zone must wire it, its
   burn-down issue, the shared modules that own it (`owners`), and the names
@@ -257,7 +257,7 @@ add an `EF_KNOWN` row for new code: wire the shared module instead.
 
 ### Add a feature
 
-1. Put the implementation in `metaverse-engine/` or `everglade/`.
+1. Put the implementation in `metaverse/engine/` or `everglade/`.
 2. Add its row to `EF_FEATURES` with its owners and the marks a copy would
    carry.
 3. Wire it in each zone and add its name to each zone's `uses`. If a zone
@@ -292,7 +292,7 @@ The rows, by feature (`EF_KNOWN` holds the same list):
 
 ### Bow carry and draw (#13079)
 
-No zone-local copies: the held kit moved to `everglade/held-kit.coax`.
+No zone-local copies: the held kit moved to `metaverse/everglade/held-kit.coax`.
 
 
 ### Damage numbers (#13080)
@@ -310,14 +310,14 @@ No zone-local copies: the held kit moved to `everglade/held-kit.coax`.
 ### Conditions (#13082)
 
 15 zone-local copies, all in the frozen Everglade v1. Everglade II and Experimental wire
-`rules/srd/condition-display.coax`.
+`metaverse/rules/srd/condition-display.coax`.
 
 - Everglade v1: `ab_rules_cond` everglade-abilities.coax:745, `net_cond` everglade-net.coax:1043, `StEffect` everglade-status.coax:22, `st_add` everglade-status.coax:26, `st_cond` everglade-status.coax:79, `st_word` everglade-status.coax:102, `st_tags_draw` everglade-status.coax:209, `st_bodies_draw` everglade-status.coax:248, `st_draw_on` everglade-status.coax:261, `everglade_room_folk_cond` everglade-watch.coax:1000, `everglade_room_cond_left` everglade-watch.coax:1457, `everglade_room_cond` everglade-watch.coax:1463, `WC_SLOWED` everglade-wire.coax:139, `WC_BOUND` everglade-wire.coax:140, `WC_HALTED` everglade-wire.coax:142.
 
 ### HUD parts (#13083)
 
 24 zone-local copies, all in the frozen Everglade v1. Everglade II and Experimental wire
-`everglade/hud/`.
+`metaverse/everglade/hud/`.
 
 - Everglade v1: `ega_hud` everglade-access.coax:398, `ega_test_hud` everglade-access.coax:708, `cz_hud` everglade-create.coax:328, `everglade_edit_hud` everglade-edit.coax:348, `ege_hud` everglade-events.coax:553, `editor_hud` everglade-editor.coax:179, `fork_hud` everglade-fork.coax:327, `everglade_guide_hud` everglade-guide.coax:106, `eg_first_hud` everglade-guide.coax:187, `eg_raid_arrival_hud` everglade-guide.coax:245, `everglade-hotbar.coax` (file), `join_hud` everglade-join.coax:311, `pt_draw` everglade-party.coax:222, `eg_quality_hud` everglade-quality.coax:62, `rp_hud_off` everglade-raid-preview.coax:140, `egs_hud` everglade-sound.coax:507, `spells_hud` everglade-spells.coax:2023, `sp_bar` everglade-spells.coax:2254, `sp_bar_desk` everglade-spells.coax:2313, `sp_bar_card` everglade-spells.coax:2348, `st_hud` everglade-storm.coax:549, `everglade_voice_hud` everglade-voice.coax:1032, `watch_hud` everglade-watch.coax:692, `hud` everglade.coax:4084.
 

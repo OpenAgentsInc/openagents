@@ -5,7 +5,7 @@
 > but the owner) into a new realm at its own revision 1 that records
 > `forked_from {slug, rev}`, and pins it to its parent's engine
 > ([chapter 54](ch054-publish-a-realm.md)). The OpenAgents Metaverse Engine reads that
-> provenance ([metaverse-engine/editor/doc.coax](../../metaverse-engine/editor/doc.coax)); a fork's edits
+> provenance ([metaverse/engine/editor/doc.coax](../../metaverse/engine/editor/doc.coax)); a fork's edits
 > are its own log in chapter 52's model, they leave the parent's document
 > byte-identical, and the parent's revision plus the fork's log replays to
 > the fork. The example below runs natively in debug and release, and the
@@ -54,7 +54,7 @@ The reader takes `forked_from` as part of the document. It is `null` (or
 absent) for a realm that isn't a fork; otherwise both fields must hold, by
 the server's own slug rule, or the whole document is refused:
 
-<!-- source: metaverse-engine/editor/doc.coax fork -->
+<!-- source: metaverse/engine/editor/doc.coax fork -->
 ```jai
   // A fork names the realm it was copied from and that realm's revision: {"slug": S, "rev": N}.
   parent := jv_get(j[0], at, "forked_from");   // null, or absent, when it isn't a fork
@@ -76,7 +76,7 @@ Replaying that log onto a fresh copy of the parent's revision gives the fork
 again, which is what makes `(parent revision, edit log)` a complete
 description of a fork:
 
-<!-- source: metaverse-engine/editor/edit.coax replay -->
+<!-- source: metaverse/engine/editor/edit.coax replay -->
 ```jai
 // Replay: the applied steps of `from`, in order, onto `d` as steps of its own. False at the first
 // step whose before no longer matches (the document changed under it); the steps before stay.
@@ -132,9 +132,9 @@ revision, 1, and carries both overrides with their places unchanged:
 ## Fork Lamp Cove
 
 The program is
-[metaverse-engine/examples/fork-a-realm.coax](../../metaverse-engine/examples/fork-a-realm.coax):
+[metaverse/engine/examples/fork-a-realm.coax](../../metaverse/engine/examples/fork-a-realm.coax):
 
-<!-- source: metaverse-engine/examples/fork-a-realm.coax example -->
+<!-- source: metaverse/engine/examples/fork-a-realm.coax example -->
 ```jai
 #load "../editor/doc.coax";
 #import "Basic";
@@ -189,7 +189,7 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run metaverse-engine/examples/fork-a-realm.coax
+coax/bin/coax run metaverse/engine/examples/fork-a-realm.coax
 ```
 
 ```text
@@ -209,7 +209,7 @@ with its three edits, stays as it was.
 
 ## Checks
 
-- `coax/bin/coax test metaverse-engine/editor/doc.coax --library`: a document that
+- `coax/bin/coax test metaverse/engine/editor/doc.coax --library`: a document that
   isn't a fork reads with no parent; a fork reads with its parent's slug and
   revision; a slug at the server's 64-character limit reads and one past it
   doesn't; seven broken parents (revision 0, a quoted revision, a capital
@@ -246,7 +246,7 @@ realm forks without rules.
 
 ## Still to do
 
-- **Rules as typed modules.** `metaverse-engine/editor/fork.coax`: a `Rule` declared by
+- **Rules as typed modules.** `metaverse/engine/editor/fork.coax`: a `Rule` declared by
   the base's code with the state it touches, and a `Fork` as
   `(base record, rule mask, edit log)` in one type. Today Everglade's rules
   are a SQL list and are honoured by checks scattered through its module.

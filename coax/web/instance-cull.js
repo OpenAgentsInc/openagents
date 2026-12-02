@@ -1,8 +1,8 @@
-// Firm reason: 1 (browser WebGPU: the compute passes and indirect draws for Coax's cull entries; which pieces are drawn is Coax's, everglade/client/gpu/everglade2-cull.coax).
+// Firm reason: 1 (browser WebGPU: the compute passes and indirect draws for Coax's cull entries; which pieces are drawn is Coax's, metaverse/everglade/client/gpu/everglade2-cull.coax).
 // Instance culling (GitHub #13050), for a page whose data-assets name a `cull:` module and whose
 // face exports coaxial_cull_v1. The page still picks its pieces into runs of a store (one
 // instanced draw a run); this pass leaves out the ones the frustum or the frame's own depth hide,
-// in two phases (metaverse-engine/render/geometry/cull.coax, learned from Solstice's shaders/vg/cull.wgsl):
+// in two phases (metaverse/engine/render/geometry/cull.coax, learned from Solstice's shaders/vg/cull.wgsl):
 //   frame()   the runs' pieces against the frustum and last frame's depth pyramid; what passes is
 //             copied to the run's first region and counted into its first indirect draw
 //   draw()    a run's first indirect draw, in place of its instanced draw
@@ -94,7 +94,7 @@ class InstanceCull {
   }
   // Before the frame's passes: phase 1. want() decides and stages it (each draw's run, -1: drawn as
   // the page drew it; null when nothing is culled this frame); early() encodes it into its own
-  // compute pass, where the frame's plan puts it (metaverse-engine/render/graph/passes.coax cull_early).
+  // compute pass, where the frame's plan puts it (metaverse/engine/render/graph/passes.coax cull_early).
   frame(encoder, x, state, memory, scene, depth, w, h) {
     const active = this.want(x, state, memory, scene, depth, w, h);
     if (active) this.early(encoder);

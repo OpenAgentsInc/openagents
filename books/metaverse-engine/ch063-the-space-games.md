@@ -58,23 +58,23 @@ delta-v, propellant and time are computed, not invented.
 
 ## What exists today
 
-- Orbit League: [orbitleague-game.coax](../../apps/metaverse-web/orbitleague/orbitleague-game.coax)
+- Orbit League: [orbitleague-game.coax](../../metaverse/web/orbitleague/orbitleague-game.coax)
   (rules, physics and the room's wire, which the room server loads alone) and
-  [orbitleague.coax](../../apps/metaverse-web/orbitleague.coax) (the page and
+  [orbitleague.coax](../../metaverse/web/orbitleague.coax) (the page and
   its drawing; `orbitleague.wgsl` traces the scene) over
-  [metaverse-engine/physics/vehicle.coax](../../metaverse-engine/physics/vehicle.coax),
-  [contact.coax](../../metaverse-engine/physics/sim/contact.coax),
-  [gravity.coax](../../metaverse-engine/physics/gravity.coax),
-  [thrust.coax](../../metaverse-engine/physics/thrust.coax),
-  [rigid.coax](../../metaverse-engine/physics/sim/rigid.coax) and
-  [drum.coax](../../metaverse/drum.coax); the room server in
+  [metaverse/engine/physics/vehicle.coax](../../metaverse/engine/physics/vehicle.coax),
+  [contact.coax](../../metaverse/engine/physics/sim/contact.coax),
+  [gravity.coax](../../metaverse/engine/physics/gravity.coax),
+  [thrust.coax](../../metaverse/engine/physics/thrust.coax),
+  [rigid.coax](../../metaverse/engine/physics/sim/rigid.coax) and
+  [drum.coax](../../metaverse/worlds/drum.coax); the room server in
   [coax/web/room/room.coax](../../coax/web/room/room.coax).
-- Belt 2200: [belt.coax](../../apps/metaverse-web/belt.coax) over
-  [metaverse-engine/physics/orbit.coax](../../metaverse-engine/physics/orbit.coax),
-  [spacecam.coax](../../metaverse-engine/cam/spacecam.coax) and
-  [stars.coax](../../metaverse/stars.coax);
-  [belt-lockstep.coax](../../apps/metaverse-web/belt/belt-lockstep.coax) and
-  [belt-net.coax](../../apps/metaverse-web/belt/belt-net.coax) for two players.
+- Belt 2200: [belt.coax](../../metaverse/web/belt.coax) over
+  [metaverse/engine/physics/orbit.coax](../../metaverse/engine/physics/orbit.coax),
+  [spacecam.coax](../../metaverse/engine/cam/spacecam.coax) and
+  [stars.coax](../../metaverse/worlds/stars.coax);
+  [belt-lockstep.coax](../../metaverse/web/belt/belt-lockstep.coax) and
+  [belt-net.coax](../../metaverse/web/belt/belt-net.coax) for two players.
 - The modules' checks in [space.md](../../docs/metaverse/space.md) (a dropped
   ball returns to e² of its height, a 100 m drum spun for 1 g, Tsiolkovsky
   to 0.1%); the games' checks at `--steps 2000000000`.
@@ -83,7 +83,7 @@ delta-v, propellant and time are computed, not invented.
 
 ## What it builds
 
-- Both games' rules and drawing over `metaverse-engine/`'s physics and space
+- Both games' rules and drawing over `metaverse/engine/`'s physics and space
   chapters; `metaverse/`'s space modules kept as independent references until
   the Metaverse Engine's own pass the same checks.
 

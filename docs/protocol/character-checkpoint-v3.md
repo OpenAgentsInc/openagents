@@ -3,8 +3,8 @@
 Profile 3 is profile 2 (`character-checkpoint-v2.md`) plus the character's rest,
 so a restarted or drained Everglade II room resumes a Short or Long Rest where
 it was (#13046). Schema: `proto/verse/character-checkpoint-v3.schema.json`.
-Codec: `metaverse-engine/session/character-checkpoint.coax`. Rest fields:
-`rules/srd/rest-carry.coax`.
+Codec: `metaverse/engine/session/character-checkpoint.coax`. Rest fields:
+`metaverse/rules/srd/rest-carry.coax`.
 
 ## Body
 
@@ -68,8 +68,8 @@ effects a room leaves out are the ones that belong to the world left behind: a
 zone's hold, a readied response, a helper's distraction, a command still to
 obey, natural sleep (the rest carries it) and a failed Influence. The spell the
 character concentrates on goes only when one of its own carried effects is that
-spell's. `rules/srd/aura-carry.coax` owns these rules; the turn's three numbers
-are `everglade/shared/cast-pace.coax`'s.
+spell's. `metaverse/rules/srd/aura-carry.coax` owns these rules; the turn's three numbers
+are `metaverse/everglade/shared/cast-pace.coax`'s.
 
 A profile 2 body never has `rest`, `uses` or `combat`. A profile 3 body always
 has `rest`. The ingress body has 22 members, and one more for each of `uses`

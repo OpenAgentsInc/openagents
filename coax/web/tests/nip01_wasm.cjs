@@ -2,7 +2,7 @@
 // /nip/01's built module (nip01.coax, nip01-verify.coax and the C face) run
 // as the browser host runs it: every case through the real verifier in Wasm,
 // keys and the hotbar on desktop, phone and 2x, and guard bytes untouched.
-//   node coax/web/tests/nip01_wasm.cjs apps/metaverse-web/build/nip01.wasm
+//   node coax/web/tests/nip01_wasm.cjs metaverse/web/build/nip01.wasm
 const fs=require('node:fs'),assert=require('node:assert/strict');
 (async()=>{
   const memory=new WebAssembly.Memory({initial:128,maximum:1024});

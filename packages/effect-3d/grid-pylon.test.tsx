@@ -324,7 +324,7 @@ describe("@openagentsinc/effect-3d — Grid, Monolith, Pylons & NodeGraph (#1421
     expect(outcome.vramAfter).toBe(0)
   })
 
-  it("enforces exact metaverse/grid.coax defaults and animates up to 16 floor pulseRings cleanly", async () => {
+  it("enforces exact metaverse/worlds/grid.coax defaults and animates up to 16 floor pulseRings cleanly", async () => {
     expect(GRID_MINOR_SPACING).toBe(4)
     expect(GRID_MAJOR_EVERY).toBe(6)
     expect(GRID_MAJOR_SPACING).toBe(24)

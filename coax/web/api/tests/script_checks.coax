@@ -4,14 +4,14 @@
 // stored module that is not switched off, a publish that asks about a new or growing script and goes on
 // once it is confirmed, the world's room for modules and its collection, reports, an admin's switch-off,
 // and a source compiled by the job (when SCRIPT_JOB_READY says this machine has the Wasm toolchain).
-// Every body is read through the codec the API writes it with (metaverse-engine/script/store.coax,
-// manifest.coax; a world's state through metaverse-engine/editor/world-edit.coax).
+// Every body is read through the codec the API writes it with (metaverse/engine/script/store.coax,
+// manifest.coax; a world's state through metaverse/engine/editor/world-edit.coax).
 //   API=... PGURL=... PSQL=... SIGN=... ADMIN_KEY=... OTHER_KEY=... coax/web/tool.sh coax/web/api/tests/script_checks.coax
 // tool.sh: stack-gib 1
 #load "api_harness.coax";
-#load "../../../../metaverse-engine/editor/world-edit.coax";
-#load "../../../../metaverse-engine/script/store.coax";
-#load "../../../../metaverse-engine/script/wasm-make.coax";
+#load "../../../../metaverse/engine/editor/world-edit.coax";
+#load "../../../../metaverse/engine/script/store.coax";
+#load "../../../../metaverse/engine/script/wasm-make.coax";
 
 SK_PATH :: "/api/worlds/splice-bots";
 Sk :: struct {
@@ -188,7 +188,7 @@ sk_checks :: (t: [] Ap, k: [] Sk, other: string, compiles: bool) {
   st = sk_call(t, t[0].admin_key, "POST", sk_path(p[..], "/scripts", "?name=guard"), cast(string) md[0..<dn], "");
   ap_check(t, "scripts: modules a day old that no revision names are collected to make room; the newer and the named stay", st == 200 && ap_sql(t, "SELECT count(*) || ' ' || count(*) FILTER (WHERE author = 'acct_fill') FROM verse.world_scripts", q[..]) == "4 0", ap_body(t));
   // ---- a source compiled by the job
-  src_n := fs_read("metaverse-engine/script/examples/pacer.coax", k[0].source[..]);
+  src_n := fs_read("metaverse/engine/script/examples/pacer.coax", k[0].source[..]);
   source := cast(string) k[0].source[0..<ifx src_n < 0 then 0 else src_n];
   st = sk_call(t, other, "POST", sk_path(p[..], "/scripts/compile", "?name=pacer"), source, "");
   ap_check(t, "scripts: only who may store compiles", src_n > 0 && st == 403, ap_body(t));
@@ -297,7 +297,7 @@ sk_realm_checks :: (t: [] Ap, k: [] Sk, maker: string, visitor: string, compiles
   ap_do(t, "DELETE FROM verse.script_off");
   // its maker compiles a source for it
   if compiles {
-    src_n := fs_read("metaverse-engine/script/examples/pacer.coax", k[0].source[..]);
+    src_n := fs_read("metaverse/engine/script/examples/pacer.coax", k[0].source[..]);
     st = sk_call(t, maker, "POST", sb_text_of2(p[..], world, "/scripts/compile?name=pacer"), cast(string) k[0].source[0..<ifx src_n < 0 then 0 else src_n], "");
     ap_check(t, "realm scripts: its maker compiles a source for it", src_n > 0 && st == 200 && sm_read(ap_body(t), k[0].mf[..]), ap_body(t));
   }

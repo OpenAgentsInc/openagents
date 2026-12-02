@@ -2,10 +2,10 @@
 
 > **Status: partly implemented.** Every revision path a made realm has is a
 > typed, invertible edit in one log with undo, redo and replay:
-> [metaverse-engine/editor/edit.coax](../../metaverse-engine/editor/edit.coax). Moves, turns, sizes and
+> [metaverse/engine/editor/edit.coax](../../metaverse/engine/editor/edit.coax). Moves, turns, sizes and
 > removals of any entity, and slot edits for rows, tools, setup fields,
 > lore, quests and placed things. A made realm's page
-> ([apps/metaverse-web/myrealm.coax](../../apps/metaverse-web/myrealm.coax))
+> ([metaverse/web/myrealm.coax](../../metaverse/web/myrealm.coax))
 > uses it for MOVE, UNDO and SAVE and draws turns, sizes and removals
 > (migration 0109); `openagents realm rotate|resize|remove` and `realm apply`
 > make them. The server keeps the same log: each undo step is the edit's
@@ -15,7 +15,7 @@
 > keyboard and the accessible layer (`myrealm-a11y.coax`); `openagents realm
 > redo` and the MCP tool `realm_redo` walk the server's log forward. The
 > trace below is worked by hand and run in
-> [metaverse-engine/examples/edit-a-realm.coax](../../metaverse-engine/examples/edit-a-realm.coax), debug
+> [metaverse/engine/examples/edit-a-realm.coax](../../metaverse/engine/examples/edit-a-realm.coax), debug
 > and release, with a stale edit refused. Not built yet: drag gestures for
 > turning and sizing, voice revisions and proposals as client-replayable
 > edits, the asks ledger's revert rule in Coax, and Everglade's edit mode on
@@ -51,7 +51,7 @@ gives back the very bytes it undid. An edit that changes several slots, such
 as a board row switched, is one step of several ops. Slot values live in one
 text the document and its history share, packed when it fills:
 
-<!-- source: metaverse-engine/editor/edit.coax doc -->
+<!-- source: metaverse/engine/editor/edit.coax doc -->
 ```jai
 EDITOR_KEY :: 24;       // an entity's name: "trees:3"
 EDITOR_MOVES :: 64;     // entities one document overrides (the server's limit too)
@@ -105,7 +105,7 @@ Applying an operation is refused unless what it changes is still as the
 operation says it was; that is how a stale edit is rejected, on the page and
 in the CLI's batches:
 
-<!-- source: metaverse-engine/editor/edit.coax ops -->
+<!-- source: metaverse/engine/editor/edit.coax ops -->
 ```jai
 // Apply an edit: refused unless what it changes is still as the edit says it was.
 editor_apply :: (d: [] EditorDoc, o: [] EditorOp) -> bool {
@@ -132,7 +132,7 @@ editor_inverse :: (o: EditorOp) -> EditorOp {
 Every edit a made realm has is one such operation, so one log holds them all
 (GitHub #12629):
 
-<!-- source: metaverse-engine/editor/edit.coax edits -->
+<!-- source: metaverse/engine/editor/edit.coax edits -->
 ```jai
 // The edits a made realm has, each one step with its inverse.
 editor_move :: (d: [] EditorDoc, key: string, x: int, z: int) -> bool {
@@ -191,7 +191,7 @@ Replaying the applied steps of one log onto the document it started from
 gives the same document, byte for byte in `editor_doc_text`; a replay onto a
 document that changed under it stops at the first step that no longer fits:
 
-<!-- source: metaverse-engine/editor/edit.coax replay -->
+<!-- source: metaverse/engine/editor/edit.coax replay -->
 ```jai
 // Replay: the applied steps of `from`, in order, onto `d` as steps of its own. False at the first
 // step whose before no longer matches (the document changed under it); the steps before stay.
@@ -236,7 +236,7 @@ saved state makes the page clean again.
 
 A save sends the revision the page read, every move and (to a server with migration 0109, which says `shapes 1`) every turn, size and removal:
 
-<!-- source: metaverse-engine/editor/edit.coax save -->
+<!-- source: metaverse/engine/editor/edit.coax save -->
 ```jai
 // The body of POST /api/playtest/realms/<slug>/save (proto/openagents/verse/doc/v1alpha1/realm.proto,
 // SaveRequest): the revision read, every move in metres, and every turn, size and removal. "shaped"
@@ -317,9 +317,9 @@ another way.
 ## Edit Lamp Cove
 
 The program is
-[metaverse-engine/examples/edit-a-realm.coax](../../metaverse-engine/examples/edit-a-realm.coax):
+[metaverse/engine/examples/edit-a-realm.coax](../../metaverse/engine/examples/edit-a-realm.coax):
 
-<!-- source: metaverse-engine/examples/edit-a-realm.coax example -->
+<!-- source: metaverse/engine/examples/edit-a-realm.coax example -->
 ```jai
 #load "../editor/doc.coax";
 #import "Basic";
@@ -371,7 +371,7 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run metaverse-engine/examples/edit-a-realm.coax
+coax/bin/coax run metaverse/engine/examples/edit-a-realm.coax
 ```
 
 ```text
@@ -452,9 +452,9 @@ shortened to PUT HERE.
 
 ## Checks
 
-- `coax/bin/coax run metaverse-engine/examples/edit-a-realm.coax` (in the book's
+- `coax/bin/coax run metaverse/engine/examples/edit-a-realm.coax` (in the book's
   `--coax` runs, debug and release): the worked trace above.
-- `coax/bin/coax test metaverse-engine/editor/edit.coax --library`: a move, its undo and
+- `coax/bin/coax test metaverse/engine/editor/edit.coax --library`: a move, its undo and
   redo; an undo of a second move puts back the first; an edit whose entity
   moved since is refused; apply then inverse restores the document; saved is
   a state of the log; the log and the document keep their limits; the save's
@@ -466,7 +466,7 @@ shortened to PUT HERE.
   `PIN_SQL=coax/web/api/tests/realm_shapes.sql`: the server's side of shapes
   (bounds, a save keeps them, refusals change nothing, visitors, forks and
   undo carry them).
-- `coax/bin/coax test apps/metaverse-web/myrealm.coax`: MOVE moves only
+- `coax/bin/coax test metaverse/web/myrealm.coax`: MOVE moves only
   the picked thing's pieces and UNDO restores every piece; a rock, a prop, a
   building and a lantern each move with their solids and lights; a big thing
   is refused where any of it would stand in a rock or off the ground; unsaved
@@ -511,13 +511,13 @@ shortened to PUT HERE.
   checked against: for each row an ask changed, put back `before` only if
   the row still holds the ask's `after`.
 - Everglade's own edit mode
-  (`apps/metaverse-web/old/v1/everglade-edit.coax`) on the same log.
+  (`metaverse/web/old/v1/everglade-edit.coax`) on the same log.
 - Moving figures and animals.
 
 The older edit layer is documented in
 [docs/metaverse/realm-edit.md](../../docs/metaverse/realm-edit.md): who may edit
 (`verse.edit_role`, `0050_realm_edit.sql`), its routes and how DELETE cleans
-up, with the shared layer in [metaverse/edit/edit.coax](../../metaverse/edit/edit.coax).
+up, with the shared layer in [metaverse/worlds/edit/edit.coax](../../metaverse/worlds/edit/edit.coax).
 
 ## Dependencies
 
@@ -528,4 +528,4 @@ up, with the shared layer in [metaverse/edit/edit.coax](../../metaverse/edit/edi
 
 ## Declared-state adoption (#12991)
 
-EDITOR is an explicit, fenced paid-step event applying only the declared reset masks. State Lab adopts it; the general forge editing/undo document remains its existing adapter. Editor previews cannot publish half of a selected resource cut. See [the runtime guide](../../metaverse-engine/state/README.md) and [qualification](../../docs/verification/declared-state-12991/README.md). This addition does not promote the chapter’s remaining teaching or qualification scope.
+EDITOR is an explicit, fenced paid-step event applying only the declared reset masks. State Lab adopts it; the general forge editing/undo document remains its existing adapter. Editor previews cannot publish half of a selected resource cut. See [the runtime guide](../../metaverse/engine/state/README.md) and [qualification](../../docs/verification/declared-state-12991/README.md). This addition does not promote the chapter’s remaining teaching or qualification scope.

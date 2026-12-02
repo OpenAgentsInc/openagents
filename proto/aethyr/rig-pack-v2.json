@@ -1,8 +1,8 @@
 {
   "identity": "rig-pack-v2",
-  "check": "coax/web/tool.sh metaverse-engine/tools/rig-pack-profile.coax proto/aethyr/rig-pack-v2.json",
-  "codec": "metaverse-engine/anim/rig-pack.coax",
-  "carried_by": "the rig entry (kind 7, at most one, after the sounds) of an asset pack (asset-pack-v2); written by everglade/model/tools/rig-pack.coax",
+  "check": "coax/web/tool.sh metaverse/engine/tools/rig-pack-profile.coax proto/aethyr/rig-pack-v2.json",
+  "codec": "metaverse/engine/anim/rig-pack.coax",
+  "carried_by": "the rig entry (kind 7, at most one, after the sounds) of an asset pack (asset-pack-v2); written by metaverse/everglade/model/tools/rig-pack.coax",
   "magic": "VRG1",
   "version": 2,
   "byte_order": "little endian",
@@ -20,7 +20,7 @@
   "component_scale": 32767,
   "previous": "rig-pack-v1 (proto/aethyr/rig-pack-v1.json): version 1, a rotation key as five floats; the codec reads both and hands a reader the same five floats a key",
   "rotation_key": "seconds (f32), then x | y << 16 (u32), then z | w << 16 (u32); a component is a signed 16-bit whole number c, read as c / 32767; -32768 is refused",
-  "error": "a component written from a value in -1 to 1 reads back within 0.0000154 of it (half of 1 / 32767, and a float's rounding); a key's seconds read back exactly. For a unit rotation that is at most 0.000062 radians (0.0035 degrees) a key. everglade/model/tools/rig-pack.coax holds Everglade's rigs to it, and every posed joint to within half a millimetre of the float keys' pose.",
+  "error": "a component written from a value in -1 to 1 reads back within 0.0000154 of it (half of 1 / 32767, and a float's rounding); a key's seconds read back exactly. For a unit rotation that is at most 0.000062 radians (0.0035 degrees) a key. metaverse/everglade/model/tools/rig-pack.coax holds Everglade's rigs to it, and every posed joint to within half a millimetre of the float keys' pose.",
   "rules": [
     "the rows follow the header; the sets follow the rows with no gap, in row order, and the last ends the file",
     "a set's bytes are exactly its parts' words, four bytes a word",
@@ -131,7 +131,7 @@
   "fixtures": [
     {
       "name": "two_sets",
-      "source": "metaverse-engine/tools/rig-pack-profile.coax sample 2: floats a ramp by quarters from (part + 16 * set), each track the whole of its keys, a rotation key's components ((7919 w) mod 65535 - 32767) / 32767 for its float number w",
+      "source": "metaverse/engine/tools/rig-pack-profile.coax sample 2: floats a ramp by quarters from (part + 16 * set), each track the whole of its keys, a rotation key's components ((7919 w) mod 65535 - 32767) / 32767 for its float number w",
       "sets": [
         {
           "name": "a",

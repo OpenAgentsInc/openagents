@@ -35,23 +35,23 @@ keeps its state.
 
 | Area | State | Where |
 |---|---|---|
-| Live channel | **Partial.** `serve` rebuilds on change and pushes over the `/coaxial/live` WebSocket: `wasm` swaps the engine, `wgsl` swaps shaders, `page` reloads, `error` keeps the last good engine. It watches only the top level of the app and host folders (`MAX_WATCH 256`), not shared code in `metaverse-engine/` or `components/`, packs or textures | `coax/web/serve.c`, `coax/web/host.js` `live()` |
-| Outside edits on a page | **Exists for Splice (E4, #13413).** A page reads its lane's document once, then takes each saved edit in order through its edit log; the dev server answers the world's routes and tells every tab when it was written | `metaverse-engine/editor/world-follow.coax`, `metaverse/splice-bots/world.coax`, `metaverse/splice-bots/tools/world-local.coax`, `coax/web/world-tabs.coax` |
+| Live channel | **Partial.** `serve` rebuilds on change and pushes over the `/coaxial/live` WebSocket: `wasm` swaps the engine, `wgsl` swaps shaders, `page` reloads, `error` keeps the last good engine. It watches only the top level of the app and host folders (`MAX_WATCH 256`), not shared code in `metaverse/engine/` or `components/`, packs or textures | `coax/web/serve.c`, `coax/web/host.js` `live()` |
+| Outside edits on a page | **Exists for Splice (E4, #13413).** A page reads its lane's document once, then takes each saved edit in order through its edit log; the dev server answers the world's routes and tells every tab when it was written | `metaverse/engine/editor/world-follow.coax`, `metaverse/worlds/splice-bots/world.coax`, `metaverse/worlds/splice-bots/tools/world-local.coax`, `coax/web/world-tabs.coax` |
 | Rebuild time | **Good.** A one-line edit is running in about 2.5 s (resident and incremental compiler, #13138, #13142); a dev engine build takes 118-135 ms; type errors show in 0.63 s | `books/coax/ch46-resident-compilation.md` |
 | State across a code reload | **Good on the dev server (#13411).** A development module carries its state's field table. A reload that changes the state's layout keeps every field both layouts name, starts new fields from their defaults and names the new and dropped fields in the dev note. Not built: declared migrations (a renamed field) and a rollback when the first frame traps | `coax/web/state-keep.js`, `host.js` `loadEngine`, `books/metaverse-engine/ch082-change-code-while-it-runs.md` |
 | One function swapped live | **Experiment.** `door_ease` only, 900 ms from edit to running | `coax/web/fast-edit.*` |
 | Agents drive and see | **Exists, no edits.** `coax drive`: `tree`, `state`, `tap`, `type`, `walk-to`, `use`, `clock`, `screenshot`, `logs`, `perf`. It serves `--static`, so it has no live channel, and it has no edit verbs | `coax/web/drive.coax`, `docs/metaverse/agent-clock.md` |
-| The scene model | **Partial.** The World (entities, columns, systems, spatial index) is used only by Splice's edit layer. A World saves and loads whole, and a world has an ID, a document, fenced edits and dev and live revisions (E3, #13412). No prefabs | `metaverse-engine/core/world.coax`, `metaverse-engine/editor/world-doc.coax`, `world-edit.coax`, `world-live.coax`, `coax/web/api/worlds.c` |
-| Typed edits, undo and redo | **Exists** | `metaverse-engine/editor/edit.coax` |
-| Content tables | **Exists, CLI only.** The editor isn't reachable from a page; the page doesn't load the tables yet (#13381) | `metaverse-engine/content/tables.coax`, `metaverse-engine/editor/content-edit.coax` |
-| Picking | **Partial.** `query_ray` exists; every editor picks its own way (Everglade by 56 px screen distance) | `metaverse-engine/physics/query.coax` |
+| The scene model | **Partial.** The World (entities, columns, systems, spatial index) is used only by Splice's edit layer. A World saves and loads whole, and a world has an ID, a document, fenced edits and dev and live revisions (E3, #13412). No prefabs | `metaverse/engine/core/world.coax`, `metaverse/engine/editor/world-doc.coax`, `world-edit.coax`, `world-live.coax`, `coax/web/api/worlds.c` |
+| Typed edits, undo and redo | **Exists** | `metaverse/engine/editor/edit.coax` |
+| Content tables | **Exists, CLI only.** The editor isn't reachable from a page; the page doesn't load the tables yet (#13381) | `metaverse/engine/content/tables.coax`, `metaverse/engine/editor/content-edit.coax` |
+| Picking | **Partial.** `query_ray` exists; every editor picks its own way (Everglade by 56 px screen distance) | `metaverse/engine/physics/query.coax` |
 | Gizmos, outliner, inspector, fly camera, snapping, asset browser, play/simulate | **Missing** | — |
-| In-world editors | **Three in the shell, one separate.** Splice's layer and WorldBuilder run in the editor shell (E13, #13422). Every realm with a board does too (#13478, #13506): its switches, its visitors' tools and its placed things are edits of the realm's world, with one undo log; a placed thing's ID is its place in the realm's list, which only grows ([world-edit-v1.md](../protocol/world-edit-v1.md), "Placed things"). The realm edit layer keeps only what has no world edit (asks, proposals, lore, quests, voice, YOUR COMPUTER, YOUR AGENT). Everglade admin EDIT is still its own | `metaverse/splice-bots/world.coax`, `worldbuilder-world.coax`, `everglade-edit.coax`, `metaverse/edit/` |
-| Programmatic building | **Exists for worlds with an ID (E6, #13415).** The edit verbs are rows of `REALM_COMMANDS`: `realm world`, `world-place`, `world-move` and the rest, each also a `realm_*` MCP tool and a `coax drive` verb. There is no second `world_*` family. Every row has an effect and an approval rule, and answers one result shape | `apps/cli/commands.coax`, `realm-world.coax`, `metaverse-engine/editor/op-result.coax`, `coax/web/drive.coax` |
-| Code changes from a browser | **Exists on the dev server** (E12, #13421): the editor's Code pane opens and saves the realm's own sources, and the dev server checks and rebuilds them. A deployed page has no such path | `coax/web/serve.c`, `metaverse-engine/editor/code-wire.coax` |
-| Agents in `/chat` | **Exists.** Claude Code, Codex, Antigravity and Microcoder through the local Coder | `apps/metaverse-web/chat-web.coax`, `coder/tui/mcp_http.coax` |
+| In-world editors | **Three in the shell, one separate.** Splice's layer and WorldBuilder run in the editor shell (E13, #13422). Every realm with a board does too (#13478, #13506): its switches, its visitors' tools and its placed things are edits of the realm's world, with one undo log; a placed thing's ID is its place in the realm's list, which only grows ([world-edit-v1.md](../protocol/world-edit-v1.md), "Placed things"). The realm edit layer keeps only what has no world edit (asks, proposals, lore, quests, voice, YOUR COMPUTER, YOUR AGENT). Everglade admin EDIT is still its own | `metaverse/worlds/splice-bots/world.coax`, `worldbuilder-world.coax`, `everglade-edit.coax`, `metaverse/worlds/edit/` |
+| Programmatic building | **Exists for worlds with an ID (E6, #13415).** The edit verbs are rows of `REALM_COMMANDS`: `realm world`, `world-place`, `world-move` and the rest, each also a `realm_*` MCP tool and a `coax drive` verb. There is no second `world_*` family. Every row has an effect and an approval rule, and answers one result shape | `apps/cli/commands.coax`, `realm-world.coax`, `metaverse/engine/editor/op-result.coax`, `coax/web/drive.coax` |
+| Code changes from a browser | **Exists on the dev server** (E12, #13421): the editor's Code pane opens and saves the realm's own sources, and the dev server checks and rebuilds them. A deployed page has no such path | `coax/web/serve.c`, `metaverse/engine/editor/code-wire.coax` |
+| Agents in `/chat` | **Exists.** Claude Code, Codex, Antigravity and Microcoder through the local Coder | `metaverse/web/chat-web.coax`, `coder/tui/mcp_http.coax` |
 | UI components | **Exist.** The frames set (frame, text, button, field, select, card, row, header, menu, notice, composer, tool call, code block), skinned by `mono.coax`, drawn by the browser through `dom.coax`: real text, Find, selection and screen readers | `components/kit/frames.coax`, `components/skin/mono.coax`, `components/backend/dom.coax` |
-| Retained rendering | **Splice's layer only.** Shared retained rendering is P6.1 (#13303) | `metaverse/splice-bots/layer-draw.coax` |
+| Retained rendering | **Splice's layer only.** Shared retained rendering is P6.1 (#13303) | `metaverse/worlds/splice-bots/layer-draw.coax` |
 
 ## What the sessions teach
 
@@ -80,11 +80,11 @@ keeps its state.
 
 ### One World, one edit log, one wire
 
-- **The scene is the World** (`metaverse-engine/core/world.coax`). The editor
+- **The scene is the World** (`metaverse/engine/core/world.coax`). The editor
   edits entities and their columns: transform, kind (a content ID), collider
   and the realm's own columns. Content rows (pieces, landmarks, creatures,
   spawns) are edited through the content tables.
-- **Every change is a typed edit** in `metaverse-engine/editor/edit.coax`'s log,
+- **Every change is a typed edit** in `metaverse/engine/editor/edit.coax`'s log,
   with its inverse: spawn, despawn, set a column, move, rotate, scale, set a
   content cell, paint or shape terrain. An edit is a domain event
   (`proto/registry.json`, owned by realm-authoring) with one wire shape,
@@ -132,7 +132,7 @@ not a flat folder scan.
 
   New component kinds go into the kit, never into the editor.
 - **As built (E7, #13416):** the shell is a module of its own,
-  `metaverse-engine/editor/shell.coax`, built as `editor-shell.wasm`. The
+  `metaverse/engine/editor/shell.coax`, built as `editor-shell.wasm`. The
   page's host (`coax/web/host.js`) opens it over the canvas with
   `coax/web/dom-host.js` and carries bytes between the two:
   - the page tells the shell what its world holds, as `editor.model.v1`
@@ -154,7 +154,7 @@ not a flat folder scan.
   host, so it is the same conversation, components and agents as `/chat`.
   `?edit=agent` opens the editor with the foot open. A local agent's edits
   through the realm commands show in the open editor as any outside edit does.
-  On a dev server the one command (`coax/web/serve.sh apps/metaverse-web`)
+  On a dev server the one command (`coax/web/serve.sh metaverse/web`)
   starts the local API and Coder's local side, so the foot answers with
   Gemini and, when Claude Code is ready on the machine, lists it beside
   Gemini with no setup (#13463, #13465). Settings, This machine, turns the
@@ -181,7 +181,7 @@ not a flat folder scan.
   - a fly camera;
   - play, pause and step on the agent clock;
   - "simulate", which runs the World without the player.
-- **As built (E8, #13417):** `metaverse-engine/editor/viewport.coax` is the
+- **As built (E8, #13417):** `metaverse/engine/editor/viewport.coax` is the
   one module of the viewport's tools. A realm keeps one `Viewport`, gives it
   the pointer while a tool is picked, and reads back the selection, the edit a
   drag made and the view.
@@ -198,15 +198,15 @@ not a flat folder scan.
   The shell's strip picks the tool, the grid and the rest, and Add places a
   new thing at "here". `coax drive` taps and drags at points of the page
   (`tap X Y`, `drag X0 Y0 X1 Y1`). Splice is the first realm
-  (`metaverse/splice-bots/world.coax`, `spv_*`).
+  (`metaverse/worlds/splice-bots/world.coax`, `spv_*`).
 - **As built (E10, #13419):** where a realm names the table its kinds are
   rows of, the inspector shows the selected thing's content row as fields. A
   changed cell is a `cell` edit of the world's one log, checked by the server
-  through `metaverse-engine/editor/content-edit.coax` and the realm's own
+  through `metaverse/engine/editor/content-edit.coax` and the realm's own
   rules, and saved with the lane's tables. Pages carry the event out in
   place. Splice is the first realm
   ([the cell edit](../protocol/world-edit-v1.md)).
-- **As built (E5, #13414):** `metaverse-engine/editor/place.coax` is the one
+- **As built (E5, #13414):** `metaverse/engine/editor/place.coax` is the one
   placement planner: an anchor, a side as the camera sees it, a spread over a
   disc or a ring, and one thing nudged to where nothing stands. It asks a
   catalogue one thing of a kind (its footprint and whether it grows).
@@ -218,7 +218,7 @@ not a flat folder scan.
   templates after the kinds and places several of a kind spread out.
 - **Assets:** an asset browser over the realm's pack and the shared kits.
   Drop a glTF, PNG or audio file to add it: it is packed with a declared
-  licence (`metaverse-engine/editor/pack.coax`) and appears in the browser.
+  licence (`metaverse/engine/editor/pack.coax`) and appears in the browser.
 - **As built (E11, #13420):** a file dropped on the editor becomes an entry
   of the world's import pack, and an imported mesh is a kind to place. The
   dev server takes the file in one request. The API takes it by a direct
@@ -227,7 +227,7 @@ not a flat folder scan.
 
   ![The Assets pane beside a placed imported mesh](shots/2026-11-13-e11-asset-import.png)
 
-  - **The importer.** `metaverse-engine/editor/pack-import.coax` (`pi_import`)
+  - **The importer.** `metaverse/engine/editor/pack-import.coax` (`pi_import`)
     reads a glTF binary's triangles through its nodes' transforms, a PNG and
     a WAV, Ogg or MP3 file, and writes the pack through the existing writer
     (`pack_write`), then reads it back (`pack_read`) before it answers. A
@@ -238,7 +238,7 @@ not a flat folder scan.
     the licences an import may declare (CC0 1.0, CC BY 4.0, CC BY-SA 4.0,
     chosen by number, never typed) and the limits. Splice's are a 512 KB
     file, a 1,024 KB pack, 4,000 triangles a mesh and 1,024 texels a side
-    (`metaverse/splice-bots/pieces.coax`, `sp_import_limits`). Each refusal names
+    (`metaverse/worlds/splice-bots/pieces.coax`, `sp_import_limits`). Each refusal names
     the file in words.
   - **A pack-mesh kind.** A row of Splice's `pieces` table whose `kit` is
     `pack/NAME` draws that mesh from the world's import pack. The page takes
@@ -249,7 +249,7 @@ not a flat folder scan.
   - **The dev route.** `GET` and `POST /api/worlds/ID/assets` and
     `GET .../assets/pack` on `coax serve` (`world.assets.v1`,
     `world.asset.import.v1`). The pack and each dropped file are kept by
-    content hash under `apps/metaverse-web/build/.worlds/`. A saved import
+    content hash under `metaverse/web/build/.worlds/`. A saved import
     is told to every tab as the live channel's `asset` message, and each tab
     fetches the pack again by that hash (E1).
   - **The pane.** The shell's Assets button opens a right pane: the pack
@@ -275,7 +275,7 @@ not a flat folder scan.
   private bucket `openagentsgemini-project-drops`, the API's own identity and
   the upload opener in `coax/web/api/drops.c` that the project drops use.
   The importer, its limits and its words are the dev server's: both call
-  `metaverse/splice-bots/world-assets.coax`.
+  `metaverse/worlds/splice-bots/world-assets.coax`.
 
   1. **The file is named before it is sent.** The page sends
      `POST /api/worlds/ID/assets` with the licence, the file's size and name,
@@ -373,7 +373,7 @@ not a flat folder scan.
     module and the live channel swaps the engine with its state kept (E1,
     E2): 1.9 s from Save to the new engine on Splice. A failed build keeps
     the last good engine running.
-  - **Shaders.** `metaverse/splice-bots/gpu/splice.coax`, the Coax that writes
+  - **Shaders.** `metaverse/worlds/splice-bots/gpu/splice.coax`, the Coax that writes
     Splice's WGSL, is in the list. Saving it writes the WGSL again and the
     live channel swaps the shaders.
   - **Not built:** the paired Coder for a deployed page, and a hosted build
@@ -396,7 +396,7 @@ not a flat folder scan.
   takes a switch as a `cell` edit, which the realm's own SQL carries out, with
   undo, redo and one event a switch
   ([the rules](../protocol/world-edit-v1.md#a-realms-world)). The realm pages
-  do not open the shell yet: they still edit through `metaverse/edit/edit.coax`
+  do not open the shell yet: they still edit through `metaverse/worlds/edit/edit.coax`
   and `/api/playtest/realms/SLUG/...`.
 
 - **As built (E13, #13422): WorldBuilder in the shell.** `/create-world?edit`
@@ -404,7 +404,7 @@ not a flat folder scan.
   world is the visitor's own, kept in their browser.
   - **Its world is behind `world.edit.v1`.** Every edit of a thing and every
     dab of a brush is a typed edit, checked by the page's own Coax
-    (`apps/metaverse-web/worldbuilder/worldbuilder-world.coax`) and carried out on the
+    (`metaverse/web/worldbuilder/worldbuilder-world.coax`) and carried out on the
     engine's edit log. No server holds the world, so there is no route: the
     same codec, the same batch and the same fence by revision, on the page
     ([the rules](../protocol/world-edit-v1.md#worldbuilders-world)). The
@@ -472,9 +472,9 @@ you watch it in the editor.
 - **Movement is data.** Each actor has a plan for each time of day: stand,
   dance, sleep, guard, patrol, wander or follow; its route, speed and notice
   range; and what it does on noticing you (chase, call, flee, ignore). The
-  rules run with no model call (`metaverse-engine/ai/npc-plan.coax`,
+  rules run with no model call (`metaverse/engine/ai/npc-plan.coax`,
   `ai/plan.coax`). Splice's old fixed movement is the shipped plans, so play is
-  unchanged ([the tables](../../metaverse/splice-bots/README.md#foes-plans)).
+  unchanged ([the tables](../../metaverse/worlds/splice-bots/README.md#foes-plans)).
 - **Plans are cells of the world's content tables,** so they go through
   `world.edit.v1` with the server's checks, undo and revisions. A route out of
   the mine, of the wrong shape for its DO, or through a wall is refused in
@@ -492,7 +492,7 @@ you watch it in the editor.
   notice ring; the HUD's phase chips follow the editor's time. Simulate runs
   the foes with nobody there for them to see.
 - **Outcome replay** checks plans and the clock in the live World and in the
-  saved tables (`metaverse/splice-bots/replay.coax`, `PR_PLAN`, `PR_CLOCK`). A kept
+  saved tables (`metaverse/worlds/splice-bots/replay.coax`, `PR_PLAN`, `PR_CLOCK`). A kept
   world earns a probe for each plan, and each broken variant fails them.
 - **Scripted run:** `docs/editor/acceptance/foes-run.ops` (README, "Foes").
 
@@ -592,8 +592,8 @@ one lane, so **Run it** reaches everyone in the realm at once. The first run
 of a script, or a new version that may do more, asks first: the pane says
 what it adds, and **Run with these** runs it with your yes. A script drives
 your characters only; with none placed, the pane says so. The realm's page
-runs the script itself (`apps/metaverse-web/myrealm.coax`, with
-`metaverse/edit/realm-page.coax` following the world).
+runs the script itself (`metaverse/web/myrealm.coax`, with
+`metaverse/worlds/edit/realm-page.coax` following the world).
 
 1. **Start from plans.** The pane's first line says so and links to the
    Actors list. Use a script only for what a plan cannot say.
@@ -637,7 +637,7 @@ runs the script itself (`apps/metaverse-web/myrealm.coax`, with
 | Builds an author may ask for in a day | 100 |
 | Reports an account may send in a day | 20 |
 
-The pane is `metaverse-engine/editor/shell-scripts.coax`, with its checks in
+The pane is `metaverse/engine/editor/shell-scripts.coax`, with its checks in
 `shell-scripts-checks.coax`. The model's `scripts`, `sk` and `s` lines carry
 the rows ([editor-model-v1.md](../protocol/editor-model-v1.md)). On the dev
 server the local API compiles only when the server is started with the job
@@ -666,7 +666,7 @@ is slice 3, E4 is slice 4 and E9 is slices 5-6.
 | E2 | Code reload keeps the game's state, migrating field by field (the ch082 design) | #13411 |
 | E3 | A world document: id, save and load of a World, revisions, fenced edits, `proto/world/edit-v1` and its codec | #13412 |
 | E4 | Pages apply outside edits from the live channel or the API's events | #13413 |
-| E5 | One placement planner (`metaverse-engine/editor/place.coax`) and prefabs: a saved group of entities as a template row | #13414 |
+| E5 | One placement planner (`metaverse/engine/editor/place.coax`) and prefabs: a saved group of entities as a template row | #13414 |
 | E6 | `openagents world` CLI and `world_*` MCP tools; `coax drive` edit verbs and a live mode | #13415 |
 | E7 | The editor shell on `?edit`, built from the `/chat` components: outliner, inspector, toolbar, notices | #13416 |
 | E8 | Viewport tools: ray picking, gizmos, snapping, fly camera, play, pause, step, simulate | #13417 |

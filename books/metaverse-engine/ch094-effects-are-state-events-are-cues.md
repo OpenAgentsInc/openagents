@@ -4,8 +4,8 @@
 > Wind Wall, Wall of Stone) is drawn only from its server entity, and its
 > cast event is a cue (#12775, commit 26b09b5e11). The wire carries effects as
 > `WK_EFFECT` rows with their cause, `T0` and `DUR` in
-> [`everglade/shared/everglade-wire.coax`](../../everglade/shared/everglade-wire.coax),
-> emitted by [`everglade/server/send.coax`](../../everglade/server/send.coax)
+> [`metaverse/everglade/shared/everglade-wire.coax`](../../metaverse/everglade/shared/everglade-wire.coax),
+> emitted by [`metaverse/everglade/server/send.coax`](../../metaverse/everglade/server/send.coax)
 > and interest-filtered in [`coax/web/room/room-blocks.coax`](../../coax/web/room/room-blocks.coax),
 > so a room shows `HELD · HOLD PERSON` with its seconds left (commit
 > 3370a41ddc). Your own lasting abilities show at your press and take the
@@ -52,12 +52,12 @@ Zones and walls are already entities (`WK_ZONE`, `WK_STONE`) and get `T0`
 and `DUR` too.
 
 **Everything shown is derived.** Each frame the page fills one status state
-from the `WK_EFFECT` entity table (`everglade/shared/everglade-wire.coax`,
-`everglade/server/send.coax`). The status lines, the rings on every body, the
+from the `WK_EFFECT` entity table (`metaverse/everglade/shared/everglade-wire.coax`,
+`metaverse/everglade/server/send.coax`). The status lines, the rings on every body, the
 particles and the hotbar read only that state. The retired v1 record below
 illustrates the original derived status layout:
 
-<!-- historical excerpt: apps/metaverse-web/old/v1/everglade-status.coax status-effect -->
+<!-- historical excerpt: metaverse/web/old/v1/everglade-status.coax status-effect -->
 ```jai
 // An effect on a body: WHO (ST_YOU, or a TGT code: 1000 + SS a seat, 0-999 a watch actor, 2000 + EID a
 // creature), its condition bits (WC_*), the spell that made it (ST_*; -1 not said) and its seconds left (-1 held up, or not said).

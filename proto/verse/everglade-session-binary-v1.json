@@ -2,7 +2,7 @@
   "identity": "everglade-session-binary-v1",
   "check": "coax/web/tool.sh coax/web/room/wire-table-profile.coax proto/verse/everglade-session-binary-v1.json",
   "spec": "docs/protocol/everglade-session-binary-v1.md",
-  "codec": "everglade/shared/wire-table.coax",
+  "codec": "metaverse/everglade/shared/wire-table.coax",
   "generated": "by the check with --write, from the codec's table WT; do not edit",
   "text": "everglade-session-v7, the same table as text (wt_bin, wt_text)",
   "hello_flag": 16,

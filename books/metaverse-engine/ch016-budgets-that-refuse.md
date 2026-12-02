@@ -1,18 +1,18 @@
 # 16. Budgets that refuse
 
 > **Status: partly implemented.** Engine-core task: `ec-budget` (#12609).
-> The module is [metaverse-engine/core/budget.coax](../../metaverse-engine/core/budget.coax). Every realm declares a
+> The module is [metaverse/engine/core/budget.coax](../../metaverse/engine/core/budget.coax). Every realm declares a
 > frame budget beside its state and has a check that draws its frames at
 > three screen sizes and fails when any frame passes the budget.
-> Content-hashed asset identity is [metaverse-engine/core/assets.coax](../../metaverse-engine/core/assets.coax);
-> the shared [pack reader](../../metaverse-engine/editor/pack.coax) uses its admission gate.
+> Content-hashed asset identity is [metaverse/engine/core/assets.coax](../../metaverse/engine/core/assets.coax);
+> the shared [pack reader](../../metaverse/engine/editor/pack.coax) uses its admission gate.
 > A bounded resource-cost streaming consumer has separate qualification.
 
 The resource-cost companion work for #12990 adds
-[source-derived plans](../../metaverse-engine/world/resource-cost.coax),
-[RCM1 manifests](../../metaverse-engine/world/resource-manifest.coax) and
-[named admission](../../metaverse-engine/world/resource-admission.coax) around existing host
-tickets. The small [codec example](../../metaverse-engine/examples/resource-cost-parity.coax)
+[source-derived plans](../../metaverse/engine/world/resource-cost.coax),
+[RCM1 manifests](../../metaverse/engine/world/resource-manifest.coax) and
+[named admission](../../metaverse/engine/world/resource-admission.coax) around existing host
+tickets. The small [codec example](../../metaverse/engine/examples/resource-cost-parity.coax)
 runs natively and in browser Wasm. A separate actual 768 m corridor
 consumer adopts the resource owners, records physical allocations and
 compares canonical state after every paid step in native CPU replay. Its
@@ -50,21 +50,21 @@ the old effect before a newer generation, and refuses old callbacks without
 touching current storage or pixels. Its accepted histories replay every
 paid step through CPU codecs on both tiers.
 
-Physical admission now has a checked [backing-budget primitive](../../metaverse-engine/host/backing-budget.md)
+Physical admission now has a checked [backing-budget primitive](../../metaverse/engine/host/backing-budget.md)
 and an additive Vulkan factory callback before `vkAllocateMemory`. It charges
 actual SDK requirement sizes through existing inbox leases and retains those
 leases through cleanup/destruction. The [component record](../../docs/verification/aethyr-streaming-12990/walk-native-backing-gate.md)
 qualifies the policy and SDK ordering. The corridor now adopts
-[device-bound allocation plans](../../metaverse-engine/host/native-backing.md) for resources,
+[device-bound allocation plans](../../metaverse/engine/host/native-backing.md) for resources,
 staging, renderer targets and readback, with reservation/allocation histories
 checked separately and replayed on the CPU. Browser transport/container
 planning is qualified separately below; complete chapter teaching remains open.
 
-The [transport companion](../../metaverse-engine/host/transport-manifest.md) now derives complete
+The [transport companion](../../metaverse/engine/host/transport-manifest.md) now derives complete
 container costs around the payload. The shared loader prepays known raw/public
 operations before constructing a reader or fetching; two tickets reserve
 atomically and survive pending cancellation and borrowers. Its
-[small executable example](../../metaverse-engine/examples/transport-cost-parity.coax) compares
+[small executable example](../../metaverse/engine/examples/transport-cost-parity.coax) compares
 64 native/Wasm words, including original page leases and final release.
 The [HTP1 adoption record](../../docs/verification/aethyr-streaming-12990/walk-transport-binding.md)
 now qualifies complete packed/raw source binding and per-owner reader/array
@@ -72,7 +72,7 @@ allocation histories in that actual corridor. Original tickets remain held
 until SDK join, and an independent oracle reconstructs the page peaks.
 The additive [diagnostic/capture record](../../docs/verification/aethyr-streaming-12990/walk-diagnostic-capture.md)
 qualifies safe trace exhaustion, prepaid capture temporaries and compiler-input
-extent reporting. The [adoption inventory](../../metaverse-engine/host/stream-adoption.md) names
+extent reporting. The [adoption inventory](../../metaverse/engine/host/stream-adoption.md) names
 remaining adapters and memory outside explicit engine ownership. This bounded
 profile does not promote the chapter's complete teaching status.
 
@@ -99,7 +99,7 @@ dropped 3,318 vertices, about 550 quads, every swarm frame. The buffer is now
 
 ## The declaration
 
-<!-- source: metaverse-engine/core/budget.coax declare -->
+<!-- source: metaverse/engine/core/budget.coax declare -->
 ```jai
 BUDGET_STEPS :: 0;      // fixed simulation steps one frame runs
 BUDGET_VERTICES :: 1;   // vertices one frame writes
@@ -146,7 +146,7 @@ also refuses a limit below zero.
 
 ## The meter
 
-<!-- source: metaverse-engine/core/budget.coax meter -->
+<!-- source: metaverse/engine/core/budget.coax meter -->
 ```jai
 // The first take a meter refused: in which frame, of what kind (BUDGET_NONE for one that isn't
 // a kind), how much was asked, and how much of the limit that frame had used.
@@ -213,7 +213,7 @@ refused.
 
 ## Measuring a frame
 
-<!-- source: metaverse-engine/core/budget.coax measure -->
+<!-- source: metaverse/engine/core/budget.coax measure -->
 ```jai
 // The screens a realm's budget check draws at: a laptop at 1440 by 900 CSS pixels, the same at
 // twice the density, and a phone at 390 by 844 at three times.
@@ -254,7 +254,7 @@ at 390 by 844 CSS pixels at three. The checks run at compile time, where a
 Grid frame costs millions of evaluation steps, so each check draws three
 frames a screen, the last one 0.1 s long. The Garden's:
 
-<!-- source: apps/metaverse-web/garden.coax budget -->
+<!-- source: metaverse/web/garden.coax budget -->
 ```jai
 GARDEN_BUDGET :: FrameBudget.{steps = 8, vertices = 4000, draws = DRAWS, bytes = 917504};
 
@@ -296,10 +296,10 @@ declares 30. Work these out by hand:
 5. **Five quads again.** 30 vertices fit. The check still fails: one frame
    of four was over.
 
-The example [metaverse-engine/examples/budget-a-frame.coax](../../metaverse-engine/examples/budget-a-frame.coax)
+The example [metaverse/engine/examples/budget-a-frame.coax](../../metaverse/engine/examples/budget-a-frame.coax)
 runs the same frames:
 
-<!-- source: metaverse-engine/examples/budget-a-frame.coax example -->
+<!-- source: metaverse/engine/examples/budget-a-frame.coax example -->
 ```jai
 #load "../core/budget.coax";
 #import "Basic";
@@ -328,7 +328,7 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run metaverse-engine/examples/budget-a-frame.coax
+coax/bin/coax run metaverse/engine/examples/budget-a-frame.coax
 ```
 
 ```text
@@ -397,10 +397,10 @@ refuses past its limit the same way: whole, with the reason kept.
 
 | Module | Limit | Past it |
 | --- | ---: | --- |
-| [metaverse-engine/render/shade/material.coax](../../metaverse-engine/render/shade/material.coax) | 256 materials in a realm's table | `material_admit` refuses the whole table (`MATERIAL_TABLE`) |
-| [metaverse-engine/render/shade/light.coax](../../metaverse-engine/render/shade/light.coax) | 16 local lights a frame | `light_local_add` refuses the light and counts it |
-| [metaverse-engine/anim/pose.coax](../../metaverse-engine/anim/pose.coax), [metaverse-engine/anim/skin.coax](../../metaverse-engine/anim/skin.coax) | 96 joints a rig | `skin_advance` and `skin_palette` leave the pose and palette as they were |
-| [metaverse-engine/ui/tree.coax](../../metaverse-engine/ui/tree.coax) | 128 elements in a UI tree | `ui_check` refuses the tree (`UI_COUNT`) |
+| [metaverse/engine/render/shade/material.coax](../../metaverse/engine/render/shade/material.coax) | 256 materials in a realm's table | `material_admit` refuses the whole table (`MATERIAL_TABLE`) |
+| [metaverse/engine/render/shade/light.coax](../../metaverse/engine/render/shade/light.coax) | 16 local lights a frame | `light_local_add` refuses the light and counts it |
+| [metaverse/engine/anim/pose.coax](../../metaverse/engine/anim/pose.coax), [metaverse/engine/anim/skin.coax](../../metaverse/engine/anim/skin.coax) | 96 joints a rig | `skin_advance` and `skin_palette` leave the pose and palette as they were |
+| [metaverse/engine/ui/tree.coax](../../metaverse/engine/ui/tree.coax) | 128 elements in a UI tree | `ui_check` refuses the tree (`UI_COUNT`) |
 
 None of these counts is part of `FrameBudget` yet. A realm that declares
 its local lights or materials against its frame budget, so its budget check
@@ -410,7 +410,7 @@ fails on a frame that refuses one, is still to do.
 
 The frame budget limits what a realm's writers produce. Its GPU objects have
 a separate limit. The renderer's ledger,
-[metaverse-engine/render/registry.coax](../../metaverse-engine/render/registry.coax)
+[metaverse/engine/render/registry.coax](../../metaverse/engine/render/registry.coax)
 ([chapter 11](ch011-the-wgsl-renderer.md)), admits each buffer and texture
 before it is created, within 512 slots and 1 GiB counted in four-byte words.
 Past either limit it refuses, and nothing is created; nothing is clipped or
@@ -422,13 +422,13 @@ Grid and fixture realm counts exactly the objects each renderer holds:
 ## Checks
 
 ```shell
-coax/bin/coax test metaverse-engine/core/budget.coax --library
-coax/bin/coax mutate metaverse-engine/core/budget.coax --library
-coax/bin/coax test apps/metaverse-web/garden.coax --only "declared budget"
-coax/bin/coax test apps/metaverse-web/stair.coax --steps 3000000000 --only "declared budget"
+coax/bin/coax test metaverse/engine/core/budget.coax --library
+coax/bin/coax mutate metaverse/engine/core/budget.coax --library
+coax/bin/coax test metaverse/web/garden.coax --only "declared budget"
+coax/bin/coax test metaverse/web/stair.coax --steps 3000000000 --only "declared budget"
 ```
 
-`metaverse-engine/core/budget.coax` has six checks. They cover:
+`metaverse/engine/core/budget.coax` has six checks. They cover:
 
 - each limit by kind, a declaration refused for a limit below zero or a
   vertex limit at or above its buffer, and the kinds' names;
@@ -442,7 +442,7 @@ coax/bin/coax test apps/metaverse-web/stair.coax --steps 3000000000 --only "decl
 - a count below zero, a kind that isn't one, and a sum that would pass the
   largest `int`.
 
-<!-- source: metaverse-engine/core/budget.coax planted -->
+<!-- source: metaverse/engine/core/budget.coax planted -->
 ```jai
 #test "one vertex too many is refused whole, reported with its kind and counts, and fails the check" {
   bm := [1] BudgetMeter.[budget_meter(budget_small())];
@@ -470,7 +470,7 @@ Each realm's check is sharp. With Hold the Stair's buffer put back to 36,000
 and its budget at 35,000, its check fails on the swarm. Its check also pins
 the swarm's peak at 39,318.
 
-`coax mutate` kills all 139 mutants of `metaverse-engine/core/budget.coax`. The realm
+`coax mutate` kills all 139 mutants of `metaverse/engine/core/budget.coax`. The realm
 files' changes are checks and declarations, and Hold the Stair's buffer,
 which its check pins.
 
@@ -501,8 +501,8 @@ fixed host/controller storage and opaque SDK/driver allocations. The future
 actual consumer must reconcile every physical allocation with the model;
 the codec fixture does not allocate a Vulkan image or transfer buffer.
 
-The [example](../../metaverse-engine/examples/resource-cost-parity.coax) emits the
-[exact native/browser transcript](../../metaverse-engine/fixtures/resource-cost-parity.out).
+The [example](../../metaverse/engine/examples/resource-cost-parity.coax) emits the
+[exact native/browser transcript](../../metaverse/engine/fixtures/resource-cost-parity.out).
 Its first twelve words are success, plan size, encoded PNG bytes, decoded
 mip bytes, upload model bytes, decoder work bytes, a weighted pixel sum,
 decoded PCM bytes, PCM F32-bit sum, persistent body ID, body-x F64 bits and
@@ -525,8 +525,8 @@ original 32 transcript words, including the version-1 manifest identity,
 remain unchanged. This introduces a new model digest without changing the
 168-byte plan layout or a published VPK ABI.
 
-The [owner journey](../../metaverse-engine/examples/resource-stream-parity.coax) has a separate
-[64-word transcript](../../metaverse-engine/fixtures/resource-stream-parity.out). Two concrete
+The [owner journey](../../metaverse/engine/examples/resource-stream-parity.coax) has a separate
+[64-word transcript](../../metaverse/engine/fixtures/resource-stream-parity.out). Two concrete
 parents and two claims on one parent still allocate only one shared
 dependency. A cancelled parent keeps its edge until its final borrower and
 physical destruction finish. Its two schedules produce different accepted
@@ -547,7 +547,7 @@ stale completion cannot spend another owner through a copied lease.
 
 - **Whole-realm resource-cost adoption.** An asset's identity is its content
   hash, so two realms that use one mesh share it and a changed texture is a
-  new asset. [metaverse-engine/core/assets.coax](../../metaverse-engine/core/assets.coax) is the registry: it admits
+  new asset. [metaverse/engine/core/assets.coax](../../metaverse/engine/core/assets.coax) is the registry: it admits
   a pack whole or refuses it (an entry that doesn't hash to its table's id,
   new bytes past the limit, no free slot) and frees bytes with their last use
   (mutation 162 of 162). The shared VPK reader uses it, and current browser

@@ -1,0 +1,2 @@
+// Compatibility source path. Import the canonical library path when binding a module alias.
+#load "../../../coax/lib/gpu/frame.coax";

@@ -77,7 +77,7 @@ an earlier copied correctness fixture must label its different scope.
 
 ## What it builds
 
-- `metaverse-engine/physics/sim/camera.coax` and observation shaders; tensor outputs
+- `metaverse/engine/physics/sim/camera.coax` and observation shaders; tensor outputs
   with stated layouts.
 - A fixture rendering 4,096 environments × 2 cameras at 128 × 128.
 

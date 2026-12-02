@@ -87,7 +87,7 @@ gamebuilder.org.
   example to test as someone who doesn't own a game. `--origin` (or
   `GAMEBUILDER_ORIGIN`) names another server.
 
-The login is kept in `~/.openagents/gamebuilder/cli-login-PROFILE` (mode
+The login is kept in `~/.openagents/metaverse/gamebuilder/cli-login-PROFILE` (mode
 0600). Its access token lasts an hour and is renewed with its refresh token
 when needed.
 

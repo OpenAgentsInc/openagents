@@ -21,7 +21,7 @@ and API."
    API all run a row through `gb_run`, which calls the core's existing
    `#export_c` procedures. No surface has its own copy of a rule.
 3. **Every surface answers the same bytes.** A result is the engine's
-   `realm.result.v1` shape (`metaverse-engine/editor/op-result.coax`), and
+   `realm.result.v1` shape (`metaverse/engine/editor/op-result.coax`), and
    the level is the engine's `world.state.v1` and `world.edit.v1`. A golden
    case run through the core, the CLI, MCP and HTTP must give the same JSON.
 4. **Generated, never hand-copied.** The CLI's help, the MCP tool list and
@@ -103,7 +103,7 @@ chat box.
   approval, every destructive row is `confirm`, labels well formed, the
   generated copy matches.
 - **The one result**: `docs/protocol/realm-result-v1.md` and
-  `metaverse-engine/editor/op-result.coax` (`OR_SCHEMA` `realm.result.v1`;
+  `metaverse/engine/editor/op-result.coax` (`OR_SCHEMA` `realm.result.v1`;
   states `done`, `running`, `needs-approval`, `dry-run`, `refused`,
   `unknown`; codes such as `stale-revision`, `edit-refused`,
   `not-permitted`, each with whether a retry can help).
@@ -129,7 +129,7 @@ Around it:
   `cl_add_server_tool`. `mcp.coax` answers `initialize` and `tools/list` in
   the library and resolves a call by name (`cl_server_tool`). The host
   answers with `cl_tool_answer` or `cl_tool_text` (`query.coax`).
-- **A second table in the same style**: `metaverse-engine/script/api-table.coax`
+- **A second table in the same style**: `metaverse/engine/script/api-table.coax`
   (`SCRIPT_API`), the one source for what a realm script may call, from which
   `docs/protocol/realm-script-api.md` is generated.
 
@@ -568,7 +568,7 @@ Continuous input is not a row: orbit, pan, dolly, fly, a drag in progress,
 the play sticks and the mouse look. Each control of that kind names the row
 its result equals (a move drag is `apply-edits`, a pick is `select`), and a
 program uses that row. A playtest agent that must steer a Scrapper uses the
-engine's driver (`metaverse-engine/agent/drive.coax`), a later row.
+engine's driver (`metaverse/engine/agent/drive.coax`), a later row.
 
 ### One call
 

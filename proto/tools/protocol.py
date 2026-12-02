@@ -201,10 +201,10 @@ def main():
         # Resource generation uses the same freshly compiled owned schema.
         from google.protobuf import text_format
         from openagents.metareal.home.v1alpha1.home_pb2 import HomeConfiguration
-        home = text_format.Parse((ROOT.parent/'metaverse/home.textproto').read_text(), HomeConfiguration())
+        home = text_format.Parse((ROOT.parent/'metaverse/worlds/home.textproto').read_text(), HomeConfiguration())
         home_path = output/'Home.pb'
         home_path.write_bytes(home.SerializeToString(deterministic=True))
-        artifacts['../metaverse/stage-resources/Home.pb'] = home_path
+        artifacts['../metaverse/worlds/stage-resources/Home.pb'] = home_path
         if args.mode == 'migrate-profile-catalog':
             from openagents.engine.v1.assets_pb2 import AssetProfileCatalog
             from google.protobuf.message import DecodeError

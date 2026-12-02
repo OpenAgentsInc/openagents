@@ -2,7 +2,7 @@
 // Actual emitted Wasm: every page/case, desktop/phone/2x, controls and guards.
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 (async()=>{
- const rows=JSON.parse(fs.readFileSync(path.join(__dirname,'../../../apps/metaverse-web/nip/catalog.json'))).pages;
+ const rows=JSON.parse(fs.readFileSync(path.join(__dirname,'../../../metaverse/web/nip/catalog.json'))).pages;
  const memory=new WebAssembly.Memory({initial:128,maximum:1024});
  const wasi={fd_close:()=>52,fd_fdstat_get:()=>52,fd_seek:()=>52,fd_write:()=>{throw Error('unexpected Wasm diagnostic')}};
  const {instance}=await WebAssembly.instantiate(fs.readFileSync(process.argv[2]),{env:{memory},wasi_snapshot_preview1:wasi});

@@ -1,8 +1,8 @@
 {
   "identity": "aethyr-paged-pack-vpk3",
-  "check": "coax/web/tool.sh metaverse-engine/tools/format-profile.coax proto/aethyr/paged-pack-vpk3.json",
-  "codec": "metaverse-engine/editor/page-pack.coax",
-  "carried_by": "a pack's image (asset-pack-v2) as pages a host fetches by HTTP Range, NAME.vpk3 beside NAME.pack; written by ppk_write, read by hosts through metaverse-engine/host/page-stream.coax and by the host core (metaverse-engine/host/core)",
+  "check": "coax/web/tool.sh metaverse/engine/tools/format-profile.coax proto/aethyr/paged-pack-vpk3.json",
+  "codec": "metaverse/engine/editor/page-pack.coax",
+  "carried_by": "a pack's image (asset-pack-v2) as pages a host fetches by HTTP Range, NAME.vpk3 beside NAME.pack; written by ppk_write, read by hosts through metaverse/engine/host/page-stream.coax and by the host core (metaverse/engine/host/core)",
   "magic": "VPK3",
   "byte_order": "little endian",
   "header_bytes": 96,

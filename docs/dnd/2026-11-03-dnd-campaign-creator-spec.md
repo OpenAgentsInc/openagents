@@ -61,20 +61,20 @@ and "Session recap", never "event", "authority", "replay" or "seed".
 
 | Piece | Where | What the campaign creator uses it for |
 |---|---|---|
-| SRD 5e rules engine | `rules/srd/engine.coax`, `spells.coax`, `battle.coax` | Dice (a deterministic SplitMix64 stream), checks, saves, attacks, hit points, death saves, conditions, spells and their effect steps, the battle grid of 5-foot squares, initiative |
+| SRD 5e rules engine | `metaverse/rules/srd/engine.coax`, `spells.coax`, `battle.coax` | Dice (a deterministic SplitMix64 stream), checks, saves, attacks, hit points, death saves, conditions, spells and their effect steps, the battle grid of 5-foot squares, initiative |
 | The 12 classes to level 6 | `battle.coax`, one SRD subclass each (Land Druid, Evoker, Fiend Warlock, Draconic Sorcerer, Lore Bard, Life Cleric, Champion, Devotion Paladin, Hunter, Thief, Berserker, Open Hand) | Character sheets and player turns for levels 1 to 6 |
 | The time adapter | [README.md, "The time adapter"](README.md#3-the-time-adapter-one-rule-set-two-clocks) | **SRD rounds** for the Table, **action combat** for a live 3D fight or a persistent world |
-| 5E Lab | `apps/metaverse-web/old/experimental/fivelab.coax`, [realms/5e-lab/index.md](../../apps/metaverse-web/realms/5e-lab/index.md) | The two views of a fight (the flat grid and the 3D glade), the CHARACTERS panel, condition marks on figures, the dice log, Player mode and its class hotbar on keys 1 to 9 |
-| Everglade | `apps/metaverse-web/everglade-*.coax`, [docs/metaverse/everglade.md](../metaverse/everglade.md) | A shared world with a town, guards that escalate, a crypt "a dungeon later", and the destruction hotbar. The base for a persistent campaign world |
+| 5E Lab | `metaverse/web/old/experimental/fivelab.coax`, [realms/5e-lab/index.md](../../metaverse/web/realms/5e-lab/index.md) | The two views of a fight (the flat grid and the 3D glade), the CHARACTERS panel, condition marks on figures, the dice log, Player mode and its class hotbar on keys 1 to 9 |
+| Everglade | `metaverse/web/everglade-*.coax`, [docs/metaverse/everglade.md](../metaverse/everglade.md) | A shared world with a town, guards that escalate, a crypt "a dungeon later", and the destruction hotbar. The base for a persistent campaign world |
 | Hold the Stair | [game-ideas/hold-the-stair.md](../metaverse/game-ideas/hold-the-stair.md) | A second world on the same rules, and lockstep play over the relay |
-| Realms and their editing | [realm-host.md](../metaverse/realm-host.md), [realm-edit.md](../metaverse/realm-edit.md), [aethyrforge.md](../metaverse/aethyrforge.md), book ch051–ch055 | A campaign's 3D locations are realms: made from a sentence, edited in place, published with a link and forked |
+| Realms and their editing | [realm-host.md](../metaverse/realm-host.md), [realm-edit.md](../metaverse/realm-edit.md), [aethyrforge.md](../metaverse/worlds/aethyrforge.md), book ch051–ch055 | A campaign's 3D locations are realms: made from a sentence, edited in place, published with a link and forked |
 | Agents in a realm | [realm-seat.md](../metaverse/realm-seat.md) | An AI player or an AI GM takes a seat with the same verbs a person uses |
 | Characters who talk | `coax/web/api/npc.c`, book ch077 | Improvised NPCs that answer in voice or text |
-| Voice | book ch069, `metaverse-engine/audio/voice.coax` | Hold to talk; the GM speaks to the copilot, a player casts by name |
+| Voice | book ch069, `metaverse/engine/audio/voice.coax` | Hold to talk; the GM speaks to the copilot, a player casts by name |
 | Sound | book ch065–ch068 | Music and ambience from numbers, a sequencer and a mixer |
-| Effects | book ch072 (design draft), `metaverse-engine/render/particles.coax` | Spell effects, fog, torchlight and weather in 3D scenes |
+| Effects | book ch072 (design draft), `metaverse/engine/render/particles.coax` | Spell effects, fog, torchlight and weather in 3D scenes |
 | Rooms and shared state | book ch049–ch050, `coax/web/room/` | Who is at the table, and the same session state on every screen |
-| Saves | book ch081, `metaverse-engine/state/save.coax` | A character and a campaign that persist between sessions |
+| Saves | book ch081, `metaverse/engine/state/save.coax` | A character and a campaign that persist between sessions |
 | Dice on the wire | `verse.rules.v1` `DiceReveal` in [openagents-verse-protocol.md](../metaverse/openagents-verse-protocol.md) | A roll's expression, faces and total, revealed after it resolves |
 
 ## Who uses it

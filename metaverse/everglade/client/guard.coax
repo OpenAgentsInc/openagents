@@ -1,0 +1,165 @@
+// Everglade II's path guard on the page (metaverse/everglade/server/guard.coax walks him; metaverse/everglade/client/net.coax
+// keeps the room's words on him). He is drawn as everyone is, a Character Create body (e2_body) dressed
+// in the Quaternius knight's armour this pack carries: the armet, the round pauldrons, the plate
+// cuirass, the armoured arms, the greaves and the sabatons, the Ultimate RPG Sword in his right hand. He is drawn a jitter buffer behind, where
+// the room had him; his gait comes from how far he goes (metaverse/everglade/scene/bodies.coax bd_step), so his feet
+// keep to the ground; his feet stand on the land's admitted triangles (e2g_y) as yours do; he takes
+// the shared glade light every body takes. A new guard, and one coming into view, thins in; a fallen
+// one plays his fall, lies, then thins out. Blows at him and his at you show their Hit Points over
+// the body struck and sound where they land.
+//   coax/bin/coax test --library metaverse/everglade/client/client.coax --only guard
+
+E2GD_DOWN :: 3; E2GD_NONE :: 4;   // his states as the room says them (metaverse/everglade/server/guard.coax E2GD_*)
+E2GD_FAR :: 110.0;           // m: past this he is not drawn; from E2GD_FAR - E2GD_EDGE he thins
+E2GD_EDGE :: 12.0;
+E2GD_FADE_IN :: 1.0;         // s a new guard thins in over
+E2GD_LIE :: 3.5; E2GD_GONE :: 1.2;   // s the fallen lie, and thin out over
+E2GD_ARMOUR :: [6] int.[0, 3, 4, 6, 7, 9];   // the knight's round pauldrons, arms, cuirass, sabatons, armet, greaves (charactercreator-parts.coax)
+E2GuardLook :: struct {
+  anim: [1] figs.BdAnim;
+  life: int = -1; born: f32 = -100;   // the life drawn and when it began here
+  fade: f32; fell: bool; fell_at: f32;
+  swing_seen: int = -1; act: E2kAct;
+  x: f32; y: f32; z: f32; yaw: f32; up: bool;   // where he is drawn this frame; up: standing (a body to walk round)
+  drawn: int; fades: int;
+}
+
+// The guard's body: the creator's catalog with his armour on, nothing else worn.
+e2gd_dress :: (c: [] cc.Creator) {
+  c[0].female = false;
+  for i: 0..<40 { c[0].worn[i] = false; }
+  for p: E2GD_ARMOUR { c[0].worn[p] = true; }
+  c[0].dye = 8; c[0].variant = 0;
+}
+#test "the guard wears the knight's whole armour: helmet, pauldrons, cuirass, arms, greaves and sabatons" {
+  c: [1] cc.Creator; e2gd_dress(c[..]);
+  for p: E2GD_ARMOUR { #assert c[0].worn[p]; }
+  n := 0; for i: 0..<40 { if c[0].worn[i] { n += 1; } } #assert n == 6 && !c[0].female;
+}
+
+// How much of him is shown: thinning in as a new life, thinning with distance, thinning out as he lies.
+e2gd_shown :: (now: f32, born: f32, d: f32, fell: bool, fell_at: f32) -> f32 {
+  a := e2_sat((now - born) / f32(E2GD_FADE_IN));
+  b := e2_sat((f32(E2GD_FAR) - d) / f32(E2GD_EDGE));
+  c: f32 = 1;
+  if fell { c = 1 - e2_sat((now - fell_at - figs.bd_seconds(figs.BD_DIE) - f32(E2GD_LIE)) / f32(E2GD_GONE)); }
+  return a * b * c;
+}
+#test "a guard thins in as he comes, with distance, and out once he has lain a while" {
+  #assert e2gd_shown(0, 0, 10, false, 0) == 0 && abs(e2gd_shown(0.5, 0, 10, false, 0) - 0.5) < 0.001 && e2gd_shown(2, 0, 10, false, 0) == 1;
+  #assert e2gd_shown(2, 0, f32(E2GD_FAR) + 1, false, 0) == 0 && abs(e2gd_shown(2, 0, f32(E2GD_FAR) - f32(E2GD_EDGE) * 0.5, false, 0) - 0.5) < 0.001;
+  die := figs.bd_seconds(figs.BD_DIE);
+  #assert e2gd_shown(10, 0, 10, true, 5) == 1 && e2gd_shown(5 + die + f32(E2GD_LIE) + f32(E2GD_GONE) + 0.1, 0, 10, true, 5) == 0;
+}
+
+// Where you aim at him: a harmful ability whose reach takes him, with him before you (within 50
+// degrees of your facing), aims at his middle; else where it would land. The room takes a cast aimed
+// within E2GD_AIM m of him as at him (metaverse/everglade/server/guard.coax e2_guard_target).
+e2gd_aim :: (s: [] E2, m: XcAim, p: [2] f32, fx: f32, fz: f32) -> [2] f32 {
+  g := s[0].guard[0];
+  if !g.up || m.kind == XC_AIM_SELF { return p; }
+  dx := g.x - s[0].you_x; dz := g.z - s[0].you_z; d := sqrt(dx * dx + dz * dz);
+  reach := ifx m.kind == XC_AIM_MELEE then m.reach else m.reach + 1;
+  if d > reach || d < 0.01 || (dx * fx + dz * fz) / d < 0.64 { return p; }
+  return [2] f32.[g.x, g.z];
+}
+#test "a blow or a bolt aims at the guard when he is before you and in its reach" {
+  s: [1] E2; s[0].you_x = 0; s[0].you_z = 0; s[0].guard[0].up = true; s[0].guard[0].x = 0; s[0].guard[0].z = -1.5;
+  melee := XcAim.{kind = XC_AIM_MELEE, reach = f32(XC_REACH)};
+  p := e2gd_aim(s[..], melee, [2] f32.[0, -2.3], 0, -1); #assert p[0] == 0 && p[1] == -1.5;
+  p = e2gd_aim(s[..], melee, [2] f32.[0, 2.3], 0, 1); #assert p[1] == 2.3;   // behind you
+  s[0].guard[0].z = -9; p = e2gd_aim(s[..], melee, [2] f32.[0, -2.3], 0, -1); #assert p[1] == -2.3;   // out of reach
+  bolt := XcAim.{kind = XC_AIM_BOLT, reach = 18}; p = e2gd_aim(s[..], bolt, [2] f32.[0, -18], 0, -1); #assert p[1] == -9;
+  s[0].guard[0].up = false; p = e2gd_aim(s[..], bolt, [2] f32.[0, -18], 0, -1); #assert p[1] == -18;
+  #assert e2gd_aim(s[..], XcAim.{kind = XC_AIM_SELF}, [2] f32.[0, 0], 0, -1)[1] == 0;
+}
+
+// His capsule among the bodies your step walks round (metaverse/everglade/shared/move.coax e2m_guard_body).
+e2gd_body :: (s: [] E2, n: int, x: f32, z: f32) -> int {
+  g := s[0].guard[0];
+  if !g.up { return n; }
+  return e2m_guard_body(s[0].move_bodies[..], n, x, z, g.x, g.z);
+}
+
+// The frame's guard: the room's word at the drawn time, his gait, his blow, his fall, his fade; his
+// body's draws after `at`.
+e2gd_draw :: (s: [] E2, at: E2Drawn, bdt: f32) -> E2Drawn {
+  gl := s[0].guard[..]; n := s[0].net[..]; now := s[0].clock;
+  r := e2n_guard_at(n, n[0].rt);
+  gl[0].up = false;
+  if r.state == E2GD_NONE || r.life <= 0 { return at; }
+  a := gl[0].anim[..];
+  if r.life != gl[0].life {
+    // a new guard: from nothing where the room puts him (the last one, if still lying, goes at once)
+    gl[0].life = r.life; gl[0].born = now; gl[0].fell = false; gl[0].swing_seen = r.swing; gl[0].act = E2kAct.{}; gl[0].fades += 1;
+    a[0] = figs.BdAnim.{}; a[0].on = true; a[0].x = r.x; a[0].z = r.z; a[0].lx = r.x; a[0].lz = r.z; a[0].yaw = r.yaw; a[0].own = true;
+  }
+  if r.state == E2GD_DOWN && !gl[0].fell { gl[0].fell = true; gl[0].fell_at = now; a[0].state = 1; a[0].fell_at = now; }
+  if r.swing != gl[0].swing_seen && r.swing >= 0 { gl[0].swing_seen = r.swing; gl[0].act = E2kAct.{at = now, clip = figs.BD_SLASH}; }
+  y := e2g_y(s[0].eg[..], r.x, r.z);
+  a[0].x = r.x; a[0].z = r.z; a[0].y = y; a[0].yaw = r.yaw; a[0].own = true;
+  figs.bd_step(a, now, bdt);
+  gl[0].x = r.x; gl[0].y = y; gl[0].z = r.z; gl[0].yaw = r.yaw; gl[0].up = !gl[0].fell;
+  dx := r.x - s[0].eye[0]; dz := r.z - s[0].eye[2];
+  gl[0].fade = e2gd_shown(now, gl[0].born, sqrt(dx * dx + dz * dz), gl[0].fell, gl[0].fell_at);
+  if gl[0].fade <= 0.001 { return at; }
+  s[0].rtmp[0] = s[0].creator[0]; e2gd_dress(s[0].rtmp[..]);
+  fig := e2k_figure(a[0], gl[0].act, now);
+  from := at.rec;
+  d := e2_body_of(s, s[0].rtmp[0], fig, at, true);   // the knight's pieces are no player's pick
+  drop := e2_fade_drop(gl[0].fade);
+  for i: from..<d.rec { s[0].records[i * 24 + 23] = 2 + drop; }
+  if d.rec > from { gl[0].drawn += 1; d = e2gd_sword(s, d, from, drop); }
+  return d;
+}
+
+// His Sword (the pack's glade/weapon1, the Ultimate RPG Sword) in his right fist: the shared held kit
+// (charactercreator.coax held_pieces, metaverse/everglade/client/client.coax e2_held) as the shortsword's, thinned as he is.
+E2GD_SWORD :: 3;   // the shortsword's kit (charactercreator.coax CC_KIT_MESH 1, the Sword)
+e2gd_sword :: (s: [] E2, at: E2Drawn, from: int, drop: f32) -> E2Drawn { return e2_held(s, at, from, E2GD_SWORD, false, 0, false, drop); }
+
+// The blows the drawn picture has reached: a mark over the one struck, and the sound of it there.
+e2gd_hits :: (s: [] E2) {
+  n := s[0].net[..]; gl := s[0].guard[..]; now := s[0].clock;
+  for h: 0..<E2N_GUARD_HITS {
+    e := n[0].guard_hits[h];
+    if !e.live || e.t > n[0].rt { continue; }
+    n[0].guard_hits[h].live = false;
+    x := gl[0].x; z := gl[0].z; y := gl[0].y + 2.1;
+    // 4: his critical hit; 5 his arrow, 6 its critical hit (metaverse/everglade/server/guard.coax)
+    crit := e.kind == 4 || e.kind == 6; arrow := e.kind == 5 || e.kind == 6; harm := e.kind == 2 || e.kind == 4 || arrow;
+    if harm {
+      if e.seat == n[0].seat { x = s[0].you_x; z = s[0].you_z; y = s[0].you_y + 2.1; }
+      else { rr := e2n_remote_seat(n, e.seat); if !rr.ok { continue; } x = rr.x; z = rr.z; y = e2_height(rr.x, rr.z) + rr.y + 2.1; }
+      if arrow { e2gd_arrow(s, x, y - 1.1, z); }
+      // each of his attacks a swing of his Longsword, seen and heard, hit or miss
+      else { gl[0].act = E2kAct.{at = now, clip = figs.BD_SLASH}; e2k_cue(s, "swing-heavy", 0.55, gl[0].x, gl[0].z, 0.9); }
+    }
+    // the number over the one struck (metaverse/engine/action/floats.coax): red over you, as much as the room took
+    feel := ifx arrow then xf_monster_feel(XF_MON_GUARD_SHOT) else ifx harm then xf_monster_feel(XF_MON_GUARD_BLOW) else xf_struck_feel();
+    _ := e2_float(s, feel, ifx harm then 1 else 0, x, y, z, ifx harm && e.seat == n[0].seat then fl.FLOAT_TAKEN else fl.FLOAT_DEALT, crit, e.amount);
+    if e.amount > 0 { e2k_cue(s, ifx harm then "hit-heavy" else "hit", 0.8, x, z, 1); if e.kind == 1 { e2k_cue(s, "grunt", 0.45, x, z, 1); } }
+  }
+}
+
+// His arrow at (x, y, z): the Longbow's shot as a Ranger's looks and sounds (class-look.coax, the
+// Attack of the Ranger's bar), from where he is drawn.
+e2gd_arrow :: (s: [] E2, x: f32, y: f32, z: f32) {
+  gl := s[0].guard[..];
+  bar: [XC_SLOTS] FbAb; bn := xk_bar(FB_CL_RANGER, bar[..]); at := -1;
+  for i: 0..<bn { if at < 0 && bar[i].kind == FB_ATTACK { at = i; } }
+  if at < 0 { return; }
+  act: [1] E2kAct;
+  face := figs.atan2(x - gl[0].x, z - gl[0].z);
+  _ := e2k_play(s, FB_CL_RANGER, xk_slot(FB_CL_RANGER, at), gl[0].x, gl[0].y, gl[0].z, face, x, y, z, 7, act[..], false);
+}
+// His name and Hit Points on the frame's plates (e2_heads), while his body shows (the blows' numbers:
+// e2_float).
+e2gd_plate_add :: (s: [] E2, p: [] cc.HudPlates, view: cc.HudPlateView) {
+  gl := s[0].guard[0];
+  if !gl.up || gl.fade <= 0.05 { return; }
+  y := gl.y + 2.05;
+  rw := e2n_guard_at(s[0].net[..], s[0].net[0].rt);
+  s[0].sight_guard = ifx cc.hud_plate_in_reach(view, gl.x, y, gl.z, cc.HUD_PLATE_FAR) then e2_sight_step(s, s[0].sight_guard, gl.x, gl.y, gl.z, 1.9) else cc.hud_sight_gone();
+  if rw.max > 0 { cc.hud_plates_push(p, gl.x, y, gl.z, "Guard", f32(rw.hp) / f32(rw.max), false, false, s[0].sight_guard.share * gl.fade); }
+}

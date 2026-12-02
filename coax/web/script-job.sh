@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Firm reason: 5 (a thin wrapper: takes the environment away, applies the limits the Coax tool states, denies the network where the platform can, then runs the tool)
-# The compile job for a realm script someone else wrote (metaverse-engine/tools/script-job.coax,
+# The compile job for a realm script someone else wrote (metaverse/engine/tools/script-job.coax,
 # GitHub #13467). The API runs it through OA_SCRIPT_JOB:
 #   coax/web/script-job.sh SOURCE.coax NAME OUTDIR    OUTDIR/NAME.wasm and NAME.json, or why not (exit 1)
 #   coax/web/script-job.sh --warm                     builds the two tools the job runs, outside the limits
@@ -22,10 +22,10 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; repo="$(cd "$here/../.." && pwd)"
 source "$here/toolchain.sh"
 coax="${COAX:-$repo/coax/bin/coax}"
-job="$repo/metaverse-engine/tools/script-job.coax"
+job="$repo/metaverse/engine/tools/script-job.coax"
 if [[ "${1:-}" == --warm ]]; then
   COAX="$coax" "$here/tool.sh" "$job" --limits > /dev/null
-  COAX="$coax" "$here/tool.sh" "$repo/metaverse-engine/tools/script-build.coax" > /dev/null 2>&1 || true   # no arguments: built, then its usage
+  COAX="$coax" "$here/tool.sh" "$repo/metaverse/engine/tools/script-build.coax" > /dev/null 2>&1 || true   # no arguments: built, then its usage
   exit 0
 fi
 [[ $# -eq 3 ]] || { echo "usage: coax/web/script-job.sh SOURCE.coax NAME OUTDIR | --warm" >&2; exit 2; }

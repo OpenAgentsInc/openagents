@@ -1,18 +1,18 @@
 # 75. Creatures that follow and watch
 
 > **Status: partly implemented.** Senses and knowledge are shared:
-> [metaverse-engine/ai/stimulus.coax](../../metaverse-engine/ai/stimulus.coax) (`#authority`)
+> [metaverse/engine/ai/stimulus.coax](../../metaverse/engine/ai/stimulus.coax) (`#authority`)
 > gives sight, sound and touch as typed stimuli, sight through
 > [chapter 7](ch007-ask-the-world-where-things-are.md)'s `query_clear`, and
 > keeps a creature's knowledge in a bounded `Memory` that forgets after a
 > stated number of ticks and counts what it refuses. Following on the
 > realm's fixed step is shared too:
-> [metaverse-engine/move/follower.coax](../../metaverse-engine/move/follower.coax) steps the grounded
+> [metaverse/engine/move/follower.coax](../../metaverse/engine/move/follower.coax) steps the grounded
 > follower and the fetching dog once per tick of
 > [chapter 1](ch001-a-frame-has-a-fixed-step.md)'s clock. The example plays a
 > guard and a dog for 480 ticks at 30, 60 and 144 FPS and with uneven frames,
 > and the four digests are equal. The flock
-> ([metaverse-engine/anim/flock.coax](../../metaverse-engine/anim/flock.coax)) keeps its own f32
+> ([metaverse/engine/anim/flock.coax](../../metaverse/engine/anim/flock.coax)) keeps its own f32
 > accumulator and reads its target once a frame, so it isn't the same at
 > every frame rate; the example shows that. No realm senses through the
 > module yet: Everglade's watch and guards keep their own rules, and
@@ -39,11 +39,11 @@ A creature's `Senses` are its sight range, its eye height above its feet, its
 touch reach and how many ticks it remembers a stimulus. The defaults are the
 Everglade watch's (`WATCH_SIGHT`, 34 m, and `WATCH_EYE`, 1.6 m, in
 `everglade/legacy/v1/watch.coax`). A tick is one step of
-[metaverse-engine/core/loop.coax](../../metaverse-engine/core/loop.coax), 1/64 s, so the default `forget`
+[metaverse/engine/core/loop.coax](../../metaverse/engine/core/loop.coax), 1/64 s, so the default `forget`
 of 128 ticks is 2 s. Every stimulus says what kind it is, whom it is of (the
 realm's entity number), where, and on which tick:
 
-<!-- source: metaverse-engine/ai/stimulus.coax senses -->
+<!-- source: metaverse/engine/ai/stimulus.coax senses -->
 ```jai
 SENSE_MEMORY :: 8;             // stimuli one creature remembers at most
 SENSE_REACH :: 1000.0;         // metres: a longer range is not one
@@ -84,7 +84,7 @@ an eye inside a wall sees nothing. A query the colliders refuse (more than
 16 heightfields, a broken mesh, a search that ran out) senses nothing and
 says `invalid`, not `hidden`:
 
-<!-- source: metaverse-engine/ai/stimulus.coax sight -->
+<!-- source: metaverse/engine/ai/stimulus.coax sight -->
 ```jai
 // Whether a creature standing at `feet` sees `target` (a point on someone, such as their chest)
 // on tick `now`: near enough on the flat, and nothing between its eyes and the point. A query the
@@ -108,7 +108,7 @@ A sound carries a range given by its source, as the watch's `WATCH_HEAR`
 gives 85 m for the meteors and 22 m for the orb's splash. Walls don't stop
 it:
 
-<!-- source: metaverse-engine/ai/stimulus.coax sound -->
+<!-- source: metaverse/engine/ai/stimulus.coax sound -->
 ```jai
 // Whether a creature at `feet` hears a sound made at `at` that carries `range` metres. Walls don't
 // stop a sound here, as they don't in the watch.
@@ -133,7 +133,7 @@ than `forget` ticks is forgotten. A stimulus is refused, and counted in
 negative tick), stamped before the newest tick already noted (`stale`), or
 when all eight places are taken (`full`):
 
-<!-- source: metaverse-engine/ai/stimulus.coax memory -->
+<!-- source: metaverse/engine/ai/stimulus.coax memory -->
 ```jai
 // What one creature knows: at most SENSE_MEMORY stimuli, one per source and kind, each forgotten
 // `forget` ticks after it was sensed. Stamps never go back: `latest` is the newest tick noted.
@@ -184,7 +184,7 @@ A decision reads `memory_recall`. It gives the newest remembered stimulus of
 a source and its age in ticks, never the source's true position. On the same
 tick a sight wins over a sound, and a sound over a touch:
 
-<!-- source: metaverse-engine/ai/stimulus.coax recall -->
+<!-- source: metaverse/engine/ai/stimulus.coax recall -->
 ```jai
 // What the creature knows of `source` on tick `now`: its newest remembered stimulus of them (on a
 // tie, sight before sound before touch), and how many ticks old it is. A decision reads this, not
@@ -240,16 +240,16 @@ were.
 
 ## Following on the fixed step
 
-[metaverse-engine/move/follower.coax](../../metaverse-engine/move/follower.coax) is the dog of Hecate's
+[metaverse/engine/move/follower.coax](../../metaverse/engine/move/follower.coax) is the dog of Hecate's
 Cemetery on the realm's clock. `follower_step` takes one tick of
 `follower_step_seconds()` (1/64 s) and never a frame's time. It walks at
 2.6 m/s, runs at 5.2 m/s, accelerates at 14 m/s² and turns at 9 a second
 (`follower_profile`), goes round scenery boxes and stands on the sampled
 ground. `follower_frame` admits a frame only when the realm's clock says how
 many ticks it ran, and refuses a duplicate or skipped frame. Its checks and
-its oracle (`metaverse-engine/tests/follower-oracle.coax`, the older variable-time
+its oracle (`metaverse/engine/tests/follower-oracle.coax`, the older variable-time
 kernel fed one tick) are recorded in
-[follower-qualification.json](../../metaverse-engine/tests/follower-qualification.json).
+[follower-qualification.json](../../metaverse/engine/tests/follower-qualification.json).
 
 In the example the dog starts at (−8, 24) and follows you, stopping
 `FOLLOW_STOP` (2.2 m) short, with the wall as a scenery block for its 0.4 m
@@ -257,14 +257,14 @@ body.
 
 ## The example
 
-[metaverse-engine/examples/watch-and-follow.coax](../../metaverse-engine/examples/watch-and-follow.coax)
+[metaverse/engine/examples/watch-and-follow.coax](../../metaverse/engine/examples/watch-and-follow.coax)
 plays the guard and the dog. Each tick you move, the guard looks (and on
 tick 300 listens), notes what it sensed, forgets what is too old and recalls
 you, and the dog takes one step. The frames come from `loop_frame`; each
 frame runs the ticks it is owed, so the frame rate decides only how many
 ticks a frame runs:
 
-<!-- source: metaverse-engine/examples/watch-and-follow.coax example -->
+<!-- source: metaverse/engine/examples/watch-and-follow.coax example -->
 ```jai
 // FNV-1a over 32-bit words, kept in 32 bits.
 mix32 :: (h: int, v: int) -> int { return ((h ^ (v & 4294967295)) * 16777619) & 4294967295; }
@@ -333,7 +333,7 @@ play :: (a: f64, b: f64, say: bool) -> int {
 The refusals: a ninth source, a stamp before the newest, a target that isn't
 a number, and senses that forget after 0 ticks.
 
-<!-- source: metaverse-engine/examples/watch-and-follow.coax refused -->
+<!-- source: metaverse/engine/examples/watch-and-follow.coax refused -->
 ```jai
 refusals :: () {
   s: Senses; m: Memory;
@@ -389,7 +389,7 @@ would change Everglade's companion, so it is left as it is (see below).
 
 ## Checks
 
-- `coax/bin/coax test metaverse-engine/ai/stimulus.coax --library`: 109 of 109 (13 of
+- `coax/bin/coax test metaverse/engine/ai/stimulus.coax --library`: 109 of 109 (13 of
   the module's own and its oracle's, and the 96 of `query.coax` and the
   modules it loads). The module's checks cover sight in range, behind the
   wall, past the range, on the flat at 34 m and 34.01 m, over a 1.5 m wall
@@ -397,17 +397,17 @@ would change Everglade's companion, so it is left as it is (see below).
   eye inside it, and every refusal; sound and touch at and just past their
   ranges; noting, refreshing, forgetting at tick 148 and 149, ordering after
   forgetting; and every refusal of the memory.
-- The independent check, `metaverse-engine/tests/stimulus-oracle.coax`, walks each
+- The independent check, `metaverse/engine/tests/stimulus-oracle.coax`, walks each
   segment in 1,000 even samples and asks whether a sample is strictly inside
   a box. It shares no code with `query_ray` or `query_clear`. Of 300 random scenes of three
   boxes, it judges 292 (the other 8 graze an edge: the boxes grown and shrunk
   by 5 cm disagree), 39 hidden and 253 seen, and `sense_sight` agrees on all
   292.
-- `coax/bin/coax mutate metaverse-engine/ai/stimulus.coax --library --root-only`: 150
+- `coax/bin/coax mutate metaverse/engine/ai/stimulus.coax --library --root-only`: 150
   mutants, 150 killed.
 - `python3 psionic/tests/book.py --book aethyr --coax coax/bin/coax`: the
   example's output in debug and release equals
-  `metaverse-engine/fixtures/watch-and-follow.out`.
+  `metaverse/engine/fixtures/watch-and-follow.out`.
 
 ## Still to do
 
@@ -415,7 +415,7 @@ would change Everglade's companion, so it is left as it is (see below).
   (`everglade/legacy/v1/watch.coax`: `watch_sees`, `WATCH_HEAR`, the wanted
   state) and its guards still sense in their own code. Moving them changes
   Everglade, which the owner is changing now.
-- **The flock on the fixed step.** `metaverse-engine/anim/flock.coax` on loop.coax's ticks,
+- **The flock on the fixed step.** `metaverse/engine/anim/flock.coax` on loop.coax's ticks,
   reading its target per tick, with Everglade's companion golden unchanged.
 - **Decisions as data in a realm.** States and transitions (a guard's beat,
   turning on you, `GUARD_RUN`, `SWING_EVERY`) as typed guards, actions and
@@ -427,7 +427,7 @@ would change Everglade's companion, so it is left as it is (see below).
   value, at most one request pending a realm, and a late answer refused for a
   guard that is no longer calm
   ([pylon-guard-decisions.md](../../docs/metaverse/pylon-guard-decisions.md),
-  gated today by [metaverse/test_guard_ai.sh](../../metaverse/test_guard_ai.sh)).
+  gated today by [metaverse/worlds/test_guard_ai.sh](../../metaverse/worlds/test_guard_ai.sh)).
 - **Budgets and sleep.** Far creatures stepping less often or sleeping, with
   rates declared per realm and counted by
   [chapter 16](ch016-budgets-that-refuse.md).
@@ -437,18 +437,18 @@ would change Everglade's companion, so it is left as it is (see below).
 
 ## What exists today
 
-- [metaverse-engine/ai/stimulus.coax](../../metaverse-engine/ai/stimulus.coax): senses, stimuli
+- [metaverse/engine/ai/stimulus.coax](../../metaverse/engine/ai/stimulus.coax): senses, stimuli
   and memory, used by this chapter's example.
-- [metaverse-engine/move/follower.coax](../../metaverse-engine/move/follower.coax): the follower and the
+- [metaverse/engine/move/follower.coax](../../metaverse/engine/move/follower.coax): the follower and the
   fetching dog on the realm's clock, used by Hecate's Cemetery
-  ([apps/metaverse-web/villa.coax](../../apps/metaverse-web/villa.coax)).
-- [metaverse-engine/anim/flock.coax](../../metaverse-engine/anim/flock.coax): the following flock, used by
+  ([metaverse/web/villa.coax](../../metaverse/web/villa.coax)).
+- [metaverse/engine/anim/flock.coax](../../metaverse/engine/anim/flock.coax): the following flock, used by
   Everglade's bird companion (`eg-companion`) and the made-realm `flock`
   feature.
 - everglade/legacy/v1/watch.coax: the town
   watch, crimes, sight and hearing, wanted state and SRD 5.2.1 guards.
-- [everglade/npc/guard-decision.coax](../../everglade/npc/guard-decision.coax)
-  and [guard-types.coax](../../everglade/npc/guard-types.coax): the
+- [metaverse/everglade/npc/guard-decision.coax](../../metaverse/everglade/npc/guard-decision.coax)
+  and [guard-types.coax](../../metaverse/everglade/npc/guard-types.coax): the
   cosmetic guard decision, its observation (`GaObservation`) and effects.
 - [docs/research/game-engine-systems.md](../../docs/research/game-engine-systems.md),
   section 37: the perception, knowledge and decision inventory.

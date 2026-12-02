@@ -19,8 +19,8 @@ three GPU targets—WGSL for WebGPU (`coax wgsl`), Apple Metal Shading Language
 for macOS/iOS (`coax metal`), and SPIR-V for Linux/Windows Vulkan
 (`coax spirv`). Beyond realm pages, the same triple-target shader pipeline
 drives the universal pure-Coax 3D model and `.splat`/3DGS viewer
-([`metaverse-engine/content/model-view.coax`](../../metaverse-engine/content/model-view.coax),
-[`metaverse-engine/gpu/model-view-shader.coax`](../../metaverse-engine/gpu/model-view-shader.coax),
+([`metaverse/engine/content/model-view.coax`](../../metaverse/engine/content/model-view.coax),
+[`metaverse/engine/gpu/model-view-shader.coax`](../../metaverse/engine/gpu/model-view-shader.coax),
 `#14041`/`#14046`) inside OpenAgents Desktop. On the browser WebGPU path,
 the `7a845fd450` performance hillclimb added dedicated depth-only shadow vertex
 paths (`shadowOpaque`), single-pass `e2_pieces()` culling, precomputed Vogel
@@ -28,7 +28,7 @@ PCF offsets, and GPU fullscreen-triangle mipmap generation, cutting Everglade
 II `@2x` scene+post GPU time by `44.9%` and locking `60.0 FPS` with zero frames
 over `17 ms`.
 
-[asset-profile.coax](../../metaverse-engine/render/asset-profile.coax) also owns the delivery
+[asset-profile.coax](../../metaverse/engine/render/asset-profile.coax) also owns the delivery
 rows. A pack expands into data, storage, index and layer deliveries with
 one shared container URL. An ordinary index file keeps its own row. Each
 host reports which rows are ready or failed; Coax derives whether the
@@ -38,11 +38,11 @@ does not infer readiness from the buffers it happened to create.
 ## Start with the existing shader source
 
 The published CPU metadata interface in
-[frame.coax](../../metaverse-engine/render/frame.coax) also remains a public component.
-[metaverse/grid-render.coax](../../metaverse/grid-render.coax) uses it before the
+[frame.coax](../../metaverse/engine/render/frame.coax) also remains a public component.
+[metaverse/worlds/grid-render.coax](../../metaverse/worlds/grid-render.coax) uses it before the
 native Grid projection writes its sixteen matrix words, preserving output
 on a short destination or a nonfinite viewport. That component's retained
-[qualification](../../metaverse-engine/fixtures/render/qualification.json) establishes symbolic
+[qualification](../../metaverse/engine/fixtures/render/qualification.json) establishes symbolic
 identity, range, refusal and cleanup behavior. Actual GPU allocation,
 submission and lifetime have their own host qualification below.
 
@@ -55,7 +55,7 @@ not repeat that source migration.
 The catalog covers the earlier 16 manifest rows, the direct Garden page, and
 the retained Galaxy fixture. The newer Anime Lab keeps its existing renderer
 and is explicitly tracked as unadopted by
-[adoption.coax](../../metaverse-engine/render/adoption.coax); it has no shared renderer profile yet.
+[adoption.coax](../../metaverse/engine/render/adoption.coax); it has no shared renderer profile yet.
 Unknown page identities are refused. A profile records its identity, page, assets,
 uniform extent, vertex stride, features and shader entry pairs. Retaining
 Galaxy as a fixture does not put it back in the shipping manifest. Waterlab
@@ -83,7 +83,7 @@ the GPU's initialized index range and the actual supplied index payload.
 Every referenced index is checked against its admitted vertex intervals.
 An instance range must remain in its admitted prefix interval.
 
-[geometry.coax](../../metaverse-engine/render/geometry.coax) derives these domains from the
+[geometry.coax](../../metaverse/engine/render/geometry.coax) derives these domains from the
 catalog profile and the actual typed resource views. Its encodings include
 stored meshes, procedural ground and shapes, Myrealm's separate round
 vertex range, Icecream's chunks and outline flags, and Everglade's packed
@@ -102,7 +102,7 @@ now admit that actual draw and refuse its first instance past the declared
 range, an excess index and a short water-node payload.
 
 The host sometimes needs to stage a decoded asset beside the producer's
-Wasm allocations. [host-memory.coax](../../metaverse-engine/render/host/host-memory.coax) admits
+Wasm allocations. [host-memory.coax](../../metaverse/engine/render/host/host-memory.coax) admits
 that span too. It aligns the cursor to four bytes, checks the whole end
 against the renderer's 64 MiB memory bound, and returns the absolute page
 count needed by `memory.grow`. The adapter then grows and copies exactly
@@ -120,7 +120,7 @@ keeps the original refusal and the exact binary used for the analysis.
 
 Some producer getters consume an update when read. If geometry then
 refuses the frame, reading that getter again next frame may return zero.
-[host-uploads.coax](../../metaverse-engine/render/host/host-uploads.coax) keeps the copied prefix
+[host-uploads.coax](../../metaverse/engine/render/host/host-uploads.coax) keeps the copied prefix
 pending, takes its union with later prefixes, and clears it only after an
 actual submission is acknowledged. A rejected frame therefore cannot
 silently lose the producer's last update.
@@ -166,13 +166,13 @@ last index to 3 refuses the first draw. Changing the later draw's first
 vertex to 1 makes its range `[1, 4)`, outside `[0, 3)`. Both failures leave
 the frame's admitted count at zero.
 
-The [runnable example](../../metaverse-engine/examples/admit-a-frame.coax) prints both refusals
+The [runnable example](../../metaverse/engine/examples/admit-a-frame.coax) prints both refusals
 and the admitted pass plan.
 
-<!-- source: metaverse-engine/examples/admit-a-frame.coax example -->
+<!-- source: metaverse/engine/examples/admit-a-frame.coax example -->
 ```jai
-#load "../../coax/lib/gpu/types.coax" as rt;
-#load "../../coax/lib/gpu/frame.coax" as frame;
+#load "../../../coax/lib/gpu/types.coax" as rt;
+#load "../../../coax/lib/gpu/frame.coax" as frame;
 #load "../render/graph/passes.coax" as passes;
 #import "Basic";
 
@@ -223,7 +223,7 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run metaverse-engine/examples/admit-a-frame.coax
+coax/bin/coax run metaverse/engine/examples/admit-a-frame.coax
 ```
 
 ```text
@@ -240,7 +240,7 @@ targets; it keeps the same four-word records.
 
 ## Resource identity and resource views
 
-[bindings.coax](../../metaverse-engine/render/bindings.coax) names each logical resource and its
+[bindings.coax](../../metaverse/engine/render/bindings.coax) names each logical resource and its
 kind, layout and WGSL group/binding pair. Each pipeline has its own active
 uses. Those uses map the logical resources to the reflected Vulkan slots,
 kinds, shapes, strides and stage masks. A global Vulkan slot table would
@@ -254,7 +254,7 @@ uniform uses 575 vec4s, while its particle shader uses only seven. A shared
 Vulkan the whole allocation changes the runtime array length seen by that
 shader. The CPU reference uses the same admitted view length.
 
-[binding-sources.coax](../../metaverse-engine/render/binding-sources.coax) also declares each
+[binding-sources.coax](../../metaverse/engine/render/binding-sources.coax) also declares each
 resource's origin: app or media uniforms, decoded storage or mesh assets,
 numbered realm stores, particle emitters, layers, atlas, sampler or render
 target. Bloom's step uniform comes from the current operation; its source
@@ -262,7 +262,7 @@ image comes from that operation's declared target. These are explicit
 roles, so the JS/C adapters do not rediscover their meaning from a name or
 slot.
 
-[resources.coax](../../metaverse-engine/render/resources.coax) distinguishes declared uniform
+[resources.coax](../../metaverse/engine/render/resources.coax) distinguishes declared uniform
 extent, immutable asset payload and the existing stores' capacity views.
 The last mode preserves their historical 16-byte minimum and padding.
 An upload of zero bytes can mean that an earlier upload remains current;
@@ -278,7 +278,7 @@ rejected candidate must retain the pending upload for a later attempt;
 calling that getter again to log its value can change the program.
 
 The Sans atlas also has one description in Coax:
-[sans-profile.coax](../../metaverse-engine/render/sans-profile.coax) declares its 111 glyphs,
+[sans-profile.coax](../../metaverse/engine/render/sans-profile.coax) declares its 111 glyphs,
 sixteen columns, 96-pixel cells and five mip levels. It gives the platform
 the exact glyph positions at each level, including the final 4.5-pixel
 baseline. The platform rasterizes those commands with its font API. The
@@ -286,9 +286,9 @@ offline atlas tool reads the same commands. The extraction preserves all
 1,374,912 alpha bytes of the previous atlas; a GPU upload still needs its
 own check of the resulting linear, premultiplied texture.
 
-For the Grid and retained Galaxy, [sans-filter-core.coax](../../metaverse-engine/render/sans-filter-core.coax)
+For the Grid and retained Galaxy, [sans-filter-core.coax](../../metaverse/engine/render/sans-filter-core.coax)
 also owns the bilinear weights and the blend between mip levels.
-[sans-filter.coax](../../metaverse-engine/render/sans-filter.coax) loads the four texels of each
+[sans-filter.coax](../../metaverse/engine/render/sans-filter.coax) loads the four texels of each
 level explicitly. Both use the canonical atlas dimensions and five-level
 layout. The old sampler parameter stays bound to preserve the shader ABI;
 these paths use the shared arithmetic instead of device filtering weights.
@@ -304,14 +304,14 @@ a sampler's anisotropy setting would change the filtering contract.
 ## Every GPU object has a ledger handle
 
 A resource view is admitted against an allocation, and the allocation needs
-an identity of its own. [registry.coax](../../metaverse-engine/render/registry.coax) is the GPU
+an identity of its own. [registry.coax](../../metaverse/engine/render/registry.coax) is the GPU
 resource ledger. A host asks it before creating a buffer or texture. It
 answers with a slot and a generation, or refuses: an unknown kind, an empty
 or oversized extent, all 512 slots in use, or a 1 GiB word budget spent. A
 refusal creates nothing. Destroying the object releases its handle.
 
 The ledger's table is the `RfResource` table that `rf_live` and `rf_pass` in
-[frame.coax](../../metaverse-engine/render/frame.coax) read. Each frame begins a new epoch, and
+[frame.coax](../../metaverse/engine/render/frame.coax) read. Each frame begins a new epoch, and
 every buffer, image and attachment it draws with must be live before the
 first GPU write. A released or foreign handle refuses the whole frame. A
 lost device releases every handle and keeps the generations, so a handle
@@ -319,18 +319,18 @@ from before the loss is never live again, even after its slot is reused.
 
 Both hosts use it. The browser's [render.js](../../coax/web/render.js)
 reaches it through the Wasm face. The Vulkan host's
-[render-host.c](../../metaverse/native/render-host.c),
-[render-realm.c](../../metaverse/native/render-realm.c) and
-[render-textures.c](../../metaverse/native/render-textures.c) call the same
+[render-host.c](../../metaverse/worlds/native/render-host.c),
+[render-realm.c](../../metaverse/worlds/native/render-realm.c) and
+[render-textures.c](../../metaverse/worlds/native/render-textures.c) call the same
 exports from C. The browser record is
-[render-ledger.coax](../../metaverse-engine/tests/render-ledger.coax) on the Grid and the fixture
+[render-ledger.coax](../../metaverse/engine/tests/render-ledger.coax) on the Grid and the fixture
 realm. It checks the exact count, one epoch per frame, a frame refused under
 a released handle, and no old handle live after a lost device. The iOS Metal
 host does not use the ledger yet.
 
 ## The pass graph is data
 
-[passes.coax](../../metaverse-engine/render/graph/passes.coax) returns a bounded operation sequence.
+[passes.coax](../../metaverse/engine/render/graph/passes.coax) returns a bounded operation sequence.
 The features in the catalog select the graph. The host does not inspect
 WGSL with a regular expression to guess whether a shadow or water pass
 exists.
@@ -346,7 +346,7 @@ the result.
 A physical attachment and a shader output are different things. Water and
 particles can keep two attachments in their render pass while returning
 only one color: the second attachment's write mask is empty.
-[fragment-layout.coax](../../metaverse-engine/render/fragment-layout.coax) admits that case in
+[fragment-layout.coax](../../metaverse/engine/render/fragment-layout.coax) admits that case in
 both package validation and the CPU pipeline. It still requires both
 outputs when both attachments are writable. Requiring two shader outputs
 unconditionally would reject the existing water and particle programs.
@@ -371,16 +371,16 @@ returning zero are not an image oracle for those shaders.
 
 The new reference has three layers:
 
-- [reference-ir.coax](../../metaverse-engine/render/reference/reference-ir.coax) executes the checked
+- [reference-ir.coax](../../metaverse/engine/render/reference/reference-ir.coax) executes the checked
   shader tree with bounded instructions, calls, storage views and control
-  flow. [reference-io.coax](../../metaverse-engine/render/reference/reference-io.coax) reads its stage
+  flow. [reference-io.coax](../../metaverse/engine/render/reference/reference-io.coax) reads its stage
   entries, packed parameters, attributes, flat varyings and depth output.
-- [reference-quad.coax](../../metaverse-engine/render/reference/reference-quad.coax) executes four fragment
+- [reference-quad.coax](../../metaverse/engine/render/reference/reference-quad.coax) executes four fragment
   lanes. Helper lanes participate in derivatives even when they do not
   publish a pixel; discard changes publication. Texture views include
   their layers and mip levels, and samplers state their address, filtering,
   LOD and comparison rules.
-- [reference-raster.coax](../../metaverse-engine/render/reference/reference-raster.coax) clips triangles,
+- [reference-raster.coax](../../metaverse/engine/render/reference/reference-raster.coax) clips triangles,
   applies top-left edge ownership, interpolates varyings and evaluates
   covered quads. It applies the declared depth, blend and target-format
   behavior, including half-float or unorm storage conversion.
@@ -423,7 +423,7 @@ original vertices inside their cells; its observations also rejected changing
 the CPU reference to interpolate from the original, unsnapped coordinates.
 Those rejected models remain diagnostic results.
 
-The separate [shared-edge envelope](../../metaverse-engine/render/tests/SHARED_EDGE_ENVELOPE.md)
+The separate [shared-edge envelope](../../metaverse/engine/render/tests/SHARED_EDGE_ENVELOPE.md)
 defines a narrower comparison scope. A snapped coordinate with eight fractional
 bits represents a cell with half-width `1 / 512` pixel. Around each eligible
 shared mesh edge, the envelope is the finite segment plus that axis-aligned
@@ -449,7 +449,7 @@ edges; it is not a proved visible-edge set or a universal hardware error bound.
 In particular, coordinate quantization does not grant the hardware arbitrary
 post-snap movement or establish a depth-error tolerance.
 
-The [interior comparison policy](../../metaverse-engine/render/tests/compare-interiors-policy.coax)
+The [interior comparison policy](../../metaverse/engine/render/tests/compare-interiors-policy.coax)
 keeps the original complete comparison, including its failures. It separately
 checks every unmasked RGBA packet under the same finite color rule. Nonfinite
 values still fail everywhere, including inside the envelope. A malformed mask
@@ -491,7 +491,7 @@ their own operations; they do not prove every helper or branch of every
 catalogue shader. Remaining workloads keep their own refusal or qualification
 records.
 
-[reference-work.coax](../../metaverse-engine/render/reference/reference-work.coax) names the offline work
+[reference-work.coax](../../metaverse/engine/render/reference/reference-work.coax) names the offline work
 profiles. `standard` keeps its 100-million-step pass limit. `large-world`
 admits one billion steps per pass; `complex-world` admits three billion.
 Every individual IR invocation still has the original 100-million-step
@@ -525,7 +525,7 @@ package's borrowed strings and records alive.
 The native build records the same expected identity in a generated header:
 
 ```shell
-metaverse/native/build.sh watchtower /tmp/watchtower --render-profile watchtower
+metaverse/worlds/native/build.sh watchtower /tmp/watchtower --render-profile watchtower
 ```
 
 The Coax builder writes the complete package into `/tmp/watchtower/render`.
@@ -557,7 +557,7 @@ image /picture 10 20 210 120
 over /caption 12 24 208 116
 ```
 
-[media-commands.coax](../../metaverse-engine/render/media-commands.coax) reads the first 112
+[media-commands.coax](../../metaverse/engine/render/media-commands.coax) reads the first 112
 lines, including empty or invalid lines. It preserves each accepted row's
 original line number: line 111 is a valid image context even though a
 shader has at most 48 logical resource slots. Invalid rows are skipped;
@@ -577,7 +577,7 @@ exact decimal inputs.
 
 The ready image observations retain their actual kind, URL and dimensions.
 An existing texture called `media_image-9` does not prove that this frame's
-line 9 URL is ready. [host-media.coax](../../metaverse-engine/render/host/host-media.coax) matches
+line 9 URL is ready. [host-media.coax](../../metaverse/engine/render/host/host-media.coax) matches
 those observations against the parsed requests and publishes rectangles
 only after the whole candidate is admitted. Raw native integers are
 checked before conversion to a kind or readiness flag, so a value such
@@ -591,7 +591,7 @@ native HTTP image acquisition.
 
 Texture bytes also need a declared interpretation. The actual sheet arrays
 are `rgba8unorm-srgb`; the Sans atlas and media images are linear unorm.
-[texture-codec.coax](../../metaverse-engine/render/texture-codec.coax) applies the sRGB EOTF to
+[texture-codec.coax](../../metaverse/engine/render/texture-codec.coax) applies the sRGB EOTF to
 RGB before filtering and leaves alpha linear. It also decodes byte order,
 finite half/float colors and depth, with explicit row, layer and mip spans.
 Filtering encoded byte values and decoding the average afterward would
@@ -604,7 +604,7 @@ version 3, and lowerers refuse those operations under version 2. These
 are separate versioned contracts, not an in-place reinterpretation of an
 old tree.
 
-The live catalog shaders now use [noise.coax](../../metaverse-engine/render/noise.coax), rather
+The live catalog shaders now use [noise.coax](../../metaverse/engine/render/noise.coax), rather
 than amplifying a platform's last `sin` bits into different noise. Coordinates
 are quantized at 1/64 after explicit saturation to the signed32 conversion
 range. The permutation wraps in `u32`; only its high 24 bits become an exact
@@ -706,8 +706,8 @@ edge or depth mask needs its own stated oracle and count.
 
 Chapter 1 supplies the drawn state; chapter 2 fixes camera and screen
 spaces. Chapters 8–10 supply ground, a moving character and a following
-camera. The shader library in [metaverse-engine/gpu/shader.coax](../../metaverse-engine/gpu/shader.coax)
-and [metaverse-engine/gpu/wgsl.coax](../../metaverse-engine/gpu/wgsl.coax), Coax's
+camera. The shader library in [metaverse/engine/gpu/shader.coax](../../metaverse/engine/gpu/shader.coax)
+and [metaverse/engine/gpu/wgsl.coax](../../metaverse/engine/gpu/wgsl.coax), Coax's
 [GPU chapter](../../books/coax/ch17-gpu.md), and Psionic’s [compute subset](../../books/psionic/ch037-a-coax-compute-subset.md)
 provide the checked shader operations and target lowering. Coax’s R9
 target interfaces and R10 browser slice supply the host boundaries.

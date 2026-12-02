@@ -189,11 +189,11 @@ ms_suites :: (list: string, only: string, keep: [] MsText, out: [] MsSuite) -> i
   return n;
 }
 #test "the sweep takes each suite's #authority files from the list, with its flags, and leaves the skipped ones" {
-  list := "rules/srd/battle.coax  default --library --traversal 16000000000  #authority rules/srd/a.coax,rules/srd/b.coax\ncoax/web/x.coax  default\nm.coax  default --library  #authority\npay/w.coax  --steps 9 --run-steps 50 --root-only  #authority pay/w.coax\nbad.coax  default  (skipped here: loads y, not in the tree)  #authority bad.coax\n";
+  list := "metaverse/rules/srd/battle.coax  default --library --traversal 16000000000  #authority metaverse/rules/srd/a.coax,metaverse/rules/srd/b.coax\ncoax/web/x.coax  default\nm.coax  default --library  #authority\npay/w.coax  --steps 9 --run-steps 50 --root-only  #authority pay/w.coax\nbad.coax  default  (skipped here: loads y, not in the tree)  #authority bad.coax\n";
   kb: [4096] u8; k: [1] MsText; k[0].bytes = kb[..]; s: [8] MsSuite;
   n := ms_suites(list, "", k[..], s[..]);
-  #assert n == 2 && s[0].path == "rules/srd/battle.coax" && s[0].library && !s[0].root_only && s[0].run_steps == "" && s[0].traversal == "16000000000";
-  #assert s[0].nunits == 2 && ms_item(s[0].units, 1) == "rules/srd/b.coax";
+  #assert n == 2 && s[0].path == "metaverse/rules/srd/battle.coax" && s[0].library && !s[0].root_only && s[0].run_steps == "" && s[0].traversal == "16000000000";
+  #assert s[0].nunits == 2 && ms_item(s[0].units, 1) == "metaverse/rules/srd/b.coax";
   #assert s[1].path == "pay/w.coax" && !s[1].library && s[1].root_only && s[1].run_steps == "50" && s[1].nunits == 1;
   #assert ms_suites(list, "pay/w.coax", k[..], s[..]) == 1 && s[0].path == "pay/w.coax";
   one_s: [1] MsSuite;

@@ -79,7 +79,7 @@ def chapter_files():
 
 
 def home(path):
-    if path.startswith("metaverse-engine/"):
+    if path.startswith("metaverse/engine/"):
         return "aethyr"
     return "psionic"
 
@@ -412,10 +412,10 @@ def main():
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     moves = chapter_files()
-    if not any(new.startswith("metaverse-engine/") for new in moves.values()):
+    if not any(new.startswith("metaverse/engine/") for new in moves.values()):
         raise SystemExit("nothing to move: the Psionic physics chapters are already in the Aethyr book")
     for new in moves.values():
-        if new.startswith("metaverse-engine/") and (ROOT / new).exists():
+        if new.startswith("metaverse/engine/") and (ROOT / new).exists():
             raise SystemExit(f"target exists: {new}")
     moved_out = {n for first, last, book, _ in RANGES if book == "aethyr" for n in range(first, last + 1)}
     report, results = [], {}

@@ -5,8 +5,8 @@
 #load "browser-policy.coax";
 #load "browser-observation.coax";
 #load "../../../coax/lib/net/cdp.coax";
-#load "../../../everglade/npc/guard-guide.coax";
-#load "../../../everglade/npc/guard-guide-fixtures.coax";
+#load "../../../metaverse/everglade/npc/guard-guide.coax";
+#load "../../../metaverse/everglade/npc/guard-guide-fixtures.coax";
 #load "../../../coax/lib/crypto/sha256.coax";
 #load "../../../coax/lib/json/json.coax";
 
@@ -299,7 +299,7 @@ db_edited_case :: (c:[]Cdp,s:[]DbRun,world:int)->bool {
     return db_record(s,"crate-on-the-route-refuses",ok && v.version==1 && v.offer==0 && v.rendered==0 && v.local==0 && s[0].calls==0 && s[0].other==0,v);
 }
 db_hash_module :: (out:[]u8)->bool {
-    if out.count!=64 {return false;}bytes:[8388608]u8;n:=fs_read("apps/metaverse-web/build/everglade.wasm",bytes[..]);digest:[32]u8;
+    if out.count!=64 {return false;}bytes:[8388608]u8;n:=fs_read("metaverse/web/build/everglade.wasm",bytes[..]);digest:[32]u8;
     if n<1 {return false;}state:[112]u8;if sha256_init(state[..])!=SHA_OK {return false;}
     at:=0;while at<n {end:=ifx n-at>32768 then at+32768 else n;if sha256_update_checked(state[..],bytes[at..<end],false)!=SHA_OK {return false;}at=end;}
     if sha256_final_checked(state[..],digest[..],false)!=SHA_OK {return false;}
@@ -307,7 +307,7 @@ db_hash_module :: (out:[]u8)->bool {
 }
 db_server :: (origin:string)->int {
     h:=proc_new();if h<0 {return -1;}ok:=true;
-    for a:[10]string.["coax/web/serve.sh","apps/metaverse-web","--host-dir","coax/web","--listen",origin[7..<origin.count],"--static","--build","true",""] {
+    for a:[10]string.["coax/web/serve.sh","metaverse/web","--host-dir","coax/web","--listen",origin[7..<origin.count],"--static","--build","true",""] {
         if a.count>0 && !proc_arg(h,a) {ok=false;}
     }
     if !ok || proc_start(h)!=0 {ignored:=proc_release(h);return -1;}

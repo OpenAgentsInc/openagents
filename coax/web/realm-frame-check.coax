@@ -13,13 +13,13 @@
 //     that is not a message;
 //   - the site's page cannot read the frame, stays cross-origin isolated itself, and realm-frame.js
 //     refuses to make a frame on the site's own origin.
-//   coax/web/serve.sh builds coax/web/build/serve; the page's module is apps/metaverse-web/build/splice-bots.wasm
+//   coax/web/serve.sh builds coax/web/build/serve; the page's module is metaverse/web/build/splice-bots.wasm
 //   coax/web/tool.sh realm-frame-check [SERVE_BINARY] [APP_DIR]
 #import "Basic";
 #load "resident.coax";
 #load "../lib/net/socket_foreign.coax";
 #load "../lib/net/ws.coax";
-#load "../../metaverse-engine/host/realm-frame.coax";
+#load "../../metaverse/engine/host/realm-frame.coax";
 
 RC_BODY :: 4194304;
 
@@ -75,7 +75,7 @@ tool_main :: () -> int #export_c #effects(all) {
   args: [1] Args; if !args_load(args[..]) { return 2; }
   kept := rs_keeper_call(args[..]); if kept >= 0 { return kept; }
   serve := ifx args_count(args[..]) > 0 then args_at(args[..], 0) else "coax/web/build/serve";
-  app := ifx args_count(args[..]) > 1 then args_at(args[..], 1) else "apps/metaverse-web";
+  app := ifx args_count(args[..]) > 1 then args_at(args[..], 1) else "metaverse/web";
   if fs_kind(serve) != FS_FILE { tool_errln("realm-frame-check: no dev server at coax/web/build/serve (coax/web/serve.sh builds it)"); return 2; }
   listener := cxsock_listen(0); if listener < 0 { return 2; } port := cxsock_port(listener); closed := cxsock_close(listener);
   site: [64] u8; sn := ws_put(site[..], 0, "127.0.0.1:"); sn = ws_digits(site[..], sn, port);

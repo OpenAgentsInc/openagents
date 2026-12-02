@@ -47,9 +47,9 @@ are never more than two ticks late; with none waiting, the last one holds.
 The page steps its own car with the same step as it sends each control,
 keeps the controls by `SEQ`, and when a snapshot's `ACK` and row differ from
 where its steps had the car after that control, starts again from the row
-and steps the controls after it (`metaverse-engine/net/predict.coax`). It
+and steps the controls after it (`metaverse/engine/net/predict.coax`). It
 draws the ball and the other cars from their snapshots a jitter buffer
-behind (`metaverse-engine/net/interp.coax`). No field was added to the wire.
+behind (`metaverse/engine/net/interp.coax`). No field was added to the wire.
 
 Records use space-separated decimal whole numbers. Inputs are at most 256
 bytes; complete server frames are at most 2,048 bytes. A sequence is positive
@@ -65,6 +65,6 @@ A body absent from the next complete snapshot is removed. This profile has
 no separate removal queue or delta history. New connections advance car
 life; the match's `KICKS` counter identifies kickoff discontinuities.
 
-Both this profile and Everglade use the Coax contracts in `metaverse-engine/net/`.
+Both this profile and Everglade use the Coax contracts in `metaverse/engine/net/`.
 Each realm keeps its rules and codec; hosts retain sockets, clocks and
 other platform effects.

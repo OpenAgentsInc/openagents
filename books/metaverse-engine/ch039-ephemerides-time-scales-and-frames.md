@@ -1,11 +1,11 @@
 # 39. Ephemerides, time scales and frames
 
-> **Status: partly implemented.** [`metaverse-engine/space/ephemeris.coax`](../../metaverse-engine/space/ephemeris.coax)
+> **Status: partly implemented.** [`metaverse/engine/space/ephemeris.coax`](../../metaverse/engine/space/ephemeris.coax)
 > (280 mutants: 275 killed, 5 marked equivalent with their reason) reads
 > JPL Horizons vector tables with their time scale, frame, centre,
 > dataset and SHA-256, refuses a query outside a table's coverage, and
 > computes light-time and aberration corrections that match Horizons' own to
-> 1 m and 0.001 arcseconds. [`metaverse-engine/space/frames.coax`](../../metaverse-engine/space/frames.coax)
+> 1 m and 0.001 arcseconds. [`metaverse/engine/space/frames.coax`](../../metaverse/engine/space/frames.coax)
 > carries whole states between an inertial frame and a turning one, `ω × r`
 > included. Time scales come from Coax's [`coax/lib/clock.coax`](../../coax/lib/clock.coax).
 > The SPICE SPK reader, IAU rotation models and interpolation between table
@@ -78,7 +78,7 @@ gives each scale its own instant type, `Instant(UTC)`, `Instant(TAI)`,
 leap-second table that refuses times outside it, `tai_to_tt` and
 `tt_to_tdb`. Passing a TT instant where a TDB one is wanted is a type error.
 
-[`metaverse-engine/space/ephemeris.coax`](../../metaverse-engine/space/ephemeris.coax) reads the
+[`metaverse/engine/space/ephemeris.coax`](../../metaverse/engine/space/ephemeris.coax) reads the
 `$$SOE`..`$$EOE` block of a Horizons VECTORS response (CSV, `VEC_TABLE 2`)
 into an `EphTable`: TDB instants, positions and velocities in metres, the
 frame (ecliptic of J2000), the centre, the dataset name and the block's
@@ -90,23 +90,23 @@ it is: `eph_light_time` takes only geometric states about the table's
 centre and returns a `light_time` state; `eph_aberrate` takes only a
 `light_time` state and returns an `apparent` one. A caller can't mix them.
 
-The tables are in [`metaverse-engine/space/fixtures/`](../../metaverse-engine/space/fixtures/README.md):
+The tables are in [`metaverse/engine/space/fixtures/`](../../metaverse/engine/space/fixtures/README.md):
 each Horizons response as retrieved, its query parameters, and the SHA-256
 of the block that `horizons.coax` holds as text. All are DE441 in TDB.
 
-[`metaverse-engine/space/frames.coax`](../../metaverse-engine/space/frames.coax) turns a frame
+[`metaverse/engine/space/frames.coax`](../../metaverse/engine/space/frames.coax) turns a frame
 about its own +z at a constant rate from an angle at J2000, tilted by a
 fixed obliquity. `frame_to_inertial` and `frame_to_body` carry the whole
 state; `frame_to_inertial_position_only` leaves out `ω × r` so the checks can
 show what that gets wrong. `FRAME_EARTH` uses a sidereal day and 23.439° of
 obliquity; it is a stated model, not the IAU Earth rotation model.
 
-The example [metaverse-engine/examples/read-an-ephemeris.coax](../../metaverse-engine/examples/read-an-ephemeris.coax) reads the tables, carries a UTC time to TDB, corrects Mars as
+The example [metaverse/engine/examples/read-an-ephemeris.coax](../../metaverse/engine/examples/read-an-ephemeris.coax) reads the tables, carries a UTC time to TDB, corrects Mars as
 seen from the Earth on 2 January 2025, transforms a point on the equator and
-measures [`metaverse-engine/physics/orbit.coax`](../../metaverse-engine/physics/orbit.coax)'s mean elements
+measures [`metaverse/engine/physics/orbit.coax`](../../metaverse/engine/physics/orbit.coax)'s mean elements
 against DE441:
 
-<!-- source: metaverse-engine/examples/read-an-ephemeris.coax example -->
+<!-- source: metaverse/engine/examples/read-an-ephemeris.coax example -->
 ```jai
 // The largest distance between orbit.coax's body k and a table's rows, and the year it happens.
 worst :: (t: EphTable, k: int) -> [2] int {
@@ -162,7 +162,7 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run metaverse-engine/examples/read-an-ephemeris.coax
+coax/bin/coax run metaverse/engine/examples/read-an-ephemeris.coax
 ```
 
 ```text
@@ -197,8 +197,8 @@ against JPL needs the pinned tables.
 The checks run with:
 
 ```shell
-coax/bin/coax test metaverse-engine/space/ephemeris.coax --library
-coax/bin/coax test metaverse-engine/space/frames.coax --library
+coax/bin/coax test metaverse/engine/space/ephemeris.coax --library
+coax/bin/coax test metaverse/engine/space/frames.coax --library
 ```
 
 They read every table, refuse bad lines and steps back by line, pin the
@@ -214,7 +214,7 @@ catch the missing `ω × r` term.
   constant rate and obliquity, and body-fixed frames for the Moon and Mars.
 - Interpolation between table rows within the dataset's stated precision;
   today a query between rows is two-body motion from the nearest one.
-- Moving `metaverse-engine/physics/orbit.coax`'s callers from plain f64 seconds onto TDB
+- Moving `metaverse/engine/physics/orbit.coax`'s callers from plain f64 seconds onto TDB
   instants.
 
 ## Acceptance checks and oracles
@@ -227,7 +227,7 @@ catch the missing `ω × r` term.
   a transform that omits `ω × r` is caught by a velocity check.
 - A query outside coverage, and a UTC time beyond the leap-second table,
   are refused.
-- `metaverse-engine/physics/orbit.coax`'s mean-element ephemeris is measured against the
+- `metaverse/engine/physics/orbit.coax`'s mean-element ephemeris is measured against the
   pinned table over a stated span, so its position error per body is a
   reported number, not an assumption.
 

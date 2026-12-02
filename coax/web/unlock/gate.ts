@@ -1,6 +1,6 @@
 // The always-loaded half of hidden presentations: checks the codes typed into
 // the page's access terminal for a phrase it can't read. The terminal is
-// drawn by the page's Coax code (apps/metaverse-web/ui.coax); this file only
+// drawn by the page's Coax code (metaverse/web/ui.coax); this file only
 // answers it. The page carries, per phrase, a salt, a short check (truncated
 // SHA-256 of salt and phrase) and a pointer AES-GCM-encrypted under a PBKDF2
 // key from the phrase. Only a code that passes the check is stretched and

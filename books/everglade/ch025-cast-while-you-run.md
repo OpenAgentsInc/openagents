@@ -2,13 +2,13 @@
 
 > **Status: partly implemented.** Shared upper-body cast clip selection,
 > held-weapon bow layering, client cast prediction, and room cast pacing live
-> in [`everglade/client/cast-pose.coax`](../../everglade/client/cast-pose.coax),
-> [`everglade/held-kit.coax`](../../everglade/held-kit.coax),
-> [`everglade/client/cast.coax`](../../everglade/client/cast.coax),
-> [`everglade/shared/cast-pace.coax`](../../everglade/shared/cast-pace.coax), and
-> [`everglade/server/casts.coax`](../../everglade/server/casts.coax). Layered skeleton masks
-> live in [`metaverse-engine/anim/layers.coax`](../../metaverse-engine/anim/layers.coax)
-> and [`metaverse-engine/anim/masks.coax`](../../metaverse-engine/anim/masks.coax).
+> in [`metaverse/everglade/client/cast-pose.coax`](../../metaverse/everglade/client/cast-pose.coax),
+> [`metaverse/everglade/held-kit.coax`](../../metaverse/everglade/held-kit.coax),
+> [`metaverse/everglade/client/cast.coax`](../../metaverse/everglade/client/cast.coax),
+> [`metaverse/everglade/shared/cast-pace.coax`](../../metaverse/everglade/shared/cast-pace.coax), and
+> [`metaverse/everglade/server/casts.coax`](../../metaverse/everglade/server/casts.coax). Layered skeleton masks
+> live in [`metaverse/engine/anim/layers.coax`](../../metaverse/engine/anim/layers.coax)
+> and [`metaverse/engine/anim/masks.coax`](../../metaverse/engine/anim/masks.coax).
 > A standalone runnable book example remains to be extracted.
 
 This chapter answers the player's question: "Why can I cast *Fire Bolt* while
@@ -21,24 +21,24 @@ action layers while enforcing SRD turn pacing in the room.
 
 ## What this chapter teaches
 
-- How `everglade/client/cast-pose.coax` selects one clip per kit and weapon
+- How `metaverse/everglade/client/cast-pose.coax` selects one clip per kit and weapon
   type (`BD_SLASH`, two-handed `BD_OWN + hold + 2` cleave, or spell cast)
   across both Experimental and Everglade II.
-- How `held_bow_layer` and `metaverse-engine/anim/layers.coax` blend an
+- How `held_bow_layer` and `metaverse/engine/anim/layers.coax` blend an
   upper-body aim or cast pose over walking and running legs using joint masks.
 - How the server enforces one Action, one Bonus Action, and one leveled spell
-  slot per 1.5-second turn (`everglade/shared/cast-pace.coax`) with 3 m aim
+  slot per 1.5-second turn (`metaverse/everglade/shared/cast-pace.coax`) with 3 m aim
   slack (`EG_E2_CAST_SLACK`) while you move.
 
 ## What exists today
 
 | Piece | Role | Where |
 | --- | --- | --- |
-| Cast clip selection | `cp_blow_clip(kit, held)` maps kit & held two-hander to slash vs cleave vs cast | [`everglade/client/cast-pose.coax`](../../everglade/client/cast-pose.coax) |
-| Held kit & bow layer | `held_bow_layer` layers upper-body bow draw and held weapon transforms over locomotion | [`everglade/held-kit.coax`](../../everglade/held-kit.coax) |
-| Engine animation layers | Joint masks and multi-layer pose blending (`metaverse-engine/anim/`) | [`metaverse-engine/anim/layers.coax`](../../metaverse-engine/anim/layers.coax), [`metaverse-engine/anim/masks.coax`](../../metaverse-engine/anim/masks.coax) |
-| Client cast prediction | Plays cast pose immediately, sweeps hotbar cooldown, lifts sweep on refusal | [`everglade/client/cast.coax`](../../everglade/client/cast.coax) |
-| Server cast authority | Validates class kit (`xk_entry_held`), turn budget (`cast-pace.coax`), and `EG_E2_CAST_SLACK` (`3.0 m`) | [`everglade/server/casts.coax`](../../everglade/server/casts.coax), [`everglade/shared/cast-pace.coax`](../../everglade/shared/cast-pace.coax) |
+| Cast clip selection | `cp_blow_clip(kit, held)` maps kit & held two-hander to slash vs cleave vs cast | [`metaverse/everglade/client/cast-pose.coax`](../../metaverse/everglade/client/cast-pose.coax) |
+| Held kit & bow layer | `held_bow_layer` layers upper-body bow draw and held weapon transforms over locomotion | [`metaverse/everglade/held-kit.coax`](../../metaverse/everglade/held-kit.coax) |
+| Engine animation layers | Joint masks and multi-layer pose blending (`metaverse/engine/anim/`) | [`metaverse/engine/anim/layers.coax`](../../metaverse/engine/anim/layers.coax), [`metaverse/engine/anim/masks.coax`](../../metaverse/engine/anim/masks.coax) |
+| Client cast prediction | Plays cast pose immediately, sweeps hotbar cooldown, lifts sweep on refusal | [`metaverse/everglade/client/cast.coax`](../../metaverse/everglade/client/cast.coax) |
+| Server cast authority | Validates class kit (`xk_entry_held`), turn budget (`cast-pace.coax`), and `EG_E2_CAST_SLACK` (`3.0 m`) | [`metaverse/everglade/server/casts.coax`](../../metaverse/everglade/server/casts.coax), [`metaverse/everglade/shared/cast-pace.coax`](../../metaverse/everglade/shared/cast-pace.coax) |
 
 ## The method
 
@@ -55,7 +55,7 @@ movement. Drawing a Longbow uses the exact same upper-body layer
 ### Movement slack matches the 30 Hz wire
 
 Because you keep moving while your cast packet travels to the server,
-`everglade/server/casts.coax` checks range with `EG_E2_CAST_SLACK` (`3.0 m`)
+`metaverse/everglade/server/casts.coax` checks range with `EG_E2_CAST_SLACK` (`3.0 m`)
 around the room's stepped position, validates the slot against the seat's
 class kit and level (`xk_entry_held`), and checks that the seat's current
 1.5-second turn still has its Action or Bonus Action free (`cast-pace.coax`).
@@ -80,9 +80,9 @@ t = 1.5 s  Next turn window opens; Action and Bonus Action refresh
 ## The checks
 
 ```shell
-coax/bin/coax test --library everglade/client/client.coax --only "cast pose"
-coax/bin/coax test --library everglade/shared/cast-rules-checks.coax
-coax/bin/coax test --library metaverse-engine/anim/layers-checks.coax
+coax/bin/coax test --library metaverse/everglade/client/client.coax --only "cast pose"
+coax/bin/coax test --library metaverse/everglade/shared/cast-rules-checks.coax
+coax/bin/coax test --library metaverse/engine/anim/layers-checks.coax
 ```
 
 ## What comes next

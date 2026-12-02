@@ -6,9 +6,9 @@ repo=Path(__file__).resolve().parents[3]
 script=(repo/'coax/web/deploy.sh').read_text().split("<<'PY'\n",1)[1].split('\nPY\n',1)[0]
 with tempfile.TemporaryDirectory(prefix='character-shader-stage-') as temp:
     root=Path(temp); app=root/'app'; stage=root/'stage'; (app/'build').mkdir(parents=True)
-    shutil.copyfile(repo/'apps/metaverse-web/build/fivelab.wasm',app/'build/fivelab.wasm')
+    shutil.copyfile(repo/'metaverse/web/build/fivelab.wasm',app/'build/fivelab.wasm')
     for name in ['fivelab','charactercreator']:
-        shutil.copyfile(repo/f'apps/metaverse-web/{name}.wgsl',app/f'{name}.wgsl')
+        shutil.copyfile(repo/f'metaverse/web/{name}.wgsl',app/f'{name}.wgsl')
     (app/'llms.txt').write_text('Shader staging fixture\n')
     (root/'host.js').write_text('// stage fixture\n')
     pages={'index.html':None,'realms/character-creator/index.html':'/charactercreator.wgsl'}
@@ -21,7 +21,7 @@ with tempfile.TemporaryDirectory(prefix='character-shader-stage-') as temp:
     for path,declared in pages.items():
         html=(stage/'site'/path).read_text(); urls=re.findall(r'data-wgsl="([^"]+)"',html)
         assert len(urls)==1, 'Page must have one shader attribute after staging'
-        expected=repo/'apps/metaverse-web'/('charactercreator.wgsl' if declared else 'fivelab.wgsl')
+        expected=repo/'metaverse/web'/('charactercreator.wgsl' if declared else 'fivelab.wgsl')
         copied=stage/'site'/urls[0].lstrip('/')
         assert copied.read_bytes()==expected.read_bytes()
         digest=hashlib.sha256(expected.read_bytes()).hexdigest()

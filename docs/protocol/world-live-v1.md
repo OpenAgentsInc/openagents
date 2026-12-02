@@ -4,7 +4,7 @@ Issue: [#13412](https://github.com/OpenAgentsInc/openagents/issues/13412).
 It builds on [the release set](../deployment/release-set.md) (#13299) and
 [the previous pins](everglade-previous-pins.md) (#13408). The live example is
 #13397: production's rooms spoke wire 6 while the page spoke wire 5.
-Code: `metaverse-engine/editor/world-live.coax` (the rule, `#authority`),
+Code: `metaverse/engine/editor/world-live.coax` (the rule, `#authority`),
 `coax/web/api/world-policy.coax` (the API's use of it).
 
 ## Two revisions
@@ -50,7 +50,7 @@ together.
 
 ## Checks
 
-- `coax/bin/coax test metaverse-engine/editor/world-live.coax --library`, and
+- `coax/bin/coax test metaverse/engine/editor/world-live.coax --library`, and
   `coax mutate` with zero survivors.
 - `coax/web/api/tests/world_checks.coax`: a pin change refused for now and
   taken for next; the revision before it kept and served; a repair that

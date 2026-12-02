@@ -7,12 +7,12 @@ list the asset browser shows and the answer to an import.
 takes the file in one request. `world.asset.upload.v1` names a file before
 it is sent, on the API, which takes a file by direct upload to storage.
 
-One codec writes and reads all three: `metaverse-engine/editor/asset-wire.coax`.
+One codec writes and reads all three: `metaverse/engine/editor/asset-wire.coax`.
 The pinned bytes are in [proto/world/assets-v1.json](../../proto/world/assets-v1.json).
 Check them with:
 
 ```sh
-coax/web/tool.sh metaverse-engine/tools/assets-profile.coax proto/world/assets-v1.json
+coax/web/tool.sh metaverse/engine/tools/assets-profile.coax proto/world/assets-v1.json
 ```
 
 ## The routes
@@ -24,12 +24,12 @@ coax/web/tool.sh metaverse-engine/tools/assets-profile.coax proto/world/assets-v
 | `POST /api/worlds/ID/assets` | An import. The body is `world.asset.import.v1`. The answer is the list with a `did` line, or `422` with `{"error":WORDS}` | A file named before it is sent. The body is a `world.asset.upload.v1` ask. The answer says where the bytes go, or `422` with `{"error":WORDS}` |
 | `POST /api/worlds/ID/assets/done` | None | The same ask again, after the file is sent. The answer is the list with a `did` line, or `422` with `{"error":WORDS}` |
 
-The dev server answers through `metaverse/splice-bots/tools/asset-local.coax`
+The dev server answers through `metaverse/worlds/splice-bots/tools/asset-local.coax`
 (`coax/web/serve.c`, `assets_local`) and keeps the pack and each dropped file
-by content hash under `apps/metaverse-web/build/.worlds/`. The API answers
+by content hash under `metaverse/web/build/.worlds/`. The API answers
 in `coax/web/api/worlds.c` and keeps the pack in Postgres and each file in
 its private bucket (`migrations/0183_world_assets.sql`). Both carry an import
-out with the same code, `metaverse/splice-bots/world-assets.coax`, so the list and
+out with the same code, `metaverse/worlds/splice-bots/world-assets.coax`, so the list and
 every refusal are the same bytes.
 
 On the API, who may import is who may write the world: an admin, from this
@@ -69,7 +69,7 @@ One line, then the file's bytes as they are. `LICENCE` is the number of a
 licence from the list, or `-` when none was chosen (the import is then
 refused in words). `NAME` is the file's name as it was dropped: 1 to 120
 printable bytes. The asset's name is made from it
-(`metaverse-engine/editor/pack-import-policy.coax`, `pip_name`).
+(`metaverse/engine/editor/pack-import-policy.coax`, `pip_name`).
 
 A licence is always one of the list's. Nothing in either shape carries a
 licence as free text.
@@ -115,8 +115,8 @@ imports the file only when the object's size is `BYTES` and its SHA-256 is
 
 ## What refuses an import
 
-The policy is `metaverse-engine/editor/pack-import-policy.coax`
-(`#authority`). The importer, `metaverse-engine/editor/pack-import.coax`,
+The policy is `metaverse/engine/editor/pack-import-policy.coax`
+(`#authority`). The importer, `metaverse/engine/editor/pack-import.coax`,
 says each refusal in words that name the file:
 
 - The file is not a `.glb`, `.png`, `.wav`, `.ogg` or `.mp3` file, or is empty.

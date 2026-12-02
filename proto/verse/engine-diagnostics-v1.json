@@ -2,7 +2,7 @@
   "profile": "engine-diagnostics-v1",
   "version": 1,
   "title": "Metaverse Engine diagnostics v1",
-  "check": "coax/web/tool.sh metaverse-engine/tools/why-profile.coax proto/verse/engine-diagnostics-v1.json",
+  "check": "coax/web/tool.sh metaverse/engine/tools/why-profile.coax proto/verse/engine-diagnostics-v1.json",
   "spec": "proto/README.md#diagnostic-codes",
   "chain": [
     "state",

@@ -1,7 +1,7 @@
-#load "../../../metaverse-engine/core/ids.coax";
+#load "../../../metaverse/engine/core/ids.coax";
 // Character checkpoint profile 2. All effects here consume the shared checked
 // capture/flow policies. A schema 1 seat keeps the legacy path unchanged.
-#load "../../../metaverse-engine/session/checkpoint-flow.coax";
+#load "../../../metaverse/engine/session/checkpoint-flow.coax";
 #load "tests/checkpoint-fixture.coax" #test;
 // The limited-use counts profile 2 carries: the first 11 (state 16..26). Profile 3 carries the rest
 // of the rules' RS_USES in its optional `uses` (CC_MORE); a profile 2 restore leaves those full.
@@ -167,7 +167,7 @@ ck_capture_as :: (v:[]RmServer,k:int, s_id: SeatId, exact:bool) { s := s_id.valu
 }
 // Whether two captures hold the same character: all but the revision and the capture and send times.
 // Seat s's turn, Concentration and lasting effects as a capture's `combat` (the turn's three numbers,
-// then rules/srd/aura-carry.coax's list); off when the rules give none.
+// then metaverse/rules/srd/aura-carry.coax's list); off when the rules give none.
 ck_combat :: (v:[]RmServer,k:int, s_id: SeatId)->CharacterCombat { s := s_id.value;
   g:=CharacterCombat.{};w:=xp_carry_out(v[0].eg[k].seat[s].pace,v[0].eg[k].tick);for q:0..<XP_CARRY{g.v[q]=w[q];}
   a:[RS_AURAS_CARRY]int;n:=rs_auras_out(v[0].eg[k].rules[0].b[..],EGB_SEAT+s,a[..]);if n<RS_AURAS_HEAD{return CharacterCombat.{};}

@@ -18,7 +18,7 @@ The server decides, for any realm slug (`coax/web/api/migrations/0050_realm_edit
   passes the answer to SQL), or an account in the realm's admins.
 - **visitor**: anyone else.
 
-Each hand-built realm in `apps/metaverse-web/realms.json` has an `edit` block: `owner` (an
+Each hand-built realm in `metaverse/web/realms.json` has an `edit` block: `owner` (an
 account), `admins` (accounts), `tools` (the visitor tools its code honours), `things` (what may be
 placed there) and `rows` (what its code can switch: `id`, `label`, `says`). The migration seeds
 `verse.realm_rights` from it; `test_realm_rights.py` fails when the two disagree. A new hand-built
@@ -46,7 +46,7 @@ one-a-player-every-2-seconds pace. No words are matched anywhere: the model pick
 
 ## The layer
 
-`metaverse/edit/edit.coax` (checks: `coax/bin/coax test metaverse/edit/edit_test.coax`). A realm keeps one
+`metaverse/worlds/edit/edit.coax` (checks: `coax/bin/coax test metaverse/worlds/edit/edit_test.coax`). A realm keeps one
 `RealmEdit` (`ed: [1] RealmEdit`) and wires small hooks:
 
 - each frame: `redit_start(ed, SLUG)`, `redit_step(ed, time, width, height, dpr)`;
@@ -73,11 +73,11 @@ second. An unchanged spec changes nothing (`redit_same_spec`).
 A realm's board and settings are also a world (`/api/worlds/SLUG`, kind `realm`;
 [world-edit-v1.md](../protocol/world-edit-v1.md), "A realm's world"). The page of a realm opened
 with `?edit` by someone who may edit it shows the editor shell
-(`metaverse-engine/editor/shell.coax`) over the realm (#13478):
+(`metaverse/engine/editor/shell.coax`) over the realm (#13478):
 
 - The layer follows the realm's world on the dev lane, its only lane
-  (`metaverse/edit/realm-page.coax`, the module a made realm uses too, on
-  `metaverse-engine/editor/world-follow.coax`): the world's state, then its content tables, then its
+  (`metaverse/worlds/edit/realm-page.coax`, the module a made realm uses too, on
+  `metaverse/engine/editor/world-follow.coax`): the world's state, then its content tables, then its
   events once a second. Any event, or a new spec, reads the state and the tables again. Requests carry the player's
   key (HTTP flag 8), since a maker with no account is known to a realm's world only by it.
 - It tells the shell the board and the tools as two lists of switches (`editor.model.v1`:
@@ -105,7 +105,7 @@ Everglade's page does not: its board belongs with its own world (#13477).
 
 Placing is an edit too (#13506). The world's `kinds` and `things` tables are what the realm places
 and what stands; the shell lists them, selects one (521), takes it away (a `despawn` batch) and adds
-some (523, `add KIND COUNT`), planned with `metaverse-engine/editor/place.coax` from where the player
+some (523, `add KIND COUNT`), planned with `metaverse/engine/editor/place.coax` from where the player
 stands. Each realm hands that spot over every frame with `redit_here(ed, x, z)` (Dead Gears, Fairy
 Forest and Hecate's Cemetery do; a made realm calls `rp_here` itself). See
 [world-edit-v1.md](../protocol/world-edit-v1.md), "Placed things", for the IDs and the one undo log.
@@ -143,7 +143,7 @@ EDITOR) with no tabs over them.
 The layer's EDIT has no IDEAS pane (#13527). A visitor's proposal waits for the owner in the editor
 shell instead:
 
-1. The realm's page (`metaverse/edit/realm-page.coax`) reads `GET .../proposals` for its owner and
+1. The realm's page (`metaverse/worlds/edit/realm-page.coax`) reads `GET .../proposals` for its owner and
    admins only: after the world's tables, after any event of the world, and every 5 seconds, since
    a proposal is no world event. The server answers `""` to anyone else.
 2. It tells the shell each card as a `card ID X Z THING` line and a `from WHO` line of the model
@@ -151,7 +151,7 @@ shell instead:
    button says how many wait ("Agent: 2 ideas wait").
 3. The shell tells the conversation in its foot the same lines in the world it hands over
    (`world.turn.v1`, [world-turn-v1.md](../protocol/world-turn-v1.md)).
-4. The conversation (`apps/metaverse-web/chat/chat-ideas.coax`) shows each card as a turn: "Visitor
+4. The conversation (`metaverse/web/chat/chat-ideas.coax`) shows each card as a turn: "Visitor
    ab12 proposes a barrel", where it would stand, and ACCEPT and DECLINE. ACCEPT posts
    `.../proposals/ID/accept` as the owner. The server carries it out as a spawn in the realm's
    world, one step of its undo log, under its rules, and the world's next event brings the thing
@@ -233,7 +233,7 @@ page (`rp_near`). The editor shell then shows that character's lore and quest as
 one UNDO takes it back. EDIT by a character opens the board. A realm that plays them calls
 `redit_read_panes_too(ed)` and reads `redit_lore(ed, key)`, `redit_quest(ed, key)` and
 `redit_quest_part(ed, q, part)`; the layer reads `/panes` again when the world's lore or quests
-change. Fairy Forest is the first (apps/metaverse-web/fairy/fairyquest.coax):
+change. Fairy Forest is the first (metaverse/web/fairy/fairyquest.coax):
 its creatures know their lore when you talk to them, and give their quests when you come near.
 
 ## What each realm can switch
@@ -315,7 +315,7 @@ with just what it changed (so its DELETE takes back only that), or NOT APPLIED, 
 What the answer changed that no line names is one more line ("The rest of NAME"); a document that
 named nothing still waits as one line. The answer: `doc N A applied W waiting`, then the rows.
 
-`metaverse/SKILL.md` ("Asks waiting on code") is how an agent works the waiting ones.
+`metaverse/worlds/SKILL.md` ("Asks waiting on code") is how an agent works the waiting ones.
 
 ## Your computer
 
@@ -345,14 +345,14 @@ The world's own page reloads by itself as the job's edits land.
 
 How it works:
 
-- `metaverse/edit/computer.coax` is the state and nothing else (checks:
-  `coax/bin/coax test metaverse/edit/computer_test.coax`). `rc_next_op` names the one request to send
+- `metaverse/worlds/edit/computer.coax` is the state and nothing else (checks:
+  `coax/bin/coax test metaverse/worlds/edit/computer_test.coax`). `rc_next_op` names the one request to send
   next; `rc_reply` reads the computer's answers as plain lines from the wire.
-- `apps/metaverse-web/machine-web.coax` draws Your computer and Your agent with the kit on the mono
+- `metaverse/web/machine-web.coax` draws Your computer and Your agent with the kit on the mono
   skin. Settings holds it as a module of its own (`k_module`, `data-module`): `dom-host.js` loads
   `machine-web.wasm` into that node only when Settings, This machine is drawn, so chat-web's own module
   stays small, and the module stops when its node leaves the page.
-- `metaverse/edit/computer-wire.coax` is its own wasm unit, linked beside machine-web (its signing
+- `metaverse/worlds/edit/computer-wire.coax` is its own wasm unit, linked beside machine-web (its signing
   tables are computed at compile time, so `build.sh` builds `machine-web.wasm` with
   `COAXIAL_RUN_STEPS=250000000`). It keeps this browser's key, signs NIP-42 AUTH for
   `wss://relay.openagents.com`, and seals each request with the NIP-HOST browser codec
@@ -360,8 +360,8 @@ How it works:
   encrypted, after subscribing to its reply's mailbox. A reply counts only when it opens for this
   key, is signed by the computer the owner pasted, names our request and event, and answers our
   operation. Asking the same thing again within 50 s resends the exact signed event. Checks:
-  `coax/bin/coax test metaverse/edit/computer-wire.coax --library --run-steps 250000000 --only "wire: "`.
-- `apps/metaverse-web/machine-web-face.c` moves the bytes: the record in IndexedDB (namespace
+  `coax/bin/coax test metaverse/worlds/edit/computer-wire.coax --library --run-steps 250000000 --only "wire: "`.
+- `metaverse/web/machine-web-face.c` moves the bytes: the record in IndexedDB (namespace
   `openagents.computer`, key `browser`: the browser's secret key, the grant, the computer's key and
   the ask; a browser paired before keeps its pairing), the relay socket, the browser's random bytes
   and the clock. `coax/web/dom-wire.js` gives a module those imports; `dom-host.js` loads it only for
@@ -385,9 +385,9 @@ in, holds the page's writes in the browser, reads Your computer's view from its 
 
     nostr/relay/build.sh /tmp/relay && /tmp/relay --listen 127.0.0.1 --port 7777 --url ws://localhost:7777
     OPENAGENTS_NIP_HOST_RELAY=ws://localhost:7777 CODER_HOME=/tmp/host-home coder/tui/coder.sh host --engine echo
-    coax/web/wasm.sh apps/metaverse-web/chat-web.coax apps/metaverse-web/chat-web-face.c /tmp/b/chat-web.wasm
-    COAXIAL_RUN_STEPS=250000000 coax/web/wasm.sh apps/metaverse-web/machine-web.coax apps/metaverse-web/machine-web-face.c \
-      /tmp/b/machine-web.wasm metaverse/edit/computer-wire.coax coax/lib/crypto/entropy.coax
+    coax/web/wasm.sh metaverse/web/chat-web.coax metaverse/web/chat-web-face.c /tmp/b/chat-web.wasm
+    COAXIAL_RUN_STEPS=250000000 coax/web/wasm.sh metaverse/web/machine-web.coax metaverse/web/machine-web-face.c \
+      /tmp/b/machine-web.wasm metaverse/worlds/edit/computer-wire.coax coax/lib/crypto/entropy.coax
     CODER_HOME=/tmp/host-home BROWSER=/usr/bin/true coax/web/tool.sh computer-flow ws://localhost:7777 /tmp/b [SHOTS_DIR]
 
 `--local` runs the same flow with nothing remote (#12640). This checkout's pages are served by
@@ -404,7 +404,7 @@ Claude or Codex login is used:
     printf 'realm\nname Pine Test\nground forest\ntime day\nrev 1\nfeature trees pine 6\n' > /tmp/spec.txt
     PATH=/tmp/bin:$PATH CLAUDE_STANDIN_SPEC=/tmp/spec.txt OPENAGENTS_NIP_HOST_RELAY=ws://localhost:7777 \
       CODER_HOME=/tmp/host-home coder/tui/coder.sh host --engine claude
-    coax/web/wasm.sh apps/metaverse-web/myrealm.coax apps/metaverse-web/myrealm-face.c /tmp/myrealm.wasm
+    coax/web/wasm.sh metaverse/web/myrealm.coax metaverse/web/myrealm-face.c /tmp/myrealm.wasm
     coax/web/tool.sh local-origin --listen 47999 --api http://127.0.0.1:9 --module /tmp/myrealm.wasm
     CODER_HOME=/tmp/host-home BROWSER=/usr/bin/true coax/web/tool.sh computer-flow ws://localhost:7777 \
       --local http://127.0.0.1:47999 /tmp/spec.txt /tmp/b [SHOTS_DIR] [--require-hardware]

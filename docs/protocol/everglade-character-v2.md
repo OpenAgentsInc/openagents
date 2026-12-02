@@ -7,12 +7,12 @@ v2 is v1 with one more key, `range`: the Archery Range's lasting tally. The
 schema and its pinned bytes are in
 [`proto/verse/everglade-character-v2.schema.json`](../../proto/verse/everglade-character-v2.schema.json).
 The one codec, and the one owner of the record's rules, is still
-[`everglade/model/character.coax`](../../everglade/model/character.coax)
+[`metaverse/everglade/model/character.coax`](../../metaverse/everglade/model/character.coax)
 (`#authority`). The checks are:
 
 ```sh
-coax/web/tool.sh everglade/model/tools/character-profile.coax proto/verse/everglade-character-v1.schema.json
-coax/web/tool.sh everglade/model/tools/character-profile.coax proto/verse/everglade-character-v2.schema.json
+coax/web/tool.sh metaverse/everglade/model/tools/character-profile.coax proto/verse/everglade-character-v1.schema.json
+coax/web/tool.sh metaverse/everglade/model/tools/character-profile.coax proto/verse/everglade-character-v2.schema.json
 ```
 
 ## The record
@@ -22,7 +22,7 @@ v1's 11 keys in v1's order, then:
 | Key | Value | Who changes it |
 | --- | --- | --- |
 | `v` | `2` | |
-| `range` | 61 whole numbers, each 0 to 9,999,999: the longest run of hits, then for each way of shooting (on foot, from horseback, from dragonback) and each band of distance (to 15, 25, 40, 60 m, past 60), way major, its shots, hits, points and golds. A cell's hits are at most its shots, its golds at most its hits, its points from one to ten a hit; the run is at most every hit there is (`everglade/range/score.coax` `rg_tally_ok`) | A claim (`char_claim`): an arrow's `shot` and `run`, or RESET's clear |
+| `range` | 61 whole numbers, each 0 to 9,999,999: the longest run of hits, then for each way of shooting (on foot, from horseback, from dragonback) and each band of distance (to 15, 25, 40, 60 m, past 60), way major, its shots, hits, points and golds. A cell's hits are at most its shots, its golds at most its hits, its points from one to ten a hit; the run is at most every hit there is (`metaverse/everglade/range/score.coax` `rg_tally_ok`) | A claim (`char_claim`): an arrow's `shot` and `run`, or RESET's clear |
 
 A record whose tally is empty (all 0) is written as v1, byte for byte. So every
 record kept before v2, and every character that never shot at the range, keeps

@@ -125,16 +125,16 @@ Paths are in the pinned tree.
 
 | Piece | Where | What it does |
 | --- | --- | --- |
-| Networking contracts | `metaverse-engine/net/` (`README.md`) | A realm keeps its own world, rules and codec; these are the shared interfaces round them |
+| Networking contracts | `metaverse/engine/net/` (`README.md`) | A realm keeps its own world, rules and codec; these are the shared interfaces round them |
 | Timing and trust | `net/profile.coax`, `net/realm.coax` | A realm declares its tick rate, substeps, who is the authority, what is durable |
-| Sessions | `metaverse-engine/session/lifecycle.coax`, `net_session_*` | Admission, connection generations, reconnect holds |
+| Sessions | `metaverse/engine/session/lifecycle.coax`, `net_session_*` | Admission, connection generations, reconnect holds |
 | Commands | `net/command.coax` | Inputs from a player: credit, catch-up, acknowledgement after the step |
 | Replication | `net/replication.coax`, `net/row.coax` | What each recipient is told: snapshots or deltas, baselines, removal, per-recipient fields |
 | Scale | `net/grid.coax`, `net/budget.coax`, `net/spawn.coax` | Interest by spatial cell, a byte budget per seat with priorities, reliable spawn and despawn |
 | Client feel | `net/predict.coax`, `net/interp.coax`, `net/rewind.coax`, `net/shots.coax` | Predicting your own body, smoothing others, judging hits fairly |
 | Transport | `net/transport.coax` | One interface between a client and its room, with five channels (unreliable datagrams, and reliable streams for combat, loot, chat and session). Two implementations today: WebSocket and WebTransport |
 | The room | `coax/web/room/` | The authoritative server process. It hosts realms by profile |
-| The World | `metaverse-engine/core/world.coax` | One entity store used by the client, the room and the offline worker (decision 0007) |
+| The World | `metaverse/engine/core/world.coax` | One entity store used by the client, the room and the offline worker (decision 0007) |
 
 Two facts matter most:
 

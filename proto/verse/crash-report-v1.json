@@ -110,9 +110,9 @@
       "page": "everglade2",
       "release": "everglade2.9c2aa0c8e19b.wasm",
       "msg": "unreachable",
-      "trap": "apps/metaverse-web/everglade2.coax:88: index out of bounds",
+      "trap": "metaverse/web/everglade2.coax:88: index out of bounds",
       "frames": "abort\ncoax_trap\npage_crash_test\nframe\n",
-      "report": "crash 1\nt 1762990000000\nsource page\npage everglade2\nrelease everglade2.9c2aa0c8e19b.wasm\nkind trap\ntrap apps/metaverse-web/everglade2.coax:88: index out of bounds\nmsg unreachable\nf abort\nf coax_trap\nf page_crash_test\nf frame\nsig trap|page_crash_test|frame\n",
+      "report": "crash 1\nt 1762990000000\nsource page\npage everglade2\nrelease everglade2.9c2aa0c8e19b.wasm\nkind trap\ntrap metaverse/web/everglade2.coax:88: index out of bounds\nmsg unreachable\nf abort\nf coax_trap\nf page_crash_test\nf frame\nsig trap|page_crash_test|frame\n",
       "sig": "trap|page_crash_test|frame"
     },
     {

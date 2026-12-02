@@ -24,11 +24,11 @@ route 1 dusk 150 -3100, 0 -1900, -150 -3100, 0 -4300
 tap actor.6
 clock +500
 state page.actor
-screenshot apps/metaverse-web/build/foes-dusk.png
+screenshot metaverse/web/build/foes-dusk.png
 # Simulate: the foes run their plans with no player
 tap sim
 clock +4000
-screenshot apps/metaverse-web/build/foes-simulate.png
+screenshot metaverse/web/build/foes-simulate.png
 tap sim
 # dawn: the same actor, its dawn plan
 time dawn
@@ -37,7 +37,7 @@ state game.view
 tap actor.1
 clock +500
 state page.actor
-screenshot apps/metaverse-web/build/foes-dawn.png
+screenshot metaverse/web/build/foes-dawn.png
 # undo walks the eight edits back, one a step; then the story's own clock
 undo
 undo

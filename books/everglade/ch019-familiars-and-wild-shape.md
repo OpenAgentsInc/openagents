@@ -2,13 +2,13 @@
 
 > **Status: partly implemented.** Authoritative room summoning, Wild Companion,
 > Wizard ritual casting, and familiar snapshot replication (`M1`/`m1`/`m2`)
-> live in [`everglade/server/familiar.coax`](../../everglade/server/familiar.coax) and
-> [`everglade/server/familiar-wire.coax`](../../everglade/server/familiar-wire.coax).
+> live in [`metaverse/everglade/server/familiar.coax`](../../metaverse/everglade/server/familiar.coax) and
+> [`metaverse/everglade/server/familiar-wire.coax`](../../metaverse/everglade/server/familiar-wire.coax).
 > Druid Wild Shape and Shapechange presentation live in
-> [`everglade/shapeshift.coax`](../../everglade/shapeshift.coax) and
-> [`rules/srd/shapechange.coax`](../../rules/srd/shapechange.coax), while
+> [`metaverse/everglade/shapeshift.coax`](../../metaverse/everglade/shapeshift.coax) and
+> [`metaverse/rules/srd/shapechange.coax`](../../metaverse/rules/srd/shapechange.coax), while
 > glade wildlife presentation lives in
-> [`everglade/client/wild.coax`](../../everglade/client/wild.coax). A standalone runnable
+> [`metaverse/everglade/client/wild.coax`](../../metaverse/everglade/client/wild.coax). A standalone runnable
 > book example and dedicated Wild Shape beast mesh pack remain to be extracted.
 
 This chapter answers the player's question: "How does my owl follow me, and
@@ -34,11 +34,11 @@ to every nearby player.
 
 | Piece | Role | Where |
 | --- | --- | --- |
-| Server familiar authority | Checks geometry, spends `RS_USE_WILD` or completes Wizard ritual, dismisses on Long Rest | [`everglade/server/familiar.coax`](../../everglade/server/familiar.coax) |
-| Familiar wire codec | Encodes/decodes `M1` requests, `m1` acknowledgements, and `m2` snapshots | [`everglade/server/familiar-wire.coax`](../../everglade/server/familiar-wire.coax) |
-| Battle creature slots | Reserves per-seat familiar slots after `EGB_BEAST0 + EGB_BEASTS` (`egb_enable_familiars`) | [`everglade/server/battle.coax`](../../everglade/server/battle.coax) |
-| Shapeshift & Wild Shape presentation | Maps `RsCreature.wild_form` / `shape_form` to body forms and transitions | [`everglade/shapeshift.coax`](../../everglade/shapeshift.coax) |
-| Glade wildlife placement | Places and animates non-combat creatures (the glade cat) over ground and colliders | [`everglade/client/wild.coax`](../../everglade/client/wild.coax) |
+| Server familiar authority | Checks geometry, spends `RS_USE_WILD` or completes Wizard ritual, dismisses on Long Rest | [`metaverse/everglade/server/familiar.coax`](../../metaverse/everglade/server/familiar.coax) |
+| Familiar wire codec | Encodes/decodes `M1` requests, `m1` acknowledgements, and `m2` snapshots | [`metaverse/everglade/server/familiar-wire.coax`](../../metaverse/everglade/server/familiar-wire.coax) |
+| Battle creature slots | Reserves per-seat familiar slots after `EGB_BEAST0 + EGB_BEASTS` (`egb_enable_familiars`) | [`metaverse/everglade/server/battle.coax`](../../metaverse/everglade/server/battle.coax) |
+| Shapeshift & Wild Shape presentation | Maps `RsCreature.wild_form` / `shape_form` to body forms and transitions | [`metaverse/everglade/shapeshift.coax`](../../metaverse/everglade/shapeshift.coax) |
+| Glade wildlife placement | Places and animates non-combat creatures (the glade cat) over ground and colliders | [`metaverse/everglade/client/wild.coax`](../../metaverse/everglade/client/wild.coax) |
 
 ## The method
 
@@ -78,11 +78,11 @@ re-summoning replaces the prior familiar in place without leaking entity IDs.
 
 ```shell
 coax/bin/coax test coax/web/room/room.coax --only "e2 familiar" --steps 4000000000
-coax/bin/coax test --library everglade/client/client.coax --only cat
+coax/bin/coax test --library metaverse/everglade/client/client.coax --only cat
 ```
 
-- `everglade/server/familiar.coax`, `#test "e2 familiar: room checks geometry and spends one saved Wild Companion use"`: verifies refused geometry spends 0 uses, valid placement spawns `MON_OWL` (`RS_FAMILIAR_FEY`), blocked peers receive `m2 <tick> 0`, and Long Rest dismisses the familiar cleanly.
-- `everglade/server/familiar.coax`, `#test "e2 familiar: Wizard ritual continues on saved turns and pays only on room placement"`: verifies multi-turn ritual progress survives turns and spends resources only on placement.
+- `metaverse/everglade/server/familiar.coax`, `#test "e2 familiar: room checks geometry and spends one saved Wild Companion use"`: verifies refused geometry spends 0 uses, valid placement spawns `MON_OWL` (`RS_FAMILIAR_FEY`), blocked peers receive `m2 <tick> 0`, and Long Rest dismisses the familiar cleanly.
+- `metaverse/everglade/server/familiar.coax`, `#test "e2 familiar: Wizard ritual continues on saved turns and pays only on room placement"`: verifies multi-turn ritual progress survives turns and spends resources only on placement.
 
 ## What comes next
 

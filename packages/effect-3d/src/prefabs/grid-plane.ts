@@ -11,7 +11,7 @@ import type { RgbaTuple } from "../math.ts"
 import { smoothstep } from "../stroke.ts"
 
 /**
- * Canonical Grid floor spatial constants from `metaverse/grid.coax` (`ch056-the-grid.md`).
+ * Canonical Grid floor spatial constants from `metaverse/worlds/grid.coax` (`ch056-the-grid.md`).
  */
 export const GRID_MINOR_SPACING = 4.0
 export const GRID_MAJOR_EVERY = 6
@@ -42,7 +42,7 @@ export const GRID_DEFAULTS = {
 } as const
 
 /**
- * Exact `metaverse/grid.coax:128` major "street" line predicate:
+ * Exact `metaverse/worlds/grid.coax:128` major "street" line predicate:
  * lines midway between 24m lots (`((i % 6) + 6) % 6 === 3`).
  */
 export const isGridMajorLine = (lineIndex: number, majorEvery = GRID_MAJOR_EVERY): boolean => {
@@ -52,7 +52,7 @@ export const isGridMajorLine = (lineIndex: number, majorEvery = GRID_MAJOR_EVERY
 }
 
 /**
- * Exact `metaverse/grid.coax:124,355` radial fog falloff: `1 - smoothstep(fogStart, fogEnd, d - reach)`.
+ * Exact `metaverse/worlds/grid.coax:124,355` radial fog falloff: `1 - smoothstep(fogStart, fogEnd, d - reach)`.
  */
 export const evaluateGridFog = (
   distance: number,
@@ -154,7 +154,7 @@ const SHADER_PULSE_RING_LIMIT = 8
 const FLOOR_RING_SEGMENTS = 24
 
 /**
- * Effect blueprint & Scope-managed procedural architectural Grid floor (`metaverse/grid.coax`
+ * Effect blueprint & Scope-managed procedural architectural Grid floor (`metaverse/worlds/grid.coax`
  * defaults: 4m minor / 24m major lines, 6m..110m radial fog, 264m extent, up to 16 animated
  * expanding floor pulse rings via `controller.triggerPulseRing(x, z, rgba?)`).
  *

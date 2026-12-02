@@ -1,5 +1,5 @@
 // Hold each previous wire's profile (proto/verse/everglade-wire-prev-vN.json, #13398) to the one codec,
-// everglade/server/wire-prev-wire.coax, and to the session's versions:
+// metaverse/everglade/server/wire-prev-wire.coax, and to the session's versions:
 //   - "serves" is a version from the session's WIRE_MIN to the one below WIRE_VERSION, "under" is the
 //     codec's WPREV_UNDER and WIRE_VERSION, the codec's WPREV_SERVES is WIRE_MIN, and every version
 //     between has a profile beside this one: a wire raised without the version before it added
@@ -16,7 +16,7 @@
 //   coax/web/tool.sh coax/web/room/wire-prev-profile.coax proto/verse/everglade-wire-prev-v6.json
 //   coax/web/tool.sh coax/web/room/wire-prev-profile.coax proto/verse/everglade-wire-prev-v5.json
 #import "Basic";
-#load "../../../everglade/server/wire-prev-wire.coax";
+#load "../../../metaverse/everglade/server/wire-prev-wire.coax";
 #load "../../lib/json/json.coax";
 #load "../../lib/sys/tool.coax";
 #load "../../lib/sys/fs.coax";
@@ -135,7 +135,7 @@ wq_check :: (d: Jv, path: string) -> bool {
   serves := jv_int(d, jv_get(d, 0, "serves"), WQ_NONE); under := jv_int(d, jv_get(d, 0, "under"), WQ_NONE);
   why := wq_versions(serves, under);
   if why != 0 {
-    print("versions (rule %): the profile serves wire % under wire %; the codec serves % and up under %; the session speaks % to % and the live page %. Add to everglade/server/wire-prev.coax, its codec and these profiles the version the wire leaves behind, and keep every version from the live page's\n",
+    print("versions (rule %): the profile serves wire % under wire %; the codec serves % and up under %; the session speaks % to % and the live page %. Add to metaverse/everglade/server/wire-prev.coax, its codec and these profiles the version the wire leaves behind, and keep every version from the live page's\n",
           why, serves, under, WPREV_SERVES, WPREV_UNDER, WIRE_MIN, WIRE_VERSION, WIRE_LIVE);
     return false;
   }
@@ -149,7 +149,7 @@ wq_check :: (d: Jv, path: string) -> bool {
   if path.count < file.count || path[path.count - file.count..<path.count] != file { print("identity: not the file's name\n"); return false; }
   cb: [200] u8; cn := wire_put(cb[..], wire_put(cb[..], 0, "coax/web/tool.sh coax/web/room/wire-prev-profile.coax "), file);
   if wq_str(d, jv_get(d, 0, "check"), tb[1][..]) != cast(string) cb[0..<cn] { print("check: not this program\n"); return false; }
-  if wq_str(d, jv_get(d, 0, "codec"), tb[1][..]) != "everglade/server/wire-prev-wire.coax" { print("codec\n"); return false; }
+  if wq_str(d, jv_get(d, 0, "codec"), tb[1][..]) != "metaverse/everglade/server/wire-prev-wire.coax" { print("codec\n"); return false; }
   if wq_str(d, jv_get(d, 0, "base_session"), tb[1][..]) != "everglade-session-v7" { print("base_session\n"); return false; }
   if serves == 5 { return wq_creatures(d); }
   if serves == 6 { return wq_familiars(d); }

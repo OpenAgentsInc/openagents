@@ -2,14 +2,14 @@
 
 > **Status: partly implemented.** A realm's asset pack (`VPK1`) is read
 > whole or refused by the OpenAgents Metaverse Engine's reader in Coax
-> ([metaverse-engine/editor/pack.coax](../../metaverse-engine/editor/pack.coax), `#authority`). The reader
+> ([metaverse/engine/editor/pack.coax](../../metaverse/engine/editor/pack.coax), `#authority`). The reader
 > checks the pack's budget, its layout and a licence on every asset, and
 > admits the pack into a realm's assets by content
 > ([chapter 16](ch016-budgets-that-refuse.md)). The pack is written again byte
-> for byte as `metaverse/tools/pack_realm.py` writes it. Both committed packs
+> for byte as `metaverse/worlds/tools/pack_realm.py` writes it. Both committed packs
 > (Everglade's and the fixture's) read, write again to the same bytes and are
 > admitted. The trace below is worked by hand and run in
-> [metaverse-engine/examples/bring-in-assets.coax](../../metaverse-engine/examples/bring-in-assets.coax).
+> [metaverse/engine/examples/bring-in-assets.coax](../../metaverse/engine/examples/bring-in-assets.coax).
 > Not built yet: the import from sources (scene meshes, images, sounds) that
 > would retire `pack_realm.py`, unit checks with a recorded rescale, uploads
 > as typed states, and the cast and drop packers on the same path. See
@@ -55,27 +55,27 @@ bit-exact codecs (`PPK_DEFLATE_T32S` 32-byte stride delta+transpose and
 from `31.78 MB` to `27.28 MB` (`-14.2%`) and cutting throttled cold loads from
 `4,397 ms` to `2,537 ms` (`-42.3%`) and warm loads from `3,597 ms` to `803 ms`
 (`4.5x`) with Coax SHA-256 admission over Cache API pages. On the Desktop
-viewer side, [`metaverse-engine/content/model-view.coax`](../../metaverse-engine/content/model-view.coax)
+viewer side, [`metaverse/engine/content/model-view.coax`](../../metaverse/engine/content/model-view.coax)
 adds direct pure-Coax loading for glTF/GLB, OBJ, STL, PLY, RBA1 skeletal
 animation archives (`#14041`/`#14042`), and `.splat` / 3D Gaussian Splatting
 point clouds (`#14046`). The listings below follow the
-current source. The new [RCM1 cost companion](../../metaverse-engine/world/README.md) does not
+current source. The new [RCM1 cost companion](../../metaverse/engine/world/README.md) does not
 change either pack's bytes or asset identity.
 
-The [bounded streaming consumer](../../metaverse-engine/world/README.md) authenticates actual
+The [bounded streaming consumer](../../metaverse/engine/world/README.md) authenticates actual
 HTTP container bytes and admitted entry spans before its canonical codecs
 and SDK uploads. Its allocation and per-paid-step replay receipts use an
 original CC0 corridor fixture with both visual tiers. This is a separate
 resource-cost/ownership profile; it does not complete this chapter's source
 import, rescale or generalized cast/drop teaching work.
-The additive [HTP1 companion](../../metaverse-engine/host/transport-manifest.md) now derives the
+The additive [HTP1 companion](../../metaverse/engine/host/transport-manifest.md) now derives the
 whole container and exact source span needed for each RCM1 payload. Known
 raw/public reader operations reserve their reactor/byte-array peak before
 effects. The [actual corridor now binds HTP1](../../docs/verification/aethyr-streaming-12990/walk-transport-binding.md)
 to each complete fetched source and exact live attempt, recording allocation
 and joined-release histories. Its additive [diagnostic/capture profile](../../docs/verification/aethyr-streaming-12990/walk-diagnostic-capture.md)
 prepays temporary copy/text storage and preserves cleanup after trace pressure.
-The [adapter inventory](../../metaverse-engine/host/stream-adoption.md) bounds adoption. The broader
+The [adapter inventory](../../metaverse/engine/host/stream-adoption.md) bounds adoption. The broader
 import work below remains unfinished.
 
 A pack is a header, a table of entries (kind, licence, offset, bytes, name)
@@ -89,11 +89,11 @@ bounds in metres (`M`), and says which source each layer (`T`), data layer
 without parsing geometry.
 
 The header's and table's sizes and an entry's fields are the engine's, in
-[metaverse-engine/host/pack-table.coax](../../metaverse-engine/host/pack-table.coax), because every host
+[metaverse/engine/host/pack-table.coax](../../metaverse/engine/host/pack-table.coax), because every host
 reads a pack's table through that file (`pack_table`, GitHub #13304) and
 the Metaverse Engine loads it:
 
-<!-- source: metaverse-engine/host/pack-table.coax layout -->
+<!-- source: metaverse/engine/host/pack-table.coax layout -->
 ```jai
 PACK_MAGIC :: "VPK1";
 PACK_HEADER :: 32;
@@ -105,16 +105,16 @@ PACK_INDICES :: 3;
 PACK_LAYER :: 4;
 PACK_SOUND :: 5;
 PACK_DATA :: 6;       // linear data layers (normal, ORM): between the texture layers and the sounds
-PACK_RIG :: 7;        // the rigs (VRG1, metaverse-engine/anim/rig-pack.coax): at most one, after the sounds
+PACK_RIG :: 7;        // the rigs (VRG1, metaverse/engine/anim/rig-pack.coax): at most one, after the sounds
 PACK_CELLS :: 8;      // a world's content by cell (GitHub #13280): at most one, the last entry; the catalog's Z lines (pack-cells.coax) name each cell's bytes in it
 // One entry as the table has it: its bytes are p[at..<at + n] of the pack read.
 PackEntry :: struct { kind: int; licence: int; at: int; n: int; name: string; }
 ```
 
-<!-- source: metaverse-engine/editor/pack.coax format -->
+<!-- source: metaverse/engine/editor/pack.coax format -->
 ```jai
 PACK_READ_MAX :: 128; // VPK2; VPK1 retains its published 48-entry ceiling.
-PACK_MAX :: 48;        // entries a pack has at most (metaverse/tools/pack-files.coax's limit too)
+PACK_MAX :: 48;        // entries a pack has at most (metaverse/worlds/tools/pack-files.coax's limit too)
 PACK_NAME :: 32;       // a name's field; a name is 1 to 31 bytes
 PACK_SOURCES :: 32;    // licensed sources (L lines) a catalog declares at most
 PACK_MANY :: 255;      // the licence of the catalog, vertices and indices: every source's
@@ -143,7 +143,7 @@ fields zero, its name plain, its bytes starting exactly where the last
 entry's padding ended, and the padding zero. Only then does it read the
 catalog. Nothing is kept until all of it holds:
 
-<!-- source: metaverse-engine/editor/pack.coax read -->
+<!-- source: metaverse/engine/editor/pack.coax read -->
 ```jai
 // Read a pack whole: its header, its table in the format's order and layout, and its catalog's
 // account of every licence. False, with why and the entry, at the first thing that doesn't hold.
@@ -191,7 +191,7 @@ header's, its sources are numbered 0, 1, ... in order, and every mesh names a
 declared source. Each layer and sound has exactly one line, naming the
 licence its own table entry carries:
 
-<!-- source: metaverse-engine/editor/pack.coax catalog -->
+<!-- source: metaverse/engine/editor/pack.coax catalog -->
 ```jai
 // The catalog's account: the pack's budget and size again, its sources in order, every mesh's
 // source declared, and each layer and sound the source its own entry says.
@@ -269,7 +269,7 @@ byte once, so a buffer's old contents never show through. It doesn't check
 licences or the catalog; `pack_read` does, so what it writes is read back
 before it is kept:
 
-<!-- source: metaverse-engine/editor/pack.coax write -->
+<!-- source: metaverse/engine/editor/pack.coax write -->
 ```jai
 // The bytes a pack of these entries takes: header, table, and each entry padded to 4 bytes.
 pack_size :: (s: [] PackSource) -> int #effects(all) {
@@ -312,7 +312,7 @@ SHA-256 of its bytes, through chapter 16's registry. The registry takes the
 whole pack or none of it. Bytes it already holds are shared, not counted
 twice:
 
-<!-- source: metaverse-engine/editor/pack.coax admit -->
+<!-- source: metaverse/engine/editor/pack.coax admit -->
 ```jai
 // A pack read takes its place in a realm's assets as its entries, each known by its content
 // (chapter 16): taken whole, or refused whole and nothing held changes.
@@ -352,9 +352,9 @@ Three broken packs:
 ## Bring in a crate
 
 The program is
-[metaverse-engine/examples/bring-in-assets.coax](../../metaverse-engine/examples/bring-in-assets.coax):
+[metaverse/engine/examples/bring-in-assets.coax](../../metaverse/engine/examples/bring-in-assets.coax):
 
-<!-- source: metaverse-engine/examples/bring-in-assets.coax example -->
+<!-- source: metaverse/engine/examples/bring-in-assets.coax example -->
 ```jai
 #load "../editor/pack.coax";
 #import "Basic";
@@ -410,7 +410,7 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run metaverse-engine/examples/bring-in-assets.coax
+coax/bin/coax run metaverse/engine/examples/bring-in-assets.coax
 ```
 
 ```text
@@ -441,21 +441,21 @@ c579f80088119b4b77f6a8b32c542ce2ab6033574361a03c08ab6c32fb5b9487  -
 
 The independent check is `pack_realm.py` itself. It wrote both committed
 packs, and the Coax writer, fed what the Coax reader read, must give back
-the same bytes. `metaverse-engine/tools/pack-check.coax` reads each pack, writes it
+the same bytes. `metaverse/engine/tools/pack-check.coax` reads each pack, writes it
 again, compares the bytes and admits the pack under its own budget:
 
 ```shell
-coax/web/tool.sh metaverse-engine/tools/pack-check.coax apps/metaverse-web/realms/fixture/assets/fixture.pack apps/metaverse-web/realms/everglade/assets/everglade.pack
+coax/web/tool.sh metaverse/engine/tools/pack-check.coax metaverse/web/realms/fixture/assets/fixture.pack metaverse/web/realms/everglade/assets/everglade.pack
 ```
 
 ```text
-apps/metaverse-web/realms/fixture/assets/fixture.pack: 1267160 bytes of a 1500000-byte budget, 11 entries, 4 sources
+metaverse/web/realms/fixture/assets/fixture.pack: 1267160 bytes of a 1500000-byte budget, 11 entries, 4 sources
   ...
   10 sound chime licence 3, 10100 bytes at 1257060
   sha256 df9c027378c87383f5be40d61c764b9fb615148524388d4b310229e9b0e39ad9
   written again from what was read: the same bytes
   admitted under its budget: true, 11 assets, 1266591 bytes
-apps/metaverse-web/realms/everglade/assets/everglade.pack: 9039012 bytes of a 9050000-byte budget, 39 entries, 6 sources
+metaverse/web/realms/everglade/assets/everglade.pack: 9039012 bytes of a 9050000-byte budget, 39 entries, 6 sources
   ...
   38 layer layer35 licence 4, 6157 bytes at 9032852
   sha256 5595e2a3839bb38bd2cd839c688bb9a13a64ed23958fda84907e03c0dc90f8d8
@@ -473,51 +473,51 @@ each pack's last lines are shown; the tool prints every entry.)
 
 ## Checks
 
-- `coax/bin/coax test metaverse-engine/editor/pack.coax --library` (34 checks with
+- `coax/bin/coax test metaverse/engine/editor/pack.coax --library` (34 checks with
   chapter 16's and SHA-256's): the layout written and read back; the
   writer's refusals and every byte written once; each header field refused
   whole; entries out of order, malformed or out of place, each named; the
   catalog's account of the budget, size, sources, meshes, layers and sounds;
   three and 48 entries, and a table that ends the pack; admission by
   content, whole or not at all.
-- `coax/bin/coax mutate metaverse-engine/editor/pack.coax --root-only`: 564 mutants,
+- `coax/bin/coax mutate metaverse/engine/editor/pack.coax --root-only`: 564 mutants,
   564 killed.
-- `coax/bin/coax run metaverse-engine/examples/bring-in-assets.coax` (in the book's
+- `coax/bin/coax run metaverse/engine/examples/bring-in-assets.coax` (in the book's
   `--coax` runs, debug and release): the trace above.
-- `coax/web/tool.sh metaverse-engine/tools/pack-check.coax PACK...`: the committed
+- `coax/web/tool.sh metaverse/engine/tools/pack-check.coax PACK...`: the committed
   packs, written again to the same bytes.
 
 ## What exists beside it
 
 - [docs/metaverse/realm-host.md](../../docs/metaverse/realm-host.md), "Asset packs":
-  manifests in [metaverse/packs/](../../metaverse/packs/everglade.json), the
-  compiler [metaverse/tools/pack_realm.py](../../metaverse/tools/pack_realm.py)
+  manifests in [metaverse/worlds/packs/](../../metaverse/worlds/packs/everglade.json), the
+  compiler [metaverse/worlds/tools/pack_realm.py](../../metaverse/worlds/tools/pack_realm.py)
   (format in its header), `realms/<slug>/licences.md`, message 605 progress
   while a pack streams and `coaxial_asset_ready` per asset.
-- [metaverse/tools/pack_cast.py](../../metaverse/tools/pack_cast.py): the Grid's cast
+- [metaverse/worlds/tools/pack_cast.py](../../metaverse/worlds/tools/pack_cast.py): the Grid's cast
   (`Cast.bin` and texture layers) from aethyr-cpp's assets;
-  [pack_grid.py](../../metaverse/tools/pack_grid.py),
-  [pack_haunt.py](../../metaverse/tools/pack_haunt.py) and
-  [pack_sandbox.py](../../metaverse/tools/pack_sandbox.py) for their realms.
+  [pack_grid.py](../../metaverse/worlds/tools/pack_grid.py),
+  [pack_haunt.py](../../metaverse/worlds/tools/pack_haunt.py) and
+  [pack_sandbox.py](../../metaverse/worlds/tools/pack_sandbox.py) for their realms.
 - [coax/web/uploads.js](../../coax/web/uploads.js): action 30 and messages
   52 and 53, used for Hecate's Cemetery's pets (`coax/web/api/villa.c`).
-- [apps/metaverse-web/droprealm.coax](../../apps/metaverse-web/droprealm.coax):
+- [metaverse/web/droprealm.coax](../../metaverse/web/droprealm.coax):
   a project's dropped models packed by `coax/web/api/drops.c` into a `VPK1`
   pack, stood in a ring, scaled into `MIN_SIZE`–`MAX_SIZE` metres.
 
 ## Still to do
 
 - **Import from sources.** `import_pack` from a manifest
-  (`metaverse/packs/*.json`): the scene's meshes, the images (with the
+  (`metaverse/worlds/packs/*.json`): the scene's meshes, the images (with the
   painterly style's texture rules and paint pass), the sounds and the
   characters, giving packs byte-identical to `pack_realm.py`'s for
   `everglade.json` and `fixture.json`, and then the Python retired. Today
   only the last step, laying out entries already made, is Coax.
-- **Units.** `metaverse-engine/editor/units.coax`: per-kind size ranges; a centimetre
+- **Units.** `metaverse/engine/editor/units.coax`: per-kind size ranges; a centimetre
   model rescaled into range with its factor in the report, and a kit mesh out
   of range refused. `droprealm.coax` scales dropped models today, without a
   report.
-- **Uploads.** `metaverse-engine/editor/upload.coax`: admit, upload and scan as typed
+- **Uploads.** `metaverse/engine/editor/upload.coax`: admit, upload and scan as typed
   states (sending, scanning, kept, refused, failed). An upload that fails its
   scan never reaches the realm's state.
 - **One path for every pack.** The Grid's cast, the drops packer
@@ -533,4 +533,4 @@ each pack's last lines are shown; the tool prints every entry.)
 [chapter 16](ch016-budgets-that-refuse.md) (identities and budgets) and
 [chapter 51](ch051-a-realm-is-a-document.md) (what a document may name).
 
-See also the runnable PLE data-hall scene fixture example in [ple-data-hall.coax](../../metaverse-engine/examples/ple-data-hall.coax).
+See also the runnable PLE data-hall scene fixture example in [ple-data-hall.coax](../../metaverse/engine/examples/ple-data-hall.coax).

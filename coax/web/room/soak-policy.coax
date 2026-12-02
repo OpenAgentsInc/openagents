@@ -14,7 +14,7 @@
 //   blind        fewer than half the room's windows could be read
 //   lost         at the end fewer than nine in ten of the most ever seated were still seated
 //   astray       a creature stood off the navigation cells' open ground, or was found inside a
-//                collider (the room's own count, everglade/server/nav.coax, #13281): one is a failure
+//                collider (the room's own count, metaverse/everglade/server/nav.coax, #13281): one is a failure
 // A failing run names every reason; the nightly files them as an issue (coax/remote/after.sh).
 #authority;
 #load "../api/service-policy.coax";

@@ -507,7 +507,7 @@ export const measureTextWidth = (
 
 /**
  * Fits `text` inside `maxWidthPx` using the exact same glyph metrics as rendering,
- * appending `"..."` when truncated (`hd_text_fit` from `metaverse-engine/ui/draw.coax:106-120`).
+ * appending `"..."` when truncated (`hd_text_fit` from `metaverse/engine/ui/draw.coax:106-120`).
  */
 export const fitTextWithEllipsis = (
   text: string,

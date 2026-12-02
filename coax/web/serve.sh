@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # coax serve: builds the Coaxial dev server and runs it on an app.
 #   coax/web/serve.sh APP_DIR [--listen HOST:PORT] [--build CMD] [--api PORT] [--fresh]
-# On apps/metaverse-web with no --api (and not --static), it starts the local API first
+# On metaverse/web with no --api (and not --static), it starts the local API first
 # (coax/web/api/test.sh --serve: its own Postgres, you as its admin, Gemini on a token that
 # refreshes itself) and Coder's local side (coder/tui/coder.sh mcp --http, behind --local:
 # the agents on this machine, #13465), and stops both with the server, so /chat and the
@@ -31,10 +31,10 @@ if [[ $stale == 1 ]]; then
   while IFS= read -r f; do part_c+=("$f"); done < <(COAX="$here/../bin/coax" "$here/serve-parts.sh" "$here/build")
   (( ${#part_c[@]} )) || { echo "serve: serve-parts.sh wrote no parts" >&2; exit 1; }
   # Always fortified, as Nix's compiler builds it: a buffer glibc's checks refuse fails at once, everywhere.
-  "${cc[@]}" -std=c11 -O2 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=2 -Wall -Wextra -I"$here/build" -o "$here/build/serve" "$here/serve.c" "${part_c[@]}" "$here/../../metaverse/voice-host/ws.c" -lm
+  "${cc[@]}" -std=c11 -O2 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=2 -Wall -Wextra -I"$here/build" -o "$here/build/serve" "$here/serve.c" "${part_c[@]}" "$here/../../metaverse/worlds/voice-host/ws.c" -lm
 fi
 want_api=0
-if [[ "$(cd "${1:-.}" 2>/dev/null && pwd -P)" == "$(cd "$here/../../apps/metaverse-web" && pwd -P)" && -z "${OA_SERVE_NO_API:-}" ]]; then
+if [[ "$(cd "${1:-.}" 2>/dev/null && pwd -P)" == "$(cd "$here/../../metaverse/web" && pwd -P)" && -z "${OA_SERVE_NO_API:-}" ]]; then
   want_api=1; listen=127.0.0.1:8800; prev=""
   for a in "$@"; do
     [[ "$a" == --api || "$a" == --static ]] && want_api=0

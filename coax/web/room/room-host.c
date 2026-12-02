@@ -1,5 +1,5 @@
 /* The room server's host: TCP, the WebSocket
-   handshake and frames (metaverse/voice-host/ws.c), and the 60 Hz beat. Every
+   handshake and frames (metaverse/worlds/voice-host/ws.c), and the 60 Hz beat. Every
    room decision is room.coax's: the host hands it each new socket's request
    (rm_join), each text frame (rm_heard) and each close (rm_left), calls
    rm_tick 60 times a second and sends each player what rm_state writes.
@@ -381,7 +381,7 @@ static void warm_rooms(void) {
   if(rooms_warmed)return;
   int64_t preparing=now_us();
   rooms_warmed=world_ready();
-  /* every navigation page now, off the tick (everglade/server/nav.coax rm_e2_nav_prebuild, #13403):
+  /* every navigation page now, off the tick (metaverse/everglade/server/nav.coax rm_e2_nav_prebuild, #13403):
      built a slice a tick, a new room's first seconds each cost about 4 ms more */
   if(rooms_warmed){
     rm_e2_land(view(), (coax_v_t_E2MoveGround){(coax_t_E2MoveGround *)world2_ground(), 1});
@@ -981,7 +981,7 @@ static void items_post(void) {
 static void content_load(void) {
   static char text[65537], beside[1100];
   const char *env = getenv("OA_ROOM_CONTENT");
-  const char *paths[4] = {env && *env ? env : NULL, dev_dir ? "everglade/content/everglade.content" : NULL, NULL, "/usr/share/everglade/everglade.content"};
+  const char *paths[4] = {env && *env ? env : NULL, dev_dir ? "metaverse/everglade/content/everglade.content" : NULL, NULL, "/usr/share/everglade/everglade.content"};
 #ifdef __linux__
   char exe[1024]; ssize_t en = readlink("/proc/self/exe", exe, sizeof exe - 1);
   if (en > 0) { exe[en] = 0; char *slash = strrchr(exe, '/'); if (slash) { *slash = 0; snprintf(beside, sizeof beside, "%s/everglade.content", exe); paths[2] = beside; } }
@@ -992,12 +992,12 @@ static void content_load(void) {
   size_t n = fread(text, 1, sizeof text, f);
   fclose(f);
   if (n == 0 || n > 65536 || !rm_content_load(view(), (coax_string){text, (int64_t)n})) {
-    fprintf(stderr, "room: %s is not Everglade's content tables (coax/web/tool.sh everglade/model/tools/content-check.coax FILE)\n", path); exit(1);
+    fprintf(stderr, "room: %s is not Everglade's content tables (coax/web/tool.sh metaverse/everglade/model/tools/content-check.coax FILE)\n", path); exit(1);
   }
   printf("room: content tables revision %lld loaded from %s\n", (long long)rm_content_rev(view()), path);
   if (rm_content_was(view()) > 0) printf("room: pages on content tables revision %lld are seated too, and play by those tables (the release before's)\n", (long long)rm_content_was(view()));
 }
-/* Everglade's realm scripts (everglade/server/scripts.coax, #13467), read once at start: OA_ROOM_SCRIPTS names a
+/* Everglade's realm scripts (metaverse/everglade/server/scripts.coax, #13467), read once at start: OA_ROOM_SCRIPTS names a
    directory holding scripts.content (a content document whose `scripts` table names each script by its module's
    hash) and, for each row, HASH.wasm (the module) and HASH.json (its manifest, realm.script.v1). The module
    check runs on each module as it loads, and a module whose bytes are not its row's hash is not loaded. A world
@@ -1176,7 +1176,7 @@ static void crash_post(void) {
    (room.coax): never the zeros calloc gives, which would read the level cap as 0 (#12774). */
 /* A zone of its own cap (#13275, docs/decisions/0007 "one zone to a process"): OA_ROOM_ZONE_SEATS=N hands
    this process's one room storage for N seats, made once and sized by N: its seats, and its battle's
-   creatures and squares (everglade/server/seats.coax eg_zone_use). Taken whole or refused. */
+   creatures and squares (metaverse/everglade/server/seats.coax eg_zone_use). Taken whole or refused. */
 static bool zone_make(int seats) {
   if (seats <= 0 || seats > WORLD_SEATS) return false;
   int64_t nc = rm_zone_creatures(seats), nq = rm_zone_squares();
@@ -1248,7 +1248,7 @@ int main(int argc, char **argv) {
   if (!server) { fprintf(stderr, "room: out of memory\n"); return 1; }
   started_ok = rm_start_check(view()) == 0;   /* readiness needs the started server to hold its defaults (#12797) */
   if (!dice_key_in()) { fprintf(stderr, "room: no OS random source for the dice (getentropy)\n"); return 1; }   /* #13258 */
-  if (!world_sizes_agree()) { fprintf(stderr, "room: room-world.h's rooms, seats or tick are not the room's (everglade/server/seat.coax)\n"); return 1; }   /* #13275 */
+  if (!world_sizes_agree()) { fprintf(stderr, "room: room-world.h's rooms, seats or tick are not the room's (metaverse/everglade/server/seat.coax)\n"); return 1; }   /* #13275 */
   { const char *zs = getenv("OA_ROOM_ZONE_SEATS");
     if (zs && *zs) {
       if (!zone_make(atoi(zs))) { fprintf(stderr, "room: OA_ROOM_ZONE_SEATS=%s: a zone declares more than a room's seats, %d at most\n", zs, WORLD_SEATS); return 1; }
@@ -1258,7 +1258,7 @@ int main(int argc, char **argv) {
   { const char *dg = getenv("OA_ROOM_DIR_GEN"); if (dg && !strcmp(dg, "1")) rm_dir_gen(view(), true); }   /* the directory's fence (#12797) */
   signal(SIGTERM, on_term);
   if (dev_dir) { rm_dev_start(view()); dev_store_open(port); const char *da = getenv("OA_ROOM_DEV_ADMIN"); if (da && !strcmp(da, "0")) rm_dev_admin(view(), false); printf("room: --dev %s: the API's stand-in (seat tickets checked and required)\n", dev_dir); }
-  /* Everglade II's admin lines (everglade/server/admin.coax): --dev and 127.0.0.1 only; PORT (Cloud Run) binds 0.0.0.0 */
+  /* Everglade II's admin lines (metaverse/everglade/server/admin.coax): --dev and 127.0.0.1 only; PORT (Cloud Run) binds 0.0.0.0 */
   if (rm_admin_local(view(), (coax_string){address, (int64_t)strlen(address)})) printf("room: admin lines taken (--dev on 127.0.0.1)\n");
   if (native_local && !rm_native_local(view(), (coax_string){address,(int64_t)strlen(address)})) {
     fprintf(stderr,"room: --native-local requires --dev and --listen 127.0.0.1\n");return 1;

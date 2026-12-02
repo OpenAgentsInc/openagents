@@ -2,10 +2,10 @@
 
 > **Status: partly implemented.** The page and oa-room run the same Coax
 > movement step on the same input
-> ([everglade-step.coax](../../everglade/shared/everglade-step.coax),
+> ([everglade-step.coax](../../metaverse/everglade/shared/everglade-step.coax),
 > #12706), the same SRD rules
-> ([battle.coax](../../rules/srd/battle.coax); the room's battle over them is
-> [everglade/server/battle.coax](../../everglade/server/battle.coax)),
+> ([battle.coax](../../metaverse/rules/srd/battle.coax); the room's battle over them is
+> [metaverse/everglade/server/battle.coax](../../metaverse/everglade/server/battle.coax)),
 > and, since commit 5f7d50e2d1, load the same world document, `everglade`, in
 > every setup (#12773). Talking, doors and boats now run through room intents
 > (`room-everglade.coax`); quest-board stages remain page-owned.
@@ -36,7 +36,7 @@ Both call the step in the same order on the same input and the same world:
 3. `eg_step_advance` moves the controller among the world's bodies.
 4. `everglade_move_after` applies lifts, currents and the city's edge.
 
-<!-- source: everglade/shared/everglade-step.coax shared-step -->
+<!-- source: metaverse/everglade/shared/everglade-step.coax shared-step -->
 ```jai
 // Before the advance: a blast's throw into your velocity; held or busy, no input of yours; your input;
 // prone or caught, still; the pace and grip; the camera's yaw; a fork's low gravity while you're up.
@@ -77,7 +77,7 @@ setup. Locally, `bin/room --dev` serves the same document the page reads
 ## Run it
 
 ```shell
-coax/bin/coax test everglade/shared/everglade-step.coax --only "step:"
+coax/bin/coax test metaverse/everglade/shared/everglade-step.coax --only "step:"
 ```
 
 ```text

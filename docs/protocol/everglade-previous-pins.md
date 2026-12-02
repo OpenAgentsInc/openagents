@@ -3,9 +3,9 @@
 Issue: [#13408](https://github.com/OpenAgentsInc/openagents/issues/13408).
 This is [the previous wire](everglade-previous-wire.md)'s rule (#13398) for
 the three pins beside the wire version.
-Code: `everglade/shared/pins-prev.coax` (the rule, `#authority`),
-`everglade/server/pins-prev.coax` (what the room does for such a seat),
-`metaverse-engine/session/compat.coax` (admission, `#authority`),
+Code: `metaverse/everglade/shared/pins-prev.coax` (the rule, `#authority`),
+`metaverse/everglade/server/pins-prev.coax` (what the room does for such a seat),
+`metaverse/engine/session/compat.coax` (admission, `#authority`),
 `coax/web/room/room-items.coax` `ri_doc` (the content tables a seat plays by).
 
 ## The rule
@@ -46,8 +46,8 @@ first leaves production's page two behind, and the pair check goes red.
 ## Content: a seat plays by its page's tables
 
 A room is built with the content tables of the release before
-(`everglade/content/previous.coax`, the bytes of
-`everglade/content/everglade.previous.content`) and reads its own at start. It
+(`metaverse/everglade/content/previous.coax`, the bytes of
+`metaverse/everglade/content/everglade.previous.content`) and reads its own at start. It
 keeps the tables before only when they are Everglade's, the same document, and
 exactly one revision below its own.
 
@@ -72,18 +72,18 @@ Two limits, both for the one release:
 ### Raise the content revision
 
 1. Before the edit, keep the tables production runs:
-   `coax/web/tool.sh everglade/model/tools/content-check.coax everglade/content/everglade.content --keep`.
+   `coax/web/tool.sh metaverse/everglade/model/tools/content-check.coax metaverse/everglade/content/everglade.content --keep`.
    Do this only when `everglade.content` is what production runs. If an
    earlier raise has not been released yet, the kept file is already right and
    your edit has to wait for that release.
 2. Edit the tables ([content tables](aethyr-content-v1.md)).
-3. `coax/web/tool.sh everglade/model/tools/content-check.coax everglade/content/everglade.content --carry`
+3. `coax/web/tool.sh metaverse/everglade/model/tools/content-check.coax metaverse/everglade/content/everglade.content --carry`
    writes `shipped.coax` (the page's copy) and `previous.coax` (the room's copy
    of the tables before). Commit all four files.
 
 ## Engine and rules: declared, and served by the room
 
-`everglade/shared/pins-prev.coax` holds two constants:
+`metaverse/everglade/shared/pins-prev.coax` holds two constants:
 
 | Constant | Meaning |
 | --- | --- |
@@ -95,7 +95,7 @@ commit that raises it:
 
 1. Set `PPREV_SERVES` to the pins production runs and `PPREV_UNDER` to the new
    ones. Each served pin is the new value or the one below it.
-2. Write in `everglade/server/pins-prev.coax` what the room does for a seat on
+2. Write in `metaverse/everglade/server/pins-prev.coax` what the room does for a seat on
    the old value. `pprev_seat_behind(v, k, s)` says which pins a seat is behind
    on (`PPREV_ENGINE`, `PPREV_RULES`, `PPREV_CONTENT`). The page predicts with
    its own copy of the engine and the rules, so the room keeps the old step or

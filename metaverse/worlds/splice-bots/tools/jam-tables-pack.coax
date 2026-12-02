@@ -1,0 +1,41 @@
+// tool.sh: stack-gib 1
+// The jam's Data and Config tables as one private pack of data only (GitHub #13653; jam/jam-data.coax reads
+// them): the tables the game looks up by id (strings, card triggers, cards, pickups, items, robots, sounds,
+// the tuning ini), copied line for line from the data pack unreal-level-import wrote from the jam's Data and
+// Config folders. The pack's vertices and indices are empty and it has no layers or sounds: the page loads it
+// as private:splice-bots-jam-tables@catalog (coax/web/host.js), its catalog alone, and nothing of it goes to
+// the GPU. It holds no meshes, so no model (the Microduck's included) is in it.
+//
+//   coax/web/tool.sh metaverse/worlds/splice-bots/tools/jam-tables-pack.coax DATA_PACK OUT.pack [--project]
+// --project permits an editor checkout to omit the shipping-only messages table.
+//
+// DATA_PACK is ~/.openagents/unreal/splice-bots-jam/import-data/splice-bots-jam.pack; OUT is
+// ~/.openagents/verse/private-build/web/splice-bots-jam-tables.pack, which coax/web/serve.c serves at
+// /private/splice-bots-jam-tables.pack on a local address and metaverse/worlds/tools/humans/upload_packs.coax
+// splice-bots-jam-tables puts behind openagents.com's broker. The tables are the jam's: read here, never
+// committed; the pack is written outside the repository.
+#import "Basic";
+#load "../../../engine/editor/pack.coax";
+#load "../../../../coax/lib/sys/tool.coax";
+#load "../../../../coax/lib/sys/fs.coax";
+#load "../../../../coax/lib/sys/args.coax";
+
+JTP_TABLES :: [9] string.["/Data/strings", "/Data/card_triggers", "/Data/cards", "/Data/pickups", "/Data/items", "/Data/robots",
+                          "/Data/sounds", "/Config/DefaultSpliceTuning", "/Data/messages"];
+JTP_IN :: 16000000; JTP_CAT :: 2000000; JTP_BUDGET :: 4000000;
+
+jtp_put :: (out: [] u8, at: int, t: string) -> int { for c, k: t { out[at + k] = c; } return at + t.count; }
+jtp_int :: (out: [] u8, at: int, v: int) -> int { b: [24] u8; n := 0; x := v; if x == 0 { b[0] = '0'; n = 1; } while x > 0 { b[n] = cast(u8) ('0' + x % 10); x /= 10; n += 1; } for k: 0..<n { out[at + k] = b[n - 1 - k]; } return at + n; }
+#test "only the shipping messages table is optional for a project" {
+  #assert jtp_complete(511, false) && jtp_complete(511, true);
+  #assert !jtp_complete(255, false) && jtp_complete(255, true);
+  #assert !jtp_complete(383, true) && !jtp_complete(254, true) && !jtp_complete(510, false);
+  #assert jtp_index("/Data/strings") == 0 && jtp_index("/Data/messages") == 8 && jtp_index("/Data/unused") == -1;
+}
+jtp_index :: (name: string) -> int { for t, k: JTP_TABLES { if t == name { return k; } } return -1; }
+jtp_complete :: (seen: int, project: bool) -> bool {
+  required := (1 << (JTP_TABLES.count - (ifx project then 1 else 0))) - 1;
+  return (seen & required) == required;
+}
+
+#load "jam-tables-pack-host.coax";

@@ -4,7 +4,7 @@ Since [Everglade session v7](everglade-session-v7.md), a familiar is a row
 of the session wire (kind 15). This profile pins what a player asks of a
 familiar or the Healer's Kit, and what the room answers. Profile:
 [`everglade2-familiar-v2.json`](../../proto/verse/everglade2-familiar-v2.json).
-Codec: `everglade/server/familiar-wire.coax`. The page writes the requests
+Codec: `metaverse/everglade/server/familiar-wire.coax`. The page writes the requests
 and reads the answers with it, and the room reads the requests and writes
 the answers with it.
 
@@ -80,7 +80,7 @@ speaks these frames, by the seat's hello: it reads its `M` and `U1` requests,
 answers in `m1` to `m8` and `u1`, and sends it no familiar's row. The rules
 behind a request are the same either way. Those writers and readers are
 [the previous wire](everglade-previous-wire.md)
-(`everglade/server/wire-prev.coax`), and they go when the wire rises again.
+(`metaverse/everglade/server/wire-prev.coax`), and they go when the wire rises again.
 
 One rule changed with the rows. `m2` kept a familiar from a page its owner
 blocks as well as from a page that blocks its owner. A row follows the row

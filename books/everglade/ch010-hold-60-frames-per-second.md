@@ -1,10 +1,10 @@
 # 10. Hold 60 frames per second
 
 > **Status: partly implemented.** Drawing, fading and culling are in
-> [`everglade/client/client.coax`](../../everglade/client/client.coax),
-> [`everglade/client/cull.coax`](../../everglade/client/cull.coax)
-> and [`everglade/client/gpu/everglade2-cull.coax`](../../everglade/client/gpu/everglade2-cull.coax).
-> The graphics governor is the OpenAgents Metaverse Engine's [`metaverse-engine/core/quality.coax`](../../metaverse-engine/core/quality.coax).
+> [`metaverse/everglade/client/client.coax`](../../metaverse/everglade/client/client.coax),
+> [`metaverse/everglade/client/cull.coax`](../../metaverse/everglade/client/cull.coax)
+> and [`metaverse/everglade/client/gpu/everglade2-cull.coax`](../../metaverse/everglade/client/gpu/everglade2-cull.coax).
+> The graphics governor is the OpenAgents Metaverse Engine's [`metaverse/engine/core/quality.coax`](../../metaverse/engine/core/quality.coax).
 > This chapter names functions and has no source listings yet.
 
 This chapter answers the player's question: "Why is it smooth?"
@@ -36,10 +36,10 @@ It does this without any piece moving, growing or popping in front of you.
   never a line.
 - **Grass.** The GPU places one tuft per cell of a grid fixed to the land, in
   four nested tiers: 0.5 m cells to 28 m, 1 m to 40 m, 2 m to 52 m and 4 m to
-  140 m ([`everglade/world/field.coax`](../../everglade/world/field.coax)).
+  140 m ([`metaverse/everglade/world/field.coax`](../../metaverse/everglade/world/field.coax)).
   Each coarse tuft stands exactly where one of the four finer tufts under it
   stood.
-- **GPU culling (#13050).** `everglade/client/gpu/everglade2-cull.coax` tests each picked
+- **GPU culling (#13050).** `metaverse/everglade/client/gpu/everglade2-cull.coax` tests each picked
   piece's box against the view and a depth pyramid in two phases
   (`coax/web/instance-cull.js`). It needs the adapter's
   `indirect-first-instance` feature. Without it, or with `?cull=0`, the page
@@ -135,7 +135,7 @@ them. The receipt is
 
 ## The checks
 
-In `everglade/client/client.coax`:
+In `metaverse/everglade/client/client.coax`:
 
 - `#test "a piece keeps its place and size at every distance and only fades"`.
 - `#test "the woods' pieces never move, grow or swap as you walk, and come back
@@ -151,7 +151,7 @@ In `everglade/client/client.coax`:
 - `#test "e2 quality: the GFX control beside the frame rate, a finger's size; a
   tap picks the next and the host keeps it"`.
 
-In `everglade/world/field.coax`:
+In `metaverse/everglade/world/field.coax`:
 
 - `#test "a tier's tuft is one of the nearer tier's, in the same spot"`.
 - `#test "the grass thins smoothly past the near ground, and tiers hand over
@@ -159,14 +159,14 @@ In `everglade/world/field.coax`:
 - `#test "the grass's reach: every distance shrinks with it, and the finest
   tier hands over to the next with nothing moving"`.
 
-In `everglade/client/cull.coax`:
+In `metaverse/everglade/client/cull.coax`:
 
 - `#test "the cull's matrix projects every point as the kit stage's
   fivelab_project does"`.
 - `#test "the cull's runs are the frame's kit draws, each with its kit piece, and
   nothing else"`.
 
-In `metaverse-engine/core/quality.coax`:
+In `metaverse/engine/core/quality.coax`:
 
 - `#test "quality: a phone starts at LOW and climbs, a weak one at the bottom, a
   computer HIGH"`.

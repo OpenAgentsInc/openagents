@@ -1,5 +1,5 @@
 // Renders the link-preview cards (docs/web/og-tags.md) a page without a hand-made one
-// shares as, into apps/metaverse-web/og/ (committed, so a release needs no browser):
+// shares as, into metaverse/web/og/ (committed, so a release needs no browser):
 // og/<page's directory>.jpg (the homepage's og/home.jpg) and og/default.jpg, the
 // branded card for a page that has none yet. Each is /og#card=PATH (og.coax) captured
 // at 1200x630 in headless Chrome with WebGPU (no window, no sound) and saved as a JPEG
@@ -18,7 +18,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { MAX_BYTES, renderedCard, size } from "./og"
 
-const here = import.meta.dir, repo = join(here, "../.."), app = join(repo, "apps/metaverse-web")
+const here = import.meta.dir, repo = join(here, "../.."), app = join(repo, "metaverse/web")
 const args = process.argv.slice(2)
 const at = args.indexOf("--stage")
 let stage = at >= 0 ? args[at + 1] : ""
@@ -141,7 +141,7 @@ try {
     jpeg(png, join(app, "og/default.jpg"), 1200, 630)
     console.log(`  (default)                        /og/default.jpg  ${Math.round(statSync(join(app, "og/default.jpg")).size / 1024)} KB`)
   }
-  console.log(`og-render: ${n} card${n === 1 ? "" : "s"} in apps/metaverse-web/og/: look at them at /og, then commit them`)
+  console.log(`og-render: ${n} card${n === 1 ? "" : "s"} in metaverse/web/og/: look at them at /og, then commit them`)
 } finally {
   server.kill()
   rmSync(work, { recursive: true, force: true })

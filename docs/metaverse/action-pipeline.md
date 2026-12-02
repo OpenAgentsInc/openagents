@@ -20,7 +20,7 @@ And conditions are numbers that the body, the input and the bar don't read.
 ## The three stages
 
 1. **Ask.** A press asks whether the actor can act now:
-   `deed_ask` (`metaverse-engine/action/deed.coax`). The answer comes from the actor's
+   `deed_ask` (`metaverse/engine/action/deed.coax`). The answer comes from the actor's
    bearing (below), whether the slot is cooling down and whether an earlier
    press still waits for its answer. A slot that can't act turns grey. No text
    banner appears.
@@ -53,7 +53,7 @@ bearing, so a knocked-out hero lies down, can't move and can't cast, all at
 once.
 
 The SRD 5.2.1 mapping is `rs_bearing` in
-`rules/srd/condition-bearing.coax`. It agrees with the rules' own
+`metaverse/rules/srd/condition-bearing.coax`. It agrees with the rules' own
 `rs_can_act` and `rs_can_move`, and a check holds them together:
 
 | SRD condition | Pose | Locks |
@@ -77,17 +77,17 @@ Every usable action declares its feel (`DeedFeel`):
 
 `deed_feel_missing` names what an action lacks. A check fails when any usable
 action lacks any of the four. Everglade's table is `xf_feel` in
-`everglade/client/class-feel.coax`. Its check walks every class's bar at
+`metaverse/everglade/client/class-feel.coax`. Its check walks every class's bar at
 every level from 1 to 6, and every monster action Everglade fields.
 
 ## Where the code lives
 
 | Layer | Path | What |
 | --- | --- | --- |
-| Engine | `metaverse-engine/action/deed.coax` | The bar, the ask and answer, the bearing type, the feel contract, the show |
-| Engine (SRD rules) | `rules/srd/condition-bearing.coax` | SRD conditions to a bearing |
-| Game | `everglade/client/class-feel.coax` | Everglade's feel for every class ability and monster action |
-| Zone | `everglade/client/cast.coax`, `everglade/zone-combat.coax`, `everglade-spells.coax` | Each realm wires its press, its authority's answer and its bar to the pipeline |
+| Engine | `metaverse/engine/action/deed.coax` | The bar, the ask and answer, the bearing type, the feel contract, the show |
+| Engine (SRD rules) | `metaverse/rules/srd/condition-bearing.coax` | SRD conditions to a bearing |
+| Game | `metaverse/everglade/client/class-feel.coax` | Everglade's feel for every class ability and monster action |
+| Zone | `metaverse/everglade/client/cast.coax`, `metaverse/everglade/zone-combat.coax`, `everglade-spells.coax` | Each realm wires its press, its authority's answer and its bar to the pipeline |
 
 Zones only wire it in. They hold no copies of the pipeline.
 
@@ -111,7 +111,7 @@ icon.
 ## Checks
 
 ```sh
-coax/bin/coax test metaverse-engine/action/deed.coax --library
-coax/bin/coax test rules/srd/condition-bearing-checks.coax --library
-coax/bin/coax test everglade/client/class-feel.coax --library
+coax/bin/coax test metaverse/engine/action/deed.coax --library
+coax/bin/coax test metaverse/rules/srd/condition-bearing-checks.coax --library
+coax/bin/coax test metaverse/everglade/client/class-feel.coax --library
 ```

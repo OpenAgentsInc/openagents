@@ -5,9 +5,9 @@ what the character wears. Each change is one operation through the item ledger.
 Tracked in GitHub #13291 (AAA P4.2) and #13292 (AAA P4.3).
 
 - Schema and fixtures: [`proto/verse/everglade-item-op-v1.json`](../../proto/verse/everglade-item-op-v1.json)
-- Codec: `everglade/model/item-op.coax` (`#authority`)
-- Rules: `metaverse-engine/session/ledger.coax` (the ledger) and
-  `everglade/model/character.coax` `char_claim` (the record), both `#authority`
+- Codec: `metaverse/everglade/model/item-op.coax` (`#authority`)
+- Rules: `metaverse/engine/session/ledger.coax` (the ledger) and
+  `metaverse/everglade/model/character.coax` `char_claim` (the record), both `#authority`
 - Room: `coax/web/room/room-items.coax`
 - Route: `POST /api/playtest/room-items` (`coax/web/api/player.c` `room_items`),
   signed as a [room write](room-write-v1.md) with purpose `items`
@@ -36,7 +36,7 @@ or a reward: it sends an ask to its room (`E SEQ KIND ID`), and the room decides
 | `quest`, `from`, `stage` | The claim's quest part: move quest `quest` from stage `from` to stage `stage`. `quest` 0 means none |
 | `coin`, `xp` | Coin and XP the claim adds |
 | `slot`, `wear` | Wear item `wear` in equipment slot `slot` (0 to 9). `wear` 0 empties the slot. `slot` below 0 means none |
-| `shot`, `run` | Only with an arrow on the Archery Range (#13519), after `wear`: `shot` is the arrow (`1 + cell * 11 + points`, `everglade/range/score.coax` `rg_shot`; -1 clears the tally) and `run` the hits in a row after it. The record's tally takes it ([character v2](everglade-character-v2.md)). An ask without an arrow has v1's bytes exactly, and an API from before these keys reads such an ask as one with no claim |
+| `shot`, `run` | Only with an arrow on the Archery Range (#13519), after `wear`: `shot` is the arrow (`1 + cell * 11 + points`, `metaverse/everglade/range/score.coax` `rg_shot`; -1 clears the tally) and `run` the hits in a row after it. The record's tally takes it ([character v2](everglade-character-v2.md)). An ask without an arrow has v1's bytes exactly, and an API from before these keys reads such an ask as one with no claim |
 
 | Operation | What it does |
 | --- | --- |
@@ -106,7 +106,7 @@ in the bag at the next seat, or it isn't, and it is never there twice.
 ## What a page hears
 
 The room tells each seat its own character's record, when it sits and when it
-changes (`everglade/shared/everglade-wire.coax`):
+changes (`metaverse/everglade/shared/everglade-wire.coax`):
 
 | Entry | Meaning |
 | --- | --- |
@@ -123,8 +123,8 @@ it doesn't take the ask.
 ## What a page shows
 
 Everglade's page keeps one copy of these entries
-(`everglade/client/own.coax`) and draws from it (`everglade/client/bag.coax`,
-`everglade/hud/bag.coax`, #13381):
+(`metaverse/everglade/client/own.coax`) and draws from it (`metaverse/everglade/client/bag.coax`,
+`metaverse/everglade/hud/bag.coax`, #13381):
 
 - Under the map: your coin, the BAG button, each quest you are on with what it
   asks next, and what just dropped.

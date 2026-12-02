@@ -2,11 +2,11 @@
 // seed. Each fight is a fresh room of the real server (room.coax: its tick, its creatures and guard,
 // its casts, the shared SRD rules), with one scripted player and no network: the checks' host part
 // (room-casts.coax rc_test_tick, every line of sight clear), the room's dice from the host's own key
-// (rm_dice_key) made from the seed, and the player's casts through the room's handler (everglade/server/
+// (rm_dice_key) made from the seed, and the player's casts through the room's handler (metaverse/everglade/server/
 // casts.coax eg_e2_cast), refused or taken exactly as a page's. Nothing here rolls a die or deals harm.
 //
-// The encounters: the third wolf pack in the woods (three SRD Wolves, everglade/server/creatures.coax),
-// the path's guard (an SRD level 10 Fighter, everglade/server/guard.coax), and the first and second
+// The encounters: the third wolf pack in the woods (three SRD Wolves, metaverse/everglade/server/creatures.coax),
+// the path's guard (an SRD level 10 Fighter, metaverse/everglade/server/guard.coax), and the first and second
 // packs along the path (one Wolf, two Wolves). The player stands on the
 // path near them and doesn't move; the wolves notice and come, and the guard turns on the player's first
 // blow. The scripted player, every ES_RETRY ticks (the room takes what its turn's pace allows): below half its Hit Points,
@@ -27,7 +27,7 @@
 #import "Basic";
 #run_steps 250000000;   // secp256k1's tables: the room loads the seat ticket's v5 check
 #load "room.coax";
-#load "../../../everglade/server/room-checks.coax";   // this program runs the fixture as code
+#load "../../../metaverse/everglade/server/room-checks.coax";   // this program runs the fixture as code
 #load "encounter-table.coax";
 #load "script-player.coax";   // the scripted player's choice, the bots' too (#13296)
 #load "../../lib/sys/tool.coax";
@@ -208,7 +208,7 @@ es_fight :: (v: [] RmServer, enc: int, c: int, level: int, seed: int, trace: boo
     standing := es_foes(v, k, enc, foes[..]);
     if standing == 0 { out.win = true; break; }
     if b[0].c[me].hp <= 0 || b[0].c[me].dead { out.down = true; break; }
-    if t >= next {   // the room's pace decides what it takes (everglade/shared/cast-pace.coax): its turn's parts, one each a 1.5 s beat
+    if t >= next {   // the room's pace decides what it takes (metaverse/everglade/shared/cast-pace.coax): its turn's parts, one each a 1.5 s beat
       // the nearest foe
       fx := px; fz := pz; best: f32 = 1000000; near := -1;
       for j: 0..<ES_PACK_N { if foes[j] >= 0 { p := es_at(v, k, foes[j]); d := (p[0] - px) * (p[0] - px) + (p[1] - pz) * (p[1] - pz); if d < best { best = d; fx = p[0]; fz = p[1]; near = foes[j]; } } }

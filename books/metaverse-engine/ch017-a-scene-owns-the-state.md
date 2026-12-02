@@ -1,6 +1,6 @@
 # 17. A scene owns the state
 
-> **Status: partly implemented.** [`metaverse-engine/physics/sim/scene.coax`](../../metaverse-engine/physics/sim/scene.coax)
+> **Status: partly implemented.** [`metaverse/engine/physics/sim/scene.coax`](../../metaverse/engine/physics/sim/scene.coax)
 > (`#authority`, 207 mutants, all killed) runs the scene's container on the
 > CPU in f64: a `Scene_Spec` of shapes, materials and appearances, admission
 > against a published compatibility matrix, a build into per-solver arrays
@@ -95,13 +95,13 @@ built under.
 ## What runs today
 
 The program
-[`metaverse-engine/examples/scene-three-shapes.coax`](../../metaverse-engine/examples/scene-three-shapes.coax)
+[`metaverse/engine/examples/scene-three-shapes.coax`](../../metaverse/engine/examples/scene-three-shapes.coax)
 asks for two scenes the engine can't run, then builds a plane, a box and a
 sphere of particles, steps them, and prints a state digest after each step.
 Last, it repaints both shapes and runs the original and the repainted scene
 for 1,000 steps.
 
-<!-- source: metaverse-engine/examples/scene-three-shapes.coax example -->
+<!-- source: metaverse/engine/examples/scene-three-shapes.coax example -->
 ```jai
 #load "../physics/sim/scene.coax";
 #import "Basic";
@@ -154,7 +154,7 @@ main :: () {
 ```
 
 ```shell
-$ coax/bin/coax run metaverse-engine/examples/scene-three-shapes.coax
+$ coax/bin/coax run metaverse/engine/examples/scene-three-shapes.coax
 cuda: backend_not_built, gradients: no_backward_pass
 build: none
 box: rigid [0, 1), ball: particles [0, 8)
@@ -190,11 +190,11 @@ Each line maps to a piece of the design above:
 
 ## What it builds
 
-- Built: [`metaverse-engine/physics/sim/scene.coax`](../../metaverse-engine/physics/sim/scene.coax) holds
+- Built: [`metaverse/engine/physics/sim/scene.coax`](../../metaverse/engine/physics/sim/scene.coax) holds
   `Scene_Spec`, entity handles, `scene_build`, `scene_step`, the slice
   accessors, the compatibility matrix and the build-time refusals in one
   `#authority` file. Reset is a value copy of `Scene`, which holds no views.
-- Built: [`metaverse-engine/examples/scene-three-shapes.coax`](../../metaverse-engine/examples/scene-three-shapes.coax)
+- Built: [`metaverse/engine/examples/scene-three-shapes.coax`](../../metaverse/engine/examples/scene-three-shapes.coax)
   builds a plane, a box and a sphere, steps them, and prints a digest after
   each step.
 - Not yet: solver arrays as Psionic tensor views with a placement, a coupler,
@@ -242,4 +242,4 @@ parameters (R20) and, for the batch dimension and layouts, R21.
 
 ## Declared-state adoption (#12991)
 
-A scene can publish declared facts together with the six resource roots its typed predicates select. Preparation owns references privately; stale or missing members preserve the complete previous world until a paid-step publication succeeds. See [the runtime guide](../../metaverse-engine/state/README.md) and [qualification](../../docs/verification/declared-state-12991/README.md). This addition does not promote the chapter’s remaining teaching or qualification scope.
+A scene can publish declared facts together with the six resource roots its typed predicates select. Preparation owns references privately; stale or missing members preserve the complete previous world until a paid-step publication succeeds. See [the runtime guide](../../metaverse/engine/state/README.md) and [qualification](../../docs/verification/declared-state-12991/README.md). This addition does not promote the chapter’s remaining teaching or qualification scope.

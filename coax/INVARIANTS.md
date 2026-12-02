@@ -73,9 +73,9 @@ held through GPU completion observation. Mutable compiler input bytes are
 zeroed and their extents reported separately from resource ownership; no
 physical SDK/GC/driver or RSS claim follows. See
 `docs/verification/aethyr-streaming-12990/walk-diagnostic-capture.md` and
-`metaverse-engine/host/stream-adoption.md` for exact measured and remaining adapter scope.
+`metaverse/engine/host/stream-adoption.md` for exact measured and remaining adapter scope.
 
-`metaverse-engine/host/transport.coax` owns the four socket and eight response-bearing
+`metaverse/engine/host/transport.coax` owns the four socket and eight response-bearing
 HTTP slots for host contract v1. A callback carries its reserved slot,
 generation and engine epoch; a reused slot cannot inherit an older callback.
 Local close invalidates before returning and its deferred close is delivered
@@ -106,7 +106,7 @@ measured allocation before copying. The shared renderer carrier loads these
 authorities; C/JavaScript project scalars and execute platform effects. Their
 root gates at `3f1396f5a2` kill 292, 59 and 9 mutants, with zero survivors and
 no equivalents. The written boundary and initial browser observations are
-in `metaverse-engine/host/README.md` and
+in `metaverse/engine/host/README.md` and
 `docs/verification/host-contract-2026-11-05/`. Native adapters, production
 GPU/lifecycle and rendered audio retain their separate conformance exits;
 the desktop default stays web until the complete Metal/three-host gates pass.
@@ -357,7 +357,7 @@ errors/warnings; all 18 receipt mutants are killed. Full production window
 and room-continuity qualification remains separate.
 
 Version 1 Everglade layer decode and mip arithmetic belong to the shared
-`metaverse-engine/render/host/host-layers.coax` authority. Browser/native compare all 38
+`metaverse/engine/render/host/host-layers.coax` authority. Browser/native compare all 38
 complete chains bit-identically; actual WebGPU readback matches every one
 of 53,127,800 logical bytes across ten mip levels. SDK transfer padding is
 separate from logical texels. Hosts upload canonical raw bytes without
@@ -368,7 +368,7 @@ and 38 mutants, with no survivors or equivalents. This asset receipt does
 not qualify the remaining display/default decision.
 
 Version 1 still-image media consumes the original compressed bytes
-through `metaverse-engine/render/host/host-image.coax`, retaining natural rectangular extent
+through `metaverse/engine/render/host/host-image.coax`, retaining natural rectangular extent
 and exactly one shared premultiplied byte round trip. Metadata bounds source,
 workspace and output before the SDK allocates them; a failed decode never
 publishes a successful prefix or falls back to a platform decoder. The SDK
@@ -381,7 +381,7 @@ failure is retained. Pre-contract faces retain their earlier SDK path. The
 render media composition authority remains `host-media.coax`; this decoder
 does not replace its readiness, URL, extent or physical texture admission.
 The browser observer root gate kills 87 mutants, with no equivalents.
-The checked `metaverse-engine/host/media-notice.coax` formatter atomically creates the
+The checked `metaverse/engine/host/media-notice.coax` formatter atomically creates the
 existing607 ready/failed message and kills all 131 root mutants. Native
 dispatch follows the producer/encoder return. A missing or refused image
 becomes not-ready with zero notification dimensions, publishes no partial
@@ -692,7 +692,7 @@ intent but does not mutate a stage or schedule a take. Checks:
 the two authorities' mutation gates, and the finite render-profile checks.
 Contract: `docs/metaverse/2026-11-02-anime-director-api.md`.
 
-Recorded `anime.v1` takes enter through `metaverse-engine/anime/take.coax`
+Recorded `anime.v1` takes enter through `metaverse/engine/anime/take.coax`
 (`#authority`): bounded JSON, catalogue fields, exact thousandth confidence,
 ordered line intervals and a bounded timeline are checked before replacement.
 The accepted state owns its source/word bytes and numeric offsets; no view into
@@ -701,7 +701,7 @@ base64url in `take64` or raw message 701. A refused initial request displays a
 refusal with no demo fallback; a refused replacement preserves the accepted
 take and clock. An absent take keeps the built-in session.
 
-The API and take holder share `metaverse-engine/anime/render-profile.coax`
+The API and take holder share `metaverse/engine/anime/render-profile.coax`
 (`#authority`). Slot 6 has no stock body in `draw_cast`, so directions relying
 on that body remain heard, as do unsupported effects/poses and every arbitrary
 `make`. Recorded words and heard-only answers remain caption data. They cannot
@@ -710,8 +710,8 @@ executable answers enter the unchanged `anime_timeline` grammar. The format
 caps documents at 32 KiB, lines/answers at 16 and duration at 600 seconds. The
 declared frame budget is unchanged; transport buffers carry the full document
 and cache keys include the full URL.
-Checks: `metaverse-engine/anime/take-checks.coax`, the two authorities' mutation gates,
-`apps/metaverse-web/animelab-take-checks.coax`, and the headless
+Checks: `metaverse/engine/anime/take-checks.coax`, the two authorities' mutation gates,
+`metaverse/web/animelab-take-checks.coax`, and the headless
 `coax/web/anime-take-probe.coax`. Format: `docs/metaverse/anime-takes-v1.md`.
 
 The Anime CLI holds a complete director reply before appending a written line.
@@ -742,7 +742,7 @@ signature 401, 40 s fresh, gone at once).
 `POST /api/playtest/seats` opens a seat only for a verified NIP-98 caller
 (`coax/web/api/seats.c`; caller-policy.coax) or, unsigned, this site's own
 logged-in page (its session, `__Host-oa_session`, a POST only with this site's Origin: the
-YOUR AGENT pane, `metaverse/edit/agent.coax`), never for the player key, and only where
+YOUR AGENT pane, `metaverse/worlds/edit/agent.coax`), never for the player key, and only where
 `coax/web/api/seat-policy.coax` (`#authority`) admits it: a made realm the
 caller may see, fewer than 8 other seats open on the site, and for a hosted
 seat a configured runner. Opening one closes the account's open seat. The
@@ -786,7 +786,7 @@ revisions has saved the slot (`marked`, which never clears). A change that
 names no revision (a sign-in moving a guest's saves, an erase) gets a
 revision no device has read. On a 409 a page of progress takes the server's
 save; a page of where you are or the spell bar sends its own again from the
-server's revision (`metaverse-engine/state/save.coax` `SaveSync`). Server-owned
+server's revision (`metaverse/engine/state/save.coax` `SaveSync`). Server-owned
 room state (`verse.room_vitals`: HP, XP) is not a progress save: only
 `oa-room` writes it, signed with the seat-ticket key or the writing shard's
 own key (room writes v1, #13260), and XP only rises,
@@ -796,7 +796,7 @@ also when a guest's row follows them into an account (0119 `vitals_follow`).
 
 Once the room keys are rolled out (`docs/deployment/room-keys.md`, #13260),
 a room shard holds the API's ticket public keys and its own write key, and
-nothing else. A seat ticket (v5, `metaverse-engine/session/seat-ticket.coax`) seats only
+nothing else. A seat ticket (v5, `metaverse/engine/session/seat-ticket.coax`) seats only
 when the key its ID names verifies its BIP-340 signature over every byte
 before the signature, so a room can't mint a seat, the admin bit included. A
 room write (`coax/web/room/room-write.coax`) checks only under the key the API
@@ -878,7 +878,7 @@ Its bounded kernel observes only a newly queued, exactly stepped input and a
 complete D accepted by the socket queue. Clock synchronization retains an
 offset interval with explicit quantization, drift and freshness assumptions;
 unknown time is never zero. The codec/kernel, clock and socket-owned client
-are checked and mutation-checked (`metaverse-engine/net/latency*.coax`). With `roomtrace=1`,
+are checked and mutation-checked (`metaverse/engine/net/latency*.coax`). With `roomtrace=1`,
 native and browser SDK hooks record input receipt, exact successful movement,
 simulation and serialization, final D queue acceptance, WebSocket receipt,
 application delivery, render submission and GPU completion. Application needs
@@ -894,13 +894,13 @@ records in `docs/verification/2026-11-05-room-latency-components.md` and
 ## The room keeps the client's session lifecycle
 
 The room server takes an intent only when it is newer than the last it
-accepted and the last it queued (`metaverse-engine/session/lifecycle.coax`
+accepted and the last it queued (`metaverse/engine/session/lifecycle.coax`
 `life_room_takes`), so a resend after a socket change applies once. A closed
 socket's seat is held `LIFECYCLE_HOLD_MS` (`life_room_holds`, Everglade's
 `EG_GRACE_MS`): longer than the client's resend window and shorter than a
 long suspension. Each host's room tick has a 95th-percentile budget
 (`LIFECYCLE_TICK_US`, native and browser worker) that the drift check reports
-(`everglade-drift`). Checks: `metaverse-engine/session/lifecycle.coax`, `room.coax`
+(`everglade-drift`). Checks: `metaverse/engine/session/lifecycle.coax`, `room.coax`
 "relay:".
 
 ## A character travels between rooms as one body
@@ -915,7 +915,7 @@ seat's state at the cutover, so a crash after the route loses nothing. A
 travelling seat's close ends it at once (no seat is held). The destination's
 ticket takes the next owner generation, so the source can't save over it.
 Each step before the destination's join is undone by time: after
-`TRAVEL_MS` (`metaverse-engine/session/travel.coax` `TRAVEL_HOLD_MS`) without the page
+`TRAVEL_MS` (`metaverse/engine/session/travel.coax` `TRAVEL_HOLD_MS`) without the page
 leaving, the seat takes commands again and the set-aside seat lapses. The
 room asks the travel contract each of these questions over its own state
 (`travel_admits`, `travel_cut`, `travel_holds`, `travel_saved`). HP, XP and WANTED travel through the saved note. To a
@@ -989,7 +989,7 @@ next generation, never wrapped, and the signed ticket carries it, so no
 client names one. A room sends the generation on each vitals line, and
 `verse.room_vital_apply` refuses (`f`) a line below the character's newest,
 writing nothing. A line without a generation applies as before 0127. This is
-the store-side fence of `metaverse-engine/session/control.coax` (`control_fence`).
+the store-side fence of `metaverse/engine/session/control.coax` (`control_fence`).
 Checks: `coax/web/api/tests/room_checks.coax` vitals (older owner refused, newest kept),
 `coax/web/room/room-ticket.coax` and `room-vitals.coax` (#12834 checks).
 
@@ -999,7 +999,7 @@ A store promoted to a newer region epoch (`verse.region_promote`, migration
 issues below that floor, so a ticket or room write from a region the store
 replaced is older at every fence. An epoch not newer than the store's, or
 2048 and up, is refused. A store never promoted is at epoch 1 and issues
-generations as before. Model: `metaverse-engine/session/region.coax`. Check:
+generations as before. Model: `metaverse/engine/session/region.coax`. Check:
 `room_checks.coax region` (a replica promoted after a partition refuses the
 old region's line, and its tickets start past the floor).
 
@@ -1024,7 +1024,7 @@ room process.
 
 Every item, each character's inventory version and every applied operation
 ID live in one store (`verse.items`, `verse.inventories`, `verse.item_ops`,
-migration 0130, #12849). The rules have one owner, `metaverse-engine/session/ledger.coax`
+migration 0130, #12849). The rules have one owner, `metaverse/engine/session/ledger.coax`
 (`#authority`; decision [0006](docs/decisions/0006-item-ledger-rules-in-coax.md),
 #13318): its in-memory store and the API's route (`player.c` `room_items`
 through `coax/web/api/item-policy.coax`) both ask `ledger_gate` and
@@ -1040,13 +1040,13 @@ than the inventory's is `version`, a version with no next value is
 `consume` uses an item up, and a `claim` changes no item (#13291). An
 operation can carry a claim on the character's record (a quest's stage from
 one value to the next, coin, XP, an item worn; `char_claim` in
-`everglade/model/character.coax`): the route applies the operation and its
+`metaverse/everglade/model/character.coax`): the route applies the operation and its
 claim in one transaction, or neither, so a reward is paid once. A page can't
 write an item, coin, a quest's stage or a reward. Each
 change appends its `verse.item_outbox` entry in the same transaction, and
 replaying the outbox gives the same items, owners and versions
 (`verse.item_reconcile`). Only a room-key-signed post reaches it. The ledger
-holds game items only, never money. Checks: `metaverse-engine/session/ledger.coax` and
+holds game items only, never money. Checks: `metaverse/engine/session/ledger.coax` and
 `coax/web/api/item-policy.coax` tests with `coax mutate` at zero survivors,
 `coax/web/api/tests/room_checks.coax` items and item ops, and
 `coax/web/room/room-items.coax` (1,000 fault-injected plays).
@@ -1054,18 +1054,18 @@ holds game items only, never money. Checks: `metaverse-engine/session/ledger.coa
 ## Room rules never ship in a page
 
 The rooms decide the game and the page draws it. They build separately: a
-page's load closure has no file under `coax/web/room/` or `everglade/server/`
+page's load closure has no file under `coax/web/room/` or `metaverse/everglade/server/`
 except a wire codec both ends speak (`X-wire.coax`). The proof is
 `coax/web/tool.sh layer-check`'s `page-room` gate, which runs before every
-push, covers every module `apps/metaverse-web/build.sh` builds with
+push, covers every module `metaverse/web/build.sh` builds with
 `wasm.sh` plus the native clients, and has no allowlist (#13440). A page
-that needs a room's rule moves the rule to `everglade/shared/`, `rules/` or
+that needs a room's rule moves the rule to `metaverse/everglade/shared/`, `rules/` or
 the engine; it never loads the room.
 
 ## Every moderator action is logged before it is done, and the log is never edited
 
 A ban, a mute, a kick and a moderator's look or move have one set of rules
-and one codec, `metaverse-engine/session/moderation.coax` (`#authority`; #13302,
+and one codec, `metaverse/engine/session/moderation.coax` (`#authority`; #13302,
 [moderation v1](docs/protocol/moderation-v1.md)). A room asks them, and the
 API asks them through `coax/web/api/moderation-policy.coax`; SQL decides
 nothing (migration 0170). Only a moderator acts: a seat whose signed ticket
@@ -1078,7 +1078,7 @@ refuses the command when the outbox is full. The API writes the log row in
 the same statement as the sanction it sets or lifts, once for each
 operation ID (shard, generation, sequence). `verse.mod_log` is append-only:
 `UPDATE`, `DELETE` and `TRUNCATE` raise for every role. Checks:
-`metaverse-engine/session/moderation.coax` and `coax/web/api/moderation-policy.coax`
+`metaverse/engine/session/moderation.coax` and `coax/web/api/moderation-policy.coax`
 tests with `coax mutate` at zero survivors, `room.coax` "moderation",
 `coax/web/api/tests/room_checks.coax` moderation, and the profile check
 `coax/web/room/moderation-profile.coax`.
@@ -1095,7 +1095,7 @@ that would advance a version past the largest int is refused
 (`LEDGER_EXHAUSTED`) before anything changes; a control generation at its
 last is `CONTROL_EXHAUSTED`; a seat or owner generation saturates, never
 wraps to an older one. Checks: `coax/tests/integer_ops.py`,
-`metaverse-engine/session/ledger.coax` "a version at the largest int".
+`metaverse/engine/session/ledger.coax` "a version at the largest int".
 
 ## A party roster carries health only, to its members, never across a block
 
@@ -1120,13 +1120,13 @@ realm naming that member (`?party=`, `verse.party_member_room`, migration
 are in the same party, neither blocks the other and the member isn't hidden;
 otherwise it says `party_away` and places as usual. The ticket names the one
 room it seats; the roster still never names a room. The rules are one
-contract, `metaverse-engine/session/party.coax` (`#authority`, mutation-checked): the
+contract, `metaverse/engine/session/party.coax` (`#authority`, mutation-checked): the
 API's SQL keeps its durable form, the page takes its member limit from it, and
 the room server's health-only channel for an out-of-range party member asks
 `party_sees`, so a member who blocks the seat, or whom it blocks, gets
 nothing. Checks: `coax/web/api/tests/room_checks.coax` parties
 (with `ROOM_BIN`, a real room's crash, restart and the service down),
-`everglade5e.coax` "party:", `metaverse-engine/session/party.coax` and `room.coax`
+`everglade5e.coax` "party:", `metaverse/engine/session/party.coax` and `room.coax`
 "interest".
 
 ## Spatial values keep affine role and nominal identity
@@ -1170,13 +1170,13 @@ Generated C uses distinct records with the integer's size and alignment;
 its new `coax-c-id-lp64-v1` header schema includes the ordering opt-in.
 Existing header schemas retain their identity. Device output refuses E0962.
 
-`metaverse-engine/core/ids.coax` defines the shared seat, entity, character, item and
+`metaverse/engine/core/ids.coax` defines the shared seat, entity, character, item and
 owner-generation domains. Codec adapters construct/extract them; a decoded
 wrapper grants no liveness or permission. Entity liveness requires a
 canonical `Handle(Entity)` word and the live slot's generation. Handle construction
 refuses out-of-range components. Stable entity ID exhaustion refuses before
 reserving a slot. Checks: `coax/tests/nominal-ids.py`, compiler parser/checker
-checks and zero-survivor mutation gates, and `metaverse-engine/core/entity.coax`'s decoded
+checks and zero-survivor mutation gates, and `metaverse/engine/core/entity.coax`'s decoded
 handle and exhaustion checks. Store IDs remain session-local.
 
 ## CPU scalar transcendental math has one Coax source
@@ -1201,12 +1201,12 @@ without inspecting host-libm bits. See `coax/strict-math.md`.
 
 A step's state must have the same bits natively and in the browser, so a
 step keeps its qualified `math_sin`, `math_cos` and `math_pow` profile from
-`metaverse-engine/core/math.coax`. Coax's CPU `sin`, `cos`, `exp` and `log` now have their own
+`metaverse/engine/core/math.coax`. Coax's CPU `sin`, `cos`, `exp` and `log` now have their own
 fixed profile (#12917); `tan` and `pow` still use host libm, and GPU math is
 target-specific. A new deterministic implementation does not silently replace
 the engine's recorded arithmetic. Drawing may use either. Random draws
-in a step come from `metaverse-engine/core/rand.coax` (seed, stream, counter). Checks:
-`metaverse-engine/core/math.coax` (sampled comparisons use a scaled tolerance with a near-zero
+in a step come from `metaverse/engine/core/rand.coax` (seed, stream, counter). Checks:
+`metaverse/engine/core/math.coax` (sampled comparisons use a scaled tolerance with a near-zero
 floor, not a universal ULP theorem; f64 kernels against pinned Python values;
 mutation 0 survivors) and `coax/web/replay-hosts.coax`
 (the recorded walk's session digests, and the recorded Grid session's digest
@@ -1289,7 +1289,7 @@ Evidence and outstanding exits: `docs/verification/valley-lab-slay-2026-11-06/`.
 
 ## A device's texture layers take Coax's format and size tier
 
-`metaverse-engine/render/texture-format.coax` picks the GPU format of a realm's layer
+`metaverse/engine/render/texture-format.coax` picks the GPU format of a realm's layer
 array from the adapter's block-compression features and the encodings its pack
 carries, and the side the array takes. A block format is picked only when the
 device has the feature and the pack carries layers encoded in it; otherwise
@@ -1298,11 +1298,11 @@ a side and block-compressed ones at most 1024; a desktop keeps the side its
 realm declares. The browser host (`coax/web/host.js` `layerTexture`) asks the
 shared image reactor (`host-layers.wasm`) for both and, when the reactor
 cannot load, uploads as it did before. The block encoder
-(`metaverse-engine/render/texture-encode.coax`) ships only bitstreams the independent
+(`metaverse/engine/render/texture-encode.coax`) ships only bitstreams the independent
 decoders (bcdec, ARM astcenc 5.7.1) read as its own decoder does:
-`metaverse-engine/tools/texture-encode.coax check` fails on any texel that differs by
+`metaverse/engine/tools/texture-encode.coax check` fails on any texel that differs by
 more than one level. Checks: `coax/bin/coax test
-metaverse-engine/render/texture-format.coax --library` (root-only mutation: zero
+metaverse/engine/render/texture-format.coax --library` (root-only mutation: zero
 survivors, one equivalent at the cap's boundary) and the encoder's
 `--library` checks. GitHub #13014.
 
@@ -1434,7 +1434,7 @@ Check: `coax/tests/debugging.py` uses actual Mac LLDB, native diagnostics and
 sanitizer stacks, including multi-statement lowering and loaded units.
 The live Simulator cast breakpoint reaches Coax through the Swift renderer.
 
-The R0 workload and statistical policy live in `metaverse/benchmarks.coax`,
+The R0 workload and statistical policy live in `metaverse/worlds/benchmarks.coax`,
 with authority checks and a zero-survivor mutation gate. The external harness
 pins historical native source, its explicit reader adaptation and the real
 app corpus before comparison; timing policy is separate from output and
@@ -1442,7 +1442,7 @@ allocation assertions. A successful correctness run must not be reported as
 meeting a failed proposed timing budget. Measured allocation hooks have a
 documented scope; Simulator clocks are not physical-phone performance.
 
-Check: `metaverse/benchmarks/run.py` compares every player palette element,
+Check: `metaverse/worlds/benchmarks/run.py` compares every player palette element,
 independently recomputes ranks/medians, observes kernel allocation calls and
 runs under ASan/UBSan. `R0UITests` drives the normal Grid/Metal path; inspect
 retained frame counts and command errors too. Reference-adapter review,
@@ -2221,7 +2221,7 @@ Checks: `coax/tests/state_defaults.py` (in-place defaults over 0xab bytes
 match native `coax_init`, natively and in WebAssembly; two libraries sharing
 a defaulted type link; a program emits none) and
 `coax/web/state-defaults.coax`, which boots every engine
-`apps/metaverse-web/build.sh` makes from zeroed memory, compares each
+`metaverse/web/build.sh` makes from zeroed memory, compares each
 defaulted state with native `coax_init` byte for byte, compares every face
 global of a defaulted type natively, and fails when a zeroed state would
 pass. The iOS app's Swift host doesn't call it yet.
@@ -2384,7 +2384,7 @@ Indexing a local view reads it in place rather than copying it, with the
 same step and checks. Host bookkeeping (the live-storage list, pooled local
 frames, executed-procedure marks) is not compile-time storage. Check: before
 and after, `coax test` printed identical per-check steps, verdicts and
-diagnostics on `metaverse/demolish.coax` (91 checks), `coax/tests/pass`, `fail`,
+diagnostics on `metaverse/worlds/demolish.coax` (91 checks), `coax/tests/pass`, `fail`,
 `steps`, the results and System One policy files, the parallel-checks and
 authority-cache fixtures; `coax/tests/ct_storage.cpp` under the sanitizers.
 
@@ -2618,14 +2618,14 @@ not supplied by these queries.
 Check: parser/checker authority and zero-survivor mutation gates,
 `coax/tests/reflection.py` (independent native size/alignment/offset oracle,
 ASan/UBSan, invalid categories/indices, cross-unit layout and expansion limits),
-and `metaverse/test_haunt.sh`. The actual app's buffer admission consumes the
+and `metaverse/worlds/test_haunt.sh`. The actual app's buffer admission consumes the
 reflected Haunted House stride, layer offset and compile-time scalar table.
 Metal packing and source binary compatibility remain explicit native checks.
 
 ## Coax Native Web pages: Coax decides everything; worlds on the GPU, text surfaces in the browser; TypeScript only for browser crypto
 
 Everything a person sees on a Coax Native Web page (formerly Coaxial:
-`apps/metaverse-web/`, any app served by `coax/web/`) comes from a Coax
+`metaverse/web/`, any app served by `coax/web/`) comes from a Coax
 module. Since the 2026-11-11 decision in `coax/web.md` ("text surfaces use the
 browser", #13516 brought this rule in line with it), there are two ways to
 draw it:
@@ -2683,7 +2683,7 @@ rule above):
 - the editor shell's mount (`host.js` editorOpen, #13416, an owner decision,
   2026-11-12: the browser editor's panels come from the `/chat` page's
   components): one empty `<div id="coaxial-editor">` that `coax/web/dom-host.js`
-  fills from a Coax module (`metaverse-engine/editor/shell.coax`). It opens
+  fills from a Coax module (`metaverse/engine/editor/shell.coax`). It opens
   only with `?edit`, on a dev server or for an admin; a visitor never gets it.
   The host builds nothing inside it. `check-visuals.sh` passes only the line
   marked `// editor shell`;
@@ -2719,7 +2719,7 @@ Places that are one world, such as Character Create and Everglade II (#13018,
 action 19 (`history.replaceState`, same origin only) rather than load it or open
 it in a frame. (`zone-host.js` and action 18 remain only for the old fivelab
 creator that Everglade Experimental builds on.) Check:
-`everglade/client/create.coax` "create:" tests (the save, action 19
+`metaverse/everglade/client/create.coax` "create:" tests (the save, action 19
 to `/worlds/everglade2` and the run with no load).
 
 Check: `coax/web/check-visuals.sh` (run by `coax/web/deploy.sh` before every
@@ -2746,7 +2746,7 @@ agents. Contents never go to the public relay or the site bucket, and the
 public repo holds only the mechanism, never a project's contents.
 
 Check: `coax/web/api/test_private.py` (via `coax/web/api/test.sh`),
-`coax test apps/metaverse-web/private.coax`, `coax/web/smoke.sh`. Threat
+`coax test metaverse/web/private.coax`, `coax/web/smoke.sh`. Threat
 model and residual risks: `docs/private-projects-threat-model.md`.
 
 ## Our own testing is not usage
@@ -2762,7 +2762,7 @@ left out. Automation keeps its own mark. `team.conf` holds opaque ids and
 email hashes only, never an email.
 
 Check: `coax/web/api/test_team.py` (via `coax/web/api/test.sh`),
-`coax test apps/metaverse-web/admin.coax`.
+`coax test metaverse/web/admin.coax`.
 
 ## Analytics never lose visibility
 
@@ -2876,7 +2876,7 @@ Actual public/cookie scope and remaining quality gates are recorded in
 
 
 The separate `everglade-directions-v1` candidate in
-`everglade/npc/guard-guide.coax` requires an explicit authored help intent,
+`metaverse/everglade/npc/guard-guide.coax` requires an explicit authored help intent,
 a current unmet goal, eligible gameplay and a known available route. It selects
 only fixed authored tips. Its decoder pins the checkpoint/provider and complete
 choice contract; semantic admission rejects a route for another goal, expired
@@ -2959,7 +2959,7 @@ texture and sampler namespaces remain separate and bounded. Compile MSL 2.3+
 without fast math. Refused interfaces/layouts fail before an output file is
 written. Scalar Metal and Metal compute keep their existing profiles.
 
-The offscreen verification planner is Coax (`metaverse/gpu/metal-pass.coax` and
+The offscreen verification planner is Coax (`metaverse/worlds/gpu/metal-pass.coax` and
 its `metal-plan.coax` authority policy); Swift executes SDK effects and reads
 back pixels. Realm shader arithmetic stays in Coax. The seven G5 cases and
 eleven entry pairs are qualified in
@@ -3008,7 +3008,7 @@ captures, recovery and timing are recorded in
 
 ## Animation performance sampling is bounded and starts from source each frame
 
-`metaverse-engine/anim/layers.coax` evaluates an admitted performance from immutable
+`metaverse/engine/anim/layers.coax` evaluates an admitted performance from immutable
 clips. Each frame starts from rest, then applies base, masked override,
 additive and face layers. Source body tracks cannot leak through a face-only
 layer. Fix-ups follow in foot, look-at and hand order. Foot locks use authored
@@ -3052,7 +3052,7 @@ See `docs/metaverse/anim-directing-v1.md` and its A7 verification record.
 
 ## Native character detail keeps CPU draws and GPU coverage coherent
 
-The character pass shares projected-detail rules in `metaverse-engine/character/detail.coax`.
+The character pass shares projected-detail rules in `metaverse/engine/character/detail.coax`.
 Its groom draws a prefix of 251 ordered curve groups, reuses identical ribbon
 corners, and fades the fractional last group. Width compensation uses the same
 effective share; shadows apply their own capped share and matching boundary
@@ -3195,15 +3195,15 @@ existing Wasm stack, memory and size budgets remain unchanged. Evidence:
 
 ## Lighting reads the simulation's day and the shared weather, and changes neither
 
-The environment resolver's day comes only from `metaverse-engine/world/day.coax`: a
+The environment resolver's day comes only from `metaverse/engine/world/day.coax`: a
 versioned `DayClock` with an explicit mode (fixed, cycle or real), source,
 rate and epoch tick, evaluated at the simulation tick. A shared (multiplayer)
 world refuses a cycle or real clock whose source is the visitor's own page
 (`DayRefusal.local_clock`); the room's clock is anchored at a midnight tick
 from its W header, so seats that joined at different ticks hold the same clock
 and resolve the same day. Its weather comes only from
-`metaverse-engine/world/weather.coax`: a versioned `WeatherCondition` read from a copy
-of `metaverse-engine/world/water-weather.coax`'s schedule and ground, with spell overlays a
+`metaverse/engine/world/weather.coax`: a versioned `WeatherCondition` read from a copy
+of `metaverse/engine/world/water-weather.coax`'s schedule and ground, with spell overlays a
 separate local condition that never enters the global one. Applying it is
 Everglade's existing weather light; nothing here pins the schedule or changes
 gameplay weather, room authority, combat or simulation. A resolved value is
@@ -3215,7 +3215,7 @@ visitor's local wall clock"), with zero `coax mutate --root-only` survivors.
 
 ## Environment regions blend continuously, from a bounded candidate list
 
-`metaverse-engine/world/environment-region.coax` decides where a profile applies. The
+`metaverse/engine/world/environment-region.coax` decides where a profile applies. The
 state's profile (0: the set's default) is the map default, and outside every
 region's band the result is `env_resolve`'s exactly. A region's weight is a
 smoothstep over its inner/outer band, and admission refuses a band narrower
@@ -3230,7 +3230,7 @@ candidate list holds at most 8 and is refused rather than truncated, so a query
 costs at most 64 × 8 index entries whatever the world's size. Camera grading and
 sky read `env_resolve_camera` at the eye; surfaces and fog read `env_resolve_at`
 inside their stored tile, which refuses a point outside the tile or a stale set
-generation. Checks: `coax test metaverse-engine/world/environment-region.coax` ("band
+generation. Checks: `coax test metaverse/engine/world/environment-region.coax` ("band
 weights are continuous and monotone across every shape's edge, sampled
 densely", "overlapping regions normalize by priority", "a pinned route walk
 changes continuously"), with zero `coax mutate --root-only` survivors.
@@ -3244,7 +3244,7 @@ Worlds with an ID (#13412; `docs/protocol/world-edit-v1.md`, `world-doc-v1.md`,
   revision it was made from. Any other revision is refused whole, 409
   (`coax/web/api/world-policy.coax` `wr_write`, `#authority`).
 - The server carries a batch out with the world's own Coax, the code its page
-  runs (Splice Bots: `metaverse/splice-bots/world.coax` `spw_batch`). One refused edit
+  runs (Splice Bots: `metaverse/worlds/splice-bots/world.coax` `spw_batch`). One refused edit
   refuses the batch, in words. The client is never trusted for placement.
 - The stored document is the one a fresh game builds from its own pieces. A
   document this build would not write is refused (`spw_open`).
@@ -3253,7 +3253,7 @@ Worlds with an ID (#13412; `docs/protocol/world-edit-v1.md`, `world-doc-v1.md`,
 - An undo is saved as edits of its own, so every reader follows it the same way.
 - A cell of a world's content tables is an edit of the same log (#13419). The
   server checks it as a content document is checked
-  (`metaverse-engine/editor/content-edit.coax`), with the realm's own rules
+  (`metaverse/engine/editor/content-edit.coax`), with the realm's own rules
   and its check of every placed thing, and saves the tables in the
   transaction that saves the document (Splice Bots: `spw_cell`). The tables keep
   the revision their build shipped with: a cell edit never changes a pin.
@@ -3268,21 +3268,21 @@ Worlds with an ID (#13412; `docs/protocol/world-edit-v1.md`, `world-doc-v1.md`,
 - A session never takes a live revision whose pins (engine, rules, content,
   wire) are not its own. An update that changes a pin starts with the next
   session, and live keeps the revision before it for one release
-  (`metaverse-engine/editor/world-live.coax`, `#authority`).
+  (`metaverse/engine/editor/world-live.coax`, `#authority`).
 
-Checks: `coax/bin/coax test metaverse/splice-bots/splice-game.coax --only "Splice Bots' world"`,
+Checks: `coax/bin/coax test metaverse/worlds/splice-bots/splice-game.coax --only "Splice Bots' world"`,
 `coax/web/api/tests/world_checks.coax`, `coax mutate` on the two
 `#authority` files, and for an agent's turn the checks of `turn.coax`,
-`metaverse-engine/editor/shell.coax` ("a hosted turn's plan") and
-`apps/metaverse-web/chat-web.coax` ("in the editor").
+`metaverse/engine/editor/shell.coax` ("a hosted turn's plan") and
+`metaverse/web/chat-web.coax` ("in the editor").
 
 Model boundary (#13422): a WorldBuilder world (`/create-world`) is not a world
 with an ID. It is kept in the visitor's browser, no server stores or trusts
 it, and it has no route. Its page takes the same `world.edit.v1` edits and
 batches, fenced by its own revision and checked by its own Coax
-(`apps/metaverse-web/worldbuilder/worldbuilder-world.coax`: `wbe_thing`, `wbe_dab`,
-`wbe_batch`). Check: `coax/bin/coax test apps/metaverse-web/worldbuilder/worldbuilder-plan.coax`
-and `apps/metaverse-web/worldbuilder.coax`. A WorldBuilder world that is ever
+(`metaverse/web/worldbuilder/worldbuilder-world.coax`: `wbe_thing`, `wbe_dab`,
+`wbe_batch`). Check: `coax/bin/coax test metaverse/web/worldbuilder/worldbuilder-plan.coax`
+and `metaverse/web/worldbuilder.coax`. A WorldBuilder world that is ever
 stored on a server becomes a world with an ID and takes every rule above.
 
 ## A seam inside level ground is never a wall
@@ -3295,7 +3295,7 @@ they read (`query_ground`) answers the ground's own slope there, with the
 broadphase (`Colliders.near`, #13279) and without, to the bit (#13434).
 
 A sphere that touches the ground at its start touches the nearest feature
-(`ground_contact` in `metaverse-engine/physics/ground-contact.coax`): on
+(`ground_contact` in `metaverse/engine/physics/ground-contact.coax`): on
 level ground that is the face under it, never the edge of the triangle
 beside it, so an overlap's normal is the ground's.
 
@@ -3305,7 +3305,7 @@ is solid), which on level ground is a wall's normal. Don't read it as the
 ground. Start a sweep clear of the ground, or ask `query_ground` where the
 character stands, as the walker does.
 
-Checks: `metaverse-engine/tests/seam-normals.coax` (walks at 16 headings from
+Checks: `metaverse/engine/tests/seam-normals.coax` (walks at 16 headings from
 9 starts on four level and four sloped planes, rides over a tiled floor and
 its lips, the ground query on a 1/8 m lattice both ways, sunk and moving
 spheres; it fails on a wall and on a spike), and `ground-contact.coax`'s own
@@ -3329,18 +3329,18 @@ neither depends on the other.
   zero-survivor mutation gate in the bootstrap. No existing check is
   weakened: a unit without the directive compiles as before.
 - **The module check.** A server, a page and a room each run
-  `metaverse-engine/script/wasm.coax` on the bytes they are handed, and load
+  `metaverse/engine/script/wasm.coax` on the bytes they are handed, and load
   only what passes: every import is a row of the script API
-  (`metaverse-engine/script/api-table.coax`) with the row's signature, the
+  (`metaverse/engine/script/api-table.coax`) with the row's signature, the
   memory has a maximum of at most 4 pages, the module is at most 65,536
   bytes, the exports are the module face's and every instruction is in the
   profile. The check trusts neither the source nor the compiler. A compiler
   bug cannot grant a module a power, because a module can call only what it
   imports.
 - **No trap ends the process.** The check, the interpreter
-  (`metaverse-engine/script/interp.coax`) and the host bound every index
+  (`metaverse/engine/script/interp.coax`) and the host bound every index
   before they use it. A refusal and a trap are values. The fuzzer
-  (`metaverse-engine/tools/script-fuzz.coax`) runs damaged and generated
+  (`metaverse/engine/tools/script-fuzz.coax`) runs damaged and generated
   modules, damaged frame and result bytes and damaged manifests through
   all of them, and a Coax trap there is a failure.
 - **The interpreter computes what WebAssembly computes.** For a module the
@@ -3348,7 +3348,7 @@ neither depends on the other.
   the result WebAssembly 1.0 gives, except that a NaN result is the
   canonical quiet NaN and `memory.grow` by one or more pages answers -1
   (growth by none answers the size). The oracle
-  (`metaverse-engine/tools/script-oracle.coax`) runs a compiled torture
+  (`metaverse/engine/tools/script-oracle.coax`) runs a compiled torture
   script in our interpreter and in V8 and compares every state byte and
   command.
 - **The API is one table.** `api.coax` (what a script loads) and
@@ -3357,13 +3357,13 @@ neither depends on the other.
 
 Checks: `coax/tests/run.sh --only script_profile` (the policy's 65 checks,
 214 mutants with 0 survivors, and every refusal in `coax/tests/script/`);
-`coax/bin/coax test metaverse-engine/script/wasm.coax --library`;
-`coax/bin/coax test metaverse-engine/script/interp.coax --library`;
-`coax/web/tool.sh metaverse-engine/tools/script-api.coax --check`;
-`coax/web/tool.sh metaverse-engine/tools/script-profile.coax proto/world/script-v1.json`;
-`coax/web/tool.sh metaverse-engine/tools/script-fuzz.coax --smoke` (20,000
+`coax/bin/coax test metaverse/engine/script/wasm.coax --library`;
+`coax/bin/coax test metaverse/engine/script/interp.coax --library`;
+`coax/web/tool.sh metaverse/engine/tools/script-api.coax --check`;
+`coax/web/tool.sh metaverse/engine/tools/script-profile.coax proto/world/script-v1.json`;
+`coax/web/tool.sh metaverse/engine/tools/script-fuzz.coax --smoke` (20,000
 rounds; longer runs take `--seed N --rounds N --corpus DIR`);
-`coax/web/tool.sh metaverse-engine/tools/script-oracle.coax` (needs Node).
+`coax/web/tool.sh metaverse/engine/tools/script-oracle.coax` (needs Node).
 
 ## Attachments are private and never reach a player or a pack
 
@@ -3389,19 +3389,19 @@ of another site and a stranger's project list 403; a member and an admin
 read; the bytes refused to anyone else; a program called an image refused and
 deleted; attaching leaves `verse.world_packs` and `verse.world_docs` as they
 were and the player's pack holds no attachment byte; the service log names no
-file); `world-files.coax` and `metaverse-engine/editor/file-store.coax`
+file); `world-files.coax` and `metaverse/engine/editor/file-store.coax`
 tests (the rule, the limits, the scan, a freed file).
 
 ## A world names a script by hash, and the server stores only modules that pass the check
 
 A world's content tables name each script it runs by the SHA-256 of its
-module (#13467; `metaverse-engine/script/rows.coax`,
+module (#13467; `metaverse/engine/script/rows.coax`,
 [docs/protocol/world-scripts-v1.md](docs/protocol/world-scripts-v1.md)). The
 API stores a module's bytes under that hash, a world at a time
 (`verse.world_scripts`, migration 0186; `coax/web/api/scripts.c`).
 
 - **Only what passes the check.** A stored module went through the same
-  check and load a page and a room run (`metaverse-engine/script/host.coax`
+  check and load a page and a room run (`metaverse/engine/script/host.coax`
   `sh_load`). A refused module is answered 422 with the refusal's name and
   the byte, and no row is written.
 - **The manifest is the server's.** It is written from the checked bytes.
@@ -3427,8 +3427,8 @@ Checks: `coax/bin/coax test coax/web/api/script-policy.coax --library` and
 (zero survivors); `coax/bin/coax test coax/web/api/script-store.coax --library`
 ("a module is stored only when the check passes", "an edit may newly name
 only a module the world stores that is not switched off");
-`coax/bin/coax test metaverse-engine/script/store.coax --library`;
-`coax/web/tool.sh metaverse-engine/tools/script-store-profile.coax proto/world/script-store-v1.json`;
+`coax/bin/coax test metaverse/engine/script/store.coax --library`;
+`coax/web/tool.sh metaverse/engine/tools/script-store-profile.coax proto/world/script-store-v1.json`;
 `coax/web/api/tests/script_checks.coax` through `coax/web/api/test.sh` (the
 routes against a throwaway API and Postgres).
 
@@ -3437,7 +3437,7 @@ routes against a throwaway API and Postgres).
 A publish copies dev's script rows to live (#13467). Before it does, each
 dev row is compared with live's rows of the same name
 (`coax/web/api/script-store.coax` `wsp_publish`, `wsp_asks`;
-`metaverse-engine/script/manifest.coax` `sm_growth`).
+`metaverse/engine/script/manifest.coax` `sm_growth`).
 
 - **What needs a confirmation.** A row whose name live does not have, and a
   row whose module has a handler, a power or a call that no live module of
@@ -3456,7 +3456,7 @@ and goes on once each is confirmed");
 `coax/bin/coax test coax/web/api/script-policy.coax --library` ("a publish
 asks about a row that is new or grows, unless live runs that hash or the
 publisher named it");
-`coax/bin/coax test metaverse-engine/script/manifest.coax --library` ("the
+`coax/bin/coax test metaverse/engine/script/manifest.coax --library` ("the
 publish rule"); `coax/web/api/tests/script_checks.coax`.
 
 ## Other authors' scripts are compiled in a job with no secrets, and only the checked module is trusted
@@ -3464,7 +3464,7 @@ publish rule"); `coax/web/api/tests/script_checks.coax`.
 The compiler, clang and the linker are not a sandbox (#13467;
 [coax/script-profile.md](coax/script-profile.md)). A source someone else
 wrote is compiled only by the compile job
-(`metaverse-engine/tools/script-job.coax` through `coax/web/script-job.sh`),
+(`metaverse/engine/tools/script-job.coax` through `coax/web/script-job.sh`),
 which the API asks the compile service `oa-script-job` to run when
 `OA_SCRIPT_JOB_URL` names it (production, `coax/web/script-job/`), or runs
 itself when `OA_SCRIPT_JOB` names it (a developer's machine).
@@ -3495,8 +3495,8 @@ itself when `OA_SCRIPT_JOB` names it (a developer's machine).
   egress denied and a service account that holds no role (the metadata server
   still answers, with that account only).
 
-Checks: `coax/web/tool.sh metaverse-engine/tools/script-job-check.coax`;
-`coax/bin/coax test metaverse-engine/tools/script-job.coax --library` ("the
+Checks: `coax/web/tool.sh metaverse/engine/tools/script-job-check.coax`;
+`coax/bin/coax test metaverse/engine/tools/script-job.coax --library` ("the
 job hands the compiler only a source that loads the script API and uses the
 listed directives"); `coax/bin/coax test coax/web/api/script-store.coax --library`
 ("a job that lies about the bytes changes nothing" is part of "a module is

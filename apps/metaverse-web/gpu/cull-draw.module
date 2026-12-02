@@ -1,3 +1,0 @@
---vertices cl_cluster_vs
---fragments cl_cluster_fs
---bindings apps/metaverse-web/gpu/cull-draw.bindings --strip cl_

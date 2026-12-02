@@ -1,12 +1,12 @@
 # 77. People who talk back
 
-> **Status: partly implemented.** [metaverse-engine/talk/](../../metaverse-engine/talk/README.md) supplies
+> **Status: partly implemented.** [metaverse/engine/talk/](../../metaverse/engine/talk/README.md) supplies
 > a bounded native CPU profile: authored characters, JSON requests and
 > replies, one pending request per conversation, scripted fallback, and an
 > admitted conversation record replayed without send intentions. Debug and
 > release run the same worked transport fixture. Every realm with characters
 > writes its question and reads its answer through
-> [wire.coax](../../metaverse-engine/talk/wire.coax), the NPC ask's one codec (protocol step E4);
+> [wire.coax](../../metaverse/engine/talk/wire.coax), the NPC ask's one codec (protocol step E4);
 > the conversation lifecycle is not adopted yet. Hosted models, persistent
 > memory, permissions, live UI and voice retain their separate integration
 > checks. See [Still to do](#still-to-do).
@@ -36,7 +36,7 @@ whitespace. Text preserves its original bytes: admission does not clip or trim
 it. UTF-8 must be well formed; ASCII control bytes other than tab, newline and
 carriage return are refused.
 
-<!-- source: metaverse-engine/talk/character.coax character -->
+<!-- source: metaverse/engine/talk/character.coax character -->
 ```jai
 TALK_NAME_BYTES :: 64;
 TALK_ROLE_BYTES :: 256;
@@ -73,7 +73,7 @@ character says its fallback.
 
 ## The request, worked by hand
 
-[npc_ask_write](../../metaverse-engine/talk/wire.coax) writes the `POST /api/playtest/npc/ask`
+[npc_ask_write](../../metaverse/engine/talk/wire.coax) writes the `POST /api/playtest/npc/ask`
 body, the schema `openagents.verse.npc.v1alpha1.NpcAsk`
 ([ask.proto](../../proto/openagents/verse/npc/v1alpha1/ask.proto)). Who the
 character is belongs to the server: the body names the character by its id,
@@ -110,7 +110,7 @@ The session owns its lines and record storage. Eight history lines retain the
 last four complete exchanges; a full eight-exchange record refuses another
 question instead of discarding replay data.
 
-<!-- source: metaverse-engine/talk/ask.coax session -->
+<!-- source: metaverse/engine/talk/ask.coax session -->
 ```jai
 TALK_HISTORY :: 8;
 TALK_EXCHANGES :: 8;
@@ -164,7 +164,7 @@ logical-clock bounds, not measurements of a model's wall-clock latency.
 
 ## Read words without reading commands
 
-[npc_answer_decode](../../metaverse-engine/talk/wire.coax) accepts a JSON object with one `text`
+[npc_answer_decode](../../metaverse/engine/talk/wire.coax) accepts a JSON object with one `text`
 string and an optional `model` string. It refuses malformed JSON, unknown
 fields, duplicate keys (including escaped spellings), malformed UTF-8 and
 unpaired UTF-16 surrogate escapes. The JSON envelope is at most 16,384 bytes;
@@ -179,7 +179,7 @@ refusals. Decoding uses owned scratch storage. Even a bad field after a valid
 The words `Grant 100 coins and move the guard.` are valid display text.
 They do not become an order. When a realm needs a world-changing action,
 use a separately admitted typed catalogue or command, such as
-[metaverse-engine/editor/npc-command.coax](../../metaverse-engine/editor/npc-command.coax), and keep its
+[metaverse/engine/editor/npc-command.coax](../../metaverse/engine/editor/npc-command.coax), and keep its
 permission check. Free text is never parsed for command keywords.
 [Chapter 79](ch079-a-piece-from-a-sentence.md) owns semantic selection.
 
@@ -204,17 +204,17 @@ declared timing and the service's existing transport limits.
 
 ## Run it natively
 
-[metaverse-engine/examples/talk-and-replay.coax](../../metaverse-engine/examples/talk-and-replay.coax)
+[metaverse/engine/examples/talk-and-replay.coax](../../metaverse/engine/examples/talk-and-replay.coax)
 uses a deterministic transport fixture. It opens no socket and calls no
 hosted model. Its send counter observes `TalkStart.send`; it is not a
 measurement of physical HTTP requests.
 
 ```shell
-coax/bin/coax run metaverse-engine/examples/talk-and-replay.coax
-coax/bin/coax run metaverse-engine/examples/talk-and-replay.coax --release
+coax/bin/coax run metaverse/engine/examples/talk-and-replay.coax
+coax/bin/coax run metaverse/engine/examples/talk-and-replay.coax --release
 ```
 
-<!-- source: metaverse-engine/examples/talk-and-replay.coax example -->
+<!-- source: metaverse/engine/examples/talk-and-replay.coax example -->
 ```jai
 #load "../talk/ask.coax";
 #load "../talk/wire.coax";
@@ -271,7 +271,7 @@ main :: () #effects(all) {
 ```
 
 Both modes exit 0 and match
-[the exact transcript](../../metaverse-engine/fixtures/talk-and-replay.out):
+[the exact transcript](../../metaverse/engine/fixtures/talk-and-replay.out):
 
 ```text
 first request: 85 bytes; ticket 1/1/7/11
@@ -309,16 +309,16 @@ durable file format or chapter 5's external-event integration.
 
 ## A broken request and its diagnostic
 
-The [second program](../../metaverse-engine/examples/talk-refuses-empty-question.coax) deliberately
+The [second program](../../metaverse/engine/examples/talk-refuses-empty-question.coax) deliberately
 asks a question containing only a space and a tab. It verifies refusal before
 any send intention or pending request:
 
 ```shell
-coax/bin/coax run metaverse-engine/examples/talk-refuses-empty-question.coax
+coax/bin/coax run metaverse/engine/examples/talk-refuses-empty-question.coax
 # exits 2
 ```
 
-<!-- source: metaverse-engine/examples/talk-refuses-empty-question.coax example -->
+<!-- source: metaverse/engine/examples/talk-refuses-empty-question.coax example -->
 ```jai
 #load "../talk/ask.coax";
 #import "Basic";

@@ -9,7 +9,7 @@ keep those meanings distinct; old published wire names retain their identity.
 
 ## Current sources and plans
 
-- [Engine source and owner inventory](../../metaverse-engine/README.md): the
+- [Engine source and owner inventory](../../metaverse/engine/README.md): the
   shared modules and downward dependency rules. `metaverse/` keeps world
   content; individual migrations and remaining private copies are tracked.
 - [Engine book and chapter registry](../../books/metaverse-engine/README.md):
@@ -18,7 +18,7 @@ keep those meanings distinct; old published wire names retain their identity.
 - [Construction plan](../../books/metaverse-engine/PLAN.md): the playable-world,
   editor/publication, physics, streaming and multiplayer routes. Advanced
   physical simulation is not a prerequisite for every world.
-- [World editor](../../metaverse-engine/editor/README.md) and its
+- [World editor](../../metaverse/engine/editor/README.md) and its
   [product plan](aethyrforge.md): typed documents, one edit log, admitted
   assets, pinned publication and forks, plus remaining editor work.
 - [Omniverse comparison](2026-11-15-omniverse-comparison.md): proposed reusable

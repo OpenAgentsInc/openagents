@@ -1,0 +1,8 @@
+// One physical source graph owns the 5E producer and shared renderer facade.
+// The production page selects its host; this carrier also supports complete
+// captured-frame replay through the existing browser conformance observer.
+#load "../everglade5e.coax";
+#load "../../engine/render/host/native-host.coax";
+
+#load "../../everglade/npc/guard-guide-policy.coax" as guard_policy;
+#load "../../everglade/shared/everglade-step.coax" as movement;

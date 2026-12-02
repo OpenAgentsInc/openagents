@@ -1,0 +1,163 @@
+// tool.sh: stack-gib 1
+// The Splice Bots jam data import's acceptance (the importer's spec, section 8 step 1): the pack
+// unreal-level-import wrote from the jam build's Data folder, checked against that folder's own CSVs.
+//
+//   coax/web/tool.sh metaverse/worlds/splice-bots/tools/jam-data-check.coax DATA_DIR PACK [--source SRC_DIR] [--project]
+//
+// With --source (the bundle was made with jam-data-bundle's --source), a /Data table may be the source
+// project's copy instead of the build's, and each /Config table is the source's Config/NAME.ini.
+// A --project comparison checks the WAV count against the checkout without the shipping requirement of nine.
+//
+//   - every level_layout.csv row is in the pack once, per level and per kind: a box (wall, platform, ramp,
+//     floor, bay) as a drawn instance and a collider, a marker as a named spot, a light as a light; a
+//     row with a field no source states is counted as not stated (the producer leaves it out, not guessed)
+//   - every box's centre, size and corners come back within 0.1 mm of the CSV after the axis change
+//     (metaverse/engine/import/unreal/axes.coax), from both the drawn instance and its collider; a yawed
+//     box's collider holds each corner on three of its faces
+//   - the nine WAVs are the pack's sounds, the icons its colour layers (icons/icons.csv's rows), and
+//     every table (strings, messages, key bindings and the rest) is carried line for line, byte equal
+// It prints a table per level and kind and exits non-zero on any miss or mismatch.
+#import "Basic";
+#load "../../../../coax/lib/sys/tool.coax";
+#load "../../../engine/editor/pack.coax";
+#load "../../../engine/import/unreal/files.coax";
+#load "../../../engine/import/unreal/axes.coax";
+
+JDC_LEVELS :: [4] string.["farm", "lab", "plain", "ring"];
+JDC_KINDS :: [8] string.["bay", "floor", "light", "marker", "platform", "ramp", "wall", "other"];
+JDC_MARKER :: 3; JDC_LIGHT :: 2;
+JDC_TOLERANCE :: 0.0001;    // m: 0.1 mm
+JDC_LINES :: 65536;
+
+JdcCount :: struct { rows: int; found: int; unstated: int; wrong: int; }
+Jdc :: struct {
+  cat: string; line: [JDC_LINES] int; len: [JDC_LINES] int; n: int;
+  counts: [4] [8] JdcCount; worst: f64; bad: int;
+}
+jdc_line :: (j: [] Jdc, k: int) -> string #effects(all) { return j[0].cat[j[0].line[k]..<j[0].line[k] + j[0].len[k]]; }
+jdc_num :: (line: string, k: int) -> f64 #effects(all) { return uf_value(pack_field(line, k)).v; }
+jdc_fields :: (line: string) -> int #effects(all) { n := 0; for c: line { if c == ' ' { n += 1; } } return n + 1; }
+// The catalog line `what MAP ...` whose last field is NAME, or -1.
+jdc_named :: (j: [] Jdc, what: string, map: int, name: string) -> int #effects(all) {
+  found := -1;
+  for k: 0..<j[0].n {
+    l := jdc_line(j, k);
+    if pack_field(l, 0) != what || cast(int) jdc_num(l, 1) != map || pack_field(l, jdc_fields(l) - 1) != name { continue; }
+    if found >= 0 { return -2; }
+    found = k;
+  }
+  return found;
+}
+jdc_miss :: (j: [] Jdc, level: int, name: string, why: string) #effects(all) {
+  tool_err("jam-data-check: "); tool_err(JDC_LEVELS[level]); tool_err(" "); tool_err(name); tool_err(": "); tool_errln(why); j[0].bad += 1;
+}
+jdc_err :: (j: [] Jdc, e: f64) -> bool #effects(all) { j[0].worst = fmax(j[0].worst, e); return e <= JDC_TOLERANCE; }
+// The CSV box's corners in the engine's frame: Unreal centre (x, y, z) cm, size, yaw about Unreal's z.
+jdc_corners :: (v: [7] f64, out: [] D3) #effects(all) {
+  q := ua_yaw(v[6]);
+  for k: 0..<8 {
+    local := d3((ifx k & 1 != 0 then 0.5 else -0.5) * v[3], (ifx k & 2 != 0 then 0.5 else -0.5) * v[4], (ifx k & 4 != 0 then 0.5 else -0.5) * v[5]);
+    w := d3_add(d3(v[0], v[1], v[2]), dq_rotate(q, local));
+    out[k] = ua_pos(w.x, w.y, w.z);
+  }
+}
+// The farthest an expected corner is from its nearest in `got` (both ways round, so the sets agree).
+jdc_corner_error :: (want: [] D3, got: [] D3) -> f64 #effects(all) {
+  e := 0.0;
+  for pass: 0..<2 {
+    a := ifx pass == 0 then want else got; b := ifx pass == 0 then got else want;
+    for p: a { near := 1e30; for q: b { near = fmin(near, d3_len(d3_sub(p, q))); } e = fmax(e, near); }
+  }
+  return e;
+}
+// A box row against its drawn instance (P) and its collider (col).
+jdc_box :: (j: [] Jdc, level: int, name: string, v: [7] f64) -> bool #effects(all) {
+  want: [8] D3; jdc_corners(v, want[..]);
+  p := jdc_named(j, "P", level, name); c := jdc_named(j, "col", level, name);
+  if p < 0 { jdc_miss(j, level, name, ifx p == -2 then "drawn more than once" else "not drawn"); return false; }
+  if c < 0 { jdc_miss(j, level, name, ifx c == -2 then "more than one collider" else "no collider"); return false; }
+  pl := jdc_line(j, p);
+  q := dq(jdc_num(pl, 6), jdc_num(pl, 7), jdc_num(pl, 8), jdc_num(pl, 9));
+  t := d3(jdc_num(pl, 10), jdc_num(pl, 11), jdc_num(pl, 12)); s := d3(jdc_num(pl, 13), jdc_num(pl, 14), jdc_num(pl, 15));
+  flat := v[5] == 0;
+  got: [8] D3;
+  for k: 0..<8 {
+    local := d3(ifx k & 1 != 0 then 0.5 else -0.5, ifx flat then 0.0 else ifx k & 2 != 0 then 0.5 else -0.5, ifx k & 4 != 0 then 0.5 else -0.5);
+    got[k] = d3_add(t, dq_rotate(q, d3_mul(s, local)));
+  }
+  mid_want := d3(0.0, 0.0, 0.0); mid_got := d3(0.0, 0.0, 0.0);
+  for k: 0..<8 { mid_want = d3_add(mid_want, d3_scale(want[k], 0.125)); mid_got = d3_add(mid_got, d3_scale(got[k], 0.125)); }
+  if !jdc_err(j, d3_len(d3_sub(mid_want, mid_got))) { jdc_miss(j, level, name, "its drawn centre is off by more than 0.1 mm"); return false; }
+  if !jdc_err(j, jdc_corner_error(want[..], got[..])) { jdc_miss(j, level, name, "a drawn corner is off by more than 0.1 mm (its size or yaw)"); return false; }
+  cl := jdc_line(j, c); kind := pack_field(cl, 2);
+  if kind == "box" {
+    lo := d3(jdc_num(cl, 3), jdc_num(cl, 4), jdc_num(cl, 5)); hi := d3(jdc_num(cl, 6), jdc_num(cl, 7), jdc_num(cl, 8));
+    cs: [8] D3; for k: 0..<8 { cs[k] = d3(ifx k & 1 != 0 then hi.x else lo.x, ifx k & 2 != 0 then hi.y else lo.y, ifx k & 4 != 0 then hi.z else lo.z); }
+    if !jdc_err(j, jdc_corner_error(want[..], cs[..])) { jdc_miss(j, level, name, "its collider box is off by more than 0.1 mm"); return false; }
+    return true;
+  }
+  if kind == "floor" {
+    o := d3(jdc_num(cl, 3), jdc_num(cl, 9), jdc_num(cl, 4));
+    a := d3(jdc_num(cl, 5), jdc_num(cl, 10), jdc_num(cl, 6)); b := d3(jdc_num(cl, 7), jdc_num(cl, 11), jdc_num(cl, 8));
+    cs := [4] D3.[o, d3_add(o, a), d3_add(o, b), d3_add(d3_add(o, a), b)];
+    if !jdc_err(j, jdc_corner_error(want[..], cs[..])) { jdc_miss(j, level, name, "its floor is off by more than 0.1 mm"); return false; }
+    return true;
+  }
+  if kind == "hull" {
+    faces := cast(int) jdc_num(cl, 3);
+    for w: want {
+      on := 0;
+      for f: 0..<faces {
+        at := 6 + f * 4; n := d3(jdc_num(cl, at), jdc_num(cl, at + 1), jdc_num(cl, at + 2)); dd := jdc_num(cl, at + 3);
+        s2 := d3_dot(n, w) - dd;
+        if s2 > JDC_TOLERANCE { _ = jdc_err(j, s2); jdc_miss(j, level, name, "a corner lies outside its collider by more than 0.1 mm"); return false; }
+        if abs(s2) <= JDC_TOLERANCE { on += 1; }
+      }
+      if on < 3 { jdc_miss(j, level, name, "a corner is not a corner of its collider (within 0.1 mm)"); return false; }
+    }
+    return true;
+  }
+  jdc_miss(j, level, name, "its collider is not a box, floor or hull"); return false;
+}
+jdc_pos :: (j: [] Jdc, line: string, at: int, v: [7] f64) -> bool #effects(all) {
+  want := ua_pos(v[0], v[1], v[2]);
+  return jdc_err(j, d3_len(d3_sub(want, d3(jdc_num(line, at), jdc_num(line, at + 1), jdc_num(line, at + 2)))));
+}
+jdc_light :: (j: [] Jdc, level: int, v: [7] f64) -> bool #effects(all) {
+  want := ua_pos(v[0], v[1], v[2]);
+  for k: 0..<j[0].n {
+    l := jdc_line(j, k);
+    if pack_field(l, 0) == "light" && cast(int) jdc_num(l, 1) == level && d3_len(d3_sub(want, d3(jdc_num(l, 2), jdc_num(l, 3), jdc_num(l, 4)))) <= JDC_TOLERANCE { return true; }
+  }
+  return false;
+}
+jdc_count_kind :: (j: [] Jdc, what: string) -> int #effects(all) { n := 0; for k: 0..<j[0].n { if pack_field(jdc_line(j, k), 0) == what { n += 1; } } return n; }
+jdc_pad :: (t: [] u8, at: int, s: string, width: int) -> int #effects(all) {
+  n := at; for k: s.count..<width { t[n] = ' '; n += 1; } for c: s { t[n] = c; n += 1; } return n;
+}
+
+// Table k's X lines (the lines after its table line) against the file at path, line for line.
+jdc_table_same :: (j: [] Jdc, k: int, lines: int, path: string, text: [] u8) -> bool #effects(all) {
+  fsz := fs_size(path);
+  if fsz < 0 || fsz > text.count || fs_read(path, text[0..<fsz]) != fsz { return false; }
+  t := cast(string) text[0..<fsz]; ta := 0; got := 0; x := k + 1;
+  while ta < t.count {
+    fl := uf_line(t, ta); ta = fl.next; got += 1;
+    xl := ifx x < j[0].n then jdc_line(j, x) else "";
+    sp := 0; spaces := 0; for c, i: xl { if c == ' ' { spaces += 1; if spaces == 2 { sp = i + 1; break; } } }
+    if xl.count < 2 || xl[0..<2] != "X " || xl[sp..<xl.count] != fl.text { return false; }
+    x += 1;
+  }
+  return got == lines;
+}
+#test "project data may have no loose WAVs and still requires every counted sound and icon" {
+  #assert jdc_inventory_matches(0, 0, 18, 18, true);
+  #assert !jdc_inventory_matches(0, 0, 18, 18, false);
+  #assert jdc_inventory_matches(9, 9, 38, 38, false);
+  #assert !jdc_inventory_matches(1, 0, 18, 18, true) && !jdc_inventory_matches(0, 0, 18, 17, true);
+}
+jdc_inventory_matches :: (wavs: int, sounds: int, icons: int, layers: int, project: bool) -> bool {
+  return wavs == sounds && (project || wavs == 9) && icons == layers;
+}
+
+#load "jam-data-check-host.coax";

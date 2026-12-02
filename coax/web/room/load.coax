@@ -29,9 +29,9 @@
 // tick) and the frames the server refused (r). The bots are tagged as tests: their rooms are
 // pair-* (left out of the rooms list), their seat tickets' player ids p-load-ROOM-K, their names
 // "Load K", so a usage count can leave them out.
-#run_steps 250000000;   // secp256k1's tables: the seat ticket's v5 check (metaverse-engine/session/seat-ticket.coax, #13260)
+#run_steps 250000000;   // secp256k1's tables: the seat ticket's v5 check (metaverse/engine/session/seat-ticket.coax, #13260)
 #load "room-socket.coax";
-#load "../../../everglade/shared/pins-own.coax";   // this build's pins, from the one place a room reads them (the carried content tables)
+#load "../../../metaverse/everglade/shared/pins-own.coax";   // this build's pins, from the one place a room reads them (the carried content tables)
 #load "script-player.coax";   // SP_HARM: what a bar's entry is for
 #load "bot-bars.coax";        // each class's bar as the scripted player sees it (the cast a bot makes)
 // The everglade2 mode's classes and casts (#13058): fivebar.coax FB_CL_KIND and class-kit.coax xk_slot
@@ -265,7 +265,7 @@ eg_hear :: (p: [] EgPlayer, r: [] EgRun, t: string, now: int) {
     p[0].seen[en.id] = true;
   }
   if p[0].seat >= 0 { me := wire_mirror_of(p[0].m[..], p[0].seat); if me.id >= 0 { p[0].x = me.x; p[0].z = me.z; } }
-  // the casts it heard, as the page reads them (everglade/client/net.coax e2n_entry)
+  // the casts it heard, as the page reads them (metaverse/everglade/client/net.coax e2n_entry)
   rd: [1] WireRd; rd[0] = wire_rd(t, 1); d := wire_read_d(t, rd[..]);
   if rd[0].ok {
     from := rd[0].at;

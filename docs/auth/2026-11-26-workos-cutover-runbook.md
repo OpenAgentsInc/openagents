@@ -70,7 +70,7 @@ gcloud run services update oa-api \
 ```
 
 - `/api/auth/workos/config` immediately returns `{"enabled":false,...}`.
-- `apps/metaverse-web/login.coax`, iOS, macOS, Android, and CLI immediately fall back to first-party email codes, Passkeys, and Nostr keys.
+- `metaverse/web/login.coax`, iOS, macOS, Android, and CLI immediately fall back to first-party email codes, Passkeys, and Nostr keys.
 - Existing `auth.workos_identities` links and `workos.*` mirror rows stay safely preserved in Postgres; no migration rollback is needed.
 
 ---
@@ -79,7 +79,7 @@ gcloud run services update oa-api \
 
 | Surface | Multi-org login picker (`need-org`) | Signed-in org switcher (`GET /orgs` + `POST /orgs/switch`) | Enterprise SSO domain discovery (`POST /sso/discover`) |
 | --- | --- | --- | --- |
-| **Web (`apps/metaverse-web/login.coax`)** | `LG_ORG_SELECT` panel + `/login#wos_org=...` callback handoff | `H_SWITCH_ORG` in signed-in view | Email domain -> WorkOS `GET /connections?domain=...` -> PKCE redirect |
+| **Web (`metaverse/web/login.coax`)** | `LG_ORG_SELECT` panel + `/login#wos_org=...` callback handoff | `H_SWITCH_ORG` in signed-in view | Email domain -> WorkOS `GET /connections?domain=...` -> PKCE redirect |
 | **macOS (`apps/openagents-desktop/Account.swift`)** | `pickWorkOSOrg()` modal picker | `switchOrganization()` modal picker | `showWorkOSProviders` -> Enterprise SSO -> `ASWebAuthenticationSession` |
 | **iOS (`apps/shared/native/NativeLogin.swift` + `screen.coax`)** | `handleWorkOSResult(.needOrg)` action sheet | `AppAuth.workosOrgs()` / `workosSwitchOrg()` | `login.sso` GPU link -> `workosDiscoverSSO` -> `ASWebAuthenticationSession` |
 | **Android (`apps/shared/app-login-flow.coax` + `app-login.c`)** | `ALF_ORG` state + `OA_LOGIN_WORKOS_ORG` | `AppAuth` / API `POST /api/auth/workos/orgs/switch` | `OA_LOGIN_WORKOS_SSO` -> Custom Tabs PKCE + App Link callback |
@@ -101,5 +101,5 @@ Perform only after `openagents.com` has run stably on WorkOS for at least one fu
    ```
 3. **Retire legacy first-party Resend login-code routes (after 14-day soak with zero legacy code starts):**
    - Verify `SELECT count(*) FROM auth.audit WHERE action = 'email.start' AND at > now() - interval '14 days'` is `0`.
-   - Remove `/api/auth/email/start`, `/api/auth/email/verify`, `/api/auth/email/link` from `coax/web/api/auth.c` (`RULES[]` and handlers) and remove the legacy email-code fallback branch from `apps/metaverse-web/login.coax`, `AppAuth.swift`, and `app-login-flow.coax`.
+   - Remove `/api/auth/email/start`, `/api/auth/email/verify`, `/api/auth/email/link` from `coax/web/api/auth.c` (`RULES[]` and handlers) and remove the legacy email-code fallback branch from `metaverse/web/login.coax`, `AppAuth.swift`, and `app-login-flow.coax`.
    - **KEEP Resend (`email.c` / `OA_RESEND_KEY`) strictly for first-party security notices** (`auth_notice` for `workos.link`, account freeze, key link/unlink, recovery start/cancel, and 30-day delete warnings). Never route security notices through the auth provider.

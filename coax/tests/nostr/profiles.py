@@ -229,7 +229,7 @@ int main(void) {
         parser = (ROOT/'coax/lib/nostr/json.coax').read_text()
         for field, name in [(1, 'JSON_MAX_INPUT'), (3, 'JSON_MAX_STRING'), (6, 'JSON_DEPTH')]:
             self.assertEqual(LIMITS[1][field], int(re.search(name+r' :: (\d+);', parser)[1]))
-        socket = (ROOT/'apps/metaverse-web/project-live.coax').read_text()
+        socket = (ROOT/'metaverse/web/project-live.coax').read_text()
         self.assertEqual(LIMITS[2][0], int(re.search(r'LIVE_INBOX :: (\d+);', socket)[1]))
         wire = (ROOT/'coax/lib/proto/wire.coax').read_text()
         self.assertEqual(LIMITS[0][6], int(re.search(r'PB_MAX_DEPTH :: (\d+);', wire)[1]))

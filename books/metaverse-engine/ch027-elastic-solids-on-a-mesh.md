@@ -51,7 +51,7 @@ checked.
 
 ## What it builds
 
-- `metaverse-engine/physics/sim/fem.coax`: element data, energies with gradients and
+- `metaverse/engine/physics/sim/fem.coax`: element data, energies with gradients and
   projected Hessians, explicit and implicit steppers, CG, Dirichlet pins.
 - Fixtures: cantilever beam, compressed cube, a pad pressed by a rigid
   finger.

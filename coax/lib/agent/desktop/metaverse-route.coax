@@ -29,7 +29,7 @@ MV_KIND_PLE :: 3;         // .ple-scene.json, .ifc
 MV_KIND_SPLAT :: 4;       // .splat, .ply
 MV_KIND_SCENE :: 5;       // .anim-scene.json
 MV_KIND_REALM :: 6;       // openagents.com/realms/... or openagents://metaverse/realm/...
-MV_KIND_GAMEBUILDER :: 7; // .world, .game, gamebuilder/worlds/*, openagents://gamebuilder..., gamebuilder.org/g/CODE
+MV_KIND_GAMEBUILDER :: 7; // .world, .game, metaverse/gamebuilder/worlds/*, openagents://gamebuilder..., gamebuilder.org/g/CODE
 
 // Active modes (shared with page/metaversepane.coax CP_MV_MODE_*)
 MV_MODE_INSPECT :: 0;
@@ -166,12 +166,12 @@ mv_gltf_external_uri_safe :: (uri: string) -> bool #effects(reads, traps) {
 }
 
 mv_is_gamebuilder_world_path :: (clean: string) -> bool #effects(reads, traps) {
-  if !mv_contains_ci(clean, "gamebuilder/worlds/") { return false; }
-  return mv_contains_ci(clean, "gamebuilder/worlds/fated-dragon") ||
-         mv_contains_ci(clean, "gamebuilder/worlds/splicebots") ||
-         mv_contains_ci(clean, "gamebuilder/worlds/whispering-spring") ||
-         mv_contains_ci(clean, "gamebuilder/worlds/scrappers-arena") ||
-         mv_contains_ci(clean, "gamebuilder/worlds/ice-cream-man");
+  if !mv_contains_ci(clean, "metaverse/gamebuilder/worlds/") { return false; }
+  return mv_contains_ci(clean, "metaverse/gamebuilder/worlds/fated-dragon") ||
+         mv_contains_ci(clean, "metaverse/gamebuilder/worlds/splicebots") ||
+         mv_contains_ci(clean, "metaverse/gamebuilder/worlds/whispering-spring") ||
+         mv_contains_ci(clean, "metaverse/gamebuilder/worlds/scrappers-arena") ||
+         mv_contains_ci(clean, "metaverse/gamebuilder/worlds/ice-cream-man");
 }
 
 // Returns true when raw names a 3D model, scene, pack, realm, or GameBuilder target
@@ -448,7 +448,7 @@ mv_tab_state_write_json :: (ts: MvTabState, out: [] u8) -> int #effects(reads, w
   #assert r_usd.pane == MV_PANE_METAVERSE && r_usd.badge == "USD";
   #assert r_gbm.pane == MV_PANE_METAVERSE && r_gbm.badge == "GBM";
 
-  r_pack := mv_route_classify("/work/gamebuilder/web/assets/village.pack", all);
+  r_pack := mv_route_classify("/work/metaverse/gamebuilder/web/assets/village.pack", all);
   r_ue := mv_route_classify("/tmp/level.aimport/", all);
   #assert r_pack.pane == MV_PANE_METAVERSE && r_pack.kind == MV_KIND_PACK && r_pack.badge == "VPK";
   #assert r_ue.pane == MV_PANE_METAVERSE && r_ue.kind == MV_KIND_PACK && r_ue.badge == "UE";
@@ -467,9 +467,9 @@ mv_tab_state_write_json :: (ts: MvTabState, out: [] u8) -> int #effects(reads, w
 
   r_world := mv_route_classify("/Users/u/.openagents/gamebuilder/level-1.world", all);
   r_game := mv_route_classify("/Users/u/.openagents/gamebuilder/game-1.game", all);
-  r_ws := mv_route_classify("/work/gamebuilder/worlds/whispering-spring", all);
-  r_sa := mv_route_classify("/work/gamebuilder/worlds/scrappers-arena/", all);
-  r_ic := mv_route_classify("/work/gamebuilder/worlds/ice-cream-man", all);
+  r_ws := mv_route_classify("/work/metaverse/gamebuilder/worlds/whispering-spring", all);
+  r_sa := mv_route_classify("/work/metaverse/gamebuilder/worlds/scrappers-arena/", all);
+  r_ic := mv_route_classify("/work/metaverse/gamebuilder/worlds/ice-cream-man", all);
   #assert r_world.pane == MV_PANE_METAVERSE && r_world.kind == MV_KIND_GAMEBUILDER && r_world.mode == MV_MODE_BUILD && r_world.badge == "GB";
   #assert r_game.pane == MV_PANE_METAVERSE && r_game.kind == MV_KIND_GAMEBUILDER;
   #assert r_ws.pane == MV_PANE_METAVERSE && r_ws.kind == MV_KIND_GAMEBUILDER && r_ws.mode == MV_MODE_PLAY;

@@ -4,16 +4,16 @@
 // Nostr key logs in (a new account, no admin), makes a realm, opens it with the editor, adds a crate where the
 // player stands (Add, a spawn), removes it (a despawn), takes the removal back (Undo) and does it again (Redo),
 // and reads the realm's spec after each: the crate is placed:0, marked gone and back, and no ID shifts.
-//   coax/web/serve.sh apps/metaverse-web --listen 127.0.0.1:9645 --fresh
+//   coax/web/serve.sh metaverse/web --listen 127.0.0.1:9645 --fresh
 //   ORIGIN=http://127.0.0.1:9645 SIGN=<the local API's work dir>/sign bun docs/editor/acceptance/realm-places-run.ts
-// It leaves realm-places-added.png and realm-places-removed.png in apps/metaverse-web/build/.
+// It leaves realm-places-added.png and realm-places-removed.png in metaverse/web/build/.
 import {writeFileSync, mkdtempSync} from 'node:fs'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 
 const root = join(import.meta.dir, '../../..'), origin = process.env.ORIGIN!, sign = process.env.SIGN!
 const keyFile = join(mkdtempSync(join(tmpdir(), 'realm-places-key-')), 'maker.key')
-const out = process.env.OUT || join(root, 'apps/metaverse-web/build')
+const out = process.env.OUT || join(root, 'metaverse/web/build')
 const {startChrome} = await import(join(root, 'coax/web/chrome.ts'))
 
 let serial = 0

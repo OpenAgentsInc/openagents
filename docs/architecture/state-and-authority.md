@@ -10,12 +10,12 @@ realm, and how to add a realm. The idea comes from the Spawn analysis
 
 | Kind | What it is | Where it lives | What writes it |
 | --- | --- | --- | --- |
-| Authored | What a maker wrote: the realm document, its edit log, content tables and their revisions | `metaverse-engine/editor/edit.coax`, `doc.coax`, `metaverse-engine/content/tables.coax`; `forge.realm_docs` on the server | An edit, undo, redo, a content rollback, a world's save or load, a publish |
-| Running | What a session holds while it plays: the World and a page's state | `metaverse-engine/core/world.coax`; a page's state, kept across a code reload by `coax/web/state-keep.js`; a room's memory | A simulation step, a code reload, and an authoring operation applying what it authored |
-| Durable | What outlives every session and belongs to a player: the character record and the item ledger | `verse.characters`; `verse.items`, `verse.inventories`, `verse.item_ops`; rules in `everglade/model/character.coax` and `metaverse-engine/session/ledger.coax` | Only the record's and the ledger's own routes, from a room-key-signed post |
+| Authored | What a maker wrote: the realm document, its edit log, content tables and their revisions | `metaverse/engine/editor/edit.coax`, `doc.coax`, `metaverse/engine/content/tables.coax`; `forge.realm_docs` on the server | An edit, undo, redo, a content rollback, a world's save or load, a publish |
+| Running | What a session holds while it plays: the World and a page's state | `metaverse/engine/core/world.coax`; a page's state, kept across a code reload by `coax/web/state-keep.js`; a room's memory | A simulation step, a code reload, and an authoring operation applying what it authored |
+| Durable | What outlives every session and belongs to a player: the character record and the item ledger | `verse.characters`; `verse.items`, `verse.inventories`, `verse.item_ops`; rules in `metaverse/everglade/model/character.coax` and `metaverse/engine/session/ledger.coax` | Only the record's and the ledger's own routes, from a room-key-signed post |
 
 The table as code is `state_op_writes` in
-`metaverse-engine/editor/authority.coax`. What follows from it:
+`metaverse/engine/editor/authority.coax`. What follows from it:
 
 - Undo never gives an item back and never takes XP away.
 - Rolling content back to an earlier revision changes what a creature drops
@@ -55,7 +55,7 @@ realm can't be treated as having a durable store until it declares one.
 1. An authoring or running context (`realm-authoring`, `engine`, `splice`,
    `realm-tools`, `realm-seat`) that can reach `characters` or `items`
    through `contexts.txt`'s "may load" lists.
-2. A line in `metaverse-engine/layer-allowlist.txt` that excuses a load from
+2. A line in `metaverse/engine/layer-allowlist.txt` that excuses a load from
    one of them into either.
 3. A non-Coax source they own that names a durable table (`verse.characters`,
    `verse.character_*`, `verse.inventories`, `verse.items`, `verse.item_*`),

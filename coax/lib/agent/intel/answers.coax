@@ -575,8 +575,8 @@ ix_text_end :: (out: [] u8, n: int) -> string {
   #assert l.by == "coax/lib/microcoder/tools.coax" && l.file == "coax/lib/repo/lines.coax";
   l = ix_load_line("./main.coax:#load \"shapes.coax\"", out[..]);
   #assert l.by == "main.coax" && l.file == "shapes.coax";
-  l = ix_load_line("everglade/zone.coax:#load \"hud/lines.coax\"", out[..]);
-  #assert l.file == "everglade/hud/lines.coax" && ix_load_line("no load here", out[..]).by == "" && ix_load_line("a.coax:#load \"\"", out[..]).by == "";
+  l = ix_load_line("metaverse/everglade/zone.coax:#load \"hud/lines.coax\"", out[..]);
+  #assert l.file == "metaverse/everglade/hud/lines.coax" && ix_load_line("no load here", out[..]).by == "" && ix_load_line("a.coax:#load \"\"", out[..]).by == "";
 }
 #test "a span is whole lines, and its hash is what an edit names" {
   t := "one\ntwo\nthree";

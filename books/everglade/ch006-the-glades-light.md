@@ -1,9 +1,9 @@
 # 6. The glade's light
 
 > **Status: partly implemented.** The light is one shared profile in
-> [`metaverse-engine/world/environment.coax`](../../metaverse-engine/world/environment.coax)
+> [`metaverse/engine/world/environment.coax`](../../metaverse/engine/world/environment.coax)
 > (`env_glade_profile`) and Everglade II's places in
-> [`everglade/world/environment.coax`](../../everglade/world/environment.coax)
+> [`metaverse/everglade/world/environment.coax`](../../metaverse/everglade/world/environment.coax)
 > (`e2_environment_set`). Phase 1 of the
 > [lighting plan](../../docs/metaverse/lighting/README.md) is done for the
 > browser; a standalone runnable book example remains to be extracted.
@@ -27,11 +27,11 @@ the glade.
 
 | Piece | Where |
 | --- | --- |
-| The glade profile: sun, sky, ground bounce, haze, film | `env_glade_profile` and `ENV_GLADE_*` in `metaverse-engine/world/environment.coax` |
-| Places as regions, admitted whole and resolved by position | [`metaverse-engine/world/environment-region.coax`](../../metaverse-engine/world/environment-region.coax) (`env_region_index_replace`, `env_resolve_camera`) |
-| Everglade II's places | `e2_environment_set`, `e2_env_sunlit_profile`, `e2_env_canopy_profile` in `everglade/world/environment.coax` |
-| The canopy's baked occlusion | `e2g_bake`, `e2g_occluded`, `e2g_ao_of` in [`everglade/world/ground.coax`](../../everglade/world/ground.coax), on [`metaverse-engine/render/shade/bake.coax`](../../metaverse-engine/render/shade/bake.coax) |
-| Shadow cascades | [`metaverse-engine/render/graph/cascades.coax`](../../metaverse-engine/render/graph/cascades.coax) |
+| The glade profile: sun, sky, ground bounce, haze, film | `env_glade_profile` and `ENV_GLADE_*` in `metaverse/engine/world/environment.coax` |
+| Places as regions, admitted whole and resolved by position | [`metaverse/engine/world/environment-region.coax`](../../metaverse/engine/world/environment-region.coax) (`env_region_index_replace`, `env_resolve_camera`) |
+| Everglade II's places | `e2_environment_set`, `e2_env_sunlit_profile`, `e2_env_canopy_profile` in `metaverse/everglade/world/environment.coax` |
+| The canopy's baked occlusion | `e2g_bake`, `e2g_occluded`, `e2g_ao_of` in [`metaverse/everglade/world/ground.coax`](../../metaverse/everglade/world/ground.coax), on [`metaverse/engine/render/shade/bake.coax`](../../metaverse/engine/render/shade/bake.coax) |
+| Shadow cascades | [`metaverse/engine/render/graph/cascades.coax`](../../metaverse/engine/render/graph/cascades.coax) |
 
 ## The method
 
@@ -119,7 +119,7 @@ woods darken over a minute of walking, never in one step.
 
 ## The checks
 
-In `everglade/world/environment.coax`:
+In `metaverse/everglade/world/environment.coax`:
 
 - `#test "Everglade II's set is admitted whole: the glade the default, the
   path's two deltas"`.
@@ -130,12 +130,12 @@ In `everglade/world/environment.coax`:
 - `#test "walking the whole path, the light changes continuously: nothing
   steps"`.
 
-In `everglade/world/ground.coax`:
+In `metaverse/everglade/world/ground.coax`:
 
 - `#test "the canopy AO matches an independent sampling of the sky, and the bake
   publishes onto its key and state only"`.
 
-In `everglade/client/client.coax`:
+In `metaverse/everglade/client/client.coax`:
 
 - `#test "every frame writes the camera's environment: the glade's noon in the
   glade, the canopy's in the woods"`.

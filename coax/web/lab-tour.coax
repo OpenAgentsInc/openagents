@@ -1,4 +1,4 @@
-// A lab walk's tour (metaverse/lab-walk.coax: a hub such as Nostr Lab or Coax Lab) in muted headless
+// A lab walk's tour (metaverse/worlds/lab-walk.coax: a hub such as Nostr Lab or Coax Lab) in muted headless
 // Chrome, as a player takes it: from the plaza, ] (NEXT) moves you to each station in turn, district
 // by district (the page stepped a frame at a time on its own clock). At every station it checks that
 // you are at it, that the address bar names it, and that its lesson finished, then writes a picture of

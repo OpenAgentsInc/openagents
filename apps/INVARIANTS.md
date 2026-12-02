@@ -37,9 +37,9 @@ observations leave its private inputs).
 
 The schema is `proto/openagents/voice/v1alpha1/voice.proto`; one `Frame` is one
 WebSocket binary message, encoded and decoded only by the generated Coax codec
-(`metaverse-engine/net/voice-wire.coax`), with no second hand-written codec.
+(`metaverse/engine/net/voice-wire.coax`), with no second hand-written codec.
 
-- **Turns are Coax decisions.** `metaverse/voice.coax` decides when a turn starts
+- **Turns are Coax decisions.** `metaverse/worlds/voice.coax` decides when a turn starts
   and ends, barge-in and the media epoch. The phone sends uplink audio only for
   frames the engine marks as part of a turn (`OA_EV_FORWARD`) plus the turn's
   pre-roll. Silence between turns never leaves the phone.
@@ -48,7 +48,7 @@ WebSocket binary message, encoded and decoded only by the generated Coax codec
   epoch and before its deadline, and every numeric field is clamped. A slow or
   missing decider can fail to steer audio, but can't stall it.
 - **Who may be heard and what speech may cost are `#authority`.**
-  `metaverse/voice-floor.coax` (consent, input floor, routes by explicit binding
+  `metaverse/worlds/voice-floor.coax` (consent, input floor, routes by explicit binding
   only, never by reading the words) and `pay/voice-meter.coax` (free tier
   and price; no provider call for a turn the meter refuses) run with zero
   surviving mutants.
@@ -114,7 +114,7 @@ readiness/consent, 450 ms pre-roll, 300 ms minimum hold, 200 ms tail, a 60-secon
 capture cap, silence and current-ticket final publication. `dictation.coax`
 reuses the Metaverse's resampling/VAD and plans complete nonoverlapping Parakeet slices:
 at most three, each cut in a pause before its limit (the quietest-boundary
-rule `metaverse/asr-cut.coax` shares with the voice host), with 300 ms of silence
+rule `metaverse/worlds/asr-cut.coax` shares with the voice host), with 300 ms of silence
 the host adds before a later slice and after an earlier one inside the model's
 20.47 s; the silence is never part of the clip (#12694). Local device choice
 is explicit and persisted by stable CoreAudio UID; a missing explicit input never
@@ -141,10 +141,10 @@ Model-boundary exception: Debug builds accept `-OAVoiceFixture` (a bundled
 recording through the same uplink path as the microphone) and
 `-OAVoiceObserve`; Release builds compile both out.
 
-Check: `metaverse/test_voice.sh` (ASan/UBSan; every frame kind round-trips and
+Check: `metaverse/worlds/test_voice.sh` (ASan/UBSan; every frame kind round-trips and
 decodes with protoc; turns, barge-in, decisions, jitter buffer, fixtures);
 `coax test metaverse/voice*.coax`; `coax mutate` on floor and meter (0
-survivors); `metaverse/voice-host/test.sh` (offline, and live Google);
+survivors); `metaverse/worlds/voice-host/test.sh` (offline, and live Google);
 `apps/ios/tools/voice-sim-test.sh` (the simulator UI test, offline
 and live).
 

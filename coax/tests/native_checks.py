@@ -242,13 +242,13 @@ class NativeChecks(unittest.TestCase):
     def test_the_record_names_unselected_checks(self):
         out = self.dir / "rec.json"
         sel = self.dir / "sel.json"
-        sel.write_text(json.dumps({"files": ["metaverse/look.coax"], "roots": ["metaverse"]}))
+        sel.write_text(json.dumps({"files": ["metaverse/worlds/look.coax"], "roots": ["metaverse"]}))
         code = nc.main(["--selection", str(sel), "--out", str(out), "--keep", str(self.dir / "keep")])
         rec = json.loads(out.read_text())
         self.assertEqual(code, 0)
         files = {u["file"] for u in rec["unselected"]}
-        self.assertIn("metaverse/stars.coax", files)
-        self.assertNotIn("metaverse/look.coax", files)
+        self.assertIn("metaverse/worlds/stars.coax", files)
+        self.assertNotIn("metaverse/worlds/look.coax", files)
         self.assertTrue(all(u["checks"] for u in rec["unselected"]))
 
     def test_kept_regressions_agree(self):

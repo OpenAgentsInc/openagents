@@ -123,5 +123,5 @@ where
 # what a tap reaches, and the tap targets
 hit 57 35
 hit 640 300
-screenshot apps/metaverse-web/build/editor-run.png
+screenshot metaverse/web/build/editor-run.png
 logs

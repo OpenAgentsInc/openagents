@@ -94,7 +94,7 @@ with no `VIEW` is judged at the present, so a wire 6 page is unchanged. When
 ## Check
 
 ```sh
-coax/web/tool.sh apps/metaverse-web/everglade-wire-profile.coax proto/verse/everglade-session-v7.json
+coax/web/tool.sh metaverse/web/everglade-wire-profile.coax proto/verse/everglade-session-v7.json
 ```
 
 The independently written tree fixture checks every forest field through
@@ -105,7 +105,7 @@ starter attribution, snapshots, delayed delivery, rebuild and record reuse.
 
 A page joins a room with a seat ticket from
 `POST /api/playtest/room-ticket/ROOM` (`?t=TICKET`). The ticket has one
-writer, [`metaverse-engine/session/seat-ticket.coax`](../../metaverse-engine/session/seat-ticket.coax),
+writer, [`metaverse/engine/session/seat-ticket.coax`](../../metaverse/engine/session/seat-ticket.coax),
 for every version: `seat_ticket_v5_write` writes version 5
 ([seat-ticket-v5](seat-ticket-v5.md)), and `seat_ticket_hmac_write` writes
 versions 2 and 3 and the version 4 envelope around them, the HMAC tickets the
@@ -149,12 +149,12 @@ rooms. Asleep, the room zeroes the seat's walk and jump input.
 ## Frames moved into the codec (#13364)
 
 These frames were written or read by hand on one side. Since E3b each has a
-writer and a reader in `everglade/shared/everglade-wire.coax`, the room and
+writer and a reader in `metaverse/everglade/shared/everglade-wire.coax`, the room and
 the pages call them, and the profile pins them. No byte on the wire changed.
 
 - `e xp SS AMOUNT`, `e level SS LEVEL` (server, aimed at that seat): XP a
-  seat earned and its class's level gone up (`everglade/server/progress.coax`).
-- `w SS LEVEL` (server): a seat's WANTED level (`everglade/server/send.coax`).
+  seat earned and its class's level gone up (`metaverse/everglade/server/progress.coax`).
+- `w SS LEVEL` (server): a seat's WANTED level (`metaverse/everglade/server/send.coax`).
 - `e rc ID K AX AY AZ SEED [FX FY FZ]` (server): a raid creature's cast, aimed
   at A in cm; F, when said, where it leaves the caster's hands.
 - `e wm KIND CASTER FOE AX AY AZ BX BY BZ FLIGHT LIFE` (server): a guard's
@@ -165,12 +165,12 @@ the pages call them, and the profile pins them. No byte on the wire changed.
   FOLK LEVELS CAP [PLAYERS [FRONT TOWN CAPC CAPT]]` (server, a `D` entry): the
   raid's state. The top-level `g CODE` frame is travel's.
 - `v SS LEVEL XP CAP LO HI [REST]` (server, a `D` entry): your level and XP.
-- `V LOOK KIND` (page): Change character (`everglade/server/input.coax`).
+- `V LOOK KIND` (page): Change character (`metaverse/everglade/server/input.coax`).
 - `X VERB [ARG]`, `X at XMM ZMM YAW` (page): admin lines. Only a room started
-  with `--dev` on 127.0.0.1 reads them (`everglade/server/admin.coax`).
+  with `--dev` on 127.0.0.1 reads them (`metaverse/everglade/server/admin.coax`).
 - `K PID PID ...` (page): the room now reads it with `wire_read_blocks`
   (`coax/web/room/room-blocks.coax`).
 
 The rooms that write `e rc`, `e wm`, `e mend`, `e pburn`, `e pgone`, `g` and
-`v` are Everglade v1's, frozen at `everglade/server/legacy/v1.sh`'s pin; the
+`v` are Everglade v1's, frozen at `metaverse/everglade/server/legacy/v1.sh`'s pin; the
 v1 page still reads them, through the codec.

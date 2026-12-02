@@ -3,7 +3,7 @@
 > **Status: unimplemented — design draft.** The OpenAgents Metaverse Engine already propagates two-body
 > Kepler orbits and hands ships between spheres of influence
 > (`orbit_propagate`, `orbit_dominant`, `orbit_soi_blend` in
-> [`metaverse-engine/physics/orbit.coax`](../../metaverse-engine/physics/orbit.coax)); this chapter plans
+> [`metaverse/engine/physics/orbit.coax`](../../metaverse/engine/physics/orbit.coax)); this chapter plans
 > integrators whose error is stated per observable. Nothing here runs yet.
 
 Propagation is the question "where will it be". Every method answers it with
@@ -59,7 +59,7 @@ inside the Newtonian envelope.
 
 ## What exists today
 
-[`metaverse-engine/physics/orbit.coax`](../../metaverse-engine/physics/orbit.coax) solves Kepler's equation for
+[`metaverse/engine/physics/orbit.coax`](../../metaverse/engine/physics/orbit.coax) solves Kepler's equation for
 ellipses (`kepler_elliptic`) and hyperbolas (`kepler_hyperbolic`) to 1e-12,
 propagates with `orbit_propagate`, and hands states between bodies with
 `orbit_soi_radius`, `orbit_body_soi`, `orbit_relative`, `orbit_absolute` and
@@ -70,11 +70,11 @@ integrator, and no error report attached to a result.
 
 ## What it builds
 
-- `metaverse-engine/space/propagate.coax`: two-body, patched-conic and restricted
+- `metaverse/engine/space/propagate.coax`: two-body, patched-conic and restricted
   n-body models behind one interface.
-- `metaverse-engine/space/integrators.coax`: RK4, leapfrog, Yoshida compositions and
+- `metaverse/engine/space/integrators.coax`: RK4, leapfrog, Yoshida compositions and
   Dormand–Prince 5(4), each returning a `PropagationReport`.
-- `metaverse-engine/space/envelope.coax`: the Newtonian envelope and the
+- `metaverse/engine/space/envelope.coax`: the Newtonian envelope and the
   constant-proper-acceleration mode.
 
 ## Acceptance checks and oracles

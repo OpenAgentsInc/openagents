@@ -149,7 +149,7 @@ tool_main :: () -> int #export_c #effects(all) {
   room := lc_start(ra[..]);
   if room < 0 { tool_errln("local.coax: can't start the room server"); if temp.count > 0 { gone := fs_remove(temp); } return 1; }
   serve: [1] Lc; lc_s(serve[..], root); lc_s(serve[..], "/coax/web/serve.sh");
-  app: [1] Lc; lc_s(app[..], root); lc_s(app[..], "/apps/metaverse-web");
+  app: [1] Lc; lc_s(app[..], root); lc_s(app[..], "/metaverse/web");
   listen: [1] Lc; lc_s(listen[..], "127.0.0.1:"); lc_i(listen[..], page_port);
   sa := [9] string.[lc_text(serve[..]), lc_text(app[..]), "--listen", lc_text(listen[..]), "--api", lc_text(rp[..]), "--static", "--cache", "0"];
   page := lc_start(ifx static then sa[..] else sa[0..<6]);

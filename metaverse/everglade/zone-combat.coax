@@ -1,0 +1,873 @@
+// Everglade Experimental's combat (#13025): your class's level 1–6 kit on the hotbar, keys 1 to 9,
+// against the Bestiary monsters that hunt you (metaverse/worlds/experimental-hostiles.coax), and CLASSES, a
+// column under the ANIMATIONS browser that sets your class and reloads the bar.
+//
+// Every roll is the SRD 5e engine's (metaverse/rules/srd/), through the hotbar layer Everglade 5E
+// plays on (fivebar.coax: fb_cl_hero, fb_cl_ability, fb_seat_use). You are creature 0, the engine's
+// selected-level hero of your class; the village and dungeon bodies map to creatures 1 through
+// XC_FOES by stable index. The page
+// rolls offline, as Experimental runs: there is no room. Before each use the monsters stand on the
+// engine's squares as they stand round you in metres (one square 5 feet, 1.524 m), so its reach
+// and ranges are the world's.
+//
+// Slot 1 is the class's ability from Character Create (#13024): its picture and card are
+// realms/everglade/hotbar/cl-*. The rest is the supported class kit through the selected level,
+// with abilities that work without an ally and pictures and cards from
+// realms/5e-mmo/hotbar/. As on Everglade's bar, nothing runs out: every slot and use comes back for
+// each press. One second passes between presses (XC_COOL).
+//
+// Aim: everything goes the way you face (xc_aim): bolts fly straight ahead, blows strike ahead of
+// you, and nothing behind or beside you is picked for you. A heal is yours: what it heals is added
+// through the same shared Hit Points and Temporary Hit Points as hostile attacks.
+//
+// Weapons: a melee class holds its weapon in the right hand (xc_kit; charactercreator.coax
+// held_weapon). A blow with it is a Metaverse Engine action (metaverse/engine/action/, #12993): the swing's clip is its
+// definition, timed in fixed 1/64 s ticks, with a sensor window round the swing's impact. Each tick
+// of that window the blade's actual pose (the swing clip's baked hands through the same weapon matrix
+// that draws it, sampled within the tick) sweeps the monsters' hurt capsules; the first accepted
+// contact is the monster the SRD Attack resolves against, once per swing however the frames fall
+// (xc_swing_step). A swing whose window closes on no one swings at the air. Before the bake is ready
+// (and in checks) the blade follows a declared fallback arc ahead of you and the fallback is counted.
+//
+// A monster at 0 Hit Points dies: it stops, a puff of dust rises, and it sinks into the ground over
+// XC_SINK seconds (charactercreator.coax scene).
+//
+// The monsters are SRD 5.2.1 stat blocks (metaverse/rules/srd/monsters.coax, #13034), under the
+// Bestiary's names: the imp is an Imp, the gremlin (the Puglin) a Goblin Warrior, the Puglin Brute
+// an Ogre, the Imp Fiend a Quasit and the Puglin Warlord a Hill Giant. A body's contact is its
+// block's attack Action (stat-multiattack.coax): the Hill Giant's two attacks, the Goblin's Shortbow,
+// the Ogre's Javelin and the Giant's Trash Lob when you stand past melee reach; a Goblin leaving your
+// reach takes Nimble Escape's Disengage.
+//   coax/bin/coax test --library metaverse/web/old/experimental/fivelab.coax --only "experimental combat"
+//
+// This work includes material from the System Reference Document 5.2.1 ("SRD 5.2.1") by Wizards
+// of the Coast LLC, available at https://www.dndbeyond.com/srd. The SRD 5.2.1 is licensed under the
+// Creative Commons Attribution 4.0 International License, available at
+// https://creativecommons.org/licenses/by/4.0/legalcode.
+#load "shared/fivebar.coax";
+#load "../engine/move/walk-substep-policy.coax" as xtravel;
+#load "../rules/srd/press-budget.coax";
+#load "shared/class-kit.coax";   // the class kits, their aim and sounds, shared with Everglade II and its room (#13058)
+#load "client/class-look.coax";  // their looks, the spells' colours and the bar's boxes, shared with Everglade II
+#load "client/class-feel.coax";   // every action's feel and the SRD conditions as a bearing (docs/metaverse/action-pipeline.md, #13072)
+#load "client/cast-pose.coax";   // a cast's body clip and the bow's aim pose, shared with Everglade II
+#load "client/class-menu.coax";  // the CLASSES column, shared with Everglade II's local admin mode
+#load "dash.coax";   // Everglade's Dash (game): the SRD Dash spent as the engine's sprint
+#load "../engine/action/sprint.coax" as sprint;   // the sprint (engine): its pace and steering
+#load "../worlds/experimental-terrain.coax" as xmeadow;
+#load "../worlds/experimental-village.coax" as xvillage;   // its walls, for what a plate's sight crosses
+#load "../engine/action/action.coax" as act;
+#load "../engine/action/sensor.coax" as sense;
+#load "../engine/physics/query.coax" as aq;
+#load "../engine/cam/attention.coax" as attn;   // the cone spell's monster is the shared attention answer (#12994)
+#load "../engine/cam/mouselook.coax" as xlook;   // the mouselook camera, whose reticle is the bow's
+#load "../engine/action/floats.coax" as fl;   // the numbers over whoever a blow struck, shared with Everglade II (#13104)
+#load "../engine/action/react.coax" as react;   // hit stops and the presentation queue (#13027)
+#load "../engine/action/target.coax" as tg;   // static targets an arrow strikes: any zone may stand some (the Archery Range does)
+#load "../engine/world/props.coax" as wprops;   // a zone's own standing things' boxes (the Creator keeps them)
+#load "../engine/action/bow.coax" as bow;
+#load "../engine/action/archery.coax" as arch;   // the archer: the sight line, the flight, what an arrow meets (engine)
+#load "longbow.coax";   // Everglade's Longbow: where the arrow leaves, its sounds and dust (game)
+#load "../engine/cam/reticle.coax" as reticle;   // the one centred reticle, shared with the mouselook camera       // the draw and the arrows, yours and the Goblins' (docs/metaverse/bow-combat.md)
+
+XC_FOES :: hostile.HS_N;      // the village's six and the dungeon's (metaverse/worlds/experimental-hostiles.coax)
+XC_SIDE :: 48; XC_MID :: 24;   // the engine's grid round you, squares (73 m a side)
+XC_AWAY :: -1000;
+XC_SQ :: 1.524;
+XC_SINK :: 2.4;                // seconds a fallen monster takes to sink away
+XC_PLAYER_MAX :: 44;           // legacy body-only fixture HP; live HP is the selected class's shared state
+// the CLASSES column, CSS px: its header, its rows, the gap above it
+XC_HEAD :: CM_HEAD; XC_ROW :: CM_ROW; XC_ROWS_TOP :: CM_ROWS_TOP; XC_GAP :: CM_GAP;   // class-menu.coax
+
+XC_FAMILIAR :: 29;
+XC_BREATH :: 31;   // the dragon's Fire Breath while you ride it (metaverse/everglade/zone-ride.coax zone_breath_slot): the dragon's, not your class's, so never in the bar's saved order
+XC_FAMILIAR_CAST :: 0; XC_FAMILIAR_POCKET :: 1; XC_FAMILIAR_RELEASE :: 2; XC_FAMILIAR_STEP :: 3; XC_FAMILIAR_SENSE :: 4;
+XcCombat :: struct {
+  sight: [XC_FOES] cc.HudSight; sight_at: f32 = -1;   // each foe's plate's share shown while its body shows (xc_sight_shows), fading
+  plates: [1] cc.HudPlates;                   // the frame's plates over bodies (xc_frame: metaverse/engine/ui/hud-plates.coax)
+  familiar_order:int; familiar_touch:bool;
+  familiar_x:f32; familiar_z:f32; familiar_seat:[1]FbSeat;
+  dragon_seat:[1]FbSeat;   // the red dragon you ride, once it has joined the battle (metaverse/everglade/zone-ride.coax zone_dragon_join)
+  familiar_incense:int=1; // one Lab supply, carried across preset changes
+  protection_water_used:bool;
+  revivify_diamond_used:bool; // one Lab diamond, carried across preset changes
+  truth_x:[RS_ZONES]f32; truth_z:[RS_ZONES]f32;
+  truth_inside:[XC_FOES+2]int;
+  objects:[XC_OBJECTS]XcObject;
+  started: bool; klass: int = 11; level: int = 1;
+  rest_seen:bool; rest_settled:bool; rest_refused:bool;
+  jump:EgJump; jump_run:f32; jump_x:f32; jump_z:f32;
+  wild_old:int; wild_new:int;
+  dash: [1] sprint.Sprint;   // a Dash's sprint (metaverse/engine/action/sprint.coax), begun from the pipeline's yes (xc_use_ab)
+  wave: aa.AreaAim; wave_y: f32; wave_until: f32 = -1;   // Thunderwave's cube where it opened (metaverse/engine/action/area-aim.coax), at your height then
+  bar: [XC_SLOTS] FbAb; bar_n: int;
+  order: [12] [XC_SLOTS] int; order_n: [12] int;
+  arranging: bool; order_dirty: bool; drag_x: f32; drag_y: f32;
+  b: [1] RsBattle; room: [1] RsRoom; seat: [1] FbSeat;   // room: the battle's creatures, squares and areas (rs_have)
+  target: int = -1;                 // the monster struck at last (0 to 5), -1 none: its Hit Points over the bar
+  picked: int = -1;                 // the monster you clicked (#13038): single-target spells go to it while it stands in reach
+  cool_at: f32 = -100;              // when the last press was
+  used: int = -1;                   // the slot pressed last
+  u: [36] f32; w: f32; h: f32; k: f32; seen: bool;   // the last frame's camera and screen
+  compact: bool; more: bool;         // an upright phone (zone_compact): the bar is one row with MORE, and whether MORE has the rest open (xc_slot)
+  open: bool = true;                // the CLASSES column is open
+  top: f32;                         // its top, device px
+  pick_hover: CmHit;                // the picker's button under the pointer (class-menu.coax cm_pick_hit)
+  side: EgSideState;                // the class menus' open one and hover (metaverse/everglade/hud/class-bar.coax)
+  me_trail: [1] cc.HudTrail; me_max: int;      // your health bar's fill and damage trail (metaverse/engine/ui/hud-style.coax), and the maximum it was stepped for
+  foe_trail: [XC_FOES] cc.HudTrail;            // each monster's: its plate's, and your target's frame's
+  vig: [1] cc.HudVignette;                     // the screen's red edges: a blow's flash, the pulse when you are low (metaverse/everglade/hud/parts.coax eg_vignette)
+  target_shown: f32;                           // 0 to 1: how far your target's frame has faded in
+  hover: int = -1;                  // the bar's slot under the pointer
+  down: int = -100; down_x: f32; down_y: f32; down_id: int;
+  media: [16384] u8; media_n: int;   // the bar's pictures for the host (coaxial_media)
+  floats: [1] fl.Floats;   // the shared numbers (metaverse/engine/action/floats.coax): the queue and the count shown and suppressed live inside
+  casts: int; landed: int; kills: int; refused: int; last_dmg: int;   // for the checks (zone_probe 900+)
+  whiffs: int;                      // bolts that flew to their range and blows that met no one
+  releasing: bool;                  // an arrow or a swung blow landing: it resolves though you fell first (#13120)
+  fizzle: int = -1; fizzle_at: f32 = -100;   // the slot whose spell found no one ahead, and when (its icon flashes)
+  deeds: [1] DeedBar;   // the bar's asks and the rules' answers (metaverse/engine/action/deed.coax, docs/metaverse/action-pipeline.md, #13072)
+  seeded: bool;                     // the dice mixed with the clock at the first press, so each visit rolls its own
+  knockout: bool;                   // KNOCK OUT: your melee blows leave a monster at 1 HP and Unconscious (SRD p.17)
+  pend: int = -1;                   // a blow swinging: its slot (xc_swing_step), -1 none
+  swing_def: act.ActionDef; swing: act.ActionInstance; swing_tick: int = -1;   // its action and the last tick sensed
+  swing_struck: bool; swing_next: int = 1; ledger: sense.HitLedger;
+  contacts: int; fallbacks: int; exhausted: int;   // accepted blade contacts; ticks sensed on the fallback arc; ticks refused as too much work
+  blade_step: f32;                  // the largest blade-end move in one tick so far, metres (zone_probe 933, mm)
+  lock: attn.AttnState;             // your target, held through attention (xc_lock_step): target is its answer
+  stops: react.Stops;               // hit stops in force: a struck monster pauses, and a monster that strikes you
+  npc_seat: [XC_FOES] FbSeat;
+  seen_hits: int;                   // the monsters' landed blows already given their hit stop
+  shields: int;                     // Shield Reactions cast for you (their sound and barrier played)
+  guard_in: [XC_FOES] bool;         // each monster inside your Spirit Guardians' Emanation last frame
+  hit_at: f32 = -100; hit_x: f32; hit_z: f32;   // when a monster's blow or shot last struck you, and where it stood (metaverse/everglade/hud/numbers.coax eg_struck_from)
+  told: int = -1; told_at: f32 = -100; told_ok: bool;   // a check's slot and when: its frame flashes green (passed) or red
+  studied: [XC_FOES] bool;          // Study recalled it: its AC shows on the target line
+  calm: [XC_FOES] bool;             // Influence: it complied and stands down until you harm it
+  glide_x: f32; glide_z: f32; glide_until: f32 = -1;   // a readied move carrying you to (glide_x, glide_z)
+  // the bow (docs/metaverse/bow-combat.md): the engine's archer (metaverse/engine/action/archery.coax): your draw,
+  // every arrow in the air or stuck (yours and the monsters'), the zone's static targets, a finger
+  // drawing on the bow's slot and the counts of your own arrows; then each monster shot's arrow (its
+  // pool slot + 1, 0 none) and what the rules said of yours
+  ar: [1] arch.Archer;
+  shot_arrow: [hostile.HS_SHOTS] int;
+  dr: XcDruid;                      // the druid's grove (zone-shapechange.coax), off elsewhere
+  own_kit: bool;                    // the page has one class of its own and no CLASSES picker (the Archery Range)
+  bow_hits: int; bow_misses: int; bow_far: int;
+}
+XC_TICK :: 64.0;           // metaverse/engine/core/loop.coax: ticks a second
+XC_BLADE_R :: 0.12;        // m: a blade's sensor radius
+XC_BLADE_TIP :: [5]f32.[1.0,1.25,0.9,0.6,0.6];   // m from the weapon's origin to its tip (CC_KITS order; the bow never swings)
+XC_WINDOW :: 6;            // ticks the sensor is open either side of the swing's impact
+
+// Each body kind's block (metaverse/worlds/experimental-dungeon.coax DG_KIND_* order) and the world's name for it.
+XC_FOE_BLOCK :: [5] int.[MON_IMP, MON_GOBLIN_WARRIOR, MON_OGRE, MON_QUASIT, MON_HILL_GIANT];
+XC_FOE_TITLE :: [5] string.["Imp", "Gremlin", "Puglin Brute", "Imp Fiend", "Puglin Warlord"];
+xc_foe :: (kind: int) -> RsCreature {
+  k := ifx kind >= 0 && kind < XC_FOE_BLOCK.count then kind else xdungeon.DG_KIND_GREMLIN;
+  return rs_monster(XC_FOE_BLOCK[k], XC_FOE_TITLE[k], 1);
+}
+XC_FOE_NAMES :: [5] string.["IMP", "GREMLIN", "PUGLIN BRUTE", "IMP FIEND", "PUGLIN WARLORD"];
+xc_set_level :: (x: [] XcCombat, level: int) {
+  if level < 1 || level > 6 { return; }
+  x[0].level = level;
+  xc_set_class(x, x[0].klass);
+}
+xc_order_bar :: (x: [] XcCombat) {
+  c := x[0].klass;
+  for i: 0..<x[0].bar_n {
+    if x[0].bar[i].kind == XC_BREATH { continue; }
+    id := xc_id(x[0].bar[i]); found := false;
+    for j: 0..<x[0].order_n[c] { if x[0].order[c][j] == id { found = true; } }
+    if !found && x[0].order_n[c] < XC_SLOTS { x[0].order[c][x[0].order_n[c]] = id; x[0].order_n[c] += 1; }
+  }
+  // Sort visible abilities by the full remembered order, including unavailable levels.
+  for i: 0..<x[0].bar_n {
+    for j: i + 1..<x[0].bar_n {
+      pi := XC_SLOTS; pj := XC_SLOTS;
+      for q: 0..<x[0].order_n[c] {
+        if x[0].order[c][q] == xc_id(x[0].bar[i]) { pi = q; }
+        if x[0].order[c][q] == xc_id(x[0].bar[j]) { pj = q; }
+      }
+      if pj < pi { a := x[0].bar[i]; x[0].bar[i] = x[0].bar[j]; x[0].bar[j] = a; }
+    }
+  }
+}
+xc_swap :: (x: [] XcCombat, from: int, to: int) {
+  if from < 0 || to < 0 || from >= x[0].bar_n || to >= x[0].bar_n || from == to { return; }
+  if x[0].bar[from].kind == XC_BREATH || x[0].bar[to].kind == XC_BREATH { return; }
+  c := x[0].klass; a := x[0].bar[from]; b := x[0].bar[to];
+  for j: 0..<x[0].order_n[c] {
+    if x[0].order[c][j] == xc_id(a) { x[0].order[c][j] = xc_id(b); }
+    else if x[0].order[c][j] == xc_id(b) { x[0].order[c][j] = xc_id(a); }
+  }
+  x[0].bar[from] = b; x[0].bar[to] = a; x[0].order_dirty = true;
+  x[0].used = -1; x[0].fizzle = -1;
+}
+// The host's realm-specific hotbar save (action/message 12).
+xc_order_save :: (x: [] XcCombat, out: [] u8) -> int {
+  n := put(out, 0, "xc-bar 1\n");
+  for c: 0..<FB_CL_N {
+    for j: 0..<x[0].order_n[c] { n = put_int(out, n, x[0].order[c][j]); n = put(out, n, " "); }
+    n = put(out, n, "\n");
+  }
+  return ifx n < out.count then n else 0;
+}
+xc_order_load :: (x: [] XcCombat, text: string) -> bool {
+  head := "xc-bar 1\n";
+  if text.count < head.count || text[0..<head.count] != head { return false; }
+  order: [12] [XC_SLOTS] int; counts: [12] int; c := 0; at := head.count;
+  while at < text.count && c < FB_CL_N {
+    if text[at] == '\n' { c += 1; at += 1; continue; }
+    id := 0; digits := 0;
+    while at < text.count && text[at] >= '0' && text[at] <= '9' {
+      if digits >= 6 { return false; }
+      id = id * 10 + cast(int) text[at] - '0'; digits += 1; at += 1;
+    }
+    if digits == 0 || at >= text.count || text[at] != ' ' || id >= (FB_ROAR + 1) * 10000 || counts[c] >= XC_SLOTS { return false; }
+    for i: 0..<counts[c] { if order[c][i] == id { return false; } }
+    order[c][counts[c]] = id; counts[c] += 1; at += 1;
+  }
+  if c != FB_CL_N || at != text.count { return false; }
+  x[0].order = order; x[0].order_n = counts; x[0].order_dirty = false;
+  if x[0].started { xc_order_bar(x); }
+  return true;
+}
+
+// The battle, once: you and the six monsters, off the grid until a press places them.
+xc_start :: (x: [] XcCombat, klass: int) {
+  if x[0].started { return; }
+  b := x[0].b[..];
+  rs_have(b, x[0].room[..]);
+  rs_reset(b);
+  b[0].w = XC_SIDE; b[0].h = XC_SIDE;
+  world_selected := rs_set_world(b,RS_EVERGLADE_WORLD);   // every declared deviation: world-profile.coax
+  rest_scheduled := rs_rest_schedule_enable(b);
+  b[0].dice[0].state = cast(u64) 13025 * 7919 + 3;
+  _ := rs_add(b, fb_cl_hero(klass, "You", 0, 1), XC_MID, XC_MID);
+  for i: 0..<XC_FOES { _ = rs_add(b, xc_foe(hostile.hostile_kind(i)), XC_AWAY, XC_AWAY); }
+  rs_begin(b);
+  for i: 0..<XC_FOES { x[0].npc_seat[i]=FbSeat.{me=i+1}; }
+  x[0].started = true;
+  xc_objects_start(x);
+  xc_set_class(x, klass);
+}
+// You become class c at the selected level. The monsters keep their wounds.
+xc_set_class :: (x: [] XcCombat, c: int) {
+  if c < 0 || c >= FB_CL_N { return; }
+  if !x[0].started { xc_start(x, c); return; }
+  b := x[0].b[..];
+  t := b[0].c[0].turn_at; ro := b[0].c[0].round_at;
+  same_druid:=c==FB_CL_DRUID && b[0].c[0].klass==RS_DRUID && b[0].c[0].level==x[0].level;
+  known:=b[0].c[0].wild_known; swap:=b[0].c[0].wild_swap;
+  rs_end_concentration(b,0," (class preset changed)");
+  rs_release_turned(b,0);
+  f:=rs_familiar_of(b,0);
+  if f>=0 && (c!=x[0].klass || b[0].c[0].level!=x[0].level) { rs_familiar_retire(b,f); }
+  b[0].c[0] = fb_cl_hero(c, "You", 0, x[0].level);
+  if c==FB_CL_WIZARD { fb_wizard_familiar_preset(b[0].c[0..<1],x[0].familiar_incense); }
+  if c==FB_CL_PALADIN { fb_paladin_protection_preset(b[0].c[0..<1],x[0].protection_water_used); }
+  if c==FB_CL_CLERIC { fb_cleric_revivify_preset(b[0].c[0..<1],x[0].revivify_diamond_used); }
+  if same_druid { b[0].c[0].wild_known=known; b[0].c[0].wild_swap=swap; }
+  b[0].c[0].turn_at = t; b[0].c[0].round_at = ro;
+  rs_place(b, 0, XC_MID, XC_MID);
+  x[0].seat[0] = FbSeat.{me = 0};
+  x[0].jump_run=0; x[0].wild_old=0; x[0].wild_new=0; x[0].familiar_order=XC_FAMILIAR_CAST; x[0].familiar_touch=false;
+  x[0].klass = c;
+  x[0].bar_n = xc_actions(x[0].bar[..], xc_bar_level(c, x[0].level, x[0].bar[..]), b[0].c[0]);
+  xc_order_bar(x); x[0].arranging = false;
+  if x[0].dr.on { xd_bar(x); }
+  x[0].used = -1; x[0].hover = -1; x[0].pend = -1;
+}
+// The actions every creature has (#13040), after the class kit: Hide, Grapple, Shove, Ready, and
+// Search/Study/Influence on one slot; then a Ritual when the hero has a ritual spell (pp.104-105).
+// Ready's spell is the kit's first action spell at a creature, its slot level the kit's.
+XC_ACTIONS :: [5] int.[FB_HIDE, FB_GRAPPLE, FB_SHOVE, FB_READY, FB_SKILL];
+XC_ACTION_NAME :: [5] string.["Hide", "Grapple", "Shove", "Ready", "Search"];
+XC_ACTION_ART :: [5] string.["hide", "grapple", "shove", "ready", "search"];
+xc_actions :: (bar: [] FbAb, n: int, hero: RsCreature) -> int {
+  held := -1; held_lvl := 0;
+  for i: 0..<n { a := bar[i]; if held < 0 && a.kind == FB_SPELL && a.tg == FB_FOE && rs_spell(a.sp).cast_time == RS_T_ACTION { held = a.sp; held_lvl = a.lvl; } }
+  m := n;
+  for q: 0..<5 { if m < bar.count { bar[m] = fb_feature(XC_ACTIONS[q], XC_ACTION_NAME[q], XC_ACTION_ART[q]); if q == 0 || q == 3 { bar[m].tg = FB_SELF; } if q == 3 { bar[m].sp = held; bar[m].lvl = held_lvl; } m += 1; } }
+  rite := fb_ritual_spell(hero);
+  if rite >= 0 && m < bar.count { bar[m] = fb_feature(FB_RITUAL, "Ritual", "ritual"); bar[m].sp = rite; bar[m].tg = FB_SELF; m += 1; }
+  if (rs_has_feature(hero, RS_FT_WILD_COMPANION) || hero.klass==RS_WIZARD) && m<bar.count {
+    bar[m]=fb_feature(XC_FAMILIAR,ifx rs_has_feature(hero, RS_FT_WILD_COMPANION) then "Wild Companion" else "Find Familiar","ritual");
+    bar[m].tg=FB_SELF; bar[m].opt=0; m+=1;
+  }
+  return m;
+}
+// A monster's kind's Area of Knowledge (p.188) for Study: the Imp and Quasit are Fiends (Religion),
+// the Goblin Fey (Arcana), the Ogre and Hill Giant Giants (History), in XC_FOE_BLOCK's order.
+XC_FOE_LORE :: [5] int.[SK_RELIGION, SK_ARCANA, SK_HISTORY, SK_RELIGION, SK_HISTORY];
+// A monster's square round you: the nearest whole square to where it stands, off the grid when far.
+xc_square :: (d: f32) -> int {
+  q := cast(int) floor(d / f32(XC_SQ) + 0.5);
+  return ifx q <= -XC_MID || q >= XC_MID then XC_AWAY else XC_MID + q;
+}
+// What kind of aim ability a takes, and its reach in metres (class-kit.coax xc_aim_for), for the weapon you hold.
+xc_aim_kind :: (s: [] EgZone, a: FbAb) -> XcAim { return xc_aim_for(a, s[0].xc[0].b[0].c[0].weapon); }
+// A single-target spell's monster: the Metaverse Engine's attention query (metaverse/engine/cam/attention.coax) for an action
+// target within reach in a 30 degree cone ahead, the nearest first (angle-weighted), ties by id. The
+// SRD still decides what the spell does; this only says at whom. -1 when none.
+xc_attend :: (s: [] EgZone, fx: f32, fz: f32, reach: f32) -> int {
+  cr := s[0].creator[..]; h := cr[0].hostiles[..];
+  y := xmeadow.exp_height(cr[0].player_x, cr[0].player_z) + 1.2;
+  // the living monsters in reach you can see (not through a dungeon wall), within the shared
+  // answer's ATTN_CANDIDATES
+  ts: [attn.ATTN_CANDIDATES] attn.AttnTarget; tn := 0;
+  for i: 0..<XC_FOES {
+    e := h[0].enemies[i];
+    dx := e.x - cr[0].player_x; dz := e.z - cr[0].player_z;
+    if e.dead || dx * dx + dz * dz > (reach + 1) * (reach + 1) || tn >= ts.count || !hostile.hostile_sees(e, cr[0].player_x, cr[0].player_z) { continue; }
+    ts[tn] = attn.AttnTarget.{id = i, gen = 1, caps = attn.ATTN_ACTION, at = asp.world_point(e.x, y, e.z), radius = 0, valid = true}; tn += 1;
+  }
+  q := attn.AttnQuery.{origin = asp.world_point(cr[0].player_x, y, cr[0].player_z), forward = asp.world_point(fx, 0, fz), need = attn.ATTN_ACTION, acquire = reach, acquire_cos = 0.9659};
+  c: aq.Colliders; c.ground = -1000;   // the meadow fight has no walls between you and a monster
+  return attn.attn_step(attn.AttnState.{}, q, ts[0..<tn], c, 0, false, false).target;
+}
+// Your target: the monster you struck at, held by the Metaverse Engine's attention (lock-on capability). Nothing is
+// acquired for you (acquire 0): it is set only by a strike, kept within 24 m all round you for at least
+// the hold, kept through a second of being out of reach (the grace), and released at once when it falls.
+XC_LOCK_HOLD :: 16; XC_LOCK_GRACE :: 64;
+xc_lock_query :: (s: [] EgZone) -> attn.AttnQuery {
+  cr := s[0].creator[..]; y := xmeadow.exp_height(cr[0].player_x, cr[0].player_z) + 1.2;
+  return attn.AttnQuery.{origin = asp.world_point(cr[0].player_x, y, cr[0].player_z), forward = asp.world_point(sin(cr[0].player_face), 0, cos(cr[0].player_face)),
+    need = attn.ATTN_LOCK, acquire = 0, retain = 24, acquire_cos = 1, retain_cos = -1, rise = 6, hold = XC_LOCK_HOLD, grace = XC_LOCK_GRACE};
+}
+// The living monsters within the hold's reach, the held one first, up to the shared answer's
+// ATTN_CANDIDATES; how many.
+xc_lock_targets :: (s: [] EgZone, out: [] attn.AttnTarget) -> int {
+  cr := s[0].creator[..]; h := cr[0].hostiles[..]; held := s[0].xc[0].lock.target; n := 0;
+  for pass: 0..<2 { for i: 0..<XC_FOES {
+    if (pass == 0) != (i == held) { continue; }
+    e := h[0].enemies[i];
+    dx := e.x - cr[0].player_x; dz := e.z - cr[0].player_z;
+    if n >= out.count || (pass == 1 && (e.dead || dx * dx + dz * dz > 25 * 25)) { continue; }   // the held one always, so its range and fall are judged
+    out[n] = attn.AttnTarget.{id = i, gen = 1, caps = attn.ATTN_LOCK | attn.ATTN_ACTION, at = asp.world_point(e.x, xmeadow.exp_height(e.x, e.z) + 1.2, e.z), radius = 0.35, valid = !e.dead}; n += 1;
+  } }
+  return n;
+}
+// Lock onto monster foe now (a strike at it).
+xc_lock_on :: (s: [] EgZone, foe: int) {
+  x := s[0].xc[..]; now := xc_tick(s[0].creator[0].clock);
+  if foe < 0 || foe >= XC_FOES { return; }
+  if x[0].lock.target != foe { x[0].lock = attn.AttnState.{target = foe, gen = 1, since = now, seen = now, reason = attn.AttnReason.acquired}; }
+  else { x[0].lock.seen = now; }
+  x[0].target = foe;
+}
+// One step of the held target at the creator clock's tick.
+xc_lock_step :: (s: [] EgZone) {
+  x := s[0].xc[..];
+  if x[0].lock.target < 0 { x[0].target = -1; return; }
+  ts: [attn.ATTN_CANDIDATES] attn.AttnTarget; tn := xc_lock_targets(s, ts[..]);
+  c: aq.Colliders; c.ground = -1000;   // the meadow fight has no walls between you and a monster
+  x[0].lock = attn.attn_step(x[0].lock, xc_lock_query(s), ts[0..<tn], c, xc_tick(s[0].creator[0].clock), false, false);
+  x[0].target = x[0].lock.target;
+}
+// Hit stops (metaverse/engine/action/react.coax): a blow that lands pauses the struck monster for its profile's
+// ticks, and a monster whose blow lands on you pauses itself. Only those actors are held; the world, the
+// other monsters and you go on. Actor 0 is you, 1 to 6 the monsters.
+XC_STOP_STRUCK :: 5; XC_STOP_STRIKER :: 4;
+xc_stop_hit :: (s: [] EgZone, foe: int, kinds: u32) {
+  x := s[0].xc[..]; cr := s[0].creator[..]; e := cr[0].hostiles[0].enemies[foe];
+  dx := cr[0].player_x - e.x; dz := cr[0].player_z - e.z; l := sqrt(dx * dx + dz * dz);
+  toward := ifx l > 0.0001 then asp.world_point(dx / l, 0, dz / l) else asp.world_point(0, 0, 1);
+  a := react.AttackAttrs.{kinds = kinds, stop = react.HitStop.{ticks = XC_STOP_STRUCK, scope = react.StopScope.target}};
+  r := react.react_decide(a, react.TargetResponse.{}, asp.world_point(e.face_x, 0, e.face_z), toward, 1);
+  x[0].stops = react.react_stop_add(x[0].stops, r, 0, 1 + foe, xc_tick(cr[0].clock));
+}
+xc_stop_striker :: (s: [] EgZone, foe: int) {
+  x := s[0].xc[..]; cr := s[0].creator[..];
+  claw := react.AttackAttrs.{kinds = react.DMG_SLASH, stop = react.HitStop.{ticks = XC_STOP_STRIKER, scope = react.StopScope.source}};
+  r := react.react_decide(claw, react.TargetResponse.{}, asp.world_point(sin(cr[0].player_face),0,cos(cr[0].player_face)),asp.world_point(0,0,1),1);
+  x[0].stops = react.react_stop_add(x[0].stops,r,1+foe,0,xc_tick(cr[0].clock));
+}
+xc_stops_step :: (s: [] EgZone) {
+  x := s[0].xc[..]; cr := s[0].creator[..]; h := cr[0].hostiles[..]; now := xc_tick(cr[0].clock);
+  if h[0].hits > x[0].seen_hits && h[0].last >= 0 && h[0].last < XC_FOES {
+    xc_stop_striker(s,h[0].last);
+  }
+  x[0].seen_hits = h[0].hits;
+  x[0].stops = react.react_stop_expire(x[0].stops, now);
+  for i: 0..<XC_FOES { h[0].enemies[i].stopped = !h[0].enemies[i].dead && react.react_held(x[0].stops, 1 + i, now); }
+}
+// Ability a's aim from where you stand and face: its kind, its reach, your forward and its monster.
+xc_aim :: (s: [] EgZone, a: FbAb) -> XcAim {
+  cr := s[0].creator[..]; h := cr[0].hostiles[..];
+  m := xd_reach(s, a, xc_aim_kind(s, a));
+  m.fx = sin(cr[0].player_face); m.fz = cos(cr[0].player_face);   // metaverse/engine/move/walk.coax: you face atan2(x, z)
+  if m.kind == XC_AIM_SELF { return m; }
+  best := 1e9f32;
+  for i: 0..<XC_FOES {
+    e := h[0].enemies[i];
+    if e.dead { continue; }
+    dx := e.x - cr[0].player_x; dz := e.z - cr[0].player_z;
+    along := dx * m.fx + dz * m.fz; side := abs(dx * m.fz - dz * m.fx); d := sqrt(dx * dx + dz * dz);
+    hit := false;
+    if m.kind == XC_AIM_BOLT { hit = along > 0 && along <= m.reach + f32(XC_BODY) && (side <= f32(XC_BODY) || side <= along * f32(XC_ASSIST)); }
+    else if m.kind == XC_AIM_MELEE { hit = d <= m.reach && along >= d * 0.7071; }
+    else if m.kind == XC_AIM_AREA { hit = d <= hi(m.reach, 1) && along >= d * 0.9659; }   // an area's point: 30 degrees
+    key := ifx m.kind == XC_AIM_BOLT then along else d;
+    if hit && key < best && hostile.hostile_sees(e, cr[0].player_x, cr[0].player_z) { best = key; m.foe = i; }   // not through a wall
+  }
+  if m.kind == XC_AIM_CONE { m.foe = xc_attend(s, m.fx, m.fz, hi(m.reach, 1)); }
+  if m.kind == XC_AIM_AREA {
+    sp := rs_spell(a.sp);
+    // a cube from you is set ahead of you; a placed area lands on that monster, or 6 m on
+    m.reach = ifx sp.area == RS_A_CUBE_SELF then f32(sp.area_ft) * f32(XC_FT) else ifx m.foe >= 0 then best else lo(m.reach, 6);
+    m.foe = -1;
+  }
+  return m;
+}
+
+// Keep the sphere at its original world point while the grid follows the hero.
+xc_truth_project :: (s:[] EgZone,new_zones:int) {
+  x:=s[0].xc[..]; b:=x[0].b[..]; cr:=s[0].creator[..];
+  if b[0].truth_zones==0 { return; }
+  sq:=f32(XC_SQ);
+  for k:0..<RS_ZONES {
+    bit:=1<<k;
+    if (b[0].truth_zones&bit)==0 { continue; }
+    z:=b[0].zone[k..<k+1];
+    fresh:=(new_zones&bit)!=0;
+    if fresh {
+      x[0].truth_x[k]=cr[0].player_x+f32(z[0].cx-XC_MID)*sq;
+      x[0].truth_z[k]=cr[0].player_z+f32(z[0].cy-XC_MID)*sq;
+    }
+    dx:=XC_MID+cast(int)floor((x[0].truth_x[k]-cr[0].player_x)/sq+0.5)-z[0].cx;
+    dz:=XC_MID+cast(int)floor((x[0].truth_z[k]-cr[0].player_z)/sq+0.5)-z[0].cy;
+    z[0].cx+=dx; z[0].x0+=dx; z[0].x1+=dx;
+    z[0].cy+=dz; z[0].y0+=dz; z[0].y1+=dz;
+    for i:0..<b[0].n {
+      if b[0].c[i].x!=XC_AWAY && rs_truth_inside(b,i,k) {
+        if !fresh && (x[0].truth_inside[i]&bit)==0 { rs_truth_cross(b,i,k); }
+        x[0].truth_inside[i]|=bit;
+      } else { x[0].truth_inside[i]=rs_clear(x[0].truth_inside[i],bit); }
+    }
+  }
+}
+// Restore the world's coordinate frame after a facing-relative cube, so other
+// ongoing areas and later combat steps continue to use world-aligned squares.
+xc_sync_world :: (s: [] EgZone) {
+  b := s[0].xc[0].b[..]; cr := s[0].creator[..];
+  rs_place(b,0,XC_MID,XC_MID);
+  for i: 0..<XC_FOES {
+    e := cr[0].hostiles[0].enemies[i];
+    qx := xc_square(e.x-cr[0].player_x); qz := xc_square(e.z-cr[0].player_z);
+    if e.dead || qx == XC_AWAY || qz == XC_AWAY { qx = XC_AWAY; qz = XC_AWAY; }
+    rs_place(b, i+1, qx, qz);
+  }
+  xc_familiar_project(s,0,1);
+  xc_truth_project(s,0);
+}
+xc_familiar_project :: (s:[] EgZone,fx:f32,fz:f32) {
+  x:=s[0].xc[..]; b:=x[0].b[..];
+  f:=rs_familiar_of(b,0);
+  if f<0 || !rs_up(b[0].c[f]) { return; }
+  dx:=x[0].familiar_x-s[0].creator[0].player_x;
+  dz:=x[0].familiar_z-s[0].creator[0].player_z;
+  gx:=xc_square(dx*fz-dz*fx); gz:=xc_square(dx*fx+dz*fz);
+  if gx==XC_AWAY || gz==XC_AWAY { rs_place(b,f,XC_AWAY,XC_AWAY); }
+  else { rs_place(b,f,gx,gz); }
+}
+// The AI produces candidate bodies locally. Publish each only after a selected
+// player opportunity has resolved; the real mover's seat is the active turn.
+xc_monster_move :: (s:[] EgZone,foe:int,proposed:hostile.Enemy) {
+  x:=s[0].xc[..]; if !x[0].started || foe<0 || foe>=XC_FOES { return; }
+  b:=x[0].b[..]; cr:=s[0].creator[..]; h:=cr[0].hostiles[..]; old:=h[0].enemies[foe];
+  if xc_object_blocked(s,proposed.x,proposed.z,0.3*proposed.scale) { return; }
+  moving:=proposed.moving && (old.x!=proposed.x || old.z!=proposed.z);
+  if moving {
+    xc_sync_world(s);
+    weapon:=b[0].c[0].weapon; wp:=rs_weapon(weapon);
+    if wp.range_ft>wp.reach_ft && !wp.both { weapon=W_UNARMED; wp=rs_weapon(weapon); }
+    py:=xmeadow.exp_height(cr[0].player_x,cr[0].player_z)+cr[0].player_y;
+    dx:=old.x-cr[0].player_x; dz:=old.z-cr[0].player_z; dy:=xmeadow.exp_height(old.x,old.z)-py;
+    tx:=proposed.x-cr[0].player_x; tz:=proposed.z-cr[0].player_z; ty:=xmeadow.exp_height(proposed.x,proposed.z)-py;
+    q:=RsOpportunityMove.{measured=true,from_feet=sqrt(dx*dx+dy*dy+dz*dz)/f32(XC_SQ)*5,to_feet=sqrt(tx*tx+ty*ty+tz*tz)/f32(XC_SQ)*5,
+      reach=wp.reach_ft,melee=true,movement=true,seen=!rs_has(b[0].c[0],RS_BLINDED) && !rs_has(b[0].c[foe+1],RS_INVISIBLE) && hostile.hostile_sees(old,cr[0].player_x,cr[0].player_z)};
+    fb_seat_in(b,x[0].npc_seat[foe..<foe+1]);
+    // a Goblin leaving your reach takes Nimble Escape's Disengage, its Bonus Action
+    if rs_opportunity_trigger(b,0,foe+1,q) && rs_trait(b[0].c[foe+1],RS_TRAIT_NIMBLE) { _ := rs_disengage_use(b,foe+1,RS_DISENGAGE_NIMBLE); }
+    if rs_opportunity_trigger(b,0,foe+1,q) {
+      before:=b[0].c[foe+1].hp;
+      result:=rs_opportunity_attack(b,0,foe+1,weapon,q);
+      lost:=before-rs_max(b[0].c[foe+1].hp,0);
+      if result.admitted && lost>0 {
+        x[0].calm[foe]=false; x[0].landed+=1; x[0].last_dmg=lost; _ := cc.eg_numbers_amount(x[0].floats[..], 0, old.x, meadow_y(old.x, old.z) + 1.9, old.z, cr[0].clock, false, false, false, lost);
+        snd:=xc_sound(xc_attack(),x[0].klass); xc_cue(s,snd.hit,0.55,old.x,old.z,snd.rate);
+        if rs_up(b[0].c[foe+1]) { xc_stop_hit(s,foe,react.DMG_SLASH); xc_voice(s,foe,false); } else { xc_voice(s,foe,true); }
+      }
+    }
+    // a readied response (#13040) answers the first monster that moves: the attack or the held spell
+    // at it when it is in reach or range (refused, still held, when not), or a move straight away
+    // from it, up to your Speed, that carries you there
+    k:=rs_ready_at(b[0].c[0]);
+    if k>=0 && rs_ready_triggered(b,0,foe+1) {
+      e:=b[0].c[0].eff[k]; before:=b[0].c[foe+1].hp; answered:=false;
+      if rs_ready_response(e)==RD_MOVE {
+        sx:=-rs_sign(b[0].c[foe+1].x-XC_MID); sz:=-rs_sign(b[0].c[foe+1].y-XC_MID);
+        if sx==0 && sz==0 { sz=-1; }
+        xs:[12] int; ys:[12] int; m:=rs_min(rs_walk_speed(b,0)/5,12);
+        for sq:0..<m { xs[sq]=XC_MID+sx*(sq+1); ys[sq]=XC_MID+sz*(sq+1); }
+        moved:=rs_ready_move(b,0,foe+1,xs[0..<m],ys[0..<m]);
+        if moved>0 { x[0].glide_x=cr[0].player_x+f32(sx*moved)*f32(XC_SQ); x[0].glide_z=cr[0].player_z+f32(sz*moved)*f32(XC_SQ); x[0].glide_until=cr[0].clock+1.0; }
+        rs_place(b,0,XC_MID,XC_MID);
+      } else if rs_ready_response(e)==RD_SPELL { answered=rs_ready_spell(b,0,foe+1,b[0].c[foe+1].x,b[0].c[foe+1].y,foe+1); }
+      else { answered=rs_ready_attack(b,0,foe+1); }
+      lost:=before-rs_max(b[0].c[foe+1].hp,0);
+      if lost>0 { x[0].calm[foe]=false; x[0].landed+=1; x[0].last_dmg=lost; _ := cc.eg_numbers_amount(x[0].floats[..], 0, old.x, meadow_y(old.x, old.z) + 1.9, old.z, cr[0].clock, false, false, false, lost); xc_voice(s,foe,!rs_up(b[0].c[foe+1])); }
+      else if answered { _ := cc.eg_numbers_word(x[0].floats[..], 0, old.x, meadow_y(old.x, old.z) + 1.9, old.z, cr[0].clock, "MISS", false); }
+    }
+    fb_seat_out(b,x[0].npc_seat[foe..<foe+1]);
+  }
+  next:=proposed;
+  if !rs_can_move(b[0].c[foe+1]) || rs_walk_speed(b,foe+1)<=0 { next.x=old.x; next.z=old.z; next.moving=false; }
+  h[0].enemies[foe]=next;
+  observed:=rs_rest_observe_motion(b,foe+1,moving && (next.x!=old.x || next.z!=old.z),false,!moving);
+  xc_sync_permission(s,foe); xc_sync_vitals(s);
+}
+// Spirit Guardians (p.164): a monster saves when it enters your Emanation or the Emanation enters its
+// space, whoever moved (its end-of-turn save comes from its own turn, fb_seat_step). Once a turn.
+xc_guardians_step :: (s:[] EgZone) {
+  x:=s[0].xc[..]; b:=x[0].b[..]; cr:=s[0].creator[..]; h:=cr[0].hostiles[..];
+  if !x[0].started { return; }
+  on:=b[0].c[0].conc==SP_SPIRIT_GUARDIANS;
+  for foe:0..<XC_FOES {
+    e:=h[0].enemies[foe];
+    dx:=e.x-cr[0].player_x; dz:=e.z-cr[0].player_z;
+    inside:=on && !e.dead && sqrt(dx*dx+dz*dz)/f32(XC_SQ)*5<=15;
+    if inside && !x[0].guard_in[foe] {
+      xc_sync_world(s);
+      before:=b[0].c[foe+1].hp;
+      fb_seat_in(b,x[0].npc_seat[foe..<foe+1]); rs_guardians(b,foe+1); fb_seat_out(b,x[0].npc_seat[foe..<foe+1]);
+      lost:=before-rs_max(b[0].c[foe+1].hp,0);
+      if lost>0 {
+        snd:=xc_spell_sound(SP_SPIRIT_GUARDIANS); x[0].landed+=1; x[0].last_dmg=lost;
+        _ := cc.eg_numbers_amount(x[0].floats[..], 0, e.x, meadow_y(e.x, e.z) + 1.9, e.z, cr[0].clock, false, false, false, lost); xc_cue(s,snd.hit,0.55,e.x,e.z,snd.rate);
+        xc_voice(s,foe,!rs_up(b[0].c[foe+1]));
+      }
+      xc_sync_permission(s,foe);
+    }
+    x[0].guard_in[foe]=inside;
+  }
+}
+xc_hostile_tick :: (s:[] EgZone,dt:f32) {
+  h:=s[0].creator[0].hostiles[..]; cr:=s[0].creator[..];
+  xc_sync_world(s);
+  fastest:f32=0; limit:f32=0.15;
+  for i:0..<XC_FOES {
+    rate:=rs_locomotion_scale(s[0].xc[0].b[..],i+1); if rate>fastest { fastest=rate; }
+    radius:=h[0].enemies[i].scale; if radius>0 && radius<1 && radius*f32(0.15)<limit { limit=radius*f32(0.15); }
+  }
+  parts:=xtravel.walk_travel_parts(fastest*f32(2.4),dt,limit);
+  if parts==0 { xc_guardians_step(s); return; }
+  time:=h[0].time;
+  for part:0..<parts {
+    proposed:[1]hostile.Hostiles; proposed[0]=h[0];
+    for i:0..<XC_FOES { proposed[0].enemies[i].walk_scale=rs_locomotion_scale(s[0].xc[0].b[..],i+1); }
+    hostile.hostile_tick(proposed[..],cr[0].player_x,cr[0].player_y,cr[0].player_z,dt/f32(parts));
+    h[0].time=proposed[0].time; h[0].contacts[0]=proposed[0].contacts[0]; h[0].shots=proposed[0].shots;   // the shots loosed and landed
+    for foe:0..<XC_FOES { xc_monster_move(s,foe,proposed[0].enemies[foe]); }
+  }
+  h[0].time=time+dt;
+  xc_guardians_step(s);
+}
+// Controller locomotion proposes a physical position; current creature/body
+// positions remain authoritative until this returns. Teleports synchronize their
+// origin separately in zone_walk and never pass their displacement here.
+xc_depart :: (s:[] EgZone,origin:EgBody,proposed:EgBody)->bool {
+  x:=s[0].xc[..]; if !x[0].started { return true; }
+  b:=x[0].b[..]; cr:=s[0].creator[..]; h:=cr[0].hostiles[..];
+  if !rs_can_move(b[0].c[0]) || rs_walk_speed(b,0)<=0 { return false; }
+  px:=cr[0].player_x; py0:=cr[0].player_y; pz:=cr[0].player_z;
+  cr[0].player_x=origin.x; cr[0].player_y=origin.y; cr[0].player_z=origin.z;
+  xc_sync_world(s);
+  fb_seat_in(b,x[0].seat[..]);
+  py:=xmeadow.exp_height(cr[0].player_x,cr[0].player_z)+cr[0].player_y;
+  next_y:=xmeadow.exp_height(proposed.x,proposed.z)+proposed.y;
+  for foe:0..<XC_FOES {
+    e:=h[0].enemies[foe]; if e.dead { continue; }
+    a:=xc_hostile_attack(e.kind);
+    dx:=e.x-cr[0].player_x; dz:=e.z-cr[0].player_z; ey:=xmeadow.exp_height(e.x,e.z);
+    dy:=ey-py; tx:=e.x-proposed.x; tz:=e.z-proposed.z; ty:=ey-next_y;
+    before:=sqrt(dx*dx+dy*dy+dz*dz)/f32(XC_SQ)*5;
+    after:=sqrt(tx*tx+ty*ty+tz*tz)/f32(XC_SQ)*5;
+    seen:=!rs_has(b[0].c[foe+1],RS_BLINDED) && !rs_has(b[0].c[0],RS_INVISIBLE) && hostile.hostile_sees(e,cr[0].player_x,cr[0].player_z);
+    q:=RsOpportunityMove.{measured=true,from_feet=before,to_feet=after,reach=a.reach+rs_space_feet(b[0].c[foe+1]),melee=true,seen=seen,movement=true};
+    if !rs_stat_attack_valid(a) || !rs_opportunity_trigger(b,foe+1,0,q) { continue; }
+    hp_before:=b[0].c[0].hp+b[0].c[0].temp; seq:=b[0].book[0].seq;
+    result:=rs_stat_opportunity(b,foe+1,0,a,q);
+    xc_hostile_result(s,foe,hp_before,seq,result.admitted);
+    if !rs_can_move(b[0].c[0]) || rs_walk_speed(b,0)<=0 { break; }
+  }
+  fb_seat_out(b,x[0].seat[..]);
+  cr[0].player_x=px; cr[0].player_y=py0; cr[0].player_z=pz;
+  xc_sync_vitals(s); xc_sync_permissions(s);
+  return rs_can_move(b[0].c[0]) && rs_walk_speed(b,0)>0;
+}
+// The bodies publish contact intent; the shared battle owns all outcomes. A kind's attack Action is
+// its block's; its Opportunity Attack the block's first melee record.
+xc_hostile_action :: (kind: int) -> RsStatAction {
+  if kind<0 || kind>=XC_FOE_BLOCK.count { return RsStatAction.{}; }
+  return rs_monster_action(XC_FOE_BLOCK[kind]);
+}
+xc_hostile_attack :: (kind: int) -> RsStatAttack {
+  m := xc_hostile_action(kind); k := rs_stat_melee_pick(m);
+  return ifx k >= 0 then m.attacks[k] else RsStatAttack.{};
+}
+xc_sync_vitals :: (s: [] EgZone) {
+  b := s[0].xc[0].b[..]; h := s[0].creator[0].hostiles[..];
+  if !s[0].xc[0].started { return; }
+  if h[0].hp>0 && b[0].c[0].hp==0 { h[0].died_at=h[0].time; }
+  if !h[0].shared { for i: 0..<XC_FOES { if h[0].enemies[i].dead { b[0].c[i+1].hp=0; b[0].c[i+1].dead=true; } } }
+  h[0].shared=true; h[0].hp=b[0].c[0].hp; h[0].max_hp=b[0].c[0].hp_max;
+  h[0].temp=b[0].c[0].temp; h[0].player_dead=b[0].c[0].dead;
+}
+// Shared damage/hit presentation for Action contacts and opportunity Reactions.
+xc_hostile_result :: (s:[] EgZone,foe:int,before:int,seq:int,accepted:bool) {
+  x:=s[0].xc[..]; b:=x[0].b[..]; cr:=s[0].creator[..]; h:=cr[0].hostiles[..];
+    lost := before-b[0].c[0].hp-b[0].c[0].temp;
+    landed := false;
+    for k: 0..<rs_min(b[0].book[0].seq-seq,RS_EVENTS) {
+      event := rs_recent(b[0].book[0],k);
+      if event.kind==RS_EV_ATTACK && event.by.value==foe+1 && event.to.value==0 { landed=true; }
+    }
+    // Shield (p.161), cast as your Reaction to the blow: its own sound and barrier
+    for k: 0..<rs_min(b[0].book[0].seq-seq,RS_EVENTS) {
+      event := rs_recent(b[0].book[0],k);
+      if event.kind==RS_EV_CAST && event.spell.value==SP_SHIELD && event.by.value==0 {
+        shield := fb_spell(SP_SHIELD,1,FB_SELF); xc_cast_sound(s,shield); xc_look(s,shield,-1,cr[0].player_x,cr[0].player_z); x[0].shields+=1;
+      }
+    }
+    if accepted && landed { h[0].hits+=1; h[0].last=foe; xc_stop_striker(s,foe); x[0].seen_hits=h[0].hits;
+      x[0].hit_at=cr[0].clock; x[0].hit_x=h[0].enemies[foe].x; x[0].hit_z=h[0].enemies[foe].z; }
+    if accepted && lost>0 {
+      _ := cc.eg_numbers_amount(h[0].taken[..],0,cr[0].player_x,cr[0].player_y+2.1,cr[0].player_z,h[0].time,true,false,false,lost);
+    }
+}
+// The monsters' shots as you see and hear them (#13066): each flies from the hand that loosed it
+// (FXR_SHAFT, an arrow, for a Goblin's Shortbow; FXR_STONE, a rock, for the Ogre and the Hill Giant)
+// to where you stood, arriving when hostile_fly resolves it, with a release sound at the shooter.
+// One that hits strikes you with an impact; one that misses flies on past and away.
+xc_shots_step :: (s: [] EgZone) {
+  cr := s[0].creator[..]; h := cr[0].hostiles[..]; now := cr[0].clock;
+  for k: 0..<hostile.HS_SHOTS {
+    q := h[0].shots[k..<k+1];
+    if q[0].state == hostile.HS_FREE { continue; }
+    arrow := q[0].kind == xdungeon.DG_KIND_GREMLIN;
+    recipe := ifx arrow then FXR_SHAFT else FXR_STONE;
+    big := ifx arrow then 1.0f32 else ifx q[0].kind == xdungeon.DG_KIND_BOSS then 1.8f32 else 1.2f32;
+    from := fxp_v(q[0].fx, q[0].fy, q[0].fz); to := fxp_v(q[0].tx, q[0].ty, q[0].tz);
+    if !q[0].shown {
+      q[0].shown = true;
+      left := q[0].fly - (h[0].time - q[0].t0); if left < 0.05 { left = 0.05; }
+      // an arrow is the shared bow's (metaverse/engine/action/bow.coax): it arcs to where you stood, arriving
+      // as hostile_fly resolves it; a rock is the effect
+      if arrow {
+        f3 := [3] f32.[q[0].fx, q[0].fy, q[0].fz]; t3 := [3] f32.[q[0].tx, q[0].ty, q[0].tz];
+        s[0].xc[0].shot_arrow[k] = 1 + bow.arrow_loose(s[0].xc[0].ar[0].arrows[..], 1 + q[0].foe, f3, bow.arrow_timed_velocity(f3, t3, left), now, -2, 1);
+      } else { fx_start_at(s, recipe, now, from, to, fxp_v(1, 1, 1), big, left); }
+      xc_cue(s, ifx arrow then eg_bow_other_cue().name else "hurl", eg_bow_other_cue().gain, q[0].fx, q[0].fz, ifx arrow then 1.0f32 else 1 / sqrt(big));
+    }
+    if q[0].state != hostile.HS_LANDED || q[0].ended { continue; }
+    q[0].ended = true;
+    if q[0].hit {
+      fx_start_at(s, ifx arrow then FXR_HIT else FXR_DUST, now, from, to, fxp_v(0.8, 0.7, 0.55), ifx arrow then 0.7f32 else big, 1);
+      xc_cue(s, ifx arrow then "arrow-flesh" else "rock-hit", 0.7, q[0].tx, q[0].tz, 1);
+      // the arrow ends in you
+      ai := s[0].xc[0].shot_arrow[k] - 1;
+      if arrow && ai >= 0 && s[0].xc[0].ar[0].arrows[0].a[ai].state == bow.ARROW_FLYING {
+        seg := bow.arrow_segment(s[0].xc[0].ar[0].arrows[..], ai, now);
+        if seg.count > 0 { bow.arrow_stop(s[0].xc[0].ar[0].arrows[..], ai, seg, 1, true); } else { s[0].xc[0].ar[0].arrows[0].a[ai].state = bow.ARROW_HIT; }
+      }
+      continue;
+    }
+    // an arrow that misses flies on along its own arc until it meets the ground (xc_bow_step)
+    if arrow { xc_bow_cue(s, eg_bow_by_cue(), q[0].tx, q[0].tz); continue; }
+    // a miss: on past you the way it flew, down to the ground (an arrow 12 m on, a rock 4)
+    dx := q[0].tx - q[0].fx; dz := q[0].tz - q[0].fz; d := sqrt(dx * dx + dz * dz); if d < 0.01 { d = 0.01; }
+    on := ifx arrow then 12.0f32 else 4.0f32;
+    ex := q[0].tx + dx / d * on; ez := q[0].tz + dz / d * on; ey := meadow_y(ex, ez) + 0.1;
+    sx := ex - q[0].tx; sy := ey - q[0].ty; sz := ez - q[0].tz;
+    fly := sqrt(sx * sx + sy * sy + sz * sz) / hostile.hostile_shot_speed(q[0].kind);
+    fx_start_at(s, recipe, now, to, fxp_v(ex, ey, ez), fxp_v(1, 1, 1), big, fly);
+    xc_cue(s, ifx arrow then "arrow-whiz" else "rock-hit", ifx arrow then 0.55f32 else 0.4f32, ifx arrow then q[0].tx else ex, ifx arrow then q[0].tz else ez, 1);
+  }
+}
+xc_hostile_contacts :: (s: [] EgZone) {
+  x := s[0].xc[..]; b := x[0].b[..]; cr := s[0].creator[..]; h := cr[0].hostiles[..];
+  xc_sync_world(s);
+  // Quiet actors take turns too: repeat saves do not depend on reaching you.
+  f:=x[0].familiar_seat[0].me;
+  if f>0 {
+    fb_seat_step(b,x[0].familiar_seat[..]);
+    if b[0].c[f].hp==0 { x[0].familiar_order=XC_FAMILIAR_CAST; }
+  }
+  for i: 0..<XC_FOES { fb_seat_step(b,x[0].npc_seat[i..<i+1]); }
+  if x[0].dragon_seat[0].me > 0 { fb_seat_step(b,x[0].dragon_seat[..]); }   // its turns: Burning ticks, the breath recharges
+  while h[0].contacts[0].count>0 {
+    foe := hostile.hc_take(h[0].contacts[..]);
+    // a shot that arrives with no Action to spend, or at no one, flies on past (hostile_shot_result)
+    if foe<0 || foe>=XC_FOES || !rs_up(b[0].c[0]) || h[0].enemies[foe].dead || !x[0].npc_seat[foe].open { if foe>=0 && foe<XC_FOES { hostile.hostile_shot_result(h,foe,false); } continue; }
+    before := b[0].c[0].hp+b[0].c[0].temp; seq := b[0].book[0].seq; hits := h[0].hits;
+    fb_seat_in(b,x[0].npc_seat[foe..<foe+1]);
+    accepted := rs_stat_multiattack(b,foe+1,0,xc_hostile_action(h[0].enemies[foe].kind));
+    fb_seat_out(b,x[0].npc_seat[foe..<foe+1]);
+    xc_hostile_result(s,foe,before,seq,accepted);
+    hostile.hostile_shot_result(h,foe,h[0].hits>hits);
+  }
+  xc_sync_vitals(s);
+}
+// Project shared movement/action permissions independently into the body AI.
+// A Stunned actor can move; a Restrained actor can still take an action.
+xc_sync_permission :: (s:[] EgZone,i:int) {
+  b:=s[0].xc[0].b[..]; h:=s[0].creator[0].hostiles[..];
+  if i<0 || i>=XC_FOES || i+1>=b[0].n { return; }
+    c := b[0].c[i+1];
+    if c.dead && !h[0].enemies[i].dead {
+      h[0].enemies[i].dead=true; h[0].enemies[i].died=s[0].creator[0].clock;
+      h[0].enemies[i].moving=false; h[0].enemies[i].swing = -1;
+      s[0].xc[0].kills+=1;
+      if s[0].xc[0].target==i { s[0].xc[0].target = -1; }
+    }
+    h[0].enemies[i].held = !rs_can_move(c) || rs_walk_speed(b,i+1)<=0;
+    h[0].enemies[i].inactive = !rs_can_act(c) || s[0].xc[0].calm[i];   // Influence: it stands down
+    if s[0].xc[0].calm[i] { h[0].enemies[i].held = true; }
+    // Retire a pending attack immediately, including between body ticks.
+    if h[0].enemies[i].inactive { h[0].enemies[i].swing = -1; h[0].enemies[i].struck = false; }
+}
+// Grappled (p.181): the monster you hold comes along as you walk, kept within your reach. A wall
+// it can't be dragged through parts you, and the grapple lapses (grapple.coax), as it does when
+// you are Incapacitated.
+xc_grapple_step :: (s: [] EgZone) {
+  x := s[0].xc[..]; b := x[0].b[..]; cr := s[0].creator[..]; h := cr[0].hostiles[..];
+  g := b[0].c[0].grappling;
+  if !x[0].started || g < 1 || g > XC_FOES { return; }
+  e := h[0].enemies[g - 1..<g];
+  dx := e[0].x - cr[0].player_x; dz := e[0].z - cr[0].player_z; d := sqrt(dx * dx + dz * dz); keep := f32(XC_REACH) * 0.8;
+  if d > keep {
+    nx := cr[0].player_x + dx * keep / d; nz := cr[0].player_z + dz * keep / d;
+    if !xc_blocked(s,nx,nz) { e[0].x = nx; e[0].z = nz; }
+  }
+  xc_sync_world(s); rs_grapple_lapse(b, 0); xc_sync_permission(s, g - 1);
+}
+// Place the familiar in an open neighboring square, preferring the facing
+// direction. The same world coordinates are projected back into the grid.
+xc_familiar_arrive :: (s:[] EgZone,a:FbAb,timed:bool,recall:bool)->bool {
+  x:=s[0].xc[..]; b:=x[0].b[..]; cr := s[0].creator[..];
+  xc_sync_world(s);
+  form:=RS_FAMILIAR_FORMS[a.opt%RS_FAMILIAR_FORMS.count];
+  spirit:=RS_FAMILIAR_FEY+a.opt/RS_FAMILIAR_FORMS.count;
+  f:=rs_familiar_of(b,0);
+  reform:=!recall && f>=0 && b[0].c[f].hp>0;
+  for step:0..<8 {
+    theta:=cr[0].player_face+f32(step)*0.7853982;
+    dx:=cast(int) floor(sin(theta)+0.5); dz:=cast(int) floor(cos(theta)+0.5);
+    px:=cr[0].player_x+f32(dx)*f32(XC_SQ); pz:=cr[0].player_z+f32(dz)*f32(XC_SQ);
+    gx:=XC_MID+dx; gz:=XC_MID+dz;
+    if !reform && (xc_blocked(s,px,pz) || !xdungeon.dg_sight(cr[0].player_x,cr[0].player_z,px,pz) || !rs_familiar_destination(b,0,gx,gz,2)) { continue; }
+    ok:=ifx recall then rs_familiar_return(b,0,gx,gz) else ifx timed then rs_familiar_finish(b,0,form,spirit,gx,gz) else rs_wild_companion(b,0,a.lvl,form,gx,gz);
+    if !ok { return false; }
+    if !reform {
+      x[0].familiar_x=px; x[0].familiar_z=pz;
+      x[0].familiar_seat[0]=FbSeat.{me=rs_familiar_of(b,0)};
+    }
+    if timed { x[0].familiar_incense=b[0].c[0].materials[0].count; }
+    return true;
+  }
+  return false;
+}
+// Orders walk a square in the direction the owner faces. Hostile stat-block
+// reactions happen before the step, just as for the owner's departure.
+xc_familiar_step :: (s:[] EgZone)->bool {
+  x:=s[0].xc[..]; b:=x[0].b[..];
+  xc_sync_world(s);
+  f:=rs_familiar_command_actor(b,0,false);
+  if f<0 || b[0].c[f].x==XC_AWAY { return false; }
+  cr:=s[0].creator[..];
+  dx:=cast(int) floor(sin(cr[0].player_face)+0.5); dz:=cast(int) floor(cos(cr[0].player_face)+0.5);
+  px:=x[0].familiar_x+f32(dx)*f32(XC_SQ); pz:=x[0].familiar_z+f32(dz)*f32(XC_SQ);
+  gx:=b[0].c[f].x+dx; gz:=b[0].c[f].y+dz;
+  if xc_blocked(s,px,pz) || !xdungeon.dg_sight(x[0].familiar_x,x[0].familiar_z,px,pz) || !rs_step_ready(b,f,gx,gz) { return false; }
+  for foe:0..<XC_FOES {
+    e:=cr[0].hostiles[0].enemies[foe];
+    if e.dead || b[0].c[foe+1].x==XC_AWAY { continue; }
+    seen:=!rs_has(b[0].c[foe+1],RS_BLINDED) && !rs_has(b[0].c[f],RS_INVISIBLE) && hostile.hostile_sees(e,x[0].familiar_x,x[0].familiar_z);
+    q:=RsOpportunityMove.{x=gx,y=gz,seen=seen,movement=true};
+    _:=rs_stat_opportunity(b,foe+1,f,xc_hostile_attack(e.kind),q);
+    if !rs_step_ready(b,f,gx,gz) { return false; }
+  }
+  if !rs_step_to(b,f,gx,gz) { return false; }
+  x[0].familiar_x=px; x[0].familiar_z=pz;
+  return true;
+}
+
+xc_familiar_press :: (s:[] EgZone,k:int,a:FbAb)->bool {
+  x:=s[0].xc[..]; b:=x[0].b[..];
+  order:=x[0].familiar_order;
+  seat:=ifx order==XC_FAMILIAR_STEP then x[0].familiar_seat[..] else x[0].seat[..];
+  if !seat[0].open { return false; }
+  fb_seat_in(b,seat);
+  f:=rs_familiar_of(b,0);
+  ok:=false;
+  if order==XC_FAMILIAR_STEP { ok=xc_familiar_step(s); }
+  else if order==XC_FAMILIAR_SENSE { ok=rs_familiar_borrow_senses(b,0); }
+  else if order==XC_FAMILIAR_RELEASE { ok=rs_familiar_dismiss(b,0,true); }
+  else if order==XC_FAMILIAR_POCKET {
+    if f>=0 && b[0].c[f].dead { ok=xc_familiar_arrive(s,a,false,true); }
+    else { ok=rs_familiar_dismiss(b,0,false); }
+  } else if rs_has_feature(b[0].c[0], RS_FT_WILD_COMPANION) { ok=xc_familiar_arrive(s,a,false,false); }
+  else if a.lvl==0 { ok=rs_ritual_begin(b,0,SP_FIND_FAMILIAR); }
+  else { ok=rs_familiar_begin(b,0,a.lvl); }
+  if ok && order==XC_FAMILIAR_RELEASE { x[0].familiar_order=XC_FAMILIAR_CAST; }
+  fb_seat_out(b,seat);
+  if ok { x[0].used=k; x[0].casts+=1; x[0].cool_at=s[0].creator[0].clock; }
+  else { x[0].refused+=1; }
+  return ok;
+}
+
+// A Ritual under way keeps going: each turn that owes its Magic action takes it (p.104), so the rite
+// fails only when you can't act; the turn its ten minutes are up, that action casts the spell.
+xc_rite_step :: (s: [] EgZone) {
+  x := s[0].xc[..]; b := x[0].b[..];
+  if !x[0].started || b[0].c[0].rite < 0 || !b[0].c[0].rite_owed || !x[0].seat[0].open { return; }
+  fb_seat_in(b, x[0].seat[..]);
+  if b[0].c[0].rite==SP_FIND_FAMILIAR {
+    if rs_rite_due_now(b,0,SP_FIND_FAMILIAR) {
+      k:=xc_slot_of(x,XC_FAMILIAR);
+      if k>=0 { _:=xc_familiar_arrive(s,x[0].bar[k],true,false); }
+    } else { _:=rs_ritual_continue(b,0); }
+  } else { _:=fb_ritual(b,0,b[0].c[0].rite); }
+  fb_seat_out(b, x[0].seat[..]);
+}
+// A readied move carries you where the engine stepped you, over 0.6 s, stopping at a wall.
+xc_glide_step :: (s: [] EgZone) {
+  x := s[0].xc[..]; cr := s[0].creator[..];
+  if x[0].glide_until < 0 { return; }
+  dx := x[0].glide_x - cr[0].player_x; dz := x[0].glide_z - cr[0].player_z; d := sqrt(dx * dx + dz * dz);
+  step := 0.25f32;
+  if d < step || cr[0].clock > x[0].glide_until { x[0].glide_until = -1; if d >= step { return; } }
+  nx := ifx d < step then x[0].glide_x else cr[0].player_x + dx / d * step; nz := ifx d < step then x[0].glide_z else cr[0].player_z + dz / d * step;
+  if xc_blocked(s,nx,nz) { x[0].glide_until = -1; return; }
+  s[0].put_on = true; s[0].put_x = nx; s[0].put_y = cr[0].player_y; s[0].put_z = nz; s[0].put_face = cr[0].player_face;
+  cr[0].player_x = nx; cr[0].player_z = nz;
+}
+xc_sync_permissions :: (s: [] EgZone) {
+  for i:0..<XC_FOES { xc_sync_permission(s,i); }
+}
+xc_touch_spell :: (a:FbAb)->bool {
+  if a.kind!=FB_SPELL { return false; }
+  key:=rs_component_key(a.sp);
+  return key>=0 && RS_SPELL_KEYS[key].range_kind==SRD_RANGE_TOUCH;
+}
+// Press slot k: the engine resolves it at what it aims at (xc_aim). True when it was used. Sets what the
+// world shows: the look (xc_look), the numbers and the fallen.
+// The bow in a zone (xc_has_bow, xc_bow_begin, xc_bow_loose, xc_bow_step, xc_crosshair): metaverse/everglade/zone-bow.coax.
+
+#load "zone-combat-actions.coax";
+#load "zone-combat-hud.coax";
+#load "zone-combat-frame.coax";
+#load "zone-combat-bow.coax";

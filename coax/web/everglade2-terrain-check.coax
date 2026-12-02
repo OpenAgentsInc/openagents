@@ -6,11 +6,11 @@
 //   - times every requestAnimationFrame (p50, p95, p99, the worst; FPS) and the GPU's passes
 //     (coaxialPassTimer: the median and p95 of the first pass's start to the last one's end);
 //   - takes the Wasm memories before and after the walk (an allocation during travel grows one);
-//   - reads the ground's facts (everglade/client/client.coax e2_probe 90 to 98): its route (1 the pack's record),
+//   - reads the ground's facts (metaverse/everglade/client/client.coax e2_probe 90 to 98): its route (1 the pack's record),
 //     tiles, sets published, refusals, the first refusal, KiB resident, the set's and the glade
 //     tile's revision words, and queries off the tiles.
 //   coax/web/tool.sh coax/web/everglade2-terrain-check.coax http://127.0.0.1:PORT [OUT.tsv] [--size WxH] [--dpr N] [--seconds S]
-// Serve the app first: coax/web/serve.sh apps/metaverse-web --static --listen 127.0.0.1:PORT.
+// Serve the app first: coax/web/serve.sh metaverse/web --static --listen 127.0.0.1:PORT.
 // --size defaults to 2400x1400 and --dpr to 2. OUT.tsv keeps one line a walk:
 //   WALK LOAD_MS FRAMES P50_US P95_US P99_US MAX_US FPS10 GPU50_US GPU95_US MEM_BEFORE MEM_AFTER ROUTE TILES PUBLISHED REFUSED FIRST KIB SET GLADE OFF
 // Exit 0 when every walk loaded its ground from the pack's record with no refusal and no memory grew
@@ -18,13 +18,13 @@
 #import "Basic";
 #load "../lib/media/media.coax";      // MEDIA_READY_JS; it loads cdp.coax
 #load "../lib/sys/fs.coax";
-#load "../../everglade/world/points.coax";   // where each walk starts down the path, by name (#13078)
+#load "../../metaverse/everglade/world/points.coax";   // where each walk starts down the path, by name (#13078)
 #load "map-points.coax";
 
 ET_WALKS :: 3;
 ET_NAMES :: [3] string.["glade", "path", "seam"];
 // Where each walk starts: the glade (the spawn: no ?at=), and down the path the map's tiles-path and
-// ground-seam (everglade/world/points.coax: ?at=120 and ?at=360 on 11-09).
+// ground-seam (metaverse/everglade/world/points.coax: ?at=120 and ?at=360 on 11-09).
 ET_AT :: [3] string.["spawn", "tiles-path", "ground-seam"];
 // Walk v's query: ?at= the metres down the path of its point (none for the spawn), then walk.
 et_query :: (o: [] EtBuf, v: int) -> bool {

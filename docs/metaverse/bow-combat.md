@@ -10,14 +10,14 @@ with a bow.
 
 The Ranger starts with a Longbow. Its SRD 5.2.1 starting gear includes a Longbow
 and a quiver, and its Weapon Mastery covers the Longbow's Slow
-(`rules/srd/engine.coax` `rs_ranger`: `ranged = W_LONGBOW`). In
+(`metaverse/rules/srd/engine.coax` `rs_ranger`: `ranged = W_LONGBOW`). In
 Experimental it holds Quaternius' `Bow_Wooden` (`quaternius/ultimate-rpg/bow-wooden`,
 packed as `glade/weapon4` without its string) in its left hand. The string is packed
 on its own as `glade/weapon5`, and an `Arrow` as `glade/weapon6`. The Fighter keeps
 its greatsword for now.
 
 The bow sits on one attach basis in the left fist, the same in every pose
-(`everglade/held-kit.coax` `bow_basis`: the held kit is one game-wide file that
+(`metaverse/everglade/held-kit.coax` `bow_basis`: the held kit is one game-wide file that
 Character Create, Experimental, Everglade II and the Archery Range all hold a
 weapon through). The rig binds in a T-pose, so in the hand's
 bind frame the arm runs +X and the fist's hole, the thumb's side, runs +Z. The
@@ -49,7 +49,7 @@ The arm's swing carries it forward and back. The carry changes with the clip,
 as the bow hand's pose does (`bow_move_body`).
 
 While you carry the bow, a pose layer moves the bow arm (`bd_arm_layer` in
-`everglade/scene/bodies.coax`, and `fivelab_arm` in the figure
+`metaverse/everglade/scene/bodies.coax`, and `fivelab_arm` in the figure
 shader, for any body record flagged a bow carrier):
 
 - Standing (the idle), the elbow opens most of the way, so the arm hangs
@@ -93,7 +93,7 @@ the arrow leaves at `42.4 m/s × (0.25 + 0.75 × strength)`. A full draw takes 0
 and lands where the crosshair points. A short draw drops short. The crosshair
 closes in as the draw builds and turns gold at full draw.
 
-The crosshair is the shared reticle (`metaverse-engine/cam/reticle.coax`
+The crosshair is the shared reticle (`metaverse/engine/cam/reticle.coax`
 `reticle_strokes`), the same centred mark a mouselook camera shows while the
 pointer is locked. A drawn bow adds its four arms to that mark. Aim always uses
 the camera's centre ray, so the draw works the same with the pointer locked or
@@ -104,15 +104,15 @@ free: the right button's press and release arrive as button events either way.
 An arrow leaves your bow hand toward the point where the crosshair's camera ray
 first meets a monster or the ground, within 150 m. If the ray meets nothing, the
 arrow aims 60 m along it. It flies a closed-form arc under gravity
-(`metaverse-engine/action/bow.coax` `arrow_pos`), so its position is the same at any frame
+(`metaverse/engine/action/bow.coax` `arrow_pos`), so its position is the same at any frame
 rate. Each frame, the segment it flew is tested against the ground, the walls and
 every monster's hurt capsule.
 
 In Everglade II each arrow in the air or stuck is drawn as the pack's arrow
 (`glade/weapon6`, the one nocked on the string), about 1 m long and thicker the
-further it is from the eye (`everglade/held-kit.coax` `arrow_matrix`,
-`everglade/client/arrows.coax` `e2bw_draw`). In flight it also leaves a pale
-wake (`metaverse-engine/fx/puff.coax` `fxp_arrow_at`). The glow alone does not
+further it is from the eye (`metaverse/everglade/held-kit.coax` `arrow_matrix`,
+`metaverse/everglade/client/arrows.coax` `e2bw_draw`). In flight it also leaves a pale
+wake (`metaverse/engine/fx/puff.coax` `fxp_arrow_at`). The glow alone does not
 show on bright grass or sky.
 
 - **It reaches a monster:** the SRD rolls the attack. A hit ends the arrow in the
@@ -125,13 +125,13 @@ show on bright grass or sky.
 
 The Goblins' shortbow arrows are the same arrows in the same pool. Each Goblin
 arrow arcs from its hand to where you stood and arrives as the Goblin's attack
-resolves (`metaverse/experimental-hostiles.coax` `hostile_fly`). One that misses
+resolves (`metaverse/worlds/experimental-hostiles.coax` `hostile_fly`). One that misses
 flies on until it sticks in the ground.
 
 ## Targets
 
 A realm can stand static targets: round faces an arrow strikes
-(`metaverse-engine/action/target.coax`). A face has a middle, the way it looks and a
+(`metaverse/engine/action/target.coax`). A face has a middle, the way it looks and a
 radius. The engine answers two questions about a realm's set of faces:
 
 - **Where the crosshair rests.** The crosshair's ray stops on the first face it
@@ -143,11 +143,11 @@ radius. The engine answers two questions about a realm's set of faces:
   (`arrow_mark`), and keeps the target's index and its distance from the middle.
 
 The engine doesn't score. A realm reads the stuck arrow's `mark` and `off` and
-applies its own rule. The [Archery Range](../../everglade/docs/archery-range-spec.md)
+applies its own rule. The [Archery Range](../../metaverse/everglade/docs/archery-range-spec.md)
 scores ten rings.
 
 What holds a face up is the realm's collider. A zone lists the boxes round its
-own standing things (`metaverse-engine/world/props.coax`), and the walker, the mounts, the
+own standing things (`metaverse/engine/world/props.coax`), and the walker, the mounts, the
 crosshair's ray and the arrows all read that one list.
 
 ## Rules mapping (SRD 5.2.1)
@@ -155,7 +155,7 @@ crosshair's ray and the arrows all read that one list.
 | SRD | Here |
 | --- | --- |
 | Longbow: 1d8 Piercing, Ammunition (150/600 ft), Heavy, Two-Handed, Slow mastery | `rs_weapon(W_LONGBOW)`. A hit deals 1d8 + your Dexterity modifier, and the attack roll adds Dexterity and your Proficiency Bonus (`rs_weapon_attack`) |
-| The Attack action with a ranged weapon | `FB_SHOOT`, which calls `rs_shoot` (`everglade/shared/fivebar.coax`). Extra Attack at level 5 makes its second attack too. A bow kit's Attack is this shot in every realm and in the room (`class-kit.coax` `xk_rules`), and it aims at the Longbow's range (`xk_weapon`) |
+| The Attack action with a ranged weapon | `FB_SHOOT`, which calls `rs_shoot` (`metaverse/everglade/shared/fivebar.coax`). Extra Attack at level 5 makes its second attack too. A bow kit's Attack is this shot in every realm and in the room (`class-kit.coax` `xk_rules`), and it aims at the Longbow's range (`xk_weapon`) |
 | Which creature is attacked | The one the arrow physically reaches. The roll decides whether the attack hits |
 | Range: normal 150 ft, long 600 ft, Disadvantage past normal range | The target stands on the engine's line at its true distance, one 5 ft square to 1.524 m, the same scale as every other range in Experimental, so normal range is 45.7 m. Past it, `rs_strike`'s own long-range rule gives Disadvantage. The arrow's arc reaches about 183 m at 45°, the long range |
 | A ranged attack with an enemy within 5 ft | Disadvantage, from the same rule. The other monsters stand on their squares round you |
@@ -174,8 +174,8 @@ launch.
 ## Animation
 
 No library has bow clips for the Universal Animation Library's rig, so the draw
-is keyed in Coax on the rig (`metaverse-engine/action/bow-pose.coax`) and baked once with
-the other clips, as clip `BD_BOW` (`everglade/scene/bodies.coax` `bd_bake_bow`). It has
+is keyed in Coax on the rig (`metaverse/engine/action/bow-pose.coax`) and baked once with
+the other clips, as clip `BD_BOW` (`metaverse/everglade/scene/bodies.coax` `bd_bake_bow`). It has
 13 frames: 11 draws from strength 0 to 1, then two of the release. Each frame
 starts from the idle stance:
 
@@ -205,7 +205,7 @@ out and 0.38 m up, whatever the pitch, and the view still looks along the pitch
 
 ## Sound
 
-The bow's sounds are synthesized (`metaverse-engine/audio/experimental-sfx.coax`, CC0, made
+The bow's sounds are synthesized (`metaverse/engine/audio/experimental-sfx.coax`, CC0, made
 by OpenAgents). Each plays at the position it comes from, with a small random
 pitch and level, like every other combat sound.
 
@@ -224,18 +224,18 @@ The bow is three layers. A realm writes none of the first two.
 
 | Layer | File | What it owns |
 | --- | --- | --- |
-| Engine | `metaverse-engine/action/bow.coax` | The draw's curve, the arrows' arcs, the launch |
-| Engine | `metaverse-engine/action/archery.coax` | One archer against a world: the frame of a draw, the sight line, each arrow's flight and what it meets, a finger's draw on a phone, the reticle on a draw |
-| Engine | `metaverse-engine/action/target.coax` | Static targets |
-| Game | `everglade/longbow.coax` | Everglade's Longbow: where the arrow leaves, how far the reticle looks, a creature's body, the mouse buttons, the sounds and the dust |
-| Game | `everglade/held-kit.coax` | The bow in the hand, its string, the nocked arrow, the draw pose |
-| Game | `everglade/zone-bow.coax` | The bow in an Everglade zone (`everglade/zone.coax`): where the zone's ground and walls are, which monsters stand, and the SRD Longbow attack an arrow that reaches one makes. Experimental and the Archery Range share it |
+| Engine | `metaverse/engine/action/bow.coax` | The draw's curve, the arrows' arcs, the launch |
+| Engine | `metaverse/engine/action/archery.coax` | One archer against a world: the frame of a draw, the sight line, each arrow's flight and what it meets, a finger's draw on a phone, the reticle on a draw |
+| Engine | `metaverse/engine/action/target.coax` | Static targets |
+| Game | `metaverse/everglade/longbow.coax` | Everglade's Longbow: where the arrow leaves, how far the reticle looks, a creature's body, the mouse buttons, the sounds and the dust |
+| Game | `metaverse/everglade/held-kit.coax` | The bow in the hand, its string, the nocked arrow, the draw pose |
+| Game | `metaverse/everglade/zone-bow.coax` | The bow in an Everglade zone (`metaverse/everglade/zone.coax`): where the zone's ground and walls are, which monsters stand, and the SRD Longbow attack an arrow that reaches one makes. Experimental and the Archery Range share it |
 | Realm | its own file | A realm that isn't a zone (Everglade II) says the same three things itself |
 
 Coax has no callbacks, so the engine's two loops hand the realm a point and take
 its answer.
 
-1. Keep one `Archer` (`#load "metaverse-engine/action/archery.coax" as arch`). It holds
+1. Keep one `Archer` (`#load "metaverse/engine/action/archery.coax" as arch`). It holds
    the draw, what the body shows, the arrows and the realm's targets.
 2. Input: `eg_bow_button(button, phase, archer)` says whether a mouse button
    draws, looses or lets down. To draw, call `bow_begin(draw, now, false)`; a key
@@ -243,7 +243,7 @@ its answer.
    bow's slot goes through `archer_touch_down` and `archer_touch`.
 3. Each frame, call `archer_draw_step(draw, can, dt, now)`. When it answers
    true, loose. Then call `archer_show_step`. Feed `bow_aim(draw)` to your camera
-   (`metaverse-engine/cam/boom.coax`), the reticle (`archery_reticle`), your facing and the
+   (`metaverse/engine/cam/boom.coax`), the reticle (`archery_reticle`), your facing and the
    aim pose, and `bow_pace(draw)` to your walk speed.
 4. Aim: start a `SightMarch` with `sight_begin(archery_sight(eye, dir, x, z),
    EG_BOW_LOOK)`. While `sight_next` answers true, set `solid` to whether its
@@ -263,7 +263,7 @@ its answer.
 8. Hand the `BowShow` to the held kit (`held_pieces`, `held_bow_layer`): the
    string, the nocked arrow and the draw pose.
 9. Draw each arrow: `archery_show(arrows, i, eye_x, eye_z, now)` into
-   `fxp_arrow_at` (`metaverse-engine/fx/puff.coax`), between `fxp_begin` and `fxp_close`.
+   `fxp_arrow_at` (`metaverse/engine/fx/puff.coax`), between `fxp_begin` and `fxp_close`.
 
 A ruleset that resolves a shot on arrival (Experimental's Goblins) launches
 with `arrow_timed_velocity(from, to, seconds)` into the same pool.
@@ -271,21 +271,21 @@ with `arrow_timed_velocity(from, to, seconds)` into the same pool.
 Three realms use these modules:
 
 - **Everglade Experimental** and **the Archery Range** shoot through one game
-  file, `everglade/zone-bow.coax` (`xc_bow_*`): a zone's ground and walls, its
+  file, `metaverse/everglade/zone-bow.coax` (`xc_bow_*`): a zone's ground and walls, its
   monsters as bodies, and the SRD Longbow attack. Each realm's module holds an
-  Everglade zone (`everglade/zone.coax`), which loads it.
-- **The Archery Range** (`apps/metaverse-web/archery-range.coax`, a module of
+  Everglade zone (`metaverse/everglade/zone.coax`), which loads it.
+- **The Archery Range** (`metaverse/web/archery-range.coax`, a module of
   its own): it adds no bow code, only its targets, its colliders and its tally.
-- **Everglade II** (`everglade/client/mouse.coax`): its own mouse
+- **Everglade II** (`metaverse/everglade/client/mouse.coax`): its own mouse
   buttons, and the room resolves the arrow. The draw's frame, what the body
   shows and the sounds are the shared ones.
 
 Check them:
 
 ```sh
-coax/bin/coax test metaverse-engine/action/archery.coax --library
-coax/bin/coax test everglade/longbow.coax --library
-COAX_NATIVE_CHECKS=1 coax/bin/coax test apps/metaverse-web/old/experimental/fivelab.coax --only "experimental combat"
-COAX_NATIVE_CHECKS=1 coax/bin/coax test apps/metaverse-web/archery-range.coax --only "archery range"
-coax/remote/remote.sh run -- coax/bin/coax test --library everglade/client/client.coax --only "e2 mouse"
+coax/bin/coax test metaverse/engine/action/archery.coax --library
+coax/bin/coax test metaverse/everglade/longbow.coax --library
+COAX_NATIVE_CHECKS=1 coax/bin/coax test metaverse/web/old/experimental/fivelab.coax --only "experimental combat"
+COAX_NATIVE_CHECKS=1 coax/bin/coax test metaverse/web/archery-range.coax --only "archery range"
+coax/remote/remote.sh run -- coax/bin/coax test --library metaverse/everglade/client/client.coax --only "e2 mouse"
 ```

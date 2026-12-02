@@ -13,10 +13,10 @@ acknowledged facts into the realm:
 coax/web/tool.sh bitcoin/lab/record.coax /tmp/bitcoin-recording
 python3 bitcoin/lab/oracle.py /tmp/bitcoin-recording
 coax/web/tool.sh bitcoin/lab/recover.coax /tmp/bitcoin-recording/state.kv /tmp/bitcoin-cut.kv
-coax/web/tool.sh bitcoin/lab/project.coax /tmp/bitcoin-recording apps/metaverse-web/labs/bitcoin-lab-data.coax
+coax/web/tool.sh bitcoin/lab/project.coax /tmp/bitcoin-recording metaverse/web/labs/bitcoin-lab-data.coax
 coax/web/tool.sh bitcoin-lab-map
 bun coax/web/realms.ts
-coax/web/wasm.sh apps/metaverse-web/labs/bitcoin-lab.coax apps/metaverse-web/labs/bitcoin-lab-face.c apps/metaverse-web/build/bitcoin-lab.wasm
+coax/web/wasm.sh metaverse/web/labs/bitcoin-lab.coax metaverse/web/labs/bitcoin-lab-face.c metaverse/web/build/bitcoin-lab.wasm
 ```
 
 `record.coax` starts with empty validated state at the actual genesis. It

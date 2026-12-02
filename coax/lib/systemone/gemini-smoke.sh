@@ -22,7 +22,7 @@ if [ "${1:-}" = --live ]; then
   "$work/smoke" | tee "$work/out"
 else
   key="gdfake$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')"
-  GD_FAKE_KEY="$key" GD_FAKE_IMAGE="$repo/apps/metaverse-web/realms/everglade/hotbar/ray-of-frost-card-1x.jpg" python3 -I "$here/gemini_fake.py" > "$work/port" &
+  GD_FAKE_KEY="$key" GD_FAKE_IMAGE="$repo/metaverse/web/realms/everglade/hotbar/ray-of-frost-card-1x.jpg" python3 -I "$here/gemini_fake.py" > "$work/port" &
   server=$!
   for _ in $(seq 50); do [ -s "$work/port" ] && break; sleep 0.1; done
   GEMINI_API_KEY="$key" GD_SMOKE_URL="http://127.0.0.1:$(head -1 "$work/port")/" "$work/smoke" > "$work/out" 2>&1 || true

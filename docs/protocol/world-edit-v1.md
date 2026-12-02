@@ -2,12 +2,12 @@
 
 Issue: [#13412](https://github.com/OpenAgentsInc/openagents/issues/13412), the
 browser editor's E3 ([spec](../editor/2026-11-12-browser-editor.md)).
-Code: `metaverse-engine/editor/world-edit.coax` (the one codec),
+Code: `metaverse/engine/editor/world-edit.coax` (the one codec),
 `coax/web/api/worlds.c` with `coax/web/api/world-policy.coax` (the routes and
-their rules, `#authority`), `metaverse/splice-bots/world.coax` (Splice Bots, the first
+their rules, `#authority`), `metaverse/worlds/splice-bots/world.coax` (Splice Bots, the first
 world).
 Profile: `proto/world/edit-v1.json`, checked by
-`coax/web/tool.sh metaverse-engine/tools/world-edit-profile.coax proto/world/edit-v1.json`.
+`coax/web/tool.sh metaverse/engine/tools/world-edit-profile.coax proto/world/edit-v1.json`.
 
 ## An edit
 
@@ -45,7 +45,7 @@ an event, an inverse, and undo and redo walk it.
   live's as a publish made them. Until a cell is edited, a world's tables are
   the ones its build shipped with.
 - The server checks a cell the way a content document is checked
-  (`metaverse-engine/editor/content-edit.coax`): the column takes the value,
+  (`metaverse/engine/editor/content-edit.coax`): the column takes the value,
   the tables' rules hold, the realm reads them, and every placed thing still
   stands where the realm's own check lets it. A refusal is in words.
 - The tables keep the revision they shipped with. A cell edit never changes
@@ -59,13 +59,13 @@ an event, an inverse, and undo and redo walk it.
 
 ### WorldBuilder's world
 
-Code: `apps/metaverse-web/worldbuilder/worldbuilder-world.coax` (#13422, the browser
+Code: `metaverse/web/worldbuilder/worldbuilder-world.coax` (#13422, the browser
 editor's E13).
 
 A WorldBuilder world (`/create-world`) is kept in the visitor's browser and
 has no account, so no server holds it and it has no route. The page's own Coax
 checks each edit with this codec and carries it out on the engine's edit log
-(`metaverse-engine/editor/edit.coax`), which keeps its inverse. A batch is
+(`metaverse/engine/editor/edit.coax`), which keeps its inverse. A batch is
 fenced by the world's revision, is taken whole or not at all, and is one step:
 one undo takes it back. Each edit taken, undone or redone moves the revision
 by one. The chat's edits of things, the editor shell's batches and the
@@ -183,8 +183,8 @@ on the realm routes. A realm hidden from the caller is no world to them.
   the rules of [world-scripts-v1.md](world-scripts-v1.md): a row names a
   module the world stores, and one that is new or does more needs the maker's
   yes (`?confirm=HASH`). Anything else is refused in words, at its edit
-  (`metaverse/edit/realm-world.coax`).
-- The realm's page follows its world (`metaverse/edit/realm-page.coax`): it
+  (`metaverse/worlds/edit/realm-world.coax`).
+- The realm's page follows its world (`metaverse/worlds/edit/realm-page.coax`): it
   reads the tables, takes each saved edit from the events, and runs the
   scripts the rows name on its characters. Splice's page does the same.
 - Undo and redo take a batch back as switches, spawns and despawns. It has
@@ -243,7 +243,7 @@ it as `placed THING X Z YAW` lines in that order. The world numbers them by it:
   made realm and 400 m on a hand-built one, and on a made realm at most 64
   things moved, turned, resized or taken away (0109's limit). They are
   `coax/web/api/realm-place-policy.coax` (`#authority`, #13514), asked by
-  `metaverse/edit/realm-world.coax` for each edit in order on the facts of the
+  `metaverse/worlds/edit/realm-world.coax` for each edit in order on the facts of the
   realm's spec (its `role` line, `made 1`, its `moved` and `shaped` lines). Its
   refusals come back in words at the edit. SQL only writes the rows
   (`verse.realm_thing_add`, `verse.realm_thing_mark`, migration 0193).
@@ -261,7 +261,7 @@ realm's page's own UNDO still takes back that page's own saves and placings;
 0111's slot check refuses one a world edit has changed since.
 
 A realm's page follows this world when someone who may edit it opens the page with `?edit`
-(`metaverse/edit/realm-page.coax`, #13478), and the editor shell shows the board and the tools as lists of
+(`metaverse/worlds/edit/realm-page.coax`, #13478), and the editor shell shows the board and the tools as lists of
 switches ([editor-model-v1.md](editor-model-v1.md): `atonce`, `list`, `sw`), and the lore and quest
 of the character the player is by as a card of fields (`chars`, `char`, `cl`, `cq`).
 
@@ -300,7 +300,7 @@ rises. A reader finds where a step begins without a field of its own (#13485):
   as the last one starts with a `seq` that is not above the last one's.
 
 An undo and a redo are saved as edits, so a reader tells them from the steps
-(`metaverse-engine/editor/world-changes.coax`): a redo repeats a step that was
+(`metaverse/engine/editor/world-changes.coax`): a redo repeats a step that was
 undone, edit for edit; an undo is the newest standing step's inverses, last
 first. A step that began before the events a reader holds can't be told.
 
@@ -311,8 +311,8 @@ the dev lane's newest 200 events again each time the revision moves.
 
 ## A page follows the world
 
-Code: `metaverse-engine/editor/world-follow.coax` (what to ask, and what an
-answer is), `metaverse/splice-bots/world.coax` `spw_page_*` (Splice Bots carries a
+Code: `metaverse/engine/editor/world-follow.coax` (what to ask, and what an
+answer is), `metaverse/worlds/splice-bots/world.coax` `spw_page_*` (Splice Bots carries a
 document and each event out).
 
 1. The page opens a lane: dev with `?edit`, else live. It reads the lane's
@@ -333,9 +333,9 @@ document and each event out).
 
 `coax serve` answers `/api/worlds/...` itself, so a page, a second tab, the
 CLI and `coax drive` share one world before anything is deployed. The request
-goes to `metaverse/splice-bots/tools/world-local.coax`: the API's rules
+goes to `metaverse/worlds/splice-bots/tools/world-local.coax`: the API's rules
 (`world-policy.coax`) and Splice Bots' own check, with files under
-`apps/metaverse-web/build/.worlds/` for rows. Everyone on this computer is
+`metaverse/web/build/.worlds/` for rows. Everyone on this computer is
 the admin. A saved write is told to every tab over the live channel
 (`{"kind":"world","id":"splice"}`, inbox kind 614), and each tab asks for the
 new events in its next frame.
@@ -343,7 +343,7 @@ new events in its next frame.
 Check it with two headless tabs:
 
 ```sh
-coax/web/serve.sh apps/metaverse-web --listen 127.0.0.1:9538
+coax/web/serve.sh metaverse/web --listen 127.0.0.1:9538
 coax/web/tool.sh world-tabs http://127.0.0.1:9538
 ```
 
@@ -391,8 +391,8 @@ WorldBuilder's worlds are kept in the browser and have no ID on the server
 ### An agent edits and checks in one session
 
 ```sh
-coax/web/serve.sh apps/metaverse-web --listen 127.0.0.1:9538 --build true
-coax/web/tool.sh drive web apps/metaverse-web /worlds/splice-bots --query edit --live http://127.0.0.1:9538 \
+coax/web/serve.sh metaverse/web --listen 127.0.0.1:9538 --build true
+coax/web/tool.sh drive web metaverse/web /worlds/splice-bots --query edit --live http://127.0.0.1:9538 \
   "world" "place 113 17720 -7060" "where" "why piece-0" "screenshot out.png"
 ```
 

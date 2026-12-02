@@ -4,8 +4,8 @@
   "title": "Context-safe multi-instance native host ABI and GPU budget policy (aethyr.host.v2)",
   "id": "aethyr.host.v2",
   "spec": "docs/desktop/metaverse-viewer-and-gamebuilder-pane-spec.md",
-  "abi_header": "metaverse-engine/host/aethyr-host-v2.h",
-  "codec": "metaverse-engine/host/aethyr-host-v2.coax",
+  "abi_header": "metaverse/engine/host/aethyr-host-v2.h",
+  "codec": "metaverse/engine/host/aethyr-host-v2.coax",
   "limits": {
     "max_instances": 16,
     "min_budget_bytes": 67108864,

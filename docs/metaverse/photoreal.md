@@ -18,15 +18,15 @@ A realm that names `photoreal` draws its world as meshes: a few *parts*
 
 | Piece | What it does | File |
 | --- | --- | --- |
-| Layout | Where the frame's numbers, a record and a material row sit | `metaverse-engine/render/shade/photoreal-layout.coax` |
-| Shaders | The mesh pass, shading, sky, air, film | `metaverse-engine/render/shade/photoreal.coax` |
-| Frame writer | Fills the frame's numbers on the CPU each frame | `metaverse-engine/render/shade/photoreal-frame.coax` |
-| Scene list | Parts and records, written so one draw covers one part | `metaverse-engine/render/shade/photoreal-scene.coax` |
-| Lamps, the lamp field, near lights, lit rooms, the moon, the wind | `pr_light_add`, `pr_lamp_field`, `pr_lights_near`, `pr_lamps_level`, `pr_moon_at`, `pr_frame_wind` | `metaverse-engine/render/shade/photoreal-lights.coax` |
-| Checks that hold the CPU and the shaders together | | `metaverse-engine/render/tests/photoreal-checks.coax` |
+| Layout | Where the frame's numbers, a record and a material row sit | `metaverse/engine/render/shade/photoreal-layout.coax` |
+| Shaders | The mesh pass, shading, sky, air, film | `metaverse/engine/render/shade/photoreal.coax` |
+| Frame writer | Fills the frame's numbers on the CPU each frame | `metaverse/engine/render/shade/photoreal-frame.coax` |
+| Scene list | Parts and records, written so one draw covers one part | `metaverse/engine/render/shade/photoreal-scene.coax` |
+| Lamps, the lamp field, near lights, lit rooms, the moon, the wind | `pr_light_add`, `pr_lamp_field`, `pr_lights_near`, `pr_lamps_level`, `pr_moon_at`, `pr_frame_wind` | `metaverse/engine/render/shade/photoreal-lights.coax` |
+| Checks that hold the CPU and the shaders together | | `metaverse/engine/render/tests/photoreal-checks.coax` |
 
 The parts themselves are made with the architecture kit's pen
-(`metaverse-engine/arch/mesh.coax`, `solid.coax`, `classical.coax`,
+(`metaverse/engine/arch/mesh.coax`, `solid.coax`, `classical.coax`,
 `flora.coax`). Don't write a second mesh format.
 
 ### Light
@@ -160,8 +160,8 @@ size.
 ### The picture's detail on a slow device
 
 SLAB runs the engine's graphics governor
-(`metaverse-engine/core/quality.coax` through `quality-page.coax`), wired in
-`apps/metaverse-web/slab-quality.coax`. In Automatic, when the frames' long
+(`metaverse/engine/core/quality.coax` through `quality-page.coax`), wired in
+`metaverse/web/slab-quality.coax`. In Automatic, when the frames' long
 average runs over 18.7 ms (about 53 frames a second) for half a second, it
 steps down the engine's ladder of twelve rungs; after five seconds on time it
 steps up one rung, and a rung that fails again waits twice as long. What
@@ -202,7 +202,7 @@ and the air there were wasted work. It saves about a third of the main pass
 
 A material names a pattern (`PR_PATTERN_*`, `photoreal-layout.coax`). The
 patterns for built things are in
-`metaverse-engine/render/shade/photoreal-surfaces.coax`. Each is written to
+`metaverse/engine/render/shade/photoreal-surfaces.coax`. Each is written to
 hold at three distances: a kilometre off, at the face of a wall, and at a
 walker's height. A line, a joint or a hole finer than a pixel fades to its
 share of the pixel (`pr_line`, `pr_band`) or goes (`pr_resolve`), so
@@ -251,7 +251,7 @@ two in five in the evening, an eighth from 2 to 5 in the morning.
 ### SLAB's materials
 
 SLAB makes its materials first, in a fixed order, so the shader can name
-them: `apps/metaverse-web/slab-photo-rows.coax` lists the rows, and content
+them: `metaverse/web/slab-photo-rows.coax` lists the rows, and content
 sets' materials follow `SLAB_M_FIRST_FREE` (24). SLAB uses 23 rows of the 62:
 four facades for the towers, steel and the bridge decks, the poured wall
 (two rows), asphalt, pavers, plaza slabs, the promenade, kerbs, marble,
@@ -286,14 +286,14 @@ corrugated sheet and the stacks' concrete.
 
 ## Add things to SLAB
 
-SLAB's platform comes from its plan (`metaverse/slab-plan.coax`).
-`apps/metaverse-web/slab-photoreal.coax` turns each plan record into
+SLAB's platform comes from its plan (`metaverse/worlds/slab-plan.coax`).
+`metaverse/web/slab-photoreal.coax` turns each plan record into
 placed parts. Everything else that stands on the platform is a *content
 set*: windows and railings, people, vehicles, ships, lights, the
 construction view's objects.
 
 A content set is one new file. It joins the world in
-`apps/metaverse-web/slab-content.coax`, in three calls:
+`metaverse/web/slab-content.coax`, in three calls:
 
 ```
 slab_content_make(ph, pen)     // once: make parts and materials
@@ -303,7 +303,7 @@ slab_content_move(ph, l, w)    // every frame: place what moves
 
 To add a set:
 
-1. Write your file, for example `apps/metaverse-web/slab-lamps.coax`.
+1. Write your file, for example `metaverse/web/slab-lamps.coax`.
 2. In `slab-content.coax`, `#load` it, give `SlabContent` a field for what
    your set keeps, and call your three procedures from the three above.
 
@@ -426,8 +426,8 @@ Limits: 16,384 records in all (`PHOTO_RECORDS`).
 
 ### The detail set
 
-`apps/metaverse-web/slab-content-city.coax` places SLAB's built detail
-from the engine's street and works kits (`metaverse-engine/arch/city.coax`,
+`metaverse/web/slab-content-city.coax` places SLAB's built detail
+from the engine's street and works kits (`metaverse/engine/arch/city.coax`,
 `works.coax`). Every piece follows a rule over the plan's records as they
 are this rebuild, so a resized hull keeps its detail. It reads the deck's
 bounds, height and dock basin from the hull's own records (`city_deck`) and
@@ -451,18 +451,18 @@ and each post calls `night_post` for its light.
 
 ### The gardens
 
-`apps/metaverse-web/slab-content-green.coax` plants the plan's garden
+`metaverse/web/slab-content-green.coax` plants the plan's garden
 records and fills the water:
 
 | Rule | What it places |
 | --- | --- |
-| Groves and avenues | Stone pines, cypresses and olives from the engine's layered trees (`metaverse-engine/arch/flora.coax`), each swaying in the wind; hedges, shrubs and flower beds; a gravel court |
+| Groves and avenues | Stone pines, cypresses and olives from the engine's layered trees (`metaverse/engine/arch/flora.coax`), each swaying in the wind; hedges, shrubs and flower beds; a gravel court |
 | The canal and pools | A still-water sheet over a dark floor (`PR_PATTERN_WATER`: the sky and the temples mirrored, a faint caustic net), inside a stone rim |
 | The fountain | Its bowls, and a jet: `green_jet` finds the fountain's record and the water set throws a burst every 0.25 s at 7 m/s into the spray ring, so the jet stands about 2 m and falls back in the wind |
 
 ### The night set
 
-`apps/metaverse-web/slab-content-night.coax` lights the platform by rule
+`metaverse/web/slab-content-night.coax` lights the platform by rule
 over the plan:
 
 | Rule | What it places |
@@ -480,14 +480,14 @@ its own posts on a 25 m grid of the open deck instead.
 
 ### The construction view
 
-`apps/metaverse-web/slab-build-draw.coax` is the content set of SLAB's
+`metaverse/web/slab-build-draw.coax` is the content set of SLAB's
 build view (`?view=build`). It draws every body of the build simulation's
-view of the day (`metaverse/slab-build-view.coax`) as moving records, with
+view of the day (`metaverse/worlds/slab-build-view.coax`) as moving records, with
 `pr_free` so they stand in the world's frame, not the hull's: the yard's
 apron, cells, gates, cranes, trucks and lights; caissons as far as they are
 cast; tow pieces split into their caissons; tugs and people from
 `traffic.coax`, barges, cranes, slipform decks, bars and mats from the
-engine's site kit (`metaverse-engine/arch/site.coax`); the lines as short
+engine's site kit (`metaverse/engine/arch/site.coax`); the lines as short
 segments; and the upper structure bay by bay. The city comes from the
 plan's own records as each module lands. The drawing keeps a floating
 origin, fixed for each shot of the film at its subject, so the yard 87 km
@@ -496,7 +496,7 @@ whatever the realm's style.
 
 By night (`?view=build&hour=22`: `?hour=` holds the build view's hour,
 which the film sets otherwise) the work goes on under lights. Each part's
-lamps come from the engine's lights kit (`metaverse-engine/arch/lights.coax`):
+lamps come from the engine's lights kit (`metaverse/engine/arch/lights.coax`):
 the yard's floodlight masts and batching plant and every tower crane's top
 throw pools; the cranes carry red obstacle lights where they stand over
 45 m; the buoys flash green and red; tugs show their masthead, side, stern
@@ -517,17 +517,17 @@ own:
 
 | You need | Use | Where |
 | --- | --- | --- |
-| A ship, a truck, a forklift, a cart, a helicopter and its rotors, a person at a distance, a bird | `traffic_ship(pen, look, TRAFFIC_SUPPLY)` and the rest: each answers a part, front along +x, standing on y 0 (a ship's waterline) | `metaverse-engine/arch/traffic.coax` |
-| A ship that rides the sea | Sample the sea's height at the nine places `traffic_ride_at` gives, pass them to `traffic_ride`, and give its heave to the record's height and its pitch and roll to `pr_lean` | `metaverse-engine/arch/traffic.coax` |
-| A walking figure up close | `pr_figure`: the engine's person skeleton and walk (`anim/figure.coax`), drawn as 21 records, one a bone | `metaverse-engine/render/shade/photoreal-life.coax` |
-| A flag in the wind, a flying bird, a turning rotor | `pr_flag` (12 records), `pr_bird` (3), `pr_rotors` (2) | `metaverse-engine/render/shade/photoreal-life.coax` |
-| Where a mover is at a time, with no state kept | `tt_run` on a lane with a wait at each point, then `tt_place` and `tt_heading` | `metaverse-engine/world/timetable.coax` |
+| A ship, a truck, a forklift, a cart, a helicopter and its rotors, a person at a distance, a bird | `traffic_ship(pen, look, TRAFFIC_SUPPLY)` and the rest: each answers a part, front along +x, standing on y 0 (a ship's waterline) | `metaverse/engine/arch/traffic.coax` |
+| A ship that rides the sea | Sample the sea's height at the nine places `traffic_ride_at` gives, pass them to `traffic_ride`, and give its heave to the record's height and its pitch and roll to `pr_lean` | `metaverse/engine/arch/traffic.coax` |
+| A walking figure up close | `pr_figure`: the engine's person skeleton and walk (`anim/figure.coax`), drawn as 21 records, one a bone | `metaverse/engine/render/shade/photoreal-life.coax` |
+| A flag in the wind, a flying bird, a turning rotor | `pr_flag` (12 records), `pr_bird` (3), `pr_rotors` (2) | `metaverse/engine/render/shade/photoreal-life.coax` |
+| Where a mover is at a time, with no state kept | `tt_run` on a lane with a wait at each point, then `tt_place` and `tt_heading` | `metaverse/engine/world/timetable.coax` |
 
 A timetable is a function of the time alone: every visitor sees the same
 mover in the same place, and a picture at a fixed time is repeatable.
 Movers do not see each other, so space them in time.
 
-SLAB's set is `apps/metaverse-web/slab-content-life.coax` (issue #13687).
+SLAB's set is `metaverse/web/slab-content-life.coax` (issue #13687).
 Its routes come from the plan's records by rule, on each rebuild: two
 promenade loops inside the parapet, sidewalk runs down every street where
 the deck is clear for 60 m or more, street loops that stop at every
@@ -546,7 +546,7 @@ because the list runs twice. It draws, at most:
 | Flags | 6 | 6 |
 | Ships (supply ship, tug, bulk carrier) and the helicopter | 4 | 4 |
 
-Ships are built in `metaverse-engine/arch/traffic.coax` with rounded hull
+Ships are built in `metaverse/engine/arch/traffic.coax` with rounded hull
 sections, a red bottom and black boot-top, a white house with rows of
 windows, rails, a mast with radar, banded funnels, cranes with wires,
 lifeboats and anchors. Their lights, and the vehicles' and the
@@ -564,8 +564,8 @@ float holds the roll. The shader leans its normal with it.
 ### Check it
 
 ```
-coax/bin/coax test apps/metaverse-web/slab.coax --only "photoreal"
-coax/remote/remote.sh run -- coax/web/wasm.sh apps/metaverse-web/slab.coax apps/metaverse-web/slab-face.c apps/metaverse-web/build/slab.wasm
+coax/bin/coax test metaverse/web/slab.coax --only "photoreal"
+coax/remote/remote.sh run -- coax/web/wasm.sh metaverse/web/slab.coax metaverse/web/slab-face.c metaverse/web/build/slab.wasm
 coax/web/tool.sh shot "http://127.0.0.1:PORT/worlds/slab?t=20&hud=0" out.png 1440x900 4000
 ```
 
@@ -588,11 +588,11 @@ Two build traps:
 - **A black page with no error is a stale frame plan.** SLAB draws its
   meshes and then its sea in one pass, which the host's frame plan has
   known since November 18 (commit 08dd0c5f85). A worktree whose
-  `apps/metaverse-web/build/frame-plan.wasm` is older draws SLAB black.
+  `metaverse/web/build/frame-plan.wasm` is older draws SLAB black.
   Rebuild it:
 
   ```
-  coax/remote/remote.sh run -- coax/web/wasm.sh metaverse-engine/host/frame-plan-carrier.coax coax/web/frame-plan-face.c apps/metaverse-web/build/frame-plan.wasm
+  coax/remote/remote.sh run -- coax/web/wasm.sh metaverse/engine/host/frame-plan-carrier.coax coax/web/frame-plan-face.c metaverse/web/build/frame-plan.wasm
   ```
 
 ## What SLAB keeps traced
@@ -618,7 +618,7 @@ Two build traps:
 ## What the water reads
 
 In photoreal the sea's surface is lit and shown as the meshes are. Its
-optics (`apps/metaverse-web/gpu/slab-sea.coax`) read the frame's sun and
+optics (`metaverse/web/gpu/slab-sea.coax`) read the frame's sun and
 sky in light's own scale and leave through the frame's film:
 
 | The sea's call | In photoreal it answers with |
@@ -645,7 +645,7 @@ pale ground in the air, and opens up most of the way (the 0.7 of
 `PR_ADAPT`), so the hull's bottom, the pipes and the lines read at 45 m.
 An eye above the water (the section's slot) keeps the air's exposure: the
 slot is the sea round it, seen into. Elsewhere `slab_sky`, `slab_haze` and
-`slab_grade` (`apps/metaverse-web/gpu/slab.coax`) answer with the
+`slab_grade` (`metaverse/web/gpu/slab.coax`) answer with the
 physical sky, air and film, and the uniforms `P_SUNCOL`, `P_ZENITH` and
 `P_HORIZON` hold the sun's and the sky's colours through the same film. The
 painted golden grade (`P_SUNHULL + 3`) is 0.
@@ -661,7 +661,7 @@ grey; a storm or a hurricane is dim, with no lit faces and soft shadow.
 Nothing corrects the frame afterwards.
 
 Anything else that wants light's own scale reads the frame's block at
-`SLAB_PHOTO` (`apps/metaverse-web/gpu/slab-photoreal.coax`):
+`SLAB_PHOTO` (`metaverse/web/gpu/slab-photoreal.coax`):
 
 | Call | Answers |
 | --- | --- |
@@ -689,7 +689,7 @@ draws the screen from them, the depth buffer and the bloom.
   passes (`coaxial_bloom_passes_v1` in `slab-face.c` answers 0), and its
   `slab_bloom_fs` only copies its source.
 - Bind the post pass's six textures in group 1 (`post_light` to
-  `post_lin`, `apps/metaverse-web/gpu/slab.bindings`).
+  `post_lin`, `metaverse/web/gpu/slab.bindings`).
 
 `/worlds/slab?contact=0` leaves contact out, to compare it and to cost it.
 On a laptop's GPU (Apple M-series, headless, the machine under heavy load)
@@ -703,11 +703,11 @@ A realm that wants the style without SLAB's files:
 1. In its shaders, load `photoreal.coax` and write `scene_vs`, `scene_fs`,
    `shadow_vs` and `shadow_fs` over `pr_stand`, `pr_surface`, `pr_shadow`,
    `pr_field`, `pr_environment`, `pr_lit`, `pr_air` and `pr_out`
-   (`apps/metaverse-web/gpu/slab-photoreal.coax` is the example). Call
+   (`metaverse/web/gpu/slab-photoreal.coax` is the example). Call
    `pr_surface` first in the fragment shader: it takes screen derivatives.
 2. Bind the uniforms, then four stores in group 1 (the vertices, the
    records, the materials, the sky field), then the shadow map and its
-   sampler in group 2 (`apps/metaverse-web/gpu/slab.bindings`). Don't name
+   sampler in group 2 (`metaverse/web/gpu/slab.bindings`). Don't name
    a store `mesh` or `frame`: the host gives those names an older layout.
 3. Keep `PR_FLOATS` floats for the frame's block anywhere in its uniforms.
    Each frame call `pr_frame_view`, `pr_frame_pose` (or `pr_frame_no_pose`),
@@ -716,7 +716,7 @@ A realm that wants the style without SLAB's files:
 4. For contact, add the post pass ([Contact](#contact)).
 5. Build its list with `pr_list`, `pr_part`, `pr_list_count`,
    `pr_list_fill` and `pr_list_draws`, and export the draws and stores from
-   its face (`apps/metaverse-web/slab-face.c`).
+   its face (`metaverse/web/slab-face.c`).
 
 The CPU side can't load the shader modules (their vector types collide with
 a page's own). So the frame writer carries the sky and film in scalars, and

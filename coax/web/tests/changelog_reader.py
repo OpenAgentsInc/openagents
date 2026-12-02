@@ -14,12 +14,12 @@ class ChangelogReader(unittest.TestCase):
  def setUpClass(cls):
   cls.temp=tempfile.TemporaryDirectory(prefix='coax-changelog-reader-');cls.addClassCleanup(cls.temp.cleanup)
   cls.work=Path(cls.temp.name);cls.c=cls.work/'reader.c';cls.header=cls.work/'changelog.h'
-  content=(ROOT/'apps/metaverse-web/changelog-content.coax').read_text();kinds=re.search(r'^CC_KIND :: \[CC_BLOCKS\]int\.\[(.*?)\];$',content,re.M)
+  content=(ROOT/'metaverse/web/changelog-content.coax').read_text();kinds=re.search(r'^CC_KIND :: \[CC_BLOCKS\]int\.\[(.*?)\];$',content,re.M)
   assert kinds is not None;cls.first_release=[int(k)for k in kinds[1].split(',')].index(1)
   with cls.c.open('w') as output:
-   subprocess.run([str(COAX),'c','apps/metaverse-web/changelog.coax','--library','--header',str(cls.header)],cwd=ROOT,stdout=output,check=True,timeout=30)
+   subprocess.run([str(COAX),'c','metaverse/web/changelog.coax','--library','--header',str(cls.header)],cwd=ROOT,stdout=output,check=True,timeout=30)
  def test_authored_product_checks(self):
-  result=subprocess.run([str(COAX),'test','apps/metaverse-web/changelog.coax','--only','changelog'],cwd=ROOT,capture_output=True,text=True,timeout=60)
+  result=subprocess.run([str(COAX),'test','metaverse/web/changelog.coax','--only','changelog'],cwd=ROOT,capture_output=True,text=True,timeout=60)
   self.assertEqual(result.returncode,0,result.stdout+result.stderr)
  def native(self,name,flags):
   binary=self.work/name
@@ -34,9 +34,9 @@ class ChangelogReader(unittest.TestCase):
  def test_native_sanitizers(self):
   self.native('sanitized',['-O1','-g','-fsanitize=address,undefined','-fno-omit-frame-pointer'])
  def test_actual_wasm_abi(self):
-  wasm=Path(os.environ.get('COAX_CHANGELOG_WASM',ROOT/'apps/metaverse-web/build/changelog.wasm')).resolve()
+  wasm=Path(os.environ.get('COAX_CHANGELOG_WASM',ROOT/'metaverse/web/build/changelog.wasm')).resolve()
   if not wasm.is_file():
-   subprocess.run(['coax/web/wasm.sh','apps/metaverse-web/changelog.coax','apps/metaverse-web/changelog-face.c',str(wasm)],cwd=ROOT,check=True,timeout=180)
+   subprocess.run(['coax/web/wasm.sh','metaverse/web/changelog.coax','metaverse/web/changelog-face.c',str(wasm)],cwd=ROOT,check=True,timeout=180)
   result=subprocess.run(['node','coax/web/tests/changelog_reader_wasm.cjs',str(wasm),'coax/CHANGELOG.md',str(self.first_release)],cwd=ROOT,capture_output=True,text=True,timeout=60)
   self.assertEqual(result.returncode,0,result.stdout+result.stderr);record=json.loads(result.stdout);self.assertEqual(record['frames'],16);self.assertTrue(record['guard_bytes']);self.assertTrue(record['finite_geometry'])
   print('wasm: '+result.stdout.strip(),flush=True)

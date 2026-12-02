@@ -1,7 +1,7 @@
 # Everglade content numbers v1
 
 GitHub #13286. Profile: `proto/verse/everglade-content-ids-v1.json`. Codec:
-`everglade/model/content-ids.coax`. Check:
+`metaverse/everglade/model/content-ids.coax`. Check:
 
 ```sh
 coax/web/tool.sh coax/web/room/content-profile.coax proto/verse/everglade-content-ids-v1.json
@@ -16,13 +16,13 @@ the number means and is how code finds it.
 
 | Kind | Key | Where the number goes |
 | --- | --- | --- |
-| `ability` | `ability/CLASS/SLUG`, or `ability/CLASS/spell/SPELL` | `SLOT` in the `C` and `e cast` frames (`everglade/shared/class-kit.coax`, `xk_wire`) |
+| `ability` | `ability/CLASS/SLUG`, or `ability/CLASS/spell/SPELL` | `SLOT` in the `C` and `e cast` frames (`metaverse/everglade/shared/class-kit.coax`, `xk_wire`) |
 | `spell` | `spell/ID`, the SRD source's ID | `SPELL` in a rules event, and in the cast frames' catalog |
 | `creature` | `monster/ID`, the stat block's ID | A stat block: a spawn's template, a Wild Shape or Shapechange form |
 | `item` | `item/ID` | The item ledger's `kind`. No rows yet: #13291 adds the first |
 | `spawn` | `everglade2/GROUP/NAME` | `M` in the `h2` and `h3` creature frames |
 
-Typed numbers are in `metaverse-engine/core/ids.coax`: `AbilityId`, `SpellId`, `TemplateId`,
+Typed numbers are in `metaverse/engine/core/ids.coax`: `AbilityId`, `SpellId`, `TemplateId`,
 `ItemKindId` and `SpawnId`.
 
 ## The rules
@@ -45,10 +45,10 @@ Typed numbers are in `metaverse-engine/core/ids.coax`: `AbilityId`, `SpellId`, `
 ## Add content
 
 1. Add the row at the end of its kind in `CONTENT`
-   (`everglade/model/content-ids.coax`) with the next unused number, and the
+   (`metaverse/everglade/model/content-ids.coax`) with the next unused number, and the
    same row in the profile's `ids`.
 2. Run the check. It prints the new hash. Set `CONTENT_HASH`, the profile's
-   `hash` and `WIRE_CONTENT_IDS` (`everglade/shared/everglade-wire.coax`) to it.
+   `hash` and `WIRE_CONTENT_IDS` (`metaverse/everglade/shared/everglade-wire.coax`) to it.
 3. Raise `WIRE_CONTENT` only when an older page and a newer room must not
    meet, for example when a row's meaning changes. A row that is only added
    needs no new pin, because an older build never sends it.

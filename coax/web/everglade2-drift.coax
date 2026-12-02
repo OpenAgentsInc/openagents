@@ -12,7 +12,7 @@
 //   your own corrections (A)   the room's re-runs that moved A more than 5 cm: at most DD_FIX_RATE a
 //                              second; none over DD_FIX_MOST mm (e2_probe 46, 47)
 //   the others as drawn (B)    how far B draws A from where the room's rows put A at the moment B
-//                              draws (e2_probe 200 and 1200 on, everglade/client/net.coax
+//                              draws (e2_probe 200 and 1200 on, metaverse/everglade/client/net.coax
 //                              e2n_drift_probe): the 95th percentile and the most, against the cell's
 //                              bounds (dd_bound)
 // and that the walk was real: A went DD_WALK_MM at least and B judged DD_FRAMES frames.

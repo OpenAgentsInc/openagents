@@ -3,7 +3,7 @@
 > **Status: unimplemented — design draft.** In the OpenAgents Metaverse Engine's space games today
 > every ship and AI reads authoritative positions directly (Belt 2200's
 > tactical layer, `tac_nearest_enemy` and `tac_lead` in
-> [`apps/metaverse-web/belt/belt-tactical.coax`](../../apps/metaverse-web/belt/belt-tactical.coax)).
+> [`metaverse/web/belt/belt-tactical.coax`](../../metaverse/web/belt/belt-tactical.coax)).
 > This chapter plans truth, signals, measurements and tracks as separate
 > data. Nothing here runs yet.
 
@@ -55,8 +55,8 @@ world to an agent; it has no accessor for truth.
 
 Belt 2200's tactical combat (`Tac`, `TacUnit`, `tac_step`,
 `tac_nearest_enemy`, `tac_lead` in
-[`apps/metaverse-web/belt/belt-tactical.coax`](../../apps/metaverse-web/belt/belt-tactical.coax))
-targets and leads from current positions. [`metaverse-engine/physics/orbit.coax`](../../metaverse-engine/physics/orbit.coax)
+[`metaverse/web/belt/belt-tactical.coax`](../../metaverse/web/belt/belt-tactical.coax))
+targets and leads from current positions. [`metaverse/engine/physics/orbit.coax`](../../metaverse/engine/physics/orbit.coax)
 gives geometric states only. Psionic's game-decision path
 ([`docs/metaverse/pylon-guard-decisions.md`](../../docs/metaverse/pylon-guard-decisions.md))
 already passes typed context rather than raw state to a model, the pattern
@@ -64,12 +64,12 @@ this chapter generalizes.
 
 ## What it builds
 
-- `metaverse-engine/space/signals.coax`: emission events, light-time and aberration
+- `metaverse/engine/space/signals.coax`: emission events, light-time and aberration
   solutions using chapter 39's corrections.
-- `metaverse-engine/space/sensors.coax`: detection models with declared parameters.
-- `metaverse-engine/space/tracks.coax`: the filter, uncertainty growth, and stamped
+- `metaverse/engine/space/sensors.coax`: detection models with declared parameters.
+- `metaverse/engine/space/tracks.coax`: the filter, uncertainty growth, and stamped
   observations.
-- `metaverse-engine/space/observe.coax`: the observation interface agents use.
+- `metaverse/engine/space/observe.coax`: the observation interface agents use.
 
 ## Acceptance checks and oracles
 

@@ -2,10 +2,10 @@
  "profile": "realm-result-v1",
  "version": 1,
  "title": "One result for every realm operation v1 (realm.result.v1)",
- "check": "coax/web/tool.sh metaverse-engine/tools/op-result-profile.coax proto/world/result-v1.json",
+ "check": "coax/web/tool.sh metaverse/engine/tools/op-result-profile.coax proto/world/result-v1.json",
  "spec": "docs/protocol/realm-result-v1.md",
  "schema": "realm.result.v1",
- "about": "What the CLI, the realm_* MCP tools, coax drive and the editor's agent strip answer after an operation (GitHub #13436): done with the new revision, running with a job, needs approval, a dry run with its level, refused with a diagnostic code and whether a retry can help, or unknown when no answer came. Every result names the realm, the revision, the build and the page it touched (#13437). metaverse-engine/editor/op-result.coax writes and reads it and is the one list of the codes.",
+ "about": "What the CLI, the realm_* MCP tools, coax drive and the editor's agent strip answer after an operation (GitHub #13436): done with the new revision, running with a job, needs approval, a dry run with its level, refused with a diagnostic code and whether a retry can help, or unknown when no answer came. Every result names the realm, the revision, the build and the page it touched (#13437). metaverse/engine/editor/op-result.coax writes and reads it and is the one list of the codes.",
  "states": [
   "done",
   "running",

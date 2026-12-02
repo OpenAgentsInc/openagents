@@ -11,9 +11,9 @@ import unittest
 from urllib.parse import urljoin
 
 ROOT = Path(__file__).resolve().parents[3]
-APP = ROOT / "apps/metaverse-web"
+APP = ROOT / "metaverse/web"
 SOURCE_URL = "https://github.com/OpenAgentsInc/openagents/blob/main/coax/CHANGELOG.md"
-OUTPUTS = ["apps/metaverse-web/changelog-content.coax", "apps/metaverse-web/coax/changelog/index.html", "apps/metaverse-web/coax/changelog/index.md"]
+OUTPUTS = ["metaverse/web/changelog-content.coax", "metaverse/web/coax/changelog/index.html", "metaverse/web/coax/changelog/index.md"]
 
 
 def display(text):

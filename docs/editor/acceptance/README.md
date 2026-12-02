@@ -10,7 +10,7 @@ not hold.
    sources and rebuild them:
 
    ```sh
-   coax/web/serve.sh apps/metaverse-web --listen 127.0.0.1:9538
+   coax/web/serve.sh metaverse/web --listen 127.0.0.1:9538
    ```
 
    This one command also starts the local API behind the server (#13463):
@@ -27,11 +27,11 @@ not hold.
    development mode, which is what tells the server which sources to watch:
 
    ```sh
-   (cd apps/metaverse-web && COAXIAL_MODE=dev ../../coax/web/wasm.sh \
-     ../../metaverse/splice-bots/splice-bots.coax ../../metaverse/splice-bots/splice-face.c \
+   (cd metaverse/web && COAXIAL_MODE=dev ../../coax/web/wasm.sh \
+     ../../metaverse/worlds/splice-bots/splice-bots.coax ../../metaverse/worlds/splice-bots/splice-face.c \
      build/splice-bots.wasm animelab-style.coax)
    COAXIAL_MODE=dev coax/web/tool.sh coax/web/wgsl-module.coax --site
-   coax/web/serve.sh apps/metaverse-web --listen 127.0.0.1:9538 --build true
+   coax/web/serve.sh metaverse/web --listen 127.0.0.1:9538 --build true
    ```
 
    The first steps use the command line, so build it too:
@@ -42,7 +42,7 @@ not hold.
    second run on the same server finds the first run's pieces and fails.
    (With `--api PORT` the world is in that API's database instead. With
    `OA_SERVE_NO_API=1` it is in the files named `splice.*` in
-   `apps/metaverse-web/build/.worlds/`: delete them.) Run the pass once it
+   `metaverse/web/build/.worlds/`: delete them.) Run the pass once it
    says `engine rebuilt`: a save from the Code pane starts its module's
    rebuild at once, even while the first compiler check is still slow
    (#13464).
@@ -50,13 +50,13 @@ not hold.
 3. Run the pass:
 
    ```sh
-   coax/web/tool.sh drive web apps/metaverse-web /worlds/splice-bots \
+   coax/web/tool.sh drive web metaverse/web /worlds/splice-bots \
      --query "edit&stage=5" --size 1280x800 --live http://127.0.0.1:9538 \
      --ops docs/editor/acceptance/editor-run.ops
    ```
 
 The run exits 0 when every step holds: 98 operations, about a minute. It
-leaves a picture in `apps/metaverse-web/build/`: `editor-run.png`.
+leaves a picture in `metaverse/web/build/`: `editor-run.png`.
 
 The scene stands in a frame: the canvas is the part of the window between the
 strip, the site's side on the left and the editor's side on the right (and the agent's pane while it is open). Taps and
@@ -66,10 +66,10 @@ canvas's corner and says where that corner is. The game starts with Enter and
 holds the pointer to look round; `type - key Escape` lets go of it, as the
 browser's own Escape does, so the panes take presses again.
 
-The code steps save two of Splice Bots' sources (`metaverse/splice-bots/splice-game.coax`
+The code steps save two of Splice Bots' sources (`metaverse/worlds/splice-bots/splice-game.coax`
 and `gpu/splice-bots.coax`) and then save them back as they were. If the run stops
-between the two saves, `git diff metaverse/splice-bots` shows the one changed
-number; put it back with `git checkout -- metaverse/splice-bots`.
+between the two saves, `git diff metaverse/worlds/splice-bots` shows the one changed
+number; put it back with `git checkout -- metaverse/worlds/splice-bots`.
 
 ## WorldBuilder
 
@@ -77,7 +77,7 @@ A second pass runs the same shell on WorldBuilder (E13, #13422). It needs no
 empty world first: the driver's browser keeps none.
 
 ```sh
-coax/web/tool.sh drive web apps/metaverse-web /create-world \
+coax/web/tool.sh drive web metaverse/web /create-world \
   --query edit --size 1280x800 --live http://127.0.0.1:9538 \
   --ops docs/editor/acceptance/worldbuilder-run.ops
 ```
@@ -86,7 +86,7 @@ It adds a cottage at a tapped point, picks it in the world, moves, turns and
 sizes it with the gizmos, undoes and redoes, removes it and brings it back,
 then raises a hill and paints sand with the land's brush. Each edit of a thing
 must be one revision; a stroke must be one undo step. It leaves
-`worldbuilder-run.png` in `apps/metaverse-web/build/`. On the build this was
+`worldbuilder-run.png` in `metaverse/web/build/`. On the build this was
 written against every edit showed in the frame it was made in: the page
 checks its own world, so nothing waits on a server.
 
@@ -99,7 +99,7 @@ A third pass sets the foes' plans (#13466). Start from an empty world, as for
 the first pass, then:
 
 ```sh
-coax/web/tool.sh drive web apps/metaverse-web /worlds/splice-bots \
+coax/web/tool.sh drive web metaverse/web /worlds/splice-bots \
   --query "edit&stage=5" --size 1280x800 --live http://127.0.0.1:9538 \
   --ops docs/editor/acceptance/foes-run.ops
 ```
@@ -109,7 +109,7 @@ robots to guard the tunnel mouth and a raider to patrol, picks an actor,
 simulates, sets dawn, and undoes the eight edits. Each edit verb fails the run
 unless the world takes it and the page stands at its revision. It leaves
 `foes-dusk.png`, `foes-simulate.png` and `foes-dawn.png` in
-`apps/metaverse-web/build/`.
+`metaverse/web/build/`.
 
 It runs on the agent clock: it waits with `clock until` for the page to
 reach its world's first revision from the dev server. Start it after the
@@ -123,7 +123,7 @@ A pass through the title, the creation screen and the start of play
 driver's own), so no character or run is kept:
 
 ```sh
-coax/web/tool.sh drive web apps/metaverse-web /worlds/splice-bots \
+coax/web/tool.sh drive web metaverse/web /worlds/splice-bots \
   --size 1280x720 --live http://127.0.0.1:9538 \
   --real-time --ops docs/editor/acceptance/splice-front-run.ops
 ```
@@ -135,7 +135,7 @@ CHARACTER. `state` shows each step's mode (0 the title, 7 the
 character, 8 the credits, 1 play), the character's changes and its walk
 poses. It leaves `splice-front-title.png`, `splice-front-credits.png`,
 `splice-front-character.png`, `splice-front-play.png` and
-`splice-front-walk.png` in `apps/metaverse-web/build/`.
+`splice-front-walk.png` in `metaverse/web/build/`.
 
 ## Foes in the agent pane
 
@@ -143,7 +143,7 @@ A fourth pass sends the same request through the editor's agent pane
 (#13466, #13465), with Claude Code chosen in the agent menu on Haiku 5.5:
 
 ```sh
-coax/web/tool.sh drive web apps/metaverse-web /worlds/splice-bots \
+coax/web/tool.sh drive web metaverse/web /worlds/splice-bots \
   --query "edit=agent" --size 1600x900 --live http://127.0.0.1:9538 \
   --real-time --ops docs/editor/acceptance/foes-pane-run.ops
 ```
@@ -154,7 +154,7 @@ no model or Coder runs. The agent's reply shows in the pane. The drive's edit
 verbs stand in for the agent's realm tools, and each one fails the run unless
 the open editor reaches its revision. The pass then undoes its seven edits.
 It leaves `foes-pane-turn.png` and `foes-pane-dusk.png` in
-`apps/metaverse-web/build/`.
+`metaverse/web/build/`.
 
 For the real turn, start the server with `coax/web/serve.sh`, open the same
 page and send the prompt. Coder gives Claude Code's realm tools this
@@ -169,8 +169,8 @@ like this, on a port of its own, from an empty world:
 
 ```sh
 OA_SCRIPT_JOB=$PWD/coax/web/script-job.sh \
-  coax/web/serve.sh apps/metaverse-web --listen 127.0.0.1:9644
-coax/web/tool.sh drive web apps/metaverse-web /worlds/splice \
+  coax/web/serve.sh metaverse/web --listen 127.0.0.1:9644
+coax/web/tool.sh drive web metaverse/web /worlds/splice \
   --query "edit&stage=5" --size 1280x800 --live http://127.0.0.1:9644 \
   --ops docs/editor/acceptance/scripts-run.ops
 ```
@@ -180,7 +180,7 @@ revision), and waits until the script's calls rise with none failed. Then it
 changes one number in the source, builds and runs again with no reload (one
 more revision, the same row), checks that the calls keep rising, and stops the
 script. It leaves `scripts-run.png` and `scripts-swap.png` in
-`apps/metaverse-web/build/`.
+`metaverse/web/build/`.
 
 ## Scripts in your own realm
 
@@ -191,7 +191,7 @@ in through the page, so the account is new and holds no role.
 
 ```sh
 OA_SCRIPT_JOB=$PWD/coax/web/script-job.sh \
-  coax/web/serve.sh apps/metaverse-web --listen 127.0.0.1:9644 --fresh
+  coax/web/serve.sh metaverse/web --listen 127.0.0.1:9644 --fresh
 ORIGIN=http://127.0.0.1:9644 SIGN=WORK/sign bun docs/editor/acceptance/realm-scripts-run.ts
 ```
 
@@ -202,7 +202,7 @@ script. It builds the starter (`my-greeter`) and presses Run, which asks
 first because the script is new. It then presses Run with these and waits
 until the row reaches the page and the character walks to within 2.5 m of
 you. It leaves `realm-scripts-asked.png` and `realm-scripts-run.png` in
-`apps/metaverse-web/build/`.
+`metaverse/web/build/`.
 
 A dev server has no page at `/worlds/SLUG`, since production writes that page
 to the site's bucket. A made realm opens at `/worlds/built#SLUG` there. The app
@@ -215,7 +215,7 @@ Placing as world edits (#13506), as a maker who is no admin. Like the scripts
 run, it logs a new Nostr key in through the page (`realm-places-run.ts`).
 
 ```sh
-coax/web/serve.sh apps/metaverse-web --listen 127.0.0.1:9645 --fresh
+coax/web/serve.sh metaverse/web --listen 127.0.0.1:9645 --fresh
 ORIGIN=http://127.0.0.1:9645 SIGN=WORK/sign bun docs/editor/acceptance/realm-places-run.ts
 ```
 
@@ -225,7 +225,7 @@ spec has `placed crate`. It selects No. 1 and presses Remove, and checks that
 the spec keeps the crate and marks it `shaped placed:0 0 100 1` (gone). Undo
 brings it back exactly, Redo takes it away again, and a second crate is No. 2,
 so no ID shifts. It leaves `realm-places-added.png` and
-`realm-places-removed.png` in `apps/metaverse-web/build/`.
+`realm-places-removed.png` in `metaverse/web/build/`.
 
 ## What it checks
 

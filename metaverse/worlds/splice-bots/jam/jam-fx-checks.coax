@@ -1,0 +1,135 @@
+// The jam's jump course on the game (jam-fx.coax; #13653), on a small catalog written here: the farm with a
+// player start, a 1.0 m plateau and a 2.6 m one with a pickup on each, and the Greek quarter as its own map with
+// one block. No game content is in it; the real pack's course is metaverse/worlds/splice-bots/tools/jam-run-check.coax's.
+// splice-game.coax loads this file with `#load ... #test;`.
+//   coax/bin/coax test metaverse/worlds/splice-bots/splice-bots.coax --only "jam fx"
+SJF_CATALOG :: "world 1 jam-fx-test\ntitle Jam fx test\nmap 0 /Game/SpliceBots/World/Maps/L_SolarFarm\nmap 1 /Game/SpliceBots/World/Maps/L_SolarFarm_GreekQuarter\nmat 0 0.5 0.5 0.5 1 -1 0\nM s0 0 36 0 -0.5 -0.5 -0.5 0.5 0.5 0.5\nspawn 0 -800 0 -105 0\nspawn 1 -800 0 -105 0\nfall 0 -50\nfall 1 -50\nP 0 0 0 -13 -2 0 0 0 1 -790 1.55 -120 1 1 1 SpliceFarmPickup_1/Mesh\nP 0 0 0 -13 -2 0 0 0 1 -770 3.15 -120 1 1 1 SpliceFarmPickup_2/Mesh\ncol 0 box -791.5 0 -121.5 -788.5 1 -118.5 StaticMeshActor_1/C\ncol 0 box -773 0 -123 -767 2.6 -117 StaticMeshActor_2/C\ncol 1 box -812 0 -92 -808 1.2 -88 StaticMeshActor_3/C\n";
+
+sjf_start :: (g: [] SpGame, s: [] SjStore) {
+  #assert sj_load(s, SJF_CATALOG);
+  g_reset(g); if g[0].layer[0].st[0].n == 0 { _ := spw_shipped(g); }
+  sj_bind(g, s); g_reset(g);
+  #assert g_key(g, -2, true) && g_key(g, -2, true) && g[0].mode == M_PLAY && sjx_on(g);
+}
+sjf_hop :: (g: [] SpGame, tx: f32, tz: f32, secs: f32) {
+  k := [1] SpKeys.[SpKeys.{}];
+  for i: 0..<cast(int) (secs / 0.02) { _ := g_key(g, ' ', i % 30 < 15); if sp_keys_toward(g, k[..], tx, tz, 0.02) < 0.5 { break; } }
+  sp_keys_free(g); _ := g_key(g, ' ', false); for i: 0..<40 { g_step(g, 0.02); }
+}
+
+#test "jam fx: she jumps onto a plateau and takes its pickup there; one on a 2.6 m plateau is not hers from the ground, nor Digger's" #steps 3000000000 #traversal 1000000000 {
+  s := [1] SjStore.[SjStore.{}]; g := [1] SpGame.[SpGame.{}];
+  sjf_start(g[..], s[..]);
+  #assert g[0].jr[0].map[SJ_GREEK] == 1 && g[0].jw_on[SJ_GREEK] && s[0].cols[SJ_GREEK].nw == 1;
+  x := g[0].jx[0]; #assert x.pick_n == 2;
+  // the high one: Digger beside it on the ground and she at its foot, a step after another: neither takes it
+  g[0].px = -774; g[0].pz = -120; g[0].bot_x = -774.5; g[0].bot_z = -121;
+  for i: 0..<20 { g[0].bot_x = -774.5; g[0].bot_z = -121; g_step(g[..], 0.02); }
+  #assert !g[0].jx[0].pick_taken[1] && sj_feet(g[..]) < 0.1;
+  // the low one: up onto its plateau with Space and W, standing on its top, and it is hers
+  g[0].px = -790; g[0].pz = -126; g[0].yaw = PI; g_bot_home(g[..]);
+  sjf_hop(g[..], -790, -120, 3);
+  #assert dist2(g[0].px, g[0].pz, -790, -120) < 1.6;
+  #assert sj_feet(g[..]) > 0.5;
+  #assert abs(sj_feet(g[..]) - 1.0) < 0.05;
+  #assert g[0].jx[0].pick_taken[0];
+  #assert sjx_count(g[..], g[0].jx[0].pick_item[0]) >= 1;
+  // the Greek quarter's block is a floor she stands on
+  g[0].px = -810; g[0].pz = -96; g[0].yaw = PI;
+  sjf_hop(g[..], -810, -90, 3);
+  #assert abs(sj_feet(g[..]) - 1.2) < 0.05;
+}
+
+// Space held for n steps of 0.02 s (or let go), and her highest feet over them.
+sjf_space :: (g: [] SpGame, down: bool, n: int) -> f32 {
+  top := sj_feet(g); _ := g_key(g, ' ', down);
+  for i: 0..<n { g_step(g, 0.02); top = hi(top, sj_feet(g)); }
+  return top;
+}
+
+#test "jam fx: the jetpack lies by her start; she takes it, and jump, double jump, hold Space lifts her on its fuel, which refills on the ground" #steps 3000000000 #traversal 1000000000 {
+  s := [1] SjStore.[SjStore.{}]; g := [1] SpGame.[SpGame.{}];
+  sjf_start(g[..], s[..]);
+  // it lies 4.5 m ahead of her farm start and 2.5 m to its right; she has none yet, and holding Space only jumps
+  #assert sjf_fact(g[..], 43) == -80250 && sjf_fact(g[..], 44) == -10050 && sjf_fact(g[..], 40) == 0;
+  g[0].px = -795; g[0].pz = -104;
+  top := sjf_space(g[..], true, 8); top = hi(top, sjf_space(g[..], false, 6)); top = hi(top, sjf_space(g[..], true, 80));
+  _ = sjf_space(g[..], false, 100); _ = sjf_space(g[..], true, 12);
+  #assert g_airborne(g[..]) && g_cam_y(g[..]) < g_feet_y(g[..]) - 0.2;   // a plain jump: the camera rises a third
+  #assert top > 1 && sjf_fact(g[..], 42) == 0;
+  plain := top;
+  _ = sjf_space(g[..], false, 100);
+  // she walks to it and it is hers, its fuel full
+  g[0].px = -802.5; g[0].pz = -101.5; for i: 0..<10 { g_step(g[..], 0.02); }
+  #assert sjf_fact(g[..], 40) == 1 && sjf_fact(g[..], 43) == -1 && sjf_fact(g[..], 41) == 100;
+  // jump, double jump, and hold: it fires, burns, and lifts her far past a double jump's height
+  g[0].px = -795; g[0].pz = -104;
+  _ = sjf_space(g[..], true, 8); _ = sjf_space(g[..], false, 6);
+  _ = sjf_space(g[..], true, 3);
+  #assert sjf_fact(g[..], 42) == 1;
+  top = sjf_space(g[..], true, 150);
+  #assert top > plain + 3 && sjf_fact(g[..], 41) < 70;
+  // the camera follows her whole height while she flies (a jump's rise it follows a third of)
+  #assert g_airborne(g[..]) && g_feet_y(g[..]) > 5 && abs(g_cam_y(g[..]) - g_feet_y(g[..])) < 0.01;
+  // let go: she falls and lands, and its fuel refills
+  _ = sjf_space(g[..], false, 300);
+  #assert sj_feet(g[..]) < 0.1 && sjf_fact(g[..], 42) == 0 && sjf_fact(g[..], 41) == 100;
+}
+
+sjf_has :: (t: string, w: string) -> bool { if w.count > t.count { return false; } for k: 0..<t.count - w.count + 1 { if t[k..<k + w.count] == w { return true; } } return false; }
+sjf_heard :: (g: [] SpGame, o: [] u8) -> string { n := snd_text(g, o); return cast(string) o[0..<n]; }
+
+#test "jam fx: the jam's own sounds play by their names in the jam world: its menus, a pickup, the jetpack, a robot fed, Sniper's drive; the game's own stay quiet there" #steps 3000000000 #traversal 1000000000 {
+  s := [1] SjStore.[SjStore.{}]; g := [1] SpGame.[SpGame.{}]; o: [8192] u8; heard: [8192] u8; hn := 0;
+  #assert sj_load(s[..], SJF_CATALOG);
+  g_reset(g[..]); if g[0].layer[0].st[0].n == 0 { _ := spw_shipped(g[..]); }
+  sj_bind(g[..], s[..]); g_reset(g[..]);
+  g_step(g[..], 0.02); _ = sjf_heard(g[..], o[..]);
+  // the title's menu: the focus down and up, the credits and back, a new run's crew screen, and play
+  _ = g_key(g[..], -7, true); g_step(g[..], 0.02);
+  _ = g_key(g[..], -6, true); g_step(g[..], 0.02);
+  t := sjf_heard(g[..], o[..]); for c: t { heard[hn] = c; hn += 1; }
+  #assert g[0].snd[0].fired[SND_UI_MOVE] == 2;
+  _ = g_key(g[..], -2, true); g_step(g[..], 0.02);
+  #assert g[0].mode == M_CREW;
+  _ = g_key(g[..], -1, true); g_step(g[..], 0.02);
+  #assert g[0].mode == M_TITLE && g[0].snd[0].fired[SND_UI_BACK] == 1;
+  _ = g_key(g[..], -2, true); g_step(g[..], 0.02);
+  _ = g_key(g[..], -2, true); g_step(g[..], 0.02);
+  #assert g[0].mode == M_PLAY && g[0].snd[0].fired[SND_UI_SELECT] == 3;
+  t = sjf_heard(g[..], o[..]); for c: t { heard[hn] = c; hn += 1; }
+  all := cast(string) heard[0..<hn];
+  #assert sjf_has(all, "ui-move 0.350 0\n") && sjf_has(all, "ui-select 0.380 0\n") && sjf_has(all, "ui-back 0.380 0\n");
+  // the jetpack where it lies: the jam's pickup sound
+  g[0].px = -802.5; g[0].pz = -100.5; for i: 0..<5 { g_step(g[..], 0.02); }
+  t = sjf_heard(g[..], o[..]);
+  #assert sjf_fact(g[..], 40) == 1 && sjf_has(t, "sfx-pickup 0.450 0\n") && !sjf_has(t, "\npickup") && t[0] != 'p';
+  // jump, double jump, hold: it ignites and its loop plays while it fires; let go and the loop goes quiet
+  _ = sjf_space(g[..], true, 8); _ = sjf_space(g[..], false, 6); _ = sjf_space(g[..], true, 20);
+  t = sjf_heard(g[..], o[..]);
+  #assert g[0].snd[0].fired[SND_JET_IGNITE] == 1 && sjf_has(t, "jetpack-ignite 0.450 0\n") && sjf_has(t, "~jetpack-loop 0.320 0\n");
+  _ = sjf_space(g[..], false, 200); g[0].snd[0].beds_due = true;
+  t = sjf_heard(g[..], o[..]);
+  #assert sjf_has(t, "~jetpack-loop 0.000 0\n") && !sjf_has(t, "footstep") && !sjf_has(t, "land ");
+  // a robot fed (jam/jam-farm.coax sjx_say): its battery sound
+  sjx_say(g[..], SJX_FED, ""); t = sjf_heard(g[..], o[..]);
+  #assert sjf_has(t, "battery-feed 0.450 0\n");
+  // Sniper's drive: the jam's drive music, and not the game's desert music
+  g[0].mode = M_DRIVE; g_step(g[..], 0.02); g[0].snd[0].beds_due = true;
+  t = sjf_heard(g[..], o[..]);
+  #assert g[0].snd[0].on[SND_DRIVE_MUSIC] && sjf_has(t, "~music-drive 0.320 0\n") && !sjf_has(t, "desert-music");
+  // out of the jam world, the jam's sounds are off like the rest (SND_PLAYS)
+  g[0].jam = false; #assert !snd_plays(g[..], SND_JET_IGNITE) && !snd_plays(g[..], SND_DRIVE_MUSIC) && snd_name(g[..], SND_PICKUP) == "pickup";
+}
+
+#test "jam fx: stage 70 hands her a battery with Digger hurt ahead of her, and the right button feeds him, with the jam's feed sound" #steps 3000000000 #traversal 1000000000 {
+  s := [1] SjStore.[SjStore.{}]; g := [1] SpGame.[SpGame.{}]; o: [4096] u8;
+  sjf_start(g[..], s[..]);
+  g_stage(g[..], SJF_STAGE_FEED); g_step(g[..], 0.02); _ = sjf_heard(g[..], o[..]);
+  #assert g[0].mode == M_PLAY && sjx_count(g[..], ITEM_BATTERY) == 1 && sjx_hold(g[..], ITEM_BATTERY);
+  hp := g[0].dr[0].hp.hp; #assert hp < g[0].dr[0].hp.most;
+  #assert sjx_target(g[..], SJX_USE_REACH, true).kind == SJX_T_DIGGER;
+  g[0].jx[0].button = 2; #assert g_pointer(g[..], 640, 360, 0); _ := g_pointer(g[..], 640, 360, 2); g[0].jx[0].button = 0;
+  #assert sjx_count(g[..], ITEM_BATTERY) == 0 && g[0].jx[0].said == SJX_FED && g[0].dr[0].hp.hp > hp;
+  #assert sjf_has(sjf_heard(g[..], o[..]), "battery-feed 0.450 0\n");
+}

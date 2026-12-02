@@ -20,7 +20,7 @@ WEB_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$WEB_DIR/../.." && pwd)"
 API_DIR="$WEB_DIR/api"
 COAX_BIN="${COAX_BIN:-$REPO_ROOT/coax/bin/coax}"
-APP_DIR="${COAX_WEB_APP_DIR:-$REPO_ROOT/apps/metaverse-web}"
+APP_DIR="${COAX_WEB_APP_DIR:-$REPO_ROOT/metaverse/web}"
 
 effective_env() {
   if [[ -n "${APP_ENV:-}" ]]; then

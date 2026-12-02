@@ -1,7 +1,7 @@
 # Logging in on the web with a passkey
 
 Superseded (#13207): the words account below was built and is now removed.
-`/login` is `apps/metaverse-web/login.coax` (email code, passkey or a Nostr
+`/login` is `metaverse/web/login.coax` (email code, passkey or a Nostr
 key).
 
 Spec, not built yet (2026-10-30). Today `/login` only works with the
@@ -141,7 +141,7 @@ words. Existing phone keys stay linked.
 | BIP-39: entropy to words, words to entropy with checksum, seed (PBKDF2-HMAC-SHA512, 2048 rounds) | `coax/lib/crypto/bip39.coax` with the English list (SHA-256 `2f5eed53…dbda`, the same check as `BIP39.swift`) | Coax |
 | BIP-32 private derivation and NIP-06 | `coax/lib/crypto/bip32.coax`, `coax/lib/nostr/nip06.coax` using the existing secp256k1 code | Coax |
 | NIP-98 event for `/api/auth/key` | `coax/lib/nostr/event_sign.coax` (exists) | Coax |
-| The `/login` page: buttons, words screen, typed words, errors | `apps/metaverse-web/private.coax` page 2 | Coax |
+| The `/login` page: buttons, words screen, typed words, errors | `metaverse/web/private.coax` page 2 | Coax |
 | `POST /api/auth/key`, link kind `link-key`, rate limits | `coax/web/api/private.c`, a migration for linked account keys | C (the API's existing language) |
 | Wiping secrets | entropy, words, seed and key zeroed after use (`coax/lib/crypto/platform/zeroize`) | Coax and C |
 
@@ -206,7 +206,7 @@ doesn't keep it or log it.
    API checks.
 6. `login-page`: the new `/login` with the words screen and the fallbacks,
    plus the headless end-to-end test.
-7. `login-copy`: update `apps/metaverse-web/login/index.md` and the page's
+7. `login-copy`: update `metaverse/web/login/index.md` and the page's
    `<h1>` so they say you can log in with a passkey, your words or the phone
    app.
 
@@ -373,7 +373,7 @@ global ledger, so the page labels it "XP from OpenAgents checks".
 | Checker service: subscribe, rerun on the reference engine, label | `psionic/lib/pylon/checker.coax` plus a host |
 | Referee service: weekly quest, award on check-pass | `psionic/lib/pylon/referee.coax` |
 | `--trainer` and the `13195` link | `psionic/lib/pylon/run.coax`, `scripts/join-pylon.sh` |
-| XP column, `+XP`, owner | `/pylon` page (`apps/metaverse-web/pylon/`) |
+| XP column, `+XP`, owner | `/pylon` page (`metaverse/web/pylon/`) |
 | Level, YOUR PYLONS, CLAIM, SHOW MY LEVEL | `/login` (`private.coax` page 2) |
 
 ### XP tasks, in order (after the login tasks)

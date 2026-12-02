@@ -1,0 +1,1021 @@
+// 5E Lab's shaders (fivelab.coax): build.sh writes metaverse/web/fivelab.wgsl from this
+// with coax/web/wgsl-module.coax (fivelab.module and fivelab.bindings beside it).
+#load "../../../engine/gpu/wgsl.coax";
+#load "../../../engine/gpu/wg-make.coax";
+#load "../../../worlds/style.coax";
+#load "../../../engine/render/sampling.coax";
+#load "glade-frame.coax";   // the glade pages' frame head, a typed block (#13451)
+
+// bg_fs draws one of two views of the battle, as the page picks (V):
+//  - flat: the bare grid of 5-foot squares, every fourth line brighter;
+//  - glade: the same battle in 3D, in the painterly look Everglade has (docs/metaverse/art-styles.md):
+//    a grass clearing ringed with trees under a hazy sky, the grid painted faintly on the grass,
+//    the spells' areas on the ground. It traces each pixel against the glade's few shapes (the
+//    ground and the trees' spheres and capsules, analytically), lights it with the style's soft
+//    toon bands, cool shadows and haze (metaverse/worlds/style.coax), and writes its depth, so the figures
+//    stand in it.
+// The figures are scene_vs/scene_fs: the Quaternius people Everglade's NPCs wear (the realm's pack,
+// metaverse/worlds/tools/people.py's parts), skinned on the GPU from the clips metaverse/everglade/scene/bodies.coax bakes once
+// into the bake store (three rows of four a joint, 65 joints a frame), an instance a part a figure
+// (FivelabObj, the objects store), lit in the glade's bands.
+// Either way the log panel's dark glass goes over it. fx_vs/fx_fs draw the strokes
+// fivelab_frame writes (capsules): the HUD, the text, and in the glade the labels and effects.
+// FivelabU, a uniform block, is read from a []f32 at these offsets (floats):
+//   size 0: width, height, time, fade
+//   grid 4: the flat grid's top-left corner x, y (device px), px per square, 0
+//   cells 8: columns, rows, the view (0 flat, 1 glade), the HUD strip's height (device px)
+//   panel 12: the log panel (x0, y0, x1, y1), device px; zero width is none
+//   eye 16: the camera's eye xyz (m), its focal length (px)
+//   fwd 20: forward xyz, the image centre's x (px)
+//   right 24: right xyz, the image centre's y (px)
+//   up 28: up xyz, 0
+//   sun 32: toward the sun xyz, and 1 for a film (fivelab-film.coax): no grid on the grass, no rings
+//   zones 36: eight, two vec4s each: (x0, z0, x1, z1 m), (1 Entangle, 2 Faerie Fire, 0 none; 0; 0; 0)
+//   bounds 100: the grid's half width and half depth (m), the square (m), how much bigger than 40
+//              by 20 the grid is (the haze thins by as much, so a big field still reads)
+// The frame store (`frame`, a read-only storage buffer at group 0 binding 1, coax/web/host.js), floats:
+//   tokens 0: up to 17408 (fivelab.coax LAB_MAX), a vec4 each: (x, z: m in the glade, squares in the
+//              flat view; 0 for none or 1 + its team + 4 times its state (0 standing, 1 down, 2 dead,
+//              the flat view's only), whose turn just ran 0..1)
+//   squares 69632: the grid's squares (up to 384 by 192), each the token standing nearest its
+//              middle plus 1, 0 none
+FIVELAB_SQUARES :: 69632;
+FIVELAB_ZONES_AT :: 36;
+FIVELAB_BOUNDS :: 100;
+FIVELAB_ZONES :: 8;
+FIVELAB_TREES :: 16;
+
+fivelab_bg_vs :: (i:u32,_iid1:u32)->V4 {
+  p:[3]V2=[3]V2.[v2(-1.0f32,-3.0f32),v2(-1.0f32,1.0f32),v2(3.0f32,1.0f32)];
+  return v4(p[cast(int)i].x,p[cast(int)i].y,0.0f32,1.0f32);
+}
+// How close p is to a square's edge, 1 on it; every fourth line brighter.
+fivelab_lines :: (p:V2,u:[]f32)->f32 {
+  s:f32=fmax(u[6],1.0f32);
+  x:f32=(p.x-u[4])/s;
+  y:f32=(p.y-u[5])/s;
+  dx:f32=abs(fract(x+0.5f32)-0.5f32)*s;
+  dy:f32=abs(fract(y+0.5f32)-0.5f32)*s;
+  line:f32=1.0f32-smoothstep(0.3f32,1.1f32,fmin(dx,dy));
+  mx:f32=abs(fract((x*0.25f32)+0.5f32)-0.5f32)*s*4.0f32;
+  my:f32=abs(fract((y*0.25f32)+0.5f32)-0.5f32)*s*4.0f32;
+  major:f32=1.0f32-smoothstep(0.4f32,1.4f32,fmin(mx,my));
+  return (line*0.6f32)+(major*0.4f32);
+}
+// The flat view's tokens near pixel p: a ring in its side's colour (dimmed down, faint dead), a
+// white one fading round whose turn just ran; a dot when the squares are too small for a ring.
+fivelab_flat_tokens :: (p:V2,c0:V3,u:[]f32,frame:[]f32)->V3 {
+  c:V3=c0;
+  s:f32=fmax(u[6],1.0f32);
+  gx:f32=(p.x-u[4])/s; gy:f32=(p.y-u[5])/s;
+  cx:int=cast(int)floor(gx); cy:int=cast(int)floor(gy);
+  cols:int=cast(int)u[8]; rows:int=cast(int)u[9];
+  r:f32=s*0.34f32;
+  w:f32=fmin(fmax(s*0.06f32,1.0f32),2.6f32);
+  dy:int=-1;
+  while dy<=1 {
+    dx:int=-1;
+    while dx<=1 {
+      x:int=cx+dx; y:int=cy+dy;
+      if ((x>=0)&&(x<cols)&&(y>=0)&&(y<rows)) {
+        who:f32=frame[FIVELAB_SQUARES+(y*cols)+x];
+        if (who>0.5f32) {
+          at:int=(cast(int)who-1)*4;
+          tk:V4=v4(frame[at],frame[at+1],frame[at+2],frame[at+3]);
+          if (tk.z>0.5f32) {
+            code:f32=tk.z-1.0f32;
+            state:f32=floor(code/4.0f32);
+            tm:f32=code-(4.0f32*state);
+            col:V3=v3(0.45f32,0.95f32,0.55f32);
+            if (tm>0.5f32) { col=v3(0.62f32,0.85f32,1.0f32); }
+            if (tm>1.5f32) { col=v3(0.9f32,0.86f32,0.74f32); }
+            a:f32=0.95f32;
+            if (state>0.5f32) { col=v3(0.52f32,0.55f32,0.6f32); a=0.35f32; }
+            if (state>1.5f32) { col=v3(0.28f32,0.3f32,0.34f32); a=0.3f32; }
+            d:f32=wg_length2(v2(p.x-(u[4]+((tk.x+0.5f32)*s)),p.y-(u[5]+((tk.y+0.5f32)*s))));
+            cover:f32=0.0f32;
+            if (r<2.5f32) { cover=1.0f32-smoothstep(fmax(r,0.7f32),fmax(r,0.7f32)+0.8f32,d); }
+            else { cover=1.0f32-smoothstep(w*0.5f32,(w*0.5f32)+1.0f32,abs(d-r)); }
+            c=mix3(c,col,cover*a);
+            if ((tk.w>0.0f32)&&(state<0.5f32)&&(r>=2.5f32)) {
+              rt:f32=r*(1.25f32+((1.0f32-tk.w)*0.24f32));
+              ring:f32=1.0f32-smoothstep(0.7f32,1.7f32,abs(d-rt));
+              c=mix3(c,v3(0.9f32,0.92f32,0.96f32),ring*0.9f32*tk.w);
+            }
+          }
+        }
+      }
+      dx+=1;
+    }
+    dy+=1;
+  }
+  return c;
+}
+fivelab_flat :: (p:V2,u:[]f32,frame:[]f32)->V3 {
+  q:V2=v2((p.x/u[0])-0.5f32,(p.y/u[1])-0.5f32);
+  r:f32=wg_length2(q);
+  c:V3=scale3(v3(0.03f32,0.034f32,0.04f32),1.0f32-fmin(r,1.0f32));
+  gx1:f32=u[4]+(u[8]*u[6]);
+  gy1:f32=u[5]+(u[9]*u[6]);
+  inside:f32=0.18f32;
+  if ((((p.x>=u[4])&&(p.x<=gx1))&&(p.y>=u[5]))&&(p.y<=gy1)) {
+    inside=1.0f32;
+    c=add3(c,v3(0.012f32,0.016f32,0.014f32));
+  }
+  return fivelab_flat_tokens(p,add3(c,scale3(v3(0.2f32,0.23f32,0.22f32),fivelab_lines(p,u)*inside)),u,frame);
+}
+
+// ---- the glade's shapes
+
+// A ray's distance to a sphere, or -1.
+fivelab_sphere :: (ro:V3,rd:V3,c:V3,r:f32)->f32 {
+  oc:V3=sub3(ro,c);
+  b:f32=dot3(oc,rd);
+  k:f32=dot3(oc,oc)-(r*r);
+  h:f32=(b*b)-k;
+  if (h<0.0f32) { return -1.0f32; }
+  t:f32=(-b)-sqrt(h);
+  if (t<0.0f32) { return -1.0f32; }
+  return t;
+}
+// A ray's distance to a capsule from a to b, radius r, or -1.
+fivelab_capsule :: (ro:V3,rd:V3,a:V3,b:V3,r:f32)->f32 {
+  ba:V3=sub3(b,a);
+  oa:V3=sub3(ro,a);
+  baba:f32=dot3(ba,ba);
+  bard:f32=dot3(ba,rd);
+  baoa:f32=dot3(ba,oa);
+  rdoa:f32=dot3(rd,oa);
+  oaoa:f32=dot3(oa,oa);
+  qa:f32=baba-(bard*bard);
+  qb:f32=(baba*rdoa)-(baoa*bard);
+  qc:f32=((baba*oaoa)-(baoa*baoa))-((r*r)*baba);
+  h:f32=(qb*qb)-(qa*qc);
+  if (h<0.0f32) { return -1.0f32; }
+  t:f32=((-qb)-sqrt(h))/fmax(qa,0.000001f32);
+  y:f32=baoa+(t*bard);
+  if ((y>0.0f32)&&(y<baba)) {
+    if (t<0.0f32) { return -1.0f32; }
+    return t;
+  }
+  oc:V3=oa;
+  if (y>=baba) { oc=sub3(ro,b); }
+  b2:f32=dot3(rd,oc);
+  c2:f32=dot3(oc,oc)-(r*r);
+  h2:f32=(b2*b2)-c2;
+  if (h2<0.0f32) { return -1.0f32; }
+  t2:f32=(-b2)-sqrt(h2);
+  if (t2<0.0f32) { return -1.0f32; }
+  return t2;
+}
+fivelab_capsule_n :: (p:V3,a:V3,b:V3)->V3 {
+  ba:V3=sub3(b,a);
+  pa:V3=sub3(p,a);
+  h:f32=saturate(dot3(pa,ba)/fmax(dot3(ba,ba),0.000001f32));
+  return normalize3(sub3(pa,scale3(ba,h)));
+}
+// Where tree i stands: round the clearing, past the grid's corners, a little uneven.
+fivelab_tree :: (i:int,u:[]f32)->V4 {
+  fi:f32=cast(f32)i;
+  a:f32=(fi*0.3926991f32)+(0.35f32*sin(fi*2.3f32));
+  rx:f32=u[FIVELAB_BOUNDS]+5.5f32+(2.5f32*metaverse_style_hash(fi,3.0f32));
+  rz:f32=u[FIVELAB_BOUNDS+1]+5.0f32+(2.5f32*metaverse_style_hash(fi,7.0f32));
+  size:f32=0.8f32+(0.45f32*metaverse_style_hash(fi,11.0f32));
+  return v4(cos(a)*rx,0.0f32,sin(a)*rz,size);
+}
+// What a ray hits first: t (or 1e9), its normal, the material (0 ground, 1 trunk, 2 leaves) and
+// which tree.
+FivelabHit :: struct {t:f32; n:V3; m:f32; who:f32; }
+fivelab_trace :: (ro:V3,rd:V3,u:[]f32,shadow:bool)->FivelabHit {
+  h:FivelabHit;
+  h.t=1000000000.0f32; h.n=v3(0.0f32,1.0f32,0.0f32); h.m=-1.0f32; h.who=-1.0f32;
+  // the ground
+  clear:bool=false;
+  if (rd.y<(-0.0001f32)) {
+    tg:f32=(-ro.y)/rd.y;
+    if (!shadow) {
+      h.t=tg; h.m=0.0f32;
+      // a ray down onto the clearing sees the battle: no tree stands in its way (the trees stay
+      // where they are, round the clearing; one between the eye and the grid is seen through there)
+      g:V3=add3(ro,scale3(rd,tg));
+      clear=(abs(g.x)<(u[FIVELAB_BOUNDS]+1.0f32))&&(abs(g.z)<(u[FIVELAB_BOUNDS+1]+1.0f32));
+    }
+  }
+  if (!clear) {
+    i:int=0;
+    while i<FIVELAB_TREES {
+      tr:V4=fivelab_tree(i,u);
+      k:f32=tr.w;
+      c1:V3=v3(tr.x,4.6f32*k,tr.z);
+      tc:f32=fivelab_sphere(ro,rd,c1,2.7f32*k);
+      if ((tc>0.0f32)&&(tc<h.t)) { h.t=tc; h.n=normalize3(sub3(add3(ro,scale3(rd,tc)),c1)); h.m=2.0f32; h.who=cast(f32)i; }
+      c2:V3=v3(tr.x+(0.9f32*k),6.3f32*k,tr.z-(0.4f32*k));
+      tc2:f32=fivelab_sphere(ro,rd,c2,1.9f32*k);
+      if ((tc2>0.0f32)&&(tc2<h.t)) { h.t=tc2; h.n=normalize3(sub3(add3(ro,scale3(rd,tc2)),c2)); h.m=2.0f32; h.who=cast(f32)i; }
+      ta:V3=v3(tr.x,0.0f32,tr.z);
+      tb:V3=v3(tr.x,3.4f32*k,tr.z);
+      tt:f32=fivelab_capsule(ro,rd,ta,tb,0.32f32*k);
+      if ((tt>0.0f32)&&(tt<h.t)) { h.t=tt; h.n=fivelab_capsule_n(add3(ro,scale3(rd,tt)),ta,tb); h.m=1.0f32; h.who=cast(f32)i; }
+      i+=1;
+    }
+  }
+  return h;
+}
+
+// Bit k of a token's marks.
+fivelab_mark :: (marks:f32,k:f32)->bool {
+  return wg_fmod(floor(marks/wg_exp2(k)),2.0f32)>0.5f32;
+}
+
+// ---- the glade's light (the style's: metaverse/worlds/style.coax)
+
+fivelab_sky :: (rd:V3,sun:V3,t:f32)->V3 {
+  up:f32=fmax(rd.y,0.0f32);
+  st:f32=metaverse_style_sky_t(up);
+  c:V3=mix3(v3(0.78f32,0.84f32,0.86f32),v3(0.32f32,0.52f32,0.84f32),st);
+  halo:f32=metaverse_style_halo(dot3(rd,sun),7.0f32);
+  c=add3(c,scale3(v3(1.0f32,0.86f32,0.62f32),halo*0.45f32));
+  disc:f32=metaverse_style_halo(dot3(rd,sun),900.0f32);
+  c=add3(c,scale3(v3(1.0f32,0.95f32,0.85f32),disc*3.0f32));
+  if (rd.y>0.02f32) {
+    k:f32=300.0f32/rd.y;
+    x:f32=(rd.x*k)+(t*2.0f32);
+    z:f32=rd.z*k;
+    n:f32=metaverse_style_cloud_field(x,z,0.0032f32,0.0091f32,2.0f32);
+    cover:f32=metaverse_style_cloud_cover(n,0.4f32,0.48f32,0.62f32)*metaverse_style_cloud_fade(rd.y);
+    lit:f32=metaverse_style_cloud_lit(n,metaverse_style_cloud_field(x+(sun.x*40.0f32),z+(sun.z*40.0f32),0.0032f32,0.0091f32,2.0f32));
+    cloud:V3=mix3(v3(0.62f32,0.66f32,0.76f32),v3(1.0f32,0.97f32,0.92f32),lit);
+    c=mix3(c,cloud,cover);
+  }
+  return c;
+}
+// The grass at (x, z): two greens broken up by noise, dabbed, the grid painted on in the clearing.
+// fp: the ground one pixel covers there (m). The grid's lines are 3 cm wide: past a pixel's width
+// they widen to a pixel and fade a little, and they fade out before the squares shrink to a few
+// pixels, so they never alias into bands that slide as the camera zooms.
+fivelab_grass :: (x:f32,z:f32,u:[]f32,t:f32,fp:f32)->V3 {
+  n1:f32=metaverse_style_noise(x*0.35f32,z*0.35f32);
+  n2:f32=metaverse_style_noise((x*1.7f32)+5.0f32,(z*1.7f32)+2.0f32);
+  dab:f32=metaverse_style_noise(x*6.0f32,z*6.0f32);
+  c:V3=mix3(v3(0.16f32,0.3f32,0.07f32),v3(0.33f32,0.46f32,0.13f32),(n1*0.65f32)+(n2*0.35f32));
+  c=scale3(c,0.88f32+(0.24f32*dab));
+  hw:f32=u[FIVELAB_BOUNDS]; hd:f32=u[FIVELAB_BOUNDS+1]; sq:f32=fmax(u[FIVELAB_BOUNDS+2],0.1f32);
+  inside:f32=(1.0f32-smoothstep(hw,hw+0.3f32,abs(x)))*(1.0f32-smoothstep(hd,hd+0.3f32,abs(z)));
+  // the clearing: shorter, lighter grass
+  c=mix3(c,add3(scale3(c,0.82f32),v3(0.05f32,0.06f32,0.02f32)),inside*0.6f32);
+  gx:f32=(x+hw)/sq; gz:f32=(z+hd)/sq;
+  lx:f32=abs(fract(gx+0.5f32)-0.5f32)*sq;
+  lz:f32=abs(fract(gz+0.5f32)-0.5f32)*sq;
+  lw:f32=fmax(0.03f32,fp);
+  line:f32=1.0f32-smoothstep(lw*0.4f32,lw*1.5f32,fmin(lx,lz));
+  line=line*fmin(1.0f32,sqrt(0.03f32/fmax(fp,0.0001f32)))*(1.0f32-smoothstep(sq*0.12f32,sq*0.3f32,fp));
+  c=mix3(c,v3(0.55f32,0.6f32,0.36f32),line*inside*0.5f32*(1.0f32-u[35]));
+  return c;
+}
+
+// The glade at pixel p: its colour, and in w the depth of what it hit (1 the sky).
+fivelab_glade :: (p:V2,u:[]f32,frame:[]f32)->V4 {
+  t:f32=u[2];
+  eye:V3=wg_at3(u,16);
+  f:f32=fmax(u[19],1.0f32);
+  fwd:V3=wg_at3(u,20);
+  right:V3=wg_at3(u,24);
+  up:V3=wg_at3(u,28);
+  sun:V3=normalize3(wg_at3(u,32));
+  rd:V3=normalize3(add3(fwd,add3(scale3(right,(p.x-u[23])/f),scale3(up,(u[27]-p.y)/f))));
+  h:FivelabHit=fivelab_trace(eye,rd,u,false);
+  if (h.m<0.0f32) { sk:V3=fivelab_sky(rd,sun,t); return v4(sk.x,sk.y,sk.z,1.0f32); }
+  pos:V3=add3(eye,scale3(rd,h.t));
+  n:V3=h.n;
+  albedo:V3=v3(0.5f32,0.5f32,0.5f32);
+  glow:V3=v3(0.0f32,0.0f32,0.0f32);
+  if (h.m<0.5f32) {
+    albedo=fivelab_grass(pos.x,pos.z,u,t,h.t/(f*fmax(abs(rd.y),0.08f32)));
+    // the spells' areas on the ground
+    {
+      i:int=0;
+      while i<FIVELAB_ZONES {
+        za:V4=wg_at4(u,FIVELAB_ZONES_AT+(i*8));
+        zb:V4=wg_at4(u,FIVELAB_ZONES_AT+4+(i*8));
+        if (zb.x>0.5f32) {
+          if ((((pos.x>=za.x)&&(pos.x<=za.z))&&(pos.z>=za.y))&&(pos.z<=za.w)) {
+            if (zb.x<1.5f32) {
+              vine:f32=metaverse_style_noise(pos.x*3.0f32,pos.z*3.0f32);
+              albedo=mix3(albedo,v3(0.05f32,0.2f32,0.04f32),0.55f32+(0.35f32*vine));
+              glow=add3(glow,scale3(v3(0.1f32,0.3f32,0.05f32),0.15f32*smoothstep(0.55f32,0.8f32,vine)));
+            } else {
+              mote:f32=metaverse_style_noise((pos.x*2.0f32)+(t*0.7f32),(pos.z*2.0f32)-(t*0.5f32));
+              glow=add3(glow,scale3(v3(0.55f32,0.3f32,1.0f32),0.18f32+(0.35f32*smoothstep(0.6f32,0.9f32,mote))));
+            }
+          }
+        }
+        i+=1;
+      }
+    }
+    // whose turn just ran: a ring of light round their feet; and every figure's contact shadow, from
+    // the tokens on the nine squares round this one
+    {
+      hw:f32=u[FIVELAB_BOUNDS]; hd:f32=u[FIVELAB_BOUNDS+1]; sq:f32=fmax(u[FIVELAB_BOUNDS+2],0.1f32);
+      cx:int=cast(int)floor((pos.x+hw)/sq);
+      cz:int=cast(int)floor((pos.z+hd)/sq);
+      cols:int=cast(int)u[8]; rows:int=cast(int)u[9];
+      dz:int=-1;
+      while dz<=1 {
+        dx:int=-1;
+        while dx<=1 {
+          gx:int=cx+dx; gz:int=cz+dz;
+          if ((gx>=0)&&(gx<cols)&&(gz>=0)&&(gz<rows)) {
+            sqi:int=(gz*cols)+gx;
+            who:f32=frame[FIVELAB_SQUARES+sqi];
+            if (who>0.5f32) {
+              tk:V4=wg_at4(frame,(cast(int)who-1)*4);
+              if (tk.z>0.5f32) {
+                code:f32=tk.z-1.0f32;
+                state:f32=floor(code/4.0f32);
+                tm:f32=code-(4.0f32*state);
+                d:f32=wg_length2(v2(pos.x-tk.x,pos.z-tk.y));
+                albedo=scale3(albedo,0.55f32+(0.45f32*smoothstep(0.15f32,0.7f32,d)));
+                ring:f32=1.0f32-smoothstep(0.03f32,0.08f32,abs(d-0.68f32));
+                // the ring in its team's colour
+                tc:V3=v3(0.35f32,0.95f32,0.45f32);
+                if (tm>0.5f32) { tc=v3(0.55f32,0.85f32,1.0f32); }
+                if (tm>1.5f32) { tc=v3(0.9f32,0.86f32,0.74f32); }
+                if ((state<0.5f32)&&(u[35]<0.5f32)) { glow=add3(glow,scale3(tc,ring*(0.25f32+(tk.w*1.6f32)))); }
+              }
+            }
+          }
+          dx+=1;
+        }
+        dz+=1;
+      }
+    }
+  } else if (h.m<1.5f32) {
+    albedo=v3(0.24f32,0.15f32,0.08f32);
+    albedo=scale3(albedo,0.8f32+(0.4f32*metaverse_style_noise(pos.y*4.0f32,(pos.x+pos.z)*6.0f32)));
+  } else if (h.m<2.5f32) {
+    leaf:f32=metaverse_style_noise((pos.x*1.3f32)+pos.y,(pos.z*1.3f32)-pos.y);
+    albedo=mix3(v3(0.09f32,0.24f32,0.06f32),v3(0.3f32,0.45f32,0.1f32),leaf);
+    // painted leaf masses: the normal nudged by the noise, so the bands break into dabs
+    n=normalize3(add3(n,scale3(v3(leaf-0.5f32,metaverse_style_noise(pos.x*2.1f32,pos.z*2.1f32)-0.5f32,0.5f32-leaf),0.9f32)));
+  }
+  // the sun: soft toon bands, the shadow ray's answer folded in
+  ndl:f32=dot3(n,sun);
+  lit:f32=1.0f32;
+  if ((ndl>0.0f32)&&(u[10]<1.5f32)) {
+    sh:FivelabHit=fivelab_trace(add3(pos,scale3(n,0.02f32)),sun,u,true);
+    if (sh.m>0.0f32) { lit=0.0f32; }
+  }
+  w:f32=metaverse_style_wrap(ndl)*lit;
+  band:f32=metaverse_style_bands(w,0.2f32,0.58f32,0.06f32,0.55f32);
+  amb:f32=metaverse_style_ambient(n.y,1.0f32,0.55f32,1.0f32);
+  shadow_light:V3=scale3(v3(0.36f32,0.44f32,0.62f32),0.62f32*amb);
+  lit_light:V3=add3(scale3(v3(1.0f32,0.9f32,0.74f32),1.25f32),scale3(shadow_light,0.6f32));
+  c:V3=v3(metaverse_style_shade(albedo.x,shadow_light.x,lit_light.x,band),
+          metaverse_style_shade(albedo.y,shadow_light.y,lit_light.y,band),
+          metaverse_style_shade(albedo.z,shadow_light.z,lit_light.z,band));
+  c=add3(c,glow);
+  // haze toward the horizon
+  hz:f32=1.0f32-exp(((-h.t)*0.011f32)/fmax(u[FIVELAB_BOUNDS+3],1.0f32));
+  hc:V3=mix3(v3(0.72f32,0.8f32,0.84f32),v3(1.0f32,0.9f32,0.75f32),metaverse_style_halo(dot3(rd,sun),5.0f32)*0.5f32);
+  o:V3=mix3(c,hc,hz*0.85f32);
+  return v4(o.x,o.y,o.z,fivelab_depth(h.t*dot3(rd,fwd)));
+}
+// The glade's tone and grade, then the HUD's dark glass: the strip along the top, so its text reads
+// over the sky, and the log panel.
+fivelab_finish :: (c0:V3,p:V2,u:[]f32)->V3 {
+  c:V3=v3(metaverse_style_tone(c0.x,1.15f32),metaverse_style_tone(c0.y,1.15f32),metaverse_style_tone(c0.z,1.15f32));
+  l:f32=metaverse_style_luma(c.x,c.y,c.z);
+  c=v3(metaverse_style_saturation(c.x,l,1.12f32),metaverse_style_saturation(c.y,l,1.12f32),metaverse_style_saturation(c.z,l,1.12f32));
+  if (p.y<u[11]) { c=add3(scale3(c,0.22f32),v3(0.01f32,0.012f32,0.016f32)); }
+  return fivelab_glass(c,p,u);
+}
+fivelab_glass :: (c:V3,p:V2,u:[]f32)->V3 {
+  if (u[14]>u[12]) {
+    if ((((p.x>=u[12])&&(p.x<=u[14]))&&(p.y>=u[13]))&&(p.y<=u[15])) {
+      return add3(scale3(c,0.14f32),v3(0.012f32,0.014f32,0.02f32));
+    }
+  }
+  return c;
+}
+// A traced point's depth in the figures' depth buffer (fivelab_project's): z along the view, from
+// FIVELAB_NEAR to FIVELAB_FAR.
+FIVELAB_NEAR :: 0.1f32;
+FIVELAB_FAR :: 900.0f32;
+fivelab_depth :: (z:f32)->f32 {
+  if (z<=FIVELAB_NEAR) { return 0.0f32; }
+  return fmin((FIVELAB_FAR*(z-FIVELAB_NEAR))/((FIVELAB_FAR-FIVELAB_NEAR)*z),1.0f32);
+}
+// The camera's projection of a world point, as bg_fs's rays: the eye's frame and focal length.
+fivelab_project :: (w:V3,gf:GladeFrame)->V4 {
+  rel:V3=sub3(w,v3_of(gf.eye));
+  z:f32=dot3(rel,v3_of(gf.fwd));
+  x:f32=dot3(rel,v3_of(gf.right));
+  y:f32=dot3(rel,v3_of(gf.up));
+  f:f32=fmax(gf.eye.w,1.0f32);
+  cx:f32=((((2.0f32*gf.fwd.w)/gf.view.x)-1.0f32)*z)+((2.0f32*f*x)/gf.view.x);
+  cy:f32=((1.0f32-((2.0f32*gf.right.w)/gf.view.y))*z)+((2.0f32*f*y)/gf.view.y);
+  cz:f32=(FIVELAB_FAR*(z-FIVELAB_NEAR))/(FIVELAB_FAR-FIVELAB_NEAR);
+  return v4(cx,cy,cz,z);
+}
+
+FivelabBg :: struct {c:V4; depth:f32 #depth; }
+fivelab_bg_fs :: (pos:V4,u:[]f32,frame:[]f32)->FivelabBg {
+  p:V2=v2(pos.x,pos.y);
+  // Character Studio shares the people passes with a quiet floor and no battle scenery.
+  if (u[10]>1.5f32) {
+    eye:V3=wg_at3(u,16);fwd:V3=wg_at3(u,20);
+    rd:V3=normalize3(add3(fwd,add3(scale3(wg_at3(u,24),(p.x-u[23])/u[19]),scale3(wg_at3(u,28),(u[27]-p.y)/u[19]))));
+    c:V3=cg_sky(paint_env_of(u),rd,wg_at3(u,32),u[2]);
+    dep:f32=1.0f32;
+    k:f32=u[4];
+    if (u[11]<0.5f32) {c=scale3(c,1.0f32-0.50f32*(1.0f32-smoothstep(450.0f32*k,520.0f32*k,p.x))*(1.0f32-smoothstep(45.0f32*k,105.0f32*k,p.y)));}
+    if ((u[11]<0.5f32)&&cg_ui_cover(p,u[0],u[1],k)) {c=v3(0.025f32,0.036f32,0.046f32);dep=0.0f32;}
+    return FivelabBg.{c=v4(c.x,c.y,c.z,saturate((metaverse_style_luma(c.x,c.y,c.z)-0.88f32)*8.0f32)),depth=dep};
+  }
+  if (u[10]>0.5f32) {
+    g:V4=fivelab_glade(p,u,frame);
+    c:V3=fivelab_finish(v3(g.x,g.y,g.z),p,u);
+    return FivelabBg.{c=v4(c.x,c.y,c.z,1.0f32),depth=g.w};
+  }
+  c:V3=fivelab_glass(fivelab_flat(p,u,frame),p,u);
+  return FivelabBg.{c=v4(c.x,c.y,c.z,1.0f32),depth=1.0f32};
+}
+#load "character-glade.coax";
+
+// ---- the figures: the pack's people parts (metaverse/worlds/tools/people.py's 24-byte vertex: x, y and z in
+// 16 bits over a 2.5 m box, the layer and the vertex's kind, the normal in three signed bytes, uv in
+// 16 bits, four joints and four weights in bytes), skinned on the GPU by up to four joints of a baked
+// frame of the bake store, a second frame mixed in while a clip fades into the next.
+// FivelabObj, an instance a part a figure (metaverse/everglade/scene/bodies.coax bd_record):
+//   a: where it stands x, y, z (m), its yaw
+//   b: its frame's first row in the bake, the frame it fades from, how much of that one, the part's
+//      first vertex word in the pack
+//   c: its skin's tint (rgb), its outfit's colourway (0, 1: a layer on)
+//   d: its hair's tint (rgb), bits: 1 bones (a skeleton), 2 drawn far (fewer parts)
+//   e: its cloth's dye (rgb), how much (0 none)
+//   f: its marks (fivelab.coax's bits), its state (0 standing, 1 down, 2 dead), outlined, its fade (1 whole)
+FivelabObj :: struct {a:V4; b:V4; c:V4; d:V4; e:V4; f:V4; }
+FivelabS :: struct {pos:V4; world:V3; normal:V3; uv:V2; slice:u32 #flat; tint:V3; dye:V4 #flat; local:V3; who:u32 #flat; }
+FIVELAB_SPAN :: 2.5f32;
+FivelabSkinned :: struct {p:V3; n:V3; }
+// The action layer (metaverse/everglade/scene/bodies.coax bd_upper, bd_gait_share): joint j's share of an action laid
+// over the gait on the move. 0 the root, pelvis and legs (55 to 64), 1 the arms, neck and head, the
+// spine partly. A record's b.z below 1.5 is the whole body's share of the second row; from 2 up a
+// layer's code, 2 + the upper body's share * 255 + 256 * the legs' * 255.
+fivelab_upper :: (j:u32)->f32 {
+  if ((j<=cast(u32)1)||(j>=cast(u32)55)) { return 0.0f32; }
+  if (j==cast(u32)2) { return 0.4f32; }
+  if (j==cast(u32)3) { return 0.75f32; }
+  return 1.0f32;
+}
+fivelab_gait_share :: (code:f32,j:u32)->f32 {
+  if (code<1.5f32) { return code; }
+  c:f32=code-2.0f32;
+  low:f32=floor(c/256.0f32);
+  up:f32=c-(low*256.0f32);
+  m:f32=fivelab_upper(j);
+  return ((up/255.0f32)*m)+((low/255.0f32)*(1.0f32-m));
+}
+#test "the shader's layer mask and code read as the bodies' do" {
+  #assert fivelab_upper(0)==0 && fivelab_upper(1)==0 && fivelab_upper(55)==0 && fivelab_upper(64)==0;
+  #assert fivelab_upper(2)==0.4f32 && fivelab_upper(3)==0.75f32 && fivelab_upper(4)==1 && fivelab_upper(6)==1 && fivelab_upper(34)==1 && fivelab_upper(10)==1;
+  #assert fivelab_gait_share(0.25f32,6)==0.25f32;
+  c:f32=2.0f32+51.0f32+256.0f32*255.0f32;
+  #assert abs(fivelab_gait_share(c,6)-0.2f32)<0.001 && abs(fivelab_gait_share(c,58)-1.0f32)<0.001;
+  #assert abs(fivelab_gait_share(c,2)-(0.2f32*0.4f32+0.6f32))<0.001;
+}
+fivelab_mix4 :: (a:V4,b:V4,t:f32)->V4 { return v4(a.x+((b.x-a.x)*t),a.y+((b.y-a.y)*t),a.z+((b.z-a.z)*t),a.w+((b.w-a.w)*t)); }
+// The bow arm (metaverse/everglade/scene/bodies.coax bd_arm_layer, #13073): on a bow carrier's records (flag bit 8), on
+// the idle, walk, run and jump loop frames, the left arm's joints (8 to 30) turned FIVELAB_ARM_OUT about
+// the figure's forward axis, then FIVELAB_ARM_FWD ahead, through the shoulder where the frame has it;
+// then joints 9 to 30 opened FIVELAB_ELBOW_OPEN of the elbow's bend about its hinge; standing (the idle)
+// so, on the move the _MOVE_ values. The constants are the bodies' (BD_ARM_OUT, BD_ARM_FWD,
+// BD_ELBOW_OPEN, their BD_ARM_MOVE_ and BD_ELBOW_MOVE_OPEN, BD_SHOULDER_BIND, BD_ELBOW_BIND, BD_WRIST_BIND,
+// BD_ROWS, BD_TOTAL, BD_FIRST of the idle to the run and the jump loop).
+FIVELAB_ARM_OUT :: 0.0f32;
+FIVELAB_ARM_FWD :: 0.6f32;
+FIVELAB_ELBOW_OPEN :: 0.8f32;
+FIVELAB_ARM_MOVE_OUT :: 0.35f32;
+FIVELAB_ARM_MOVE_FWD :: 0.35f32;
+FIVELAB_ELBOW_MOVE_OPEN :: 0.0f32;
+FivelabRows :: struct {a:V4; c:V4; e:V4; }
+fivelab_arm_frame :: (row:u32)->bool {
+  f:u32=(row/cast(u32)195)%cast(u32)4137;
+  return (f<cast(u32)143)||((f>=cast(u32)389)&&(f<cast(u32)464));
+}
+// x a + y c + z e, plus w on the last column.
+fivelab_lin :: (x:f32,y:f32,z:f32,w:f32,m:FivelabRows)->V4 {
+  return v4((x*m.a.x)+(y*m.c.x)+(z*m.e.x),(x*m.a.y)+(y*m.c.y)+(z*m.e.y),(x*m.a.z)+(y*m.c.z)+(z*m.e.z),(x*m.a.w)+(y*m.c.w)+(z*m.e.w)+w);
+}
+// Rows m moved by t (rows [R | t]), as bd_affine.
+fivelab_aff :: (t:FivelabRows,m:FivelabRows)->FivelabRows {
+  o:FivelabRows;
+  o.a=fivelab_lin(t.a.x,t.a.y,t.a.z,t.a.w,m);
+  o.c=fivelab_lin(t.c.x,t.c.y,t.c.z,t.c.w,m);
+  o.e=fivelab_lin(t.e.x,t.e.y,t.e.z,t.e.w,m);
+  return o;
+}
+// Turn rows r (their w unused) about point p, as bd_turn_at.
+fivelab_turn_at :: (r:FivelabRows,p:V4)->FivelabRows {
+  o:FivelabRows;
+  o.a=v4(r.a.x,r.a.y,r.a.z,p.x-((r.a.x*p.x)+(r.a.y*p.y)+(r.a.z*p.z)));
+  o.c=v4(r.c.x,r.c.y,r.c.z,p.y-((r.c.x*p.x)+(r.c.y*p.y)+(r.c.z*p.z)));
+  o.e=v4(r.e.x,r.e.y,r.e.z,p.z-((r.e.x*p.x)+(r.e.y*p.y)+(r.e.z*p.z)));
+  return o;
+}
+fivelab_at :: (m:FivelabRows,q:V4)->V4 { return v4(wg_dot4(m.a,q),wg_dot4(m.c,q),wg_dot4(m.e,q),1.0f32); }
+fivelab_joint :: (row:u32,j:u32,bake:[]V4)->FivelabRows {
+  r:u32=add_wrap(row,mul_wrap(j,3));
+  o:FivelabRows;o.a=bake[cast(int)r];o.c=bake[cast(int)add_wrap(r,1)];o.e=bake[cast(int)add_wrap(r,2)];
+  return o;
+}
+// The elbow's opening turn, as bd_elbow_open.
+fivelab_elbow_open :: (p:V4,e:V4,w:V4,k:f32)->FivelabRows {
+  ux:f32=e.x-p.x; uy:f32=e.y-p.y; uz:f32=e.z-p.z; fx:f32=w.x-e.x; fy:f32=w.y-e.y; fz:f32=w.z-e.z;
+  ax:f32=(fy*uz)-(fz*uy); ay:f32=(fz*ux)-(fx*uz); az:f32=(fx*uy)-(fy*ux);
+  la:f32=sqrt((ax*ax)+(ay*ay)+(az*az)); d:f32=(fx*ux)+(fy*uy)+(fz*uz);
+  o:FivelabRows;o.a=v4(1.0f32,0.0f32,0.0f32,0.0f32);o.c=v4(0.0f32,1.0f32,0.0f32,0.0f32);o.e=v4(0.0f32,0.0f32,1.0f32,0.0f32);
+  if (la<0.000001f32) { return o; }
+  th:f32=wg_atan2(la,d)*k; c:f32=cos(th); sn:f32=sin(th); x:f32=ax/la; y:f32=ay/la; z:f32=az/la; v:f32=1.0f32-c;
+  o.a=v4(c+(x*x*v),(x*y*v)-(z*sn),(x*z*v)+(y*sn),0.0f32);
+  o.c=v4((y*x*v)+(z*sn),c+(y*y*v),(y*z*v)-(x*sn),0.0f32);
+  o.e=v4((z*x*v)-(y*sn),(z*y*v)+(x*sn),c+(z*z*v),0.0f32);
+  return o;
+}
+fivelab_arm :: (row:u32,j:u32,m:FivelabRows,bake:[]V4)->FivelabRows {
+  if ((j<cast(u32)8)||(j>cast(u32)30)||(!fivelab_arm_frame(row))) { return m; }
+  q:V4=v4(0.1919f32,1.4555f32,-0.0654f32,1.0f32); qe:V4=v4(0.4429f32,1.4555f32,-0.073f32,1.0f32); qw:V4=v4(0.6832f32,1.4555f32,-0.0654f32,1.0f32);
+  if ((row/cast(u32)195)>=cast(u32)4137) { q=v4(0.1516f32,1.4181f32,-0.0543f32,1.0f32); qe=v4(0.3919f32,1.4181f32,-0.0588f32,1.0f32); qw=v4(0.6411f32,1.4181f32,-0.0516f32,1.0f32); }
+  p:V4=fivelab_at(fivelab_joint(row,cast(u32)8,bake),q);
+  // standing: a frame of the idle (the first 75 of either body's)
+  still:bool=((row/cast(u32)195)%cast(u32)4137)<cast(u32)75;
+  ao:f32=FIVELAB_ARM_MOVE_OUT; af:f32=FIVELAB_ARM_MOVE_FWD; ak:f32=FIVELAB_ELBOW_MOVE_OPEN;
+  if still { ao=FIVELAB_ARM_OUT; af=FIVELAB_ARM_FWD; ak=FIVELAB_ELBOW_OPEN; }
+  ca:f32=cos(ao); sa:f32=sin(ao); cf:f32=cos(af); sf:f32=sin(af);
+  // the shoulder turn's rows (metaverse/everglade/scene/bodies.coax bd_arm_turn): out about +Z, then ahead about the side axis
+  r1:FivelabRows;r1.a=v4(ca,-sa,0.0f32,0.0f32);r1.c=v4(cf*sa,cf*ca,sf,0.0f32);r1.e=v4(-sf*sa,-sf*ca,cf,0.0f32);
+  t1:FivelabRows=fivelab_turn_at(r1,p);
+  if (j==cast(u32)8) { return fivelab_aff(t1,m); }
+  e:V4=fivelab_at(fivelab_aff(t1,fivelab_joint(row,cast(u32)9,bake)),qe);
+  w:V4=fivelab_at(fivelab_aff(t1,fivelab_joint(row,cast(u32)10,bake)),qw);
+  return fivelab_aff(fivelab_turn_at(fivelab_elbow_open(p,e,w,ak),e),fivelab_aff(t1,m));
+}
+#test "the shader's bow arm turns as the bodies' does (metaverse/everglade/scene/bodies.coax bd_arm_layer)" {
+  bake:[15800]V4;
+  for i:0..<15800 { k:=i%3; bake[i]=v4(ifx k==0 then 1.0f32 else 0.0f32,ifx k==1 then 1.0f32 else 0.0f32,ifx k==2 then 1.0f32 else 0.0f32,0.0f32); }
+  id:=FivelabRows.{a=bake[0],c=bake[1],e=bake[2]};
+  #assert fivelab_arm_frame(0) && fivelab_arm_frame(cast(u32)(142*195)) && !fivelab_arm_frame(cast(u32)(143*195)) && fivelab_arm_frame(cast(u32)((4137+400)*195)) && !fivelab_arm_frame(cast(u32)(4137*195+252*195));
+  // a walk frame: out and ahead
+  wr:u32=cast(u32)(80*195);h:=fivelab_arm(wr,10,id,bake[..]);q:=v4(0.1919f32,1.4555f32-0.55f32,-0.0654f32,1.0f32);
+  #assert abs(wg_dot4(h.a,q)-(0.1919f32+0.55f32*sin(FIVELAB_ARM_MOVE_OUT)))<0.0001 && wg_dot4(h.c,q)>1.4555f32-0.55f32;
+  #assert abs(wg_dot4(h.e,q)-(-0.0654f32+0.55f32*cos(FIVELAB_ARM_MOVE_OUT)*sin(FIVELAB_ARM_MOVE_FWD)))<0.0001;   // and ahead
+  // an idle frame: straight ahead, not out
+  g:=fivelab_arm(0,10,id,bake[..]);
+  #assert abs(wg_dot4(g.a,q)-0.1919f32)<0.02 && abs(wg_dot4(g.e,q)-(-0.0654f32+0.55f32*sin(FIVELAB_ARM_FWD)))<0.02;   // (the bind arm is a hair bent: the elbow opens a little)
+  n:=fivelab_arm(0,31,id,bake[..]);#assert n.a.x==1 && n.a.w==0 && n.c.y==1;   // the right arm stays
+  s:=fivelab_arm(cast(u32)(143*195),10,id,bake[..]);#assert s.a.x==1 && s.a.w==0;   // a blow's frame stays
+}
+fivelab_rows :: (row:u32,j:u32,arm:bool,bake:[]V4)->FivelabRows {
+  r:u32=add_wrap(row,mul_wrap(j,3));
+  m:FivelabRows;
+  m.a=bake[cast(int)r];
+  m.c=bake[cast(int)add_wrap(r,1)];
+  m.e=bake[cast(int)add_wrap(r,2)];
+  if arm { m=fivelab_arm(row,j,m,bake); }
+  return m;
+}
+// A vertex skinned by the four joints of frame row a and of frame row b, each joint mixed toward b by
+// its share under code (fivelab_gait_share).
+fivelab_skin_mix :: (ra:u32,rb:u32,code:f32,joints:u32,weights:u32,at:V4,nw:V3,bake:[]V4,arm:bool)->FivelabSkinned {
+  o:FivelabSkinned;
+  o.p=v3(0.0f32,0.0f32,0.0f32);
+  o.n=v3(0.0f32,0.0f32,0.0f32);
+  {
+    k:u32=0;
+    while k<4 {
+      w:f32=(cast(f32)(wg_byte(weights,mul_wrap(k,8))))/255.0f32;
+      if (w>0.0f32) {
+        j:u32=wg_byte(joints,mul_wrap(k,8));
+        s:f32=fivelab_gait_share(code,j);
+        m:FivelabRows=fivelab_rows(ra,j,arm,bake);
+        a:V4=m.a;
+        c:V4=m.c;
+        e:V4=m.e;
+        if (s>0.001f32) {
+          m2:FivelabRows=fivelab_rows(rb,j,arm,bake);
+          a=fivelab_mix4(a,m2.a,s);
+          c=fivelab_mix4(c,m2.c,s);
+          e=fivelab_mix4(e,m2.e,s);
+        }
+        o.p=add3(o.p,scale3(v3(wg_dot4(a,at),wg_dot4(c,at),wg_dot4(e,at)),w));
+        o.n=add3(o.n,scale3(v3(dot3(v3(a.x,a.y,a.z),nw),dot3(v3(c.x,c.y,c.z),nw),dot3(v3(e.x,e.y,e.z),nw)),w));
+      }
+      k=add_wrap(k,1);
+    }
+  }
+  return o;
+}
+// A vertex skinned by the four joints of the frame starting at row.
+fivelab_skin :: (row:u32,joints:u32,weights:u32,at:V4,nw:V3,bake:[]V4,arm:bool)->FivelabSkinned {
+  o:FivelabSkinned;
+  o.p=v3(0.0f32,0.0f32,0.0f32);
+  o.n=v3(0.0f32,0.0f32,0.0f32);
+  {
+    k:u32=0;
+    while k<4 {
+      w:f32=(cast(f32)(wg_byte(weights,mul_wrap(k,8))))/255.0f32;
+      if (w>0.0f32) {
+        m:FivelabRows=fivelab_rows(row,wg_byte(joints,mul_wrap(k,8)),arm,bake);
+        a:V4=m.a;
+        c:V4=m.c;
+        e:V4=m.e;
+        o.p=add3(o.p,scale3(v3(wg_dot4(a,at),wg_dot4(c,at),wg_dot4(e,at)),w));
+        o.n=add3(o.n,scale3(v3(dot3(v3(a.x,a.y,a.z),nw),dot3(v3(c.x,c.y,c.z),nw),dot3(v3(e.x,e.y,e.z),nw)),w));
+      }
+      k=add_wrap(k,1);
+    }
+  }
+  return o;
+}
+// A skeleton is the same body made gaunt: in its bind pose (T, facing +z) the trunk and the limbs
+// drawn in toward their bones.
+fivelab_gaunt :: (p:V3)->V3 {
+  q:V3=p;
+  if (abs(p.x)<0.24f32) {
+    if ((p.y>0.9f32)&&(p.y<1.5f32)) { q=v3(p.x*0.74f32,p.y,p.z*0.66f32); }
+    if (p.y<=0.9f32) {
+      side:f32=ifx p.x<0.0f32 then -0.1f32 else 0.1f32;
+      q=v3(side+((p.x-side)*0.55f32),p.y,p.z*0.55f32);
+    }
+  } else {
+    if (p.y>1.15f32) { q=v3(p.x,1.4f32+((p.y-1.4f32)*0.55f32),p.z*0.55f32); }
+  }
+  return q;
+}
+// A far figure as 13 blocks on its bones (metaverse/everglade/scene/bodies.coax BD_BLOCK_PX): hips, chest, head, the
+// arms' two halves, thighs, shins and feet, each a box in the bind pose (the male body's joints,
+// metaverse/engine/anim/mannequin.coax mannequin_rest_bind) carried by its one joint, 36 vertices a box, none indexed. Per
+// box: its joint, middle, half sizes and what it is (0 skin, 1 cloth, 2 the cloth's darker half,
+// 3 boots).
+fivelab_block_vs :: (id:u32,instance:u32,m:FivelabObj,gf:GladeFrame,bake:[]V4)->FivelabS {
+  boxes:[104]f32=[104]f32.[
+    1.0f32,0.0f32,0.95f32,-0.04f32,0.16f32,0.09f32,0.11f32,1.0f32,
+    4.0f32,0.0f32,1.3f32,-0.03f32,0.17f32,0.2f32,0.11f32,1.0f32,
+    6.0f32,0.0f32,1.66f32,-0.01f32,0.095f32,0.12f32,0.11f32,0.0f32,
+    8.0f32,0.317f32,1.456f32,-0.069f32,0.126f32,0.05f32,0.05f32,1.0f32,
+    9.0f32,0.563f32,1.456f32,-0.07f32,0.12f32,0.04f32,0.04f32,2.0f32,
+    32.0f32,-0.317f32,1.456f32,-0.069f32,0.126f32,0.05f32,0.05f32,1.0f32,
+    33.0f32,-0.563f32,1.456f32,-0.07f32,0.12f32,0.04f32,0.04f32,2.0f32,
+    55.0f32,0.091f32,0.756f32,-0.036f32,0.075f32,0.215f32,0.075f32,1.0f32,
+    56.0f32,0.091f32,0.314f32,-0.05f32,0.06f32,0.228f32,0.06f32,2.0f32,
+    57.0f32,0.091f32,0.05f32,0.0f32,0.055f32,0.05f32,0.12f32,3.0f32,
+    60.0f32,-0.091f32,0.756f32,-0.036f32,0.075f32,0.215f32,0.075f32,1.0f32,
+    61.0f32,-0.091f32,0.314f32,-0.05f32,0.06f32,0.228f32,0.06f32,2.0f32,
+    62.0f32,-0.091f32,0.05f32,0.0f32,0.055f32,0.05f32,0.12f32,3.0f32];
+  corner_a:[6]f32=[6]f32.[-1.0f32,1.0f32,1.0f32,-1.0f32,1.0f32,-1.0f32];
+  corner_b:[6]f32=[6]f32.[-1.0f32,-1.0f32,1.0f32,-1.0f32,1.0f32,1.0f32];
+  v:int=cast(int)id;
+  q:int=(v/36)*8;
+  k:int=v%36;
+  face:int=k/6;
+  axis:int=face/2;
+  side:f32=ifx (face%2)==0 then -1.0f32 else 1.0f32;
+  ca:f32=corner_a[k%6]; cb:f32=corner_b[k%6];
+  bones:bool=wg_fmod(m.d.w,2.0f32)>0.5f32;
+  thin:f32=1.0f32;
+  if bones { thin=ifx q==16 then 0.85f32 else 0.55f32; }
+  h:V3=v3(boxes[q+4]*thin,boxes[q+5],boxes[q+6]*thin);
+  // the face's two other axes: (y, z) on x, (z, x) on y, (x, y) on z
+  c:V3=v3(ca,cb,side); nl:V3=v3(0.0f32,0.0f32,side);
+  if (axis==0) { c=v3(side,ca,cb); nl=v3(side,0.0f32,0.0f32); }
+  if (axis==1) { c=v3(cb,side,ca); nl=v3(0.0f32,side,0.0f32); }
+  local:V3=add3(v3(boxes[q+1],boxes[q+2],boxes[q+3]),mul3(c,h));
+  at4:V4=v4(local.x,local.y,local.z,1.0f32);
+  joint:u32=cast(u32)(cast(int)boxes[q]);
+  r:u32=add_wrap(wg_u32_f(m.b.x),mul_wrap(joint,3));
+  ra:V4=bake[cast(int)r]; rc:V4=bake[cast(int)add_wrap(r,1)]; re:V4=bake[cast(int)add_wrap(r,2)];
+  p:V3=v3(wg_dot4(ra,at4),wg_dot4(rc,at4),wg_dot4(re,at4));
+  n:V3=v3(dot3(v3(ra.x,ra.y,ra.z),nl),dot3(v3(rc.x,rc.y,rc.z),nl),dot3(v3(re.x,re.y,re.z),nl));
+  bs:f32=fivelab_gait_share(m.b.z,joint);
+  if (bs>0.001f32) {
+    r2:u32=add_wrap(wg_u32_f(m.b.y),mul_wrap(joint,3));
+    sa:V4=bake[cast(int)r2]; sc:V4=bake[cast(int)add_wrap(r2,1)]; se:V4=bake[cast(int)add_wrap(r2,2)];
+    p=mix3(p,v3(wg_dot4(sa,at4),wg_dot4(sc,at4),wg_dot4(se,at4)),bs);
+    n=mix3(n,v3(dot3(v3(sa.x,sa.y,sa.z),nl),dot3(v3(sc.x,sc.y,sc.z),nl),dot3(v3(se.x,se.y,se.z),nl)),bs);
+  }
+  cs:f32=cos(m.a.w); sn:f32=sin(m.a.w);
+  w:V3=v3((p.x*cs)+(p.z*sn)+m.a.x,p.y+m.a.y,((-p.x)*sn)+(p.z*cs)+m.a.z);
+  o:FivelabS;
+  o.pos=fivelab_project(w,gf);
+  o.world=w;
+  o.normal=v3((n.x*cs)+(n.z*sn),n.y,((-n.x)*sn)+(n.z*cs));
+  o.uv=v2(0.5f32,0.5f32);
+  o.local=local;
+  o.who=instance;
+  o.slice=0;
+  // the cloth: the class's dye on a plain brown, as fivelab_dye dyes the outfit
+  what:f32=boxes[q+7];
+  cloth:V3=mix3(v3(0.42f32,0.34f32,0.24f32),v3(m.e.x,m.e.y,m.e.z),clampf(m.e.w,0.0f32,1.0f32));
+  t:V3=cloth;
+  if (what<0.5f32) { t=v3(m.c.x,m.c.y,m.c.z); }
+  if ((what>1.5f32)&&(what<2.5f32)) { t=scale3(cloth,0.75f32); }
+  if (what>2.5f32) { t=v3(0.2f32,0.14f32,0.09f32); }
+  if bones {
+    t=v3(0.62f32,0.58f32,0.47f32);
+    if ((q==0)||(q==8)) { t=v3(0.08f32,0.07f32,0.06f32); }
+  }
+  o.tint=t;
+  o.dye=v4(0.0f32,0.0f32,0.0f32,0.0f32);
+  return o;
+}
+// A figure's object record's flags (d.w, under 16): 1 a skeleton (bones), 4 drawn as its far blocks
+// (fivelab_block_vs), 8 a bow carrier's arm. The vertex stage places by them and the pixel shades by them.
+fivelab_is_bones :: (m:FivelabObj)->bool {return wg_fmod(m.d.w,2.0f32)>0.5f32;}
+fivelab_is_block :: (m:FivelabObj)->bool {return wg_fmod(m.d.w,8.0f32)>3.5f32;}
+// 5E Lab's scene entry: its uniforms are a []f32, read through their frame head (#13451).
+fivelab_scene_vs :: (id:u32,instance:u32,u:[]f32,vertices:[]u32,objects:[]FivelabObj,bake:[]V4,mats:[]V4)->FivelabS {return fivelab_scene_place(id,instance,glade_frame(u),vertices,objects,bake,mats);}
+// A scene vertex under the frame head gf: every glade page's scene (Everglade II's, the studio's, WorldBuilder's people).
+// `mats` is the page's material table (metaverse/engine/character/material.coax): the glade's surfaces' records.
+fivelab_scene_place :: (id:u32,instance:u32,gf:GladeFrame,vertices:[]u32,objects:[]FivelabObj,bake:[]V4,mats:[]V4)->FivelabS {
+  if (gf.pass.z>1.5f32 && instance>=65536) {m0:=objects[cast(int)((instance>>16)-1)];if (m0.d.w>19.5f32) {return cg_meadow_vs(id,instance,m0,gf,vertices,mats);}return cg_instanced_vs(id,instance,m0,gf,vertices);}   // 20: the open meadow (character-glade.coax)
+  m:FivelabObj=objects[cast(int)instance];
+  if (m.d.w>15.5f32) {return cg_environment_vs(id,instance,m,gf,vertices,mats);}
+  if fivelab_is_block(m) { return fivelab_block_vs(id,instance,m,gf,bake); }
+  b:u32=add_wrap(wg_u32_f(m.b.w),mul_wrap(id,6));
+  xy:V2=wg_unpack2x16unorm(vertices[cast(int)b]);
+  zw:u32=vertices[cast(int)add_wrap(b,1)];
+  local:V3=add3(scale3(v3(xy.x,xy.y,(cast(f32)(zw&0xffff))/65535.0f32),FIVELAB_SPAN),v3(-1.25f32,-0.25f32,-1.25f32));
+  flags:f32=m.d.w;
+  bones:bool=fivelab_is_bones(m);
+  at:V3=local;
+  if bones { at=fivelab_gaunt(local); }
+  at4:V4=v4(at.x,at.y,at.z,1.0f32);
+  nw4:V4=wg_unpack4x8snorm(vertices[cast(int)add_wrap(b,2)]);
+  nw:V3=v3(nw4.x,nw4.y,nw4.z);
+  joints:u32=vertices[cast(int)add_wrap(b,4)];
+  weights:u32=vertices[cast(int)add_wrap(b,5)];
+  arm:bool=wg_fmod(flags,16.0f32)>7.5f32;   // a bow carrier: the bow arm out (fivelab_arm)
+  sk:FivelabSkinned;
+  if (m.b.z>1.5f32) {
+    sk=fivelab_skin_mix(wg_u32_f(m.b.x),wg_u32_f(m.b.y),m.b.z,joints,weights,at4,nw,bake,arm);
+  } else {
+    sk=fivelab_skin(wg_u32_f(m.b.x),joints,weights,at4,nw,bake,arm);
+  }
+  if ((m.b.z>0.001f32)&&(m.b.z<1.5f32)) {
+    sk2:FivelabSkinned=fivelab_skin(wg_u32_f(m.b.y),joints,weights,at4,nw,bake,arm);
+    sk.p=mix3(sk.p,sk2.p,m.b.z);
+    sk.n=mix3(sk.n,sk2.n,m.b.z);
+  }
+  c:f32=cos(m.a.w); sn:f32=sin(m.a.w);
+  w:V3=v3((sk.p.x*c)+(sk.p.z*sn)+m.a.x,sk.p.y+m.a.y,((-sk.p.x)*sn)+(sk.p.z*c)+m.a.z);
+  o:FivelabS;
+  o.pos=fivelab_project(w,gf);
+  o.world=w;
+  o.normal=v3((sk.n.x*c)+(sk.n.z*sn),sk.n.y,((-sk.n.x)*sn)+(sk.n.z*c));
+  o.uv=wg_unpack2x16unorm(vertices[cast(int)add_wrap(b,3)]);
+  o.local=local;
+  o.who=instance;
+  // The vertex's top byte is 0 on a plain mesh (its texels as they are: a ranger's metal pauldron, the
+  // packer's "plain" meshes); any other vertex takes what its colour layer's record says (cm_for_layer, by
+  // the layer's name): skin the figure's skin tone (c), hair its hair colour (d), and a dyed cloth the
+  // figure's colourway (the layers after it, c.w) and its dye (e: colour, share), on the mask the record names.
+  plain:bool=((zw>>24)&255)==0;
+  o.slice=(zw>>16)&255;
+  o.tint=v3(1.0f32,1.0f32,1.0f32);
+  o.dye=v4(0.0f32,0.0f32,0.0f32,0.0f32);
+  if (!plain) {
+    layer:=e2_layer_kind(o.slice,mats);
+    if (layer==cmat.CM_KIND_SKIN) { o.tint=v3(m.c.x,m.c.y,m.c.z); }
+    if (layer==cmat.CM_KIND_HAIR) { o.tint=v3(m.d.x,m.d.y,m.d.z); }
+    if (e2_layer_dyes(o.slice,mats)) {
+      o.slice=add_wrap(o.slice,wg_u32_f(m.c.w));
+      o.dye=v4(m.e.x,m.e.y,m.e.z,m.e.w);
+    }
+  }
+  // a skeleton is shaded as its object's record says (fivelab_scene_colour), undyed
+  if bones { o.dye=v4(0.0f32,0.0f32,0.0f32,0.0f32); }
+  return o;
+}
+#test "a cloth's dye takes the texels its record's mask names, by its share; a figure's flags say bones and blocks" {
+ pale:=v3(0.6,0.58,0.55);green:=v3(0.2,0.45,0.15);dye:=v4(0.8,0.1,0.1,1);
+ #assert fivelab_dye(pale,dye,false).x>0.7 && fivelab_dye(pale,dye,true).x==pale.x;
+ #assert fivelab_dye(green,dye,true).x>green.x && fivelab_dye(green,dye,false).x==green.x;
+ #assert fivelab_dye(pale,v4(0.8,0.1,0.1,0),false).x==pale.x && fivelab_dye(green,v4(0.8,0.1,0.1,0),true).y==green.y;
+ m:FivelabObj;m.d=v4(0,0,0,1);#assert fivelab_is_bones(m) && !fivelab_is_block(m);
+ m.d.w=5;#assert fivelab_is_bones(m) && fivelab_is_block(m);m.d.w=12;#assert !fivelab_is_bones(m) && fivelab_is_block(m);m.d.w=8;#assert !fivelab_is_bones(m) && !fivelab_is_block(m);
+}
+#test "a figure's vertex takes its colour layer's record: skin and hair tints, a dyed cloth's colourway and dye, a plain mesh as it is" {
+ mats:[cmat.CM_MAX*4]V4;r:[cmat.CM_FLOATS]f32;
+ rec:=[6]cmat.CharMaterial.[cmat.cm_kind(cmat.CM_KIND_CLOTH),cmat.cm_kind(cmat.CM_KIND_CLOTH),cmat.cm_kind(cmat.CM_KIND_SKIN),cmat.cm_kind(cmat.CM_KIND_CLOTH),cmat.cm_kind(cmat.CM_KIND_CLOTH),cmat.cm_kind(cmat.CM_KIND_HAIR)];
+ rec[3].mask=cmat.CM_MASK_GREEN;rec[4].mask=cmat.CM_MASK_GREEN;   // as the people's packs: 25, 26 a pale cloth's two colourways, 27 skin, 28, 29 the ranger's, 30 hair
+ for i:0..<6 {cmat.cm_pack(rec[i],r[..]);for k:0..<4 {mats[(25+i)*4+k]=v4(r[k*4],r[k*4+1],r[k*4+2],r[k*4+3]);}}
+ // five vertices: skin, hair, a pale cloth, the ranger's cloth on a plain mesh (its pauldron), and on a dyed one
+ at:=[5]u32.[27,30,25,28,28];top:=[5]u32.[1,2,3,0,4];
+ vertices:[30]u32;
+ for k:0..<5 {vertices[k*6]=0x80008000;vertices[k*6+1]=0x8000|(at[k]<<16)|(top[k]<<24);vertices[k*6+2]=0x007f0000;vertices[k*6+3]=0;vertices[k*6+4]=0;vertices[k*6+5]=255;}
+ bake:[6]V4;bake[0]=v4(1,0,0,0);bake[1]=v4(0,1,0,0);bake[2]=v4(0,0,1,0);
+ objects:[1]FivelabObj;objects[0].c=v4(0.5,0.4,0.3,1);objects[0].d=v4(0.1,0.2,0.3,0);objects[0].e=v4(0.9,0.1,0.1,0.8);
+ u:[64]f32;u[0]=1280;u[1]=800;u[19]=900;gf:=glade_frame(u[..]);
+ skin:=fivelab_scene_place(0,0,gf,vertices[..],objects[..],bake[..],mats[..]);#assert skin.tint.x==0.5f32 && skin.slice==27 && skin.dye.w==0;
+ hair:=fivelab_scene_place(1,0,gf,vertices[..],objects[..],bake[..],mats[..]);#assert hair.tint.y==0.2f32 && hair.slice==30 && hair.dye.w==0;
+ pale:=fivelab_scene_place(2,0,gf,vertices[..],objects[..],bake[..],mats[..]);#assert pale.slice==26 && pale.dye.w==0.8f32 && pale.dye.x==0.9f32 && pale.tint.x==1;
+ plain:=fivelab_scene_place(3,0,gf,vertices[..],objects[..],bake[..],mats[..]);#assert plain.slice==28 && plain.dye.w==0 && plain.tint.x==1;
+ green:=fivelab_scene_place(4,0,gf,vertices[..],objects[..],bake[..],mats[..]);#assert green.slice==29 && green.dye.w==0.8f32 && e2_layer_green(green.slice,mats[..]) && !e2_layer_green(pale.slice,mats[..]);
+ // a skeleton keeps its tints and colourway but takes no dye; its rags are the layers whose record dyes
+ objects[0].d.w=1;bone:=fivelab_scene_place(2,0,gf,vertices[..],objects[..],bake[..],mats[..]);#assert bone.slice==26 && bone.dye.w==0 && e2_layer_dyes(bone.slice,mats[..]);
+}
+// A person's cloth dyed (Everglade's person_dye): dye.w the share of the dye, on a green cloth's green
+// texels or a pale cloth's pale ones (its layer's record, CM_MASK_*); none, the texture as it is.
+fivelab_dye :: (t:V3,dye:V4,green:bool)->V3 {
+  if (!(dye.w>0.0f32)) { return t; }
+  share:f32=clampf(dye.w,0.0f32,1.0f32);
+  hi:f32=fmax(t.x,fmax(t.y,t.z));
+  lo:f32=fmin(t.x,fmin(t.y,t.z));
+  sat:f32=(hi-lo)/fmax(hi,0.0001f32);
+  light:f32=metaverse_style_luma(t.x,t.y,t.z);
+  mask:f32=smoothstep(0.12f32,0.3f32,hi)*(1.0f32-smoothstep(0.22f32,0.42f32,sat));
+  usual:f32=0.42f32;
+  if green {
+    mask=smoothstep(0.02f32,0.06f32,t.y-fmax(t.x,t.z));
+    usual=0.09f32;
+  }
+  dyed:V3=scale3(v3(dye.x,dye.y,dye.z),clampf(light/usual,0.0f32,1.6f32));
+  return mix3(t,dyed,mask*share);
+}
+// A figure's pixel. Its colour layer's record in `mats` (cm_table: one a layer) says which layer is
+// the eyes (CM_KIND_EYE, the pack's T_Eye_*), whose iris the studio tints and a skeleton's socket glows.
+fivelab_scene_colour :: (s:FivelabS,tex:V4,front:bool,u:[]f32,objects:[]FivelabObj,mats:[]V4)->V4 {
+  m:FivelabObj=objects[cast(int)s.who];
+  if (tex.w<0.35f32) { gpu_demote_helper(); }
+  t:f32=u[2];
+  albedo:V3=mul3(fivelab_dye(v3(tex.x,tex.y,tex.z),s.dye,e2_layer_green(s.slice,mats)),s.tint);
+  glow:V3=v3(0.0f32,0.0f32,0.0f32);
+  // Studio-only record marker; retain the eye texture pupil, whites and highlights.
+  if ((m.f.w>1.5f32)&&e2_eye_layer(s.slice,mats)) {
+    iris:f32=saturate((tex.x-fmax(tex.y,tex.z))*5.0f32);
+    shade:f32=clampf(metaverse_style_luma(tex.x,tex.y,tex.z)*3.0f32,0.15f32,1.3f32);
+    albedo=mix3(albedo,scale3(v3(m.f.x,m.f.y,m.f.z),shade),iris);
+  }
+  // a far figure's blocks (its object's block flag, as fivelab_scene_place draws it): their own colour, no texture
+  block:bool=fivelab_is_block(m);
+  if block { albedo=s.tint; }
+  if ((!block)&&fivelab_is_bones(m)) {
+    // a skeleton: old bone, its rags (its cloth: the layers whose record dyes) near black, the ribs open
+    // to the light between them, and an ember in each socket
+    l:f32=metaverse_style_luma(tex.x,tex.y,tex.z);
+    albedo=scale3(v3(0.8f32,0.75f32,0.62f32),0.7f32+(0.6f32*saturate(l*2.2f32)));
+    if (e2_layer_dyes(s.slice,mats)) { albedo=scale3(v3(0.09f32,0.08f32,0.07f32),0.7f32+l); }
+    p:V3=s.local;
+    if ((p.y>1.0f32)&&(p.y<1.38f32)&&(abs(p.x)<0.2f32)) {
+      if ((fract((p.y-1.0f32)*15.0f32)<0.45f32)&&(abs(p.x)>0.028f32)) { gpu_demote_helper(); }
+      albedo=scale3(v3(0.8f32,0.75f32,0.62f32),0.85f32);
+    }
+    if ((p.y>0.86f32)&&(p.y<0.98f32)&&(abs(p.x)<0.2f32)) { albedo=scale3(albedo,0.45f32); }
+    if e2_eye_layer(s.slice,mats) { albedo=v3(0.02f32,0.01f32,0.01f32); glow=v3(1.2f32,0.3f32,0.08f32); }
+  }
+  n:V3=normalize3(add3(s.normal,v3(0.0f32,0.00001f32,0.0f32)));
+  if (!front) { n=scale3(n,-1.0f32); }
+  eye:V3=wg_at3(u,16);
+  rd:V3=normalize3(sub3(s.world,eye));
+  marks:f32=ifx m.f.w>1.5f32 then 0.0f32 else m.f.x;
+  // Restrained: vines up the legs; Poisoned: a sick green cast; Blinded: a blindfold; enfeebled: drained grey; Temporary
+  // Hit Points: a red ward at the rim
+  if (fivelab_mark(marks,0.0f32)&&(s.world.y-m.a.y<0.9f32)) {
+    vine:f32=fract(((s.world.y-m.a.y)*7.0f32)+(wg_atan2(s.world.z-m.a.z,s.world.x-m.a.x)*1.2f32));
+    if (vine<0.3f32) { albedo=v3(0.08f32,0.32f32,0.05f32); }
+  }
+  if (fivelab_mark(marks,1.0f32)) { albedo=mix3(albedo,v3(0.4f32,0.55f32,0.08f32),0.45f32); }
+  // Blinded: a dark band round the head over the eyes (theirs at 1.64 to 1.71 m in the bind pose)
+  if (fivelab_mark(marks,2.0f32)&&(abs(s.local.y-1.677f32)<0.05f32)) { albedo=v3(0.03f32,0.025f32,0.03f32); }
+  if (fivelab_mark(marks,3.0f32)) { albedo=scale3(v3(1.0f32,1.0f32,1.0f32),metaverse_style_luma(albedo.x,albedo.y,albedo.z)*0.8f32); }
+  rim:f32=1.0f32-saturate(dot3(n,scale3(rd,-1.0f32)));
+  if (fivelab_mark(marks,4.0f32)) { glow=add3(glow,scale3(v3(0.9f32,0.15f32,0.25f32),pow(rim,3.0f32)*0.9f32)); }
+  // Paralyzed: held stiff in a gold sheen; hexed: a violet curse flickering at the rim
+  if (fivelab_mark(marks,5.0f32)) {
+    albedo=mix3(albedo,v3(0.85f32,0.7f32,0.3f32),0.35f32);
+    glow=add3(glow,scale3(v3(1.0f32,0.8f32,0.35f32),pow(rim,2.0f32)*0.8f32));
+  }
+  if (fivelab_mark(marks,6.0f32)) {
+    glow=add3(glow,scale3(v3(0.55f32,0.15f32,0.8f32),pow(rim,4.0f32)*(0.7f32+(0.3f32*sin((t*9.0f32)+(s.world.y*6.0f32))))));
+  }
+  // dead: greyed; outlined by Faerie Fire: a violet glow
+  if ((m.f.w<1.5f32)&&(m.f.y>1.5f32)) { albedo=scale3(v3(0.4f32,0.4f32,0.42f32),metaverse_style_luma(albedo.x,albedo.y,albedo.z)*2.2f32); }
+  if ((m.f.w<1.5f32)&&(m.f.z>0.5f32)) { glow=add3(glow,scale3(v3(0.7f32,0.4f32,1.0f32),(0.35f32+(0.25f32*sin(t*5.0f32)))+(rim*rim*0.9f32))); }
+  // the sun in the glade's two bands, the trees' shadow traced, a cool fill and a rim
+  sun:V3=normalize3(wg_at3(u,32));
+  ndl:f32=dot3(n,sun);
+  lit:f32=1.0f32;
+  if ((ndl>0.0f32)&&(u[10]<1.5f32)) {
+    sh:FivelabHit=fivelab_trace(add3(s.world,scale3(n,0.03f32)),sun,u,true);
+    if (sh.m>0.0f32) { lit=0.0f32; }
+  }
+  w:f32=metaverse_style_wrap(ndl)*lit;
+  band:f32=metaverse_style_bands2(w,0.4f32,0.08f32);
+  amb:f32=metaverse_style_ambient(n.y,1.0f32,0.55f32,1.0f32);
+  shadow_light:V3=scale3(v3(0.36f32,0.44f32,0.62f32),0.62f32*amb);
+  lit_light:V3=add3(scale3(v3(1.0f32,0.9f32,0.74f32),1.25f32),scale3(shadow_light,0.6f32));
+  c:V3=v3(metaverse_style_shade(albedo.x,shadow_light.x,lit_light.x,band),
+          metaverse_style_shade(albedo.y,shadow_light.y,lit_light.y,band),
+          metaverse_style_shade(albedo.z,shadow_light.z,lit_light.z,band));
+  c=add3(c,scale3(v3(0.55f32,0.62f32,0.75f32),pow(rim,3.0f32)*0.25f32*saturate(n.y+0.6f32)));
+  c=add3(c,glow);
+  if (u[10]>1.5f32) { c=add3(scale3(v3(pow(albedo.x,0.45f32),pow(albedo.y,0.45f32),pow(albedo.z,0.45f32)),0.86f32+(0.28f32*saturate(ndl))),scale3(v3(0.65f32,0.75f32,0.52f32),pow(rim,3.0f32)*0.08f32)); }
+  d:f32=wg_length3(sub3(s.world,eye));
+  hz:f32=1.0f32-exp((-d)*0.011f32);
+  hc:V3=mix3(v3(0.72f32,0.8f32,0.84f32),v3(1.0f32,0.9f32,0.75f32),metaverse_style_halo(dot3(rd,sun),5.0f32)*0.5f32);
+  c=mix3(c,hc,hz*0.85f32);
+  // a body cleared away fades out by an ordered dither
+  if (m.f.w<0.999f32) {
+    bayer:[16]f32=[16]f32.[0.0f32,8.0f32,2.0f32,10.0f32,12.0f32,4.0f32,14.0f32,6.0f32,3.0f32,11.0f32,1.0f32,9.0f32,15.0f32,7.0f32,13.0f32,5.0f32];
+    px:int=(cast(int)s.pos.x)%4; py:int=(cast(int)s.pos.y)%4;
+    if (((bayer[(py*4)+px]+0.5f32)/16.0f32)>=m.f.w) { gpu_demote_helper(); }
+  }
+  o:V3=fivelab_finish(c,v2(s.pos.x,s.pos.y),u);
+  return v4(o.x,o.y,o.z,1.0f32);
+}
+FivelabV :: struct {pos:V4; place:V2; shape:V4; tint:V4; bar:V4; }
+fivelab_fx_vs_in :: struct {a:V4; b:V4; c:V4; d:V4; }
+fivelab_fx_vs :: (_vid2:u32,_iid3:u32,in_:fivelab_fx_vs_in,u:[]f32)->FivelabV {return fivelab_fx_place(_vid2,_iid3,in_,glade_frame(u));}
+fivelab_fx_place :: (_vid2:u32,_iid3:u32,in_:fivelab_fx_vs_in,gf:GladeFrame)->FivelabV {
+  a:V4=in_.a;
+  o:FivelabV;
+  o.pos=v4(((a.x/gf.view.x)*2.0f32)-1.0f32,1.0f32-((a.y/gf.view.y)*2.0f32),0.0f32,1.0f32);
+  o.place=v2(a.z,a.w);
+  o.shape=in_.b;
+  o.tint=in_.c;
+  o.bar=in_.d;
+  return o;
+}
+// A capsule: shape.x its length, y its core's half width, z its light, w its glow's reach.
+fivelab_fx_fs :: (v:FivelabV,u:[]f32,sans_atlas:Tex2D,sans_sampler:Sampler)->V4 {return fivelab_fx_colour(v,glade_frame(u),sans_atlas,sans_sampler);}
+fivelab_fx_colour :: (v:FivelabV,gf:GladeFrame,sans_atlas:Tex2D,sans_sampler:Sampler)->V4 {
+  if (v.bar.w>0.5f32) { return fivelab_hud_fs(v,gf,sans_atlas,sans_sampler); }
+  if (v.tint.w>3.5f32) {
+    lod:f32=clampf(wg_log2(64.0f32/fmax(v.shape.x,1.0f32)),0.0f32,4.0f32);
+    alpha:f32=pow(gpu_sample_level(sans_atlas,sans_sampler,v.place,lod).w,0.85f32);
+    return wg_make_f4_f3f(scale3(v3(v.tint.x,v.tint.y,v.tint.z),alpha*fmin(v.shape.z*1.15f32,1.0f32)*gf.view.w),1.0f32);
+  }
+  along:f32=fmax(fmax(-v.place.x,v.place.x-v.shape.x),0.0f32);
+  d:f32=wg_length2(v2(along,v.place.y));
+  core:f32=1.0f32-smoothstep(v.shape.y-0.5f32,v.shape.y+0.6f32,d);
+  g:f32=d/fmax(v.shape.w,1.0f32);
+  halo:f32=exp(((-5.0f32)*g)*g)*0.28f32;
+  return wg_make_f4_f3f(scale3(scale3(scale3(v3(v.tint.x,v.tint.y,v.tint.z),(core+halo)),v.shape.z),gf.view.w),1.0f32);
+}
+
+// A HUD style's strokes (metaverse/engine/ui/hud-style.coax, docs/metaverse/hud-styles.md): a realm whose fx
+// pipeline blends straight alpha marks every vertex (bar.w 1, charactercreator.coax hud_seal) and
+// this writes each one's coverage as its alpha, so a HUD can lay dark iron over the world as well as
+// light. Unmarked vertices (every other realm, under max blending) never come here.
+//  - tint.w >= 10: a primitive, tint.w its kind times ten plus its alpha (hud_emit): place the
+//    point's offset from the box's centre (pixels, in the box's own turn), shape its half width,
+//    half height, corner radius and width (a fill's edge softness, a ring's thickness, a shadow's
+//    reach, a sweep's share); its colour runs from tint.xyz at the top to bar.xyz at the bottom.
+//  - tint.w 4: text in the reading face, the atlas's red; 5: the title face, its green.
+//  - else a capsule, as above, its core and halo the coverage.
+fivelab_hud_fs :: (v:FivelabV,gf:GladeFrame,sans_atlas:Tex2D,sans_sampler:Sampler)->V4 {
+  m:f32=v.tint.w;
+  if (m>9.5f32) {
+    kind:f32=floor(m/10.0f32);
+    a:f32=m-(kind*10.0f32);
+    hw:f32=v.shape.x; hh:f32=v.shape.y; r:f32=v.shape.z; wd:f32=v.shape.w;
+    qx:f32=(abs(v.place.x)-hw)+r; qy:f32=(abs(v.place.y)-hh)+r;
+    d:f32=(wg_length2(v2(fmax(qx,0.0f32),fmax(qy,0.0f32)))+fmin(fmax(qx,qy),0.0f32))-r;
+    t:f32=clampf(((v.place.y/fmax(hh,0.001f32))+1.0f32)*0.5f32,0.0f32,1.0f32);
+    c:V3=mix3(v3(v.tint.x,v.tint.y,v.tint.z),v3(v.bar.x,v.bar.y,v.bar.z),t);
+    cov:f32=1.0f32-smoothstep(-wd,wd,d);
+    if (kind>1.5f32) {
+      cov=(1.0f32-smoothstep(-0.6f32,0.6f32,d))*smoothstep((-wd)-0.6f32,(-wd)+0.6f32,d);
+    }
+    if (kind>2.5f32) {
+      e:f32=1.0f32-smoothstep(-wd,0.0f32,d);
+      cov=e*e;
+    }
+    if (kind>3.5f32) {
+      turn:f32=wg_atan2(v.place.x,-v.place.y);
+      if (turn<0.0f32) { turn=turn+6.2831853f32; }
+      cov=(1.0f32-smoothstep(-0.6f32,0.6f32,d))*(1.0f32-smoothstep((wd*6.2831853f32)-0.02f32,wd*6.2831853f32,turn));
+    }
+    return v4(c.x,c.y,c.z,saturate(cov*a*gf.view.w));
+  }
+  if (m>3.5f32) {
+    lod:f32=clampf(wg_log2(64.0f32/fmax(v.shape.x,1.0f32)),0.0f32,4.0f32);
+    g:V4=gpu_sample_level(sans_atlas,sans_sampler,v.place,lod);
+    face:f32=g.x;
+    if (m>4.5f32) { face=g.y; }
+    return v4(v.tint.x,v.tint.y,v.tint.z,saturate(pow(face,0.85f32)*fmin(v.shape.z*1.15f32,1.0f32)*gf.view.w));
+  }
+  along:f32=fmax(fmax(-v.place.x,v.place.x-v.shape.x),0.0f32);
+  dd:f32=wg_length2(v2(along,v.place.y));
+  core:f32=1.0f32-smoothstep(v.shape.y-0.5f32,v.shape.y+0.6f32,dd);
+  gg:f32=dd/fmax(v.shape.w,1.0f32);
+  halo:f32=exp(((-5.0f32)*gg)*gg)*0.28f32;
+  return v4(v.tint.x,v.tint.y,v.tint.z,saturate((core+halo)*v.shape.z*gf.view.w));
+}
+
+// ---- the vector helpers this file calls
+
+fivelab_scene_fs :: (s:FivelabS,front:bool,u:[]f32,objects:[]FivelabObj,mats:[]V4,sheets:Tex2DArray,sheet:Sampler)->V4 {
+ tex:=render_sample_layer8_bias(sheets,sheet,s.uv,cast(s32)s.slice,1);
+ return fivelab_scene_colour(s,tex,front,u,objects,mats);
+}

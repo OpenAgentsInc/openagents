@@ -1,7 +1,7 @@
 # 81. Save and come back
 
 > **Status: partly implemented.**
-> [metaverse-engine/state/save.coax](../../metaverse-engine/state/save.coax) keeps
+> [metaverse/engine/state/save.coax](../../metaverse/engine/state/save.coax) keeps
 > a realm's save as a versioned `AESV` container with a CRC-32, in two slots,
 > in the browser and, for a player with an account, on the server
 > (`/api/playtest/progress`, which checks the same container). A load tries
@@ -14,7 +14,7 @@
 > progress (#12719): the server keeps a progress save only from the revision
 > there now, and no decision reads a device's clock. The example below runs
 > natively in debug and release. The container is in the engine
-> (`metaverse-engine/state/save.coax`, #13270). Not built yet: declared save fields, retries that are applied once,
+> (`metaverse/engine/state/save.coax`, #13270). Not built yet: declared save fields, retries that are applied once,
 > and a merge or a conflict copy in place of taking the server's save. See
 > [Still to do](#still-to-do).
 
@@ -39,7 +39,7 @@ payload's schema as a little-endian `u32`, a varint and the world's ID, a
 varint and the payload, then a CRC-32 (polynomial `0xEDB88320`) of
 everything before it:
 
-<!-- source: metaverse-engine/state/save.coax pack -->
+<!-- source: metaverse/engine/state/save.coax pack -->
 ```jai
 // payload packed into out as a progress container; its length, or -1 when it doesn't fit.
 save_pack :: (world: string, schema: int, payload: [] u8, n: int, out: [] u8) -> int #export_c #effects(all) {
@@ -64,7 +64,7 @@ save_pack :: (world: string, schema: int, payload: [] u8, n: int, out: [] u8) ->
 magic, a container version it knows (1 or 2), the layer, the CRC, a schema no
 newer than the build's, the world, and lengths that end exactly at the CRC:
 
-<!-- source: metaverse-engine/state/save.coax open -->
+<!-- source: metaverse/engine/state/save.coax open -->
 ```jai
 // A container's payload, when its magic, version, layer, CRC and world are
 // right and its schema is one this build knows (at most max_schema).
@@ -117,7 +117,7 @@ previous one only when it opens; otherwise the old previous one stays, so a
 damaged save is never kept as the fallback. A load tries the current save,
 then the last good one:
 
-<!-- source: metaverse-engine/state/save.coax pick -->
+<!-- source: metaverse/engine/state/save.coax pick -->
 ```jai
 SavePick :: struct { which: int; at: int; count: int; schema: int; time: f64; }   // which: 0 none, 1 current, 2 previous
 // The save to load, trying the current one first (from `from`: 1, or 2 when
@@ -144,9 +144,9 @@ keeps it again as a container of its own schema.
 ## Save the vase twice
 
 The program is
-[metaverse-engine/examples/save-and-come-back.coax](../../metaverse-engine/examples/save-and-come-back.coax):
+[metaverse/engine/examples/save-and-come-back.coax](../../metaverse/engine/examples/save-and-come-back.coax):
 
-<!-- source: metaverse-engine/examples/save-and-come-back.coax example -->
+<!-- source: metaverse/engine/examples/save-and-come-back.coax example -->
 ```jai
 #load "../state/save.coax";
 #import "Basic";
@@ -192,7 +192,7 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run metaverse-engine/examples/save-and-come-back.coax
+coax/bin/coax run metaverse/engine/examples/save-and-come-back.coax
 ```
 
 ```text
@@ -217,27 +217,27 @@ save, and a schema newer than the build, which a newer build opens.
 
 ## Where it is used
 
-- [apps/metaverse-web/garden.coax](../../apps/metaverse-web/garden.coax):
+- [metaverse/web/garden.coax](../../metaverse/web/garden.coax):
   the vase's save (at most every `KEEP_EVERY`, 1.0 s, while you arrange), its
   restore, and a test that refuses another world's save.
-- [apps/metaverse-web/world.coax](../../apps/metaverse-web/world.coax): the
+- [metaverse/web/world.coax](../../metaverse/web/world.coax): the
   Haunted House, whose old bare-hex save opens as schema 0. Its slot is
   `haunted-house`, and `realms.json`'s `slot_was` (`realm`) names the slot it
   read before, read once when the new one is empty.
-- [apps/metaverse-web/place.coax](../../apps/metaverse-web/place.coax):
+- [metaverse/web/place.coax](../../metaverse/web/place.coax):
   where you are in every walkable realm, so a reload puts you back
   (`coax/web/place-reload.ts`).
-- apps/metaverse-web/old/v1/everglade-arrange.coax:
+- metaverse/web/old/v1/everglade-arrange.coax:
   what you arranged in Everglade's close-up view.
 - [coax/web/api/player.c](../../coax/web/api/player.c): the progress routes
   and `container_ok`, the same container checked on the server (at most
   16 MiB).
-- [metaverse/fairy-forest/life.coax](../../metaverse/fairy-forest/life.coax): Fairy
+- [metaverse/worlds/fairy-forest/life.coax](../../metaverse/worlds/fairy-forest/life.coax): Fairy
   Forest packs its own payload (`ffl_save`, read by `ffl_open`).
 
 ## Checks
 
-- `coax/bin/coax test metaverse-engine/state/save.coax --library`: a save packs
+- `coax/bin/coax test metaverse/engine/state/save.coax --library`: a save packs
   into a container that opens again; another world's save and a newer schema
   don't open; the CRC table's check value; two saves in the record, the
   current one corrupted, falling back to the last good one, which a new save
@@ -276,7 +276,7 @@ that arrives last is kept. Once a page with revisions saves a slot, a save
 without a revision gets a 409 there. Existing saves become revision 1, and a
 save time that a fast clock put in the future is brought back to now.
 
-On the page, [save.coax](../../metaverse-engine/state/save.coax)'s `SaveSync`
+On the page, [save.coax](../../metaverse/engine/state/save.coax)'s `SaveSync`
 keeps the revision the server last answered and sends one save at a time; a
 save made while one is in flight waits for its answer. What a 409 does
 depends on what the slot holds:
@@ -284,7 +284,7 @@ depends on what the slot holds:
 - **Progress** (the Haunted House, Fairy Forest) takes the server's save and
   its revision: it is newer by revision. The change made on this device since
   is dropped, and the page says so.
-- **Where you are and the spell bar** ([place.coax](../../apps/metaverse-web/place.coax),
+- **Where you are and the spell bar** ([place.coax](../../metaverse/web/place.coax),
   Everglade's arranging view) send this device's copy again from the server's
   revision, because what you just did on the device you play is what you
   meant last.
@@ -314,7 +314,7 @@ XP stays.
 
 ## Still to do
 
-- **Every realm through `metaverse-engine/state/save.coax`.** The container, the
+- **Every realm through `metaverse/engine/state/save.coax`.** The container, the
   slots, the migrations and the refusal of newer schemas are in the OpenAgents
   Metaverse Engine (#13270). Still to do: every realm (Fairy Forest's payload
   included) loads its saves through it.
@@ -339,7 +339,7 @@ XP stays.
 ### Acceptance checks still open
 
 - Every realm that saves today loads its existing saves through
-  `metaverse-engine/state/save.coax`, and no realm keeps its own container code.
+  `metaverse/engine/state/save.coax`, and no realm keeps its own container code.
 - A save written by schema N opens in a build with schema N + 1 through that
   realm's migration (today the only migration is the bare-hex save to
   schema 0).
@@ -362,4 +362,4 @@ replaces). Coax: R5 derivation and R16 snapshots in the
 
 ## Declared-state adoption (#12991)
 
-FST1 adds full-schema identity, bounded typed fact snapshots and explicit default/clamp/discard migration receipts inside AESV. Loads reconstruct and validate all six variant roots before publication. Retry snapshots exclude external durable progression. HH_Save v1 quest and fired-zone admission now uses the shared declarations while preserving its original wire. See [the runtime guide](../../metaverse-engine/state/README.md) and [qualification](../../docs/verification/declared-state-12991/README.md). This addition does not promote the chapter’s remaining teaching or qualification scope.
+FST1 adds full-schema identity, bounded typed fact snapshots and explicit default/clamp/discard migration receipts inside AESV. Loads reconstruct and validate all six variant roots before publication. Retry snapshots exclude external durable progression. HH_Save v1 quest and fired-zone admission now uses the shared declarations while preserving its original wire. See [the runtime guide](../../metaverse/engine/state/README.md) and [qualification](../../docs/verification/declared-state-12991/README.md). This addition does not promote the chapter’s remaining teaching or qualification scope.

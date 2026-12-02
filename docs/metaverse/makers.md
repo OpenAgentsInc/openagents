@@ -114,11 +114,11 @@ nothing new is made that way.
 | --- | --- |
 | Rules and storage | `coax/web/api/migrations/0072_realm_makers.sql` (`makers.claim`, `makers.edit`, `makers.of`) |
 | Routes | `coax/web/api/makers.c` |
-| Checks | `coax/web/api/test_makers.py`, the claim `#test` in `apps/metaverse-web/private.coax` |
+| Checks | `coax/web/api/test_makers.py`, the claim `#test` in `metaverse/web/private.coax` |
 | Tips | Rules: `pay/makerpay-policy.coax` (`#authority`, no surviving mutants). The maker's invoice: `coax/web/api/lnaddr.c` (`lnaddr_invoice_of`, `lnaddr_settled`) on `coax/lib/lnaddr/lnurl.coax`. Rows: `coax/web/api/migrations/0073_maker_tips.sql`, `0154_maker_direct_pay.sql`. Routes: `makers.c` |
 | Bonus and gift payouts | `makers.c` (`run_payouts`), `coax/web/api/spark/wallet.cjs` (`/quote`, `/sent`, `/send`) |
 | Checks | `coax/web/api/test_makers_tips.py` (fake Lightning Address services with signed BOLT 11 invoices), the tip `#test`s in `private.coax`, the maker `#test` in each realm module |
-| Pages | `apps/metaverse-web/realms/<realm>/claim/index.html` (page 4), `.../tip/index.html` (page 5 of `private.coax`) |
+| Pages | `metaverse/web/realms/<realm>/claim/index.html` (page 4), `.../tip/index.html` (page 5 of `private.coax`) |
 
 ## Fairy upgrades
 
@@ -134,7 +134,7 @@ buyer's wallet straight to its maker's Lightning Address (owner decision D6,
   then, optionally, seven colours of six hex digits that LOOK's choices don't
   give (the hair, the bodice, the skirt, the gloves and under-skirt, the three
   wing pairs): 51 characters, e.g. `120140210f2c94c3a1f6b7b4fd6e8d8ff9be4ffc76fe0fff6c8`.
-  `makers.look_of` and `ffl_code_read` (metaverse/fairy-forest/life.coax) check
+  `makers.look_of` and `ffl_code_read` (metaverse/worlds/fairy-forest/life.coax) check
   the same rules.
 - **Listing**: a logged-in maker posts
   `POST /api/playtest/upgrades/fairy {name, by, look, sats, lightning}` (the
@@ -179,5 +179,5 @@ buyer's wallet straight to its maker's Lightning Address (owner decision D6,
 | --- | --- |
 | Rules and storage | `pay/makerpay-policy.coax` (paying), `coax/web/api/migrations/0077_fairy_upgrades.sql` (`makers.listings`, `makers.wearing`), `0154_maker_direct_pay.sql` |
 | Routes | `coax/web/api/makers.c` (`upgrades_route`) |
-| Checks | `coax/web/api/test_upgrades.py` (the fake Lightning Address services), the UPGRADE `#test`s in `apps/metaverse-web/fairy/fairyupgrade.coax` |
-| Page | `apps/metaverse-web/fairy/fairyupgrade.coax` (the button and pane), `fairy.coax` (`fairy_figure` draws a worn look), `fairy-face.c` (requests, the QR) |
+| Checks | `coax/web/api/test_upgrades.py` (the fake Lightning Address services), the UPGRADE `#test`s in `metaverse/web/fairy/fairyupgrade.coax` |
+| Page | `metaverse/web/fairy/fairyupgrade.coax` (the button and pane), `fairy.coax` (`fairy_figure` draws a worn look), `fairy-face.c` (requests, the QR) |

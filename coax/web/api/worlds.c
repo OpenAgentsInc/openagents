@@ -41,12 +41,12 @@
 // This file moves facts in and answers out. The rules are Coax: who may write, the revision
 // fence, the undo log and the dev and live rule are world-policy.coax's (#authority); whether an
 // edit may stand is the world's own code, the code its page runs (Splice:
-// metaverse/splice-bots/world-api.coax, linked as splice-world). Every byte this file answers is
-// written by metaverse-engine/editor/world-edit.coax through world-policy.coax. SQL
+// metaverse/worlds/splice-bots/world-api.coax, linked as splice-world). Every byte this file answers is
+// written by metaverse/engine/editor/world-edit.coax through world-policy.coax. SQL
 // (migrations/0181_worlds.sql, 0183_world_assets.sql) stores the rows, holds the row lock for a write and keeps the
 // outbox; it decides nothing. A saved edit is one outbox row, written in the transaction that
 // changes the document (the domain event realm-authoring.world.edited.v1). A world is served only
-// for a realm with a row in the authority table (metaverse-engine/editor/authority.coax, #13431):
+// for a realm with a row in the authority table (metaverse/engine/editor/authority.coax, #13431):
 // a write here is authoring, and nothing in this file reaches the character record or the ledger.
 #include "api.h"
 #include "world-policy.generated.h"
@@ -57,9 +57,9 @@
 #include <string.h>
 #include <unistd.h>
 
-#define WORLD_DOC 131072     // a document's bytes at most (metaverse/splice-bots/world.coax SPW_DOC)
+#define WORLD_DOC 131072     // a document's bytes at most (metaverse/worlds/splice-bots/world.coax SPW_DOC)
 #define WORLD_BATCH 65536    // a batch's (world-edit.coax WE_BATCH_BODY)
-#define WORLD_TABLES 16384   // the content tables' bytes at most (metaverse/splice-bots/world.coax SPW_TABLES)
+#define WORLD_TABLES 16384   // the content tables' bytes at most (metaverse/worlds/splice-bots/world.coax SPW_TABLES)
 #define WORLD_EDIT 1400      // an edit's (WE_LINE)
 #define WORLD_EVENTS 200     // events one read answers
 #define WORLD_ASK 400        // an import's ask (asset-wire.coax: two lines)
@@ -136,7 +136,7 @@ static char *pack_read(PGconn *db, const char *id, const char *hash, size_t *n) 
 }
 
 // ---- the world's own Coax, by kind. Splice is the first world; a realm (made, or hand-built with a board) is the
-// second (#13422: metaverse/edit/realm-world.coax, in world-policy's unit). A kind this build has no code for is not served.
+// second (#13422: metaverse/worlds/edit/realm-world.coax, in world-policy's unit). A kind this build has no code for is not served.
 static bool kind_known(const char *kind) { return !strcmp(kind, "splice-bots") || !strcmp(kind, "realm"); }
 // A realm's world has no build pins: its switches are the realm's rows, which every build reads.
 static bool kind_pins(const char *kind, long long pins[4]) {
@@ -441,7 +441,7 @@ static bool batch_save(PGconn *db, const char *id, const world_row *w, int64_t w
 }
 
 // A realm's world (#13422): the batch is the realm's switches and places, checked on its board by
-// metaverse/edit/realm-world.coax and carried out one by one by the realm's own SQL (verse.edit_switch,
+// metaverse/worlds/edit/realm-world.coax and carried out one by one by the realm's own SQL (verse.edit_switch,
 // verse.edit_settings, and for its characters' lore and quests verse.edit_lore and verse.edit_quest, #13526), whose rules and words are the ones the realm's page meets, and its places written by
 // 0193's verse.realm_thing_add and verse.realm_thing_mark (their rules are realm-place-policy.coax's, asked in
 // wr_realm_batch); a refusal takes the whole batch back. While it runs, verse.world_edit is on, so a made
@@ -750,7 +750,7 @@ static void world_card(const request *q, PGconn *db, const char *id) {
 }
 
 // ---- a world's imported assets (#13420; docs/protocol/world-assets-v1.md). The importer, its limits and every byte
-// answered are Coax (metaverse/splice-bots/world-assets.coax, the code the dev server runs); who may import and what makes a
+// answered are Coax (metaverse/worlds/splice-bots/world-assets.coax, the code the dev server runs); who may import and what makes a
 // stored object the file that was named are world-policy.coax's. The bucket's part is drops.c's.
 
 // Whoever asks may import into this world: the verdict (0: yes), by the rule a write is held to.
@@ -919,7 +919,7 @@ static void asset_done(const request *q, PGconn *db, const char *id) {
 
 // ---- attachments on a world and its project (#13468; docs/protocol/world-files-v1.md). Each scope's list is a row
 // (migrations/0184_world_attachments.sql); the rules and every byte of a list are Coax (world-files.coax, and the
-// shared store code the dev server runs, metaverse-engine/editor/file-store.coax). A file goes by direct upload to the
+// shared store code the dev server runs, metaverse/engine/editor/file-store.coax). A file goes by direct upload to the
 // private bucket at PREFIX/attachments/SHA256 (drops.c), is read back and scanned, and leaves when no list names it.
 // Nothing about a file is logged.
 #define FILES_ASK 2048
@@ -1154,7 +1154,7 @@ static char *turn_join(PGconn *db, const char *body, const char *said, int how, 
   return out;
 }
 #ifdef OA_LOCAL_SERVE
-// The dev server's store (metaverse-engine/tools/files-local.coax), when serve.sh names it: a file under it, malloc'd.
+// The dev server's store (metaverse/engine/tools/files-local.coax), when serve.sh names it: a file under it, malloc'd.
 static unsigned char *turn_local(const char *dir, const char *a, const char *b, const char *c, size_t cap, size_t *n) {
   char path[1200]; snprintf(path, sizeof path, "%s/%s%s%s", dir, a, b, c);
   FILE *f = fopen(path, "rb");

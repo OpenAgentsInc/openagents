@@ -93,7 +93,7 @@ them.
   it.
 - **#ef04, #5869:** both change the generated protobuf importer. Their
   acceptance needs the affected iOS consumers built and run
-  (`metaverse/home.coax`'s generated configuration codecs), and this host has no
+  (`metaverse/worlds/home.coax`'s generated configuration codecs), and this host has no
   Xcode. Their designs (`docs/research/nostr-proto-*-design.md`) are drafts,
   not accepted API decisions. They are best done on the Mac, or after the
   owner accepts a Linux-only partial.
@@ -274,7 +274,7 @@ project with LINK A PHONE or by opening an invite link on the phone. See
 
 - Design: `coax/nostr.md`. Protocol for projects and tasks:
   `docs/protocol/2026-10-28-projects.md`.
-- Work file: `apps/metaverse-web/projects/coax/work/nostr.json` (schema in
+- Work file: `metaverse/web/projects/coax/work/nostr.json` (schema in
   that directory's `README.md`). The Coax roadmap (R0–R28) is a separate
   initiative in `coax.json` and stays with the `codex-coax` worker.
 - Tools: `openagents project` (apps/cli) for the queue; `coax/web/project/` (`snapshot.ts`, `details.ts`) for the page build.

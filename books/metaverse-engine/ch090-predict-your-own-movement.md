@@ -4,11 +4,11 @@
 > keeps 64 inputs, and when the server's state for its seat arrives it starts
 > from that state and replays the inputs the server hasn't stepped (#12706).
 > The bookkeeping is the engine's, once (#13277):
-> [metaverse-engine/net/predict.coax](../../metaverse-engine/net/predict.coax) keeps the inputs, says when a
+> [metaverse/engine/net/predict.coax](../../metaverse/engine/net/predict.coax) keeps the inputs, says when a
 > re-run is due and holds the ledger of actions that wait for the room (261
-> mutants, all killed), and [metaverse-engine/net/interp.coax](../../metaverse-engine/net/interp.coax) eases
+> mutants, all killed), and [metaverse/engine/net/interp.coax](../../metaverse/engine/net/interp.coax) eases
 > the correction out of the drawn body over 0.12 s. Everglade's live client
-> (`everglade/client/net.coax`, replacing the retired v1 page)
+> (`metaverse/everglade/client/net.coax`, replacing the retired v1 page)
 > supplies its step and its row's fields and no longer carries a copy.
 > The follow camera turns toward the motion your controls ask for, never the
 > corrected velocity (#12777, commit 41093d1f49). The drift check (chapter
@@ -52,7 +52,7 @@ once. The body is drawn where it was, plus an offset that decays to zero
 over `NET_SMOOTH` 0.12 s. A larger one, such as a teleport, is taken at
 once.
 
-<!-- source: metaverse-engine/net/interp.coax correct -->
+<!-- source: metaverse/engine/net/interp.coax correct -->
 ```jai
 // Where you are drawn less where your prediction has you: what the re-runs of your inputs moved
 // you by, not yet eased out.
@@ -79,7 +79,7 @@ A realm packs an input into whole numbers and hands it to the engine. The
 realm keeps the room's word on its own body (those are its row's fields)
 and runs the re-run as a loop over the inputs the engine still holds:
 
-<!-- source: metaverse-engine/net/predict.coax predict -->
+<!-- source: metaverse/engine/net/predict.coax predict -->
 ```jai
 NET_PREDICT_HIST :: 64;     // your inputs kept for the room's word on you
 NET_PREDICT_WORDS :: 8;     // an input's whole numbers at most
@@ -164,7 +164,7 @@ nothing of it is predicted: it plays when the room says yes
 ([chapter 102](ch102-ask-act-present.md)). The ledger holds what was
 pressed until the room confirms it or refuses it, or until no word comes:
 
-<!-- source: metaverse-engine/net/predict.coax ledger -->
+<!-- source: metaverse/engine/net/predict.coax ledger -->
 ```jai
 NET_ACTIONS :: 16;          // actions a ledger holds: the pending ones and the newest finished
 NET_ACT_NONE :: 0;          // an empty line
@@ -269,7 +269,7 @@ velocity, which a correction sets without the player asking, so a collider
 that only the server had swung the camera. It now turns toward
 `walk_asked`, the motion the controls ask for:
 
-<!-- source: metaverse-engine/move/walk.coax asked -->
+<!-- source: metaverse/engine/move/walk.coax asked -->
 ```jai
 // The motion your controls ask for, m/s on the flat: the wish at the pace you walk or run. A follow
 // camera turns toward this, not toward the velocity, which a wall, a push or a room server's
@@ -300,8 +300,8 @@ The page steps inputs 101 to 106. The server's frame for tick `t` says
 ## Run it
 
 ```shell
-coax/bin/coax test metaverse-engine/move/walk.coax --only "walk: the intent"
-coax/bin/coax test everglade/shared/everglade-step.coax --only "step:"
+coax/bin/coax test metaverse/engine/move/walk.coax --only "walk: the intent"
+coax/bin/coax test metaverse/everglade/shared/everglade-step.coax --only "step:"
 ```
 
 ```text

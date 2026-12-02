@@ -1,0 +1,229 @@
+// How she moves (#13552 lane B): a light, nimble director of robots. Her walk steps a velocity with the
+// engine's source kernel (metaverse/engine/move/locomotion.coax source_velocity): quick to start, quick
+// to turn and reverse, a short stop, and generous control in the air. The jump is the engine's
+// (move/jump.coax) with coyote time, a press buffer and the double jump. Her poses are the crew
+// character's (kit/crew-player.coax cp_write_pose): a gait whose stride follows the ground she
+// covers, four air poses (takeoff, second jump, fall, landing), her stance on the board and a
+// crouched walk while she sneaks (hold Left Shift, #13505). Squash and lean are the place
+// row's spare words, which the shader reads (gpu/splice-bots.coax sp_place). Nothing here ever holds
+// her input: a landing is drawn, never waited for.
+// Every number worth tuning is below; metaverse/worlds/splice-bots/README.md says why each fits.
+
+// ---- The tunables
+FL_ACCEL :: 52.0f32;       // m/s^2 toward the speed you ask: 0 to T_WALK in about 0.11 s
+FL_TURN :: 16.0f32;        // /s: the share of her velocity turned onto a new heading each second (a reversal in about 0.1 s)
+FL_BRAKE :: 26.0f32;       // m/s^2 of braking when you let go, on top of FL_FRICTION
+FL_FRICTION :: 9.0f32;     // /s: letting go stops her in about 0.12 s, within 0.3 m
+FL_AIR :: 0.75f32;         // the share of FL_ACCEL she keeps in the air: steer a jump onto a panel
+FL_AIR_FRICTION :: 4.0f32; FL_AIR_BRAKE :: 12.0f32;   // letting go in the air: she stops drifting in about 0.17 s, so a jump lands where you aim
+FL_FACE :: 18.0f32;        // /s: her body turns to her heading
+FL_GRAVITY :: 30.0f32;     // m/s^2: a quick, compact arc
+FL_JUMP :: 9.0f32;         // m/s up: a 1.28 m jump, 0.6 s in the air; with FL_STEP a solar row's top (1.34 m) in one
+FL_CUT :: 0.45f32;         // the share of the rise she keeps when Space is let go while rising: a tap hops about 0.3 m, a hold the full jump
+FL_COYOTE :: 0.1f32;       // s after walking off an edge that Space still jumps as from it
+FL_BUFFER :: 0.12f32;      // s before landing that a Space with no air jump left waits, and jumps on landing
+FL_STEP :: 0.3f32;         // m: a top this little above her feet she steps onto, never snagging on its edge
+FL_SWING :: 0.6f32;        // radians her legs swing in the gait (the walk poses are written at it)
+FL_KNEE :: 1.1f32;         // radians a knee folds as its leg comes through (crew-player cp_gait): the foot lifts behind, light and springy
+FL_STRIDE :: 1.9f32;       // m one whole gait covers, before the character's own legs measure it (SpFront.stride_m)
+FL_STOP :: 0.4f32;         // m/s: slower than this with no key down she settles into standing
+FL_SETTLE :: 14.0f32;      // /s: how fast the gait eases into the standing pose
+FL_LEAN :: 0.035f32;       // lean per (rad/s of body turn x m/s): into a turn
+FL_LEAN_MAX :: 0.2f32;     // the most she leans to the side
+FL_PITCH :: 0.006f32;      // lean forward per m/s^2 of speeding up, back for slowing down
+FL_PITCH_MAX :: 0.18f32;
+FL_LEAN_EASE :: 14.0f32;   // /s: the lean follows
+FL_TAKEOFF :: 0.14f32;     // s the takeoff pose and stretch hold after leaving the ground
+FL_STRETCH :: 0.08f32;     // the takeoff's stretch (the place row's squash below zero)
+FL_FALL_VY :: -2.5f32;     // m/s: falling faster than this shows the fall pose
+FL_LAND :: 0.12f32;        // s the landing pose and squash show; input moves her through it
+FL_SQUASH :: 0.016f32;     // squash per m/s of impact
+FL_CROUCH_SWING :: 0.4f32; // radians her legs swing in the crouched walk: short, careful steps
+FL_CROUCH_HIP :: 0.7f32;   // radians both thighs come forward while she sneaks
+FL_CROUCH_KNEE :: 1.3f32;  // radians both shins fold back: deep knees, her feet under her hips, her hips about 0.17 m lower
+FL_CROUCH_ARM :: 0.45f32;  // radians both arms come forward, held low for balance
+FL_CROUCH_LEAN :: 0.15f32; // her forward lean while she sneaks (the place row's word 7)
+FL_SQUASH_MAX :: 0.2f32;
+FL_SOFT :: 3.0f32;
+FL_DECK :: 16.0f32;        // /s: she steps up onto the board's deck and down off it over about 0.15 s, never a pop
+FL_BOARD_LEAN :: 0.7f32;   // her lean as a share of the board's carve: she leans with it         // m/s: a landing slower than this has no squash and no pose (stepping off a crate)
+
+// ---- The metrics a level is built to (a level session's grey metrics room shows them; checked
+// against the real walk and jump in splice-game.coax). Metres and metres a second.
+FL_M_HEIGHT :: 1.75f32;    // her height as the first character stands (the creator goes from 1.45 m up)
+// A jump's top is v^2 / 2g less half a step's rise: the engine steps 1/64 s, and gravity pulls before each rise.
+FL_M_JUMP :: FL_JUMP * FL_JUMP / (2 * FL_GRAVITY) - FL_JUMP / 128;   // 1.28: the top of one jump
+FL_M_DOUBLE :: FL_M_JUMP + FL_JUMP * JUMP_AIR * FL_JUMP * JUMP_AIR / (2 * FL_GRAVITY) - FL_JUMP * JUMP_AIR / 128;   // 2.98: the second Space at the first one's top
+FL_M_LEDGE :: FL_M_JUMP + FL_STEP;   // 1.58: the highest top one jump lands her on
+FL_M_WALK :: T_WALK;       // 5.6: her speed on foot (Z or W W sprints at STANCE_SPRINT_PACE)
+FL_M_SNEAK :: T_WALK * STANCE_SNEAK_PACE;   // 2.52: her speed while she sneaks (hold Left Shift)
+FL_M_BOARD :: 7.0f32; FL_M_BOARD_FAST :: 22.0f32;   // the hoverboard's casual and fast (the board table, content/splice.content); Q Q is super fast (board_super_cms)
+
+// The poses after the gait's: takeoff, second jump, fall, landing, her stance on the board, and then
+// the crouched walk's FL_CROUCH_POSES.
+FL_P_TAKEOFF :: 0; FL_P_SECOND :: 1; FL_P_FALL :: 2; FL_P_LAND :: 3; FL_P_BOARD :: 4; FL_AIR_POSES :: 5;
+FL_P_CROUCH :: FL_AIR_POSES; FL_CROUCH_POSES :: 6; FL_MORE_POSES :: FL_AIR_POSES + FL_CROUCH_POSES;
+// legs (right, left), arms (right, left): radians forward; knees (right, left): radians folded back
+FL_LIMBS :: [FL_AIR_POSES * 6] f32.[
+  0.75, -0.45, -0.7, 1.0,  1.3, 0.5,   // takeoff: the right knee drives up, the left leg trails, the arms pump against it
+  1.1, 0.9, -1.2, -1.2,    1.9, 1.9,   // second jump: tucked tight, both arms swept back
+  0.25, -0.2, 1.3, 1.1,    0.3, 0.6,   // fall: feet apart, knees soft, arms out front for balance
+  0.45, -0.4, 0.5, -0.3,   0.7, 0.5,   // landing: a wide, low stance, one arm forward
+  0.3, -0.25, 0.55, -0.45, 0.6, 0.5    // the board: feet apart along the deck, knees soft, arms out to balance
+];
+fl_limbs :: (k: int) -> CpLimbs {
+  t := FL_LIMBS; o := k * 6;
+  return CpLimbs.{leg = [2] f32.[t[o], t[o + 1]], arm = [2] f32.[t[o + 2], t[o + 3]], knee = [2] f32.[t[o + 4], t[o + 5]]};
+}
+// The crouched walk's pose i of FL_CROUCH_POSES: the gait's short steps on bent knees, the arms forward.
+// cp_write_pose sinks the figure so the lower foot stays on the ground.
+fl_crouch_limbs :: (i: int) -> CpLimbs {
+  l := cp_gait(cp_pose_stride(i, FL_CROUCH_POSES), FL_CROUCH_SWING, FL_KNEE * 0.5);
+  for s: 0..<2 { l.leg[s] += FL_CROUCH_HIP; l.knee[s] += FL_CROUCH_KNEE; l.arm[s] += FL_CROUCH_ARM; }
+  return l;
+}
+// The limbs of pose k after the gait's: an air pose or the board's, else the crouched walk's.
+fl_more_limbs :: (k: int) -> CpLimbs { return ifx k < FL_AIR_POSES then fl_limbs(k) else fl_crouch_limbs(k - FL_AIR_POSES); }
+// m one whole crouched gait covers for a character whose legs are `leg` m from hip to foot: her
+// hips are lower and her steps shorter, so her feet keep pace with the ground.
+fl_crouch_stride :: (m: CrewForm) -> f32 {
+  leg := m.joint[CJ_R_HIP].y - m.joint[CJ_R_FOOT].y - cp_lift(m, fl_crouch_limbs(0));
+  return 4 * leg * sin(FL_CROUCH_SWING);
+}
+
+SpFeel :: struct {
+  vx: f32; vz: f32;          // her velocity on the ground plane
+  x: f32; z: f32;            // where the last step left her: a jump of more is the run moving her
+  side: f32; fwd: f32;       // her lean: toward her own +x (into a turn), and forward (the place row's words 6 and 7)
+  speed: f32;                // the last step's speed
+  up_t: f32; second: bool;   // s since she left the ground on a jump, and whether the second has been taken
+  land_t: f32; squash: f32;  // the landing's time left and how hard it was
+  was_air: bool; air_used: int;
+  demo_t: f32 = -1; demo_i: int;   // the movement demo's time (-1: off) and its next key (fl_demo)
+  deck: f32; lift: f32;      // how far up onto the board's deck she is drawn (0 to 1, eased) and the deck's height
+}
+
+// The walk: her velocity toward the keys (turned by the view), moved, pushed out by the world, and
+// what the push took off taken off it too, so a wall never stores speed.
+fl_walk :: (g: [] SpGame, go: f32, side: f32, pace: f32, dt: f32) {
+  f := g[0].fl[..];
+  if dist2(f[0].x, f[0].z, g[0].px, g[0].pz) > 1 { f[0].vx = 0; f[0].vz = 0; }   // a respawn, a door, a ride
+  y := g[0].yaw; wx := sin(y) * go - cos(y) * side; wz := cos(y) * go + sin(y) * side;
+  n := sqrt(wx * wx + wz * wz); amount := lo(n, 1);
+  if n > 0.0001 { wx /= n; wz /= n; }
+  air := g_airborne(g);
+  t := sjx_feel(g);   // the prototype's numbers, or the jam's (jam/jam-rules.coax)
+  v := source_velocity(f[0].vx, f[0].vz, wx, wz, amount, pace, ifx air then t.accel * t.air else t.accel,
+    ifx air then t.air_friction else t.friction, ifx air then t.air_brake else t.brake, 1, dt);
+  v = sjf_fly(g, v, wx * amount, wz * amount, dt);   // the jam's jetpack: flight along the keys while it fires (jam/jam-fx.coax)
+  x0 := g[0].px; z0 := g[0].pz;
+  g[0].px += v.x * dt; g[0].pz += v.z * dt;
+  g_collide(g);
+  if dt > 0 {
+    mx := (g[0].px - x0) / dt; mz := (g[0].pz - z0) / dt;
+    if abs(mx - v.x) > 0.05 || abs(mz - v.z) > 0.05 { v.x = mx; v.z = mz; }
+  }
+  f[0].x = g[0].px; f[0].z = g[0].pz;
+  speed := sqrt(v.x * v.x + v.z * v.z);
+  accel := ifx dt > 0 then (speed - f[0].speed) / dt else 0.0f32;
+  f[0].vx = v.x; f[0].vz = v.z; f[0].speed = speed;
+  // the stride follows the ground covered; standing, it settles into the nearest standing pose
+  if !air {
+    long := ifx g[0].fr[0].stride_m > 0.5 then g[0].fr[0].stride_m else FL_STRIDE;
+    if d_sneaking(g) { long = ifx g[0].fr[0].crouch_m > 0.2 then g[0].fr[0].crouch_m else FL_STRIDE * 0.5; }   // the crouched walk's own stride
+    if speed > FL_STOP || n > 0 {
+      was := floor(g[0].stride / PI); g[0].stride += speed * dt * TAU / long;
+      if floor(g[0].stride / PI) != was && speed > FL_STOP { snd_play(g, SND_STEP); }   // a foot meets the ground (sound.coax)
+    }
+    else { rest := floor(g[0].stride / PI + 0.5) * PI; g[0].stride += (rest - g[0].stride) * lo(1, FL_SETTLE * dt); }
+  }
+  // she turns to face the way you steer, never walking backwards (#13505 playtest)
+  turned := 0.0f32;
+  if n > 0 {
+    want := atan2(-side, go); d := want - g[0].face_off; d = atan2(sin(d), cos(d));
+    turned = d * lo(1, FL_FACE * dt); g[0].face_off += turned;
+  }
+  rate := ifx dt > 0 then turned / dt else 0.0f32;
+  k := lo(1, FL_LEAN_EASE * dt);
+  f[0].side += (clamp(rate * speed * FL_LEAN, -FL_LEAN_MAX, FL_LEAN_MAX) - f[0].side) * k;
+  lean := ifx d_sneaking(g) then FL_CROUCH_LEAN else 0.0f32;   // sneaking, she stoops a little
+  f[0].fwd += (ifx air then -f[0].fwd else lean + clamp(accel * FL_PITCH, -FL_PITCH_MAX, FL_PITCH_MAX) - f[0].fwd) * k;
+}
+// The board and her (each frame, riding or not). Riding: her lean follows the board's carve, and her
+// velocity is the board's, held to her walk, so stepping off she runs on and stops as she always does.
+// Either way she eases onto the deck or off it (fl_deck_y).
+fl_board :: (g: [] SpGame, dt: f32) {
+  f := g[0].fl[..]; r := g_riding(g); k := lo(1, FL_LEAN_EASE * dt);
+  if r {
+    b := g[0].board[0]; s := clamp(b.m.speed, -T_WALK, T_WALK);
+    f[0].lift = board_lift(b) + 0.075; f[0].land_t = 0;
+    f[0].vx = sin(b.m.face) * s; f[0].vz = cos(b.m.face) * s; f[0].x = g[0].px; f[0].z = g[0].pz; f[0].speed = abs(s);
+    f[0].side += (b.lean * FL_BOARD_LEAN - f[0].side) * k; f[0].fwd += (b.nose * FL_BOARD_LEAN - f[0].fwd) * k;
+  }
+  f[0].deck += ((ifx r then 1.0f32 else 0.0f32) - f[0].deck) * lo(1, FL_DECK * dt);
+}
+// Stepping on: the board rolls off at her speed along her heading, never from a dead stop.
+fl_mount :: (g: [] SpGame) {
+  f := g[0].fl[0]; y := g[0].yaw;
+  g[0].board[0].m.speed = hi(0, f.vx * sin(y) + f.vz * cos(y));
+}
+// How far over her feet she is drawn for the board's deck.
+fl_deck_y :: (g: [] SpGame) -> f32 { f := g[0].fl[0]; return f.deck * f.lift; }
+// The engine's walking numbers with hers.
+fl_loc :: () -> LocomotionProfile { loc: LocomotionProfile; loc.gravity = FL_GRAVITY; loc.jump_speed = FL_JUMP; return loc; }
+// Hers in this world: the prototype's, or in the jam world the jam's jump (jam/jam-rules.coax sjx_loc).
+fl_loc_of :: (g: [] SpGame) -> LocomotionProfile { return ifx g[0].jam then sjx_loc() else fl_loc(); }
+fl_jump_tune :: (j: [] Jump) { j[0].air_jumps = 1; j[0].cut = FL_CUT; j[0].coyote = FL_COYOTE; j[0].buffer = FL_BUFFER; }
+// After the jump's step: the takeoff, the second jump and the landing, for her pose and squash.
+fl_after_jump :: (g: [] SpGame, dt: f32) {
+  f := g[0].fl[..]; j := g[0].air[0];
+  air := !j.on_ground;
+  if air && !f[0].was_air && j.jumped { f[0].up_t = 0; f[0].second = false; f[0].land_t = 0; }
+  if air && j.air_used > f[0].air_used { f[0].up_t = 0; f[0].second = true; }
+  if air { f[0].up_t += dt; }
+  if j.landed && j.impact > FL_SOFT { f[0].land_t = FL_LAND; f[0].squash = lo(FL_SQUASH_MAX, j.impact * FL_SQUASH); snd_play(g, SND_LAND); }
+  else if f[0].land_t > 0 { f[0].land_t = hi(0, f[0].land_t - dt); }
+  f[0].was_air = air; f[0].air_used = j.air_used;
+}
+// Which pose she shows: -1 the gait at her stride, else FR_POSES + an air pose, the board's or a crouched one.
+fl_pose :: (g: [] SpGame) -> int {
+  f := g[0].fl[0];
+  if g_riding(g) { return FR_POSES + FL_P_BOARD; }
+  if g_airborne(g) {
+    j := g[0].air[0];
+    if j.vy < FL_FALL_VY || !j.jumped { return FR_POSES + FL_P_FALL; }
+    return FR_POSES + ifx f.second then FL_P_SECOND else FL_P_TAKEOFF;
+  }
+  if f.land_t > 0 && f.speed < FL_STOP * 4 { return FR_POSES + FL_P_LAND; }
+  if d_sneaking(g) { return FR_POSES + FL_P_CROUCH + cp_pose_of(g[0].stride, FL_CROUCH_POSES); }   // the crouched walk at her stride
+  return -1;
+}
+// The place row's squash (above zero flattens her, below stretches): the landing's, fading with its
+// time, or the takeoff's stretch.
+fl_squash :: (g: [] SpGame) -> f32 {
+  f := g[0].fl[0];
+  if g_riding(g) { return 0; }
+  if f.land_t > 0 { return f.squash * f.land_t / FL_LAND; }
+  if g_airborne(g) && f.up_t < FL_TAKEOFF && g[0].air[0].vy > 0 { return -FL_STRETCH * (1 - f.up_t / FL_TAKEOFF); }
+  return 0;
+}
+
+// ---- The movement demo (page message 615, for clips and checks): her keys on the game's own clock,
+// from an aisle of the farm's field: start, stop at a row, jump onto it, stop on its panels,
+// reverse off it, then a jump and a second jump that air control steers back onto the row.
+FL_DEMO_N :: 13;
+FL_DEMO :: [FL_DEMO_N * 3] int.[   // centiseconds, key, down
+  30, 'w', 1,  75, ' ', 1,  100, ' ', 0,  105, 'w', 0,  190, 's', 1,  250, 's', 0,
+  280, ' ', 1,  285, 'w', 1,  312, ' ', 0,  315, ' ', 1,  340, ' ', 0,  343, 'w', 0,  500, 0, 0];
+FL_DEMO_X :: -850.0f32; FL_DEMO_Z :: -171.4f32;   // 2.4 m north of the farm's second row (farm.coax ff_line_z(3), -169), in the aisle
+fl_demo_start :: (g: [] SpGame) { g[0].px = FL_DEMO_X; g[0].pz = FL_DEMO_Z; g[0].yaw = 0; g[0].face_off = 0; g[0].fl[0].demo_t = 0; g[0].fl[0].demo_i = 0; }
+fl_demo :: (g: [] SpGame, dt: f32) {
+  f := g[0].fl[..];
+  if f[0].demo_t < 0 { return; }
+  f[0].demo_t += dt; d := FL_DEMO;
+  while f[0].demo_i < FL_DEMO_N && cast(f32) d[f[0].demo_i * 3] * 0.01 <= f[0].demo_t {
+    o := f[0].demo_i * 3; f[0].demo_i += 1;
+    if d[o + 1] == 0 { f[0].demo_t = -1; return; }
+    _ := g_key(g, d[o + 1], d[o + 2] == 1);
+  }
+}

@@ -8,9 +8,9 @@
 Everglade combines the forest city, characters, the watch, quests, combat,
 fire, boats and the Cultist Raid. Its current room client lives in
 `everglade/` (with world planning in
-[`everglade/world/plan.coax`](../../everglade/world/plan.coax) and the shared
+[`metaverse/everglade/world/plan.coax`](../../metaverse/everglade/world/plan.coax) and the shared
 movement step in
-[`everglade-step.coax`](../../everglade/shared/everglade-step.coax)), while the
+[`everglade-step.coax`](../../metaverse/everglade/shared/everglade-step.coax)), while the
 legacy v1 entry page remains `everglade5e.coax`.
 
 ## Read the implementation by responsibility
@@ -28,7 +28,7 @@ legacy v1 entry page remains `everglade5e.coax`.
 
 The room uses the OpenAgents Metaverse Engine's network profiles and session contracts for lifecycle,
 party visibility and travel. The item ledger in
-[`metaverse-engine/session/ledger.coax`](../../metaverse-engine/session/ledger.coax) checks
+[`metaverse/engine/session/ledger.coax`](../../metaverse/engine/session/ledger.coax) checks
 idempotent item operations and owner fencing; its bounded model is not a
 claim that every durable inventory integration is complete.
 
@@ -39,7 +39,7 @@ describes the SETTINGS pane, remapping and captions.
 ## Check the realm
 
 ```shell
-coax/bin/coax test apps/metaverse-web/everglade5e.coax
+coax/bin/coax test metaverse/web/everglade5e.coax
 coax/web/tool.sh everglade-drift
 ```
 

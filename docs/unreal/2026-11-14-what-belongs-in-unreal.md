@@ -15,7 +15,7 @@ Background:
 - [Why the two builds differed](2026-11-12-splice-unreal-vs-aethyr-session-audit.md)
 - [Download sizes](2026-11-12-splice-download-size.md)
 - [What Unreal Engine 6 removes](ue6.md)
-- The exporter's own guide: `metaverse-engine/export/unreal/README.md`
+- The exporter's own guide: `metaverse/engine/export/unreal/README.md`
 
 ## 1. Recommendation in one paragraph
 
@@ -208,8 +208,8 @@ Chosen from playtest 3, where the player asked for feedback she did not get:
 5. Build the five effects in section 5.4.
 6. Then lighting and post-processing, which need no pipeline change at all.
 
-Steps 1 to 4 are one small change set in `metaverse-engine/export/` and
-`metaverse/splice-bots/`. They do not touch the rules' behaviour.
+Steps 1 to 4 are one small change set in `metaverse/engine/export/` and
+`metaverse/worlds/splice-bots/`. They do not touch the rules' behaviour.
 
 ## 8. Decisions for the founders
 

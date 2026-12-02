@@ -187,7 +187,7 @@ check("service-watch: a room's crash bucket opens its alert, with the signature,
       and "/api/playtest/crashes" in opened["crash:" + room_bucket[:8]].get("todo", "") and "crash:page" not in opened, (s, b))
 # a page's trap: host.js sends the trap's line and the frames it resolved from the module's symbols
 ev = lambda sid, extra: {"sid": sid, "events": [{"ev": "crash", "page": "everglade2", "ct": 1, "p": dict({
-    "msg": "THE WORLD STOPPED: unreachable", "rel": "everglade2.9c2aa0c8e19b.wasm", "trap": "apps/metaverse-web/everglade2.coax:88: index out of bounds",
+    "msg": "THE WORLD STOPPED: unreachable", "rel": "everglade2.9c2aa0c8e19b.wasm", "trap": "metaverse/web/everglade2.coax:88: index out of bounds",
     "f0": "abort +0x1f3a2", "f1": "coax_trap +0x1f40c", "f2": "page_crash_test +0x2b7e1", "f3": "frame"}, **extra)}]}
 call("POST", "/api/analytics/events", json.dumps(dict(ev("ccrashauto0001", {}), auto="webdriver")).encode(), {"Content-Type": "text/plain"})
 call("POST", "/api/analytics/events", json.dumps({"sid": "ccrashplain001", "events": [{"ev": "crash", "page": "everglade2", "ct": 1, "p": {"msg": "RENDERER STOPPED: lost", "trap": None}}]}).encode(), {"Content-Type": "text/plain"})

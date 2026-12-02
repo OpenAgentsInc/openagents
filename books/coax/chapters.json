@@ -179,7 +179,7 @@
       ],
       "adopted_by": [
         "psionic/lib/shadow.coax",
-        "metaverse/fairy-forest/forest.coax"
+        "metaverse/worlds/fairy-forest/forest.coax"
       ]
     },
     {
@@ -338,7 +338,7 @@
       ],
       "source": [
         "books/coax/examples/lib/ch17_glow.coax",
-        "metaverse/light.coax",
+        "metaverse/worlds/light.coax",
         "coax/lib/compute/apple.coax",
         "coax/lib/compute/mma.coax",
         "coax/lib/gpu/frame.coax"
@@ -390,8 +390,8 @@
       ],
       "adopted_by": [
         "apps/ios/generate.sh",
-        "apps/metaverse-web/build.sh",
-        "gamebuilder/web/build.sh"
+        "metaverse/web/build.sh",
+        "metaverse/gamebuilder/web/build.sh"
       ]
     },
     {
@@ -491,16 +491,16 @@
         "books/coax/examples/ch25_meter.coax",
         "books/coax/examples/ch25_turns.coax",
         "books/coax/examples/ch25_vad.coax",
-        "metaverse/voice.coax",
-        "metaverse-engine/net/voice-wire.coax",
-        "metaverse/voice-floor.coax",
+        "metaverse/worlds/voice.coax",
+        "metaverse/engine/net/voice-wire.coax",
+        "metaverse/worlds/voice-floor.coax",
         "pay/voice-meter.coax"
       ],
       "qualified_targets": [
         "cpu"
       ],
       "adopted_by": [
-        "metaverse/platform/voice.c"
+        "metaverse/worlds/platform/voice.c"
       ]
     },
     {
@@ -523,7 +523,7 @@
         "cpu"
       ],
       "adopted_by": [
-        "metaverse/gpu/everglade-pass.coax",
+        "metaverse/worlds/gpu/everglade-pass.coax",
         "psionic/lib/serve-engine.coax"
       ]
     },
@@ -575,7 +575,7 @@
         "cpu"
       ],
       "adopted_by": [
-        "metaverse-engine/cam/spacecam.coax",
+        "metaverse/engine/cam/spacecam.coax",
         "psionic/lib/robotics/panda-fk-types.coax",
         "psionic/lib/robotics/panda-fk-math.coax"
       ]
@@ -602,7 +602,7 @@
         "cpu"
       ],
       "adopted_by": [
-        "metaverse-engine/space/ephemeris.coax"
+        "metaverse/engine/space/ephemeris.coax"
       ]
     },
     {
@@ -796,9 +796,9 @@
         "wasm"
       ],
       "adopted_by": [
-        "apps/metaverse-web/build.sh",
-        "gamebuilder/web/build.sh",
-        "metaverse/gpu/everglade-pass.coax"
+        "metaverse/web/build.sh",
+        "metaverse/gamebuilder/web/build.sh",
+        "metaverse/worlds/gpu/everglade-pass.coax"
       ]
     },
     {

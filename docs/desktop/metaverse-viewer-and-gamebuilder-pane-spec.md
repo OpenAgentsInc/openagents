@@ -1,12 +1,12 @@
 # Metaverse Viewer & GameBuilder Right-Side Pane in OpenAgents Desktop
 
 **Status:** Specification — Ready for Implementation (2026-11-24)  
-**Scope:** `apps/openagents-desktop/` (Coax page, C bridge, macOS Metal / Linux Vulkan / Windows Vulkan hosts, build & packaging), `gamebuilder/` (`core/`, `cli/`, `shared/`, `web/`, `worlds/`), `metaverse-engine/` (`host/`, `content/`, `editor/`, `import/`, `render/`, `anim/`), `metaverse/gpu/`, `coax/lib/agent/desktop/`, `proto/`, `assets/registry/collections/`, `contexts.txt`.  
+**Scope:** `apps/openagents-desktop/` (Coax page, C bridge, macOS Metal / Linux Vulkan / Windows Vulkan hosts, build & packaging), `gamebuilder/` (`core/`, `cli/`, `shared/`, `web/`, `worlds/`), `metaverse/engine/` (`host/`, `content/`, `editor/`, `import/`, `render/`, `anim/`), `metaverse/worlds/gpu/`, `coax/lib/agent/desktop/`, `proto/`, `assets/registry/collections/`, `contexts.txt`.  
 **Related & Prior Specs:**
 - Extends and operationalizes [2026-11-20-gamebuilder-3d-worlds-audit.md](2026-11-20-gamebuilder-3d-worlds-audit.md)
 - Follows the right-side expandable pane pattern established by `apps/openagents-desktop/page/filepane.coax` (#13760, #13881, #13992) and [ios-simulator-spec.md](ios-simulator-spec.md) (#13811)
 - Honors the 2026-11-20 app-consolidation decision in [../audits/2026-11-20-gamebuilder-monorepo-migration-audit.md](../audits/2026-11-20-gamebuilder-monorepo-migration-audit.md)
-- Conforms to [../../components/rendering.md](../../components/rendering.md), [openagents-v1-spec.md](openagents-v1-spec.md), [steer-ple-from-chat.md](steer-ple-from-chat.md), [../protocol/environments-claude-and-world-editing.md](../protocol/environments-claude-and-world-editing.md), and [../../gamebuilder/INVARIANTS.md](../../gamebuilder/INVARIANTS.md)
+- Conforms to [../../components/rendering.md](../../components/rendering.md), [openagents-v1-spec.md](openagents-v1-spec.md), [steer-ple-from-chat.md](steer-ple-from-chat.md), [../protocol/environments-claude-and-world-editing.md](../protocol/environments-claude-and-world-editing.md), and [../../metaverse/gamebuilder/INVARIANTS.md](../../metaverse/gamebuilder/INVARIANTS.md)
 
 ---
 
@@ -36,7 +36,7 @@ This specification defines its 3D counterpart: the **Metaverse Viewer & GameBuil
 
 Combining both surfaces into **one right-side pane with mode-aware tabs** fulfills three converging architectural decisions:
 
-1. **One Desktop App (2026-11-20 consolidation):** Per [../audits/2026-11-20-gamebuilder-monorepo-migration-audit.md](../audits/2026-11-20-gamebuilder-monorepo-migration-audit.md), standalone `GameBuilder.app` (`gamebuilder/host/`), `Everglade.app`, and `MetaverseEngine.app` were retired. GameBuilder's ~56,429 LOC Coax domain core (`gamebuilder/core/`, `shared/`, `cli/`, `web/`, `worlds/`) lives directly in the monorepo, and **OpenAgents Desktop IS its native macOS/Linux/Windows host**.
+1. **One Desktop App (2026-11-20 consolidation):** Per [../audits/2026-11-20-gamebuilder-monorepo-migration-audit.md](../audits/2026-11-20-gamebuilder-monorepo-migration-audit.md), standalone `GameBuilder.app` (`gamebuilder/host/`), `Everglade.app`, and `MetaverseEngine.app` were retired. GameBuilder's ~56,429 LOC Coax domain core (`metaverse/gamebuilder/core/`, `shared/`, `cli/`, `web/`, `worlds/`) lives directly in the monorepo, and **OpenAgents Desktop IS its native macOS/Linux/Windows host**.
 2. **One 3D Viewport Lifecycle:** Inspecting a `.glb` asset, exploring a `.ple-scene.json` facility, following a live `openagents.com/realms/...` world, building a level in GameBuilder, and play-testing a Scrappers Arena or Whispering Spring world all share the exact same camera controls, GPU memory/thermal budget, overlay hole-cutting (`cd_over_rects`), multi-tab strip, Expand/Restore geometry, and chat round-trip mechanics.
 3. **Zero Friction Between Chat and 3D Work:** In split mode (`520pt` default, draggable `360–1080pt`), the user chats on the left while watching agents build, inspect, or test a live 3D world on the right—clicking 3D entities to reference them in the composer and seeing live edits land in real time. One click on **`⛶` Expand** turns the pane into a widescreen 3D studio / playable game viewport beside the left chat sidebar; one click on **`⛶` Restore** (or `Esc`) snaps back to split chat+3D.
 
@@ -44,9 +44,9 @@ Combining both surfaces into **one right-side pane with mode-aware tabs** fulfil
 
 1. **Instant 3D auto-open:** Any 3D model (`.glb`, `.gltf`, `.obj`, `.stl`, `.usdz`, `.gbm`), engine pack (`.pack`/VPK1–3, `RBA1`), scene (`.ple-scene.json`, `.ifc`, `anim.scene.v1`, `.aimport`, `.splat`/`.ply`), realm URL, or GameBuilder file (`.world`, `.game`) opened from chat, attachments, tool output (`OA-SHOW` / `TK_WORLD`), File Explorer, Finder, drag-and-drop, CLI, or `openagents://` routes automatically to the right-side Metaverse Viewer pane.
 2. **Identical File-Viewer ergonomics:** Two-row Coax chrome (`38pt` tab strip + `30pt` breadcrumb/mode bar), multi-tab switching across mixed 3D models/scenes/games, `+` quick-open / New Game, **`⛶` Expand/Restore** to full main area beside sidebar, **`◫` Hide** preserving open tabs, camera state, and running GameBuilder sessions, and smooth `app_presence` spring transitions.
-3. **Full GameBuilder Studio inside the pane:** Complete native UI for all 12 `GT_*` game types, 33 `GK_*` entity kinds, `Select/Move/Rotate/Scale` (`Q/W/E/R`) gizmos, 128-step Undo/Redo, `panel.coax` Palette/Inspector/Publish/Owners, `picker.coax` New Game card grid, live 60/120 Hz **Play** mode (Scrappers 4 match modes + all 9 web worlds + SPLICEBOTS + standalone worlds), deterministic `play-test`, `agents.coax` multi-agent panel (`claims.coax`, `changes.coax`, `agent-replay.coax`), and Nostr `lobby.coax`/`party.coax`—with **every single mutation** flowing through `gamebuilder/core/commands.coax`.
+3. **Full GameBuilder Studio inside the pane:** Complete native UI for all 12 `GT_*` game types, 33 `GK_*` entity kinds, `Select/Move/Rotate/Scale` (`Q/W/E/R`) gizmos, 128-step Undo/Redo, `panel.coax` Palette/Inspector/Publish/Owners, `picker.coax` New Game card grid, live 60/120 Hz **Play** mode (Scrappers 4 match modes + all 9 web worlds + SPLICEBOTS + standalone worlds), deterministic `play-test`, `agents.coax` multi-agent panel (`claims.coax`, `changes.coax`, `agent-replay.coax`), and Nostr `lobby.coax`/`party.coax`—with **every single mutation** flowing through `metaverse/gamebuilder/core/commands.coax`.
 4. **Live bidirectional Chat ↔ 3D round-trip:** Bundled `gamebuilder` CLI and auto-registered `gamebuilder mcp --attach` connect agent sessions (Microcoder, Claude Code, Inkling, external MCP) straight into the live open desktop pane over an owner-only Unix socket; typed `TK_WORLD` transcript cards show before/after JPEGs; clicking entities or points in the 3D viewport injects structured selection context (`world.turn.v1`) into the chat composer.
-5. **Unified Metaverse Engine rendering:** Retire ad-hoc Swift Metal viewports (`PleSceneMetalView`) onto `metaverse-engine/`, fix the single-instance global-context blockers (`phCurrent`, `activeRealm`, `static RealmHost H`), adopt `RenderRegistry` budgets, and design for macOS Metal, Linux Wayland/Vulkan, and Windows Win32/Vulkan parity.
+5. **Unified Metaverse Engine rendering:** Retire ad-hoc Swift Metal viewports (`PleSceneMetalView`) onto `metaverse/engine/`, fix the single-instance global-context blockers (`phCurrent`, `activeRealm`, `static RealmHost H`), adopt `RenderRegistry` budgets, and design for macOS Metal, Linux Wayland/Vulkan, and Windows Win32/Vulkan parity.
 6. **Zero regression to Inkling-only v1.0 release:** Every new capability is strictly feature-flagged (`DC_FLAG_METAVERSE`, `DC_FLAG_GAMEBUILDER`, `DC_FLAG_SCENES`) and stubbed out of `--minimal` builds (`page/v1-stubs.coax`).
 
 ### 1.3 Non-Goals
@@ -63,14 +63,14 @@ Every implementation PR derived from this spec MUST preserve these non-negotiabl
 
 | # | Invariant | Source of Truth | Enforcement |
 |---|---|---|---|
-| **I-1** | **One Command Table (`GB_COMMANDS`):** Every GameBuilder feature is a row in `gamebuilder/core/commands.coax` (currently 120 verbs). Desktop toolbar buttons, menus, shortcuts, drawer controls (`GB_CONTROLS`), CLI, MCP, HTTP, and Agents pane all dispatch through `ed_command` / `gb_run`. Zero desktop-only state mutations outside the table. | `gamebuilder/INVARIANTS.md` | `gamebuilder/tools/commands-check.coax`, `commands-golden.coax`, `docs-rows.coax` |
-| **I-2** | **Coax Owns Logic; Swift/ObjC/C Owns Effects Only:** Coax owns layout, tab management, chrome, routing policy, camera math, picking, undo/redo, editing, gameplay, play-testing, sync, publish, claims, wire codecs, and feature-flag `#authority` rules. Swift/ObjC/C only executes Metal/Vulkan presentation, input forwarding, sockets, file I/O, audio output, and OS dialogs. | `apps/INVARIANTS.md`, `gamebuilder/INVARIANTS.md` | Firm-reason file headers + `coax check` |
-| **I-3** | **Acyclic Bounded Contexts (`contexts.txt`):** `components/` NEVER loads `metaverse-engine/` or app modules. `apps/openagents-desktop/page/` (in `coder`) NEVER directly `#load`s `gamebuilder/` (which loads `coder`). GameBuilder core and Metaverse viewer engines compile as separate relocatable `.o` libraries (`gamebuilder-core.o`, `metaverse-viewer.o`) behind narrow C headers—matching `rh-flythrough.o` and `pay-wallet.o` in `build.sh`. | `contexts.txt`, `components/rendering.md` | `coax/web/tool.sh layer-check` |
+| **I-1** | **One Command Table (`GB_COMMANDS`):** Every GameBuilder feature is a row in `metaverse/gamebuilder/core/commands.coax` (currently 120 verbs). Desktop toolbar buttons, menus, shortcuts, drawer controls (`GB_CONTROLS`), CLI, MCP, HTTP, and Agents pane all dispatch through `ed_command` / `gb_run`. Zero desktop-only state mutations outside the table. | `metaverse/gamebuilder/INVARIANTS.md` | `metaverse/gamebuilder/tools/commands-check.coax`, `commands-golden.coax`, `docs-rows.coax` |
+| **I-2** | **Coax Owns Logic; Swift/ObjC/C Owns Effects Only:** Coax owns layout, tab management, chrome, routing policy, camera math, picking, undo/redo, editing, gameplay, play-testing, sync, publish, claims, wire codecs, and feature-flag `#authority` rules. Swift/ObjC/C only executes Metal/Vulkan presentation, input forwarding, sockets, file I/O, audio output, and OS dialogs. | `apps/INVARIANTS.md`, `metaverse/gamebuilder/INVARIANTS.md` | Firm-reason file headers + `coax check` |
+| **I-3** | **Acyclic Bounded Contexts (`contexts.txt`):** `components/` NEVER loads `metaverse/engine/` or app modules. `apps/openagents-desktop/page/` (in `coder`) NEVER directly `#load`s `gamebuilder/` (which loads `coder`). GameBuilder core and Metaverse viewer engines compile as separate relocatable `.o` libraries (`gamebuilder-core.o`, `metaverse-viewer.o`) behind narrow C headers—matching `rh-flythrough.o` and `pay-wallet.o` in `build.sh`. | `contexts.txt`, `components/rendering.md` | `coax/web/tool.sh layer-check` |
 | **I-4** | **Revision Truthfulness:** The UI MUST display the exact revision currently rendered in the viewport and NEVER conflate chat completion, HTTP `202` proposal, saved world revision (`AuthoringEffect`), and rendered preview (`PreviewFrame.rendered_target`). `"Saved at rev N · preview unavailable"` is always explicit. | `docs/protocol/environments-claude-and-world-editing.md` §8.3 | `#test` state-machine assertions |
 | **I-5** | **Minimal v1.0 Release Isolation:** New flags default to `false` in `coax/lib/agent/desktop/flags.coax`. `--minimal` builds (`app-v1.coax` + `page/v1-stubs.coax`) MUST omit all Metaverse/GameBuilder code, Swift files, shaders, and bundled `gamebuilder` resources. | `docs/desktop/openagents-v1-spec.md` | `build.sh --minimal` smoke check |
-| **I-6** | **Bounded Assets & Zero Git Bloat:** No binary asset `> 512 KiB` in git. GameBuilder packs (`scrappers.gbm`, `village.pack`, `splice-bots-jam*.pack`) hydrate via `assets/registry/collections/gamebuilder.lock.json` (`assets-sync --group gamebuilder`). Every runtime 3D loader enforces strict byte/node/vertex/index caps and rejects external network URIs. | `gamebuilder/INVARIANTS.md`, `coax/web/prepush.coax` | `prepush` + `import-container.coax` `#test` |
+| **I-6** | **Bounded Assets & Zero Git Bloat:** No binary asset `> 512 KiB` in git. GameBuilder packs (`scrappers.gbm`, `village.pack`, `splice-bots-jam*.pack`) hydrate via `assets/registry/collections/gamebuilder.lock.json` (`assets-sync --group gamebuilder`). Every runtime 3D loader enforces strict byte/node/vertex/index caps and rejects external network URIs. | `metaverse/gamebuilder/INVARIANTS.md`, `coax/web/prepush.coax` | `prepush` + `import-container.coax` `#test` |
 | **I-7** | **Single Shared GPU & Thermal Budget:** Right-pane 3D viewports and inline `OA-SHOW-LIVE` cards share one aggregate host VRAM/frame budget (`RenderRegistry`). Hidden, occluded, scrolled-offscreen, or backgrounded views stop rendering immediately (`0 Hz`). Previews are muted unless explicitly playing/unmuted. | `components/rendering.md`, `apps/INVARIANTS.md` | `RenderRegistry` admission + telemetry |
-| **I-8** | **Human Supremacy & Confinement:** `claims.coax` agent region locks NEVER block the human user. Local attach sockets are `0600` in a `0700` directory with `getpeereid`/`SO_PEERCRED` peer UID verification. Concurrent agent runs over the same target obey `#authority` `ar_bindings_conflict` leases. | `gamebuilder/core/claims.coax`, `agents-catalog.coax` | `#authority` mutation tests |
+| **I-8** | **Human Supremacy & Confinement:** `claims.coax` agent region locks NEVER block the human user. Local attach sockets are `0600` in a `0700` directory with `getpeereid`/`SO_PEERCRED` peer UID verification. Concurrent agent runs over the same target obey `#authority` `ar_bindings_conflict` leases. | `metaverse/gamebuilder/core/claims.coax`, `agents-catalog.coax` | `#authority` mutation tests |
 | **I-9** | **Proto-First Contracts:** Every new cross-boundary IPC, wire, or persisted schema gets a versioned JSON Schema under `proto/`, a `proto/registry.json` row, and one Coax codec. | `docs/INVARIANTS-CROSS-CUTTING.md` | `proto` registry validation |
 
 ---
@@ -92,7 +92,7 @@ The desktop shell already provides almost every building block needed for an exp
   - `coder_page_live_scene` reports `[card_x, card_y, card_w, card_h, clip_x, clip_y, clip_w, clip_h]` + path.
   - `coder_page_over_rects` exports up to 8 merged overlay rectangles (menus, popovers, dialogs, command palette, toasts); `Window+Files.swift:pageOverRects(in:)` feeds them to `PleScenePanelView.setHoles(...)`, which masks a `CAShapeLayer` with even-odd fill rule and returns `nil` in `hitTest(_:)` so Coax popovers float cleanly above native Metal layers (#13817).
 - **Agents Page Placeholder (`AgentsPage.swift`, `coax/lib/agent/desktop/agents-catalog.coax`):**
-  - Already defines a built-in `"game-builder"` `AgentDefinition` (`kind = "creator"`, `max_concurrency = 1`), **but** today it is wired to `runtime = "coax-metal:SceneView"`, `input_contract = "ple.scene.edit.v1"`, and `AgentsPage.swift:launchGameBuilder` simply opens `fixtures/ple-data-hall-sample.ple-scene.json` in `PleScenePanelView`—not `gamebuilder/core/`.
+  - Already defines a built-in `"game-builder"` `AgentDefinition` (`kind = "creator"`, `max_concurrency = 1`), **but** today it is wired to `runtime = "coax-metal:SceneView"`, `input_contract = "ple.scene.edit.v1"`, and `AgentsPage.swift:launchGameBuilder` simply opens `fixtures/ple-data-hall-sample.ple-scene.json` in `PleScenePanelView`—not `metaverse/gamebuilder/core/`.
 - **Single-Instance Control & Deep Links (`Activation.swift`, `Info.plist`):**
   - Owner-verified `0600` Unix socket at `~/.openagents/desktop/activate.sock` (`getpeereid` UID check) and `openagents://` URL scheme (`open`, `chat`, `settings`, `new`). `Info.plist` currently registers only `.coax` and generic source/plain-text UTTypes.
 
@@ -102,11 +102,11 @@ GameBuilder (~56,429 LOC Coax) is complete at the domain, CLI, MCP, HTTP, web, a
 
 | Area | Files / LOC | What Already Exists |
 |---|---:|---|
-| `gamebuilder/core/` | 49 `.coax` files | Full `Editor` (`editor.coax`: 128-step undo/redo, Q/W/E/R gizmos, orbit/pan/dolly/fly camera), **120-verb `GB_COMMANDS`** (`commands.coax`), **73-control `GB_CONTROLS`** (`controls.coax`), `level.coax` (`world.doc.v1` + `aethyr.content.v1`), `games.coax` (`Scrappers Arena`, `SPLICEBOTS`, owners), `palette.coax` (11 `FIELDS`), `panel.coax` (GPU Component Kit palette/inspector/publish), `picker.coax` (12-type New Game cards), `world.coax` (bridge to `web/hud.coax` for 9 web game types), `play.coax` & `modes.coax` (Scrappers 4 modes, 3 classes, 10 fighters), `playtest.coax` (headless match & NavGrid walk), `farm.coax`/`model.coax`/`rave.coax`/`scene.coax`/`her.coax` (SPLICEBOTS 5 routes + 65-joint chars), `meshes.coax` (`.gbm`), `agent.coax`/`agents.coax`/`agent-timeline.coax`/`agent-replay.coax`/`claims.coax`/`changes.coax`/`pictures.coax`/`decide.coax`/`code-agent.coax`, `mcp.coax`, `api.coax`, `attach.coax`, `publish.coax`, `sync.coax`, `lobby.coax`, `party.coax`, `net.coax`, `triage.coax`/`engine-*.coax`. |
-| `gamebuilder/shared/` | 5 `.coax` files | `kinds.coax` (`GK_KINDS = 33`), `buildings.coax` (5 0 A.D. village buildings), `game-types.coax` (`GT_TYPES = 12`, `GT_LEVEL_THINGS = 512`, `GT_LEVEL_SHAPES = 64`, `GT_LEVEL_FILE = 262144`), `loop.coax`, `plays.coax`. |
-| `gamebuilder/cli/` | 9 `.coax` files | Compiles standalone native binary `gamebuilder/build/cli/gamebuilder` (built automatically by `apps/cli/build.sh`, not yet bundled by `apps/openagents-desktop/build.sh`). Currently the **only** native binary compiling `gamebuilder/core/`. |
-| `gamebuilder/web/` | 31 `.coax` files | Full WebGPU interactive builder (`hud.coax` 5,963 LOC, `page.coax` 3,197 LOC, `world-{village,crates,platformer,racing,drift}.coax`, `gpu/hud.coax` stylized HDR+grass+bloom shaders) + static showcase site. |
-| `gamebuilder/worlds/` | 5 worlds | Playable `fated-dragon` (`dragon.gbd1`), `splicebots`, `whispering-spring` (`grove.wsg`, 5 `.glb` models, WebAudio, multiplayer room), `scrappers-arena` (`scrappers.coax` + `gpu/scrappers-arena.coax`), and `ice-cream-man` (`icecream-face.c`). |
+| `metaverse/gamebuilder/core/` | 49 `.coax` files | Full `Editor` (`editor.coax`: 128-step undo/redo, Q/W/E/R gizmos, orbit/pan/dolly/fly camera), **120-verb `GB_COMMANDS`** (`commands.coax`), **73-control `GB_CONTROLS`** (`controls.coax`), `level.coax` (`world.doc.v1` + `aethyr.content.v1`), `games.coax` (`Scrappers Arena`, `SPLICEBOTS`, owners), `palette.coax` (11 `FIELDS`), `panel.coax` (GPU Component Kit palette/inspector/publish), `picker.coax` (12-type New Game cards), `world.coax` (bridge to `web/hud.coax` for 9 web game types), `play.coax` & `modes.coax` (Scrappers 4 modes, 3 classes, 10 fighters), `playtest.coax` (headless match & NavGrid walk), `farm.coax`/`model.coax`/`rave.coax`/`scene.coax`/`her.coax` (SPLICEBOTS 5 routes + 65-joint chars), `meshes.coax` (`.gbm`), `agent.coax`/`agents.coax`/`agent-timeline.coax`/`agent-replay.coax`/`claims.coax`/`changes.coax`/`pictures.coax`/`decide.coax`/`code-agent.coax`, `mcp.coax`, `api.coax`, `attach.coax`, `publish.coax`, `sync.coax`, `lobby.coax`, `party.coax`, `net.coax`, `triage.coax`/`engine-*.coax`. |
+| `metaverse/gamebuilder/shared/` | 5 `.coax` files | `kinds.coax` (`GK_KINDS = 33`), `buildings.coax` (5 0 A.D. village buildings), `game-types.coax` (`GT_TYPES = 12`, `GT_LEVEL_THINGS = 512`, `GT_LEVEL_SHAPES = 64`, `GT_LEVEL_FILE = 262144`), `loop.coax`, `plays.coax`. |
+| `metaverse/gamebuilder/cli/` | 9 `.coax` files | Compiles standalone native binary `gamebuilder/build/cli/gamebuilder` (built automatically by `apps/cli/build.sh`, not yet bundled by `apps/openagents-desktop/build.sh`). Currently the **only** native binary compiling `metaverse/gamebuilder/core/`. |
+| `metaverse/gamebuilder/web/` | 31 `.coax` files | Full WebGPU interactive builder (`hud.coax` 5,963 LOC, `page.coax` 3,197 LOC, `world-{village,crates,platformer,racing,drift}.coax`, `gpu/hud.coax` stylized HDR+grass+bloom shaders) + static showcase site. |
+| `metaverse/gamebuilder/worlds/` | 5 worlds | Playable `fated-dragon` (`dragon.gbd1`), `splicebots`, `whispering-spring` (`grove.wsg`, 5 `.glb` models, WebAudio, multiplayer room), `scrappers-arena` (`scrappers.coax` + `gpu/scrappers-arena.coax`), and `ice-cream-man` (`icecream-face.c`). |
 | `gamebuilder/host/` | **Deleted** | Intentionally removed on 2026-11-20; replaced by OpenAgents Desktop's pane specified in this document. |
 
 ### 2.3 Metaverse Engine & 3D Rendering Paths
@@ -114,24 +114,24 @@ GameBuilder (~56,429 LOC Coax) is complete at the domain, CLI, MCP, HTTP, web, a
 Four rendering paths exist today across the monorepo:
 
 1. **WebGPU Browser Host (`coax/web/host.js`, `render.js`, `realm-frame.js`):** Reference host with full `coaxial_frame_plan_v1`, `RenderRegistry`, `host-pcm.coax` audio, and sandboxed cross-origin `realm-frame.v1` iframes.
-2. **Apple Metal `AEPageHost` (`metaverse-engine/host/apple/PageHost.m`, 1,481 LOC) & `MFRealm` (`metaverse-engine/host/metal/MetalRealm.m`, 602 LOC):**
+2. **Apple Metal `AEPageHost` (`metaverse/engine/host/apple/PageHost.m`, 1,481 LOC) & `MFRealm` (`metaverse/engine/host/metal/MetalRealm.m`, 602 LOC):**
    - `AEPageHost` renders offscreen to private BGRA8 `MTLTexture` (`screen`) and composites via `-present:format:`, runs `microduck.coax` (`RBA1` + `view-menu-v1`) and `web/hud.coax` natively. **Blocked for multi-view** by `static __weak AEPageHost *phCurrent` (line 135), `static EngineCorePack pack` (line 650), and missing `RenderRegistry` + water/character/cull/sort passes.
    - `MFRealm` uses `RenderRegistry` + `HostLifecycle` + `HostTransport` + device-loss recovery over `CAMetalLayer`, **also blocked for multi-view** by `static __weak MFRealm *activeRealm` (line 77; `mf_open` refuses >1 realm).
-3. **Linux Vulkan Realm Host (`metaverse/gpu/vk-realm.c`, 1,120 LOC):** Runs all 16 `realms.json` realms natively on Wayland/KMS/headless with `RenderRegistry` and `coax spirv`, but holds a process-global `static RealmHost H` (line 116). Windows (`apps/shared/host/windows/`) currently has Vulkan 2D component UI (`ui-host.c`, `vk-load.c`) with no 3D realm host yet.
-4. **Ad-Hoc Desktop Metal Views (`apps/openagents-desktop/SceneView.swift`, `RhFlythroughView.swift`):** Inline MSL shaders on separate `CAMetalLayer`s outside `metaverse-engine/`. `SceneModel.swift` also shells out to `metaverse-engine/import/ple-ifc-to-scene.py` instead of calling the native Coax parser `metaverse-engine/import/ple-ifc.coax`.
+3. **Linux Vulkan Realm Host (`metaverse/worlds/gpu/vk-realm.c`, 1,120 LOC):** Runs all 16 `realms.json` realms natively on Wayland/KMS/headless with `RenderRegistry` and `coax spirv`, but holds a process-global `static RealmHost H` (line 116). Windows (`apps/shared/host/windows/`) currently has Vulkan 2D component UI (`ui-host.c`, `vk-load.c`) with no 3D realm host yet.
+4. **Ad-Hoc Desktop Metal Views (`apps/openagents-desktop/SceneView.swift`, `RhFlythroughView.swift`):** Inline MSL shaders on separate `CAMetalLayer`s outside `metaverse/engine/`. `SceneModel.swift` also shells out to `metaverse/engine/import/ple-ifc-to-scene.py` instead of calling the native Coax parser `metaverse/engine/import/ple-ifc.coax`.
 
 ### 2.4 Concrete Gaps to Close
 
 | # | Gap | Impact | Closed In |
 |---|---|---|---|
 | **G-1** | No dedicated expandable 3D right-side pane (`page/metaversepane.coax`); `CP_FP_SCENE` in `filepane.coax` only handles `.ple-scene.json`/`.ifc` without 3D controls, tabs, or GameBuilder UI | 3D files fail or open as binary/JSON text; GameBuilder has no desktop UI | Sections 3, 4, 8 (Phase 1) |
-| **G-2** | No generic standalone 3D model viewer (`metaverse-engine/content/model-view.coax` does not exist; `pi_glb` & `gltf-scene.coax` drop PBR textures; `.obj`/`.stl`/`.usdz` have no runtime loader) | Dropping or clicking a textured `.glb`/`.gltf`/`.obj`/`.stl`/`.usdz` model cannot inspect it natively | Section 5.1 (Phase 1) |
-| **G-3** | `apps/openagents-desktop/` does not compile, link, or bundle `gamebuilder/core/` or `gamebuilder/build/cli/gamebuilder`; `AgentsPage.swift` opens a PLE fixture instead | GameBuilder is unreachable from Desktop except via manual terminal CLI | Sections 6, 8, 9 (Phases 0, 3) |
+| **G-2** | No generic standalone 3D model viewer (`metaverse/engine/content/model-view.coax` does not exist; `pi_glb` & `gltf-scene.coax` drop PBR textures; `.obj`/`.stl`/`.usdz` have no runtime loader) | Dropping or clicking a textured `.glb`/`.gltf`/`.obj`/`.stl`/`.usdz` model cannot inspect it natively | Section 5.1 (Phase 1) |
+| **G-3** | `apps/openagents-desktop/` does not compile, link, or bundle `metaverse/gamebuilder/core/` or `gamebuilder/build/cli/gamebuilder`; `AgentsPage.swift` opens a PLE fixture instead | GameBuilder is unreachable from Desktop except via manual terminal CLI | Sections 6, 8, 9 (Phases 0, 3) |
 | **G-4** | `PageHost.m` (`phCurrent`), `MetalRealm.m` (`activeRealm`), `vk-realm.c` (`static H`), and `aethyr-host-v1` C imports carry no host context handle | Cannot safely host a right-pane 3D viewport + inline `OA-SHOW-LIVE` card + multi-tab cached scenes in one process | Section 7.2 (Phase 2) |
 | **G-5** | `composition-v1` (`UcPlan`) cannot borrow external Metal/Vulkan scene textures | Requires `ui_child` native subviews + `cd_over_rects` `CAShapeLayer` holes until `composition-v2` lands | Section 7.4 (Phase 1–3 bridge, Phase 4 native) |
 | **G-6** | `OA-SHOW-LIVE` & `cp_show_scene` hardcode `.ple-scene.json`; no `TK_WORLD` typed transcript cards for `gamebuilder` | Agents building 3D models or GameBuilder levels only emit raw JSON/text tool rows | Sections 4.2, 6.6 (Phases 0, 1) |
 | **G-7** | `contexts.txt` would cycle if `apps/openagents-desktop/` (in `coder`) directly `#load`ed `gamebuilder/` (which loads `coder`) | Breaks `layer-check` unless separated at the relocatable `.o` link boundary | Section 8.1 (Phase 0) |
-| **G-8** | Windows desktop has Vulkan 2D UI (`apps/shared/host/windows/`) but no 3D Vulkan realm/model host | Windows parity requires reusing `metaverse/gpu/` over Win32 Vulkan | Section 7.6 (Phase 4) |
+| **G-8** | Windows desktop has Vulkan 2D UI (`apps/shared/host/windows/`) but no 3D Vulkan realm/model host | Windows parity requires reusing `metaverse/worlds/gpu/` over Win32 Vulkan | Section 7.6 (Phase 4) |
 
 ---
 
@@ -323,21 +323,21 @@ When `CoderWindow.openNamedFile(_:)` (or its Linux/Windows equivalent in `host-m
 
 | Trigger / Extension / Scheme | Tab Kind (`CP_MV_KIND_*`) | Badge | Default Mode | Engine Loader / Adapter | Notes & Fallbacks |
 |---|---|---|---|---|---|
-| `.glb` | `CP_MV_KIND_MODEL` | `GLB` | `Inspect` | `metaverse-engine/content/model-view.coax` (static PBR + morph/skin detection → `gltf-scene.coax`) | Bounded container (`ai_glb`); zero external network URIs. |
+| `.glb` | `CP_MV_KIND_MODEL` | `GLB` | `Inspect` | `metaverse/engine/content/model-view.coax` (static PBR + morph/skin detection → `gltf-scene.coax`) | Bounded container (`ai_glb`); zero external network URIs. |
 | `.gltf` | `CP_MV_KIND_MODEL` | `GLB` | `Inspect` | `model-view.coax` / `gltf-scene.coax` | Resolves relative sibling `.bin`/textures **only inside the file's directory subtree** (path-traversal rejected). |
 | `.obj`, `.stl` | `CP_MV_KIND_MODEL` | `3D` | `Inspect` | `model-view.coax` (`mv_load_obj`, `mv_load_stl`) | Phase 1 pure-Coax bounded parsers (`.mtl` optional sibling read within dir). |
 | `.usdz`, `.usd`, `.usda`, `.usdc` | `CP_MV_KIND_MODEL` | `USD` | `Inspect` | macOS: Apple `ModelIO` (`MDLAsset`) → bounded vertex/material buffer into `model-view.coax` Metal renderer; Linux/Win: explicit unsupported-format card | Keeps single Metaverse renderer (no `SceneKit` view); strictly sandboxed local decode. |
-| `.gbm` (`GBM1`) | `CP_MV_KIND_MODEL` | `GBM` | `Inspect` | `gamebuilder/core/meshes.coax` (`ed_meshes_open`) | Displays mesh selector list (up to 32 meshes) + joint metric gizmos. |
+| `.gbm` (`GBM1`) | `CP_MV_KIND_MODEL` | `GBM` | `Inspect` | `metaverse/gamebuilder/core/meshes.coax` (`ed_meshes_open`) | Displays mesh selector list (up to 32 meshes) + joint metric gizmos. |
 | `.pack`, `.pack.gz` (VPK1/2/3) | `CP_MV_KIND_PACK` | `VPK` | `Inspect` | `pack.coax` / `page-pack.coax`; if `RBA1` catalog present → `assembly.coax` (`microduck`) | Shows pack manifest, entry list, licences, SHA-256, and interactive 3D mesh/rig/assembly preview. |
-| `.ple-scene.json` | `CP_MV_KIND_PLE` | `PLE` | `Inspect` | `metaverse-engine/import/ple-scene.coax` → Metaverse Engine instanced adapter | Retires standalone `PleSceneMetalView`; preserves layers, clashes, Z-slice, diff, 4 camera presets. |
-| `.ifc` | `CP_MV_KIND_PLE` | `IFC` | `Inspect` | Native Coax `metaverse-engine/import/ple-ifc.coax` (retires `metaverse-engine/import/ple-ifc-to-scene.py` subprocess) | Zero Python dependency; instant load with MEP layer tree & clash inspection. |
+| `.ple-scene.json` | `CP_MV_KIND_PLE` | `PLE` | `Inspect` | `metaverse/engine/import/ple-scene.coax` → Metaverse Engine instanced adapter | Retires standalone `PleSceneMetalView`; preserves layers, clashes, Z-slice, diff, 4 camera presets. |
+| `.ifc` | `CP_MV_KIND_PLE` | `IFC` | `Inspect` | Native Coax `metaverse/engine/import/ple-ifc.coax` (retires `metaverse/engine/import/ple-ifc-to-scene.py` subprocess) | Zero Python dependency; instant load with MEP layer tree & clash inspection. |
 | `.splat`, `.ply` (3DGS / mesh) | `CP_MV_KIND_SPLAT` or `MODEL` | `SPL` / `3D` | `Inspect` | Header sniff: 3DGS properties (`f_dc_0`, `opacity`, `scale_0`) → Splat renderer; triangle faces → `model-view.coax` | Native Metal/Vulkan splat sorting in Phase 2/4 (bounded ≤ 1,048,576 splats). |
-| `.anim-scene.json` (`anim.scene.v1`) | `CP_MV_KIND_SCENE` | `ANM` | `Inspect` | `metaverse-engine/anim/scene-document.coax` | Includes playback timeline scrubber, camera flight selector, `realistic`/`cel` style toggle. |
-| `*.aimport/` (directory w/ `manifest.json`) | `CP_MV_KIND_PACK` | `UE` | `Inspect` | `metaverse-engine/import/unreal/` manifest browser + `.glb`/heightmap viewer | Inspects Unreal Engine 5.9 imported level bundles deterministically. |
-| `*.world` (`world.doc.v1`), `*.game` (`aethyr.content.v1 game 1`) | `CP_MV_KIND_GAMEBUILDER` | `GB` | `Build` | `gamebuilder/core/level.coax` + `games.coax` + `editor.coax` / `world.coax` | Full GameBuilder studio tab; opens parent game context if `.world` belongs to a `.game`. |
-| `gamebuilder/worlds/{fated-dragon,splicebots,whispering-spring,scrappers-arena,ice-cream-man}` | `CP_MV_KIND_GAMEBUILDER` | `GB` | `Play` | Native compiled world face via `AEPageHost` / `vk-realm` | Opens directly in Play/Inspect mode with world controls and audio toggle. |
+| `.anim-scene.json` (`anim.scene.v1`) | `CP_MV_KIND_SCENE` | `ANM` | `Inspect` | `metaverse/engine/anim/scene-document.coax` | Includes playback timeline scrubber, camera flight selector, `realistic`/`cel` style toggle. |
+| `*.aimport/` (directory w/ `manifest.json`) | `CP_MV_KIND_PACK` | `UE` | `Inspect` | `metaverse/engine/import/unreal/` manifest browser + `.glb`/heightmap viewer | Inspects Unreal Engine 5.9 imported level bundles deterministically. |
+| `*.world` (`world.doc.v1`), `*.game` (`aethyr.content.v1 game 1`) | `CP_MV_KIND_GAMEBUILDER` | `GB` | `Build` | `metaverse/gamebuilder/core/level.coax` + `games.coax` + `editor.coax` / `world.coax` | Full GameBuilder studio tab; opens parent game context if `.world` belongs to a `.game`. |
+| `metaverse/gamebuilder/worlds/{fated-dragon,splicebots,whispering-spring,scrappers-arena,ice-cream-man}` | `CP_MV_KIND_GAMEBUILDER` | `GB` | `Play` | Native compiled world face via `AEPageHost` / `vk-realm` | Opens directly in Play/Inspect mode with world controls and audio toggle. |
 | `openagents://metaverse?...` / `https://openagents.com/realms/SLUG` | `CP_MV_KIND_REALM` | `RLM` | `Inspect` | `world-follow.coax` + `AuthoringBinding` (trusted) or sandboxed viewer / `PreviewFrame` (untrusted) | Respects trust boundary (§9.4) and revision truthfulness (§5.5). |
-| `openagents://gamebuilder?...` / `https://gamebuilder.org/g/CODE` | `CP_MV_KIND_GAMEBUILDER` | `GB` | `Play` (shared) / `Build` (owned) | `gamebuilder/core/publish.coax` (`GET /api/play/CODE`) or local game open | Non-owned shared games open in Play/Inspect with `"Make my own copy"` remix banner (`ed_may_edit`). |
+| `openagents://gamebuilder?...` / `https://gamebuilder.org/g/CODE` | `CP_MV_KIND_GAMEBUILDER` | `GB` | `Play` (shared) / `Build` (owned) | `metaverse/gamebuilder/core/publish.coax` (`GET /api/play/CODE`) or local game open | Non-owned shared games open in Play/Inspect with `"Make my own copy"` remix banner (`ed_may_edit`). |
 
 > **Flag Gating Fallback:** If `DC_FLAG_METAVERSE` (and `DC_FLAG_SCENES`) are **off** (e.g., `--minimal` v1.0 release), text-based 3D formats (`.ple-scene.json`, `.gltf`, `.world`, `.game`, `.obj`, `.ifc`) continue opening cleanly in the standard text File Viewer (`page/filepane.coax`), and binary formats (`.glb`, `.pack`, `.gbm`) show the standard File Viewer binary/hex notice with *"Open in External App"*.
 
@@ -399,30 +399,30 @@ When an `OA-SHOW-LIVE: on` card is visible in the conversation transcript **and*
 
 ## 5. Metaverse Viewer Mode (3D Models, Scenes & Realms)
 
-When a tab is in **Viewer Mode** (`.glb`, `.gltf`, `.obj`, `.stl`, `.usdz`, `.gbm`, `.pack`, `RBA1`, `.ple-scene.json`, `.ifc`, `.splat`/`.ply`, `anim.scene.v1`, `.aimport`, or a Realm), the pane acts as a fast, native, GPU-accelerated 3D inspector built directly on `metaverse-engine/`.
+When a tab is in **Viewer Mode** (`.glb`, `.gltf`, `.obj`, `.stl`, `.usdz`, `.gbm`, `.pack`, `RBA1`, `.ple-scene.json`, `.ifc`, `.splat`/`.ply`, `anim.scene.v1`, `.aimport`, or a Realm), the pane acts as a fast, native, GPU-accelerated 3D inspector built directly on `metaverse/engine/`.
 
-### 5.1 New Generic 3D Model Viewer (`metaverse-engine/content/model-view.coax`)
+### 5.1 New Generic 3D Model Viewer (`metaverse/engine/content/model-view.coax`)
 
-As audited in §2.4 (Gap G-2), `metaverse-engine/content/model-view.coax` does not yet exist—today `pack-import.coax:pi_glb` and `anim/gltf-scene.coax` drop PBR textures and refuse non-unit node scales or arbitrary static multi-material scenes. To make the right-side Metaverse Viewer genuinely work for **any** 3D model a user or agent drops in, this spec introduces `metaverse-engine/content/model-view.coax` (plus `metaverse-engine/gpu/model-view-shader.coax` compiled via `coax metal` / `coax spirv` / `coax wgsl`):
+As audited in §2.4 (Gap G-2), `metaverse/engine/content/model-view.coax` does not yet exist—today `pack-import.coax:pi_glb` and `anim/gltf-scene.coax` drop PBR textures and refuse non-unit node scales or arbitrary static multi-material scenes. To make the right-side Metaverse Viewer genuinely work for **any** 3D model a user or agent drops in, this spec introduces `metaverse/engine/content/model-view.coax` (plus `metaverse/engine/gpu/model-view-shader.coax` compiled via `coax metal` / `coax spirv` / `coax wgsl`):
 
 - **Supported Formats & Hard Bounds (pure Coax, zero network I/O):**
   - **glTF 2.0 / `.glb` (`mv_load_glb`, `mv_load_gltf`):**
     - Reuses `anim/import-container.coax` (`ai_glb`) and `anim/gltf-access.coax` (`ga_read_*`).
-    - Supports **textured PBR metallic-roughness** (`baseColorTexture` PNG/JPEG decoded via `metaverse-engine/render/host/host-image.coax` `htm_decode`, `baseColorFactor`, `metallicRoughnessTexture`, `metallicFactor`, `roughnessFactor`, `normalTexture`, `emissiveTexture`, `alphaMode` OPAQUE/MASK/BLEND, `doubleSided`).
+    - Supports **textured PBR metallic-roughness** (`baseColorTexture` PNG/JPEG decoded via `metaverse/engine/render/host/host-image.coax` `htm_decode`, `baseColorFactor`, `metallicRoughnessTexture`, `metallicFactor`, `roughnessFactor`, `normalTexture`, `emissiveTexture`, `alphaMode` OPAQUE/MASK/BLEND, `doubleSided`).
     - Supports full node hierarchy (`TRS` and `matrix` transforms, non-unit scales, up to `1,024` nodes, `128` materials, `256` primitives/parts).
     - If skins/animations are present, delegates skeletal playback to `anim/gltf-scene.coax` (`skin8` + sparse morphs + animation clip selector with play/pause/scrub/loop bar).
     - Hard bounds: max `128 MiB` file, `2,000,000` vertices, `6,000,000` indices, `64` embedded textures (clamped/downsampled to `2048×2048` max per texture), total decoded VRAM capped by `RenderRegistry` sub-budget (§7.5). Any `uri` with `http://`, `https://`, `file://`, or `..` traversal is **hard-rejected** with a clear diagnostic message.
   - **Wavefront `.obj` + optional `.mtl` (`mv_load_obj`):** Pure Coax streaming parser for `v`, `vn`, `vt`, `f` (triangles, quads, convex n-gon fan triangulation), `o`/`g` part groups, `usemtl`/`mtllib` (local sibling directory only). Auto-generates flat/smooth normals when `vn` is absent.
   - **Binary & ASCII `.stl` (`mv_load_stl`):** Pure Coax parser computing face normals, welded bounding box, manifold/triangle count, and default CAD studio matcap shading.
   - **`.usdz` / `.usd` (macOS Adapter):** Thin Swift/ObjC host bridge using Apple's `ModelIO` (`MDLAsset`, restricted to local file URL, `preserveTopology = false`, triangulated) extracting positions, normals, UVs, baseColor/metallic/roughness textures, and node names into the exact same `MvModel` struct rendered by `model-view-shader.coax`—so USDZ models get identical camera, wireframe, grid, Z-slice, picking, and cutout support without embedding `SceneKit`.
-  - **`.gbm` (`GBM1`) & `.pack` (VPK1/2/3):** Direct adapters over `gamebuilder/core/meshes.coax` and `metaverse-engine/editor/pack.coax` / `page-pack.coax`, showing every contained mesh, texture layer, sound (click to audition), rig (`VRG1`), and licence header.
+  - **`.gbm` (`GBM1`) & `.pack` (VPK1/2/3):** Direct adapters over `metaverse/gamebuilder/core/meshes.coax` and `metaverse/engine/editor/pack.coax` / `page-pack.coax`, showing every contained mesh, texture layer, sound (click to audition), rig (`VRG1`), and licence header.
   - **`RBA1` Rigid Assemblies (`microduck.coax` convergence):** When a VPK1 contains an `RBA1` catalog line, `model-view.coax` mounts `anim/assembly.coax` (`assembly_admit`, `assembly_pose`, `assembly_palette`, `assembly_pick`) and surfaces the Joint Pose sliders, Explode slider, Joint Axis overlay, and optional Servo Lab playback (`SLV1`/`SLR1`) right in the Inspector drawer.
-  - **PLE / IFC Convergence (`ple-scene.coax` + `ple-ifc.coax`):** Moves `.ple-scene.json` and `.ifc` rendering onto the Metaverse Engine instanced box/cylinder pass using the native Coax `ple-ifc.coax` parser—eliminating `metaverse-engine/import/ple-ifc-to-scene.py` and retiring standalone `PleSceneMetalView` while retaining 100% of existing PLE features (9 semantic layers, translucent architecture, clash spheres, Z-clip slice plane, 4 camera presets, and before/after visual diff overlay).
+  - **PLE / IFC Convergence (`ple-scene.coax` + `ple-ifc.coax`):** Moves `.ple-scene.json` and `.ifc` rendering onto the Metaverse Engine instanced box/cylinder pass using the native Coax `ple-ifc.coax` parser—eliminating `metaverse/engine/import/ple-ifc-to-scene.py` and retiring standalone `PleSceneMetalView` while retaining 100% of existing PLE features (9 semantic layers, translucent architecture, clash spheres, Z-clip slice plane, 4 camera presets, and before/after visual diff overlay).
   - **Gaussian Splats (`.splat` / 3DGS `.ply`):** Header-sniffed into a dedicated Splat viewport pass (Phase 2/4: native Metal/Vulkan compute radix sort replacing WebGPU's 121-pass fragment bitonic sort, capped at `1,048,576` splats within the host `RenderRegistry` budget).
 
 ### 5.2 Camera & Navigation Controls
 
-Every Viewer tab uses the shared Coax camera math in `metaverse-engine/editor/viewport.coax` + `metaverse-engine/shot/{blend,closeup}.coax`:
+Every Viewer tab uses the shared Coax camera math in `metaverse/engine/editor/viewport.coax` + `metaverse/engine/shot/{blend,closeup}.coax`:
 
 | Input | Orbit Mode (Default) | Fly Mode |
 |---|---|---|
@@ -468,7 +468,7 @@ When the drawer (`◧`) is open in Viewer Mode:
 ### 5.5 Live Realm Follow, Revision Truthfulness & Snapshot-to-Chat
 
 When viewing a live Metaverse realm (`openagents://metaverse/realm/<slug>` or `world.doc.v1` backed by a server):
-- **Live Follow (`metaverse-engine/editor/world-follow.coax`):** Polls or receives server nudges (`dev 1s / live 5s / idle 30s`, inbox 614, `409` stale reopen) and applies incremental `world.state.v1` updates without losing the user's orbit camera.
+- **Live Follow (`metaverse/engine/editor/world-follow.coax`):** Polls or receives server nudges (`dev 1s / live 5s / idle 30s`, inbox 614, `409` stale reopen) and applies incremental `world.state.v1` updates without losing the user's orbit camera.
 - **Explicit Revision Truthfulness (`environments-claude-and-world-editing.md` §8.3):**
   - Row 2 displays a persistent status pill distinguishing four non-conflatable states:
     1. `rev 27 · live` (native viewport rendered authoritative revision 27)
@@ -484,10 +484,10 @@ When viewing a live Metaverse realm (`openagents://metaverse/realm/<slug>` or `w
 
 ### 6.1 Architectural Coupling: Strict Adherence to `GB_COMMANDS` & `GB_CONTROLS`
 
-GameBuilder is **not** re-implemented in `apps/openagents-desktop/`. Instead, the Metaverse Pane hosts `gamebuilder/core/` directly as a native Coax library (`gamebuilder-core.o`, §8.1), obeying `gamebuilder/INVARIANTS.md` unconditionally:
+GameBuilder is **not** re-implemented in `apps/openagents-desktop/`. Instead, the Metaverse Pane hosts `metaverse/gamebuilder/core/` directly as a native Coax library (`gamebuilder-core.o`, §8.1), obeying `metaverse/gamebuilder/INVARIANTS.md` unconditionally:
 
-- **Single Command Table (`gamebuilder/core/commands.coax`, `GB_N = 120` verbs):** Every user click, keyboard shortcut, gizmo commit, inspector stepper, level operation, play/stop toggle, agent dispatch, publish action, and lobby message routes through `ed_command` / `gb_run` (`{"ok":true,...}` or `{"ok":false,"error":CODE,"why":WORDS}`).
-- **Single Declarative Control Table (`gamebuilder/core/controls.coax`, `GB_CONTROL_N = 73` controls across 9 `GB_PLACE_*` places):** Desktop toolbar strips (`toolbar.`), native macOS/Linux/Windows menus (`menu.`), levels menus (`levels.`), read-only remix banner (`banner.`), panel actions (`panel.`), edit menu (`edit.`), agents drawer (`agents.`), play bar (`play.`), and lobby (`lobby.`) read their enabled states, shortcuts, and labels from `ed_control_*` / `GB_CONTROLS` so the desktop pane can never drift from CLI, MCP, HTTP, or `commands-check.coax`.
+- **Single Command Table (`metaverse/gamebuilder/core/commands.coax`, `GB_N = 120` verbs):** Every user click, keyboard shortcut, gizmo commit, inspector stepper, level operation, play/stop toggle, agent dispatch, publish action, and lobby message routes through `ed_command` / `gb_run` (`{"ok":true,...}` or `{"ok":false,"error":CODE,"why":WORDS}`).
+- **Single Declarative Control Table (`metaverse/gamebuilder/core/controls.coax`, `GB_CONTROL_N = 73` controls across 9 `GB_PLACE_*` places):** Desktop toolbar strips (`toolbar.`), native macOS/Linux/Windows menus (`menu.`), levels menus (`levels.`), read-only remix banner (`banner.`), panel actions (`panel.`), edit menu (`edit.`), agents drawer (`agents.`), play bar (`play.`), and lobby (`lobby.`) read their enabled states, shortcuts, and labels from `ed_control_*` / `GB_CONTROLS` so the desktop pane can never drift from CLI, MCP, HTTP, or `commands-check.coax`.
 - **Single Design System Adaptation (`docs/gamebuilder/claude-ui-spec/tokens.css`):** GameBuilder's monochrome Geist / Geist Mono design tokens (`--df-chrome-bar-h: 36px`, `--df-row-h: 32px`, neutral monochrome ladders with semantic `danger`/`success`/`warning`/`info` accents) match OpenAgents Desktop's Noir monochrome skin natively—meaning GameBuilder panels feel 100% native inside the desktop right pane without visual jarring.
 
 ### 6.2 Three Workspace Modes Inside a GameBuilder Tab
@@ -502,7 +502,7 @@ Every GameBuilder tab exposes a 3-way segmented mode switch in Row 2: **`Inspect
 
 ### 6.3 Game & Level Lifecycle (`picker.coax`, `games.coax`, `level.coax`)
 
-1. **New Game Picker (`gamebuilder/core/picker.coax`):**
+1. **New Game Picker (`metaverse/gamebuilder/core/picker.coax`):**
    - Triggered from `+` → *New GameBuilder Game…*, the empty-state Metaverse Home view, `⌘K` → `GameBuilder: New Game…`, or `Levels` drawer → `+ New Game`.
    - Renders `EdPicker` natively inside the pane body (responsive 2 columns in split mode `520pt`, 3–4 columns in expanded mode `⛶`) showing all **`GT_TYPES = 12`** starter templates with `1..9` hotkeys and JPEG preview cards (`ed_picker_pic_rect`):
      - **App-origin templates (`GT_ON_WEB = false`):**
@@ -532,19 +532,19 @@ Every GameBuilder tab exposes a 3-way segmented mode switch in Row 2: **`Inspect
 ```
 [↶ Undo] [↷ Redo] │ [Q Select] [W Move] [E Rotate] [R Scale] │ [⊞ Snap: 50cm ▾] │ [+ Block] [F Focus] [⌫ Del] │ [✦ Decide] │ [◎ Show Changes (3)]
 ```
-- **Gizmos & Snapping (`metaverse-engine/editor/viewport.coax` + `gamebuilder/core/editor.coax`):**
+- **Gizmos & Snapping (`metaverse/engine/editor/viewport.coax` + `metaverse/gamebuilder/core/editor.coax`):**
   - Left-click picks entities (`vp_ray` → `ed_pick`); Shift-click multi-selects (or single entity depending on command support); dragging gizmo handles translates on `[10, 25, 50, 100]` cm grid, rotates in `15°` steps (`-179..180°`), or scales in `5%` steps (`25..400%`).
   - Every committed drag writes a single atomic undo step (`128`-step / `256`-op undo ring in `editor.coax`) and bumps the level revision.
-- **Build Drawer Tab (`gamebuilder/core/panel.coax`):**
+- **Build Drawer Tab (`metaverse/gamebuilder/core/panel.coax`):**
   - **Add Palette:** Shows only the entity kinds valid for the active game's template (filtered from the 33 `GK_KINDS`: `block`, `start`, `rival`, `tree`, `water`, `path`, `pack`, `goal`, `rival-goal`, `hoop`, `rival-hoop`, `ball`, `target`, `moving-target`, `enemy`, `pad`, `spikes`, `shard`, `checkpoint`, `wall`, `crate-goal`, `boost`, `cone`, `track`, `ring`, `britons_house`, `gauls_house`, `market`, `mossy_rock`, `rock`, `mover`, `lift`, `gate`). Clicking a tile dispatches `add` (or enters click-to-place mode on the ground plane).
   - **Selection Inspector (`FIELDS = 11` from `palette.coax`):**
     - `FIELD_KIND` (kind dropdown), `East` (cm), `Up` (cm), `North` (cm), `Turn` (deg), `Scale` (%), `Width` (cm), `Height` (cm), `Depth` (cm), plus conditional `FIELD_GO` (`0–5000 cm`) and `FIELD_EVERY` (`1000–60000 ms`) for moving targets/movers/lifts.
     - Each numeric field supports `-` / `+` steppers (`PN_STEP`), click-drag scrubbing, and direct keyboard numeric entry (`CP_KB_GB_PANEL`), committing through `set-field`.
-  - **World Tunables (`web/props-panel.coax`):** For the 9 web templates, an expandable *"World Settings"* section exposes `metaverse-engine/state/world-tunables.coax` parameters (gravity, sun angle, fog/atmosphere, grass density) via `set` / `gravity`.
+  - **World Tunables (`web/props-panel.coax`):** For the 9 web templates, an expandable *"World Settings"* section exposes `metaverse/engine/state/world-tunables.coax` parameters (gravity, sun angle, fog/atmosphere, grass density) via `set` / `gravity`.
 - **Optional Bottom Hotbar (Expanded Mode `⛶`):**
-  - Mirrors `gamebuilder/web/page.coax` (`components/kit/hotbar.coax`): 9 customizable quick-place slots (`1..9` keys, Shift-drag to reorder, `snap`/`free` toggle) anchored cleanly at the bottom center of the viewport when `mv.expanded == true` and `mode == Build` (excluded from `cd_mv_rect` or rendered via `composition-v2` in Phase 4).
+  - Mirrors `metaverse/gamebuilder/web/page.coax` (`components/kit/hotbar.coax`): 9 customizable quick-place slots (`1..9` keys, Shift-drag to reorder, `snap`/`free` toggle) anchored cleanly at the bottom center of the viewport when `mv.expanded == true` and `mode == Build` (excluded from `cd_mv_rect` or rendered via `composition-v2` in Phase 4).
 - **Three Unified 3D Rendering Pipelines Inside the Viewport:**
-  1. **Instance-Stream Box/Mesh Pipeline (`editor.coax` + `play.coax` + `meshes.coax` `.gbm`):** Renders `arena`, `adventure`, `field`, ground grid (`GROUND_HALF = 200m`), placed shapes (`INSTANCES_MAX` × 20-float instances with `LOOK_*`/`TINT_*` and `.gbm` mesh IDs `0..32`), selection wireframes, claim ground boxes, agent change outlines/ghosts, playtest path bars, and live Scrappers fighters/shots/sparks/packs/goals/hoops/ball using a Coax-compiled Metal/Vulkan shader (`gamebuilder/core/gpu/gb-instances.coax` replacing the deleted Swift `Shaders.metal`).
+  1. **Instance-Stream Box/Mesh Pipeline (`editor.coax` + `play.coax` + `meshes.coax` `.gbm`):** Renders `arena`, `adventure`, `field`, ground grid (`GROUND_HALF = 200m`), placed shapes (`INSTANCES_MAX` × 20-float instances with `LOOK_*`/`TINT_*` and `.gbm` mesh IDs `0..32`), selection wireframes, claim ground boxes, agent change outlines/ghosts, playtest path bars, and live Scrappers fighters/shots/sparks/packs/goals/hoops/ball using a Coax-compiled Metal/Vulkan shader (`metaverse/gamebuilder/core/gpu/gb-instances.coax` replacing the deleted Swift `Shaders.metal`).
   2. **SPLICEBOTS UE World & Character Pipeline (`farm.coax` + `model.coax` + `rave.coax` + `scene.coax` + `her.coax`):** Streams `splice-bots-jam.pack` (5 route maps: `L_SolarFarm`, `L_SolarFarm_GreekQuarter`, `L_Plain`, `L_Ring`, `L_Lab`, up to `5,120` draws) and `splice-bots-jam-chars.pack` (`SjcCast`, 65-joint blended bone palettes for the Director + up to 64 crowd/placed raiders) via `metaverse-engine` native host passes.
   3. **Metaverse Engine Stylized Page Pipeline (`world.coax` → `web/hud.coax` + `web/gpu/hud.coax`):** Renders all 9 website game types (`third-person`..`drift`) with full stylized HDR, shadows, 480×480 swaying grass, sunrise reveal, CPU-skinned character (`web/ghost.coax`), 0 A.D. VPK1 village meshes (`village.pack`), rigid-body physics (`physics/sim/bodies.coax`), and `world_lines` overlays—plus all 5 standalone playable worlds (`fated-dragon`, `splicebots`, `whispering-spring`, `scrappers-arena`, `ice-cream-man`)—using the exact same Coax shaders compiled via `coax metal` / `coax spirv`.
 
@@ -557,7 +557,7 @@ Every GameBuilder tab exposes a 3-way segmented mode switch in Row 2: **`Inspect
 - **Deterministic Headless Play-Test (`playtest.coax`):**
   - Clicking **`▶ Test`** runs `play-test` asynchronously (off the UI thread) using a deterministic seed:
     - `GT_TEST_MATCH`: full bot-vs-bot `play_step` simulation returning score, duration, kills/goals, stuck-bot positions, and path traces (`gamebuilder.playtest.v1`).
-    - `GT_TEST_WALK`: `metaverse-engine/world/nav/grid.coax` (`NavGrid`, up to `16,384` cells ≥ 0.5m, 4 m/s walk-through) verifying reachability from `start` to objectives/goals/checkpoints.
+    - `GT_TEST_WALK`: `metaverse/engine/world/nav/grid.coax` (`NavGrid`, up to `16,384` cells ≥ 0.5m, 4 m/s walk-through) verifying reachability from `start` to objectives/goals/checkpoints.
   - Results appear as a compact summary card in the drawer + **3D path overlays (`PIC_SEGS`) and glowing red stuck-bot pins directly in the viewport**. Clicking any issue row smoothly focuses the camera (`camera_blend`) right onto the stuck spot, and a one-click **`Ask Chat to Fix`** button attaches the play-test report + stuck coordinates + viewport screenshot into the chat composer!
 
 ### 6.6 Multi-Agent Collaboration, Chat Round-Trip & Replay Timeline
@@ -565,7 +565,7 @@ Every GameBuilder tab exposes a 3-way segmented mode switch in Row 2: **`Inspect
 This is the centerpiece integration connecting OpenAgents Desktop's chat column with GameBuilder's native pane:
 
 1. **Live Attach Socket (`~/.openagents/gamebuilder/attach.sock`):**
-   - Whenever a GameBuilder tab is open in OpenAgents Desktop, the desktop host binds an owner-only Unix socket (`0600` in `~/.openagents/gamebuilder/` `0700`, verifying `getpeereid`/`SO_PEERCRED` == current UID) wired directly into `gamebuilder/core/attach.coax` & `attached.coax`.
+   - Whenever a GameBuilder tab is open in OpenAgents Desktop, the desktop host binds an owner-only Unix socket (`0600` in `~/.openagents/gamebuilder/` `0700`, verifying `getpeereid`/`SO_PEERCRED` == current UID) wired directly into `metaverse/gamebuilder/core/attach.coax` & `attached.coax`.
    - Any external or daemon-spawned `gamebuilder --attach ...` or `gamebuilder mcp --attach` client connects to this socket, verifies `gb_row_digest` (command table compatibility), and executes any of the 120 `GB_COMMANDS` **directly against the live open level**.
    - Every committed agent mutation:
      - Updates the 3D viewport on the very next frame (zero manual reload).
@@ -588,7 +588,7 @@ This is the centerpiece integration connecting OpenAgents Desktop's chat column 
      }
      ```
    - The user can simply type *"move this ramp 3m east and add a jump pad next to it"* without ever typing coordinates or entity IDs.
-3. **In-Pane Agents Drawer Tab (`gamebuilder/core/agents.coax`, `agent-timeline.coax`, `agent-replay.coax`):**
+3. **In-Pane Agents Drawer Tab (`metaverse/gamebuilder/core/agents.coax`, `agent-timeline.coax`, `agent-replay.coax`):**
    - Renders GameBuilder's native agent manager directly inside the Studio Drawer (`This game` / `All games` filter):
      - **`+ New Agent` sheet:** Launch a **Builder**, **Playtester**, or **Code** agent (`code-agent.coax` creating git worktrees in `~/gamebuilder-code/REPO-ID` for engine/game code changes via `⇧⌘K`).
      - **Budget & State Meter:** Displays the 9 canonical states (`working`, `waiting`, `queued`, `paused`, `done`, `stopped`, `failed`, `offline`, `unknown`) and cost/turn bar (`"Turn 6 of 20 · $0.42 of $2.00"`).
@@ -604,13 +604,13 @@ This is the centerpiece integration connecting OpenAgents Desktop's chat column 
 
 ### 6.7 Publishing, Version Rollback, Account Sync & Global Lobby
 
-- **Share / Publish Drawer Tab (`gamebuilder/core/publish.coax`):**
+- **Share / Publish Drawer Tab (`metaverse/gamebuilder/core/publish.coax`):**
   - Displays current publish status, 6-char lookalike-free share URL (`https://gamebuilder.org/g/CODE`, `PUB_ALPHABET`) with one-click Copy Link & Open in Browser.
   - **`Publish`** button validates limits (`≤ 256 KB` level, `≤ 16` games, `≤ 128` versions, `≤ 48B` name), uploads SHA-256 content-addressed version (`publish`), and updates the live pointer.
   - **Version History & Rollback:** Lists recent versions with one-click **`Set Live`** rollback (`set-live`), **`Unpublish`**, and **`Delete from web`** (`remove-published`).
   - **Player Feedback Moderation:** Lists submitted player feedback with `Hide` (`feedback-hide`), `Block` (`block`), and `Report` (`report`), plus server-counted play/remix stats (`gamebuilder.plays.v1`).
 - **Account & Sync (`sync.coax`, `cli/account.coax`):**
-  - Connects to the user's OpenAgents account (reusing Desktop's signed-in session or browser-code L1 login `gamebuilder.org/login/cli` → `~/.openagents/gamebuilder/cli-login-PROFILE` `0600`) for bidirectional sync of games, levels, agents, events, pictures, and publish state.
+  - Connects to the user's OpenAgents account (reusing Desktop's signed-in session or browser-code L1 login `gamebuilder.org/login/cli` → `~/.openagents/metaverse/gamebuilder/cli-login-PROFILE` `0600`) for bidirectional sync of games, levels, agents, events, pictures, and publish state.
 - **Global Lobby & Party Drawer Tab (`lobby.coax`, `party.coax`, `net.coax`):**
   - Connects to `wss://relay.openagents.com` (NIP-42 AUTH kind `22242`, NIP-38 presence kind `30315`, kind `42` global lobby chat with 280B/no-links/12-word filter, NIP-56 report kind `1984`) and kind `25910` (`PT_KIND`) party signaling (up to 4 players, `mm=1` quick match) launching live multiplayer Scrappers matches over `wss://openagents.com/api/room/relay/scrappers/` right inside the Expanded (`⛶`) pane.
 
@@ -642,10 +642,10 @@ This is the centerpiece integration connecting OpenAgents Desktop's chat column 
 │                             │ C-ABI (mv_host.h)                          │ C-ABI (gb_host.h)                     │
 │  ┌──────────────────────────▼───────────────────────┐  ┌─────────────────▼────────────────────────────────────┐  │
 │  │  metaverse-viewer.o (engine/realm context)       │  │  gamebuilder-core.o (gamebuilder context)            │  │
-│  │  • metaverse-engine/content/model-view.coax      │  │  • gamebuilder/core/app.coax (120 GB_COMMANDS,       │  │
-│  │  • metaverse-engine/anim/{gltf-scene,assembly}   │  │    73 GB_CONTROLS, editor, play, modes, playtest,    │  │
-│  │  • metaverse-engine/import/{ple-scene,ple-ifc}   │  │    panel, picker, world->web/hud, farm/model/rave,   │  │
-│  │  • metaverse-engine/editor/{viewport,world-follow│  │    agents, claims, changes, pictures, publish,       │  │
+│  │  • metaverse/engine/content/model-view.coax      │  │  • metaverse/gamebuilder/core/app.coax (120 GB_COMMANDS,       │  │
+│  │  • metaverse/engine/anim/{gltf-scene,assembly}   │  │    73 GB_CONTROLS, editor, play, modes, playtest,    │  │
+│  │  • metaverse/engine/import/{ple-scene,ple-ifc}   │  │    panel, picker, world->web/hud, farm/model/rave,   │  │
+│  │  • metaverse/engine/editor/{viewport,world-follow│  │    agents, claims, changes, pictures, publish,       │  │
 │  │    pack,page-pack}                               │  │    sync, lobby, party, attach, mcp)                  │  │
 │  │  • Coax shaders -> .metallib / .spv              │  │  • Coax shaders -> gb-instances + web/gpu/hud        │  │
 │  └──────────────────────────┬───────────────────────┘  └─────────────────┬────────────────────────────────────┘  │
@@ -671,9 +671,9 @@ This is the centerpiece integration connecting OpenAgents Desktop's chat column 
 
 As established in the Metaverse Engine audit (§2.3, Gap G-4), running a right-pane 3D viewport alongside an inline `OA-SHOW-LIVE` card and cached background tabs in one process is **impossible today** because of three process-global singletons:
 
-1. `metaverse-engine/host/apple/PageHost.m:135`: `static __weak AEPageHost *phCurrent;`, line 650 `static EngineCorePack pack;`, line 1307 static frame timing counters.
-2. `metaverse-engine/host/metal/MetalRealm.m:77,457`: `static __weak MFRealm *activeRealm;` (`mf_open` explicitly rejects >1 instance).
-3. `metaverse/gpu/vk-realm.c:116`: `static RealmHost H;` (process-global Vulkan host struct).
+1. `metaverse/engine/host/apple/PageHost.m:135`: `static __weak AEPageHost *phCurrent;`, line 650 `static EngineCorePack pack;`, line 1307 static frame timing counters.
+2. `metaverse/engine/host/metal/MetalRealm.m:77,457`: `static __weak MFRealm *activeRealm;` (`mf_open` explicitly rejects >1 instance).
+3. `metaverse/worlds/gpu/vk-realm.c:116`: `static RealmHost H;` (process-global Vulkan host struct).
 
 **Root cause:** The `aethyr-host-v1` C import ABI (`coaxial_socket_*`, `coaxial_http_*`, `guard_*`) passes no instance context pointer, forcing native hosts to stash the active host in a static global—which breaks async HTTP/WebSocket callbacks and concurrent frames.
 
@@ -681,19 +681,19 @@ As established in the Metaverse Engine audit (§2.3, Gap G-4), running a right-p
 1. **Context-Carrying C Import ABI (`aethyr-host-v2`):**
    - Introduce `typedef struct AethyrHostCtx AethyrHostCtx;` passed as the first parameter to all v2 host imports (`coaxial_v2_http_*(AethyrHostCtx *ctx, ...)`, `coaxial_v2_socket_*(ctx, ...)`, `coaxial_v2_guard_*(ctx, ...)`, `coaxial_v2_audio_*(ctx, ...)`), and stored on the producer's `state` struct during `coaxial_init_v2(state, ctx)`.
    - Keep `aethyr-host-v1` working untouched for browser Wasm (which is already isolated per Wasm instance) and legacy single-realm CLI binaries; native desktop/mobile hosts require `aethyr-host-v2`.
-2. **Refactor `AEPageHost` (`metaverse-engine/host/apple/PageHost.m`):**
+2. **Refactor `AEPageHost` (`metaverse/engine/host/apple/PageHost.m`):**
    - Delete `static __weak AEPageHost *phCurrent`, `static EngineCorePack pack`, and static timing accumulators; move all of them to ivars on `AEPageHost`.
    - Accept an injected shared `id<MTLDevice>`, `id<MTLCommandQueue>`, and shared `RenderRegistry` coordinator (`AEGpuBudget`) in `-initWithDevice:queue:budget:` so multiple `AEPageHost` instances share one Metal device and one aggregate VRAM ledger.
-   - Adopt `metaverse-engine/render/registry.coax` (`RenderRegistry`) inside `AEPageHost` (closing the parity gap with `MetalRealm.m`, `vk-realm.c`, and WebGPU).
+   - Adopt `metaverse/engine/render/registry.coax` (`RenderRegistry`) inside `AEPageHost` (closing the parity gap with `MetalRealm.m`, `vk-realm.c`, and WebGPU).
    - Wire the missing `ENGINE_FP_HOST_*` passes (water, character pass, instance culling, particle sort) into `PageHost.m` and consolidate `MetalRealm.m`'s GPU device-loss recovery (`mf_recover`) onto the single Apple host so macOS has **one** production Metal realm/viewer host instead of two diverging ones.
-3. **Refactor `vk-realm.c` (`metaverse/gpu/vk-realm.c`):**
+3. **Refactor `vk-realm.c` (`metaverse/worlds/gpu/vk-realm.c`):**
    - Replace `static RealmHost H` with heap-allocated `RealmHost *h` passed into every Vulkan pass/callback and sharing `VkDevice` + `VkQueue` + `RenderRegistry` with `apps/shared/host/vulkan-ui.c`.
 
 ### 7.3 Converging Fragmented Desktop 3D Views
 
 - **`PleSceneMetalView` (`SceneView.swift` / `ScenePanelView.swift`) → Retired in Phase 1/2:**
-  - Today `SceneView.swift` maintains its own `MTLDevice`, inline MSL shaders, and `PleSceneLoader` (which spawns `python3 metaverse-engine/import/ple-ifc-to-scene.py`).
-  - Moving PLE/IFC onto `metaverse-engine/import/ple-scene.coax` + `ple-ifc.coax` + a Coax-emitted instanced box/cylinder/clash shader (`metaverse-engine/gpu/ple-shader.coax`) eliminates Python subprocesses, eliminates duplicated Metal boilerplate, and gives PLE/IFC scenes automatic multi-tab, Expand (`⛶`), Snapshot-to-Chat, and Linux/Windows Vulkan support.
+  - Today `SceneView.swift` maintains its own `MTLDevice`, inline MSL shaders, and `PleSceneLoader` (which spawns `python3 metaverse/engine/import/ple-ifc-to-scene.py`).
+  - Moving PLE/IFC onto `metaverse/engine/import/ple-scene.coax` + `ple-ifc.coax` + a Coax-emitted instanced box/cylinder/clash shader (`metaverse/engine/gpu/ple-shader.coax`) eliminates Python subprocesses, eliminates duplicated Metal boilerplate, and gives PLE/IFC scenes automatic multi-tab, Expand (`⛶`), Snapshot-to-Chat, and Linux/Windows Vulkan support.
 - **`RhFlythroughView.swift` (Gym Lean RH Workbench):**
   - Remains inside Gym Workbench (separate feature surface), but shares the window's single `MTLDevice` and registers its buffers/textures with the shared `AEGpuBudget` ledger so switching between Gym and Metaverse Viewer never leaks or double-allocates VRAM.
 
@@ -704,7 +704,7 @@ As established in the Metaverse Engine audit (§2.3, Gap G-4), running a right-p
 | **Phases 1–3 (Immediate, Zero Blocker)** | Native `MetaverseViewportView` (`CAMetalLayer` / Vulkan child surface) mounted via `ui_child(..., above=1)` over `cd_mv_rect`, receiving up to 8 merged overlay cutouts via `cd_over_rects` → even-odd `CAShapeLayer` mask + `hitTest` pass-through (exact pattern proven by #13817 in `Window+Files.swift:455-570`). | Ships immediately on macOS Metal with 120 Hz zero-copy presentation and full overlay menu/palette compatibility. Constraint: Coax cannot apply `prim_backdrop` frosted glass blur *over* the 3D viewport (menus over 3D fall back to opaque `th.menu` fill). |
 | **Phase 4 (`composition-v2` External Scene Output)** | Extend `coax/native/gpu-composition.coax` + `proto/components/composition-v2.json` with `PRIM_EXT_TEXTURE` (external opaque texture ID bound by the host from `AEPageHost.screen` / `VkImage` into `UcPlan`). | 3D viewport renders to an offscreen BGRA8 texture; `UiHost` composites it directly inside the single window render pass! Eliminates all `CAShapeLayer` hole masks, enables true frosted glass popovers, rounded viewport corners, and Coax HUD overlays (expanded Hotbar, floating pills) directly over 3D pixels at zero extra copy. |
 
-> **Layering Guard (`components/rendering.md`):** `PRIM_EXT_TEXTURE` carries only an integer texture handle + rect inside `components/`; `components/` still NEVER `#load`s `metaverse-engine/` or `gamebuilder/`.
+> **Layering Guard (`components/rendering.md`):** `PRIM_EXT_TEXTURE` carries only an integer texture handle + rect inside `components/`; `components/` still NEVER `#load`s `metaverse/engine/` or `gamebuilder/`.
 
 ### 7.5 Shared GPU Memory, Frame-Rate & Thermal Budgets
 
@@ -718,14 +718,14 @@ Following `components/rendering.md` and `apps/INVARIANTS.md`:
   - **GameBuilder `Play` mode / animated clip / active camera orbit:** native refresh (`60 Hz` standard, up to `120 Hz` on ProMotion when focused and on AC power; capped at `60 Hz` on battery).
   - **Static Viewer / idle Build mode:** **`0 Hz` (event-driven dirty redraw)**—re-renders only on pointer move/drag, camera blend tick, file reload, agent mutation, or resize!
   - **Hidden (`◫`), occluded by Settings/another pane, scrolled offscreen, or window minimized/inactive:** immediately pauses tick & GPU submission (`0 Hz`) and releases transient MSAA/bloom render targets after `10 s` idle.
-- **Audio Policy:** Muted by default in all Viewer, Inspect, and Build modes; unmuted only when entering GameBuilder `Play` mode or clicking an explicit audio button, routed through `metaverse-engine/audio/host-pcm.coax` (48 kHz, 1024-frame stereo blocks).
+- **Audio Policy:** Muted by default in all Viewer, Inspect, and Build modes; unmuted only when entering GameBuilder `Play` mode or clicking an explicit audio button, routed through `metaverse/engine/audio/host-pcm.coax` (48 kHz, 1024-frame stereo blocks).
 
 ### 7.6 Cross-Platform Parity (macOS, Linux, Windows & Future iOS)
 
 | Platform | UI Surface | 3D Viewport Surface | Shaders | Audio | Status / Target |
 |---|---|---|---|---|---|
 | **macOS (Apple Silicon)** | `apps/shared/host/apple/ui-host.m` (Metal) | `AEPageHost v2` (Metal, shared `MTLDevice`) | `coax metal` → `.metallib` | CoreAudio (`host-pcm.coax`) | **Primary target (Phases 0–4)** |
-| **Linux (Wayland)** | `apps/shared/host/linux/ui-host.c` + `vulkan-ui.c` | `metaverse/gpu/vk-realm.c` v2 (shared `VkDevice`, subsurface / `composition-v2`) | `coax spirv` → `.spv` | PipeWire / PulseAudio (`host-pcm.coax`) | **Phase 4 parity** (`host-main.c`) |
+| **Linux (Wayland)** | `apps/shared/host/linux/ui-host.c` + `vulkan-ui.c` | `metaverse/worlds/gpu/vk-realm.c` v2 (shared `VkDevice`, subsurface / `composition-v2`) | `coax spirv` → `.spv` | PipeWire / PulseAudio (`host-pcm.coax`) | **Phase 4 parity** (`host-main.c`) |
 | **Windows (Win32)** | `apps/shared/host/windows/ui-host.c` + `vk-load.c` + `vulkan-ui.c` | Same `vk-realm.c` v2 over `VK_KHR_win32_surface` / offscreen `VkImage` | `coax spirv` → `.spv` | WASAPI (`host-pcm.coax`) | **Phase 4 parity** (closes Gap G-8) |
 | **iOS (`apps/ios`)** | `apps/shared/host/apple/ui-host.m` (Metal) | Single-instance `AEPageHost v2` modal/sheet (reuses exact `model-view.coax` + `gamebuilder-core`) | `coax metal` | AVAudioEngine (`host-pcm.coax`) | Downstream consumer (out of scope for v1 desktop PRs) |
 
@@ -734,13 +734,13 @@ Following `components/rendering.md` and `apps/INVARIANTS.md`:
 ### 7.7 Asset Hydration & Bundling
 
 - **Out-of-Git Large Assets (`assets/registry/collections/gamebuilder.lock.json`):**
-  - `gamebuilder/assets/scrappers.gbm` (1.87 MB), `gamebuilder/web/assets/village.pack` (1.84 MB), and `splicebots.lock.json` packs (`splice-bots-jam.pack` 61 MB, `splice-bots-jam-chars.pack`) stay out of git and hydrate to `~/.openagents/assets/sha256/` via `coax/web/tool.sh assets-sync --group gamebuilder`.
+  - `gamebuilder/assets/scrappers.gbm` (1.87 MB), `metaverse/gamebuilder/web/assets/village.pack` (1.84 MB), and `splicebots.lock.json` packs (`splice-bots-jam.pack` 61 MB, `splice-bots-jam-chars.pack`) stay out of git and hydrate to `~/.openagents/assets/sha256/` via `coax/web/tool.sh assets-sync --group gamebuilder`.
   - **First-Open Graceful Hydration:** If a user opens `Scrappers Arena`, `Village`, or `SPLICEBOTS` before assets are hydrated on disk, the Metaverse pane renders a clean Coax notice card inside the viewport: `"Download GameBuilder Starter Packs (3.7 MB, SHA-256 verified)"` (or `61 MB` on-demand for SPLICEBOTS) with a progress bar and Retry/Cancel—identical in pattern to Inkling's download card (`cp_local_onboarding`)—and never crashes or shows blank black screens.
 - **`apps/openagents-desktop/build.sh` Updates:**
   - Under `--full` (`minimal != "1"`):
     - Compiles `metaverse-viewer.o` and `gamebuilder-core.o` (`ld -r` exported symbols only).
     - Emits and compiles `model-view.metallib`, `ple-scene.metallib`, `gb-instances.metallib`, `gb-hud.metallib` into `$res/Metaverse/`.
-    - Runs `gamebuilder/cli/build.sh` and bundles `$res/gamebuilder` beside `$res/oasim`, `$res/ple-run`, `$res/lean-run`.
+    - Runs `metaverse/gamebuilder/cli/build.sh` and bundles `$res/gamebuilder` beside `$res/oasim`, `$res/ple-run`, `$res/lean-run`.
   - Under `--minimal` (`minimal == "1"`):
     - Strips `$res/Metaverse/`, `$res/gamebuilder`, and compiles `page/v1-stubs.coax` stubs so v1.0 release size and behavior are 100% unchanged.
 
@@ -760,8 +760,8 @@ Because `gamebuilder` already depends on `coder`, directly `#load`ing `gamebuild
 
 1. `apps/openagents-desktop/page/metaversepane.coax` stays inside `coder` and loads **only** `coder`/`protocol`/`toolchain`/`zeron-kit` (pure UI state, tab list, breadcrumbs, drawer chrome, hit targets, and host asks).
 2. Add two narrow bridge entrypoints compiled as **separate relocatable `.o` libraries** via `coax c ... --library` + `ld -r`:
-   - `metaverse-engine/content/desktop-viewer-bridge.coax` (lives in `engine` context → compiles to `metaverse-viewer.o`, exporting `_oa_mv_*` C ABI declared in `apps/openagents-desktop/mv_host.h`).
-   - `gamebuilder/core/desktop-bridge.coax` (lives in `gamebuilder` context → compiles to `gamebuilder-core.o`, exporting `_oa_gb_*` C ABI declared in `apps/openagents-desktop/gb_host.h`).
+   - `metaverse/engine/content/desktop-viewer-bridge.coax` (lives in `engine` context → compiles to `metaverse-viewer.o`, exporting `_oa_mv_*` C ABI declared in `apps/openagents-desktop/mv_host.h`).
+   - `metaverse/gamebuilder/core/desktop-bridge.coax` (lives in `gamebuilder` context → compiles to `gamebuilder-core.o`, exporting `_oa_gb_*` C ABI declared in `apps/openagents-desktop/gb_host.h`).
 3. `apps/openagents-desktop/Window+Metaverse.swift` (and `host-main.c` on Linux/Windows) links `gallery.o`, `metaverse-viewer.o`, and `gamebuilder-core.o` together and passes compact structs/strings across the narrow C headers—zero `contexts.txt` cycles, zero bloat in `gallery.o`, and instant omission in `--minimal` builds.
 
 ### 8.2 Feature Flags (`coax/lib/agent/desktop/flags.coax`)
@@ -793,7 +793,7 @@ CP_MV_BAR2_H    :: 30.0f32;   // matches CP_FP_BAR2_H
 CP_MV_BAR3_H    :: 30.0f32;   // Build/Play sub-toolbar or Read-only banner
 CP_MV_DRAWER_W  :: 260.0f32;  // collapsible Studio / Inspector drawer
 CP_MV_TREE_MAX  :: 256;       // visible hierarchy rows pushed from host
-CP_MV_FIELDS    :: 11;        // mirrors gamebuilder/core/palette.coax FIELDS
+CP_MV_FIELDS    :: 11;        // mirrors metaverse/gamebuilder/core/palette.coax FIELDS
 
 // Tab kinds
 CP_MV_KIND_HOME        :: 0;  // empty/launcher view (recent 3D + New Game picker)
@@ -975,7 +975,7 @@ Register all new contracts in `proto/registry.json` with a single Coax codec eac
 To guarantee that every agent running inside OpenAgents Desktop—**Inkling**, **Microcoder**, **Claude Code**, **Antigravity ACP**, and external terminal sessions—can immediately inspect, build, play-test, and photograph 3D worlds without manual setup:
 
 1. **Bundled Helper Binary (`Contents/Resources/gamebuilder`):**
-   - `apps/openagents-desktop/build.sh` (`--full`) compiles `gamebuilder/cli/build.sh` and copies `gamebuilder/build/cli/gamebuilder` into `$res/gamebuilder` (right beside `$res/oasim`, `$res/ple-run`, `$res/lean-run`, `$res/tester-cli`).
+   - `apps/openagents-desktop/build.sh` (`--full`) compiles `metaverse/gamebuilder/cli/build.sh` and copies `gamebuilder/build/cli/gamebuilder` into `$res/gamebuilder` (right beside `$res/oasim`, `$res/ple-run`, `$res/lean-run`, `$res/tester-cli`).
    - Settings > General > Command-Line Tools offers an optional one-click `~/.local/bin/gamebuilder` symlink shim (matching the existing `openagents` CLI shim in `Activation.swift`).
 2. **Per-Session MCP Auto-Registration (`coder/tui/host-runs.coax`, `claudeworker.coax`, `mcworker.coax`, `inky.coax`):**
    - When `DC_FLAG_GAMEBUILDER` is active (or a GameBuilder tab is open in the workspace), the worker spawner automatically registers a local stdio MCP server:
@@ -1001,11 +1001,11 @@ To guarantee that every agent running inside OpenAgents Desktop—**Inkling**, *
   - Directory `~/.openagents/gamebuilder/` created mode `0700`; socket file `chmod 0600` (identical to `~/.openagents/desktop/activate.sock` in `Activation.swift:40-68` and `~/.openagents/sim/simhost.sock`).
   - Every `accept()` call verifies `getpeereid(client, &euid, &egid) == 0 && euid == geteuid()` on macOS (and `SO_PEERCRED` `cred.uid == geteuid()` on Linux; named pipe ACL restricted to current user SID on Windows). Unmatched peers are closed immediately without reading bytes.
 - **Command-Table Version Pinning (`gb_row_digest`):**
-  - Every `--attach` handshake verifies `X-GameBuilder-Table` / `gb_row_digest` (`gamebuilder/core/attach.coax`). A stale external `gamebuilder` binary whose command table hash disagrees with the running desktop app receives a structured `bad-request` upgrade error rather than silently misinterpreting command arguments.
+  - Every `--attach` handshake verifies `X-GameBuilder-Table` / `gb_row_digest` (`metaverse/gamebuilder/core/attach.coax`). A stale external `gamebuilder` binary whose command table hash disagrees with the running desktop app receives a structured `bad-request` upgrade error rather than silently misinterpreting command arguments.
 
 ### 9.3 Approval Levels, Target Leases & Human Supremacy
 
-1. **Four Approval Tiers (`GB_APPROVALS` in `gamebuilder/core/commands.coax`):**
+1. **Four Approval Tiers (`GB_APPROVALS` in `metaverse/gamebuilder/core/commands.coax`):**
    - `none`: read-only queries (`list-levels`, `read-state`, `pictures`, `play-test`) run automatically.
    - `owner`: level/game mutations (`add`, `apply-edits`, `set-field`, `delete`) require `ed_may_edit` ownership and respect active `claims.coax` locks (other agents are rejected with `claimed`; **human edits ALWAYS succeed**).
    - `confirm`: destructive or public actions (`delete-game`, `delete-level`, `publish`, `unpublish`, `remove-published`, `set-owners`) surface an interactive Desktop confirmation card (`page/permit.coax` / `CoderDialog`) before executing when invoked by an agent.
@@ -1041,13 +1041,13 @@ To guarantee that every agent running inside OpenAgents Desktop—**Inkling**, *
 | `apps/openagents-desktop/gb_host.h` | C header | Narrow C-ABI header for `gamebuilder-core.o` (`oa_gb_*`). |
 | `apps/openagents-desktop/Window+Metaverse.swift` | macOS Host | AppKit/Metal integration for `CP_ASK_MV_*` & `CP_ASK_GB_*`, `MetaverseViewportView`, `cd_over_rects` hole sync, file watching, ModelIO `.usdz` bridge, Snapshot-to-Chat, `~/.openagents/gamebuilder/attach.sock` server. |
 | `apps/openagents-desktop/MetaverseViewportView.swift` | macOS Host | Unified `CAMetalLayer` / `AEPageHost v2` viewport view with `setHoles(_:)`, orbit/fly/gizmo/Play input forwarding, shared `MTLDevice` & `AEGpuBudget`, and headless PNG readback (`--shot-metaverse`). |
-| `metaverse-engine/content/model-view.coax` | `engine` | Bounded standalone 3D model inspector for textured `.glb`/`.gltf`, `.obj`+`.mtl`, `.stl`, `.gbm`, VPK1/2/3, and `RBA1` assemblies. |
-| `metaverse-engine/content/desktop-viewer-bridge.coax` | `engine` | Relocatable library entry (`metaverse-viewer.o`) exposing `oa_mv_*` over `model-view.coax`, `gltf-scene.coax`, `assembly.coax`, `ple-scene.coax`, `ple-ifc.coax`, `world-follow.coax`. |
-| `metaverse-engine/gpu/model-view-shader.coax` | `engine` | Single-source Coax PBR/Clay/Normals/Wireframe/Grid/Slice shader lowering cleanly to `coax metal`, `coax spirv`, and `coax wgsl`. |
-| `metaverse-engine/gpu/ple-shader.coax` | `engine` | Single-source Coax instanced box/cylinder/clash/diff shader replacing inline MSL in `SceneView.swift`. |
-| `metaverse-engine/host/aethyr-host-v2.h` | `engine` | Context-carrying C import/export ABI (`AethyrHostCtx*`) eliminating `phCurrent` / `activeRealm` / `static H`. |
-| `gamebuilder/core/desktop-bridge.coax` | `gamebuilder` | Relocatable library entry (`gamebuilder-core.o`) exposing `oa_gb_*` strictly through `ed_command` / `GB_COMMANDS` / `GB_CONTROLS` / `attach.coax`. |
-| `gamebuilder/core/gpu/gb-instances.coax` | `gamebuilder` | Single-source Coax shader for GameBuilder's instance-stream box/mesh/`.gbm` pipeline (replaces deleted Swift `Shaders.metal`). |
+| `metaverse/engine/content/model-view.coax` | `engine` | Bounded standalone 3D model inspector for textured `.glb`/`.gltf`, `.obj`+`.mtl`, `.stl`, `.gbm`, VPK1/2/3, and `RBA1` assemblies. |
+| `metaverse/engine/content/desktop-viewer-bridge.coax` | `engine` | Relocatable library entry (`metaverse-viewer.o`) exposing `oa_mv_*` over `model-view.coax`, `gltf-scene.coax`, `assembly.coax`, `ple-scene.coax`, `ple-ifc.coax`, `world-follow.coax`. |
+| `metaverse/engine/gpu/model-view-shader.coax` | `engine` | Single-source Coax PBR/Clay/Normals/Wireframe/Grid/Slice shader lowering cleanly to `coax metal`, `coax spirv`, and `coax wgsl`. |
+| `metaverse/engine/gpu/ple-shader.coax` | `engine` | Single-source Coax instanced box/cylinder/clash/diff shader replacing inline MSL in `SceneView.swift`. |
+| `metaverse/engine/host/aethyr-host-v2.h` | `engine` | Context-carrying C import/export ABI (`AethyrHostCtx*`) eliminating `phCurrent` / `activeRealm` / `static H`. |
+| `metaverse/gamebuilder/core/desktop-bridge.coax` | `gamebuilder` | Relocatable library entry (`gamebuilder-core.o`) exposing `oa_gb_*` strictly through `ed_command` / `GB_COMMANDS` / `GB_CONTROLS` / `attach.coax`. |
+| `metaverse/gamebuilder/core/gpu/gb-instances.coax` | `gamebuilder` | Single-source Coax shader for GameBuilder's instance-stream box/mesh/`.gbm` pipeline (replaces deleted Swift `Shaders.metal`). |
 | `proto/desktop/metaverse-route-v1.json` | `protocol` | JSON Schema for `desktop.metaverse.route.v1`. |
 | `proto/desktop/metaverse-selection-v1.json` | `protocol` | JSON Schema for `desktop.metaverse.selection.v1` (viewport-to-chat selection chips). |
 | `proto/desktop/metaverse-tab-state-v1.json` | `protocol` | JSON Schema for `desktop.metaverse.tab-state.v1`. |
@@ -1073,8 +1073,8 @@ To guarantee that every agent running inside OpenAgents Desktop—**Inkling**, *
 | `apps/openagents-desktop/Window.swift`, `Window+Files.swift`, `Window+Menus.swift`, `Window+Palette.swift`, `AppDelegate.swift`, `Activation.swift`, `Info.plist` | Route 3D files & `openagents://metaverse` / `openagents://gamebuilder` URLs to `Window+Metaverse.swift`; add menu items, drag-drop routing, and UTTypes; sync `MetaverseViewportView` frame + holes every frame. |
 | `apps/openagents-desktop/AgentsPage.swift` | Replace PLE fixture launcher in `launchGameBuilder` with live GameBuilder tab + `TargetBinding` lease. |
 | `apps/openagents-desktop/build.sh` | Under `--full`: compile `metaverse-viewer.o`, `gamebuilder-core.o`, emit `.metallib` shaders, bundle `Contents/Resources/gamebuilder`; under `--minimal`: strip cleanly. |
-| `metaverse-engine/host/apple/PageHost.m` | Remove `phCurrent`, static `pack`, static counters; adopt `aethyr-host-v2`, shared `MTLDevice`/`RenderRegistry`, device-loss recovery, and missing `ENGINE_FP_HOST_*` passes. |
-| `metaverse/gpu/vk-realm.c` & `apps/openagents-desktop/host-main.c` | Phase 4: remove global `static RealmHost H`; wire Linux Wayland & Windows Win32 Vulkan Metaverse/GameBuilder viewport. |
+| `metaverse/engine/host/apple/PageHost.m` | Remove `phCurrent`, static `pack`, static counters; adopt `aethyr-host-v2`, shared `MTLDevice`/`RenderRegistry`, device-loss recovery, and missing `ENGINE_FP_HOST_*` passes. |
+| `metaverse/worlds/gpu/vk-realm.c` & `apps/openagents-desktop/host-main.c` | Phase 4: remove global `static RealmHost H`; wire Linux Wayland & Windows Win32 Vulkan Metaverse/GameBuilder viewport. |
 | `coder/tui/host-runs.coax`, `claudeworker.coax`, `mcworker.coax`, `inky.coax` | Auto-register bundled `gamebuilder mcp --attach` when `DC_FLAG_GAMEBUILDER` is enabled. |
 | `proto/registry.json` | Register the 5 new schema rows (§8.6). |
 
@@ -1097,32 +1097,32 @@ Each phase ships behind feature flags (`DC_FLAG_METAVERSE`, `DC_FLAG_GAMEBUILDER
 #### Phase 1 — Expandable Right-Side Metaverse Viewer Pane & Universal 3D Model Inspector
 - **Scope:**
   - Land `page/metaversepane.coax` (Row 1 tabs/badges/`+`/`⛶`/`◫`, Row 2 breadcrumbs/camera/shading/Snapshot-to-Chat, collapsible Tree/Inspect drawer, split/expanded/narrow layout, `pane_color_*` RGB exemption, corner toggle, Command Palette, menus, drag-and-drop, `Activation.swift`, `Info.plist`).
-  - Land `metaverse-engine/content/model-view.coax`, `desktop-viewer-bridge.coax`, `model-view-shader.coax`, `ple-shader.coax` (`metaverse-viewer.o`), and `Window+Metaverse.swift` / `MetaverseViewportView.swift`.
+  - Land `metaverse/engine/content/model-view.coax`, `desktop-viewer-bridge.coax`, `model-view-shader.coax`, `ple-shader.coax` (`metaverse-viewer.o`), and `Window+Metaverse.swift` / `MetaverseViewportView.swift`.
   - Support `.glb`, `.gltf`, `.obj`, `.stl`, `.usdz` (ModelIO adapter), `.gbm`, `.pack` (VPK1/2/3), `.ple-scene.json`, and native Coax `.ifc` (`ple-ifc.coax`, retiring Python `ple-ifc-to-scene.py` and standalone `PleSceneMetalView`).
   - Generalize `OA-SHOW` auto-open & `closed_by_person` etiquette.
 - **Done Criteria:** Clicking/dropping any `.glb`, `.obj`, `.stl`, `.usdz`, `.ple-scene.json`, or `.ifc` auto-opens the right-side Metaverse pane; `⛶` Expand fills `window_w - left`; `◫` Hide preserves tabs & drops GPU to `0 Hz`; menus/Command Palette cut out cleanly via `cd_over_rects`; Snapshot-to-Chat attaches PNG + selection JSON; headless `--shot-metaverse` matches golden images.
 
 #### Phase 2 — Multi-Instance Context Audit (`aethyr-host-v2`) & Rich Scene / Realm / Assembly Views
 - **Scope:**
-  - Land `aethyr-host-v2.h` and refactor `metaverse-engine/host/apple/PageHost.m` (delete `phCurrent` & static `pack`, adopt `RenderRegistry` + shared `AEGpuBudget`, consolidate `MetalRealm.m` recovery, wire missing `ENGINE_FP_HOST_*` passes).
+  - Land `aethyr-host-v2.h` and refactor `metaverse/engine/host/apple/PageHost.m` (delete `phCurrent` & static `pack`, adopt `RenderRegistry` + shared `AEGpuBudget`, consolidate `MetalRealm.m` recovery, wire missing `ENGINE_FP_HOST_*` passes).
   - Enable `RBA1` rigid assembly / Microduck joint/explode/servo inspection, animated `gltf-scene.coax` clip scrubbing, `anim.scene.v1`, `.aimport` Unreal bundles, and live `world-follow.coax` realms with explicit revision-truthfulness pills (`CP_MV_REV_*`).
   - Enable multi-view coexistence + deduplication between right-pane Metaverse tab and inline `OA-SHOW-LIVE` cards.
 - **Done Criteria:** Two live 3D views (e.g., right-pane `.glb` + inline `OA-SHOW-LIVE` card, or two active cached tabs) run concurrently with zero cross-talk, verified under `RenderRegistry` VRAM cap; inline card deduplicates cleanly when opened into the right pane.
 
 #### Phase 3 — Full GameBuilder Studio Inside the Pane & Live Chat Round-Trip
 - **Scope:**
-  - Land `gamebuilder/core/desktop-bridge.coax` + `gamebuilder/core/gpu/gb-instances.coax` (`gamebuilder-core.o`) + `gb_host.h`.
+  - Land `metaverse/gamebuilder/core/desktop-bridge.coax` + `metaverse/gamebuilder/core/gpu/gb-instances.coax` (`gamebuilder-core.o`) + `gb_host.h`.
   - Wire all 3 GameBuilder render pipelines (instance-stream `.gbm`, SPLICEBOTS `farm`/`model`/`rave`, and `world.coax` → `web/hud.coax` + all 5 standalone worlds `fated-dragon`/`splicebots`/`whispering-spring`/`scrappers-arena`/`ice-cream-man`).
   - Wire `Inspect | Build | Play` modes, Row 3 Build toolbar (`GB_CONTROLS`), `panel.coax` Palette & 11-field Inspector, `picker.coax` 12-type New Game grid, expanded Hotbar, live 60/120 Hz Play (Scrappers 4 modes + 9 web worlds + CoreAudio `host-pcm.coax`), deterministic `play-test` with stuck-bot pins, and graceful on-demand `assets-sync --group gamebuilder` hydration UI.
   - Bind `~/.openagents/gamebuilder/attach.sock` (`0600`, peer UID verified, `gb_row_digest`) so Chat/MCP agents edit the live open level with `changes.coax` glow + `Show me`/`Dismiss` and bidirectional `desktop.metaverse.selection.v1` / `world.turn.v1` viewport-to-chat chips.
   - Upgrade `AgentsPage.swift` & `agents-catalog.coax` to launch the real GameBuilder pane with `TargetBinding` leases.
-- **Done Criteria:** User can create any of the 12 game types, edit with Q/W/E/R + Palette + Inspector, expand `⛶` and play Scrappers or Village at 60/120 Hz, ask Desktop chat to add/modify entities and watch them appear live with before/after `TK_WORLD` cards, click an entity to reference it in chat, and run `play-test` to jump to stuck bots. `gamebuilder/scripts/check.sh` and `commands-check.coax` pass 100%.
+- **Done Criteria:** User can create any of the 12 game types, edit with Q/W/E/R + Palette + Inspector, expand `⛶` and play Scrappers or Village at 60/120 Hz, ask Desktop chat to add/modify entities and watch them appear live with before/after `TK_WORLD` cards, click an entity to reference it in chat, and run `play-test` to jump to stuck bots. `metaverse/gamebuilder/scripts/check.sh` and `commands-check.coax` pass 100%.
 
 #### Phase 4 — Multi-Agent Studio, Publish/Lobby, `composition-v2` & Linux/Windows Vulkan Parity
 - **Scope:**
   - Wire remaining GameBuilder Studio drawer tabs: `Agents` (`agents.coax`, Builder/Playtester/Code agents, `claims.coax`, `agent-replay.coax` timeline scrubber, `decide.coax`), `Share` (`publish.coax` versions/rollback/feedback/moderation, `sync.coax`), and `Lobby` (`lobby.coax`/`party.coax`/`net.coax` Nostr relay & multiplayer Scrappers).
   - Land `proto/components/composition-v2.json` (`PRIM_EXT_TEXTURE`) in `gpu-composition.coax` and `ui-host.m` / `vulkan-ui.c` so 3D scenes composite directly into `UcPlan` (retiring `CAShapeLayer` hole masks and unlocking frosted glass overlays over 3D).
-  - Refactor `metaverse/gpu/vk-realm.c` (remove global `static RealmHost H`) and wire identical Metaverse Viewer & GameBuilder pane into Linux Wayland (`host-main.c`) and Windows Win32 (`apps/shared/host/windows/`).
+  - Refactor `metaverse/worlds/gpu/vk-realm.c` (remove global `static RealmHost H`) and wire identical Metaverse Viewer & GameBuilder pane into Linux Wayland (`host-main.c`) and Windows Win32 (`apps/shared/host/windows/`).
   - Add native Metal/Vulkan compute radix sort for `.splat` / 3DGS `.ply` captures.
 - **Done Criteria:** Feature parity across macOS Metal, Linux Wayland/Vulkan, and Windows Win32/Vulkan; zero `CAShapeLayer` hole masks needed; all Coax shaders compile cleanly via `coax metal`, `coax spirv`, and `coax wgsl`.
 
@@ -1137,9 +1137,9 @@ Each phase ships behind feature flags (`DC_FLAG_METAVERSE`, `DC_FLAG_GAMEBUILDER
 |---|---|---|
 | **Coax Unit & Layout Tests** | `coax check apps/openagents-desktop/page/checks/metaversepane-checks.coax` | Split/Expanded/Narrow pane rects; Row 1/2/3 geometry; 12-tab open/switch/close/dirty prompts; `closed_by_person` auto-open rules; `Esc` unwind stack; `CP_KB_MV` vs `CP_KB_COMPOSER` isolation; revision truthfulness states (`CP_MV_REV_*`); `pane_color_*` ranges; `TK_WORLD` parser. |
 | **Authority & Policy Tests** | `coax check coax/lib/agent/desktop/flags.coax coax/lib/agent/desktop/metaverse-route.coax` + mutation check | All 30 flags sequential/default-off; every extension/URI routes deterministically; path traversal (`..`, `http://`) hard-rejected; non-overlapping `TargetBinding` lease conflict detection. |
-| **GameBuilder Drift & Golden Tests** | `gamebuilder/scripts/check.sh` (`commands-check`, `commands-golden`, `docs-rows`, `attach-check`) | All 120 `GB_COMMANDS` and 73 `GB_CONTROLS` remain synchronized across Desktop bridge, CLI, MCP, HTTP, and docs; zero silent plumbing exports. |
+| **GameBuilder Drift & Golden Tests** | `metaverse/gamebuilder/scripts/check.sh` (`commands-check`, `commands-golden`, `docs-rows`, `attach-check`) | All 120 `GB_COMMANDS` and 73 `GB_CONTROLS` remain synchronized across Desktop bridge, CLI, MCP, HTTP, and docs; zero silent plumbing exports. |
 | **Shader Triple-Target CI** | `coax metal`, `coax spirv`, `coax wgsl` on `model-view-shader.coax`, `ple-shader.coax`, `gb-instances.coax`, `web/gpu/hud.coax` | Guarantees cross-platform shader compilation without third-party compilers or SPIR-V regressions. |
-| **Bounded Loader Fuzz / Limits** | `coax check metaverse-engine/content/model-view.coax` | Truncated GLB, oversized vertex/index counts, malformed OBJ/STL, cyclic node graphs, external URI injection, and out-of-range VPK offsets all fail cleanly with descriptive errors and zero traps. |
+| **Bounded Loader Fuzz / Limits** | `coax check metaverse/engine/content/model-view.coax` | Truncated GLB, oversized vertex/index counts, malformed OBJ/STL, cyclic node graphs, external URI injection, and out-of-range VPK offsets all fail cleanly with descriptive errors and zero traps. |
 | **Headless Visual Regression** | `OpenAgents --shot-metaverse fixtures/duck.glb --out ...` & `--shot-gamebuilder scrappers-arena --expand --out ...` | Offscreen Metal/Vulkan rendering + composited Coax chrome (following `docs/desktop/macos-drive-and-screenshots.md`) verifying split view, expanded view, overlay menu over 3D viewport, Build gizmos, and dark/light themes. |
 | **Live Integration Smoke** | End-to-end test: launch Desktop → `gamebuilder --attach add block` → verify `cd_mv_tab_status` rev bump + `TK_WORLD` card + `undo-turn` | Confirms socket auth (`0600` + UID), `gb_row_digest`, live viewport refresh, `changes.coax` mark, and rollback end-to-end. |
 | **Minimal Build Gate** | `OA_RELEASE_MINIMAL=1 apps/openagents-desktop/build.sh` | Verifies v1.0 `--minimal` build links cleanly via `page/v1-stubs.coax` with zero Metaverse/GameBuilder symbols or bundled resources. |
@@ -1167,6 +1167,6 @@ Each phase ships behind feature flags (`DC_FLAG_METAVERSE`, `DC_FLAG_GAMEBUILDER
 2. **Default Auto-Open Behavior When Agents Generate 3D Files:**
    - *Recommendation (adopted in §4.2):* Auto-open in **split mode** (`520pt`) unless the user clicked `◫` Hide (`closed_by_person == true`), and never auto-expand (`⛶`) or steal keyboard focus from the composer.
 3. **GameBuilder Data Storage Directory:**
-   - *Recommendation:* Share `~/.openagents/gamebuilder/` (matching `gamebuilder/cli/main.coax` default data directory) for user games/levels/login/attach socket so Desktop pane, `gamebuilder` CLI, and daemon MCP sessions operate on the exact same local library with zero sync mismatch.
+   - *Recommendation:* Share `~/.openagents/gamebuilder/` (matching `metaverse/gamebuilder/cli/main.coax` default data directory) for user games/levels/login/attach socket so Desktop pane, `gamebuilder` CLI, and daemon MCP sessions operate on the exact same local library with zero sync mismatch.
 4. **Expanded Hotbar in Build Mode:**
    - *Recommendation:* Show the 9-slot bottom quick-place Hotbar by default only when `mv.expanded == true` and `mode == Build` (toggleable in `⋮` More), keeping split mode clean and uncluttered.

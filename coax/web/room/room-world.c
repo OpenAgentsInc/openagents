@@ -1,14 +1,14 @@
-/* The room server's Everglade world (GitHub #12705, #13053; everglade/shared/move.coax):
+/* The room server's Everglade world (GitHub #12705, #13053; metaverse/everglade/shared/move.coax):
    Everglade II's land, path and woods, one planting for every room, and each seat a controller
-   (everglade-step.coax, the unit that carries metaverse-engine/move/player.coax) stepped as the page steps it, so
+   (everglade-step.coax, the unit that carries metaverse/engine/move/player.coax) stepped as the page steps it, so
    the page and the server put the player in the same place. Every room is Everglade II's
    (docs/decisions/0005-production-room-runs-everglade-ii.md, #13267): v1's city, town, river and
-   pieces are the frozen build's (everglade/server/legacy/v1.sh). This file includes only the units'
+   pieces are the frozen build's (metaverse/everglade/server/legacy/v1.sh). This file includes only the units'
    headers; room-host.c calls it with plain numbers. */
 #include <stdlib.h>
 #include <string.h>
 #include "everglade-step.h"
-#include "room.h"   /* Everglade II's movement world (everglade/shared/move.coax, the room's unit) */
+#include "room.h"   /* Everglade II's movement world (metaverse/everglade/shared/move.coax, the room's unit) */
 #include "room-world.h"
 
 static coax_t_Body seat_p[WORLD_ROOMS][WORLD_SEATS];
@@ -25,7 +25,7 @@ static void pose_of(coax_t_Body p, bool moved, float out[WORLD_POSE]) {
   out[0] = p.pos.x; out[1] = p.pos.y; out[2] = p.pos.z; out[3] = metaverse_body_face(p);
   out[4] = p.vel.x; out[5] = p.vel.y; out[6] = p.vel.z;
   out[7] = p.on_ground ? 1 : 0;            /* G: 1 on the ground, 2 swimming, 4 in a boat (world_step adds them) */
-  out[8] = (float)p.act;                   /* CLIP: the controller's act (metaverse-engine/move/walk.coax Act) */
+  out[8] = (float)p.act;                   /* CLIP: the controller's act (metaverse/engine/move/walk.coax Act) */
   out[9] = (float)(p.clock.carry_ns / 100000);   /* CARRY: the fixed step's leftover, tenths of a ms */
   (void)moved;
 }
@@ -37,7 +37,7 @@ void world_edits(const char *text, int64_t n) { (void)text; edits_laid = n > 0; 
 /* Readiness (#12797): the published world is laid and Everglade II's land is planted. */
 bool world_ready(void) { return edits_laid && world2_prepare(); }
 
-/* ---- Everglade II's rooms (#13053; everglade/shared/move.coax): its land, path and woods,
+/* ---- Everglade II's rooms (#13053; metaverse/everglade/shared/move.coax): its land, path and woods,
    one planting for every room (a pure function of the land), and each seat a controller stepped as the
    page steps it (everglade2-face.c e2_step_once): the world round it, Everglade II's pace, the
    controller's two halves over the trunks and the rocks' hulls, then kept where it may stand. No town, river,
@@ -67,10 +67,10 @@ bool world2_place(int k, int s, const float *at, float out[WORLD_POSE]) {
   pose_of(seat_p[k][s], false, out);
   return true;
 }
-/* The path guard's body this tick (everglade/server/guard.coax rm_e2_guard_body), which every seat's step walks round. */
+/* The path guard's body this tick (metaverse/everglade/server/guard.coax rm_e2_guard_body), which every seat's step walks round. */
 static bool guard_on[WORLD_ROOMS]; static float guard_xz[WORLD_ROOMS][2];
 void world2_guard(int k, bool on, float x, float z) { if (k >= 0 && k < WORLD_ROOMS) { guard_on[k] = on; guard_xz[k][0] = x; guard_xz[k][1] = z; } }
-/* ride (x, z, facing): the seat is carried by its mount this step (everglade/server/riding.coax rm_e2_ride),
+/* ride (x, z, facing): the seat is carried by its mount this step (metaverse/everglade/server/riding.coax rm_e2_ride),
    so the step seats it there (the shared step's aboard branch) and it walks nowhere; NULL on foot. */
 bool world2_step(int k, int s, const int64_t in[WORLD_IN], const float *ride, float out[WORLD_POSE]) {
   if (k < 0 || k >= WORLD_ROOMS || s < 0 || s >= WORLD_SEATS || !world2_prepare()) return false;
@@ -87,7 +87,7 @@ bool world2_step(int k, int s, const int64_t in[WORLD_IN], const float *ride, fl
   p = eg_step_begin(p, input, mw, dt);
   coax_v_f32 near = e2mg_bodies(e2mg()), hulls = e2mg_hulls(e2mg());
   p = eg_step_advance_among(p, mw, (coax_v_f32){near.data, mw.bodies * 7}, (coax_v_f32){0, 0}, (coax_v_f32){0, 0}, (coax_v_f32){hulls.data, mw.hulls}, dt);
-  if (!ride) {   /* a mount keeps itself to the land (everglade/shared/mount-land.coax e2ml_step) */
+  if (!ride) {   /* a mount keeps itself to the land (metaverse/everglade/shared/mount-land.coax e2ml_step) */
     coax_t_E2Spot kept = e2m_keep(p.pos.x, p.pos.z, fx, fz);
     if (kept.x != p.pos.x || kept.z != p.pos.z) p = metaverse_body_constrain(p, kept.x, kept.z);
   }

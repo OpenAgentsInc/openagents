@@ -2,7 +2,7 @@
 
 Date: 2026-11-20. Issues: #13792 (the 3D PLE Workbench) and #13812 (what is left after this
 slice). Code: `apps/openagents-desktop/ple-run.coax`,
-`apps/openagents-desktop/page/shows.coax`, `metaverse-engine/import/ple-scene-out.coax`,
+`apps/openagents-desktop/page/shows.coax`, `metaverse/engine/import/ple-scene-out.coax`,
 `coax/lib/agent/desktop/worker.coax` (`dc_tools_note`).
 
 The question, asked in the PLE chat: *"How can I steer this programmatically via a chat in the
@@ -44,7 +44,7 @@ you can turn in the chat ("A live 3D card inline" below).
   route into the Workbench, and only the Foreman chat is told about it.
 - **A real PLE benchmark run is heavy.** `ple-kit`'s `eval/run.py` needs Docker, Harbor, a
   Hugging Face token and the Vertex model proxy. It takes hours per task and writes
-  `output/model.ifc`, which the Gym converts with `metaverse-engine/import/ple-ifc-to-scene.py`. A chat command
+  `output/model.ifc`, which the Gym converts with `metaverse/engine/import/ple-ifc-to-scene.py`. A chat command
   limited to 30 s can't run it in the foreground.
 
 So what was missing was not a tool protocol. It was (1) a run command that fits in a chat
@@ -99,7 +99,7 @@ ple-run gym [RUN|latest] [--camera VIEW] [--only|--show|--hide L,L] [--step N|la
 - `stop` sends the run a TERM (Harbor cancels its trials).
 - `ifc` reads any IFC model into a scene and its picture.
 
-The IFC reader is Coax (`metaverse-engine/import/ple-ifc.coax`), since a Mac rarely has
+The IFC reader is Coax (`metaverse/engine/import/ple-ifc.coax`), since a Mac rarely has
 ifcopenshell. It reads the STEP text, follows each product's placement chain, and takes its
 'Body' (else 'Box', else another) representation: extrusions of rectangles, circles and closed
 profiles, bounding boxes, triangulated and polygonal face sets, booleans (the first operand)
@@ -113,7 +113,7 @@ has score 0 and only the schema gate.
   not a PLE grade. The clash and connectivity gates say what the feeders changed.
 
 Its pictures are ray cast on the CPU in Coax (`ple_shot` in
-`metaverse-engine/import/ple-scene-out.coax`) with the engine's own PLE ray tests. Shading is
+`metaverse/engine/import/ple-scene-out.coax`) with the engine's own PLE ray tests. Shading is
 one sun plus a sky, the architecture layer is see-through, clash points are red balls, and
 elements are outlined. The pictures are encoded with the shared JPEG encoder
 (`coax/lib/image/jpeg_enc.coax`). So the tool needs no window and no GPU. The same file
@@ -231,21 +231,21 @@ A cylinder element may say which local axis its length runs along, before `rot_z
 `axis` is `"x"`, `"y"` or `"z"`. A missing field means `"z"` (upright), as every scene before
 the field was read. `size` is the cylinder's box in its own frame, so the size on the axis is its
 length and the other two are its diameters. Any other value refuses the scene. The engine reads
-it (`PleAxis`, `ple_axis_in` and `ple_axis_out` in `metaverse-engine/import/ple-scene.coax`) for
+it (`PleAxis`, `ple_axis_in` and `ple_axis_out` in `metaverse/engine/import/ple-scene.coax`) for
 picking, `ple_shot` and its normals, and `ple_scene_write` writes it back when it is not `"z"`.
 The Gym's Metal viewport turns its unit cylinder the same way (`pleModelMatrix` in
 `SceneView.swift`). The sample's chilled-water pipes used to be `[0.25, 0.25, 22]` with `rot_z`
 1.571, which drew as 22 m poles. They are now `[22, 0.25, 0.25]` along `"x"`
-(`metaverse-engine/import/ple-ifc-to-scene.py --sample`, which wrote the fixture).
+(`metaverse/engine/import/ple-ifc-to-scene.py --sample`, which wrote the fixture).
 
 ## Checks
 
 ```sh
-coax/bin/coax test metaverse-engine/import/ple-scene-out.coax --library   # write and read back; normals; the picture
+coax/bin/coax test metaverse/engine/import/ple-scene-out.coax --library   # write and read back; normals; the picture
 coax/bin/coax test apps/openagents-desktop/ple-run.coax                    # the feeder run: clash, next lane, no lane, no PDU
 coax/bin/coax test apps/openagents-desktop/page/checks/shows-checks.coax --library   # markers, cards over the reply, press opens the scene
 coax/bin/coax test coax/lib/agent/desktop/worker.coax                      # the tools note
-coax/bin/coax test metaverse-engine/import/ple-ifc.coax --library          # the IFC reader: scanner, numbers, shapes, products
+coax/bin/coax test metaverse/engine/import/ple-ifc.coax --library          # the IFC reader: scanner, numbers, shapes, products
 coax/bin/coax test coax/lib/agent/desktop/gym.coax --library               # a Gym request checked and worded as a plan
 coax/web/tool.sh apps/openagents-desktop/ple-run.coax ifc MODEL.ifc --out /tmp/model.ple-scene.json
 # a stand-in kit (no real eval): PLE_UV a script running "python3 eval/run.py ...", a stub run.py writing results.json and a model.ifc

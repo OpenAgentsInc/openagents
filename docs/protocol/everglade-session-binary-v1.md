@@ -1,10 +1,10 @@
 # Everglade session frames in binary (wire 7, `WIRE_HELLO_BINARY`)
 
 - Issue: #13278 (AAA P2.5). Tracker: #13257.
-- Table and codec: `everglade/shared/wire-table.coax` (`WT`, `wt_bin`, `wt_text`).
+- Table and codec: `metaverse/everglade/shared/wire-table.coax` (`WT`, `wt_bin`, `wt_text`).
 - Profile: `proto/verse/everglade-session-binary-v1.json`. It is written from the table; do not edit it.
 - Check: `coax/web/tool.sh coax/web/room/wire-table-profile.coax proto/verse/everglade-session-binary-v1.json`
-- Unit tests: `coax/bin/coax test everglade/shared/wire-table.coax`
+- Unit tests: `coax/bin/coax test metaverse/everglade/shared/wire-table.coax`
 - The same frames as text: `docs/protocol/everglade-session-v7.md`.
 
 ## What it is
@@ -107,15 +107,15 @@ way, and a reader's own checks (a field count, a range) see the same text.
 For a page that reads binary:
 
 - **The state frame is written as bits.** `wire_seat_frame_look` writes a seat's rows as runs
-  and its `x`s as entries, and the `D`'s header is the table's (`everglade/server/send.coax`).
+  and its `x`s as entries, and the `D`'s header is the table's (`metaverse/everglade/server/send.coax`).
   No text is made on the way.
 - **An input is read from bits.** `I` and `J1` go from the frame's bits into the seat's queue
-  (`everglade/server/input.coax` `eg_heard_in`).
+  (`metaverse/everglade/server/input.coax` `eg_heard_in`).
 - **Every other frame goes through its text once.** The room's other writers (who a seat is,
   events, refusals, the world header) still write text, and each is turned to its bytes as it
   goes into the seat's frame or the out buffer. What a page says other than an input is read
   as its text by the readers that were there. These are a few frames a second a seat.
-- The page and the bots turn every frame at their socket (`everglade/client/net.coax`,
+- The page and the bots turn every frame at their socket (`metaverse/everglade/client/net.coax`,
   `coax/web/room/bots.coax`), so their readers are the text ones.
 
 The room counts a frame it sent as kind 0 (`wire_any`) and a binary frame it could not read
@@ -148,9 +148,9 @@ every connection for every frame.
 | --- | --- |
 | Browser, WebSocket (`coax/web/host.js`, `socket-queue-host.js`) | yes |
 | Browser, the local room in a worker (`room-worker.js`) | yes |
-| Browser, WebTransport (`room-wt.js`) | The wrapper carries it, but the page keeps text on this link: its input datagrams are text records (`metaverse-engine/net/transport.coax`), and the room reads them as text (`room-wt.coax`). |
-| Apple page host (`metaverse-engine/host/apple/PageHost.m`) | yes (not compiled on the machine that wrote it) |
-| The native page host's socket (`metaverse-engine/host/native-socket.coax`) | yes: a message whose first byte is 0x80 to 0xBF goes out as a binary message (`socket-outbound.coax`), and a binary message heard is handed to the page as it came, with no UTF-8 check (`socket-stream.coax`) |
+| Browser, WebTransport (`room-wt.js`) | The wrapper carries it, but the page keeps text on this link: its input datagrams are text records (`metaverse/engine/net/transport.coax`), and the room reads them as text (`room-wt.coax`). |
+| Apple page host (`metaverse/engine/host/apple/PageHost.m`) | yes (not compiled on the machine that wrote it) |
+| The native page host's socket (`metaverse/engine/host/native-socket.coax`) | yes: a message whose first byte is 0x80 to 0xBF goes out as a binary message (`socket-outbound.coax`), and a binary message heard is handed to the page as it came, with no UTF-8 check (`socket-stream.coax`) |
 | The fleet's bots (`coax/web/room/bots.coax`) | yes; `OA_BOTS_WIRE=text` or `packed` for the text forms |
 | The protocol checks that sit a seat by hand (`coax/web/room/*-check.coax`, `drift-bots.coax`, `load.coax`) | no: they send no flag and speak text |
 
@@ -215,5 +215,5 @@ that ships these frames.
 
 Write and read it with the text codecs as before. Add a row at the end of `WT` (a kind's
 number is its row and never changes; a kind that goes keeps its row), raise `WT_KINDS`, run
-the check with `--write`, and commit the profile with the code. `coax/bin/coax test everglade/shared/everglade-wire.coax --only "binary wire"`
+the check with `--write`, and commit the profile with the code. `coax/bin/coax test metaverse/everglade/shared/everglade-wire.coax --only "binary wire"`
 holds every writer in that file to its row.

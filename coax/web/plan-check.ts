@@ -5,7 +5,7 @@
 // no order of its own since #13539; until then ?plan=check compared the two on the same frame, and every
 // page but Nostr Lab's had 0 differing frames (#13451, and #13539 for the three v1 Everglade pages and
 // /worlds/new). A page passes when it walked its plan on 30 frames and refused none.
-//   coax/web/serve.sh apps/metaverse-web --listen 127.0.0.1:9624 --static
+//   coax/web/serve.sh metaverse/web --listen 127.0.0.1:9624 --static
 //   bun coax/web/plan-check.ts [http://127.0.0.1:9624] [--only a,b] [--seconds 8]
 // A page drawn by its own render package (data-render, RenderHost) says "renderer": it walks no plan here.
 // A page that became the app shell (data-shell) is read in the frame it holds itself in (PAGE_ENGINE).

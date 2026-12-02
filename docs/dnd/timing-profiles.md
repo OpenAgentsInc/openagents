@@ -2,13 +2,13 @@
 
 Implemented for #13045, 2026-11-08. This is the engine's current typed
 timing boundary, not the complete world-profile format proposed in README.md.
-The timing policy lives in `rules/srd/timing-profile.coax`. No public
+The timing policy lives in `metaverse/rules/srd/timing-profile.coax`. No public
 wire format is introduced.
 
 ## One declaration per world
 
 A world selects its whole rules profile with one `rs_set_world` call before
-play (`rules/srd/world-profile.coax`). The profile carries the timing,
+play (`metaverse/rules/srd/world-profile.coax`). The profile carries the timing,
 area-origin, measuring and walking choices below; it applies all four or
 none, the clock seals it, and `rs_reset` restores strict. Shared rules read the
 battle's applied fields. No world passes a literal profile any more.
@@ -19,7 +19,7 @@ battle's applied fields. No world passes a literal profile any more.
 | `RS_ACTION_WORLD` | Everglade 5E single play, 5E MMO, 5E Lab action mode | 1.5-second turns; cooldown recovery; caster spared by its own areas |
 | `RS_EVERGLADE_WORLD` | Everglade Experimental, the Everglade 5E room, Everglade II | 1.5-second turns with no cooldown recovery; caster and its team spared by harmful areas; straight-line ranges; unpaid continuous walking ([everglade-combat-profile.md](everglade-combat-profile.md)) |
 
-Everglade II's harmless social targeting (`everglade/shared/cast-rules.coax`) is a
+Everglade II's harmless social targeting (`metaverse/everglade/shared/cast-rules.coax`) is a
 targeting rule, not a timing deviation, and stays named in its own file.
 
 ## Continuous walking pays the turn's feet
@@ -165,7 +165,7 @@ See [physical locomotion evidence](../verification/srd-physical-scale-2026-11-08
 
 ## Area origin profile
 
-`rules/srd/area-origin.coax` is a second declared profile with the same
+`metaverse/rules/srd/area-origin.coax` is a second declared profile with the same
 contract (default strict, chosen before the clock is sealed, reset restores
 strict). `RS_STRICT_AREAS` follows the SRD: a Cube or Line originating from
 the caster leaves it out; an area at a point includes it. `RS_SPARE_CASTER_AREAS`

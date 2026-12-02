@@ -23,15 +23,15 @@ real="$(pwd -P)"
 lines() { sed -e "s|^#line \\([0-9]*\\) \"$root/|#line \\1 \"|" -e "s|^#line \\([0-9]*\\) \"$real/|#line \\1 \"|"; }
 "$coax" c coax/web/room/room.coax --library --debug-info --header "$out/src/room.h" | lines > "$out/src/room.c"
 # the controller's unit beside the room's (room-world.c), as build.sh links it (#13267)
-for u in everglade/shared/everglade-step.coax; do
+for u in metaverse/everglade/shared/everglade-step.coax; do
   n="$(basename "$u" .coax)"
   "$coax" c "$u" --library --debug-info --header "$out/src/$n.h" | lines > "$out/src/$n.c"
 done
-cp "$here/room-host.c" "$here/room-tick.c" "$here/room-crash.c" "$here/room-crash.h" "$here/room-stats.h" "$here/room-wait.h" "$here/room-world.c" "$here/room-world.h" "$here/room-math.c" metaverse/voice-host/ws.c metaverse/voice-host/ws.h "$here/compile.sh" "$out/src/"
+cp "$here/room-host.c" "$here/room-tick.c" "$here/room-crash.c" "$here/room-crash.h" "$here/room-stats.h" "$here/room-wait.h" "$here/room-world.c" "$here/room-world.h" "$here/room-math.c" metaverse/worlds/voice-host/ws.c metaverse/worlds/voice-host/ws.h "$here/compile.sh" "$out/src/"
 cp "$here/room-wt.c" "$here/wt.c" "$here/wt.h" "$out/src/"; cp -R "$here/third_party" "$out/src/third_party"   # WebTransport (#13176)
 cp -R coax/web/compat "$out/compat"
 # the content tables the room loads at start (#13294, room-host.c content_load): in src/ for the VM, whose build keeps them
 # beside the binary (vm-deploy.sh build_on_vm, #13398); /usr/share/everglade/ in the image
-mkdir -p "$out/content"; cp everglade/content/everglade.content "$out/content/"; cp everglade/content/everglade.content "$out/src/"
+mkdir -p "$out/content"; cp metaverse/everglade/content/everglade.content "$out/content/"; cp metaverse/everglade/content/everglade.content "$out/src/"
 git rev-parse HEAD > "$out/commit" 2>/dev/null || true
 echo "room: staged in $out"

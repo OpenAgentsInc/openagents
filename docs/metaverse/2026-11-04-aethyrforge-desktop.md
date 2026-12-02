@@ -64,7 +64,7 @@ page server, the voice Wasm and a local Parakeet voice host. This is the same
   page proxy and block subsequent saves.
 - Seeds the local world and controls from `coax/web/room/dev/` **only when absent**.
   Hand edits save through the local room into
-  `~/.openagents/aethyrforge/everglade/world-everglade.json` and
+  `~/.openagents/aethyrforge/metaverse/everglade/world-everglade.json` and
   survive reopening. It does not yet fetch the current published world. The
   editor's existing “publish” request only writes this local room's document.
 - Shows setup in a front pane over Everglade until setup has been saved. Later
@@ -133,7 +133,7 @@ page server, the voice Wasm and a local Parakeet voice host. This is the same
   were stopped without recording/sending audio. It also passed repeated-ticket,
   model-failure recovery and canceled-preparation checks. The permission policy
   killed all four mutants; 137 desktop checks passed.
-- V/TALK now selects explicit held turns in `metaverse/voice.coax`, including quiet
+- V/TALK now selects explicit held turns in `metaverse/worlds/voice.coax`, including quiet
   onset and pauses. The conversation detector's 700 ms silence ending no longer
   finalizes a fragment while the gesture stays held. Release stops microphone
   tracks immediately, drains already-posted audio and sends one TURN_END;
@@ -198,7 +198,7 @@ page server, the voice Wasm and a local Parakeet voice host. This is the same
   only reply text floats on the left while a run is active, without a background,
   heading, controls or mouse interception. Completed replies stay for five
   seconds, then hide; Enter restores the full conversation. The floating feed
-  is a Metaverse Engine component (`metaverse-engine/ui/feed.coax`, `feed-draw.coax`): Coax owns
+  is a Metaverse Engine component (`metaverse/engine/ui/feed.coax`, `feed-draw.coax`): Coax owns
   its buffer, UTF-8 retention, text wrapping and lifetime, and emits shared
   font/stroke vertices for Metal. Swift observes time and submits buffers;
   floating text has no AppKit text view or Swift deadline state. Input/IME
@@ -407,13 +407,13 @@ panes, PUBLISH and REVERT. No mode switches.
 | Part | What it does | Where it lives |
 |---|---|---|
 | App shell | An AppKit window, the menu, the mic and Space key, and the processes below. | `apps/metaverse-engine-desktop/` (Swift host, Coax logic, like `apps/openagents-desktop/`) |
-| World view | The same Everglade build as the site, drawn with WebGPU in a WKWebView. | The page from `apps/metaverse-web/build.sh`, loaded from the local server |
+| World view | The same Everglade build as the site, drawn with WebGPU in a WKWebView. | The page from `metaverse/web/build.sh`, loaded from the local server |
 | Local room | The room server in `--dev` mode: the local player is the admin, it saves the world document, and every page reloads it. | `coax/web/room/bin/room --dev DIR` (a38754d290) |
 | Local page server | It serves the built page and passes `/api/` to the room. | `coax/web/serve.sh --static --api PORT` |
 | Recognition | Resident Parakeet TDT v3, hold to talk, final transcripts only. | The voice host's `--recognizer parakeet` and `openagents dictate` path |
 | Edit model | Turns a transcript and the world's context into one typed edit. | gpt-oss-20b on Psionic Metal |
-| Edits | Typed, invertible edits with undo and redo. | `metaverse-engine/editor/edit.coax` |
-| World document | Your local copy of Everglade's world. | `~/.openagents/aethyrforge/everglade/world-everglade.json` |
+| Edits | Typed, invertible edits with undo and redo. | `metaverse/engine/editor/edit.coax` |
+| World document | Your local copy of Everglade's world. | `~/.openagents/aethyrforge/metaverse/everglade/world-everglade.json` |
 
 ### Why the world view is a web view
 
@@ -428,7 +428,7 @@ native Coax and C.
 - The app records 16 kHz mono while Space or the mic button is held, and sends the
   hold's audio to one resident Parakeet model when you let go. The model loads once
   on first explicit voice use and stays loaded until quit.
-- `metaverse-engine/audio/voice.coax` admits each hold's final transcript once, in its turn,
+- `metaverse/engine/audio/voice.coax` admits each hold's final transcript once, in its turn,
   through the replay gate, as the voice host does.
 - The transcript shows in the bar. You can click it to fix a word, then press
   Return to resend it.

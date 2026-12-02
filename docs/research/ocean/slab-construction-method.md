@@ -4,7 +4,7 @@ This note says how you would build the SLAB hull of
 [the world spec](slab-world-spec.md), step by step, with numbers. It turns
 steps 2 to 4 of "How it could be built" in
 [the feasibility note](slab-image-feasibility.md) into a method that a
-simulation can follow. The simulation is `metaverse/slab-build.coax`. This
+simulation can follow. The simulation is `metaverse/worlds/slab-build.coax`. This
 note is the single source for its sequence: when the two disagree, one of
 them has a bug.
 
@@ -15,14 +15,14 @@ has one of four tags:
 | --- | --- |
 | **sourced** | From a named source in [Sources](#sources). |
 | **assumed** | Our assumption. Change it and the result changes. |
-| **decided** | Set by the hull decision in `metaverse/hull.coax` and the spec, not by this note. |
+| **decided** | Set by the hull decision in `metaverse/worlds/hull.coax` and the spec, not by this note. |
 | **computed** | A result of the simulation or of arithmetic on the numbers above. Simulation results are for seed 1 and the default settings unless the text says otherwise. |
 
 Run the checks that hold these numbers:
 
 ```
-coax/bin/coax test metaverse/slab-build.coax
-coax/bin/coax test metaverse/slab-build-view.coax
+coax/bin/coax test metaverse/worlds/slab-build.coax
+coax/bin/coax test metaverse/worlds/slab-build-view.coax
 ```
 
 ## The sequence in short
@@ -60,7 +60,7 @@ The default run finishes in 1,510 days (4.1 years) (computed).
 
 ## What is built
 
-All of this is **decided** by `metaverse/hull.coax`. The simulation reads
+All of this is **decided** by `metaverse/worlds/hull.coax`. The simulation reads
 it and has no hull numbers of its own.
 
 | Item | Value |
@@ -114,7 +114,7 @@ Keep the 100 × 50 × 50 m caisson (decided).
   in a channel dredged to 16.46 m (computed from sourced [9]).
 - **It floats upright by itself.** GM is 2.09 m dry and 2.48 m with tow
   ballast (decided, and checked by the simulation with
-  `metaverse-engine/physics/afloat.coax`). The ballast is pressed up in
+  `metaverse/engine/physics/afloat.coax`). The ballast is pressed up in
   closed cells. The same 3,000 t left free to run across the cells capsizes
   the caisson: a check shows it.
 - **It is within what has been cast.** A caisson is 55,931 t. Fehmarnbelt's
@@ -167,7 +167,7 @@ plant idle. Fehmarnbelt's factory, at 79 elements of 73,500 t, cast about
 ### The route
 
 The route is data (`cs_route_gulf` in `slab-build.coax`), so another site
-is another table. Coordinates match `metaverse/slab-where.coax`.
+is another table. Coordinates match `metaverse/worlds/slab-where.coax`.
 
 | Reach | Length | Course | Least depth | Channel width | Planned speed | Tag |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -298,7 +298,7 @@ and the build finishes 9 days later.
 ## The moorings
 
 The hull is moored on the world's rig (spec section 4.3,
-`metaverse/slab-moor.coax`): sixteen lines, four fanned at each corner,
+`metaverse/worlds/slab-moor.coax`): sixteen lines, four fanned at each corner,
 each a 40 MN bundle laid at 4 MN (decided). In 89 m of water each is a
 chain catenary 1,076 m long to an anchor 1,058 m out, heavy enough that
 chain still lies on the seabed at breaking load, so no anchor is pulled
@@ -392,7 +392,7 @@ first call on the concrete and the bays share what is left.
 
 ## Topsides
 
-The manifest is built from `metaverse/slab-plan.coax` (`cs_manifest`). Each
+The manifest is built from `metaverse/worlds/slab-plan.coax` (`cs_manifest`). Each
 record of the plan (a tower, a plant hall, a grove) becomes a module with a
 share of the ledger's 2.0 Mt, at its place on the deck. The split between
 kinds is assumed: a weight for each cubic metre of each kind of building,
@@ -442,7 +442,7 @@ The first module lands on day 544 and the last on day 1,414 (computed).
 
 This method loads modules at Ingleside, beside the casting yard: 47.6
 nautical miles from the berth, down the same channel, and
-`metaverse/slab-where.coax` and the chart say the same (`WHERE_FREIGHT`).
+`metaverse/worlds/slab-where.coax` and the chart say the same (`WHERE_FREIGHT`).
 The first construction timelapse (since replaced by the build view) loaded freight at the Port of Brownsville. Brownsville is about 113 nautical miles away: 98 from the
 Brazos Santiago Pass jetties (near 26.07° N, 97.15° W) to the berth
 (computed), plus about 15 up its ship channel (assumed). That more than
@@ -587,7 +587,7 @@ set the pace.
 
 ## For the drawing
 
-`metaverse/slab-build-view.coax` gives everything in the build at one
+`metaverse/worlds/slab-build-view.coax` gives everything in the build at one
 moment. A renderer calls three things:
 
 ```
@@ -614,10 +614,10 @@ centre at the origin, y up from the still sea. The top of
 `slab-build-view.coax` documents every kind and state.
 
 The page's build view at `?view=build` draws this simulation
-(`apps/metaverse-web/slab-build-draw.coax`, phases 3 to 6 of issue #13682).
+(`metaverse/web/slab-build-draw.coax`, phases 3 to 6 of issue #13682).
 It reads the panel's run of the simulation rather than holding a second one,
 asks `cs_view_at` for each frame's day, and draws every body where the view
-puts it. The film plan (`metaverse/slab-build-film.coax`) chooses the days
+puts it. The film plan (`metaverse/worlds/slab-build-film.coax`) chooses the days
 each second shows and where the camera flies. The earlier closed-form
 schedule, `metaverse/slab-construction.coax`, is gone.
 

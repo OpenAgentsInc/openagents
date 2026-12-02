@@ -324,7 +324,7 @@ tool_main :: () -> int #export_c #effects(all) {
   bad_upper := "0123456789ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef";
   #assert as_valid_sha256(good_sha);
   #assert !as_valid_sha256(bad_upper) && !as_valid_sha256("abcd") && !as_valid_sha256("");
-  #assert as_safe_relpath("apps/metaverse-web/realms/everglade2/assets/everglade2.pack");
+  #assert as_safe_relpath("metaverse/web/realms/everglade2/assets/everglade2.pack");
   #assert !as_safe_relpath("") && !as_safe_relpath("/etc/passwd") && !as_safe_relpath("../escape");
   #assert !as_safe_relpath("a/../b") && !as_safe_relpath("a/./b") && !as_safe_relpath("a/");
 }

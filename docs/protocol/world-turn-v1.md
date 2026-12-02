@@ -36,7 +36,7 @@ which sends it with every turn after. It never leaves the page as these bytes.
 | `cards N` | How many proposals wait in all, when fewer are listed. Left out when all are. |
 
 The conversation shows each card as a turn of its own: who proposed what and where, with Accept and
-Decline (`apps/metaverse-web/chat/chat-ideas.coax`). Accept posts
+Decline (`metaverse/web/chat/chat-ideas.coax`). Accept posts
 `/api/playtest/realms/WORLD/proposals/ID/accept` as the owner, and the server places the thing as
 the owner's own world edit under its rules. Decline posts `.../decline`. Neither goes through a
 model, and the cards are not in the turn in words.
@@ -141,7 +141,7 @@ says so when the world has no such pane.
 
 The realm steps go to the page as the editor's message 530, a step a line: `ask WORDS`,
 `revise WORDS`, `unask ID`, `unrow TABLE ROW` (the list's table, not its place) and `look WORDS`.
-The page's edit layer (`metaverse/edit/edit.coax`) sends each, in order, as its owner's own request:
+The page's edit layer (`metaverse/worlds/edit/edit.coax`) sends each, in order, as its owner's own request:
 `POST /api/playtest/realms/SLUG/asks`, `/revise`, `/asks/ID/delete`, `/rows/KEY/delete` and
 `POST /api/playtest/realm/SLUG/look` with the frame drawn. The server's rules answer them as they
 answer a person: only the realm's owner and admins change it, one request at a time. What came

@@ -10,7 +10,7 @@
 // face natively and compares every face global of a defaulted type with that
 // type's native coax_init, and fails an engine whose face has no
 // coaxial_state_init export at all: host.js calls it on every new state.
-// Needs apps/metaverse-web/build.sh first.
+// Needs metaverse/web/build.sh first.
 //   coax/web/tool.sh state-defaults            (from the repo root: every engine)
 //   coax/web/tool.sh state-defaults NAME...    (only those engines; skips the Orbit League and Grid expectations)
 #load "wasm-chrome.coax";
@@ -48,8 +48,8 @@ Lines :: struct { b: [1048576] u8; n: int; count: int; }
   store: [8192] u8; ar: [1] Arena; ar[0].b = store[..]; es: [4] Engine;
   t := "x\n\"$here/../../coax/web/wasm.sh\" \"$here/a.coax\" \"$here/a-face.c\" \"$here/build/a.wasm\" \\\n   \"$m/p.coax\" \"$a/q.coax\" &\nCOAXIAL_RUN_STEPS=9 \"$here/../../coax/web/wasm.sh\" \"$here/b.coax\" \"$here/f.c\" \"$here/build/b.wasm\"   # b: the capacity kernel\n";
   n := sd_engines(t, "/r", ar[..], es[..]);
-  #assert n == 2 && es[0].name == "a" && es[0].coax == "/r/apps/metaverse-web/a.coax" && es[0].face == "/r/apps/metaverse-web/a-face.c";
-  #assert es[0].wasm == "/r/apps/metaverse-web/build/a.wasm" && es[0].nlibs == 2 && es[0].libs[0] == "/r/verse/p.coax" && es[0].libs[1] == "/r/aethyr/q.coax" && es[0].steps == "";
+  #assert n == 2 && es[0].name == "a" && es[0].coax == "/r/metaverse/web/a.coax" && es[0].face == "/r/metaverse/web/a-face.c";
+  #assert es[0].wasm == "/r/metaverse/web/build/a.wasm" && es[0].nlibs == 2 && es[0].libs[0] == "/r/verse/p.coax" && es[0].libs[1] == "/r/aethyr/q.coax" && es[0].steps == "";
   #assert es[1].name == "b" && es[1].steps == "9" && es[1].nlibs == 0;
 }
 #test "a face's plan" {
@@ -133,7 +133,7 @@ sd_here :: (a: [] Arena, w: string, root: string) -> string {
   for c: w { if c != '"' && n < q.count { q[n] = c; n += 1; } }
   s := cast(string) q[0..<n];
   if sd_starts(s, 0, "$here/../..") { p := [2] string.[root, s[11..<s.count]]; return ar_cat(a, p[..]); }
-  if sd_starts(s, 0, "$here") { p := [3] string.[root, "/apps/metaverse-web", s[5..<s.count]]; return ar_cat(a, p[..]); }
+  if sd_starts(s, 0, "$here") { p := [3] string.[root, "/metaverse/web", s[5..<s.count]]; return ar_cat(a, p[..]); }
   if sd_starts(s, 0, "$m") { p := [3] string.[root, "/verse", s[2..<s.count]]; return ar_cat(a, p[..]); }
   if sd_starts(s, 0, "$a/") { p := [3] string.[root, "/aethyr", s[2..<s.count]]; return ar_cat(a, p[..]); }
   return ar_one(a, s);
@@ -689,20 +689,20 @@ tool_main :: () -> int #export_c #effects(all) {
   store: [33554432] u8; ar: [1] Arena; ar[0].b = store[..]; fails: [1] Lines; checked: [1] Lines; globals: [1] Lines; sharp: [1] Lines;
   cwd: [4096] u8;
   root := ar_one(ar[..], fs_cwd(cwd[..]));
-  if !fs_exists("apps/metaverse-web/build.sh") { tool_errln("state-defaults: run from the repo root"); return 2; }
+  if !fs_exists("metaverse/web/build.sh") { tool_errln("state-defaults: run from the repo root"); return 2; }
   w: [1] Work;
   build: [1048576] u8;
-  bn := fs_read("apps/metaverse-web/build.sh", build[..]);
+  bn := fs_read("metaverse/web/build.sh", build[..]);
   w[0].ne = sd_engines(cast(string) build[0..<bn], root, ar[..], w[0].es[..]);
   // Two more follow build.sh's own (#13426: 73 engines met a table of 64 and the next write trapped).
   if w[0].ne + 2 > SD_ENGINES { tool_errln("state-defaults: build.sh names more engines than SD_ENGINES - 2; raise SD_ENGINES"); return 1; }
-  web := ar2(ar[..], root, "/apps/metaverse-web");
+  web := ar2(ar[..], root, "/metaverse/web");
   // The Grid's module (newland) also links the homepage reader's face, whose globals have defaults too.
   nl := w[0].ne;
   w[0].es[nl] = Engine.{name = "newland", coax = ar2(ar[..], web, "/newland.coax"), face = ar2(ar[..], web, "/newland-face.c"), wasm = ar2(ar[..], web, "/build/newland.wasm"), nlibs = 3};
   w[0].es[nl].libs[0] = ar2(ar[..], root, "/coax/web/project/landing-browser.coax");
   w[0].es[nl].libs[1] = ar2(ar[..], root, "/coax/web/project/landing-fold.coax");
-  w[0].es[nl].libs[2] = ar2(ar[..], root, "/metaverse/gridwalk.coax");
+  w[0].es[nl].libs[2] = ar2(ar[..], root, "/metaverse/worlds/gridwalk.coax");
   w[0].es[nl + 1] = Engine.{name = "landing-reader", coax = ar2(ar[..], root, "/coax/web/project/landing-browser.coax"),
     face = ar2(ar[..], root, "/coax/web/project/landing-reader-face.c"), wasm = ar2(ar[..], web, "/build/newland.wasm")};
   w[0].ne += 2;
@@ -717,7 +717,7 @@ tool_main :: () -> int #export_c #effects(all) {
   for i: 0..<w[0].ne {
     use[i] = !picked;
     for k: 0..<args_count(a[..]) { if args_at(a[..], k) == w[0].es[i].name { use[i] = true; } }
-    if use[i] && !fs_exists(w[0].es[i].wasm) { li3(fails[..], w[0].es[i].name, ": no ", ar2(ar[..], w[0].es[i].wasm, " (run apps/metaverse-web/build.sh)")); use[i] = false; }
+    if use[i] && !fs_exists(w[0].es[i].wasm) { li3(fails[..], w[0].es[i].name, ": no ", ar2(ar[..], w[0].es[i].wasm, " (run metaverse/web/build.sh)")); use[i] = false; }
   }
   // Generate every unit, SD_PAR processes at once.
   running := 0; failed_gen: [SD_ENGINES] bool;

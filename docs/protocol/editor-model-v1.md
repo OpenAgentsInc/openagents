@@ -1,14 +1,14 @@
 # What a page tells the editor shell v1 (`editor.model.v1`)
 
 The editor shell that `?edit` opens over an engine page is a module of its own
-(`metaverse-engine/editor/shell.coax`, GitHub #13416). It keeps no world. The page's realm tells it
+(`metaverse/engine/editor/shell.coax`, GitHub #13416). It keeps no world. The page's realm tells it
 what the world holds in this shape, and the shell draws the list of things and the selected
 thing's fields from it.
 
-- Codec: `metaverse-engine/editor/shell-model.coax`. The realm writes with `em_begin`, `em_cols`,
+- Codec: `metaverse/engine/editor/shell-model.coax`. The realm writes with `em_begin`, `em_cols`,
   `em_kind`, `em_entity`, `em_cell` and `em_no`. The shell reads with `em_read`.
 - Pinned bytes: `proto/world/model-v1.json`.
-- Check: `coax/web/tool.sh metaverse-engine/tools/editor-model-profile.coax proto/world/model-v1.json`.
+- Check: `coax/web/tool.sh metaverse/engine/tools/editor-model-profile.coax proto/world/model-v1.json`.
 
 The model never leaves the page. The browser host (`coax/web/host.js`) copies it from the page's
 module to the shell's whenever the page's count changes.
@@ -26,18 +26,18 @@ The model is lines of text, in this order.
 | `e ID KIND X Y Z YAW SCALE` | An entity: its ID on the wire, its kind, its place in whole centimetres, its turn in whole degrees and its size in whole percent. |
 | `c KIND COLUMN VALUE` | A cell of a kind's content row. The shell shows the selected entity's as facts. |
 | `templates NAME` | The content table templates are rows of, when the realm keeps them. The shell then saves a group of things as a row and places a template as one batch. |
-| `t ID NAME` then `tp ID PARTS` | A template: its row's ID and name, then its parts (`metaverse-engine/editor/place.coax`, `pl_template_write`): each a kind and where it stands from the group's middle. |
+| `t ID NAME` then `tp ID PARTS` | A template: its row's ID and name, then its parts (`metaverse/engine/editor/place.coax`, `pl_template_write`): each a kind and where it stands from the group's middle. |
 | `all N CAP` | How many things the world holds in all, and how many it takes at most (E13, #13422). A world with more things than a model lists says so, and the shell shows "256 of 1203 things listed". Left out, the model lists every thing. |
 | `kinds N` | How many kinds the world has in all, when the model names only some. The shell's Add then says how many of them it lists. |
 | `local` | The world is kept on this device and has no live lane. The shell shows no Publish. |
 | `land RMIN RMAX` then `m ID NAME` | The world takes `terrain` edits: the smallest and the widest brush in centimetres, then each material a brush paints (its number in the edit and its name). The shell then has a Land tool with the brush's kind, material, radius and strength. |
-| `plans NAME`, `clock NAME WHEN` | The world keeps NPCs' plans by time of day (#13466, `metaverse-engine/ai/npc-plan.coax`): the content table that holds them, and the table whose row 1 holds the editor's time of day with that time (`story` is the realm's own clock, else `dawn`, `day`, `dusk` or `night`). The shell then shows a time-of-day control and an Actors list. Every change is a cell edit of those tables. |
+| `plans NAME`, `clock NAME WHEN` | The world keeps NPCs' plans by time of day (#13466, `metaverse/engine/ai/npc-plan.coax`): the content table that holds them, and the table whose row 1 holds the editor's time of day with that time (`story` is the realm's own clock, else `dawn`, `day`, `dusk` or `night`). The shell then shows a time-of-day control and an Actors list. Every change is a cell edit of those tables. |
 | `a ID NAME` | An NPC with plans: its number in the realm and its name. |
 | `p ID WHEN DO SPEED NOTICE ON ROUTE` | NPC ID's plan at that time of day: what it does (`stand`, `dance`, `sleep`, `guard`, `patrol`, `wander`, `follow`), its speed in centimetres a second, how far it notices in centimetres, what it does on noticing (`chase`, `call`, `flee`, `ignore`) and its route (`X Z, X Z`, `X Z R` for wander, or `foe N` for follow). These are the plan row's cells in order. |
 | `as ID` | The selected NPC. The page draws its route and its notice range. Left out: none. |
 | `scripts NAME` | The world runs realm scripts (#13467, [realm-script-v1.md](realm-script-v1.md)): the content table whose rows name them. The shell's Scripts pane then runs, changes and stops a script by a cell edit of that table. |
 | `sk KIND NAME` | A kind of thing a script may drive: the realm's number for it (a row's `kind K`) and its name, as a person reads it. |
-| `s ID NAME HASH FOR` | A script row: its place (1 to 8), its name, its module's SHA-256 and whom it drives (`kind K`, or `who N` for the NPC with that number). These are the row's cells in order (`metaverse-engine/script/rows.coax`). |
+| `s ID NAME HASH FOR` | A script row: its place (1 to 8), its name, its module's SHA-256 and whom it drives (`kind K`, or `who N` for the NPC with that number). These are the row's cells in order (`metaverse/engine/script/rows.coax`). |
 | `atonce` | The world has one lane: an edit is what people get at once (a realm's world, #13478). The shell shows no Publish. |
 | `list TABLE COLUMN TITLE` | A content table whose rows are each on or off (a realm's board, the tools its visitors get): the table, the column a switch sets, and the list's title. The shell shows the list with a switch on each row. A press is a `cell` edit of that table and column, to `0` or `1`. |
 | `sw ROW ON LABEL` | A row of the list on the nearest `list` line above: its ID in the table, `0` or `1`, and its name. |
@@ -96,9 +96,9 @@ The shell asks the page to act through the host, as two message kinds:
 | 520 | A `world.edit.v1` batch made from the model's revision (`docs/protocol/world-edit-v1.md`) | Sends it as its own write. The server's answer comes back in the next model: new places, or a `no` line. |
 | 521 | An entity's ID, or 0 | Selects it. |
 | 527 | `actor N`, or `actor 0` | Selects NPC N (or none): the page draws its route and notice range and frames it. |
-| 523 | `add KIND COUNT` | Plans where COUNT things of a kind go from "here" with the placement planner (`metaverse-engine/editor/place.coax`) and sends them as one batch. |
+| 523 | `add KIND COUNT` | Plans where COUNT things of a kind go from "here" with the placement planner (`metaverse/engine/editor/place.coax`) and sends them as one batch. |
 | 530 | A realm's steps of a hosted turn's plan, a step a line: `ask WORDS`, `revise WORDS`, `unask ID`, `unrow TABLE ROW`, `look WORDS` (`docs/protocol/world-turn-v1.md`) | The edit layer sends each, in order, as the owner's own request, and says what came of it in words (action 34), for the conversation. |
-| 522 | Words for the viewport's tools (`metaverse-engine/editor/viewport.coax`, `vp_act`): `tool play`, `tool select`, `tool move`, `tool turn`, `tool size`, `grid 10`, `grid 25`, `grid 50`, `grid 100`, `fly on`, `fly off`, `run play`, `run pause`, `step`, `sim on`, `sim off`, and for a world whose land takes edits `tool land`, `brush paint` (or `raise`, `lower`, `smooth`, `flatten`), `radius CM`, `strength PCT`, `mat N` | Picks the tool, the grid, the camera, the clock and the land's brush. Anything else changes nothing. |
+| 522 | Words for the viewport's tools (`metaverse/engine/editor/viewport.coax`, `vp_act`): `tool play`, `tool select`, `tool move`, `tool turn`, `tool size`, `grid 10`, `grid 25`, `grid 50`, `grid 100`, `fly on`, `fly off`, `run play`, `run pause`, `step`, `sim on`, `sim off`, and for a world whose land takes edits `tool land`, `brush paint` (or `raise`, `lower`, `smooth`, `flatten`), `radius CM`, `strength PCT`, `mat N` | Picks the tool, the grid, the camera, the clock and the land's brush. Anything else changes nothing. |
 
 ## A page that wants the shell
 
@@ -107,12 +107,12 @@ A page's module exports three calls and takes the two messages:
 - `coaxial_edit_rev(state)`: a count that changes when the model does.
 - `coaxial_edit_model(state)` and `coaxial_edit_model_len(state)`: the model's bytes.
 
-Splice Bots is the first page (`metaverse/splice-bots/world.coax`, `spw_model`). WorldBuilder is the
-second (`apps/metaverse-web/worldbuilder/worldbuilder-world.coax`, `wbe_model`).
+Splice Bots is the first page (`metaverse/worlds/splice-bots/world.coax`, `spw_model`). WorldBuilder is the
+second (`metaverse/web/worldbuilder/worldbuilder-world.coax`, `wbe_model`).
 
-A made realm (`apps/metaverse-web/myrealm.coax`) and the realm pages that load the edit layer
-(`metaverse/edit/edit.coax`, #13478) are the third. Both follow the realm's world with
-`metaverse/edit/realm-page.coax` (`rp_model`): the realm's kinds (`k`) and each placed thing that
+A made realm (`metaverse/web/myrealm.coax`) and the realm pages that load the edit layer
+(`metaverse/worlds/edit/edit.coax`, #13478) are the third. Both follow the realm's world with
+`metaverse/worlds/edit/realm-page.coax` (`rp_model`): the realm's kinds (`k`) and each placed thing that
 stands (`e`, its ID the thing's place in the realm's list), `atonce`, the scripts table, the board and
 the tools as lists of switches, the realm's asks (`asks`, `q`; the edit layer reads them once the
 page tells the shell its world, `redit_asks_to`), the lore and quest of the character the player is by (`chars`, `char`, `cl`, `cq`), and `here`, where the player stands in whole metres, and for its owner and admins the visitors' proposals waiting (`card`, `from`, `cards`: read from `GET /api/playtest/realms/SLUG/proposals`, [realm-edit.md](../metaverse/realm-edit.md)). The page takes

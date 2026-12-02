@@ -74,7 +74,7 @@ coax/web/api/backup/deploy.sh --run drill
 
 ### Step 3 — Promote Production Website (`openagents.com`)
 ```bash
-# 1. Release full apps/metaverse-web (chat, login, settings, projects, /r/, /referrals, 9 /books)
+# 1. Release full metaverse/web (chat, login, settings, projects, /r/, /referrals, 9 /books)
 coax/web/release.sh --ref origin/main
 
 # 2. Layer minimalist public homepage (no Sign in link on /, logged-in Home Dashboard mount intact)

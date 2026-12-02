@@ -111,7 +111,7 @@ public static file; the data comes from `/api/*`, which checks the session.
 | `/verse`, `/verse/` | 200 | Old "The Verse" landing, stale | bucket leftover | No | Orphan |
 | `/verse/galaxy` | 301 | → `/worlds` | LB | — | — |
 | `/worlds` | 200 | World list | `realm*` pages, bucket `realms/` | No | `/metaverse` |
-| `/worlds/new` | 200 | Build your own world (editor) | `metaverse-engine/editor/` | Account to save | `/worlds` |
+| `/worlds/new` | 200 | Build your own world (editor) | `metaverse/engine/editor/` | Account to save | `/worlds` |
 | `/worlds/<slug>` | 200 | One world: The Grid, Everglade, Everglade II, Haunted House, Splice Bots, Characters, Garden, Character Studio, Hecate's Cemetery, Belt 2200, Dead Gears, Hold the Stair, Ice Cream Man, Orbit League, archery range, labs and more | `apps/openagents-web/*.coax`, `metaverse/`, `everglade/` | Guest play; account for saves | Partly (`/worlds`, sitemap) |
 | `/worlds/hecates-cemetery/memorial` | 200 | Pet memorial page | villa | No | Sitemap |
 | `/worlds/splice` | 200 | Old Splice page, stale | bucket leftover | No | Orphan |

@@ -8,11 +8,11 @@ The Character aggregate: the one record the server owns for each Everglade
 character. The schema and its pinned bytes are in
 [`proto/verse/everglade-character-v1.schema.json`](../../proto/verse/everglade-character-v1.schema.json).
 The one codec, and the one owner of the record's rules, is
-[`everglade/model/character.coax`](../../everglade/model/character.coax)
+[`metaverse/everglade/model/character.coax`](../../metaverse/everglade/model/character.coax)
 (`#authority`, zero surviving mutants). The check is:
 
 ```sh
-coax/web/tool.sh everglade/model/tools/character-profile.coax proto/verse/everglade-character-v1.schema.json
+coax/web/tool.sh metaverse/everglade/model/tools/character-profile.coax proto/verse/everglade-character-v1.schema.json
 ```
 
 ## The record
@@ -35,7 +35,7 @@ A JSON object with exactly these 11 keys, written in this order:
 
 The level is never stored. It is `srd_level_from(xp, floor, 6)`
 (`char_level`), from the rules' one table in
-`rules/srd/advancement.coax`, for every level Everglade II has (1 to 6).
+`metaverse/rules/srd/advancement.coax`, for every level Everglade II has (1 to 6).
 The class kit's own abilities follow from class and level and are not stored.
 
 A reader refuses a body that breaks any rule: a missing or extra key, a
@@ -51,7 +51,7 @@ write that changes a class already set. Otherwise it keeps the room's record
 with the kept `floor`, the kept `bag` and `inv` (a room never writes items),
 and takes off any worn item no longer in the kept bag.
 
-Items change only through the item ledger (`metaverse-engine/session/ledger.coax`,
+Items change only through the item ledger (`metaverse/engine/session/ledger.coax`,
 #13291). The store fills `bag` and `inv` from the ledger when it loads a
 record.
 
@@ -81,7 +81,7 @@ item ledger uses. SQL checks the shape only; the rules are Coax's, through
   keeps once, at the first entry. The level is honoured only on an admin's
   test ticket. Nothing in the save changes a kept class, a player's level,
   the XP or the items (`coax/web/api/tests/room_checks.coax` "character:",
-  `everglade/server/seats.coax` "seat class:").
+  `metaverse/everglade/server/seats.coax` "seat class:").
 
 The migration filled a record for every character the server knew: the class
 kept once, the greatest XP across `room_vitals` and both checkpoint tables,

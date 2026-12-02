@@ -1,4 +1,4 @@
-History: see everglade/ARCHITECTURE.md.
+History: see metaverse/everglade/ARCHITECTURE.md.
 
 # Everglade multiplayer launch runbook (2026-11-04)
 
@@ -74,7 +74,7 @@ Write the revisions down. They are your rollback targets.
 ### What ships tomorrow
 
 - **oa-room:** everything since `1fee391fc9` in `coax/web/room/` and in the
-  page code the room links (`apps/metaverse-web/`). This includes:
+  page code the room links (`metaverse/web/`). This includes:
   - `4a3156c965`: events, levels and the Warlock's new spells.
   - `86808a350c`: a player's silent socket gives way to their new one.
   - `6a846432d2`: 256 players in 16 rooms hold, and a host stall no longer
@@ -287,7 +287,7 @@ players are on.
 ### Wire version 3, and pages from before it (#12783, #12788)
 
 Since #12783 the room server and the page speak wire version 3
-(`apps/metaverse-web/everglade-wire.coax`, `WIRE_VERSION`). Every entity is
+(`metaverse/web/everglade-wire.coax`, `WIRE_VERSION`). Every entity is
 one `s` row, a delta against the last tick the page acknowledged, and the page
 adds that tick (HEARD) to the end of each `I`. The versions don't mix, so the
 page says its version in its hello (`H 3 ...`) and the room checks it (#12788):
@@ -332,7 +332,7 @@ page says its version in its hello (`H 3 ...`) and the room checks it (#12788):
 
 A page also says which build it is, in a `P ENGINE RULES CONTENT` frame just
 before its hello. The room admits the hello only when all of these hold
-(`metaverse-engine/session/compat.coax`, `coax/web/room/room-everglade.coax`
+(`metaverse/engine/session/compat.coax`, `coax/web/room/room-everglade.coax`
 `eg_admit`):
 
 - The engine, rules and world numbers equal the room's (`WIRE_ENGINE`,
@@ -361,7 +361,7 @@ Supported pairs and rollback limits:
   hit does, `WIRE_RULES`; the world the page draws, `WIRE_CONTENT`. Pages of
   the old build then reload once the new rooms are out.
 - The content pin also carries the content tables' revision
-  (`everglade/content/everglade.content`, #13381). After you edit the tables,
+  (`metaverse/everglade/content/everglade.content`, #13381). After you edit the tables,
   release the room and the page from the same commit: a page with the old
   tables is refused by a room with the new ones and reloads.
 - A room always seats the wire version before its own, and writes that page

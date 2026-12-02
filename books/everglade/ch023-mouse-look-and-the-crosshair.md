@@ -3,9 +3,9 @@
 > **Status: partly implemented.** Mouse-button action routing (left-click cast,
 > right-click draw/release longbow, left-click cancel during draw), sight-line
 > queries, and range-reticle state live in
-> [`everglade/client/mouse.coax`](../../everglade/client/mouse.coax),
-> [`everglade/client/sight.coax`](../../everglade/client/sight.coax), and
-> [`everglade/client/range.coax`](../../everglade/client/range.coax). A standalone runnable
+> [`metaverse/everglade/client/mouse.coax`](../../metaverse/everglade/client/mouse.coax),
+> [`metaverse/everglade/client/sight.coax`](../../metaverse/everglade/client/sight.coax), and
+> [`metaverse/everglade/client/range.coax`](../../metaverse/everglade/client/range.coax). A standalone runnable
 > book example remains to be extracted.
 
 This chapter answers the player's question: "Where does my camera point, and
@@ -22,23 +22,23 @@ controls without firing stray arrows.
 - How pointer lock splits mouse input cleanly between camera look and UI clicks.
 - How `E2Mouse` turns right-button hold/release into a smooth bow draw and lets
   left-click cancel a nocked draw instead of firing.
-- How the sight ray (`everglade/client/sight.coax`) projects from the camera
+- How the sight ray (`metaverse/everglade/client/sight.coax`) projects from the camera
   through the crosshair onto terrain, rocks, and creature capsules.
 
 ## What exists today
 
 | Piece | Role | Where |
 | --- | --- | --- |
-| Mouse action state | `E2Mouse` (`BowDraw`, `BowShow`, draw/loose/cancel/cast counters for `e2m_probe`) | [`everglade/client/mouse.coax`](../../everglade/client/mouse.coax) |
-| Aim ray & sight | Resolves crosshair ray against ground, trunks, rocks, and targets | [`everglade/client/sight.coax`](../../everglade/client/sight.coax) |
-| Range & target UI | Distance readout, Archery Range reticle feedback, and target lock cues | [`everglade/client/range.coax`](../../everglade/client/range.coax) |
-| Follow camera | Non-overshooting spring camera stepped after physics | [`metaverse-engine/cam/follow.coax`](../../metaverse-engine/cam/follow.coax) |
+| Mouse action state | `E2Mouse` (`BowDraw`, `BowShow`, draw/loose/cancel/cast counters for `e2m_probe`) | [`metaverse/everglade/client/mouse.coax`](../../metaverse/everglade/client/mouse.coax) |
+| Aim ray & sight | Resolves crosshair ray against ground, trunks, rocks, and targets | [`metaverse/everglade/client/sight.coax`](../../metaverse/everglade/client/sight.coax) |
+| Range & target UI | Distance readout, Archery Range reticle feedback, and target lock cues | [`metaverse/everglade/client/range.coax`](../../metaverse/everglade/client/range.coax) |
+| Follow camera | Non-overshooting spring camera stepped after physics | [`metaverse/engine/cam/follow.coax`](../../metaverse/engine/cam/follow.coax) |
 
 ## The method
 
 ### One state machine for mouse buttons
 
-`everglade/client/mouse.coax` keeps mouse-button interpretation deterministic
+`metaverse/everglade/client/mouse.coax` keeps mouse-button interpretation deterministic
 and testable via `E2Mouse`:
 
 - **Left button (idle):** casts the active hotbar slot (last selected slot,
@@ -46,7 +46,7 @@ and testable via `E2Mouse`:
 - **Right button held:** begins drawing the Longbow (`BowDraw`), raising the
   nocked arrow pose (`BowShow`) and narrowing the crosshair.
 - **Right button released (while drawn):** looses the arrow on the exact frame
-  you let go (`everglade/client/arrows.coax`), incrementing `looses`.
+  you let go (`metaverse/everglade/client/arrows.coax`), incrementing `looses`.
 - **Left button pressed (while drawing):** cancels the draw cleanly (`cancels`
   increments, zero arrow spent, zero spell cast).
 
@@ -71,7 +71,7 @@ Right up:      looses=1  (arrow spawned on release frame along sight ray)
 ## The checks
 
 ```shell
-coax/bin/coax test --library everglade/client/client.coax --only "e2 mouse"
+coax/bin/coax test --library metaverse/everglade/client/client.coax --only "e2 mouse"
 ```
 
 ## What comes next

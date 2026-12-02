@@ -1,12 +1,12 @@
 # 74. Wheels on the ground
 
 > **Status: unimplemented — design draft.** Today
-> [`metaverse-engine/physics/vehicle.coax`](../../metaverse-engine/physics/vehicle.coax) drives Orbit League's
-> cars: one rigid body from [`metaverse-engine/physics/sim/rigid.coax`](../../metaverse-engine/physics/sim/rigid.coax),
+> [`metaverse/engine/physics/vehicle.coax`](../../metaverse/engine/physics/vehicle.coax) drives Orbit League's
+> cars: one rigid body from [`metaverse/engine/physics/sim/rigid.coax`](../../metaverse/engine/physics/sim/rigid.coax),
 > four suspension rays, tyres inside the friction circle, sticky wheels,
 > jumps and dodges, against a list of planes. It is a game-layer module
 > that only Orbit League loads. This chapter plans a vehicle controller on
-> The OpenAgents Metaverse Engine's rigid bodies and queries. Nothing in `metaverse-engine/` runs yet.
+> The OpenAgents Metaverse Engine's rigid bodies and queries. Nothing in `metaverse/engine/` runs yet.
 
 A wheeled vehicle is a rigid body with a few rays and a tyre model. It
 doesn't need a full articulated wheel model to feel right in a game. It
@@ -61,28 +61,28 @@ and the same replay, so a car race replays exactly.
 
 ## What exists today
 
-- [metaverse-engine/physics/vehicle.coax](../../metaverse-engine/physics/vehicle.coax): the controller, with
+- [metaverse/engine/physics/vehicle.coax](../../metaverse/engine/physics/vehicle.coax): the controller, with
   `#test` checks that a roadster settles level, reaches top speed, steers,
   brakes, jumps, dodges, drifts, sticks to a wall when fast and falls off
   when slow, and that the same inputs give the same path bit for bit.
-- [metaverse-engine/physics/sim/contact.coax](../../metaverse-engine/physics/sim/contact.coax) and
-  [metaverse-engine/physics/sim/rigid.coax](../../metaverse-engine/physics/sim/rigid.coax): the chassis box against planes,
+- [metaverse/engine/physics/sim/contact.coax](../../metaverse/engine/physics/sim/contact.coax) and
+  [metaverse/engine/physics/sim/rigid.coax](../../metaverse/engine/physics/sim/rigid.coax): the chassis box against planes,
   and the rigid body.
 - [docs/metaverse/space.md](../../docs/metaverse/space.md): the space primitives
   table that lists the vehicle beside gravity, thrust and orbits.
 
 ## What it builds
 
-- `metaverse-engine/vehicle/wheel.coax`: suspension rays, tyres and the friction
+- `metaverse/engine/vehicle/wheel.coax`: suspension rays, tyres and the friction
   circle over the Metaverse Engine's queries and rigid bodies.
-- `metaverse-engine/vehicle/control.coax`: steering, handbrake, stick, air control,
+- `metaverse/engine/vehicle/control.coax`: steering, handbrake, stick, air control,
   jumps and dodges as declared game rules.
 
 ## Acceptance checks and oracles
 
 The chapter is done when:
 
-- Every `#test` in today's `metaverse-engine/physics/vehicle.coax` passes against the Metaverse Engine
+- Every `#test` in today's `metaverse/engine/physics/vehicle.coax` passes against the Metaverse Engine
   modules.
 - A car on a heightfield ground and on a box arena takes its wheel contacts
   from the shared query module, with the same answers the character gets.

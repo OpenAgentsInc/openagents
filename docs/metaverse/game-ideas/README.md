@@ -23,19 +23,19 @@ roadsters, not a carmaker's.
 Three of the needs show up in more than one game, so they are worth doing
 once, in the engine, before any of the three:
 
-1. **Fast multiplayer.** The rooms we have (`apps/metaverse-web/room.coax`,
+1. **Fast multiplayer.** The rooms we have (`metaverse/web/room.coax`,
    `coax/web/api/room.c`) post where you are a few times a second over HTTP.
    That is enough for walking together on the Grid. Orbit League needs 60
    updates a second with prediction and rollback, and Belt 2200 needs
    deterministic lockstep. Both need a WebSocket room service with an
    authoritative tick.
-2. **Contacts in the rigid-body solver.** `metaverse-engine/physics/sim/rigid.coax` steps bodies in
+2. **Contacts in the rigid-body solver.** `metaverse/engine/physics/sim/rigid.coax` steps bodies in
    f64 with quaternion attitude and RK4 rotation, but has no contacts or
    joints. Car-on-ball, car-on-wall and ship-on-ship all need collision
    detection and impulse response.
 3. **Many units, cheaply.** The Dead Gears entity system
-   (`metaverse/deadgears/ecs.coax`) and Everglade's level of detail
-   (`apps/metaverse-web/old/v1/everglade-lod.coax`) are the start. Belt 2200 and
+   (`metaverse/worlds/deadgears/ecs.coax`) and Everglade's level of detail
+   (`metaverse/web/old/v1/everglade-lod.coax`) are the start. Belt 2200 and
    Hold the Stair both want hundreds to low thousands of moving things on a
    phone at 60 FPS: instanced drawing, simulation off the main thread, and
    spatial queries.

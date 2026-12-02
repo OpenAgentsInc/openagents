@@ -48,7 +48,7 @@ ENV COAX=/opt/openagents/coax/bin/coax COAX_TOOL_CACHE=0 COAXIAL_TOOLCHAIN=/opt/
 # script compiled through the whole job as a smoke. The build has a network, so this one run is unboxed.
 WORKDIR /opt/openagents
 RUN coax/web/script-job.sh --warm \
- && OA_SCRIPT_JOB_SANDBOX=off coax/web/script-job.sh metaverse-engine/script/examples/pacer.coax pacer /tmp/smoke \
+ && OA_SCRIPT_JOB_SANDBOX=off coax/web/script-job.sh metaverse/engine/script/examples/pacer.coax pacer /tmp/smoke \
  && test -s /tmp/smoke/pacer.wasm && test -s /tmp/smoke/pacer.json && rm -rf /tmp/smoke /root/.cache
 USER nobody
 CMD ["oa-script-job"]

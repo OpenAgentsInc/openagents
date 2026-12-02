@@ -252,7 +252,7 @@ describe("HUD Monochrome Tokens & Cut-Corner Geometry (hud-frame.coax parity)", 
   })
 
   it("matches exact 6-edge hudFramePoint, hudFrameArm, cuts, and hudSegmentCount math", () => {
-    // Exact assertions from metaverse-engine/ui/hud-frame.coax:15-23
+    // Exact assertions from metaverse/engine/ui/hud-frame.coax:15-23
     const a = hudFramePoint(0, 0, 100, 40, 7, 0)
     const b = hudFramePoint(0, 0, 100, 40, 7, 6)
     expect(a).toEqual(b)
@@ -289,7 +289,7 @@ describe("HUD Monochrome Tokens & Cut-Corner Geometry (hud-frame.coax parity)", 
     expect(hudCut("panel")).toBe(10)
     expect(hudCut("card")).toBe(12)
 
-    // Exact hud_segment parity (metaverse-engine/ui/hud.coax:89-94)
+    // Exact hud_segment parity (metaverse/engine/ui/hud.coax:89-94)
     expect(hudSegmentCount(0, 20)).toBe(0)
     expect(hudSegmentCount(1, 20)).toBe(20)
     expect(hudSegmentCount(0.499, 20)).toBe(9)

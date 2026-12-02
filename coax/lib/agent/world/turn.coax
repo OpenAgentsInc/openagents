@@ -81,11 +81,11 @@ WT_LISTS :: 4;         // lists of switches a turn lists (editor.model.v1 EM_LIS
 WT_SWS :: 96;          // their rows, in all (EM_SWITCHES)
 WT_TABLE :: 32;        // bytes in a list's table (world.edit.v1 WE_NAME)
 WT_LABEL :: 48;        // bytes in a row's name or a list's title
-WT_ASKS :: 24;         // asks a turn lists (metaverse/edit/edit.coax REDIT_ASKS)
+WT_ASKS :: 24;         // asks a turn lists (metaverse/worlds/edit/edit.coax REDIT_ASKS)
 WT_QWORDS :: 120;        // bytes of an ask's words as the turn has them
 WP_WORDS :: 200;       // bytes of a step's words (an ask, a revision, a question)
 WT_STATE :: [3] string.["applied", "waiting", "removing"];
-// The editor's panes a `show` step opens (metaverse-engine/editor/shell.coax), as the model names them.
+// The editor's panes a `show` step opens (metaverse/engine/editor/shell.coax), as the model names them.
 WT_PANES :: 5;
 WT_PANE :: [WT_PANES] string.["files", "scripts", "code", "revisions", "assets"];
 WC_URL :: 200;         // bytes in a card's picture's address

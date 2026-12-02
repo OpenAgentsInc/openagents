@@ -1,5 +1,5 @@
 // The character record's route in Coax (#13290, AAA P4.1; docs/protocol/everglade-character-v1.md):
-// what player.c asks the record's rules. The rules are everglade/model/character.coax's; this file
+// what player.c asks the record's rules. The rules are metaverse/everglade/model/character.coax's; this file
 // names them for C. player.c reads the facts under the database's locks (migrations/0169_characters.sql)
 // and stores what these answers say; the database decides nothing.
 //   the seat ticket   room_ticket keeps and signs the record: character_ticket brings the stored record
@@ -9,12 +9,12 @@
 //                     character_xp, character_floor).
 //   a checkpoint      an accepted capture's XP goes through the record's write rule (character_checkpoint).
 //   a level-up        when a stored record's level rises, its event's row goes in the characters' outbox in the
-//                     same transaction (player.c character_outbox; everglade/model/events.coax ev_levelled, #13319).
+//                     same transaction (player.c character_outbox; metaverse/everglade/model/events.coax ev_levelled, #13319).
 //   coax/bin/coax test coax/web/api/character-policy.coax --library
 //   coax/bin/coax mutate coax/web/api/character-policy.coax --library --root-only
 #authority;
-#load "../../../everglade/model/character.coax";
-#load "../../../everglade/model/events.coax";   // the characters' domain events and their one codec (#13319)
+#load "../../../metaverse/everglade/model/character.coax";
+#load "../../../metaverse/everglade/model/events.coax";   // the characters' domain events and their one codec (#13319)
 
 // The record to keep and sign at a seat ticket, into out ("" when it can't be kept: the stored body or
 // the facts break the record's rules). kept: the stored record's text, or "" for none (a new record for

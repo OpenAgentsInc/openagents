@@ -2,12 +2,12 @@
 // holds answers to GET /api/playtest/rooms/SLUG from both writers, a room server (rows whose "fn" is
 // rm_rooms: a --dev room's bytes) and the API (rows of rooms_route: SQL's bytes). For each
 //   - room answer: its members are read and it is written again through
-//     metaverse-engine/net/rooms-list.coax, the one codec, for the same bytes;
+//     metaverse/engine/net/rooms-list.coax, the one codec, for the same bytes;
 //   - answer of either writer: the codec's reader gives the "join" the answer names.
 // The members' names are held to the RoomsList message by coax/web/api/routes-goldens.coax.
 //   coax/web/tool.sh coax/web/room/rooms-list-profile.coax [proto/verse/api-routes-v1alpha1.json]
 #import "Basic";
-#load "../../../metaverse-engine/net/rooms-list.coax";
+#load "../../../metaverse/engine/net/rooms-list.coax";
 #load "../../lib/json/json.coax";
 #load "../../lib/sys/tool.coax";
 #load "../../lib/sys/args.coax";

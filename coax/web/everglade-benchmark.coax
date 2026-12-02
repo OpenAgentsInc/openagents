@@ -2,7 +2,7 @@
 #import "Basic";
 #load "../lib/net/cdp.coax";
 #load "everglade-benchmark-fixture.coax";
-#load "../../everglade/shared/everglade-wire.coax";
+#load "../../metaverse/everglade/shared/everglade-wire.coax";
 eb_spawn :: (argv:[]string)->int {
   p:=proc_new();if p<0{return -1;}for a:argv {if !proc_arg(p,a){_:=proc_release(p);return -1;}}
   if proc_start(p)!=0 {_:=proc_release(p);return -1;}return p;
@@ -99,7 +99,7 @@ tool_main :: ()->int #export_c #effects(all) {
   room:=-1;if mode!="chrome" {room=eb_spawn(room_args[0..<(ifx mode=="record" then 7 else 8)]);if room<0{return 1;}}defer {eb_stop(room);}
   if mode=="api" {proc_sleep(1000);return ifx eb_api(port,dir) then 0 else 1;}
   listen:[1]EbBuf;eb_add(listen[..],"127.0.0.1:");eb_add(listen[..],page_port);
-  serve_args:=[10]string.["coax/web/serve.sh","apps/metaverse-web","--listen",eb_s(listen[..]),"--api",room_port,"--static","--cache","0",""];
+  serve_args:=[10]string.["coax/web/serve.sh","metaverse/web","--listen",eb_s(listen[..]),"--api",room_port,"--static","--cache","0",""];
   server:=eb_spawn(serve_args[0..<9]);if server<0 {return 1;}defer {eb_stop(server);}
   proc_sleep(1200);
   if mode=="record" {
@@ -117,8 +117,8 @@ tool_main :: ()->int #export_c #effects(all) {
   if mode=="chrome" {
     // Browser transport replays the same bytes the native host reads from raid.wire.
     inject[0].n=0;eb_add(inject[..],"globalThis.coaxialBenchmarkOptions={mode:'replay',fixture:'/build/bench/raid.json',timestamps:");eb_add(inject[..],ifx args_has(args[..],"--no-timestamps") then "false" else "true");eb_add(inject[..],"};\n");
-    ok=fs_mkdir("apps/metaverse-web/build/bench");if !ok || !eb_copy(fixture,"apps/metaverse-web/build/bench/raid.json") {return 1;}
-    api_path:[4096]u8;if !eb_copy(fs_join(dir,"api.json",api_path[..]),"apps/metaverse-web/build/bench/api.json"){return 1;}
+    ok=fs_mkdir("metaverse/web/build/bench");if !ok || !eb_copy(fixture,"metaverse/web/build/bench/raid.json") {return 1;}
+    api_path:[4096]u8;if !eb_copy(fs_join(dir,"api.json",api_path[..]),"metaverse/web/build/bench/api.json"){return 1;}
   }
   eb_add(inject[..],cast(string)script[0..<sn]);
   launched_at:=proc_now_ms();c:[1]Cdp;if !cdp_launch(c[..],1280,720,"coax-everglade-bench-") {return 1;}defer {cdp_close(c[..]);}

@@ -14,7 +14,7 @@ When steps 3 and 4 land: the phone-QR and words-account routes in
 `/api/playtest/join` email, the `auth.identities`, `auth.sessions` and
 `auth.workos_states` tables and the `/api/auth/v2/*` routes in `access.c`
 (including the WorkOS start and callback), `coax/lib/nostr/weblogin.coax`,
-and the `/login` page in `apps/metaverse-web/private.coax`. The
+and the `/login` page in `metaverse/web/private.coax`. The
 `/signin`, `/logout` and `/signup` redirects to `/login` stay.
 
 ## Steps

@@ -535,8 +535,8 @@
         "cpu"
       ],
       "adopted_by": [
-        "everglade/npc/guard-decision.coax",
-        "everglade/npc/guard-guide-session.coax"
+        "metaverse/everglade/npc/guard-decision.coax",
+        "metaverse/everglade/npc/guard-guide-session.coax"
       ]
     },
     {
@@ -549,13 +549,13 @@
         28
       ],
       "source": [
-        "everglade/npc/guard-decision.coax"
+        "metaverse/everglade/npc/guard-decision.coax"
       ],
       "qualified_targets": [
         "cpu"
       ],
       "adopted_by": [
-        "everglade/npc/guard-guide-policy.coax"
+        "metaverse/everglade/npc/guard-guide-policy.coax"
       ]
     },
     {
@@ -569,7 +569,7 @@
       ],
       "source": [
         "psionic/examples/guard-evaluation.coax",
-        "everglade/npc/guard-evaluation.coax"
+        "metaverse/everglade/npc/guard-evaluation.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -588,13 +588,13 @@
       ],
       "source": [
         "psionic/examples/guard-directions.coax",
-        "everglade/npc/guard-guide.coax"
+        "metaverse/everglade/npc/guard-guide.coax"
       ],
       "qualified_targets": [
         "cpu"
       ],
       "adopted_by": [
-        "everglade/npc/guard-guide-session.coax"
+        "metaverse/everglade/npc/guard-guide-session.coax"
       ]
     },
     {
@@ -608,9 +608,9 @@
       ],
       "source": [
         "psionic/examples/guard-gives-directions.coax",
-        "everglade/npc/guard-guide-policy.coax",
-        "everglade/npc/guard-guide-game.coax",
-        "everglade/npc/guard-guide-session.coax"
+        "metaverse/everglade/npc/guard-guide-policy.coax",
+        "metaverse/everglade/npc/guard-guide-game.coax",
+        "metaverse/everglade/npc/guard-guide-session.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -3495,7 +3495,7 @@
         "psionic/lib/motionbricks.coax",
         "psionic/lib/motion-token.coax",
         "psionic/lib/pose.coax",
-        "metaverse/cast.coax"
+        "metaverse/worlds/cast.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -4141,7 +4141,7 @@
         "psionic/examples/panda-supervisor.coax",
         "psionic/examples/step-clock.coax",
         "psionic/lib/physics/oscillator-replay.coax",
-        "metaverse-engine/cam/spacecam.coax",
+        "metaverse/engine/cam/spacecam.coax",
         "psionic/tests/robotics/panda-query-runtime.coax",
         "psionic/tests/robotics/panda-query-runtime-assets.coax",
         "psionic/tests/robotics/panda-query-runtime-hash.coax",
@@ -6009,8 +6009,8 @@
         "psionic/tools/villain-report.coax",
         "psionic/tools/check-villain.coax",
         "psionic/tests/metaverse_villain_oracle.py",
-        "metaverse/characters/veyr.coax",
-        "metaverse/characters/veyr-v2.coax"
+        "metaverse/worlds/characters/veyr.coax",
+        "metaverse/worlds/characters/veyr-v2.coax"
       ],
       "qualified_targets": [
         "cpu"

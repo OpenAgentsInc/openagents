@@ -32,7 +32,7 @@
       "evidence": [
         {
           "path": "coax/tests/generics.py",
-          "sha256": "42791f7280c8c2082c7a88168c5376ce03d8186b18a9ce98ea005ba20b8ef3c7"
+          "sha256": "a1a206583015ec66308f51e025a5e6ce4a2a18a776f5e016d091fe8d86f855b3"
         }
       ]
     },
@@ -100,7 +100,7 @@
       "evidence": [
         {
           "path": "coax/tests/modules.py",
-          "sha256": "269e6c1fa65b7e8a51b87db577565765979adb951d1c94d516730b33334bc3e9"
+          "sha256": "13aea3803709f1c8a62e3544fd66c9831c3c2da5221d493f3050f640ab2b0535"
         }
       ]
     },
@@ -286,7 +286,7 @@
     {
       "id": "psionic.language.current",
       "document": "books/psionic/PLAN.md",
-      "scope": "Current shared compiler and bounded Psionic consumers, including nominal/formal scalar units and initial concrete native-C affine point/vector types; full transforms, compiler clocks, other targets and full robot migrations remain separate. Reviewed after #12867: Metal graphics emission is a graphics path and does not qualify Psionic Metal or WebGPU compute beyond the bounded kernels named. Reviewed for #12949: caf5c6c80b adds scoped Mac host acceptance without widening compute qualification; 199402193d removes only a worker-notice workaround from the unchanged spatial oracle. Reviewed for #13134: 6adbb76c82's WGSL compute entries serve the engine's GPU cull only and qualify no Psionic browser compute; cdf2eedd13 adds checks only. Reviewed for #13516: target.browser is renamed \"Coax Native Web browser path\" and its meaning names the browser's DOM for text surfaces; no compute, layout or target qualification changes. Reviewed for #13451: typed uniform blocks are a WGSL graphics binding form and qualify no Psionic compute. Reviewed again for #13451: nested typed blocks and arrays of vec4s are the same graphics binding form; no compute qualification. Reviewed for #13541/#13551: dba31bf6e7 moves EnvBlock's file to metaverse-engine/render/shade/env-block.coax in native-gpu.md; a path change only, no compute qualification. Reviewed for #13539/#13561/#13569: e16e4a8fce makes `coax wgsl` copy a parameter the body only reads into a let rather than a variable (NVIDIA pipeline build time); emitted graphics code only, no compute qualification. 4b10cf1e74 drops the removed Nights from native-gpu.md's list of glade_frame readers; no capability change. Reviewed for #14155: symbolic index classification and 40-bit magic div/mod lowering populate reserved TiLaunch.meta[52..62] and TgIndexCache without widening target or compute qualification. Reviewed for Psionic Cloud TPU Milestone 1: adding TiPlacement.tpu (tag 4) and TdDevice.tpu (tag 3) extends placement tags while refusing live TPU runtime calls with absent/PT_ABSENT until hardware qualification.",
+      "scope": "Current shared compiler and bounded Psionic consumers, including nominal/formal scalar units and initial concrete native-C affine point/vector types; full transforms, compiler clocks, other targets and full robot migrations remain separate. Reviewed after #12867: Metal graphics emission is a graphics path and does not qualify Psionic Metal or WebGPU compute beyond the bounded kernels named. Reviewed for #12949: caf5c6c80b adds scoped Mac host acceptance without widening compute qualification; 199402193d removes only a worker-notice workaround from the unchanged spatial oracle. Reviewed for #13134: 6adbb76c82's WGSL compute entries serve the engine's GPU cull only and qualify no Psionic browser compute; cdf2eedd13 adds checks only. Reviewed for #13516: target.browser is renamed \"Coax Native Web browser path\" and its meaning names the browser's DOM for text surfaces; no compute, layout or target qualification changes. Reviewed for #13451: typed uniform blocks are a WGSL graphics binding form and qualify no Psionic compute. Reviewed again for #13451: nested typed blocks and arrays of vec4s are the same graphics binding form; no compute qualification. Reviewed for #13541/#13551: dba31bf6e7 moves EnvBlock's file to metaverse/engine/render/shade/env-block.coax in native-gpu.md; a path change only, no compute qualification. Reviewed for #13539/#13561/#13569: e16e4a8fce makes `coax wgsl` copy a parameter the body only reads into a let rather than a variable (NVIDIA pipeline build time); emitted graphics code only, no compute qualification. 4b10cf1e74 drops the removed Nights from native-gpu.md's list of glade_frame readers; no capability change. Reviewed for #14155: symbolic index classification and 40-bit magic div/mod lowering populate reserved TiLaunch.meta[52..62] and TgIndexCache without widening target or compute qualification. Reviewed for Psionic Cloud TPU Milestone 1: adding TiPlacement.tpu (tag 4) and TdDevice.tpu (tag 3) extends placement tags while refusing live TPU runtime calls with absent/PT_ABSENT until hardware qualification.",
       "text_sha256": "42dc493193b9b0ccfddede95521abe76bbf3132d6c564536a20e3cf087df9e58",
       "features": [
         {
@@ -353,11 +353,11 @@
         },
         {
           "path": "docs/metaverse/native-gpu.md",
-          "sha256": "84d901558bcc1f63bd3a68410ca8c905a3aa54354de23b2ee6efda20dfa98b1f"
+          "sha256": "453f476d30929f696575c8531fb6f32fa5e8cf9688a91f988e181ac6f452b44c"
         },
         {
           "path": "coax/QUANTITIES.md",
-          "sha256": "9d25c02d333ba2c2861bcb5288cf4d2c8f130f0d371bf0d8843dbb76d3682dfb"
+          "sha256": "3fa870235d81efe6c015b4be22fa8c75d79b52502ed872a711ab3df86230b6a5"
         },
         {
           "path": "coax/lib/quantity.coax",
@@ -385,7 +385,7 @@
         },
         {
           "path": "coax/SPATIAL.md",
-          "sha256": "bc830092a2a73144c191792391c4cb18ebf1e66a50030ddc85a67d61bf05a549"
+          "sha256": "85f7102a2d0c0f82fee2adc658790f68acc75302b21a3d62e0dfc06764125bf9"
         },
         {
           "path": "coax/tests/spatial.py",
@@ -442,7 +442,7 @@
     {
       "id": "coax.wgsl.current",
       "document": "books/coax/ch17-gpu.md",
-      "scope": "Bounded direct WGSL graphics emission and the named Everglade source consumer; planned shader syntax, general layouts and Psionic browser compute remain separate. Reviewed after #12867: `coax metal --vertex/--fragment` adds a separate Metal graphics writer over the same checked tree; the WGSL path and its refusals are unchanged. Reviewed for #12949: caf5c6c80b adds scoped Mac host acceptance without widening compute qualification; 199402193d removes only a worker-notice workaround from the unchanged spatial oracle. Reviewed for #13134: 6adbb76c82 adds bounded `coax wgsl --computes` entries with `atomic` storage bindings for the engine's GPU cluster cull (metaverse-engine/render/geometry/cull.coax); Psionic browser compute remains separate. cdf2eedd13 adds checks only; 4c7669373d and c50fcbbf15 change Everglade's bindings for one zone and sun-shadow atlas tiles. Reviewed for #13516: target.browser is renamed \"Coax Native Web browser path\" and its meaning names the browser's DOM for text surfaces; no compute, layout or target qualification changes. Reviewed for #13451: `coax wgsl` adds typed uniform blocks (`uniform` with no count for a []STRUCT of vec4s and f32s in fours, read at u[0]); Metal and SPIR-V gain checks only, and no page uses the form yet. Reviewed again for #13451: a typed block may nest typed blocks and fixed arrays of vec4s or of blocks at 16-byte offsets (Metal and SPIR-V gain checks only), and Everglade II's shaders read their uniforms as one (E2U). Reviewed for #13541/#13551: dba31bf6e7 moves EnvBlock's file to metaverse-engine/render/shade/env-block.coax in native-gpu.md; a path change only, no compute qualification. Reviewed for #13539/#13561/#13569: e16e4a8fce makes `coax wgsl` copy a parameter the body only reads into a let rather than a variable (NVIDIA pipeline build time); emitted graphics code only, no compute qualification. 4b10cf1e74 drops the removed Nights from native-gpu.md's list of glade_frame readers; no capability change. Reviewed for #13653: 3c833c3088 lets `coax wgsl --strip` take a comma list of prefixes (the first that fits); entry naming only, no compute, layout or target qualification change.",
+      "scope": "Bounded direct WGSL graphics emission and the named Everglade source consumer; planned shader syntax, general layouts and Psionic browser compute remain separate. Reviewed after #12867: `coax metal --vertex/--fragment` adds a separate Metal graphics writer over the same checked tree; the WGSL path and its refusals are unchanged. Reviewed for #12949: caf5c6c80b adds scoped Mac host acceptance without widening compute qualification; 199402193d removes only a worker-notice workaround from the unchanged spatial oracle. Reviewed for #13134: 6adbb76c82 adds bounded `coax wgsl --computes` entries with `atomic` storage bindings for the engine's GPU cluster cull (metaverse/engine/render/geometry/cull.coax); Psionic browser compute remains separate. cdf2eedd13 adds checks only; 4c7669373d and c50fcbbf15 change Everglade's bindings for one zone and sun-shadow atlas tiles. Reviewed for #13516: target.browser is renamed \"Coax Native Web browser path\" and its meaning names the browser's DOM for text surfaces; no compute, layout or target qualification changes. Reviewed for #13451: `coax wgsl` adds typed uniform blocks (`uniform` with no count for a []STRUCT of vec4s and f32s in fours, read at u[0]); Metal and SPIR-V gain checks only, and no page uses the form yet. Reviewed again for #13451: a typed block may nest typed blocks and fixed arrays of vec4s or of blocks at 16-byte offsets (Metal and SPIR-V gain checks only), and Everglade II's shaders read their uniforms as one (E2U). Reviewed for #13541/#13551: dba31bf6e7 moves EnvBlock's file to metaverse/engine/render/shade/env-block.coax in native-gpu.md; a path change only, no compute qualification. Reviewed for #13539/#13561/#13569: e16e4a8fce makes `coax wgsl` copy a parameter the body only reads into a let rather than a variable (NVIDIA pipeline build time); emitted graphics code only, no compute qualification. 4b10cf1e74 drops the removed Nights from native-gpu.md's list of glade_frame readers; no capability change. Reviewed for #13653: 3c833c3088 lets `coax wgsl --strip` take a comma list of prefixes (the first that fits); entry naming only, no compute, layout or target qualification change.",
       "text_sha256": "26cb4e15d443e7465e3ad02f44e11a379f8f2a3c1c7934e2f08075fa8ff3254d",
       "features": [
         {
@@ -461,23 +461,23 @@
         },
         {
           "path": "docs/metaverse/native-gpu.md",
-          "sha256": "84d901558bcc1f63bd3a68410ca8c905a3aa54354de23b2ee6efda20dfa98b1f"
+          "sha256": "453f476d30929f696575c8531fb6f32fa5e8cf9688a91f988e181ac6f452b44c"
         },
         {
-          "path": "apps/metaverse-web/gpu/everglade-v1/gpu.module",
-          "sha256": "d0b0bbfa8c48f3d08ace4bed4fbd75f60be3398505391852e9f6af34625035c8"
+          "path": "metaverse/web/gpu/everglade-v1/gpu.module",
+          "sha256": "9e377678c078343bebef6c77c4e18e360edcd389e6d91775f2a75f224907e8e9"
         },
         {
-          "path": "apps/metaverse-web/gpu/everglade-v1/gpu.bindings",
-          "sha256": "c6a4e2b2e4c50a8d97d06d6a29f32443a480945742e34f91815df8574831634d"
+          "path": "metaverse/web/gpu/everglade-v1/gpu.bindings",
+          "sha256": "65a81459c3f9aa1fd5c2289290c630678fa1493d9a96208d2e84dad63a4322c2"
         },
         {
-          "path": "apps/metaverse-web/gpu/everglade-v1/gpu-fx.module",
-          "sha256": "ed161921e97ed28fc77a699e998e876ed0a9351fee48467c986f007cff93ab72"
+          "path": "metaverse/web/gpu/everglade-v1/gpu-fx.module",
+          "sha256": "2822f9a46bb1fa1ba7c2103fa4d14a47cbf04426f9a6e5539750ad66c4591a8e"
         },
         {
-          "path": "apps/metaverse-web/gpu/everglade-v1/gpu-fx.bindings",
-          "sha256": "97fb7e15731691b2ef4a6c72328a25c57b7ae9b2fb7f75a25ebf8e53134b7b08"
+          "path": "metaverse/web/gpu/everglade-v1/gpu-fx.bindings",
+          "sha256": "0932d8deba64a9059200d941256fbfc997e56d55b1688e52f87cb07e63eeb23b"
         }
       ]
     },

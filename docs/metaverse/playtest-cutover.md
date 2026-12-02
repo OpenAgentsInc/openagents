@@ -1,4 +1,4 @@
-History: finished cutover runbook (switched 2026-10-29); see [everglade/ARCHITECTURE.md](../../everglade/ARCHITECTURE.md).
+History: finished cutover runbook (switched 2026-10-29); see [metaverse/everglade/ARCHITECTURE.md](../../metaverse/everglade/ARCHITECTURE.md).
 
 # Switching playtest.openagents.com to openagents.com
 

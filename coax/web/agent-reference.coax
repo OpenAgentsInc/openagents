@@ -1,6 +1,6 @@
 // The version-matched reference for agents (GitHub #13430; docs/research/spawn-what-to-adapt.md, N2):
 // for each realm with a row in the authority table, one generated file,
-// apps/metaverse-web/realms/PAGE/llms.txt, served at /worlds/PAGE/llms.txt beside the page it
+// metaverse/web/realms/PAGE/llms.txt, served at /worlds/PAGE/llms.txt beside the page it
 // describes and linked from the site's llms.txt. It says what an agent needs to work on that
 // realm at this build and nothing about any other: the wire version and the engine, rules and
 // content pins, the content tables' schemas, the wire and stored shapes the realm's contexts own,
@@ -21,9 +21,9 @@
 #load "../lib/sys/fs.coax";
 #load "../lib/json/json.coax";
 #load "../lib/crypto/sha256-memory.coax";
-#load "../../metaverse-engine/agent/why.coax";
-#load "../../metaverse-engine/editor/authority.coax";
-#load "../../metaverse-engine/content/tables.coax";   // the content format's id is its codec's (CT_MAGIC)
+#load "../../metaverse/engine/agent/why.coax";
+#load "../../metaverse/engine/editor/authority.coax";
+#load "../../metaverse/engine/content/tables.coax";   // the content format's id is its codec's (CT_MAGIC)
 
 AR_OUT :: 262144;       // one reference, in bytes
 AR_FILE :: 4194304;     // the largest source read (proto/registry.json)
@@ -31,7 +31,7 @@ AR_OWNERS :: 8;
 
 // A limit: the constant NAME in FILE, and what it bounds.
 ArLimit :: struct { file: string; name: string; what: string; }
-// A realm's reference: its page under apps/metaverse-web/realms/, its row in the authority table,
+// A realm's reference: its page under metaverse/web/realms/, its row in the authority table,
 // its content document, whether it speaks the room wire, the folders whose shapes it uses and its limits.
 ArRealm :: struct {
   page: string; title: string; authority: string; app: string; content: string; wire: bool;
@@ -40,12 +40,12 @@ ArRealm :: struct {
   roots: [AR_OWNERS] string; root_n: int;     // a registry row is the realm's when its codec or one of its files is under one of these
   limits: [16] ArLimit; limit_n: int;
 }
-AR_WIRE :: "everglade/shared/everglade-wire.coax";
+AR_WIRE :: "metaverse/everglade/shared/everglade-wire.coax";
 AR_REGISTRY :: "proto/registry.json";
 AR_DIAGNOSTICS :: "proto/verse/engine-diagnostics-v1.json";
 AR_CLAIMS :: "books/coax/capability-claims.json";
 AR_STATUS :: "coax/release-status.json";
-AR_SITE :: "apps/metaverse-web/llms.txt";
+AR_SITE :: "metaverse/web/llms.txt";
 AR_COMMANDS :: "apps/cli/commands.coax";   // the realm command table: its world rows are listed
 AR_PAGES :: [2] string.["splice-bots", "everglade2"];
 
@@ -53,13 +53,13 @@ ar_limit :: (r: [] ArRealm, file: string, name: string, what: string) { r[0].lim
 ar_root :: (r: [] ArRealm, path: string) { r[0].roots[r[0].root_n] = path; r[0].root_n += 1; }
 // The limits every realm on the engine has.
 ar_engine_limits :: (r: [] ArRealm) {
-  ar_limit(r, "metaverse-engine/content/tables.coax", "CT_BODY", "bytes in a content document");
-  ar_limit(r, "metaverse-engine/content/tables.coax", "CT_TABLES", "tables in a content document");
-  ar_limit(r, "metaverse-engine/content/tables.coax", "CT_COLS", "columns in a table, its id among them");
-  ar_limit(r, "metaverse-engine/content/tables.coax", "CT_ROWS", "rows in a content document");
-  ar_limit(r, "metaverse-engine/content/tables.coax", "CT_NAME", "bytes in a document's, a table's or a column's name");
-  ar_limit(r, "metaverse-engine/agent/drive.coax", "DRV_ENTS", "entities the driver's tree lists in a frame");
-  ar_limit(r, "metaverse-engine/ui/trace.coax", "UIT_MAX", "HUD widgets the layout trace keeps in a frame");
+  ar_limit(r, "metaverse/engine/content/tables.coax", "CT_BODY", "bytes in a content document");
+  ar_limit(r, "metaverse/engine/content/tables.coax", "CT_TABLES", "tables in a content document");
+  ar_limit(r, "metaverse/engine/content/tables.coax", "CT_COLS", "columns in a table, its id among them");
+  ar_limit(r, "metaverse/engine/content/tables.coax", "CT_ROWS", "rows in a content document");
+  ar_limit(r, "metaverse/engine/content/tables.coax", "CT_NAME", "bytes in a document's, a table's or a column's name");
+  ar_limit(r, "metaverse/engine/agent/drive.coax", "DRV_ENTS", "entities the driver's tree lists in a frame");
+  ar_limit(r, "metaverse/engine/ui/trace.coax", "UIT_MAX", "HUD widgets the layout trace keeps in a frame");
 }
 // The rows of the realm command table whose route is the world's, as table lines: `openagents realm USAGE` and the help. How many.
 ar_world_rows :: (o: [] Ar, text: string) -> int {
@@ -97,24 +97,24 @@ ar_lit :: (o: [] Ar, raw: string) {
 ar_realm :: (page: string, r: [] ArRealm) -> bool {
   none: ArRealm; r[0] = none;
   if page == "splice-bots" {
-    r[0].page = "splice-bots"; r[0].title = "Splice Bots"; r[0].authority = "splice-bots"; r[0].app = "splice-bots"; r[0].content = "metaverse/splice-bots/content/splice.content";
-    r[0].code = "metaverse/splice-bots/"; r[0].world = true;
-    ar_root(r, "metaverse/splice-bots/"); ar_root(r, "metaverse-engine/content/"); ar_root(r, "metaverse-engine/editor/edit.coax"); ar_root(r, "metaverse-engine/editor/doc.coax"); ar_root(r, "metaverse-engine/agent/");
-    ar_limit(r, "metaverse/splice-bots/layer.coax", "SL_CAP", "entities in the World of colliders, placed pieces among them");
-    ar_limit(r, "metaverse/splice-bots/layer.coax", "SL_ITEMS", "placed pieces the edit layer holds");
-    ar_limit(r, "metaverse/splice-bots/layer.coax", "SL_STEPS", "steps the edit layer's undo keeps");
-    ar_limit(r, "metaverse/splice-bots/layer.coax", "SL_NEAR", "entities one collision question looks at");
-    ar_limit(r, "metaverse/splice-bots/content.coax", "SC_PIECE_MAX", "kinds of piece in the pieces table");
+    r[0].page = "splice-bots"; r[0].title = "Splice Bots"; r[0].authority = "splice-bots"; r[0].app = "splice-bots"; r[0].content = "metaverse/worlds/splice-bots/content/splice.content";
+    r[0].code = "metaverse/worlds/splice-bots/"; r[0].world = true;
+    ar_root(r, "metaverse/worlds/splice-bots/"); ar_root(r, "metaverse/engine/content/"); ar_root(r, "metaverse/engine/editor/edit.coax"); ar_root(r, "metaverse/engine/editor/doc.coax"); ar_root(r, "metaverse/engine/agent/");
+    ar_limit(r, "metaverse/worlds/splice-bots/layer.coax", "SL_CAP", "entities in the World of colliders, placed pieces among them");
+    ar_limit(r, "metaverse/worlds/splice-bots/layer.coax", "SL_ITEMS", "placed pieces the edit layer holds");
+    ar_limit(r, "metaverse/worlds/splice-bots/layer.coax", "SL_STEPS", "steps the edit layer's undo keeps");
+    ar_limit(r, "metaverse/worlds/splice-bots/layer.coax", "SL_NEAR", "entities one collision question looks at");
+    ar_limit(r, "metaverse/worlds/splice-bots/content.coax", "SC_PIECE_MAX", "kinds of piece in the pieces table");
     ar_engine_limits(r);
     return true;
   }
   if page == "everglade2" {
-    r[0].page = "everglade2"; r[0].title = "Everglade"; r[0].authority = "everglade"; r[0].app = "everglade2"; r[0].content = "everglade/content/everglade.content"; r[0].wire = true;
-    ar_root(r, "everglade/"); ar_root(r, "coax/web/room/"); ar_root(r, "metaverse-engine/content/"); ar_root(r, "metaverse-engine/session/"); ar_root(r, "metaverse-engine/net/"); ar_root(r, "metaverse-engine/agent/");
+    r[0].page = "everglade2"; r[0].title = "Everglade"; r[0].authority = "everglade"; r[0].app = "everglade2"; r[0].content = "metaverse/everglade/content/everglade.content"; r[0].wire = true;
+    ar_root(r, "metaverse/everglade/"); ar_root(r, "coax/web/room/"); ar_root(r, "metaverse/engine/content/"); ar_root(r, "metaverse/engine/session/"); ar_root(r, "metaverse/engine/net/"); ar_root(r, "metaverse/engine/agent/");
     ar_limit(r, AR_WIRE, "WIRE_SEATS", "players in one room");
     ar_limit(r, AR_WIRE, "WIRE_FRAME", "bytes in a frame a page sends");
     ar_limit(r, AR_WIRE, "WIRE_SERVER_FRAME", "bytes in a frame a room sends");
-    ar_limit(r, "metaverse-engine/session/ledger.coax", "LEDGER_KEEP", "ms the item ledger remembers an operation id");
+    ar_limit(r, "metaverse/engine/session/ledger.coax", "LEDGER_KEEP", "ms the item ledger remembers an operation id");
     ar_engine_limits(r);
     return true;
   }
@@ -244,18 +244,18 @@ ar_write :: (r: [] ArRealm, o: [] Ar, buf: [] u8) -> string {
   // ---- the build
   ar_s(o, "## Build\n\n");
   ar_kv(o, "realm", r[0].authority);
-  ar_s(o, "- page: `/worlds/"); ar_s(o, r[0].page); ar_s(o, "` (module `"); ar_s(o, r[0].app); ar_s(o, "`, source `apps/metaverse-web/realms/"); ar_s(o, r[0].page); ar_s(o, "/`)\n");
+  ar_s(o, "- page: `/worlds/"); ar_s(o, r[0].page); ar_s(o, "` (module `"); ar_s(o, r[0].app); ar_s(o, "`, source `metaverse/web/realms/"); ar_s(o, r[0].page); ar_s(o, "/`)\n");
   if r[0].wire {
     n := fs_read(AR_WIRE, buf);
     if n < 0 { return AR_WIRE; }
     w := cast(string) buf[0..<n];
     ver := ar_const(w, "WIRE_VERSION"); eng := ar_const(w, "WIRE_ENGINE"); rules := ar_const(w, "WIRE_RULES"); content := ar_const(w, "WIRE_CONTENT");
-    if ver < 1 || eng < 0 || rules < 0 || content < 0 { return "WIRE_VERSION, WIRE_ENGINE, WIRE_RULES or WIRE_CONTENT in everglade/shared/everglade-wire.coax"; }
+    if ver < 1 || eng < 0 || rules < 0 || content < 0 { return "WIRE_VERSION, WIRE_ENGINE, WIRE_RULES or WIRE_CONTENT in metaverse/everglade/shared/everglade-wire.coax"; }
     ar_s(o, "- wire: "); ar_i(o, ver); ar_s(o, " (`"); ar_s(o, AR_WIRE); ar_s(o, "` `WIRE_VERSION`). A room also seats a page one version behind, "); ar_i(o, ver - 1); ar_s(o, ", for one release. A frame written for any other version is refused with `r 0 version`\n");
     ar_s(o, "- pins: engine "); ar_i(o, eng); ar_s(o, ", rules "); ar_i(o, rules); ar_s(o, ", content "); ar_i(o, content); ar_s(o, " (`WIRE_ENGINE`, `WIRE_RULES`, `WIRE_CONTENT`). A page says them before its hello. A room refuses a hello whose pins are neither its own nor the release before's (`r 0 version`)\n");
     // the content pin a page says: the tables' revision under WIRE_CONTENT (wire_content_pin)
     revs := ar_const(w, "WIRE_CONTENT_REVS");
-    if revs < 1 { return "WIRE_CONTENT_REVS in everglade/shared/everglade-wire.coax"; }
+    if revs < 1 { return "WIRE_CONTENT_REVS in metaverse/everglade/shared/everglade-wire.coax"; }
     wire_content = content; wire_revs = revs;
   } else {
     ar_s(o, "- wire: none. The page decides the simulation; there is no room to speak to\n");
@@ -280,8 +280,8 @@ ar_write :: (r: [] ArRealm, o: [] Ar, buf: [] u8) -> string {
 
   // ---- state and authority
   a := realm_authority(r[0].authority);
-  if a.realm.count == 0 { return "this realm's row in metaverse-engine/editor/authority.coax"; }
-  ar_s(o, "## State and authority\n\nFrom `metaverse-engine/editor/authority.coax` (INVARIANTS.md, \"Authoring never writes durable state\").\n\n");
+  if a.realm.count == 0 { return "this realm's row in metaverse/engine/editor/authority.coax"; }
+  ar_s(o, "## State and authority\n\nFrom `metaverse/engine/editor/authority.coax` (INVARIANTS.md, \"Authoring never writes durable state\").\n\n");
   ar_kv(o, "content, who may change what is authored", a.content);
   ar_kv(o, "simulation, what decides what is running", a.simulation);
   ar_kv(o, "durability, what holds what outlives a session", a.durability);
@@ -326,7 +326,7 @@ ar_write :: (r: [] ArRealm, o: [] Ar, buf: [] u8) -> string {
   ar_s(o, "\n");
 
   // ---- the tools
-  ar_s(o, "## Operations\n\n`coax/web/tool.sh drive web apps/metaverse-web /worlds/"); ar_s(o, r[0].page); ar_s(o, " OP...` drives the page in headless Chrome, one operation an argument (coax/start-here.md).\n\n");
+  ar_s(o, "## Operations\n\n`coax/web/tool.sh drive web metaverse/web /worlds/"); ar_s(o, r[0].page); ar_s(o, " OP...` drives the page in headless Chrome, one operation an argument (coax/start-here.md).\n\n");
   ar_s(o, "| Operation | What it answers |\n| --- | --- |\n");
   ar_s(o, "| `tree`, `layout` | What is in the world and on the HUD, by stable id |\n| `state PATH` | A field of the realm's state |\n| `why ID`, `why caps` | Why a thing isn't seen, reached or working; the limits applied this run |\n| `hit X Y`, `taps` | What receives a tap at a point; tap targets that are small, covered or overlapping |\n| `tap ID`, `type ID TEXT` | A click on a widget; typing into it |\n");
   ar_s(o, ifx r[0].wire then "| `walk-to ID`, `face ID`, `use ABILITY on ID`, `mount ID`, `stop` | A world operation, as a player's input; the room decides the outcome |\n" else "| `walk-to ID` and the other world operations | Refused by name: this realm takes none from a driver yet |\n");
@@ -355,7 +355,7 @@ ar_write :: (r: [] ArRealm, o: [] Ar, buf: [] u8) -> string {
   ar_s(o, "\n");
 
   // ---- examples
-  ar_s(o, "## Examples\n\nAsk what is there, then why one thing isn't:\n\n```sh\ncoax/web/tool.sh drive web apps/metaverse-web /worlds/"); ar_s(o, r[0].page); ar_s(o, " \"tree\" \"why you\" \"why caps\" \"taps\"\n```\n\n");
+  ar_s(o, "## Examples\n\nAsk what is there, then why one thing isn't:\n\n```sh\ncoax/web/tool.sh drive web metaverse/web /worlds/"); ar_s(o, r[0].page); ar_s(o, " \"tree\" \"why you\" \"why caps\" \"taps\"\n```\n\n");
   w: [1] Why; wa: [WHY_OUT] u8;
   why_begin(w[..], "you"); why_pass(w[..], WHY_STATE); why_pass(w[..], WHY_SPAWNED); why_fail(w[..], WHY_NOT_IN_VIEW, "camera.frame", "inside the frame", "past its right edge");
   ar_s(o, "An answer:\n\n```text\n"); ar_s(o, why_answer(w[..], wa[..])); ar_s(o, "```\n\n");
@@ -368,7 +368,7 @@ ar_write :: (r: [] ArRealm, o: [] Ar, buf: [] u8) -> string {
   return "";
 }
 ar_path :: (page: string, out: [] u8) -> string {
-  n := drv_put_s(out, 0, "apps/metaverse-web/realms/"); n = drv_put_s(out, n, page); n = drv_put_s(out, n, "/llms.txt");
+  n := drv_put_s(out, 0, "metaverse/web/realms/"); n = drv_put_s(out, n, page); n = drv_put_s(out, n, "/llms.txt");
   return cast(string) out[0..<n];
 }
 
@@ -401,7 +401,7 @@ ar_path :: (page: string, out: [] u8) -> string {
   for p: AR_PAGES { #assert ar_realm(p, r[..]) && r[0].page == p && realm_authority(r[0].authority).realm == r[0].authority && r[0].limit_n > 7 && r[0].root_n >= 2; }
   #assert !ar_realm("nowhere", r[..]) && ar_realm("everglade2", r[..]) && r[0].wire && ar_realm("splice-bots", r[..]) && !r[0].wire;
   b: [128] u8;
-  #assert ar_path("splice-bots", b[..]) == "apps/metaverse-web/realms/splice-bots/llms.txt";
+  #assert ar_path("splice-bots", b[..]) == "metaverse/web/realms/splice-bots/llms.txt";
   for op: 0..<OP_COUNT { #assert AR_OPS[op] == state_op_name(op); }
 }
 

@@ -8,8 +8,8 @@
 //     coax/web/tool.sh coax/web/api/tests/script_cli_checks.coax
 // tool.sh: stack-gib 1
 #load "api_harness.coax";
-#load "../../../../metaverse-engine/script/store.coax";
-#load "../../../../metaverse-engine/script/wasm-make.coax";
+#load "../../../../metaverse/engine/script/store.coax";
+#load "../../../../metaverse/engine/script/wasm-make.coax";
 
 #load "cli_harness.coax";
 
@@ -74,7 +74,7 @@ sc_checks :: (t: [] Ap, c: [] Sc, compiles: bool) {
   st = sc_cli(t, c, rep[..]);
   ap_check(t, "cli scripts: world-script-report asks for --yes, then reports the script with the reason", asked && st == 0 && sc_ok(c) && sc_get(c, "reported") == ha && ap_sql(t, "SELECT count(*) || ' ' || max(status) || ' ' || max(why) FROM verse.script_reports", q[..]) == "1 open it strikes players at the gate", sc_text(c));
   // ---- compiling a source
-  comp := [6] string.["realm", "world-script-compile", "splice-bots", "metaverse-engine/script/examples/pacer.coax", "--name", "pacer"];
+  comp := [6] string.["realm", "world-script-compile", "splice-bots", "metaverse/engine/script/examples/pacer.coax", "--name", "pacer"];
   st = sc_cli(t, c, comp[..]);
   if !compiles {
     ap_check(t, "cli scripts: world-script-compile on a server with no compile job fails with the code no-compiler (this machine has no Wasm toolchain)", st > 0 && sc_get(c, "code") == "engine.diagnostic.script-no-compiler.v1", sc_text(c));

@@ -1,18 +1,18 @@
 # 26. Walk into a city
 
 > **Status: partly implemented.** Pure-function forest clearing and stream
-> carving live in [`everglade/world/clearing.coax`](../../everglade/world/clearing.coax),
+> carving live in [`metaverse/everglade/world/clearing.coax`](../../metaverse/everglade/world/clearing.coax),
 > the 16-plot town grid and five-tier Housewright staged buildings live in
-> [`everglade/world/town.coax`](../../everglade/world/town.coax),
-> [`everglade/world/housewright.coax`](../../everglade/world/housewright.coax),
-> [`everglade/world/town-stage.coax`](../../everglade/world/town-stage.coax), and
-> [`metaverse-engine/world/plots.coax`](../../metaverse-engine/world/plots.coax),
+> [`metaverse/everglade/world/town.coax`](../../metaverse/everglade/world/town.coax),
+> [`metaverse/everglade/world/housewright.coax`](../../metaverse/everglade/world/housewright.coax),
+> [`metaverse/everglade/world/town-stage.coax`](../../metaverse/everglade/world/town-stage.coax), and
+> [`metaverse/engine/world/plots.coax`](../../metaverse/engine/world/plots.coax),
 > the walled city blockout and 18 named gates/landmarks live in
-> [`everglade/world/plan.coax`](../../everglade/world/plan.coax) and
-> [`everglade/world/town-points.coax`](../../everglade/world/town-points.coax), and
+> [`metaverse/everglade/world/plan.coax`](../../metaverse/everglade/world/plan.coax) and
+> [`metaverse/everglade/world/town-points.coax`](../../metaverse/everglade/world/town-points.coax), and
 > precomputed reachable navigation cells live in
-> [`everglade/world/zone-cells.coax`](../../everglade/world/zone-cells.coax), exercised by
-> [`everglade/examples/city-town-plots.coax`](../../everglade/examples/city-town-plots.coax).
+> [`metaverse/everglade/world/zone-cells.coax`](../../metaverse/everglade/world/zone-cells.coax), exercised by
+> [`metaverse/everglade/examples/city-town-plots.coax`](../../metaverse/everglade/examples/city-town-plots.coax).
 > Live player-driven plot claiming and persistent buildings inside Everglade
 > II's multiplayer city clearing remain to be wired into production rooms.
 
@@ -42,17 +42,17 @@ captures never disagree about where a street begins.
 
 | Piece | Role | Where |
 | --- | --- | --- |
-| Clearing & stream carving | Levels a ragged circular clearing (`clearing_floor`), clears trees inside (`clearing_open`), frames a tree ring (`clearing_ring`), and cuts stream beds | [`everglade/world/clearing.coax`](../../everglade/world/clearing.coax) |
-| Plot grid & compare-and-set book | `PlotGrid`, `pl_at` (`-1` on lanes/outside), `pl_claim` (one plot per player), `pl_site`, `pl_progress` | [`metaverse-engine/world/plots.coax`](../../metaverse-engine/world/plots.coax) |
-| Town plan & Housewright tiers | 16 plots, 5 construction tiers (lean-to through stone cottage, 146 parts), front doors facing onto central street | [`everglade/world/town.coax`](../../everglade/world/town.coax), [`everglade/world/housewright.coax`](../../everglade/world/housewright.coax), [`everglade/world/town-stage.coax`](../../everglade/world/town-stage.coax) |
-| Walled city blockout & named points | 4 palisade walls, 4 gates (`SOUTH/NORTH/EAST/WEST GATE`), building catalogue, and 18 named points (`eg_point`) | [`everglade/world/plan.coax`](../../everglade/world/plan.coax), [`everglade/world/town-points.coax`](../../everglade/world/town-points.coax), [`everglade/world/building-catalogue.coax`](../../everglade/world/building-catalogue.coax) |
-| Reachable navigation cells | 21 precomputed walkable cells (85,881 reachable ground samples from the glade spawn) | [`everglade/world/zone-cells.coax`](../../everglade/world/zone-cells.coax) |
+| Clearing & stream carving | Levels a ragged circular clearing (`clearing_floor`), clears trees inside (`clearing_open`), frames a tree ring (`clearing_ring`), and cuts stream beds | [`metaverse/everglade/world/clearing.coax`](../../metaverse/everglade/world/clearing.coax) |
+| Plot grid & compare-and-set book | `PlotGrid`, `pl_at` (`-1` on lanes/outside), `pl_claim` (one plot per player), `pl_site`, `pl_progress` | [`metaverse/engine/world/plots.coax`](../../metaverse/engine/world/plots.coax) |
+| Town plan & Housewright tiers | 16 plots, 5 construction tiers (lean-to through stone cottage, 146 parts), front doors facing onto central street | [`metaverse/everglade/world/town.coax`](../../metaverse/everglade/world/town.coax), [`metaverse/everglade/world/housewright.coax`](../../metaverse/everglade/world/housewright.coax), [`metaverse/everglade/world/town-stage.coax`](../../metaverse/everglade/world/town-stage.coax) |
+| Walled city blockout & named points | 4 palisade walls, 4 gates (`SOUTH/NORTH/EAST/WEST GATE`), building catalogue, and 18 named points (`eg_point`) | [`metaverse/everglade/world/plan.coax`](../../metaverse/everglade/world/plan.coax), [`metaverse/everglade/world/town-points.coax`](../../metaverse/everglade/world/town-points.coax), [`metaverse/everglade/world/building-catalogue.coax`](../../metaverse/everglade/world/building-catalogue.coax) |
+| Reachable navigation cells | 21 precomputed walkable cells (85,881 reachable ground samples from the glade spawn) | [`metaverse/everglade/world/zone-cells.coax`](../../metaverse/everglade/world/zone-cells.coax) |
 
 **What remains to ship:** The clearing floor, 16-plot town grid, five-tier
 Housewright buildings, and time-lapse town stages (`city-empty`, `city-grows`,
 `founder`) run today on deterministic Coax modules and in Everglade
 Experimental's stand-in meadow; the walled town blockout lives in
-`everglade/world/plan.coax`. Live player plot claiming in Everglade II's
+`metaverse/everglade/world/plan.coax`. Live player plot claiming in Everglade II's
 multiplayer clearing, server-persisted player houses, and walkable interiors in
 Everglade II's city remain to be wired into production rooms.
 
@@ -60,7 +60,7 @@ Everglade II's city remain to be wired into production rooms.
 
 ### Carve a flat city floor from the same ground function
 
-In `everglade/world/clearing.coax`, a `Clearing` has a ragged radius
+In `metaverse/everglade/world/clearing.coax`, a `Clearing` has a ragged radius
 (`clearing_edge` perturbs `radius` by `rag` via value noise), an open meadow
 mask (`clearing_open`), a smooth floor blend (`clearing_floor` holds exact
 `level` inside the inner radius and transitions back to the zone's natural hill
@@ -70,7 +70,7 @@ houses never float above or sink into the clearing edge.
 
 ### Plots, streets, and staged construction
 
-`everglade/world/town.coax` places a 4×4 `PlotGrid` with `TOWN_SIZE = 10.0 m`
+`metaverse/everglade/world/town.coax` places a 4×4 `PlotGrid` with `TOWN_SIZE = 10.0 m`
 and `TOWN_PITCH = 12.0 m`, automatically leaving 2.0 m lanes between every pair
 of adjacent plots (`pl_at` returns `-1` in any lane). Rows 0–1 face south
 (`turn = 0`) and rows 2–3 face north (`turn = 2`) onto the central street.
@@ -88,7 +88,7 @@ finish first and stone cottages finish last by day 14.
 ### Named gates and landmarks fail closed
 
 Scripts, tests, and room spawns never hard-code coordinates for gates or plazas.
-`everglade/world/town-points.coax` registers 18 canonical `MapPoint` entries
+`metaverse/everglade/world/town-points.coax` registers 18 canonical `MapPoint` entries
 (`spawn`, `gate-south` at `z = -56`, `gate-north`, `gate-east`, `gate-west`,
 `commons`, `market`, `guilds`, `bridge`, and more). Looking up a stale or
 misspelled name like `"the-old-spawn"` returns `found = false`.
@@ -117,17 +117,17 @@ Named points & refusals:
 
 ## Runnable example
 
-[`everglade/examples/city-town-plots.coax`](../../everglade/examples/city-town-plots.coax)
+[`metaverse/everglade/examples/city-town-plots.coax`](../../metaverse/everglade/examples/city-town-plots.coax)
 runs Everglade's clearing floor carving, 16-plot town book progression, named
 gate lookups, and plot/site refusal paths directly against
-[`everglade/world/clearing.coax`](../../everglade/world/clearing.coax),
-[`everglade/world/town.coax`](../../everglade/world/town.coax),
-[`metaverse-engine/world/plots.coax`](../../metaverse-engine/world/plots.coax),
-and [`everglade/world/town-points.coax`](../../everglade/world/town-points.coax) (committed
+[`metaverse/everglade/world/clearing.coax`](../../metaverse/everglade/world/clearing.coax),
+[`metaverse/everglade/world/town.coax`](../../metaverse/everglade/world/town.coax),
+[`metaverse/engine/world/plots.coax`](../../metaverse/engine/world/plots.coax),
+and [`metaverse/everglade/world/town-points.coax`](../../metaverse/everglade/world/town-points.coax) (committed
 transcript
-[`everglade/examples/city-town-plots.out`](../../everglade/examples/city-town-plots.out)):
+[`metaverse/everglade/examples/city-town-plots.out`](../../metaverse/everglade/examples/city-town-plots.out)):
 
-<!-- source: everglade/examples/city-town-plots.coax city-town-plots -->
+<!-- source: metaverse/everglade/examples/city-town-plots.coax city-town-plots -->
 ```jai
 city_run :: () -> bool {
   // 1. Level a buildable city clearing out of rolling forest hills (ground 7.5 m -> floor -2.0 m).
@@ -186,7 +186,7 @@ city_run :: () -> bool {
 }
 ```
 
-Output (`coax/bin/coax run everglade/examples/city-town-plots.coax`, identical in `--release`):
+Output (`coax/bin/coax run metaverse/everglade/examples/city-town-plots.coax`, identical in `--release`):
 
 ```text
 clearing_mid_open=true far_open=true floor_mid_dm=-20 floor_far_dm=75 ring_gt90=true
@@ -199,11 +199,11 @@ ok=true
 ## The checks
 
 ```shell
-coax/bin/coax test --library everglade/world/clearing.coax
-coax/bin/coax test --library metaverse-engine/world/plots.coax
-coax/bin/coax test --library everglade/world/town.coax
-coax/bin/coax test --library everglade/world/town-points.coax
-coax/bin/coax run everglade/examples/city-town-plots.coax
+coax/bin/coax test --library metaverse/everglade/world/clearing.coax
+coax/bin/coax test --library metaverse/engine/world/plots.coax
+coax/bin/coax test --library metaverse/everglade/world/town.coax
+coax/bin/coax test --library metaverse/everglade/world/town-points.coax
+coax/bin/coax run metaverse/everglade/examples/city-town-plots.coax
 ```
 
 ## Mistakes
@@ -211,11 +211,11 @@ coax/bin/coax run everglade/examples/city-town-plots.coax
 - **Drifting spawn and gate coordinates across scripts (`#13078`).** Early
   capture tools hard-coded gate and plaza coordinates independently of
   `plan.coax`; moving a wall left scripts staring at palisade timber. Moving
-  every point into `everglade/world/town-points.coax` (`eg_point`) and
+  every point into `metaverse/everglade/world/town-points.coax` (`eg_point`) and
   checking it against `plan.coax` keeps every tool and test on one coordinate
   table.
 - **Houses spilling into street lanes.** Before adding `HW_REACH` boundary
-  checks in `everglade/world/town.coax`, wider stone-cottage eaves could
+  checks in `metaverse/everglade/world/town.coax`, wider stone-cottage eaves could
   encroach on the 2 m lane between plots. A compile-time `#test` now verifies
   every corner of all 16 houses clears its plot boundary by at least 0.8 m.
 

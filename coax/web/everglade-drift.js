@@ -12,7 +12,7 @@
   // in the Coax driver; overflow or malformed samples refuse qualification.
   D.tickSamples = []; D.tickParts = []; D.tickOverflow = false;
   D.messages = [];
-  // A binary frame (#13278, everglade/shared/wire-table.coax) as the text this check reads: an input (I, J1)
+  // A binary frame (#13278, metaverse/everglade/shared/wire-table.coax) as the text this check reads: an input (I, J1)
   // and a refusal (r) by their rows; any other as "bin" and its bytes in hex. Fields are bits, the highest
   // first: uG groups of G bits, the lowest first, each followed by a bit that says another follows; iG
   // zig-zagged; a word its length as u5, zero bits to a whole byte, then its bytes.

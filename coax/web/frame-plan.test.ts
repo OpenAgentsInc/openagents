@@ -1,13 +1,13 @@
 // Firm reason: 1 (it evaluates host.js's own table of the frame plan's numbers, the browser host's module, as the browser does)
-// host.js's frame plan numbers are the ones metaverse-engine/render/graph/frame-plan.coax writes for C hosts
-// (metaverse-engine/host/frame-plan.h, #13303): a member added to passes.coax reaches both or this fails.
+// host.js's frame plan numbers are the ones metaverse/engine/render/graph/frame-plan.coax writes for C hosts
+// (metaverse/engine/host/frame-plan.h, #13303): a member added to passes.coax reaches both or this fails.
 //   bun test coax/web/frame-plan.test.ts
 import { expect, test } from "bun:test"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 
 const root = join(import.meta.dir, "../..")
-const header = readFileSync(join(root, "metaverse-engine/host/frame-plan.h"), "utf8")
+const header = readFileSync(join(root, "metaverse/engine/host/frame-plan.h"), "utf8")
 const host = readFileSync(join(root, "coax/web/host.js"), "utf8")
 const defines = new Map([...header.matchAll(/^#define ENGINE_FP_(\w+) (\d+)u$/gm)].map((m) => [m[1], Number(m[2])]))
 const start = host.indexOf("const FP = {"), end = host.indexOf("};", start)

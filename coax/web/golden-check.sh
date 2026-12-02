@@ -111,7 +111,7 @@ fi
 
 t0=$SECONDS
 stage="$(mktemp -d)"
-COAXIAL_STAGE_TO="$stage" "$tree/coax/web/deploy.sh" "$tree/apps/metaverse-web" openagents-web-staging > "$stage/build.log" 2>&1 ||
+COAXIAL_STAGE_TO="$stage" "$tree/coax/web/deploy.sh" "$tree/metaverse/web" openagents-web-staging > "$stage/build.log" 2>&1 ||
   { tail -20 "$stage/build.log" >&2; echo "golden-check ${full:0:10}: the build failed" >&2; exit 1; }
 echo "  build      $(( SECONDS - t0 )) s"
 port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"

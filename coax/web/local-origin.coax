@@ -1,5 +1,5 @@
 // One local origin for the site and the API, as production serves them: the pages and their files
-// from this checkout (as `coax serve --static` serves apps/metaverse-web), and every /api request
+// from this checkout (as `coax serve --static` serves metaverse/web), and every /api request
 // sent on to a local oa-api with its method, headers and body, its answer given back. A page,
 // `openagents realm play --origin`, or a hosted seat then meets the API on the page's own origin,
 // with the page's cookie and Origin, as on openagents.com (GitHub #12655).
@@ -11,7 +11,7 @@
 // origin): seats.c takes a page's session only with this site's Origin, and NIP-98 signs this URL.
 // The made realm's page (/realms/built, /worlds/built) is answered on the legacy shader path (its
 // data-render attributes taken out: a render package needs a release build). --module serves that
-// file as /build/myrealm.wasm (and /build/myrealm.HASH.wasm), so apps/metaverse-web/build needs
+// file as /build/myrealm.wasm (and /build/myrealm.HASH.wasm), so metaverse/web/build needs
 // no full build.
 //
 // --stand-in-runner is the project agents' runner's seat routes (coax/web/agent/seat-runner.c) and
@@ -176,11 +176,11 @@ lo_legacy :: (html: string, out: [] u8) -> int {
 }
 #test "local origin: which file a path is" {
   o: [1024] u8;
-  #assert lo_file("apps/metaverse-web", "/coaxial/host.js", o[..]) == "coax/web/host.js";
-  #assert lo_file("apps/metaverse-web", "/myrealm.wgsl", o[..]) == "apps/metaverse-web/myrealm.wgsl";
-  #assert lo_file("apps/metaverse-web", "/worlds/fixture/assets/fixture.pack", o[..]) == "apps/metaverse-web/realms/fixture/assets/fixture.pack";
+  #assert lo_file("metaverse/web", "/coaxial/host.js", o[..]) == "coax/web/host.js";
+  #assert lo_file("metaverse/web", "/myrealm.wgsl", o[..]) == "metaverse/web/myrealm.wgsl";
+  #assert lo_file("metaverse/web", "/worlds/fixture/assets/fixture.pack", o[..]) == "metaverse/web/realms/fixture/assets/fixture.pack";
   #assert lo_index(lo_file("a", "/realms/built/", o[..]), o[..]) == "a/realms/built/index.html" && lo_index(lo_file("a", "/realms/built", o[..]), o[..]) == "a/realms/built/index.html";
-  #assert lo_file("apps/metaverse-web", "/../x", o[..]) == "" && lo_file("apps/metaverse-web", "/.git/config", o[..]) == "" && lo_file("apps/metaverse-web", "x", o[..]) == "";
+  #assert lo_file("metaverse/web", "/../x", o[..]) == "" && lo_file("metaverse/web", "/.git/config", o[..]) == "" && lo_file("metaverse/web", "x", o[..]) == "";
   #assert lo_type("/build/myrealm.wasm") == "application/wasm" && lo_type("/x.pack") == "text/plain; charset=utf-8" && lo_type("/a.html") == "text/html; charset=utf-8";
   #assert lo_is_built("/realms/built") && lo_is_built("/worlds/built/") && !lo_is_built("/realms/builtx") && !lo_is_built("/realms/pine-forest");
   #assert lo_is_module("/build/myrealm.wasm") && lo_is_module("/build/myrealm.5a1af91632c3.wasm") && !lo_is_module("/build/myrealm..wasm") && !lo_is_module("/build/realm.wasm");
@@ -309,7 +309,7 @@ tool_main :: () -> int #export_c #effects(all) {
   runner := args_has(a[..], "--stand-in-runner");
   api := args_value(a[..], "--api", "");
   module := args_value(a[..], "--module", "");
-  app := args_value(a[..], "--app", "apps/metaverse-web");
+  app := args_value(a[..], "--app", "metaverse/web");
   api_ok := lo_starts(api, "http://127.0.0.1:") || lo_starts(api, "http://localhost:");
   if !loaded || port <= 0 || port > 65535 || (!runner && !api_ok) || api.count > 255 || module.count > 1023 {
     tool_errln("usage: coax/web/tool.sh local-origin --listen PORT --api http://127.0.0.1:PORT [--module MYREALM.wasm] [--app DIR]");

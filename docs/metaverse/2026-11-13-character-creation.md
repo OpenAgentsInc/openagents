@@ -17,7 +17,7 @@ A player makes their own character in two moves:
    work clothes with white stitch lines. Every garment fits every body.
 
 The result is a 3D character in the cel style Splice's cast of five already
-uses (`metaverse/splice-bots/splice-cast.coax`): flat fills, clean ink contours, a
+uses (`metaverse/worlds/splice-bots/splice-cast.coax`): flat fills, clean ink contours, a
 silhouette you can read from far away.
 
 ## The two reference sheets
@@ -60,7 +60,7 @@ descriptions here and the owner's local copies.
 
 A body is a set of numbers, each clamped to a stated range. Presets are
 named values of the record; sliders edit it. The record is sixteen whole
-numbers (`metaverse-engine/kit/crew-body.coax`): the height in centimetres,
+numbers (`metaverse/engine/kit/crew-body.coax`): the height in centimetres,
 a belly and a stoop from 0 to 100, and every other number a percentage of
 the usual build at that height. The ranges are in
 [the document's page](../protocol/crew-character-v1.md).
@@ -81,15 +81,15 @@ head on it, and shoulders are never narrower than the chest between them.
 
 The record makes a form: the joints, and a loft for the torso and for each
 arm and leg. A loft is a smooth skin over a row of rings
-(`metaverse-engine/render/cel-loft.coax`); the cel kit had tubes, boxes and
+(`metaverse/engine/render/cel-loft.coax`); the cel kit had tubes, boxes and
 ellipsoids, and a torso or a trouser leg needs more than a tube.
 
 The body places a fixed set of named joints (the same names as the engine's
-figure rig in `metaverse-engine/anim/figure.coax`), so a created character
+figure rig in `metaverse/engine/anim/figure.coax`), so a created character
 can take the engine's gaits and emotes. Bodies differ in bone lengths, never
 in bone count or names. The body and the rig can't be loaded into one unit
 today (each has its own short names for the same arithmetic), so
-`coax/web/tool.sh metaverse-engine/tools/crew-rig-names.coax` holds the two
+`coax/web/tool.sh metaverse/engine/tools/crew-rig-names.coax` holds the two
 tables of joints together. Nothing drives the joints yet: a created
 character stands in one pose.
 
@@ -103,7 +103,7 @@ a body changes, and a new body shape needs no new clothes.
 - **Slots:** head, face, top, outer, hands, belt, legs, feet, and three
   carried things (pack, satchel, tool).
 - **First wardrobe:** the pieces of the six outfits above, each in its
-  slot (`metaverse-engine/kit/crew-wardrobe.coax`). Six presets name the
+  slot (`metaverse/engine/kit/crew-wardrobe.coax`). Six presets name the
   full outfits; a player can mix pieces. The jacket tied round the waist is
   a belt, since that is where it is worn. The clear bubble helmet is a seat
   ring, two hoops and ear pieces: the cel pass draws nothing see-through.
@@ -134,7 +134,7 @@ Enough for a player to look like their own person, in the sheet's manner:
 - Hair: eight styles (messy bun, crop, mohawk with braid, long tied,
   curls, shaved, topknot, long loose), in a row of eight colours.
 
-They are `metaverse-engine/kit/crew-head.coax`. Every face is drawn in
+They are `metaverse/engine/kit/crew-head.coax`. Every face is drawn in
 one style, taken from the owner's face sheet (not in the repository): a
 comic look with ink lines and cel shading. The choices vary features inside
 that style:
@@ -174,7 +174,7 @@ control on the mono skin, the same as `/chat`. The steps sit in a pane
 beside the scene, as the editor's panes do, and never over the character:
 the canvas is the part of the window the panes leave free.
 
-The pane is a module of its own (`apps/metaverse-web/crew-pane.coax`),
+The pane is a module of its own (`metaverse/web/crew-pane.coax`),
 drawn by the browser beside the page's canvas. Two shared pieces were
 missing and were added where the next page finds them: a slider in the kit
 (`k_slider`, `components/kit/dock.coax`, in the mono skin) and a page's own
@@ -186,7 +186,7 @@ it what it holds, and takes its actions as messages).
 A character is one small, versioned document, `crew.character.v1`: a name,
 the body record, the face and hair choices, and one garment per slot, as
 five lines of text ([its page](../protocol/crew-character-v1.md); the one
-codec is `metaverse-engine/kit/crew-doc.coax`). USE THIS CHARACTER keeps it
+codec is `metaverse/engine/kit/crew-doc.coax`). USE THIS CHARACTER keeps it
 in the browser's storage and the page opens with it next time. An agent
 writes one through the page's address (`?doc=`) or a message, and a game
 loads it with the same codec. A document with a value out of range, an
@@ -198,7 +198,7 @@ clamped silently; the page shows the reason and keeps the character it had.
 A standalone scene at `/worlds/crew` (unlisted), built like the review
 scenes for Splice's cast of five: Anime Lab's shading, with a studio's plain
 grey paper for a sky and a floor that shows only the figures' shadows
-(`apps/metaverse-web/gpu/crew.coax`).
+(`metaverse/web/gpu/crew.coax`).
 
 | Address | What it shows |
 | --- | --- |
@@ -224,7 +224,7 @@ sheets:
 - [the creation screen, the Body step](shots/crew-create-body.png) and
   [the Outfit step](shots/crew-create-outfit.png)
 
-The modules live in the Metaverse Engine (`metaverse-engine/`), not in
+The modules live in the Metaverse Engine (`metaverse/engine/`), not in
 Splice, so any realm can use them. The page is its own realm page with its
 own modules (`crew`, budget 188,000 bytes; `crew-pane`, 132,000); it adds
 nothing to Splice's module.

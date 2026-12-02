@@ -61,8 +61,8 @@ check("the prompt names every piece and its bounds",
       and "- lanterns: a ring of glowing lanterns. count 4 to 16 (usually 8). colour: orange, gold, red, green, blue, violet, white. size: small, medium or large" in system
       and "- pond: a pond ringed with stones and bushes. size: small, medium or large" in system and 'answer piece "none"' in system, system)
 
-# The page's catalogue (metaverse/setpiece.coax) and the server's are the same.
-coax = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../metaverse/setpiece.coax")).read()
+# The page's catalogue (metaverse/worlds/setpiece.coax) and the server's are the same.
+coax = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../metaverse/worlds/setpiece.coax")).read()
 def coax_list(name):
     return re.findall(r'"([^"]*)"', re.search(name + r' :: \[[A-Z_]+\] string\.\[([^\]]*)\]', coax).group(1))
 def coax_ints(name):
@@ -77,7 +77,7 @@ for i, n in enumerate(names):
     same = same and cat[n].get("count", [0, 0, 0]) == [lo[i], hi[i], usual[i]]
     same = same and ("colour" in cat[n]) == (n == "lanterns") and cat[n].get("colour", coax_list("COLOUR_NAMES")) == coax_list("COLOUR_NAMES")
     same = same and ("size" in cat[n]) == (n != "flock")
-check("the server's catalogue is the page's (metaverse/setpiece.coax)", same, cat)
+check("the server's catalogue is the page's (metaverse/worlds/setpiece.coax)", same, cat)
 
 status, a = make("forty blue bats", {"piece": "flock", "count": 40, "kind": "bat", "colour": "blue", "size": "large"})
 check("a count is held to the piece's range, and fields it doesn't have are left out", status == 200 and a == {"piece": "flock", "count": 12, "kind": "bat", "model": "gemini-4-hydrogen"}, a)
@@ -168,16 +168,16 @@ check("voice edit: under the realm's catalogue as enums",
       and props["direction"]["enum"][0] == "here" and props["building"]["enum"][:2] == ["unnamed", "inn"] and "temple" in props["building"]["enum"]
       and props["all"]["type"] == "boolean" and props["name"]["type"] == "string" and "Old Tam" in props["who"]["enum"], schema)
 here = os.path.dirname(os.path.abspath(__file__))
-edits_coax = open(os.path.join(here, "../../../everglade/world/edits.coax")).read()
+edits_coax = open(os.path.join(here, "../../../metaverse/everglade/world/edits.coax")).read()
 named = re.search(r'EG_EDIT_NAME :: \[(\d+)\] string\.\[([^\]]*)\]', edits_coax)
 if named:   # the page's names, in the contract's order
     coax_items = re.findall(r'"([^"]*)"', named.group(2))
-    check("voice edit: the server's things are the page's (everglade/world/edits.coax EG_EDIT_NAME)", coax_items == props["item"]["enum"][:34], coax_items)
+    check("voice edit: the server's things are the page's (metaverse/everglade/world/edits.coax EG_EDIT_NAME)", coax_items == props["item"]["enum"][:34], coax_items)
 else:       # until the page's names land: its first five labels
     coax_items = re.findall(r'"([^"]*)"', re.search(r'EG_EDIT_LABEL :: \[5\] string\.\[([^\]]*)\]', edits_coax).group(1))
-    check("voice edit: the server's things are the page's (everglade/world/edits.coax)", [x.lower() for x in coax_items] == props["item"]["enum"][:5], coax_items)
-coax_people = re.findall(r'"([^"]*)"', re.search(r'EG_PERSON :: \[[A-Z_0-9]+\] string\.\[([^\]]*)\]', open(os.path.join(here, "../../../everglade/npc/people-words.coax")).read()).group(1))
-check("voice edit: the server's people are the page's (everglade/npc/people-words.coax), after nobody", props["who"]["enum"] == ["nobody"] + coax_people, coax_people)
+    check("voice edit: the server's things are the page's (metaverse/everglade/world/edits.coax)", [x.lower() for x in coax_items] == props["item"]["enum"][:5], coax_items)
+coax_people = re.findall(r'"([^"]*)"', re.search(r'EG_PERSON :: \[[A-Z_0-9]+\] string\.\[([^\]]*)\]', open(os.path.join(here, "../../../metaverse/everglade/npc/people-words.coax")).read()).group(1))
+check("voice edit: the server's people are the page's (metaverse/everglade/npc/people-words.coax), after nobody", props["who"]["enum"] == ["nobody"] + coax_people, coax_people)
 order = ["edit", "item", "name", "count", "arrange", "onto", "colour", "size", "direction", "metres", "turn", "all", "who", "building", "row", "on", "panel", "reply"]
 check("voice edit: every field is answered, edit and item first, then name", schema["required"] == order and schema["propertyOrdering"] == order, schema)
 prompt = sent["systemInstruction"]["parts"][0]["text"]

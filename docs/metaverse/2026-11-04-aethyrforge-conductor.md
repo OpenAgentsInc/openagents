@@ -23,10 +23,10 @@ Each one is a coordination failure that one owning process would prevent.
 
 | # | What happened | Root cause | What prevents it |
 |---|---|---|---|
-| 1 | The load average reached 86 on an 18-core Mac. The owner's game and their desktop-app agent lagged. | A full site build (`apps/metaverse-web/build.sh`) starts every world's wasm build at once, about 40 compiles. A room build (`coax/web/room/build.sh:23-30`) starts every C file at once. A shared 3-slot gate counted builds, not cores. Test suites and headless Chromes ran beside builds. | One scheduler that owns a core budget and runs jobs as units of work, not whole scripts. |
+| 1 | The load average reached 86 on an 18-core Mac. The owner's game and their desktop-app agent lagged. | A full site build (`metaverse/web/build.sh`) starts every world's wasm build at once, about 40 compiles. A room build (`coax/web/room/build.sh:23-30`) starts every C file at once. A shared 3-slot gate counted builds, not cores. Test suites and headless Chromes ran beside builds. | One scheduler that owns a core budget and runs jobs as units of work, not whole scripts. |
 | 2 | The owner played a build from before three movement fixes, and reported bugs that were already fixed. | The page they played was served from a worktree built at an older commit. Nothing told them, or me, which commit they were on. | The app shows the build it's running and moves the owner to new builds itself. |
 | 3 | Restarting the room under the owner dropped their page into offline play: the full spell bar, no WANTED, guards that didn't fight. | A room restart was a process kill. The page treated a lost room as "go offline" (fixed by d5c9c345b0, but restarts still drop the session). | The owner's world is never restarted under them. New builds swap in with the state handed over. |
-| 4 | `git pull` failed in the owner's main checkout. | Some process wrote to the main checkout. `apps/metaverse-web/build.sh` also rewrites tracked files when it runs (`projects/*/index.md`, `projects/list.coax`, `newland-data.coax`: the project pages baked from Nostr), so every worktree that builds the site goes dirty. | Builds never write tracked files. The app owns the worktrees, and the main checkout stays read-only. |
+| 4 | `git pull` failed in the owner's main checkout. | Some process wrote to the main checkout. `metaverse/web/build.sh` also rewrites tracked files when it runs (`projects/*/index.md`, `projects/list.coax`, `newland-data.coax`: the project pages baked from Nostr), so every worktree that builds the site goes dirty. | Builds never write tracked files. The app owns the worktrees, and the main checkout stays read-only. |
 | 5 | A video restarted at 19.5 s. | The recording page was connected to the dev server's live reload, and another agent's rebase pushed a new engine mid-recording (fixed by c63e9dc442). | Live reload is the app's decision, per session, not a side effect of files changing. |
 | 6 | The page and the room disagreed on the heading's units for hours. The server walked players the wrong way and the camera swung. | Two halves of one contract were changed in separate commits by separate agents, with no shared check. | One wire contract file, with a check both builds run, and the integration lane rejects a change that touches one half only. |
 | 7 | A drift test passed and failed for reasons unrelated to the change being tested: bots that only read the old wire, headless key input that couldn't hold W, a check that walked into the town wall. | Each agent wrote and repaired its own harness against a moving target. | Shared, app-owned test fixtures: bots, input and routes that the app keeps current with the wire. |
@@ -120,7 +120,7 @@ scratch after every rebase.
 
 **Builds write only into build directories.** Steps that write tracked files
 today become separate, explicit commands that an agent runs when it means to
-change them. For example, the project-page bake (`apps/metaverse-web/build.sh`
+change them. For example, the project-page bake (`metaverse/web/build.sh`
 lines 196-200) becomes `openagents project bake`, and the scheduler refuses a
 build step that dirties the tree. That ends the dirty worktrees and the
 "local changes would be overwritten" failures.
@@ -208,7 +208,7 @@ because they are different:
 
 | Kind | Example | Path | Undo |
 |---|---|---|---|
-| World data | Move the well, resize a crate, switch a feature off | The world document, through the room's typed edits (`metaverse-engine/editor/edit.coax`), saved locally at once | The edit log, durable across launches |
+| World data | Move the well, resize a crate, switch a feature off | The world document, through the room's typed edits (`metaverse/engine/editor/edit.coax`), saved locally at once | The edit log, durable across launches |
 | Tuning | Guards' HP, WANTED thresholds, spell radii | A tuning table in the world document where the rules allow it, otherwise a code change | The edit log, or a revert |
 | Code | Entangle catches everyone in its area, a new door rule | A task for an agent, in its own workspace, landed through the lane | Revert in the lane |
 

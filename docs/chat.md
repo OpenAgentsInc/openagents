@@ -2,7 +2,7 @@
 
 **Changed 2026-11-11.** `/chat` is being rebuilt from nothing
 ([audit](audits/2026-11-11-chat-zero-base-audit.md)). The new page is
-`apps/metaverse-web/chat-web.coax`, drawn by the browser: a composer under
+`metaverse/web/chat-web.coax`, drawn by the browser: a composer under
 a transcript. A message is answered by one model call with the conversation
 so far, streamed, through `POST /api/chat/complete`: a Chat Completions
 request handed to the inference route's own ask (`inference.c`
@@ -10,7 +10,7 @@ request handed to the inference route's own ask (`inference.c`
 the cookie names. Nothing is stored.
 
 A Gemini message has our own read tools (#13504,
-`apps/metaverse-web/chat/chat-hosted.coax`): the `REALM_COMMANDS` rows that only
+`metaverse/web/chat/chat-hosted.coax`): the `REALM_COMMANDS` rows that only
 read and that the page can answer through the API with your login (your
 worlds and realms, a realm's map, entities, scripts and score, a world's card,
 foes, scripts and attachments). They go to the model as function tools with
@@ -22,7 +22,7 @@ computer. Web search is not configured.
 To run it on your own computer with real answers, run one command:
 
 ```sh
-coax/web/serve.sh apps/metaverse-web --listen 127.0.0.1:PORT
+coax/web/serve.sh metaverse/web --listen 127.0.0.1:PORT
 ```
 
 With no `--api`, `serve.sh` first starts the local API (`coax/web/api/test.sh
@@ -85,7 +85,7 @@ anything. Admins only for now.
 
 | Piece | Where |
 | --- | --- |
-| The page, drawn in Coax | `apps/metaverse-web/chat.coax`, `chat-face.c`, `chat.wgsl`, `chat/index.html` |
+| The page, drawn in Coax | `metaverse/web/chat.coax`, `chat-face.c`, `chat.wgsl`, `chat/index.html` |
 | The Zeron components it draws with | `components/zeron/` (shared with the Mac app) |
 | The atlas host | `coax/web/gpui.js` (used by `coax/web/host.js`) |
 | The API | `coax/web/api/chat.c`, `migrations/0021_chat.sql` (schema `chat`), `migrations/0139_chat_folders_tabs.sql` (folders, tabs, the record) |
@@ -198,7 +198,7 @@ What a call is called is a lookup, never a match on its text:
   `apps/cli/commands.coax` has a `label` for one call, with
   `{PROP}` filled from the call's input and a `[part]` dropped when its value
   is missing, and a `many` for a run of them. The page reads a generated copy,
-  `apps/metaverse-web/realm/realm-tools.coax`. After you change the table, run
+  `metaverse/web/realm/realm-tools.coax`. After you change the table, run
   `coax/web/tool.sh apps/cli/tool-labels.coax --write`; a check in
   `commands.coax` fails while the copy is stale.
 - An engine's own tools use the session log's kind, or their exact name
@@ -216,7 +216,7 @@ unknown outcome. Any other call that fails shows the first line of its error.
 | Piece | Where |
 | --- | --- |
 | Rows, groups and the running line | `components/kit/work.coax`, styles `mono_work_css` in `components/skin/mono.coax`, on `/components` |
-| Calls as records, their words, a run drawn | `apps/metaverse-web/chat/chat-tools.coax` |
+| Calls as records, their words, a run drawn | `metaverse/web/chat/chat-tools.coax` |
 | The tool words | `apps/cli/commands.coax`, copied by `tool-labels.coax` |
 
 ## Theme
@@ -225,7 +225,7 @@ Theme, beside Key, lists every skin from `/components` (`components/skin/all.coa
 Zeron (the default), Everglade, the Metaverse and Terminal. The terminal skin is drawn in
 pixels by `components/skin/terminal-pixels.coax`. The page keeps the choice in this
 browser (`host.js` action 4, given back as message 4). Golden mode always draws Zeron.
-Checks: `apps/metaverse-web/chat/chat-frames.coax --only Theme` and
+Checks: `metaverse/web/chat/chat-frames.coax --only Theme` and
 `components/zeron/skins-checks.coax` (GitHub #13230).
 
 ## Your own key
@@ -306,7 +306,7 @@ Since 2026-10-29 the page draws everything with the Zeron/GPUI components the
 Mac app uses (`components/zeron/`: `gpui.coax`, `composer.coax`,
 `markdown.coax`, `transcript.coax`, `picker.coax`, the icons and Geist under
 its OFL), compiled to wasm and drawn on WebGPU. The old HUD chat is
-`apps/metaverse-web/chat/chat-hud.coax`, kept for the Mac app's unshown HUD.
+`metaverse/web/chat/chat-hud.coax`, kept for the Mac app's unshown HUD.
 
 - **Shaders.** `chat.wgsl` is `components/backend/gpu-shader.coax` emitted as WGSL (the Mac apps emit the same file as Metal) (quads, shadows,
   underlines, mono and polychrome sprites).

@@ -1,12 +1,12 @@
 {
   "identity": "everglade2-dragon-frames-v1",
-  "check": "coax/web/tool.sh metaverse/tools/assets/dragon_frames.coax --profile proto/verse/everglade2-dragon-frames-v1.json",
-  "codec": "everglade/client/dragon-frames.coax",
-  "carried_by": "Everglade II's streamed dragon frames (#13519): apps/metaverse-web/realms/everglade2/assets/dragon.frames, written by metaverse/tools/assets/dragon_frames.coax from dragon_bake.py's frames, fetched by the page as an optional data asset after its world is up, admitted by edf_read and copied into its baked-clips store",
+  "check": "coax/web/tool.sh metaverse/worlds/tools/assets/dragon_frames.coax --profile proto/verse/everglade2-dragon-frames-v1.json",
+  "codec": "metaverse/everglade/client/dragon-frames.coax",
+  "carried_by": "Everglade II's streamed dragon frames (#13519): metaverse/web/realms/everglade2/assets/dragon.frames, written by metaverse/worlds/tools/assets/dragon_frames.coax from dragon_bake.py's frames, fetched by the page as an optional data asset after its world is up, admitted by edf_read and copied into its baked-clips store",
   "magic": "EDF1",
   "byte_order": "little endian",
   "header_bytes": 32,
-  "header": "8 u32: magic, version 1, the frames (75, everglade/dragon-clips.coax DR_TOTAL), the corners a frame (a multiple of 3, 3 to 12288), the vertices a frame (3 to the corners), three zero words",
+  "header": "8 u32: magic, version 1, the frames (75, metaverse/everglade/dragon-clips.coax DR_TOTAL), the corners a frame (a multiple of 3, 3 to 12288), the vertices a frame (3 to the corners), three zero words",
   "body": "the corners once, each its vertex's number as an f32 whole number below the vertices, three a triangle, then zeros to a multiple of four; then frame after frame in the dragon's clip order, each its vertices: 16 bytes, four f32: x, y and z in metres in the model's own unscaled frame, and the colour as the whole number r * 65536 + g * 256 + b of its sRGB bytes",
   "rules": [
     "the file is exactly the header, the corners with their padding, and every frame's vertices",

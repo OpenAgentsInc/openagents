@@ -45,7 +45,7 @@ The packaged `coax-replay.txt` records `the whole run: 0 (pass)` and the
 separate keyed checks. The whole-run harness places the Director at several
 objectives and uses shortcuts on long segments. The live browser evidence
 covers the opening, movement, and inventory. The continuous browser and
-Windows playthroughs remain open. See the [Coax replay source](https://github.com/OpenAgentsInc/openagents/blob/cf1e4f5cb35f5756b59b980e93a065e9b6f46d95/metaverse/splice-bots/tools/jam-run-check.coax).
+Windows playthroughs remain open. See the [Coax replay source](https://github.com/OpenAgentsInc/openagents/blob/cf1e4f5cb35f5756b59b980e93a065e9b6f46d95/metaverse/worlds/splice-bots/tools/jam-run-check.coax).
 
 ## Gameplay differences to check on Windows
 
