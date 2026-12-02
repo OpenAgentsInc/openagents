@@ -13161,7 +13161,7 @@ export const BareApp = Html.component({
                               { value: BARE_PERSONAL_TEAM_VALUE, label: "Personal" },
                               ...activeTeams.map((t) => ({ value: t.id, label: t.name }))
                             ]
-                            return h.div.class("min-w-0 flex-1 pr-1").children(
+                            return h.div.class("min-w-0 flex-1").children(
                               Select(h, {
                                 key: "bare-team-switcher",
                                 props: {
@@ -13178,28 +13178,7 @@ export const BareApp = Html.component({
                                 }
                               })
                             )
-                          })(),
-                      !isLocalOnly
-                        ? h.div.class("flex items-center gap-0.5 shrink-0").children(
-                            model.tp.pendingInvitations.length > 0
-                              ? Badge(h, {
-                                  color: "info",
-                                  variant: "soft",
-                                  size: "sm",
-                                  pill: true,
-                                  children: String(model.tp.pendingInvitations.length)
-                                })
-                              : null,
-                            SidebarIconButton(h, {
-                              icon: "users",
-                              label: "Teams & Members",
-                              title: "Teams & Invitations",
-                              active: model.activeView === "teams",
-                              testId: "bare-sidebar-teams-btn",
-                              onClick: BareMsg.TpOpenedTeams()
-                            })
-                          )
-                        : null
+                          })()
                     ),
                   h.ul
                     .attrs({ "data-slot": "sidebar-menu", "data-density": "primary" })

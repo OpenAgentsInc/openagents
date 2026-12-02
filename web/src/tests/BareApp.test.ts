@@ -2458,8 +2458,11 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             yield* play.expect(Locator.testId("bare-sidebar-projects-btn")).toExist()
             yield* play.expect(Locator.testId("bare-sidebar-project-proj_core")).toExist()
 
-            // 2. Open Teams view via sidebar icon button and verify team row renders.
-            yield* play.click(Locator.testId("bare-sidebar-teams-btn"))
+            // 2. Sidebar Teams icon button is removed; open Teams view via account menu and verify team row renders.
+            yield* play.expect(Locator.testId("bare-sidebar-teams-btn")).toBeAbsent()
+            yield* play.click(Locator.testId("bare-account-menu-trigger"))
+            yield* TestHost.settle
+            yield* play.click(Locator.testId("account-menu-item-teams"))
             yield* TestHost.settle
             yield* play.expect(Locator.testId("bare-teams-view")).toExist()
             yield* play.expect(Locator.testId("bare-team-row-team_oa")).toExist()
