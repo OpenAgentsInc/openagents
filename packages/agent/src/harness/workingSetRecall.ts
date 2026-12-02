@@ -5,9 +5,23 @@ import path from "node:path"
 import {
   DEP_STOPWORDS
 } from "./editGrounding.ts"
-import {
-  isPotentiallyMutatingShellCommand
-} from "./loopBreaker.ts"
+
+export const isPotentiallyMutatingShellCommand = (command: string): boolean => {
+  const cmd = command.trim()
+  if (!cmd) return false
+  if (
+    /\b(?:python3?|node\s+-e|perl\s+-i|sed\s+-i|tee|mv|cp|rm|touch|patch|git\s+(?:apply|checkout\s+--|restore))\b/i.test(
+      cmd
+    )
+  ) {
+    return true
+  }
+  // Check file redirection (`>` or `>>`) while ignoring `2>&1`, `1>&2`, and `/dev/null`
+  const strippedRedirects = cmd
+    .replace(/\b[12]?>&\s*[12]\b/g, "")
+    .replace(/>>?\s*\/dev\/null\b/g, "")
+  return /(?:^|[^0-9&<>=])>>?\s*[^\s&|;>]+/.test(strippedRedirects)
+}
 
 // ============================================================================
 // 8. FaithCheck End-of-Turn Receipt Grounding (`2611.25760` + `#14170`)

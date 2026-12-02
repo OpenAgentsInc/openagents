@@ -344,23 +344,6 @@ export const detectReasoningRepeatSeverity = (messages: ReadonlyArray<unknown>):
 export const detectConsecutiveReasoningRepeat = (messages: ReadonlyArray<unknown>): boolean =>
   detectReasoningRepeatSeverity(messages) > 0
 
-export const isPotentiallyMutatingShellCommand = (command: string): boolean => {
-  const cmd = command.trim()
-  if (!cmd) return false
-  if (
-    /\b(?:python3?|node\s+-e|perl\s+-i|sed\s+-i|tee|mv|cp|rm|touch|patch|git\s+(?:apply|checkout\s+--|restore))\b/i.test(
-      cmd
-    )
-  ) {
-    return true
-  }
-  // Check file redirection (`>` or `>>`) while ignoring `2>&1`, `1>&2`, and `/dev/null`
-  const strippedRedirects = cmd
-    .replace(/\b[12]?>&\s*[12]\b/g, "")
-    .replace(/>>?\s*\/dev\/null\b/g, "")
-  return /(?:^|[^0-9&<>=])>>?\s*[^\s&|;>]+/.test(strippedRedirects)
-}
-
 export const extractShellTargetPaths = (command: string, cwd: string): Array<string> => {
   if (!command.trim() || !cwd) return []
   const found = new Set<string>()

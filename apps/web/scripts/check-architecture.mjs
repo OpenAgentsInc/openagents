@@ -798,10 +798,8 @@ export const LEGACY_FILE_LINE_RATCHET = {
   "apps/web/src/server/apiRoutes.ts": 7040,
   "apps/web/src/tests/BareApp.test.ts": 5943,
   "apps/web/src/server/SessionHub.ts": 5906,
-  "packages/agent/src/OpenAgentsEngine.ts": 4210,
   "apps/web/src/tests/OaWorkerHarness.test.ts": 5002,
   "packages/effect-3d/src/gpu.ts": 4586,
-  "packages/agent/src/oaWorkerHarnessPlugin.ts": 4161,
   "apps/web/confect/snapshots.impl.ts": 4118,
   "apps/web/src/server/DesktopHostHub.ts": 3845,
   "apps/web/src/client/components/DesktopIdeWorkbench.ts": 3747,
@@ -938,6 +936,72 @@ export async function auditMonolithRatchetAndDuplicateScripts(monorepoRoot) {
           `apps/web/scripts/${name}: ${lines} lines duplicates apps/web/public/${name}; keep scripts/${name} as a <=50-line forwarding shim`
         )
       }
+    }
+  } catch {
+    // ignore if running outside monorepo layout
+  }
+
+  // Zero circular import SCCs across packages/agent/src/**/*.ts (Tarjan's algorithm, #14269)
+  const agentSrcRoot = path.join(monorepoRoot, "packages/agent/src")
+  try {
+    const agentFiles = (await walkRatchetFiles(agentSrcRoot)).filter(
+      (f) => f.endsWith(".ts") && !f.endsWith(".test.ts") && !f.endsWith(".spec.ts")
+    )
+    const fileSet = new Set(agentFiles.map((f) => path.resolve(f)))
+    const adj = new Map()
+    const relImportRe = /(?:from|import)\s+["'](\.[^"']+)["']/g
+    for (const abs of agentFiles) {
+      const src = await fs.readFile(abs, "utf8")
+      const edges = new Set()
+      let m
+      while ((m = relImportRe.exec(src)) !== null) {
+        const rawTarget = m[1]
+        const resolved = path.resolve(path.dirname(abs), rawTarget)
+        const candidate = fileSet.has(resolved)
+          ? resolved
+          : fileSet.has(`${resolved}.ts`)
+            ? `${resolved}.ts`
+            : null
+        if (candidate && candidate !== abs) edges.add(candidate)
+      }
+      adj.set(abs, [...edges])
+    }
+    let nextIndex = 0
+    const indices = new Map()
+    const lowlink = new Map()
+    const onStack = new Set()
+    const stack = []
+    const strongConnect = (v) => {
+      indices.set(v, nextIndex)
+      lowlink.set(v, nextIndex)
+      nextIndex += 1
+      stack.push(v)
+      onStack.add(v)
+      for (const w of adj.get(v) ?? []) {
+        if (!indices.has(w)) {
+          strongConnect(w)
+          lowlink.set(v, Math.min(lowlink.get(v), lowlink.get(w)))
+        } else if (onStack.has(w)) {
+          lowlink.set(v, Math.min(lowlink.get(v), indices.get(w)))
+        }
+      }
+      if (lowlink.get(v) === indices.get(v)) {
+        const comp = []
+        while (true) {
+          const w = stack.pop()
+          onStack.delete(w)
+          comp.push(path.relative(monorepoRoot, w).replaceAll(path.sep, "/"))
+          if (w === v) break
+        }
+        if (comp.length > 1) {
+          violations.push(
+            `Circular import SCC in packages/agent/src: ${comp.sort().join(" <-> ")}`
+          )
+        }
+      }
+    }
+    for (const v of agentFiles) {
+      if (!indices.has(v)) strongConnect(v)
     }
   } catch {
     // ignore if running outside monorepo layout
