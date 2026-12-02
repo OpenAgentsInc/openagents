@@ -11,7 +11,7 @@ import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT/'tools/coax-nostr/fuzz'))
+sys.path.insert(0, str(ROOT/'nostr/coax-nostr/fuzz'))
 from oracle import N, point_mul, tagged, schnorr_verify
 
 

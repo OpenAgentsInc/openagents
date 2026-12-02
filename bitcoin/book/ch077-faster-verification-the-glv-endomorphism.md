@@ -710,7 +710,7 @@ by itself prove target timing or register erasure (see the qualification limits
 in the record).
 
 ```shell
-CC=/usr/bin/clang python3 -I tools/coax-nostr/fuzz/build_oracle.py --fetch --reviewed
+CC=/usr/bin/clang python3 -I nostr/coax-nostr/fuzz/build_oracle.py --fetch --reviewed
 coax/tests/bitcoin/secp_bench.sh --release
 coax/tests/bitcoin/secp_bench.sh --checked
 coax/tests/bitcoin/secp_bench.sh --release --wasm
@@ -763,7 +763,7 @@ coax/tests/bitcoin/secp_bench.sh --release --wasm
   Cryptography*, Springer 2004, algorithm 3.74 and section 3.5.
 - [libsecp256k1](https://github.com/bitcoin-core/secp256k1), release
   `v0.8.0`, pinned in
-  [UPSTREAM.json](../../tools/coax-nostr/fuzz/UPSTREAM.json):
+  [UPSTREAM.json](../../nostr/coax-nostr/fuzz/UPSTREAM.json):
   `src/scalar_impl.h` (`secp256k1_scalar_split_lambda`, its constants and
   its proof), `src/scalar_8x32_impl.h` (`secp256k1_scalar_mul_shift_var`),
   `src/field.h` (`secp256k1_const_beta`), `src/ecmult_impl.h`

@@ -18,7 +18,7 @@ Reproduce with the pinned compiler and the native and WASI toolchain described i
 coax/bin/coax test coax/lib/crypto/secp_mult_const.coax
 COAX_PEER_REPORT=/tmp/coax-peer-admission.json python3 coax/tests/nostr/secp_peer_admission.py
 coax/bin/coax mutate coax/lib/crypto/secp_mult_const.coax --mutation-stats
-python3 tools/coax-nostr/secret-check/aggregate.py coax/lib/crypto/secp_mult_const.coax --entry smc_multiply --report /tmp/coax-peer-secret-audit.json
+python3 nostr/coax-nostr/secret-check/aggregate.py coax/lib/crypto/secp_mult_const.coax --entry smc_multiply --report /tmp/coax-peer-secret-audit.json
 ```
 
 The full authority mutation run killed 1,353 of 1,353 mutants with no survivors. Its scheduler ran 2,917 selective checks and skipped 39,688 unrelated checks, with no borrowed or unstable coverage; the complete mutant set was retained. The final command is expected to refuse under its all-parameters-secret classification; no successful classified secret-scalar audit is claimed here. The earlier conditional field proof pins the pre-change variable-base source and must be independently revalidated against this changed caller before it is used for the revised root.

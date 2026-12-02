@@ -42,7 +42,7 @@ def main():
  with tempfile.TemporaryDirectory(prefix='coax-ecdh-owned-vectors-') as td:
   d=pathlib.Path(td);fixture=d/'cases.bin';fixture.write_bytes(b''.join(k+p+bytes([status])+raw for k,p,status,raw in rows));report['fixtures_sha256']=file_sha(fixture)
   for mode,flags in [('checked',[]),('release',['--release'])]:
-   sources=[];required={str(p):file_sha(p) for p in [field.COMPILER,ROOT/'coax/provenance.sh',ROOT/'coax/lib/crypto/platform/zeroize.c',ROOT/'coax/lib/crypto/platform/ecdh_owned.c',ROOT/'coax/lib/crypto/platform/ecdh_owned.h',ROOT/'tools/coax-nostr/ecdh-owned/build.py']}
+   sources=[];required={str(p):file_sha(p) for p in [field.COMPILER,ROOT/'coax/provenance.sh',ROOT/'coax/lib/crypto/platform/zeroize.c',ROOT/'coax/lib/crypto/platform/ecdh_owned.c',ROOT/'coax/lib/crypto/platform/ecdh_owned.h',ROOT/'nostr/coax-nostr/ecdh-owned/build.py']}
    for name,src in [('ecdh','ecdh_owned_adapter.coax'),('zeroize-policy','zeroize.coax'),('ecdh_lifecycle','ecdh_lifecycle.coax')]:
     c=d/(name+'.c');mapping=d/(name+'-map.json');field.run(field.COMPILER,'c',ROOT/'coax/lib/crypto'/src,'--library','--header',d/(name+'.h'),'--source-map',mapping,'-o',c,*flags);sources.append(c)
     for path,digest in json.loads(mapping.read_text())['source_hashes'].items():

@@ -4,7 +4,7 @@
 
 schnorr_sign.coax and event_sign.coax (through event_sign.coax's generated C
 and schnorr_sign_driver.c) sign seeded random test keys, messages and aux;
-the pinned libsecp256k1 v0.8.0 oracle (tools/coax-nostr/fuzz/build_oracle.py)
+the pinned libsecp256k1 v0.8.0 oracle (nostr/coax-nostr/fuzz/build_oracle.py)
 then runs secp256k1_schnorrsig_verify on every signature, and also signs the
 same key, message and aux with secp256k1_schnorrsig_sign_custom: BIP-340
 signing is deterministic given aux, so the two signatures must be equal byte
@@ -19,7 +19,7 @@ Test keys only.
 if not __debug__: raise SystemExit('tests require Python assertions')
 import argparse,hashlib,json,random,subprocess,sys,tempfile,time
 from pathlib import Path
-R=Path(__file__).resolve().parents[3];sys.path.insert(0,str(R/'tools/coax-nostr/fuzz'))
+R=Path(__file__).resolve().parents[3];sys.path.insert(0,str(R/'nostr/coax-nostr/fuzz'))
 from oracle import N,NativeOracle,DEFAULT_LIBRARY
 p=argparse.ArgumentParser();p.add_argument('--signatures',type=int,default=10000);p.add_argument('--events',type=int,default=300)
 p.add_argument('--seed',type=int,default=13);p.add_argument('--shard',default='1/1');p.add_argument('--mode',choices=['checked','release'],default='release')

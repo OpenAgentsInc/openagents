@@ -2,11 +2,11 @@
   "schema": "coax.ecdh-public-guards-evidence.v1",
   "scope": "conditional source guard proof and reviewed binding; raw audit remains refused and no target or production approval follows",
   "source_sha256": {
-    "tools/coax-nostr/ecdh-public-guards/check.py": "be8b8cc19a476a8d3f2e68ff2df24ce2fbac8b16553608b34cb63a3ab45500a4",
-    "tools/coax-nostr/ecdh-public-guards/run.py": "4be3f116a30946b1f800324a96becb2d2fc41431b0ef8809a050e7da272ba550",
-    "tools/coax-nostr/ecdh-public-guards/policy.coax": "f6d655997411d9f04dfb69a20d4cda8e5a7f2ef07a8a724f3830363ee2b67c3a",
-    "tools/coax-nostr/ecdh-public-guards/prove.py": "6de04ebfd326664edabac232dbc85647b6fe71c13e18ae5f5035a11e26e51e9c",
-    "tools/coax-nostr/ecdh-public-guards/test_binding.py": "6bb6fa5f443b4cd30829073d6292890a6367d9537e8ed2a42b510438dd5fb90b",
+    "nostr/coax-nostr/ecdh-public-guards/check.py": "be8b8cc19a476a8d3f2e68ff2df24ce2fbac8b16553608b34cb63a3ab45500a4",
+    "nostr/coax-nostr/ecdh-public-guards/run.py": "4be3f116a30946b1f800324a96becb2d2fc41431b0ef8809a050e7da272ba550",
+    "nostr/coax-nostr/ecdh-public-guards/policy.coax": "f6d655997411d9f04dfb69a20d4cda8e5a7f2ef07a8a724f3830363ee2b67c3a",
+    "nostr/coax-nostr/ecdh-public-guards/prove.py": "6de04ebfd326664edabac232dbc85647b6fe71c13e18ae5f5035a11e26e51e9c",
+    "nostr/coax-nostr/ecdh-public-guards/test_binding.py": "6bb6fa5f443b4cd30829073d6292890a6367d9537e8ed2a42b510438dd5fb90b",
     "coax/tests/nostr/ecdh_public_guards.py": "4311947fdc232694bf1414519b23ac12a5be767ea3b5fc39230f782f4b507d23",
     "coax/tests/nostr/ecdh_public_guards_wasm.cjs": "ab3b910d0cb7ea277d8c91bbe334e1e7764119f18982dc176a69bcd6cdd4a4fc",
     "docs/verification/2026-10-29-ecdh-public-guards-proof.json": "7ffed6cb91e3504bdad2dab896ea6659369aa167b9929cc835cd503fb94b49ca",
@@ -162,7 +162,7 @@
       "coax/tests/nostr/ecdh_public_guards.py": "4311947fdc232694bf1414519b23ac12a5be767ea3b5fc39230f782f4b507d23",
       "coax/tests/nostr/ecdh_public_guards_wasm.cjs": "ab3b910d0cb7ea277d8c91bbe334e1e7764119f18982dc176a69bcd6cdd4a4fc",
       "coax/tests/nostr/ecdh_public_guards_wasm.c": "04875d09db709ec186834036a8ad225bdd87f5c69652f960d56296e6e6cc1de6",
-      "tools/coax-nostr/fuzz/oracle.py": "d690d0f5e5318e96fc6c6c5f56ce87af5543d90d8acb8f53abc67381d7626cd9"
+      "nostr/coax-nostr/fuzz/oracle.py": "d690d0f5e5318e96fc6c6c5f56ce87af5543d90d8acb8f53abc67381d7626cd9"
     },
     "modes": [
       {
@@ -203,7 +203,7 @@
     "compiler_run_steps": null,
     "audit_artifact_sha256": "bd1ec82b505a570f8c1576c947d65e3ff6fe8ea0847ea6b3ae8ce427f6a647cc",
     "audit_input_sha256": {
-      "$REPO/tools/coax-nostr/secret-check/frontend.coax": "570f71b622640f2a2f55fb4fe1a05b78a36a2f606bf5e288f2150a3ba1b0de0c",
+      "$REPO/nostr/coax-nostr/secret-check/frontend.coax": "570f71b622640f2a2f55fb4fe1a05b78a36a2f606bf5e288f2150a3ba1b0de0c",
       "$REPO/coax/lib/compiler/lexer.coax": "2a193c698aab87f24384bdd4443dc02d15a2a699cea5b371762392fc5925ad0b",
       "$REPO/coax/lib/compiler/parser.coax": "448318fa44d7935bebb0efcf1d6a55f77c39d1cc4450c18ed5ffbe4c55d36365",
       "$REPO/coax/lib/compiler/sources.coax": "a5cea55ef5f6efa502d15d9e0ddd462e3e1a5cffe0f25a8200873443c9df008d",
@@ -211,16 +211,16 @@
       "$REPO/coax/lib/crypto/sha256.coax": "93f8c6b44d8f9b9541d939c86f8e075d17fbf6d7132a84398d0d0f1d5a90d2b9",
       "$REPO/coax/lib/crypto/bytes.coax": "af7b98d78a60dcf3fd13964e20e80d5c8fddd7554571b168a9dba983234ae4bd",
       "$REPO/coax/lib/proto/fingerprint.coax": "94142391e7e8122c4314443a878d65e61a1318cc5de2430f7d1ac826d620728a",
-      "$REPO/tools/coax-nostr/secret-check/source-policy.coax": "e0822835f32f266d4ca97b26d47ea158ffc58bed62eb5096d3eeec1dc9c628c5",
-      "$REPO/tools/coax-nostr/public-view-check/aggregate.coax": "a01cf12169831c2892d1dbaf0d36c0e408b71da388e2b0d18704c656c8535794",
+      "$REPO/nostr/coax-nostr/secret-check/source-policy.coax": "e0822835f32f266d4ca97b26d47ea158ffc58bed62eb5096d3eeec1dc9c628c5",
+      "$REPO/nostr/coax-nostr/public-view-check/aggregate.coax": "a01cf12169831c2892d1dbaf0d36c0e408b71da388e2b0d18704c656c8535794",
       "$REPO/coax/lib/crypto/secret-flow.coax": "208119c702a971e799baa13221b211b38665c0a7a34c52a2af3f453ac5588f4e",
       "$REPO/coax/lib/crypto/secret-types.coax": "e7a6a4632ab555ac12b3765d97bf18fcad5e18248f182889b31fb965682117e7",
       "$REPO/coax/tests/nostr/secret_flow.coax": "b3b383a63aa7fffeaed0daf3bde6066c0c1e7f7e856c6a855f8c5c45fb2840d3",
       "$REPO/coax/tests/nostr/secret_aggregate.coax": "6e87fcd53c8955bb1ce5f1dff6a57b57055fd6813461be07357da46f77afbd7a",
       "$REPO/coax/tests/nostr/secret_aggregate_cases.coax": "b99853d36c10cedf11c195856d7d56032c3f8bd7a59a9d0b030350e09f55adc7",
-      "$REPO/tools/coax-nostr/public-view-check/bridge-aggregate.cpp": "ac56e8d614612532900a62462a6089e4c0de6f2857c57d8c52a98cd8cfb5754c",
-      "$REPO/tools/coax-nostr/public-view-check/check.py": "4a478426bcf468e5e4d319185bffce2b503ac62e3fc2ef4659cbb13d77656e6b",
-      "$REPO/tools/coax-nostr/public-view-check/aggregate.py": "6e3babd692fdb5a3ea351b6abf50ed9d33aef6856a9857d868d37c716ac9078d"
+      "$REPO/nostr/coax-nostr/public-view-check/bridge-aggregate.cpp": "ac56e8d614612532900a62462a6089e4c0de6f2857c57d8c52a98cd8cfb5754c",
+      "$REPO/nostr/coax-nostr/public-view-check/check.py": "4a478426bcf468e5e4d319185bffce2b503ac62e3fc2ef4659cbb13d77656e6b",
+      "$REPO/nostr/coax-nostr/public-view-check/aggregate.py": "6e3babd692fdb5a3ea351b6abf50ed9d33aef6856a9857d868d37c716ac9078d"
     },
     "object_timing_approved": false,
     "checked_runtime_guards_proved": false,

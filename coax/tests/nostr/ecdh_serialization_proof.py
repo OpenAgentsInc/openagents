@@ -5,7 +5,7 @@ import argparse,hashlib,importlib.util,json
 from pathlib import Path
 import z3
 ROOT=Path(__file__).resolve().parents[3]
-BASE=ROOT/'tools/coax-nostr/field-guards/prove.py';BASE_SHA='15d72eb3b45bfe5cf62a968f70cf8f650f88eff360f44bd77c31d2e5c16d3d58'
+BASE=ROOT/'nostr/coax-nostr/field-guards/prove.py';BASE_SHA='15d72eb3b45bfe5cf62a968f70cf8f650f88eff360f44bd77c31d2e5c16d3d58'
 PINS={'coax/lib/crypto/ecdh.coax':'2f6509d0bb427fa811c274838ad19aa6d1a22550663b62720d2cd595e4d35c39','coax/lib/crypto/bytes.coax':'af7b98d78a60dcf3fd13964e20e80d5c8fddd7554571b168a9dba983234ae4bd'}
 def sha(path):return hashlib.sha256(path.read_bytes()).hexdigest()
 def solve(name,formula,expected):

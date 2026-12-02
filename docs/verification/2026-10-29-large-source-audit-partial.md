@@ -17,7 +17,7 @@ retain their prior treatment. Historical conditional decisions bound to the
 old tools must not be reused as current approvals. The signer refusal below
 was a refusal, not an acceptance.
 
-The experimental `tools/coax-nostr/large-source-audit/` profile admits up to
+The experimental `nostr/coax-nostr/large-source-audit/` profile admits up to
 32 ordered physical source units, each at most 65,536 bytes, with an unchanged
 262,144-byte aggregate source budget. Its graph-shape boundary admits at most
 65,536 parsed nodes and 8,192 resolved-type rows. It verifies ordered unique

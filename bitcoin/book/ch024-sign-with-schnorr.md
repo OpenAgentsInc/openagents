@@ -581,7 +581,7 @@ random Nostr events, each under a fresh random key, in the release build.
 The [2026-10-30 event-sign record](../../docs/verification/2026-10-30-event-sign.md)
 reports that all 10,000 verify (230 seconds). The verifier there is the
 pure-Python BIP-340 verifier in
-[oracle.py](../../tools/coax-nostr/fuzz/oracle.py), written from the BIP and
+[oracle.py](../../nostr/coax-nostr/fuzz/oracle.py), written from the BIP and
 sharing no code with Coax. These runs were not repeated for this chapter.
 
 ### libsecp256k1 on the signer's output

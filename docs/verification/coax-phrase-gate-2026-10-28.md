@@ -16,7 +16,7 @@ Legacy remains first, with its original exact-terminal normalization, AES-GCM by
 
 ## Retained evidence
 
-The scoped compiler is `coax0 0.16.0`, SHA-256 `46d332386114ff213a2083440469332742915ea99b2506a9619730420fda2719`. Source hashes and detailed observations are retained under [fixture evidence](../../tools/coax-nostr/phrase-gate/evidence/).
+The scoped compiler is `coax0 0.16.0`, SHA-256 `46d332386114ff213a2083440469332742915ea99b2506a9619730420fda2719`. Source hashes and detailed observations are retained under [fixture evidence](../../nostr/coax-nostr/phrase-gate/evidence/).
 
 - Coax loaded closure: 146 passing check groups, including invalid scalar ABI spans, context/entry shape, duplicate keys, exact capacities, scratch separation, corrupted metadata, original salt/nonce stability, cancellation and cleanup refusal. The public completed-PBKDF2 state model is confined to Coax unit checks; no worker shortcut exists.
 - Final whole loaded-graph authority mutation: **4,315/4,315 killed, zero survivors and zero exemptions**. The graph was frozen throughout the run; source/compiler fingerprints and the retained final log identify it.

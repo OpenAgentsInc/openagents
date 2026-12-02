@@ -1,7 +1,7 @@
 // Example App #3: Native Coax Stdio MCP Consumer App.
 //
 // Spawns any OpenAgents-compatible stdio MCP server (for example `node openagents-mcp.mjs`
-// from https://openagents.com/openagents-mcp.mjs or Coax's `tools/mcp-conformance/stdio-server.coax`)
+// from https://openagents.com/openagents-mcp.mjs or Coax's `coax/lib/mcp/conformance/stdio-server.coax`)
 // over stdin/stdout pipes using `coax/lib/mcp/stdio_client.coax`, negotiates 2026-07-28
 // `server/discover` (falling back automatically to 2025-11-25 `initialize`), lists tools/resources/prompts,
 // caches `tools/list` via SEP-2549 `McpCacheStore`, invokes optional `--call`/`--resource`/`--prompt`,

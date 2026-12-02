@@ -367,7 +367,7 @@ The library files carry the main checks:
 The Python harnesses compare the code with Python's arbitrary-precision
 integers, an implementation that shares nothing with the limbs. The
 reference is
-[tools/coax-nostr/fuzz/oracle.py](../../tools/coax-nostr/fuzz/oracle.py):
+[nostr/coax-nostr/fuzz/oracle.py](../../nostr/coax-nostr/fuzz/oracle.py):
 
 - [coax/tests/nostr/secp_field.py](../../coax/tests/nostr/secp_field.py)
   builds `secp_field.coax` as a native library and as wasm. It checks

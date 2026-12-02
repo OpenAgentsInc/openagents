@@ -4,7 +4,7 @@
 //   1. mock-control-plane-server.coax (strict stateless 2026-07-28 HTTP server + PRM + Bearer auth)
 //   2. openagents-probe.coax (PRM + 405 + Origin 403 + 401 challenge + authenticated tools/resources/prompts/cache)
 //   3. control-plane-cli.coax (status, conversations, hosts, skill, start, exec, delegate)
-//   4. stdio-control-plane-consumer.coax (2026-07-28 + 2025-11-25 against tools/mcp-conformance/stdio-server.coax)
+//   4. stdio-control-plane-consumer.coax (2026-07-28 + 2025-11-25 against coax/lib/mcp/conformance/stdio-server.coax)
 //   5. node-openagents-client.mjs (HTTP probe + inspect + call + read + stdio)
 //   6. Optional `--live` check against production https://openagents.com/mcp
 //
@@ -98,7 +98,7 @@ tool_main :: () -> int #export_c #effects(all) {
   pn := v_build_tool("examples/mcp/openagents-probe.coax", probe_buf[..]);
   cn := v_build_tool("examples/mcp/control-plane-cli.coax", cli_buf[..]);
   scn := v_build_tool("examples/mcp/stdio-control-plane-consumer.coax", stdio_cli_buf[..]);
-  ssn := v_build_tool("tools/mcp-conformance/stdio-server.coax", stdio_srv_buf[..]);
+  ssn := v_build_tool("coax/lib/mcp/conformance/stdio-server.coax", stdio_srv_buf[..]);
   if sn <= 0 || pn <= 0 || cn <= 0 || scn <= 0 || ssn <= 0 {
     tool_errln("FAIL building one or more Coax MCP binaries");
     return 1;

@@ -10,7 +10,7 @@
 # --release (default) is `coax lib --release`: wrapping integers, cc -O2.
 # --checked is `coax lib --opt 2`: checked integers, cc -O2. The oracle is
 # built once with:
-#   CC=/usr/bin/clang python3 -I tools/coax-nostr/fuzz/build_oracle.py --fetch --reviewed
+#   CC=/usr/bin/clang python3 -I nostr/coax-nostr/fuzz/build_oracle.py --fetch --reviewed
 # Each row is the best of 7 passes over 256 seeded keys and signatures, in
 # microseconds per call. Signing in Coax is slow, so SIGN_COUNT (default 256)
 # can lower the number of signatures timed. --wasm builds the same C for
@@ -28,7 +28,7 @@ case "${1:-}" in
   --release) shift ;;
   --checked) mode=(--opt 2 --no-debug-info); label=checked; shift ;;
 esac
-oracle="$root/tools/coax-nostr/fuzz/.cache"
+oracle="$root/nostr/coax-nostr/fuzz/.cache"
 [[ -f "$oracle/build/libsecp_oracle.dylib" || -f "$oracle/build/libsecp_oracle.so" ]] || { echo "secp_bench.sh: build the oracle first (see this file's header)" >&2; exit 2; }
 lib="$(ls "$oracle"/build/libsecp_oracle.* | head -1)"
 out="${SECP_BENCH_OUT:-$(mktemp -d "${TMPDIR:-/tmp}/secp-bench.XXXXXXXX")}"

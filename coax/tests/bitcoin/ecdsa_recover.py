@@ -25,7 +25,7 @@ release builds and runs:
 
 Then it builds the same C for wasm32 and runs the rows, the refusals and
 the message cases again in Node. libsecp256k1 comes from
-tools/coax-nostr/fuzz/build_oracle.py --fetch --reviewed, which enables its
+nostr/coax-nostr/fuzz/build_oracle.py --fetch --reviewed, which enables its
 recovery module. Run from the repository root:
 
     python3 coax/tests/bitcoin/ecdsa_recover.py
@@ -45,7 +45,7 @@ import unittest
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 sys.path.insert(0, str(ROOT / "coax/tests/nostr"))
-sys.path.insert(0, str(ROOT / "tools/coax-nostr/fuzz"))
+sys.path.insert(0, str(ROOT / "nostr/coax-nostr/fuzz"))
 sys.path.insert(0, str(HERE))
 from wasm_toolchain import WASM_CLANG, WASM_SYSROOT, WASM_RESOURCES  # noqa: E402
 from oracle import DEFAULT_LIBRARY  # noqa: E402
@@ -167,7 +167,7 @@ class Libsecp:
                            ("secp256k1_ecdsa_recoverable_signature_parse_compact", [C.c_void_p, C.c_void_p, C.c_char_p, C.c_int]),
                            ("secp256k1_ecdsa_recover", [C.c_void_p, C.c_void_p, C.c_void_p, C.c_char_p]),
                            ("secp256k1_ec_pubkey_serialize", [C.c_void_p, C.c_void_p, C.c_void_p, C.c_void_p, C.c_uint])]:
-            assert hasattr(L, name), "rebuild libsecp256k1 with its recovery module: python3 tools/coax-nostr/fuzz/build_oracle.py --fetch --reviewed"
+            assert hasattr(L, name), "rebuild libsecp256k1 with its recovery module: python3 nostr/coax-nostr/fuzz/build_oracle.py --fetch --reviewed"
             getattr(L, name).argtypes = args
         L.secp256k1_context_create.restype = C.c_void_p
         self.ctx = L.secp256k1_context_create(1)
@@ -195,7 +195,7 @@ def buffer(data, size=None):
 class EcdsaRecover(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        assert DEFAULT_LIBRARY.exists(), "build libsecp256k1 first: python3 tools/coax-nostr/fuzz/build_oracle.py --fetch --reviewed"
+        assert DEFAULT_LIBRARY.exists(), "build libsecp256k1 first: python3 nostr/coax-nostr/fuzz/build_oracle.py --fetch --reviewed"
         cls.temp = tempfile.TemporaryDirectory(prefix="coax-ecdsa-recover-")
         cls.dir = Path(cls.temp.name)
         cls.secp = Libsecp()

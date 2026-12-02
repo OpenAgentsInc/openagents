@@ -141,7 +141,7 @@ names without a directory are under `coax/lib/bitcoin/`.
 | Adaptor signatures | Ch 103. `adaptor.coax` | Six vectors from an independent Python implementation | No published standard to pin. |
 | ElligatorSwift, BIP-324 | Ch 66–67. `ellswift.coax`, `v2transport.coax` | All BIP-324 vectors; `reference.py` | None for the codec. Not run on a socket against Core (chapter 118). |
 | Noise_XK (BOLT 8) | Ch 105. `coax/lib/lightning/noise.coax` | All 15 BOLT 8 handshake vectors and the message vectors | Never run against LND, CLN or Eclair. |
-| Constant time | Ch 3. `secret-flow.coax`; `coax/tests/constant_time.py`; Memcheck probes `coax/tests/bitcoin/ecdsa_sign_secret_probe.sh` and `coax/tests/nostr/schnorr_sign_secret_probe.sh`; timing harness `tools/coax-nostr/timing/` | The source audit handles scalar `u32`, `u64` and `bool` only, no arrays or loops (ch 3, line 358). The probes cover the ECDSA and Schnorr signers, one build, one input. The timing harness ran only on three synthetic controls. | No probe for BIP-32, ECDH, MuSig2, FROST, adaptor signatures, Noise, onion or Lightning key derivation. No timing run on real curve code. Chapter 3 says of its own checks: "None of them approves a key for production use." |
+| Constant time | Ch 3. `secret-flow.coax`; `coax/tests/constant_time.py`; Memcheck probes `coax/tests/bitcoin/ecdsa_sign_secret_probe.sh` and `coax/tests/nostr/schnorr_sign_secret_probe.sh`; timing harness `nostr/coax-nostr/timing/` | The source audit handles scalar `u32`, `u64` and `bool` only, no arrays or loops (ch 3, line 358). The probes cover the ECDSA and Schnorr signers, one build, one input. The timing harness ran only on three synthetic controls. | No probe for BIP-32, ECDH, MuSig2, FROST, adaptor signatures, Noise, onion or Lightning key derivation. No timing run on real curve code. Chapter 3 says of its own checks: "None of them approves a key for production use." |
 | Entropy | Ch 18. `entropy.coax` | Host entropy with no fallback: it "never substitutes a clock, a counter or a seeded generator" | No startup health test, no second source mixed in. |
 
 #### The validating node
@@ -1273,7 +1273,7 @@ no key. Before a key holds money, each secret path needs all of these:
    `coax/tests/constant_time.py`.
 4. **A timing run** on the real code, fixed against random, on each
    deployment CPU class, with the leaky controls detected in the same run.
-   The harness in `tools/coax-nostr/timing/` exists and has only ever run
+   The harness in `nostr/coax-nostr/timing/` exists and has only ever run
    on synthetic controls.
 5. **Exhaustive tests** on a small-order curve for group and
    multiplication code (5.2).

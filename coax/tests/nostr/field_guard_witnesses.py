@@ -21,7 +21,7 @@ from quiet_crash import run as run_quiet_crash
 COMPILER=Path(os.environ.get('COAX_TEST_COMPILER',ROOT/'coax/bin/coax')).resolve()
 ADAPTER=ROOT/'coax/tests/nostr/field_guard_adapter.coax'
 SANITIZER=ROOT/'coax/tests/nostr/field_guard_sanitized.c'
-PROOF=ROOT/'tools/coax-nostr/field-guards/prove.py'
+PROOF=ROOT/'nostr/coax-nostr/field-guards/prove.py'
 CRASH_LAUNCHER=ROOT/'coax/tests/quiet_crash.py'
 P=(1<<256)-(1<<32)-977
 class U32(C.Structure):_fields_=[('data',C.POINTER(C.c_uint32)),('count',C.c_int64)]

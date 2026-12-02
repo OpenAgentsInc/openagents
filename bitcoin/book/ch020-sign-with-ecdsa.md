@@ -842,7 +842,7 @@ RFC 6979 written in Python with `hmac` gives `k`, and `r` must equal
 rows and the four bad keys again in Node.
 
 ```shell
-python3 tools/coax-nostr/fuzz/build_oracle.py --fetch --reviewed   # once: libsecp256k1 v0.8.0
+python3 nostr/coax-nostr/fuzz/build_oracle.py --fetch --reviewed   # once: libsecp256k1 v0.8.0
 python3 coax/tests/bitcoin/ecdsa_sign.py
 ```
 
@@ -884,7 +884,7 @@ failed, as it must. Valgrind 3.26.0's default suppressions file doesn't
 parse, so the probe runs with `--default-suppressions=no`.
 
 The source-level secret audit of chapter 24
-(`tools/coax-nostr/large-source-audit/`) doesn't run on this signer: on
+(`nostr/coax-nostr/large-source-audit/`) doesn't run on this signer: on
 2026-11-02 the audit tool itself no longer compiles with the current
 compiler (`secret_aggregate.coax`, error E0381), for chapter 24's signer
 too. The Memcheck probe is this chapter's secret-flow evidence. It checks
@@ -934,7 +934,7 @@ owner approves real keys, the same rule as chapter 24's.
   rows are libsecp256k1 signatures; the bitcoinjs project generated them.
 - [libsecp256k1](https://github.com/bitcoin-core/secp256k1), release
   `v0.8.0`, pinned in
-  [UPSTREAM.json](../../tools/coax-nostr/fuzz/UPSTREAM.json); tests only.
+  [UPSTREAM.json](../../nostr/coax-nostr/fuzz/UPSTREAM.json); tests only.
 - Joachim Breitner and Nadia Heninger, "Biased Nonce Sense: Lattice
   Attacks against Weak ECDSA Signatures in Cryptocurrencies" (Financial
   Cryptography 2019), on the hidden number problem and keys recovered from

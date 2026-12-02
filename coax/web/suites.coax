@@ -341,7 +341,7 @@ su_in :: (path: string) -> bool {
   return false;
 }
 // The nightly mutation sweep (--authority-units, #13586) also takes the #authority files no suite
-// above reaches: apps/openagents-cli/, os/, nostr/relay/, tools/coax-nostr/ and the like. It leaves
+// above reaches: apps/openagents-cli/, os/, nostr/relay/, nostr/coax-nostr/ and the like. It leaves
 // out docs/ (verification records: frozen copies of old inputs), coax/tests/ (the compiler's own
 // fixtures, some red or weak on purpose), coax/book/ and coax/examples/ (listings whose survivors
 // the book shows), psionic/ (psionic/check.sh mutates each of its units to zero survivors) and

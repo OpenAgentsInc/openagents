@@ -14,7 +14,7 @@ Base58Check (chapter 26). It seeds them from the pinned vectors, mutates
 them, and compares every answer with an independent Python reference. It
 reports what it found, and keeps each finding as a regression input.
 The repository's existing fuzz tooling,
-[tools/coax-nostr/fuzz/](../../tools/coax-nostr/fuzz/README.md), is a
+[nostr/coax-nostr/fuzz/](../../nostr/coax-nostr/fuzz/README.md), is a
 libsecp256k1 oracle for the curve arithmetic of chapters 13 to 24. It
 has no parser targets, so this chapter builds its own.
 

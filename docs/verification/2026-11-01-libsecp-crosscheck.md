@@ -11,9 +11,9 @@ libsecp256k1.
 - **Oracle:** libsecp256k1 `v0.8.0`, commit
   `6e2c8bc4ecdc6e71dbe7a368f360d8d453ce435d`. The archive's SHA-256 is
   `3fe9fd70…2dfc33` (2,440,876 bytes), as
-  [UPSTREAM.json](../../tools/coax-nostr/fuzz/UPSTREAM.json) pins it. The
+  [UPSTREAM.json](../../nostr/coax-nostr/fuzz/UPSTREAM.json) pins it. The
   oracle was built as chapter 7 describes:
-  `CC=gcc python3 -I tools/coax-nostr/fuzz/build_oracle.py --archive DIR/secp256k1.tar.gz --reviewed`.
+  `CC=gcc python3 -I nostr/coax-nostr/fuzz/build_oracle.py --archive DIR/secp256k1.tar.gz --reviewed`.
   The result was `libsecp_oracle.so` with SHA-256 `fd5af505…8822a6`.
   `CC=gcc` is needed on this machine because the system `clang` has no libc
   headers.

@@ -328,7 +328,7 @@ selection worked out by hand:
 
 ### The source audit refuses a branch on a secret
 
-The [secret-path audit](../../tools/coax-nostr/secret-check/README.md)
+The [secret-path audit](../../nostr/coax-nostr/secret-check/README.md)
 parses the source with the real Coax frontend. It treats every parameter of
 the entry function as secret, follows each value through locals and calls,
 and refuses a secret branch, index, variable shift or `_vartime` call.
@@ -336,8 +336,8 @@ and refuses a secret branch, index, variable shift or `_vartime` call.
 Run it on the two functions in the example:
 
 ```shell
-python3 tools/coax-nostr/secret-check/check.py bitcoin/examples/constant-time-rules.coax --entry leaky_pick
-python3 tools/coax-nostr/secret-check/check.py bitcoin/examples/constant-time-rules.coax --entry masked_pick
+python3 nostr/coax-nostr/secret-check/check.py bitcoin/examples/constant-time-rules.coax --entry leaky_pick
+python3 nostr/coax-nostr/secret-check/check.py bitcoin/examples/constant-time-rules.coax --entry masked_pick
 ```
 
 The first command exits with status 1. Its JSON report says:
@@ -367,7 +367,7 @@ contains no conditional branch instruction (`b.cond`, `cbz`, `cbnz`, `tbz` or
 
 ### Timing measurements
 
-[tools/coax-nostr/timing/](../../tools/coax-nostr/timing/README.md) runs a
+[nostr/coax-nostr/timing/](../../nostr/coax-nostr/timing/README.md) runs a
 fixed-versus-random Welch t-test in the style of dudect. It times 1,000,000
 calls of each of three fixtures: fixed work, a deliberate branch on the input
 and a deliberate input-dependent table index. A result with |t| ≥ 10 is a
@@ -383,7 +383,7 @@ detected difference.
 Both planted leaks are detected on every target, and the fixed-work fixture
 never crosses the threshold. The first three rows are the recorded evidence
 in
-[controls-2026-10-28.json](../../tools/coax-nostr/timing/evidence/controls-2026-10-28.json).
+[controls-2026-10-28.json](../../nostr/coax-nostr/timing/evidence/controls-2026-10-28.json).
 The last row is a rerun for this chapter.
 
 A result below the threshold means only that this experiment found no
@@ -398,8 +398,8 @@ coax/bin/coax test bitcoin/examples/constant-time-rules.coax
 coax/bin/coax mutate bitcoin/examples/constant-time-rules.coax
 coax/bin/coax mutate coax/lib/crypto/zeroize.coax
 python3 coax/tests/constant_time.py
-python3 tools/coax-nostr/secret-check/test_secret.py
-python3 tools/coax-nostr/timing/run.py
+python3 nostr/coax-nostr/secret-check/test_secret.py
+python3 nostr/coax-nostr/timing/run.py
 ```
 
 `coax test` on the example runs 21 checks, including the checks in the loaded
@@ -444,5 +444,5 @@ files. `coax mutate` kills every mutant: 7 in the example, 145 in
 - [NIP-44](../../nostr/nips/official/44.md), which requires a constant-time MAC
   comparison.
 - The Coax specification on `value_barrier`: [coax/spec.md](../../coax/spec.md).
-- The timing harness: [tools/coax-nostr/timing/README.md](../../tools/coax-nostr/timing/README.md).
+- The timing harness: [nostr/coax-nostr/timing/README.md](../../nostr/coax-nostr/timing/README.md).
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

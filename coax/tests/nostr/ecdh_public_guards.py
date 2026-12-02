@@ -16,7 +16,7 @@ def main():
   peer=x.to_bytes(32,'big');valid=lift_x(x) is not None;status=0 if valid else 2
   counts['valid' if valid else 'noncanonical' if x>=P else 'invalid_lift']+=1;rows.append(((1).to_bytes(32,'big'),peer,status,peer if valid else bytes(32)))
  deps=json.loads(field.run(field.COMPILER,'deps',SOURCE).stdout);assert not deps['descriptors'];graph={str(pathlib.Path(p).resolve().relative_to(ROOT)):file_sha(pathlib.Path(p)) for p in deps['sources']}
- report={'schema':'coax.ecdh-public-guard-fixtures.v1','scope':'public fixture comparison only; no proof of guard safety, target behavior or production approval','source_graph':graph,'compiler_sha256':file_sha(field.COMPILER),'seed':462026,'counts':counts,'inputs':{str(p.relative_to(ROOT)):file_sha(p) for p in [pathlib.Path(__file__),ROOT/'coax/tests/nostr/ecdh_public_guards_wasm.cjs',ROOT/'coax/tests/nostr/ecdh_public_guards_wasm.c',ROOT/'tools/coax-nostr/fuzz/oracle.py']},'modes':[]}
+ report={'schema':'coax.ecdh-public-guard-fixtures.v1','scope':'public fixture comparison only; no proof of guard safety, target behavior or production approval','source_graph':graph,'compiler_sha256':file_sha(field.COMPILER),'seed':462026,'counts':counts,'inputs':{str(p.relative_to(ROOT)):file_sha(p) for p in [pathlib.Path(__file__),ROOT/'coax/tests/nostr/ecdh_public_guards_wasm.cjs',ROOT/'coax/tests/nostr/ecdh_public_guards_wasm.c',ROOT/'nostr/coax-nostr/fuzz/oracle.py']},'modes':[]}
  with tempfile.TemporaryDirectory(prefix='coax-ecdh-public-guards-') as td:
   d=pathlib.Path(td);fixture=d/'cases.bin';fixture.write_bytes(b''.join(k+p+bytes([status])+raw for k,p,status,raw in rows));report['fixture_sha256']=file_sha(fixture)
   for mode,flags in [('checked',[]),('release',['--release'])]:

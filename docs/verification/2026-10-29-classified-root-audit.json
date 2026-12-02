@@ -6,11 +6,11 @@
   "compiler_sha256": "9857663bf2c87462d9acdd09b118c9a3e298a3a9caa43ab842dfeabedcce0cd7",
   "native_compiler": "Apple clang version 21.0.0 (clang-2100.1.1.101)",
   "tool_sources_sha256": {
-    "tools/coax-nostr/secret-check/aggregate.coax": "11e2000298d16bf4ec5af507bfe3276a50d05a485aec2fc2da237cfaa625c73d",
-    "tools/coax-nostr/secret-check/bridge-aggregate.cpp": "4698b4db5bb6ce7fad7d2950ef87904fd64d1bfd1942a8d9848b0faa700840fa",
-    "tools/coax-nostr/secret-check/check.py": "f8b6e850a3b1ad8b856f776e05c40756ffd7991779794c117ddc2d30a1114a61",
-    "tools/coax-nostr/secret-check/aggregate.py": "57ec01caef34b96a8451931d41dbe0f096e4ffb765e319bb478edead54e6fe84",
-    "tools/coax-nostr/secret-check/test_classified.py": "558cac3ffd83cda88a696b5217917a9df59c521a9b503ef13378967b799b3b18"
+    "nostr/coax-nostr/secret-check/aggregate.coax": "11e2000298d16bf4ec5af507bfe3276a50d05a485aec2fc2da237cfaa625c73d",
+    "nostr/coax-nostr/secret-check/bridge-aggregate.cpp": "4698b4db5bb6ce7fad7d2950ef87904fd64d1bfd1942a8d9848b0faa700840fa",
+    "nostr/coax-nostr/secret-check/check.py": "f8b6e850a3b1ad8b856f776e05c40756ffd7991779794c117ddc2d30a1114a61",
+    "nostr/coax-nostr/secret-check/aggregate.py": "57ec01caef34b96a8451931d41dbe0f096e4ffb765e319bb478edead54e6fe84",
+    "nostr/coax-nostr/secret-check/test_classified.py": "558cac3ffd83cda88a696b5217917a9df59c521a9b503ef13378967b799b3b18"
   },
   "policy_checks": {
     "total": 191,
@@ -82,7 +82,7 @@
     "resolved_type_sha256": "498d0d568740438233850bbe9dd90c21fc623eccea019d6ed2da474c74988af9",
     "audit_artifact_sha256": "25ea2a45d13e7bf90b8c5f76c1f282894ad26c0a3b0d343a1d68d4fd6ae8d61a",
     "audit_input_sha256": {
-      "$REPO/tools/coax-nostr/secret-check/frontend.coax": "570f71b622640f2a2f55fb4fe1a05b78a36a2f606bf5e288f2150a3ba1b0de0c",
+      "$REPO/nostr/coax-nostr/secret-check/frontend.coax": "570f71b622640f2a2f55fb4fe1a05b78a36a2f606bf5e288f2150a3ba1b0de0c",
       "$REPO/coax/lib/compiler/lexer.coax": "2a193c698aab87f24384bdd4443dc02d15a2a699cea5b371762392fc5925ad0b",
       "$REPO/coax/lib/compiler/parser.coax": "448318fa44d7935bebb0efcf1d6a55f77c39d1cc4450c18ed5ffbe4c55d36365",
       "$REPO/coax/lib/compiler/sources.coax": "a5cea55ef5f6efa502d15d9e0ddd462e3e1a5cffe0f25a8200873443c9df008d",
@@ -90,16 +90,16 @@
       "$REPO/coax/lib/crypto/sha256.coax": "93f8c6b44d8f9b9541d939c86f8e075d17fbf6d7132a84398d0d0f1d5a90d2b9",
       "$REPO/coax/lib/crypto/bytes.coax": "af7b98d78a60dcf3fd13964e20e80d5c8fddd7554571b168a9dba983234ae4bd",
       "$REPO/coax/lib/proto/fingerprint.coax": "94142391e7e8122c4314443a878d65e61a1318cc5de2430f7d1ac826d620728a",
-      "$REPO/tools/coax-nostr/secret-check/source-policy.coax": "e0822835f32f266d4ca97b26d47ea158ffc58bed62eb5096d3eeec1dc9c628c5",
-      "$REPO/tools/coax-nostr/secret-check/aggregate.coax": "11e2000298d16bf4ec5af507bfe3276a50d05a485aec2fc2da237cfaa625c73d",
+      "$REPO/nostr/coax-nostr/secret-check/source-policy.coax": "e0822835f32f266d4ca97b26d47ea158ffc58bed62eb5096d3eeec1dc9c628c5",
+      "$REPO/nostr/coax-nostr/secret-check/aggregate.coax": "11e2000298d16bf4ec5af507bfe3276a50d05a485aec2fc2da237cfaa625c73d",
       "$REPO/coax/lib/crypto/secret-flow.coax": "208119c702a971e799baa13221b211b38665c0a7a34c52a2af3f453ac5588f4e",
       "$REPO/coax/lib/crypto/secret-types.coax": "e7a6a4632ab555ac12b3765d97bf18fcad5e18248f182889b31fb965682117e7",
       "$REPO/coax/tests/nostr/secret_flow.coax": "b3b383a63aa7fffeaed0daf3bde6066c0c1e7f7e856c6a855f8c5c45fb2840d3",
       "$REPO/coax/tests/nostr/secret_aggregate.coax": "6e87fcd53c8955bb1ce5f1dff6a57b57055fd6813461be07357da46f77afbd7a",
       "$REPO/coax/tests/nostr/secret_aggregate_cases.coax": "b99853d36c10cedf11c195856d7d56032c3f8bd7a59a9d0b030350e09f55adc7",
-      "$REPO/tools/coax-nostr/secret-check/bridge-aggregate.cpp": "4698b4db5bb6ce7fad7d2950ef87904fd64d1bfd1942a8d9848b0faa700840fa",
-      "$REPO/tools/coax-nostr/secret-check/check.py": "f8b6e850a3b1ad8b856f776e05c40756ffd7991779794c117ddc2d30a1114a61",
-      "$REPO/tools/coax-nostr/secret-check/aggregate.py": "57ec01caef34b96a8451931d41dbe0f096e4ffb765e319bb478edead54e6fe84"
+      "$REPO/nostr/coax-nostr/secret-check/bridge-aggregate.cpp": "4698b4db5bb6ce7fad7d2950ef87904fd64d1bfd1942a8d9848b0faa700840fa",
+      "$REPO/nostr/coax-nostr/secret-check/check.py": "f8b6e850a3b1ad8b856f776e05c40756ffd7991779794c117ddc2d30a1114a61",
+      "$REPO/nostr/coax-nostr/secret-check/aggregate.py": "57ec01caef34b96a8451931d41dbe0f096e4ffb765e319bb478edead54e6fe84"
     },
     "error_name": "guard-obligations",
     "source_status": "analyzed-with-guard-obligations",

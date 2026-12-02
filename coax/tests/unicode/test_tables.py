@@ -5,7 +5,7 @@ if not __debug__:raise RuntimeError('tests require Python assertions')
 import importlib.util,shutil,tempfile,unittest
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[3]
-spec=importlib.util.spec_from_file_location('unicode_tables',ROOT/'tools/coax-unicode/tables.py');tables=importlib.util.module_from_spec(spec);spec.loader.exec_module(tables)
+spec=importlib.util.spec_from_file_location('unicode_tables',ROOT/'coax/tests/unicode-tools/tables.py');tables=importlib.util.module_from_spec(spec);spec.loader.exec_module(tables)
 class Tables(unittest.TestCase):
  def test_regeneration(self):
   generated,stats=tables.generate(tables.read_pinned());self.assertEqual(tables.TARGET.read_text(),generated);self.assertEqual(stats['version'],'18.0.0');self.assertEqual(stats['max_decomposition'],18)

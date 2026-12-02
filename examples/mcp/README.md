@@ -54,7 +54,7 @@ coax/web/tool.sh examples/mcp/stdio-control-plane-consumer.coax \
   -- node /path/to/openagents-mcp.mjs
 
 # Or against the Coax stdio conformance server
-COAX_TOOL_BUILD_ONLY=1 coax/web/tool.sh tools/mcp-conformance/stdio-server.coax
+COAX_TOOL_BUILD_ONLY=1 coax/web/tool.sh coax/lib/mcp/conformance/stdio-server.coax
 coax/web/tool.sh examples/mcp/stdio-control-plane-consumer.coax \
   --call echo --args '{"message":"hello"}' --resource memo://hello \
   -- coax/web/build/tools/stdio-server-$(shasum -a 256 coax/bin/coax | cut -d ' ' -f 1)

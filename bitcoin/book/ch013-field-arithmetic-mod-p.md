@@ -396,11 +396,11 @@ python3 secp_field_inv.py
 
 `secp_field_inv.py` also compares square roots with the uncompressed public
 points of libsecp256k1. That test needs the native oracle in
-`tools/coax-nostr/fuzz/.cache/`, which you build from the pinned upstream
+`nostr/coax-nostr/fuzz/.cache/`, which you build from the pinned upstream
 release:
 
 1. Download the archive that
-   [UPSTREAM.json](../../tools/coax-nostr/fuzz/UPSTREAM.json) names, for
+   [UPSTREAM.json](../../nostr/coax-nostr/fuzz/UPSTREAM.json) names, for
    release `v0.8.0` at commit `6e2c8bc4ecdc6e71dbe7a368f360d8d453ce435d`,
    into an empty directory, and check that its SHA-256 is
    `3fe9fd705f4fdf2fe90d6e04b6c1fedd7e8f244a119315886f6468f52c2dfc33`.
@@ -409,7 +409,7 @@ release:
    upstream build scripts:
 
    ```shell
-   python3 -I tools/coax-nostr/fuzz/build_oracle.py --archive DIR/secp256k1.tar.gz --reviewed
+   python3 -I nostr/coax-nostr/fuzz/build_oracle.py --archive DIR/secp256k1.tar.gz --reviewed
    ```
 
 With the oracle built, all 18 tests in the three harnesses pass, including

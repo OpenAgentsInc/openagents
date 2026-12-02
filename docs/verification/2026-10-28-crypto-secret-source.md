@@ -7,10 +7,10 @@ source/dataflow evidence. It grants no signing, ECDH, encryption, key custody or
 production secret multiplication permission.
 
 ```sh
-coax/bin/coax test tools/coax-nostr/secret-check/aggregate.coax
-coax/bin/coax mutate tools/coax-nostr/secret-check/aggregate.coax
-python3 tools/coax-nostr/secret-check/test_aggregate.py
-python3 tools/coax-nostr/secret-check/aggregate.py \
+coax/bin/coax test nostr/coax-nostr/secret-check/aggregate.coax
+coax/bin/coax mutate nostr/coax-nostr/secret-check/aggregate.coax
+python3 nostr/coax-nostr/secret-check/test_aggregate.py
+python3 nostr/coax-nostr/secret-check/aggregate.py \
   coax/lib/crypto/secp_field.coax --entry sf_inverse \
   --report /tmp/inverse-source.json
 ```
@@ -161,7 +161,7 @@ complete alias/lifetime safety, secure erasure, full arithmetic range discharge
 and independent cryptographic review remain separate gates. Completing this
 profile does not close those gates or approve production secret use.
 
-The retained [observations](../../tools/coax-nostr/secret-check/evidence/aggregate-2026-10-28.json)
+The retained [observations](../../nostr/coax-nostr/secret-check/evidence/aggregate-2026-10-28.json)
 contain 156 passing Coax checks and all 2,373 policy mutants killed, with no
 waivers. Six real-source tests pass, with 42 retained cases, native ASan/UBSan,
 4,000 checked/optimized aggregate masking comparisons, compiler-change refusal

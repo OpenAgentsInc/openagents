@@ -4,7 +4,7 @@
 
 coax/lib/crypto/ecdsa_sign.coax (its generated C, driven by
 ecdsa_sign_driver.c) signs seeded random test keys and 32-byte hashes; the
-pinned libsecp256k1 v0.8.0 oracle (tools/coax-nostr/fuzz/build_oracle.py)
+pinned libsecp256k1 v0.8.0 oracle (nostr/coax-nostr/fuzz/build_oracle.py)
 then, for every signature: parses the DER with
 secp256k1_ecdsa_signature_parse_der, checks it is low-S
 (secp256k1_ecdsa_signature_normalize leaves it unchanged), verifies it with
@@ -18,7 +18,7 @@ equal. Keys include 1, n-1 and keys with leading zero bytes; hashes include
 if not __debug__: raise SystemExit('tests require Python assertions')
 import argparse,ctypes as C,hashlib,json,random,subprocess,sys,tempfile,time
 from pathlib import Path
-R=Path(__file__).resolve().parents[3];sys.path.insert(0,str(R/'tools/coax-nostr/fuzz'))
+R=Path(__file__).resolve().parents[3];sys.path.insert(0,str(R/'nostr/coax-nostr/fuzz'))
 from oracle import N,NativeOracle,DEFAULT_LIBRARY
 p=argparse.ArgumentParser();p.add_argument('--signatures',type=int,default=1200);p.add_argument('--seed',type=int,default=104)
 p.add_argument('--mode',choices=['checked','release'],default='release');p.add_argument('--sanitize',action='store_true');a=p.parse_args()

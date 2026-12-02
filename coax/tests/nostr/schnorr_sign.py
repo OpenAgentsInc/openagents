@@ -13,7 +13,7 @@ builds in that iOS Simulator (arm64), as coax/tests/nostr/aead_host.py does."""
 if not __debug__: raise SystemExit('tests require Python assertions')
 import csv,hashlib,json,os,random,subprocess,sys,tempfile
 from pathlib import Path
-R=Path(__file__).resolve().parents[3];sys.path.insert(0,str(R/'tools/coax-nostr/fuzz'))
+R=Path(__file__).resolve().parents[3];sys.path.insert(0,str(R/'nostr/coax-nostr/fuzz'))
 from oracle import N,point_mul,schnorr_verify
 compiler=R/'coax/bin/coax';rng=random.Random(340)
 args=sys.argv[1:];trips=int(args[args.index('--round-trips')+1]) if '--round-trips' in args else 0;wasm='--no-wasm' not in args

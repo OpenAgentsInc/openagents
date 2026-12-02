@@ -592,7 +592,7 @@ random events, each under a fresh key, in the release build, covering
 Unicode, control characters, empty tags and content, and edge kinds and
 times. All 10,000 agree with the independent Python NIP-01 serializer and
 BIP-340 verifier in
-[oracle.py](../../tools/coax-nostr/fuzz/oracle.py). The same harness runs
+[oracle.py](../../nostr/coax-nostr/fuzz/oracle.py). The same harness runs
 checked and release builds, plain and under ASan and UBSan, and the release
 build as Wasm.
 

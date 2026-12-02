@@ -15,7 +15,7 @@ recoding), and compares the transcript with the fixture:
 release), compares 2,000 seeded splits and 300 seeded multiplications
 a·G + b·P on both paths with Python, then times chapter 19's and 23's
 verifiers on chapter 16's path, on the endomorphism path and in
-libsecp256k1 v0.8.0 (tools/coax-nostr/fuzz/build_oracle.py --fetch
+libsecp256k1 v0.8.0 (nostr/coax-nostr/fuzz/build_oracle.py --fetch
 --reviewed builds it).
 """
 import ctypes as C
@@ -251,7 +251,7 @@ def schnorr_sign(secret, message, rng):
 
 class Libsecp:
     def __init__(self):
-        sys.path.insert(0, str(REPO / 'tools/coax-nostr/fuzz'))
+        sys.path.insert(0, str(REPO / 'nostr/coax-nostr/fuzz'))
         from oracle import DEFAULT_LIBRARY
         self.lib = L = C.CDLL(str(DEFAULT_LIBRARY))
         L.secp256k1_context_create.restype = C.c_void_p

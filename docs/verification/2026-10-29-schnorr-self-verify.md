@@ -141,7 +141,7 @@ clang 21.1.8 (wasm32-wasip1), Node v24.19.0.
   No address-trace probe was run; the address claim rests on the source
   schedule (public loop indices, full table scans in `smc_pick` and
   `smb_pick_generated`).
-- **Secret-flow audit:** `tools/coax-nostr/secret-check/check.py` refused both
+- **Secret-flow audit:** `nostr/coax-nostr/secret-check/check.py` refused both
   `ssv_step` and `ssv_combine` with `error: limit` (profile
   `unsigned-scalar-source-v1`, audit artifact SHA-256
   `2eae51adf9a4d033f51e56997afe8e68ca39da9fc9ffc9cd1456f50205dd0955`): the

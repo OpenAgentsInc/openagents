@@ -1,4 +1,4 @@
-// Derived Unicode 18.0.0 NFKC data. Regenerate explicitly with tools/coax-unicode/tables.py.
+// Derived Unicode 18.0.0 NFKC data. Regenerate explicitly with coax/tests/unicode-tools/tables.py.
 // Original payloads, URLs, license and hashes: coax/tests/unicode/upstream/unicode-18.0.0/SOURCES.json.
 UN_CCC_KEYS :: [1002]u32.[
   768,769,770,771,772,773,774,775,776,777,778,779,

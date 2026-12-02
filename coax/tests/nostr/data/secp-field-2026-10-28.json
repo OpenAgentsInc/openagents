@@ -45,7 +45,7 @@
     "coax/tests/nostr/secp_field.py": "e2449aa8475c32d4fbcfe17fea520b3fb502555897412e7d1a82b2bb4d93143f",
     "coax/tests/nostr/secp_field_wasm.c": "8adcea049f059a481130470e3a88f1208283ba38a08f6e7fa2d4a9091b801ce9",
     "coax/tests/nostr/secp_field_wasm.cjs": "c4e3887022fa76ce32892845cf8ae4ceda98fe56907fc1dda1dccb2a3de6f84b",
-    "tools/coax-nostr/fuzz/oracle.py": "d690d0f5e5318e96fc6c6c5f56ce87af5543d90d8acb8f53abc67381d7626cd9"
+    "nostr/coax-nostr/fuzz/oracle.py": "d690d0f5e5318e96fc6c6c5f56ce87af5543d90d8acb8f53abc67381d7626cd9"
   },
   "wasm": [
     {

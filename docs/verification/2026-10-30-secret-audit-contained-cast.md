@@ -12,7 +12,7 @@ widening casts that cannot trap. On the real ECDH and signer graphs, this
 was the first refusal after type admission: `bytes.coax:108:28` widens a
 secret byte, and `sc_subtract_n` widens secret `u32` limbs.
 
-The large profile (`tools/coax-nostr/large-source-audit/`) is now
+The large profile (`nostr/coax-nostr/large-source-audit/`) is now
 `large-aggregate-source-v2`. It admits a secret checked cast only when the
 cast is an unsigned strict widening: `u8 -> u32`, `u8 -> u64` or
 `u32 -> u64`. The operand's dependency mask is kept. Every other checked

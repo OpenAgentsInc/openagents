@@ -20,11 +20,11 @@ The [evidence](2026-10-29-reviewed-guard-binding.json) records the real-source r
 To reproduce on the pinned host and toolchain, choose a fresh unused bytecode-cache prefix and a report path that does not exist:
 
 ```sh
-coax/bin/coax test tools/coax-nostr/guard-binding/policy.coax
-coax/bin/coax mutate tools/coax-nostr/guard-binding/policy.coax --mutation-stats
+coax/bin/coax test nostr/coax-nostr/guard-binding/policy.coax
+coax/bin/coax mutate nostr/coax-nostr/guard-binding/policy.coax --mutation-stats
 work_dir=$(mktemp -d)
-python3 -I -S -B -X "pycache_prefix=$work_dir/unused" tools/coax-nostr/guard-binding/test_binding.py
-python3 -I -S -B -X "pycache_prefix=$work_dir/unused" tools/coax-nostr/guard-binding/run.py --reviewed-variable-base --report "$work_dir/decision.json"
+python3 -I -S -B -X "pycache_prefix=$work_dir/unused" nostr/coax-nostr/guard-binding/test_binding.py
+python3 -I -S -B -X "pycache_prefix=$work_dir/unused" nostr/coax-nostr/guard-binding/run.py --reviewed-variable-base --report "$work_dir/decision.json"
 ```
 
 The launcher exits zero only for this conditional source decision. Without the explicit flag, with a changed pinned input, or on a different unreviewed runtime, it refuses. The underlying audit result and broader approval remain unchanged.

@@ -58,7 +58,7 @@ Pure `#authority` Sans-I/O MCP protocol library supporting both **`2025-11-25`**
 | `auth_client.coax` | OAuth 2.1 HTTP client driver wiring `auth_policy.coax`, `auth_wire.coax`, `http_client.coax`, and `coax/lib/workos/pkce.coax`: RFC 9728 PRM + RFC 8414/OIDC discovery, `2025-03-26` backcompat fallback, Pre-registered → CIMD → DCR priority, `client_secret_basic`/`client_secret_post`/`none` token auth, RFC 9207 `iss` verification, `offline_access` gating, and `401`/`403` `insufficient_scope` step-up with retry limit |
 | `auth_server.coax` | OAuth 2.1 Resource Server middleware & RFC 9728 `/.well-known/oauth-protected-resource` responder over `http_server.coax`: constant-time opaque token & RS256 JWKS verification, RFC 8707 audience check, and RFC 6750 `401`/`403` `WWW-Authenticate` challenges |
 
-Phase 2–5 interop & conformance harnesses live in [`tools/mcp-conformance/`](../../tools/mcp-conformance/) (`stdio-server.coax`, `stdio-client.coax`, `everything-server.coax`, `everything-client.coax`, `run.sh`).
+Phase 2–5 interop & conformance harnesses live in [`coax/lib/mcp/conformance/`](../../coax/lib/mcp/conformance/) (`stdio-server.coax`, `stdio-client.coax`, `everything-server.coax`, `everything-client.coax`, `run.sh`).
 
 ## Verification
 

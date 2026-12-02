@@ -54,8 +54,8 @@
     "coax/tests/nostr/secp_mult_const_stream.c": "e11fdc2a8eed31c31837c6d3fad44cc0194df8c7873f728d6664f33fc031d5f0",
     "coax/tests/nostr/secp_mult_const_wasm.c": "23805e662e4d885d161fc6918ed489faa15e98800db0e6d5768c23add2867bde",
     "coax/tests/nostr/secp_mult_const_wasm.cjs": "9430a37d9b351997e26ae2523cf7ff1291fe5ed0a435cfbd15cfb89dd39f8eec",
-    "tools/coax-nostr/fuzz/UPSTREAM.json": "dfc511b8c6ab64e780f52bf9e4ce77c8273b96edd64827459f37c1e9b8bbf33e",
-    "tools/coax-nostr/fuzz/oracle.py": "d690d0f5e5318e96fc6c6c5f56ce87af5543d90d8acb8f53abc67381d7626cd9"
+    "nostr/coax-nostr/fuzz/UPSTREAM.json": "dfc511b8c6ab64e780f52bf9e4ce77c8273b96edd64827459f37c1e9b8bbf33e",
+    "nostr/coax-nostr/fuzz/oracle.py": "d690d0f5e5318e96fc6c6c5f56ce87af5543d90d8acb8f53abc67381d7626cd9"
   },
   "temporary_bytes": 828257,
   "wasm_exceptional": [

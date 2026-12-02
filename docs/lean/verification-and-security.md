@@ -82,7 +82,7 @@ flowchart LR
 
 ### Why Native Lean `v4.36+` Verified Kernels + Bundled Zero-Mathlib Fallback?
 - On modern Lean `v4.35+` / `v4.36.0`, `lake check --paranoid`, `lake comparator`, `con-leche`, `con-ron`, and `nanoda` provide industrial-grade, formally verified multi-kernel checking out of the box.
-- Shipping a small (~120-line) auditable fallback script (`resources/lean-checker/OpenAgentsVerify.lean`) using only Lean's built-in `Lean` core library guarantees Stage 2 + Stage 3 also work cleanly on older project-pinned toolchains (such as Lean `v4.33.1`, which requires exporting with `lean4export` and judging with `v4.36.0` for `lake comparator`).
+- Shipping a small (~120-line) auditable fallback script (`coax/lib/lean/OpenAgentsVerify.lean`) using only Lean's built-in `Lean` core library guarantees Stage 2 + Stage 3 also work cleanly on older project-pinned toolchains (such as Lean `v4.33.1`, which requires exporting with `lean4export` and judging with `v4.36.0` for `lake comparator`).
 - Every `verify.json` records the exact toolchain and checker versions executed (`checker` field), never overstating which kernels ran.
 
 ---

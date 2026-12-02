@@ -181,9 +181,9 @@
     "coax/tests/nostr/secp_mult_const_timing.c": "08745c1801b45575353a407cc106da9b72674a25037cf04d0294a278e5a1198b",
     "coax/tests/nostr/secp_mult_const_timing.coax": "f01ccd0ef8dd12cdc42eea76844ebd38826193ab914c671e9666ce7c738e43fc",
     "coax/tests/nostr/secp_mult_const_timing.py": "84c19e187f71e29a0bb0ab7061763e68fcf98ed5388839ff6c6bf56ef04e1903",
-    "tools/coax-nostr/timing/fixtures.coax": "499667507b2faa5a24812b4b8decf210bb64329822fbb7d0d4fc926ebb79640f",
-    "tools/coax-nostr/timing/model.coax": "f9ee68c4e90d6db9f71569c79058eb60d7c1ce52271204785c1ef623ecfe95e3",
-    "tools/coax-nostr/timing/run.py": "1afcb114fe00f414670c08697d97f87b110736c24458ccd235c0a879a8a164cc"
+    "nostr/coax-nostr/timing/fixtures.coax": "499667507b2faa5a24812b4b8decf210bb64329822fbb7d0d4fc926ebb79640f",
+    "nostr/coax-nostr/timing/model.coax": "f9ee68c4e90d6db9f71569c79058eb60d7c1ce52271204785c1ef623ecfe95e3",
+    "nostr/coax-nostr/timing/run.py": "1afcb114fe00f414670c08697d97f87b110736c24458ccd235c0a879a8a164cc"
   },
   "target": {
     "architecture": "arm64",

@@ -596,5 +596,5 @@ production secrets.
   pinned in [coax/tests/vectors/SOURCES.md](../../coax/tests/vectors/SOURCES.md).
 - [libsecp256k1](https://github.com/bitcoin-core/secp256k1), release
   `v0.8.0`, pinned in
-  [UPSTREAM.json](../../tools/coax-nostr/fuzz/UPSTREAM.json).
+  [UPSTREAM.json](../../nostr/coax-nostr/fuzz/UPSTREAM.json).
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

@@ -48,7 +48,7 @@ class FieldPowers(unittest.TestCase):
    for name in ['sf_inverse','sf_inverse_vartime','sf_sqrt']:
     getattr(lib,name).argtypes=[base.Field];getattr(lib,name).restype=base.Result
   cls.report={**base.SecpField.evidence,'schema':'coax.secp-field-powers.v1','scope':'fixed public chain correctness/refusals only; no cross-target constant-time, secret-erasure, device or independent security approval claim','seed':20261028,'budgets':{'identities_per_mode':COUNT,'maximum_identities_per_mode':100000,'stream_record_bytes':32,'driver_timeout_seconds':180,'maximum_temporary_bytes':33554432,'compile_time_steps_aggregate':100000,'source_steps_per_check':20000000},'modes':[]}
-  for source in [Path(__file__),ROOT/'coax/tests/nostr/secp_field_mul.py',ROOT/'tools/coax-nostr/fuzz/UPSTREAM.json']:
+  for source in [Path(__file__),ROOT/'coax/tests/nostr/secp_field_mul.py',ROOT/'nostr/coax-nostr/fuzz/UPSTREAM.json']:
    cls.report['sources'][str(source.relative_to(ROOT))]=file_sha(source)
  @classmethod
  def tearDownClass(cls):
@@ -105,7 +105,7 @@ class FieldPowers(unittest.TestCase):
     for label,lib in self.libs:self.assert_result(lib.sf_sqrt(base.digits((x*x*x+7)%base.P)),(True,even))
    self.report['libsecp_public_point_cases_per_mode']=len(scalars)
    self.report['libsecp_artifact_sha256']=file_sha(DEFAULT_LIBRARY)
-   self.report['libsecp_source_commit']=json.loads((ROOT/'tools/coax-nostr/fuzz/UPSTREAM.json').read_text())['commit']
+   self.report['libsecp_source_commit']=json.loads((ROOT/'nostr/coax-nostr/fuzz/UPSTREAM.json').read_text())['commit']
   finally:native.close()
  def test_actual_wasm_roots_inverse_and_refusal_fixtures(self):
   rng=random.Random(6076);values=[0,1,2,3,4,9,base.P-1,base.P,base.P+1,2**256-1]+[rng.getrandbits(256) for _ in range(32)]

@@ -556,4 +556,4 @@ and [2026-10-29-schnorr-fast.md](../../docs/verification/2026-10-29-schnorr-fast
   BIP-340 signature of the event ID.
 - [libsecp256k1](https://github.com/bitcoin-core/secp256k1), release
   `v0.8.0`, pinned in
-  [UPSTREAM.json](../../tools/coax-nostr/fuzz/UPSTREAM.json).
+  [UPSTREAM.json](../../nostr/coax-nostr/fuzz/UPSTREAM.json).

@@ -1,6 +1,6 @@
 // Your hand as the pointer (docs/os/2026-11-02-verse-os.md, V6): vk-realm.c --hands SOCKET reads the
 // camera daemon's hands lines (os/camera-serve.coax's hands.sock) without waiting on them, asks
-// os/verse-hands.coax (verse-hands.h) where the fingertip is on the screen and whether it pinches,
+// metaverse/gpu/verse-hands.coax (verse-hands.h) where the fingertip is on the screen and whether it pinches,
 // and gives the realm (or the desk's panel) the same pointer events a mouse would: a move each
 // line, down when the pinch begins, up when it ends. The socket is joined again every two seconds
 // while it is not there (the daemon restarted, or hands are off). Included once, by vk-realm.c.
@@ -50,7 +50,7 @@ static void vkhands_poll(VkHands *h, double now, uint32_t w, uint32_t hgt, void 
       coax_string text = {h->line, (int64_t)h->line_n};
       int64_t what = metaverse_hands_read(text, 0);
       h->line_n = 0;
-      int pinched = what == 2;   // os/verse-hands.coax HANDS_PINCH
+      int pinched = what == 2;   // metaverse/gpu/verse-hands.coax HANDS_PINCH
       h->run = metaverse_hands_run(h->run, pinched);
       int was = h->down;
       h->down = metaverse_hands_down(was, h->run);

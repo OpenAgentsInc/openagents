@@ -21,7 +21,7 @@ with tempfile.TemporaryDirectory(prefix='coax-cast-types-') as td:
                 'enum_source':'type','enum_target':'unsupported'}
     for profile in ('secret-check','public-view-check','large-source-audit'):
         for entry, error in expected.items():
-            cmd = [sys.executable, str(ROOT/'tools/coax-nostr'/profile/'aggregate.py'), str(SOURCE),
+            cmd = [sys.executable, str(ROOT/'nostr/coax-nostr'/profile/'aggregate.py'), str(SOURCE),
                    '--entry', entry, '--report', str(report)]
             result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
             data = json.loads(report.read_text())

@@ -62,7 +62,7 @@ an installed host version.
 Explicit tooling and tests:
 
 ```sh
-python3 tools/coax-unicode/tables.py --check
+python3 coax/tests/unicode-tools/tables.py --check
 python3 coax/tests/unicode/test_tables.py
 coax/bin/coax test coax/lib/text/nfkc.coax
 coax/bin/coax mutate coax/lib/text/nfkc.coax

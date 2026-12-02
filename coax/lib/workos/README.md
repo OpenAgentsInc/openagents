@@ -30,7 +30,7 @@ inputs, so the exact same code compiles into:
 
 | Path | Role | Verification |
 | --- | --- | --- |
-| `tools/oagen-coax/` | `@workos/oagen` + `@workos/openapi-spec` emitter generating deterministic checked-in Coax files | `bun run typecheck && bun run check` |
+| `coax/lib/workos/oagen-coax/` | `@workos/oagen` + `@workos/openapi-spec` emitter generating deterministic checked-in Coax files | `bun run typecheck && bun run check` |
 | `gen/` | 38 checked-in files covering all 269 WorkOS OpenAPI operations across 24 services, 12 typed authenticate/create wrappers, 844 borrowed-`Jv` model views, and 216 enums | `coax test gen/all.coax --library` |
 | `flow.coax` | Pure `#authority` Sans-I/O auth state machine (PKCE, Magic Auth, multi-org selection, RFC 8628 device flow, single-flight refresh) | `coax test` + `coax mutate` (0 survivors) |
 | `adapters/http_native.coax` | Native HTTP/TLS adapter over `coax/lib/net/http.coax` (retry/backoff, `Retry-After`, `Idempotency-Key`, zero-redirect Auth safety) | `tests/emulate_e2e.sh` |
@@ -48,5 +48,5 @@ coax/lib/workos/tests/emulate_e2e.sh
 To regenerate checked-in `gen/` files after bumping `@workos/openapi-spec`:
 
 ```sh
-cd tools/oagen-coax && bun install && bun run generate && bun run check
+cd coax/lib/workos/oagen-coax && bun install && bun run generate && bun run check
 ```

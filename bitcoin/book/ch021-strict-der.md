@@ -1020,7 +1020,7 @@ built for `wasm32-wasip1` and run in Node, agrees on all 38,095 inputs in
 both builds. The run takes about 4 minutes.
 
 ```shell
-python3 tools/coax-nostr/fuzz/build_oracle.py --fetch --reviewed   # once: libsecp256k1 v0.8.0
+python3 nostr/coax-nostr/fuzz/build_oracle.py --fetch --reviewed   # once: libsecp256k1 v0.8.0
 python3 coax/tests/bitcoin/der.py
 ```
 
@@ -1063,6 +1063,6 @@ python3 coax/tests/bitcoin/der.py
   [coax/tests/vectors/upstream/bip66/](../../coax/tests/vectors/upstream/bip66/fixtures.json).
 - [libsecp256k1](https://github.com/bitcoin-core/secp256k1), release
   `v0.8.0`, and its `contrib/lax_der_parsing.c`, pinned in
-  [UPSTREAM.json](../../tools/coax-nostr/fuzz/UPSTREAM.json); tests only.
+  [UPSTREAM.json](../../nostr/coax-nostr/fuzz/UPSTREAM.json); tests only.
 - [CVE-2014-8275](https://www.openssl.org/news/secadv/20150108.txt), the
   OpenSSL change that refused non-DER encodings.

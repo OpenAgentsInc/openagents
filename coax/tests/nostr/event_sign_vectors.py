@@ -5,7 +5,7 @@ pure Python (BIP-340 vector 1's key and aux), with escapes in tags and content."
 if not __debug__: raise SystemExit('tests require Python assertions')
 import csv,json,hashlib,sys
 from pathlib import Path
-R=Path(__file__).resolve().parents[2].parent;sys.path.insert(0,str(R/'tools/coax-nostr/fuzz'))
+R=Path(__file__).resolve().parents[2].parent;sys.path.insert(0,str(R/'nostr/coax-nostr/fuzz'))
 from oracle import N,point_mul,tagged,schnorr_verify
 row=list(csv.DictReader(open(R/'coax/tests/vectors/upstream/bip340/test-vectors.csv')))[1]
 d0=int(row['secret key'],16);aux=bytes.fromhex(row['aux_rand'])

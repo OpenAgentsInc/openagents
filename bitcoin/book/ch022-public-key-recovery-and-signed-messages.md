@@ -997,7 +997,7 @@ libsecp256k1 with its recovery module, which `build_oracle.py` now
 enables:
 
 ```shell
-python3 tools/coax-nostr/fuzz/build_oracle.py --fetch --reviewed   # once: libsecp256k1 v0.8.0
+python3 nostr/coax-nostr/fuzz/build_oracle.py --fetch --reviewed   # once: libsecp256k1 v0.8.0
 python3 coax/tests/bitcoin/ecdsa_recover.py
 ```
 
@@ -1076,7 +1076,7 @@ probed.
   `src/modules/recovery/tests_impl.h`, pinned in
   [coax/tests/vectors/upstream/secp256k1/](../../coax/tests/vectors/upstream/secp256k1/recovery/tests_impl.h);
   the library itself, pinned in
-  [UPSTREAM.json](../../tools/coax-nostr/fuzz/UPSTREAM.json), in tests only.
+  [UPSTREAM.json](../../nostr/coax-nostr/fuzz/UPSTREAM.json), in tests only.
 - tiny-secp256k1's `tests/fixtures/ecdsa.json` (MIT), pinned at revision
   `e1fd7a77` in
   [coax/tests/vectors/upstream/tiny-secp256k1/](../../coax/tests/vectors/upstream/tiny-secp256k1/ecdsa.json).

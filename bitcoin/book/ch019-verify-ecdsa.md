@@ -767,7 +767,7 @@ On 2026-11-03, after chapter 77 moved the equation to the endomorphism
 path, the same run agreed on every case again.
 
 ```shell
-python3 tools/coax-nostr/fuzz/build_oracle.py --fetch --reviewed   # once: libsecp256k1 v0.8.0
+python3 nostr/coax-nostr/fuzz/build_oracle.py --fetch --reviewed   # once: libsecp256k1 v0.8.0
 python3 coax/tests/bitcoin/ecdsa_verify.py
 ```
 
@@ -807,4 +807,4 @@ python3 coax/tests/bitcoin/ecdsa_verify.py
   listed in [SOURCES.md](../../coax/tests/vectors/SOURCES.md).
 - [libsecp256k1](https://github.com/bitcoin-core/secp256k1), release
   `v0.8.0`, pinned in
-  [UPSTREAM.json](../../tools/coax-nostr/fuzz/UPSTREAM.json); tests only.
+  [UPSTREAM.json](../../nostr/coax-nostr/fuzz/UPSTREAM.json); tests only.

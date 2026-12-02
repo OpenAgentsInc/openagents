@@ -71,7 +71,7 @@ correspondence, float/enum and contained-cast suites pass.
 `origin/main` with this compiler, so this was not caused by these changes.
 The signer's vectors were not rerun through that file.
 
-The z3 proof scripts in `tools/coax-nostr/field-guards/`, `total-field/` and
+The z3 proof scripts in `nostr/coax-nostr/field-guards/`, `total-field/` and
 `ecdh/` pin earlier source hashes, and by design they refuse changed
 sources. They were not rerun because z3 is not installed on this machine.
 Their lemmas are about integer values; the products they bound are the ones

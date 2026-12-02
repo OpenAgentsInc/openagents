@@ -50,7 +50,7 @@ checks and skipped 121,698 by the validated dependency scheduler, without
 fallback or exemptions. The preceding graph had one actual surviving mutant:
 skipping the first seen ancestor; the corrected graph adds that boundary case.
 The earlier graph's full reference run was still in progress at this snapshot.
-[Retained evidence](../../tools/coax-nostr/secret-check/evidence/aggregate-loop-summary-2026-10-29.json)
+[Retained evidence](../../nostr/coax-nostr/secret-check/evidence/aggregate-loop-summary-2026-10-29.json)
 includes exact graph and compiler identities, actual closure reports, parsed
 cases and the uncached comparison. The comparison driver takes an absolute
 worktree path; run it once for a reference and once for the candidate.

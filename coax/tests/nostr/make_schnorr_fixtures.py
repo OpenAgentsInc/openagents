@@ -10,7 +10,7 @@ import hashlib
 from pathlib import Path
 import sys
 ROOT=Path(__file__).resolve().parents[3]
-sys.path.insert(0,str(ROOT/'tools/coax-nostr/fuzz'))
+sys.path.insert(0,str(ROOT/'nostr/coax-nostr/fuzz'))
 from oracle import P,N,lift_x,tagged
 SOURCE=ROOT/'coax/tests/vectors/upstream/bip340/test-vectors.csv'
 DEST=ROOT/'coax/tests/nostr/schnorr_fixtures.coax'

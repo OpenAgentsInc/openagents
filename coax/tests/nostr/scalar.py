@@ -102,7 +102,7 @@ class Scalars(unittest.TestCase):
   run('cc','-std=c11','-O2','-shared','-fPIC',fault,'-lm','-o',artifact);bad=library(artifact)
   self.assertNotEqual(actual(bad,3,scalar(N-1),scalar(N-1)),1)
  def test_existing_differential_reference_and_json_contract(self):
-  sys.path.insert(0,str(ROOT/'tools/coax-nostr/fuzz'));from differential import compare
+  sys.path.insert(0,str(ROOT/'nostr/coax-nostr/fuzz'));from differential import compare
   rng=random.Random(2265);requests=[]
   for value in [0,1,N-1,N,2**256-1]+[rng.getrandbits(256) for _ in range(3)]:
    for op in ['normalize','add','sub','mul','negate','inverse']:requests.append({'module':'scalar','op':op,'a':format(value,'064x'),'b':format(N-1,'064x')})

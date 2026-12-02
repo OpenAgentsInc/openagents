@@ -29,4 +29,4 @@ The erasure observations apply only to the identified caller buffers. Compiler s
 
 The 30-day minimum legacy rollback window in the reviewed format remains an operational requirement for any future real migration. This fixture demonstrates dual reading and byte-exact rollback; it neither starts nor automatically completes a production migration window.
 
-See [verification](../../../docs/verification/coax-phrase-gate-2026-10-28.md) and [fixture tools](../../../tools/coax-nostr/phrase-gate/README.md).
+See [verification](../../../docs/verification/coax-phrase-gate-2026-10-28.md) and [fixture tools](../../../nostr/coax-nostr/phrase-gate/README.md).

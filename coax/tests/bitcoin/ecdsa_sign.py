@@ -18,7 +18,7 @@ integers and in chapter 19's Coax verifier (its own C build); and leave the
 workspace all zero. The RFC 6979 nonce of each random row is also computed
 with Python's hmac and integers, and r must equal x(k·G) mod n for it. Then
 it builds the same C for wasm32 and signs the 2,020 rows again in Node.
-libsecp256k1 comes from tools/coax-nostr/fuzz/build_oracle.py --fetch
+libsecp256k1 comes from nostr/coax-nostr/fuzz/build_oracle.py --fetch
 --reviewed. Run from the repository root:
 
     python3 coax/tests/bitcoin/ecdsa_sign.py
@@ -38,7 +38,7 @@ import unittest
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 sys.path.insert(0, str(ROOT / "coax/tests/nostr"))
-sys.path.insert(0, str(ROOT / "tools/coax-nostr/fuzz"))
+sys.path.insert(0, str(ROOT / "nostr/coax-nostr/fuzz"))
 sys.path.insert(0, str(HERE))
 from wasm_toolchain import WASM_CLANG, WASM_SYSROOT, WASM_RESOURCES  # noqa: E402
 from oracle import DEFAULT_LIBRARY  # noqa: E402
@@ -122,7 +122,7 @@ def build(directory, source, label, mode, header, extra=()):
 class EcdsaSign(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        assert DEFAULT_LIBRARY.exists(), "build libsecp256k1 first: python3 tools/coax-nostr/fuzz/build_oracle.py --fetch --reviewed"
+        assert DEFAULT_LIBRARY.exists(), "build libsecp256k1 first: python3 nostr/coax-nostr/fuzz/build_oracle.py --fetch --reviewed"
         cls.temp = tempfile.TemporaryDirectory(prefix="coax-ecdsa-sign-")
         cls.dir = Path(cls.temp.name)
         cls.secp = Libsecp()

@@ -1,6 +1,6 @@
 // Firm reason: 3 (runs libsecp256k1's pinned reference, independently of Coax).
 // cc -O2 -DSECP256K1_WIDEMUL_INT128 -DSECP256K1_INT128_NATIVE
-//   -I tools/coax-nostr/fuzz/.cache/source/src THIS.c -o /tmp/modinv-oracle
+//   -I nostr/coax-nostr/fuzz/.cache/source/src THIS.c -o /tmp/modinv-oracle
 // /tmp/modinv-oracle > coax/tests/bitcoin/secp_modinv_matrices.coax
 #include <stdint.h>
 #include <stdio.h>

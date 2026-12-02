@@ -975,7 +975,7 @@ is a borrowed write, unavailable in device compute. It does not erase hidden
 register/spill copies, operating-system snapshots, or execute after abrupt
 process termination; those are separate lifetime and platform obligations.
 
-The optional [scalar secret-path audit](../tools/coax-nostr/secret-check/README.md)
+The optional [scalar secret-path audit](../nostr/coax-nostr/secret-check/README.md)
 uses the actual Coax frontend and typed source-map closure. Its Coax authority
 policy classifies all entry parameters as secret, tracks scalar origins through
 direct callees and refuses secret control/index operations, public-only

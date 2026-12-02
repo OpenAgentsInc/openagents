@@ -1,6 +1,6 @@
 // Public deterministic timing fixtures only. No identities or key custody.
 #load "secp_base_adapter.coax";
-#load "../../../tools/coax-nostr/timing/fixtures.coax";
+#load "../../../nostr/coax-nostr/timing/fixtures.coax";
 smb_control_fixed :: (input: ScScalar) -> SgPoint #export_c #effects(all) {
   empty: [] u64; result: SgPoint;
   word := cast(u64) input.limbs[0] | cast(u64) input.limbs[1] << 32;

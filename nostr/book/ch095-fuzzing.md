@@ -35,7 +35,7 @@ counts as a finding, and turns each finding into a short regression input.
 | [coax/lib/net/ws.coax](../../coax/lib/net/ws.coax) | The frame reader (chapter 26) |
 | [coax/lib/nostr/nip19-core.coax](../../coax/lib/nostr/nip19-core.coax) | NIP-19 TLV encoding and decoding (chapter 16) |
 | [coax/lib/nostr/nip44.coax](../../coax/lib/nostr/nip44.coax) | NIP-44 decryption (chapter 20) |
-| [tools/coax-nostr/fuzz/](../../tools/coax-nostr/fuzz/README.md) | The secp256k1 differential harness, whose records this chapter cites |
+| [nostr/coax-nostr/fuzz/](../../nostr/coax-nostr/fuzz/README.md) | The secp256k1 differential harness, whose records this chapter cites |
 
 The fuzzer is in the example, not in the library. No library code changed
 for this chapter.
@@ -789,13 +789,13 @@ These records exist in the repository. None was rerun for this chapter.
   UTC, seed 202610290340, 1,743,107 generated cases (102,536 of them Nostr
   events), 0 failures. It covers verification correctness, not signing or
   constant time.
-- [oracle-smoke-2026-10-28.json](../../tools/coax-nostr/fuzz/evidence/oracle-smoke-2026-10-28.json):
+- [oracle-smoke-2026-10-28.json](../../nostr/coax-nostr/fuzz/evidence/oracle-smoke-2026-10-28.json):
   the secp256k1 differential harness, seed 20261028, 411 generated cases,
   438 comparisons, 0 failures. It checks the oracles and the comparison
   plumbing, not Coax code.
-- [seeded-carry-2026-10-28.json](../../tools/coax-nostr/fuzz/evidence/seeded-carry-2026-10-28.json)
+- [seeded-carry-2026-10-28.json](../../nostr/coax-nostr/fuzz/evidence/seeded-carry-2026-10-28.json)
   and
-  [seeded-default-hash-2026-10-28.json](../../tools/coax-nostr/fuzz/evidence/seeded-default-hash-2026-10-28.json):
+  [seeded-default-hash-2026-10-28.json](../../nostr/coax-nostr/fuzz/evidence/seeded-default-hash-2026-10-28.json):
   the same harness with a planted lost carry and a planted wrong ECDH hash.
   Each run records exactly one mismatch, so the harness catches the bugs
   planted in it. Chapter 94 explains the comparison itself.

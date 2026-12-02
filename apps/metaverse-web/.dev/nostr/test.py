@@ -5,7 +5,7 @@ import hashlib,json,os,re,subprocess,sys,tempfile,time
 from pathlib import Path
 if not __debug__:raise RuntimeError('run this test without Python optimization')
 HERE=Path(__file__).resolve().parent;ROOT=HERE.parents[3];COAX=ROOT/'coax/bin/coax'
-sys.path.insert(0,str(ROOT/'tools/coax-nostr/fuzz'))
+sys.path.insert(0,str(ROOT/'nostr/coax-nostr/fuzz'))
 from oracle import schnorr_verify
 def run(*args):
     result=subprocess.run(list(map(str,args)),text=True,capture_output=True)
@@ -28,7 +28,7 @@ for entry in ['probe.coax','verifier.coax']:
 for p in HERE.iterdir():
     if p.is_file() and p.suffix in ['.coax','.c','.cjs','.py','.sh','.html']:
         sources[str(p.relative_to(ROOT))]=sha(p)
-sources['tools/coax-nostr/fuzz/oracle.py']=sha(ROOT/'tools/coax-nostr/fuzz/oracle.py')
+sources['nostr/coax-nostr/fuzz/oracle.py']=sha(ROOT/'nostr/coax-nostr/fuzz/oracle.py')
 for forbidden in ['secp_mult_base','schnorr_sign','nostr/keys','nip42','key_custody']:
     assert not any(forbidden in name.lower() for name in sources),('signing dependency',forbidden)
 report['signing_dependency_absent']=True

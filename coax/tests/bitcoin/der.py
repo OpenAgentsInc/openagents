@@ -24,7 +24,7 @@ It runs all 89 script_tests.json rows through the Python reference, and
 checks each signature verification the rows need with libsecp256k1 and the
 Coax build (der_checksig_vartime). Then it builds the C for wasm32 and
 compares the codes, the script checks and the lax reads in Node. Build
-libsecp256k1 first with tools/coax-nostr/fuzz/build_oracle.py --fetch
+libsecp256k1 first with nostr/coax-nostr/fuzz/build_oracle.py --fetch
 --reviewed. Run from the repository root:
 
     python3 coax/tests/bitcoin/der.py
@@ -43,7 +43,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "coax/tests/nostr"))
-sys.path.insert(0, str(ROOT / "tools/coax-nostr/fuzz"))
+sys.path.insert(0, str(ROOT / "nostr/coax-nostr/fuzz"))
 from wasm_toolchain import WASM_CLANG, WASM_SYSROOT, WASM_RESOURCES  # noqa: E402
 from oracle import DEFAULT_LIBRARY  # noqa: E402
 import der_reference as ref  # noqa: E402
@@ -51,7 +51,7 @@ import make_der_vectors  # noqa: E402
 
 COMPILER = Path(os.environ.get("COAX_TEST_COMPILER", ROOT / "coax/bin/coax"))
 LIBRARY = ROOT / "coax/lib/bitcoin/der.coax"
-SECP_SOURCE = ROOT / "tools/coax-nostr/fuzz/.cache/source"
+SECP_SOURCE = ROOT / "nostr/coax-nostr/fuzz/.cache/source"
 N = ref.N
 
 
@@ -250,7 +250,7 @@ def python_lax(data):
 class StrictDer(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        assert DEFAULT_LIBRARY.exists(), "build libsecp256k1 first: python3 tools/coax-nostr/fuzz/build_oracle.py --fetch --reviewed"
+        assert DEFAULT_LIBRARY.exists(), "build libsecp256k1 first: python3 nostr/coax-nostr/fuzz/build_oracle.py --fetch --reviewed"
         cls.temp = tempfile.TemporaryDirectory(prefix="coax-der-")
         cls.dir = Path(cls.temp.name)
         cls.secp = Libsecp(cls.dir)

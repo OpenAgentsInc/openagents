@@ -24,7 +24,7 @@ sys.path.insert(0,str(ROOT/'coax/tests'))
 from quiet_crash import run as run_quiet_crash
 COMPILER=Path(os.environ.get('COAX_TEST_COMPILER', ROOT/'coax/bin/coax'))
 SOURCE=ROOT/'coax/lib/crypto/secp_field.coax'
-sys.path.insert(0,str(ROOT/'tools/coax-nostr/fuzz'))
+sys.path.insert(0,str(ROOT/'nostr/coax-nostr/fuzz'))
 from oracle import P, field as reference_field
 
 M26=2**26-1
@@ -59,7 +59,7 @@ class SecpField(unittest.TestCase):
  @classmethod
  def setUpClass(cls):
   cls.temp=tempfile.TemporaryDirectory(prefix='coax-secp-field-');cls.dir=Path(cls.temp.name);cls.libs=[]
-  cls.evidence={'schema':'coax.secp-field-repr.v1','seed':20261028,'scope':'normalize/load/store/strict/add/sub/negate/equality only; public deterministic fixtures; no field multiplication, constant-time, one-hour fuzz or security approval claim','compiler':run(COMPILER,'version').stdout.strip(),'compiler_sha256':hashlib.sha256(COMPILER.read_bytes()).hexdigest(),'platform':platform.platform(),'native_compiler':run('cc','--version').stdout.splitlines()[0],'sources':{str(p.relative_to(ROOT)):hashlib.sha256(p.read_bytes()).hexdigest() for p in [SOURCE,ROOT/'coax/lib/crypto/bytes.coax',Path(__file__),ROOT/'coax/tests/quiet_crash.py',ROOT/'coax/tests/nostr/secp_field_wasm.c',ROOT/'coax/tests/nostr/secp_field_wasm.cjs',ROOT/'tools/coax-nostr/fuzz/oracle.py']},'modes':[]}
+  cls.evidence={'schema':'coax.secp-field-repr.v1','seed':20261028,'scope':'normalize/load/store/strict/add/sub/negate/equality only; public deterministic fixtures; no field multiplication, constant-time, one-hour fuzz or security approval claim','compiler':run(COMPILER,'version').stdout.strip(),'compiler_sha256':hashlib.sha256(COMPILER.read_bytes()).hexdigest(),'platform':platform.platform(),'native_compiler':run('cc','--version').stdout.splitlines()[0],'sources':{str(p.relative_to(ROOT)):hashlib.sha256(p.read_bytes()).hexdigest() for p in [SOURCE,ROOT/'coax/lib/crypto/bytes.coax',Path(__file__),ROOT/'coax/tests/quiet_crash.py',ROOT/'coax/tests/nostr/secp_field_wasm.c',ROOT/'coax/tests/nostr/secp_field_wasm.cjs',ROOT/'nostr/coax-nostr/fuzz/oracle.py']},'modes':[]}
   for label,flags in [('checked',[]),('release',['--release'])]:
    c=cls.dir/(label+'.c');header=cls.dir/'secp_field.h'
    c.write_text(run(COMPILER,'c',SOURCE,'--library','--header',header,*flags).stdout)

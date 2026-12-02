@@ -5,7 +5,7 @@ pinned upstream CSV with each stage's independent pure-Python intermediates."""
 if not __debug__: raise SystemExit('tests require Python assertions')
 import csv,sys
 from pathlib import Path
-R=Path(__file__).resolve().parents[2].parent;sys.path.insert(0,str(R/'tools/coax-nostr/fuzz'))
+R=Path(__file__).resolve().parents[2].parent;sys.path.insert(0,str(R/'nostr/coax-nostr/fuzz'))
 from oracle import N,point_mul,tagged,schnorr_verify
 rows=list(csv.DictReader(open(R/'coax/tests/vectors/upstream/bip340/test-vectors.csv')))
 def b(x):return bytes.fromhex(x)

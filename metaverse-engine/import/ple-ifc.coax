@@ -1,6 +1,6 @@
 // IFC (ISO 10303-21, the STEP text form) to a ple-scene.v1 scene, in Coax (GitHub #13812). A PLE
 // run's deliverable is often an IFC model (output/model.ifc, or artifacts/<task>/.../model.ifc), and
-// the Gym and ple-run show scenes. tools/ple-ifc-to-scene.py does this with ifcopenshell, which a Mac
+// the Gym and ple-run show scenes. metaverse-engine/import/ple-ifc-to-scene.py does this with ifcopenshell, which a Mac
 // rarely has; this needs nothing.
 //
 // What it reads. Every product (an entity whose ObjectPlacement is an IFCLOCALPLACEMENT and whose

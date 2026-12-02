@@ -200,7 +200,7 @@ Preparation, in those separate frozen-source worktrees:
 
 3. Stage `verse/gpu/{vk-realm.c,vk-spec.c,vk-spec.h,vks.c,vks.h,vkc.c,vkc.h,
    vkp.c,vkp.h,vkd.c,vkd.h,vkw.h,vkdesk.h,vkhands.h}`, `verse/kms/*.h`, the
-   generated `os/verse-panel.coax` and `os/verse-hands.coax` C/headers, the
+   generated `metaverse/gpu/verse-panel.coax` and `metaverse/gpu/verse-hands.coax` C/headers, the
    pack, and committed `bench.facts` beside that producer. Copy producer,
    spec and the same Wasm/web assets/host scripts to the prepared Linux
    worktree/session. The production `realm.sh` staging is a reference for

@@ -9,7 +9,7 @@ if not __debug__:raise RuntimeError('tests require Python assertions')
 import hashlib,json,os,platform,re,struct,subprocess,sys,tempfile,time
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[3];HERE=Path(__file__).resolve().parent
-sys.path.insert(0,str(ROOT/'tools/coax-unicode'));import tables
+sys.path.insert(0,str(ROOT/'coax/tests/unicode-tools'));import tables
 COMPILER=ROOT/'coax/bin/coax';SOURCE=ROOT/'coax/lib/text/nfkc.coax'
 def sha(p):return hashlib.sha256(Path(p).read_bytes()).hexdigest()
 def run(*args):
@@ -46,7 +46,7 @@ def main():
  if tables.TARGET.read_text()!=generated:raise ValueError('Unicode table drift')
  rows,counts=corpus(pinned);report={'schema':'coax.unicode-nfkc-conformance.v1','unicode_version':'18.0.0','annex_revision':58,'compiler':run(COMPILER,'version').strip(),'compiler_sha256':sha(COMPILER),'host':platform.platform(),'native_compiler':run('cc','--version').splitlines()[0],'native_target':run('cc','-dumpmachine').strip(),'wasm_compiler':run('/opt/homebrew/opt/llvm/bin/clang','--version').splitlines()[0],'ios_simulator_sdk':run('xcrun','--sdk','iphonesimulator','--show-sdk-version').strip(),'source_manifest_sha256':sha(tables.CORPUS/'SOURCES.json'),'scope':'bounded correctness and conformance; not secret erasure, constant time, physical iOS or production approval',**counts,'tables':stats,'native':[],'wasm':[]}
  deps=json.loads(run(COMPILER,'deps',SOURCE));sources={str(Path(f).relative_to(ROOT)):sha(f)for f in deps['sources']}
- for folder in [HERE,ROOT/'tools/coax-unicode']:
+ for folder in [HERE,ROOT/'coax/tests/unicode-tools']:
   for f in folder.iterdir():
    if f.is_file()and f.suffix in ['.c','.cjs','.py']:sources[str(f.relative_to(ROOT))]=sha(f)
  with tempfile.TemporaryDirectory(prefix='coax-unicode-')as tmp:

@@ -140,10 +140,10 @@ for realm in "${realms[@]}"; do
   # XKB remains an SDK effect; the stable key/modifier/scroll ABI is Coax.
   (cd "$root" && "${COAX:-$root/coax/bin/coax}" c metaverse-engine/host/wayland-input.coax --library --header "$ship/wayland-input.h") > "$ship/wayland-input.c"
   (cd "$root" && "${COAX:-$root/coax/bin/coax}" c metaverse-engine/host/wayland-text.coax --library --header "$ship/wayland-text.h") > "$ship/wayland-text.c"
-  # the desk panel's policy (os/verse-panel.coax), linked into vk-realm
-  (cd "$root" && "${COAX:-$root/coax/bin/coax}" c os/verse-panel.coax --library --header "$ship/verse-panel.h") > "$ship/verse-panel.c"
-  # your hand as the pointer (os/verse-hands.coax), linked into vk-realm too
-  (cd "$root" && "${COAX:-$root/coax/bin/coax}" c os/verse-hands.coax --library --header "$ship/verse-hands.h") > "$ship/verse-hands.c"
+  # the desk panel's policy (metaverse/gpu/verse-panel.coax), linked into vk-realm
+  (cd "$root" && "${COAX:-$root/coax/bin/coax}" c metaverse/gpu/verse-panel.coax --library --header "$ship/verse-panel.h") > "$ship/verse-panel.c"
+  # your hand as the pointer (metaverse/gpu/verse-hands.coax), linked into vk-realm too
+  (cd "$root" && "${COAX:-$root/coax/bin/coax}" c metaverse/gpu/verse-hands.coax --library --header "$ship/verse-hands.h") > "$ship/verse-hands.c"
   cp "$here"/vkhands.h "$ship/"
   # the typed renderer's window session, as metaverse-engine/host/emit-linux-world-shell.coax emits it
   (cd "$root" && "${COAX:-$root/coax/bin/coax}" c metaverse-engine/host/linux-window-session.coax --library --header "$ship/linux-window-session.h") > "$ship/linux-window-session.c"

@@ -166,5 +166,5 @@ COAX_CONST_REPORT=/tmp/variable.json python3 coax/tests/nostr/secp_mult_const.py
 python3 coax/tests/nostr/secp_mult_const_scaled.py
 python3 coax/tests/nostr/secp_mult_const_wasm_exceptions.py
 python3 coax/tests/nostr/secp_mult_const_timing.py
-python3 tools/coax-nostr/secret-check/aggregate.py coax/lib/crypto/secp_mult_const.coax --entry smc_multiply --report /tmp/variable-source.json
+python3 nostr/coax-nostr/secret-check/aggregate.py coax/lib/crypto/secp_mult_const.coax --entry smc_multiply --report /tmp/variable-source.json
 ```

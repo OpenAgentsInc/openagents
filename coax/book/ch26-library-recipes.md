@@ -227,9 +227,9 @@ full application frameworks and third-party API SDKs:
   Story/Scene/Play test harness (`components/ui/test_harness.coax`), driving
   0-KB-Wasm SSR prerendering for all 8 repository books in
   `apps/metaverse-web/demos/docs-starter/`.
-- **Sans-I/O `#authority` WorkOS SDK (`coax/lib/workos/` + `tools/oagen-coax/`):**
+- **Sans-I/O `#authority` WorkOS SDK (`coax/lib/workos/` + `coax/lib/workos/oagen-coax/`):**
   pure effect-free Coax helpers (`pkce.coax`, `jwt.coax`, `flow.coax`,
   `seal.coax`, `webhook.coax`, `retry.coax`, `url.coax`) paired with checked-in
-  OpenAPI bindings emitted by `tools/oagen-coax/` covering 269 endpoints with
+  OpenAPI bindings emitted by `coax/lib/workos/oagen-coax/` covering 269 endpoints with
   borrowed `Jv` views, typed presence getters, and direct-to-buffer encoders
   for the locked WorkOS hybrid `acct_` auth architecture (`#14097`–`#14103`).

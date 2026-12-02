@@ -366,10 +366,10 @@
         "tests",
         "tools"
       ],
-      "body": "tools/coax-nostr/vectors.sh builds each module with `coax c` \u2192 clang with ASan/UBSan and runs a C driver per vector file, reporting pass/fail per row. Heavy vectors run here; small ones also run as #test.",
+      "body": "nostr/coax-nostr/vectors.sh builds each module with `coax c` \u2192 clang with ASan/UBSan and runs a C driver per vector file, reporting pass/fail per row. Heavy vectors run here; small ones also run as #test.",
       "files": [
-        "tools/coax-nostr/vectors.sh",
-        "tools/coax-nostr/vectors/"
+        "nostr/coax-nostr/vectors.sh",
+        "nostr/coax-nostr/vectors/"
       ],
       "acceptance": [
         "Native Coax-to-C vector runners use ASan/UBSan and report each row/input hash",
@@ -532,7 +532,7 @@
       "body": "Specify and implement a narrow inspectable source/dataflow policy for secret entry points. Reject unsupported constructs, secret branches/indices and calls to public-only _vartime code. Do not advertise #secret syntax before it exists.",
       "files": [
         "coax/lib/crypto/",
-        "tools/coax-nostr/secret-check/",
+        "nostr/coax-nostr/secret-check/",
         "coax/spec.md"
       ],
       "acceptance": [
@@ -587,7 +587,7 @@
       ],
       "body": "Pin and inspect libsecp source/license/hash before explicitly reviewed harness builds. Public APIs do not expose arbitrary field/scalar internals: choose a reviewed pinned white-box adapter or independent big-integer oracle for those operations. ECDH comparisons use a custom raw-x callback, never the default compressed-point hash.",
       "files": [
-        "tools/coax-nostr/fuzz/"
+        "nostr/coax-nostr/fuzz/"
       ],
       "acceptance": [
         "Field/scalar/point/Schnorr/raw-x ECDH adapter contracts and pinned identities are documented",
@@ -889,9 +889,9 @@
         "tests",
         "tools"
       ],
-      "body": "tools/coax-nostr/timing/: fixed-vs-random class runs with Welch's t-test, native (Apple silicon and x86-64) and a wasm32 report mode.",
+      "body": "nostr/coax-nostr/timing/: fixed-vs-random class runs with Welch's t-test, native (Apple silicon and x86-64) and a wasm32 report mode.",
       "files": [
-        "tools/coax-nostr/timing/"
+        "nostr/coax-nostr/timing/"
       ],
       "acceptance": [
         "Seeded secret-branch/index leakage is detected with retained class counts/statistics and noise conditions",
@@ -983,7 +983,7 @@
       "files": [
         "coax/lib/crypto/zeroize.coax",
         "coax/src/emit_c.cpp",
-        "tools/coax-nostr/zeroize/"
+        "nostr/coax-nostr/zeroize/"
       ],
       "acceptance": [
         "Native/Wasm optimized artifacts retain required wipe stores under declared toolchains",
@@ -1014,7 +1014,7 @@
       "size": "L",
       "labels": ["nostr", "crypto", "coax"],
       "body": "The full Schnorr signing entry resolves 27 physical source units, beyond the existing classified secret-source auditor's 16-unit profile. Its current exact-source report refuses before dataflow analysis. Design a separately versioned bounded large-closure audit or an equivalently rigorous compositional analysis that covers the actual signer graph. Preserve the existing profile and its refusals; do not merely raise a limit, drop units, suppress guards, trust caller-supplied proof booleans, or treat a partial audit as full acceptance.",
-      "files": ["tools/coax-nostr/public-view-check/", "tools/coax-nostr/secret-check/", "coax/lib/crypto/secret-flow.coax", "coax/tests/nostr/", "docs/verification/"],
+      "files": ["nostr/coax-nostr/public-view-check/", "nostr/coax-nostr/secret-check/", "coax/lib/crypto/secret-flow.coax", "coax/tests/nostr/", "docs/verification/"],
       "acceptance": [
         "The separately identified profile handles the complete exact signer closure with source, compiler, artifact, classification and resolved-type identities bound end to end; old profiles and historical refusal evidence remain unchanged",
         "Independent adversarial cases cover all physical units, transitive calls, aliases and ownership, secret-derived control and indices, guards, stale identities, unsupported effects and resource boundaries; unsupported behavior fails closed",
@@ -1270,7 +1270,7 @@
       ],
       "body": "A native test that fetches the sealed test deck's wrap fixture (checked in from the scratch e2e, test deck only), unwraps it with the recipient test key, checks the 3188 envelope digest and prints the slide titles.",
       "files": [
-        "tools/coax-nostr/tests/"
+        "nostr/coax-nostr/tests/"
       ],
       "acceptance": [
         "Prints the two test-deck slide titles; digest matches"
@@ -1674,9 +1674,9 @@
         "tools",
         "nostr"
       ],
-      "body": "tools/coax-nostr/: a native program built from the same modules: keygen, seal deck.md --author --to, gate (writes unlock entries for deploy.sh), publish (sign and send events to a relay with AUTH, using a small native socket), verify, fetch.",
+      "body": "nostr/coax-nostr/: a native program built from the same modules: keygen, seal deck.md --author --to, gate (writes unlock entries for deploy.sh), publish (sign and send events to a relay with AUTH, using a small native socket), verify, fetch.",
       "files": [
-        "tools/coax-nostr/",
+        "nostr/coax-nostr/",
         "coax/web/deploy.sh"
       ],
       "acceptance": [
@@ -1706,7 +1706,7 @@
       ],
       "body": "Replace the already-working TS publisher with native Coax tooling. Preserve every existing issue ID/slug, signed revision/status/plan history and project order. First publication has already shipped; this task is implementation migration, not creating duplicate issues.",
       "files": [
-        "tools/coax-nostr/",
+        "nostr/coax-nostr/",
         "apps/metaverse-web/projects/coax/work/"
       ],
       "acceptance": [
@@ -1763,7 +1763,7 @@
       ],
       "body": "Execute the same pinned full-vector corpus and malformed-input cases through actual emitted checked/optimized C, Chrome/Safari/Firefox Wasm and iOS C ABI. Device unavailable is an explicit owner step, not silently passed.",
       "files": [
-        "tools/coax-nostr/vectors.sh",
+        "nostr/coax-nostr/vectors.sh",
         "coax/tests/nostr/",
         "apps/openagents-ios/Tests/",
         "docs/verification/"
@@ -1795,7 +1795,7 @@
       ],
       "body": "Audit generated objects for scalar multiplication, sign, ECDH, MAC compare and erasure across arm64/x86-64 and wasm profiles. Pin compiler/toolchain/flags/LTO/artifact hashes; browser JIT results are bounded observations.",
       "files": [
-        "tools/coax-nostr/codegen/",
+        "nostr/coax-nostr/codegen/",
         "docs/verification/"
       ],
       "acceptance": [
@@ -2019,7 +2019,7 @@
       ],
       "files": [
         "coax/lib/nostr/nip98.coax",
-        "tools/coax-nostr/server/"
+        "nostr/coax-nostr/server/"
       ],
       "blocks": [
         "server-session-lifecycle",
@@ -2051,7 +2051,7 @@
       "body": "Complete production HTTP sessions after signed login: atomic replay window across restarts/workers, fixation/CSRF policy, scoped roles, cookie rotation, expiry, logout/revocation and cleanup. Login does not imply administration.",
       "files": [
         "coax/lib/nostr/nip98.coax",
-        "tools/coax-nostr/server/",
+        "nostr/coax-nostr/server/",
         "coax/tests/nostr/"
       ],
       "acceptance": [
@@ -3018,7 +3018,7 @@
         "coax/lib/text/",
         "coax/tests/unicode/",
         "coax/tests/unicode/upstream/unicode-18.0.0/",
-        "tools/coax-unicode/",
+        "coax/tests/unicode-tools/",
         "docs/verification/"
       ],
       "acceptance": [
@@ -3080,7 +3080,7 @@
       "files": [
         "coax/lib/crypto/",
         "coax/tests/vectors/",
-        "tools/coax-nostr/"
+        "nostr/coax-nostr/"
       ],
       "acceptance": [
         "Independent vectors and normalization cases pass across advertised native/iOS/Wasm targets",
@@ -3273,7 +3273,7 @@
       ],
       "body": "Extend the conservative scalar/straight-line source checker to typed aggregate fields, fixed arrays, public bounded loops, assignments and transitive calls needed by real crypto. Boundary secret/public classifications are explicit inputs bound to actual parsed/type-checked source; never trust a hand-authored flow proof. Unsupported flow remains refused. Source policy does not prove inserted guards, generated objects, JIT timing or secure erasure. Authored secret-derived assertions are explicit source-hashed guard obligations; supported algorithm-flow analysis is distinct from full secret-path admission. Unproved guards keep full admission false and must be discharged by generated-code/security review.",
       "files": [
-        "tools/coax-nostr/secret-check/",
+        "nostr/coax-nostr/secret-check/",
         "coax/tests/nostr/",
         "docs/verification/"
       ],
@@ -3455,9 +3455,9 @@
         "coax",
         "crypto"
       ],
-      "body": "Extend the aggregate source auditor so actual fixed-work cryptographic closures with nested public loops can be analyzed within deterministic bounded resources. The variable-base candidate currently reproduces a refusal with `python3 tools/coax-nostr/secret-check/aggregate.py coax/lib/crypto/secp_mult_const.coax --entry smc_multiply --report /tmp/variable-source.json`: the existing visit limit is reached before the closure is analyzed. Reproduce against a source-hashed candidate or committed fixture; preserve exact typed source and origin tracking. Sound public-loop and direct-callee summaries may be reused only when their effects, regions and dependency masks are conservatively proven; otherwise refuse. Do not raise or waive existing audit limits to turn the refusal into acceptance. Existing secret-derived authored guard obligations stay unresolved unless discharged by their separate review; this task cannot authorize production paths, generated objects or JIT behavior.",
+      "body": "Extend the aggregate source auditor so actual fixed-work cryptographic closures with nested public loops can be analyzed within deterministic bounded resources. The variable-base candidate currently reproduces a refusal with `python3 nostr/coax-nostr/secret-check/aggregate.py coax/lib/crypto/secp_mult_const.coax --entry smc_multiply --report /tmp/variable-source.json`: the existing visit limit is reached before the closure is analyzed. Reproduce against a source-hashed candidate or committed fixture; preserve exact typed source and origin tracking. Sound public-loop and direct-callee summaries may be reused only when their effects, regions and dependency masks are conservatively proven; otherwise refuse. Do not raise or waive existing audit limits to turn the refusal into acceptance. Existing secret-derived authored guard obligations stay unresolved unless discharged by their separate review; this task cannot authorize production paths, generated objects or JIT behavior.",
       "files": [
-        "tools/coax-nostr/secret-check/",
+        "nostr/coax-nostr/secret-check/",
         "coax/lib/crypto/secret-flow.coax",
         "coax/tests/nostr/",
         "docs/verification/"
@@ -3509,7 +3509,7 @@
       "files": [
         "coax/lib/crypto/",
         "coax/tests/nostr/",
-        "tools/coax-nostr/",
+        "nostr/coax-nostr/",
         "docs/verification/"
       ],
       "acceptance": [
@@ -3536,7 +3536,7 @@
       "size": "L",
       "labels": ["nostr", "crypto", "coax"],
       "body": "Extend the source-bound aggregate auditor for an explicitly classified public-peer/secret-scalar root and its public admission control flow. Preserve all-secret defaults, existing limits and guard reporting. Unsupported classifications, alias effects and control flow must fail closed. This is source analysis only; it grants no object or JIT timing, erasure or production-secret approval.",
-      "files": ["tools/coax-nostr/secret-check/", "coax/tests/nostr/", "docs/verification/"],
+      "files": ["nostr/coax-nostr/secret-check/", "coax/tests/nostr/", "docs/verification/"],
       "acceptance": [
         "Opt-in whole-parameter classifications bind to exact resolved entry, parameter names, positions, types and compiled source graph; default remains all secret and malformed or mismatched declarations refuse",
         "Public conditional and bounded loop paths including early returns are analyzed conservatively with sound state, alias, return and guard joins; secret branches and indices, unknown effects and unsupported joins still refuse without increased resource limits",
@@ -3554,7 +3554,7 @@
       "size": "L",
       "labels": ["nostr", "crypto", "coax"],
       "body": "Provide an explicit fail-closed connection between the independently reviewed field guard proof and the exact classified variable-base source audit. Preserve the raw auditor result and its guard obligations; any separate decision is conditional on trusted manual source-to-model review and a public-peer caller premise. Hashing or rerunning arithmetic models alone does not establish source equivalence. Unknown proofs, source graphs, tools, compiler profiles, classifications, roots or guard sets must not act as waivers. No target, erasure or production-secret approval follows.",
-      "files": ["tools/coax-nostr/", "coax/tests/nostr/", "docs/verification/"],
+      "files": ["nostr/coax-nostr/", "coax/tests/nostr/", "docs/verification/"],
       "acceptance": [
         "A separate opt-in source-scope decision accepts only the exact reviewed root, full compiler and audit-tool profile, source and type identities, parameter classification, proof and solver identities, caller premises and complete guard set; the original accepted=false audit remains inspectable",
         "Independently review source-to-model correspondence and the trusted registry or equivalent; state explicitly that manual review, caller public-peer classification and tool/runtime provenance are trust premises",
@@ -3588,7 +3588,7 @@
       "size": "M",
       "labels": ["nostr", "crypto", "coax"],
       "body": "Bind the reviewed bounded-peer normalization proof to the exact revised classified multiplication source and its single public assertion obligation. Preserve the raw refused audit and the prior registry's refusal of changed inputs. Manual source-to-model and caller correspondence, public-peer classification and trusted tool/runtime are explicit premises; no target, erasure or production-secret approval follows.",
-      "files": ["tools/coax-nostr/", "coax/tests/nostr/", "docs/verification/"],
+      "files": ["nostr/coax-nostr/", "coax/tests/nostr/", "docs/verification/"],
       "acceptance": [
         "Independently review exact unchanged peer-admission, validation and normalization correspondence against the recorded magnitude-eight proof, including arbitrary admitted peers and all 30 coordinate limbs",
         "A separate opt-in decision binds the exact revised source and audit-tool graph, compiler profile and classification, full single public guard record, proof and solver identities, reviewed premises and runtime; the original accepted=false audit remains inspectable and the older registry still refuses the new graph",
@@ -3605,7 +3605,7 @@
       "size": "L",
       "labels": ["nostr", "crypto", "coax"],
       "body": "Extend the source-bound audit for explicitly classified public and secret byte views and public-only callees, using the actual ECDH entry as a witness. The current whole-entry audit refuses the secret view parameter. On an earlier ECDH graph a fixed-array adapter refused the public variable-time lift; on the revised graph that adapter reaches the frontend node limit before analysis. Preserve all-secret defaults and fail-closed behavior. Host-provided extents, lifetimes, disjointness and classifications are explicit caller premises, not facts established by the source auditor. No target timing, hidden-copy erasure or production approval follows.",
-      "files": ["tools/coax-nostr/secret-check/", "coax/lib/crypto/secret-flow.coax", "coax/tests/nostr/", "docs/verification/"],
+      "files": ["nostr/coax-nostr/secret-check/", "coax/lib/crypto/secret-flow.coax", "coax/tests/nostr/", "docs/verification/"],
       "acceptance": [
         "Opt-in declarations bind the exact compiled source graph, root, ordered parameter names, types, view element types, fixed extents, mutability, classifications and admitted ownership facts; unknown or changed declarations refuse, all-secret defaults remain unchanged and no region is fabricated",
         "Public-only callees are analyzed with every actual input and transitive reached effect proven public; forbidden and unknown calls, secret branches and indices, unsupported aliases, view escapes and effects still fail closed",
@@ -3673,7 +3673,7 @@
       "size": "L",
       "labels": ["nostr", "crypto", "coax"],
       "body": "The classified byte-view audit of the exact ECDH entry traverses its full source and refuses with public-unproved field assertions at secp_field.coax:239 and :492. Prove their safety for every admitted public 32-byte peer, including invalid and noncanonical inputs, or implement an independently verified safe refusal while preserving checked semantics. Bind any conditional decision to exact reviewed source, caller and tool premises; keep the raw refused audit inspectable. Existing proofs and registry decisions are not generic waivers. No target, hidden-copy erasure or production-secret approval follows.",
-      "files": ["coax/lib/crypto/", "tools/coax-nostr/", "coax/tests/nostr/", "docs/verification/"],
+      "files": ["coax/lib/crypto/", "nostr/coax-nostr/", "coax/tests/nostr/", "docs/verification/"],
       "acceptance": [
         "Prove and independently review the exact public x-load, lift, field and caller correspondence for every admitted byte input, including normalization magnitude bounds, and the immutable chain step and index bounds at every reachable iteration; include malformed and boundary inputs and mutated-bound controls",
         "A separate opt-in conditional source decision binds the exact ECDH source, compiler and audit-tool graph, checked profile, parameter classifications, view and ownership premises, complete two-guard identities and origin masks, model and solver identities and trusted manual correspondence; the original accepted=false audit remains inspectable",
@@ -3759,7 +3759,7 @@
       "size": "L",
       "labels": ["nostr", "crypto", "coax"],
       "body": "The experimental raw stage is externally exported and the old caller-workspace wrapper can return metadata refusal or cleanup pending with prefilled or previously used storage not yet wiped. An owned-slot prototype cannot by itself close those exposed paths. Design and implement an explicit ABI migration or actual internal visibility boundary, with a documented compatibility break and full source-bound revalidation. Do not infer the absence of external callers from repository search, write to unadmitted memory, weaken cleanup acceptance, or claim target, hidden-copy erasure or production approval.",
-      "files": ["coax/lib/crypto/ecdh.coax", "coax/lib/crypto/platform/", "coax/tests/nostr/", "tools/coax-nostr/ecdh-public-guards/", "docs/verification/"],
+      "files": ["coax/lib/crypto/ecdh.coax", "coax/lib/crypto/platform/", "coax/tests/nostr/", "nostr/coax-nostr/ecdh-public-guards/", "docs/verification/"],
       "acceptance": [
         "Inventory internal callers and every exported native and Wasm entry; document the explicit ABI migration and compatibility consequences, and verify that no legacy raw stage or caller-workspace path remains externally exposed in the new public build",
         "Preserve arithmetic and checked behavior on the internal path, regenerate the exact classified source audit and separately reviewed guard binding for its changed graph, and retain the old refusal and historical evidence",

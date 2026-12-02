@@ -82,7 +82,7 @@
       "$REPO/coax/tests/nostr/ecdh_owned_wasm.cjs": "1a5fde18d987bf0a76f8789b9d764b8106d5326b58717f3091984f3b5dcdf40b",
       "$REPO/coax/tests/vectors/upstream/nip44/nip44.vectors.json": "269ed0f69e4c192512cc779e78c555090cebc7c785b609e338a62afc3ce25040",
       "$REPO/coax/tests/vectors/upstream/wycheproof/ecdh_secp256k1_test.json": "049fa2be70e9db836a043aba6132b53cd97de4c0de5277bca6d65a2770075cae",
-      "$REPO/tools/coax-nostr/fuzz/.cache/build/libsecp_oracle.dylib": "8c46f911b6821f9fc0de66a55d50b11325e364cf64afd95ca6ab0b7f2882201b",
+      "$REPO/nostr/coax-nostr/fuzz/.cache/build/libsecp_oracle.dylib": "8c46f911b6821f9fc0de66a55d50b11325e364cf64afd95ca6ab0b7f2882201b",
       "$REPO/coax/bin/coax": "9857663bf2c87462d9acdd09b118c9a3e298a3a9caa43ab842dfeabedcce0cd7",
       "$REPO/coax/lib/crypto/secp_mult_const.coax": "948b31ef93663792305347ca5f65e22259c5777e783edf7b9502b09033de622b",
       "$REPO/coax/lib/crypto/secp_group32.coax": "699f3ddb109dd26acfb7f0162edd9a5f1d7dfc44e353c0b2964b56fadc1f403a",

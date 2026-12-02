@@ -96,7 +96,7 @@ loaded byte-helper checks remain in the mutation closure. No source-owned
 mutator filter, equivalent-mutant exemption or compiler change was used.
 
 The explicit test driver uses the existing independent Python bigint oracle in
-`tools/coax-nostr/fuzz/oracle.py`. Libsecp's public API does not expose its field
+`nostr/coax-nostr/fuzz/oracle.py`. Libsecp's public API does not expose its field
 internals, so no libsecp-field comparison is claimed. The retained report at
 `coax/tests/nostr/data/secp-field-2026-10-28.json` identifies actual compiler,
 sources, generated C and Wasm artifacts. Both checked and release C profiles

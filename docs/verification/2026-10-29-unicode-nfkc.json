@@ -123,7 +123,7 @@
     "coax/tests/unicode/test_tables.py": "287736dc706b35ca94cd29dfa2132b418c6623e3812b9bd083f3829ef3b2db82",
     "coax/tests/unicode/wasm.c": "ad8ba0cce1e0efd0f91ad86c897679347168cfbf23ba07a4e5113399bc3510e4",
     "coax/tests/unicode/wasm.cjs": "96dc2ca8167ddc976439e37e401d20d5c76d8ab5c57033c7dc93df65665bd2e5",
-    "tools/coax-unicode/tables.py": "4a1ddf1e07a8a14470df8e0fc19de397ca72a0dd905679d05373909af09daf83"
+    "coax/tests/unicode-tools/tables.py": "4a1ddf1e07a8a14470df8e0fc19de397ca72a0dd905679d05373909af09daf83"
   },
   "stack_scope": "Compiler-reported individual function frames only. Generated C uses local lookup arrays before optimization; no total-stack guarantee for another profile/host/compiler.",
   "tables": {

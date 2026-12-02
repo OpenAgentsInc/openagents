@@ -239,7 +239,7 @@ ratios above into current universal measurements.
 ## Timing evidence for secret paths
 
 Fast code and constant-time code are different properties. The Nostr timing
-harness at `tools/coax-nostr/timing/` compares fixed and seeded random public
+harness at `nostr/coax-nostr/timing/` compares fixed and seeded random public
 inputs with Welch's t-test. Coax owns moments, bounds and classification;
 platform code observes clocks and invokes emitted callbacks. Deliberately
 leaky branch and memory-index controls check that the experiment can detect
@@ -256,7 +256,7 @@ separate from optimized release timings.
 noise and threshold. It does not establish constant time for another target,
 optimizer, JIT tier, secret distribution or algorithm. Source restrictions,
 generated-object inspection, erasure, independent review and key custody remain
-separate gates. See the [harness method and scoped evidence](https://github.com/OpenAgentsInc/openagents/blob/main/tools/coax-nostr/timing/README.md).
+separate gates. See the [harness method and scoped evidence](https://github.com/OpenAgentsInc/openagents/blob/main/nostr/coax-nostr/timing/README.md).
 
 Build-profile layout is another input to preserve. Since Coax 0.17.0,
 `#if BUILD_DEBUG` fields/statements select development by default and release

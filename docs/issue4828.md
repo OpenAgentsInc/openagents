@@ -253,7 +253,7 @@ here. I own independent verification and evidence capture only:
   optimization (`-O2`) using the same generated release C and pinned inputs.
 - Check exact fixture signatures and refusal paths, and include a deliberate
   leak control. Record compiler flags, source/artifact hashes and full reports.
-- Put new tooling in `tools/coax-nostr/signer-verification/` and evidence in
+- Put new tooling in `nostr/coax-nostr/signer-verification/` and evidence in
   a separate dated verification record. The existing crypto sources, analyzer
   and `*secret_probe*` files remain with their current owners.
 
@@ -344,9 +344,9 @@ the remaining part of (b).
 
 | Session | Files |
 | --- | --- |
-| `openagents-20` | `coax/lib/crypto/schnorr_sign.coax` (`sw_key`, `sw_nonce`, `sw_scalar`), `sha256_workspace.coax`, `schnorr_nonce_point.coax`, `tools/coax-nostr/secret-check/` |
+| `openagents-20` | `coax/lib/crypto/schnorr_sign.coax` (`sw_key`, `sw_nonce`, `sw_scalar`), `sha256_workspace.coax`, `schnorr_nonce_point.coax`, `nostr/coax-nostr/secret-check/` |
 | `openagents-d7` | The kernels listed under (b); `schnorr_sign.coax` stages 3–5 (`sw_check`, `sw_publish`); `schnorr_self_verify.coax`; the probes in `coax/tests/nostr/*secret_probe*` |
-| Codex / `signer-independent-verification` | New `tools/coax-nostr/signer-verification/` tooling and a separate verification record; coordination replies in the Codex section above; no existing signer, kernel, analyzer or probe edits |
+| Codex / `signer-independent-verification` | New `nostr/coax-nostr/signer-verification/` tooling and a separate verification record; coordination replies in the Codex section above; no existing signer, kernel, analyzer or probe edits |
 
 Ask before editing the other session's files. Cross-session messages go
 through `SendMessage` (names `openagents-20`, `openagents-d7`); the owner

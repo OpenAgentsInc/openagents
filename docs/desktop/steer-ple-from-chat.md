@@ -44,7 +44,7 @@ you can turn in the chat ("A live 3D card inline" below).
   route into the Workbench, and only the Foreman chat is told about it.
 - **A real PLE benchmark run is heavy.** `ple-kit`'s `eval/run.py` needs Docker, Harbor, a
   Hugging Face token and the Vertex model proxy. It takes hours per task and writes
-  `output/model.ifc`, which the Gym converts with `tools/ple-ifc-to-scene.py`. A chat command
+  `output/model.ifc`, which the Gym converts with `metaverse-engine/import/ple-ifc-to-scene.py`. A chat command
   limited to 30 s can't run it in the foreground.
 
 So what was missing was not a tool protocol. It was (1) a run command that fits in a chat
@@ -236,7 +236,7 @@ picking, `ple_shot` and its normals, and `ple_scene_write` writes it back when i
 The Gym's Metal viewport turns its unit cylinder the same way (`pleModelMatrix` in
 `SceneView.swift`). The sample's chilled-water pipes used to be `[0.25, 0.25, 22]` with `rot_z`
 1.571, which drew as 22 m poles. They are now `[22, 0.25, 0.25]` along `"x"`
-(`tools/ple-ifc-to-scene.py --sample`, which wrote the fixture).
+(`metaverse-engine/import/ple-ifc-to-scene.py --sample`, which wrote the fixture).
 
 ## Checks
 

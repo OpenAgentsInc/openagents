@@ -6,7 +6,7 @@ and it is not a signer or production approval.
 
 ## What changed
 
-The large profile (`tools/coax-nostr/large-source-audit/`) is now
+The large profile (`nostr/coax-nostr/large-source-audit/`) is now
 `large-aggregate-source-v3`. Before this, every secret checked `+`, `-`,
 `*` or narrowing cast refused. The signer's 32-bit limb carry chains
 (`sc_subtract_n`, `sc_add`, `sf32_add`) are made of exactly these operations.

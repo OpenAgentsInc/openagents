@@ -2015,9 +2015,9 @@
         93
       ],
       "source": [
-        "tools/coax-nostr/fuzz/differential.py",
-        "tools/coax-nostr/fuzz/oracle.py",
-        "tools/coax-nostr/fuzz/run.sh",
+        "nostr/coax-nostr/fuzz/differential.py",
+        "nostr/coax-nostr/fuzz/oracle.py",
+        "nostr/coax-nostr/fuzz/run.sh",
         "nostr/examples/fuzzing.coax",
         "nostr/examples/checks/fuzzing.coax"
       ],

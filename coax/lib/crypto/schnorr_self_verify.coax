@@ -44,7 +44,7 @@ SsvWork :: struct {
 SSV_KEY :: [32]u8.[249,48,138,1,146,88,195,16,73,52,79,133,248,157,82,41,181,49,200,69,131,111,153,176,134,1,241,19,188,224,54,249];
 SSV_SIG :: [64]u8.[233,7,131,31,128,132,141,16,105,165,55,27,64,36,16,54,75,223,28,95,131,7,176,8,76,85,241,206,45,202,130,21,37,246,106,74,133,234,139,113,228,130,167,79,56,45,44,229,235,238,232,253,178,23,47,71,125,244,144,13,49,5,54,192];
 // Official vector 0's -e, as in schnorr_fixtures.coax, and (-e)*P in affine
-// 8x32 form, computed by tools/coax-nostr/fuzz/oracle.py (point_mul).
+// 8x32 form, computed by nostr/coax-nostr/fuzz/oracle.py (point_mul).
 SSV_NEG_E :: ScScalar.{limbs=[8]u32.[349747827,36148612,4098338157,1274856864,1683309728,846049456,1846350655,2487830213]};
 SSV_EP :: Sg32.{x=Sf32.{limb=[8]u32.[2937904500,3194218660,1788718318,3240692724,63033429,3192549047,3678484726,3261118877]},y=Sf32.{limb=[8]u32.[2779812506,3456191338,1531934662,2592375517,628585005,2972270915,3562684465,3070154552]},z=Sf32.{limb=[8]u32.[1,0,0,0,0,0,0,0]}};
 ssv_test_clear :: (work:[]SsvWork)->bool #effects(all) {
@@ -194,7 +194,7 @@ ssv_test_final :: (message:[]u8,key:[]u8,sig:[]u8,work:[]SsvWork)->u64 #effects(
   #assert ssv_test_final(message[..],key[..],sig[..],work[..])==0 && ssv_test_clear(work[..]);
 }
 // A candidate (R, s) that is valid under the challenge of another r, built
-// by tools/coax-nostr/fuzz/oracle.py: s = k + e*d with e = H(r || P || m),
+// by nostr/coax-nostr/fuzz/oracle.py: s = k + e*d with e = H(r || P || m),
 // d = 3 and R = k*G. It is not a BIP-340 signature; only the masked r == R
 // compare refuses it.
 SSV_ALT_R :: [32]u8.[17,17,17,17,17,17,17,17,17,17,17,17,17,17,17,17,17,17,17,17,17,17,17,17,17,17,17,17,17,17,17,17];

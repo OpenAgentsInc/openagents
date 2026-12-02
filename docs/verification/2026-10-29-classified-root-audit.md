@@ -23,7 +23,7 @@ manifest = {'schema': 'coax.secret-classification.v1', 'entry': 'smc_multiply',
                 {'name': 'peer', 'type': 'SgPoint', 'classification': 'public'}]}
 open('/tmp/smc-classification.json', 'w').write(json.dumps(manifest))
 PY
-python3 tools/coax-nostr/secret-check/aggregate.py coax/lib/crypto/secp_mult_const.coax --entry smc_multiply --classification /tmp/smc-classification.json --report /tmp/smc-audit.json
+python3 nostr/coax-nostr/secret-check/aggregate.py coax/lib/crypto/secp_mult_const.coax --entry smc_multiply --classification /tmp/smc-classification.json --report /tmp/smc-audit.json
 ```
 
 The last command exits nonzero for the recorded guard obligations. A changed source, type, entry or parameter order requires a new reviewed manifest; it is not silently reclassified. Duplicate JSON keys refuse.
@@ -33,10 +33,10 @@ The last command exits nonzero for the recorded guard obligations. A changed sou
 The full policy test ran 191/191 checks. Classified integration ran six tests, including independent checked/release runtime witnesses for early return and a hidden unsafe call through a mutable alias; legacy aggregate, scalar and source-policy integrations passed 13, seven and four tests respectively. The complete policy mutation run killed 2,783/2,783 mutants, with 25,501 selective checks and 131,849 checks skipped by the existing scheduler; no mutant was excluded. Earlier full passes had 114, 30 and 10 survivors, and the final zero-survivor result follows added policy checks and a simplified redundant condition, not waivers. The evidence records exact hashes and scheduler statistics. Raw detailed reports and mutation logs were retained under `/tmp` for this run; their hashes are in the evidence but they are not committed.
 
 ```sh
-coax/bin/coax test tools/coax-nostr/secret-check/aggregate.coax
-coax/bin/coax mutate tools/coax-nostr/secret-check/aggregate.coax --mutation-stats
-python3 tools/coax-nostr/secret-check/test_classified.py
-python3 tools/coax-nostr/secret-check/test_aggregate.py
-python3 tools/coax-nostr/secret-check/test_secret.py
-python3 tools/coax-nostr/secret-check/test_source_policy.py
+coax/bin/coax test nostr/coax-nostr/secret-check/aggregate.coax
+coax/bin/coax mutate nostr/coax-nostr/secret-check/aggregate.coax --mutation-stats
+python3 nostr/coax-nostr/secret-check/test_classified.py
+python3 nostr/coax-nostr/secret-check/test_aggregate.py
+python3 nostr/coax-nostr/secret-check/test_secret.py
+python3 nostr/coax-nostr/secret-check/test_source_policy.py
 ```

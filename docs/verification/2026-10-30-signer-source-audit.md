@@ -53,7 +53,7 @@ fixed-work self-verifier. There are no secret-dependent branches, indices or
 traps, and no `_vartime` callee. The point parities stay secret.
 
 The [report](data/signer-source-audit-2026-10-30/nostr-sign-step.json) and
-its manifest are retained. `tools/coax-nostr/large-source-audit/test_signer_entry.py`
+its manifest are retained. `nostr/coax-nostr/large-source-audit/test_signer_entry.py`
 reruns the audit (about 2.5 minutes). It checks that every remaining
 obligation is either a `_declassify` call in the signer or a public-origin
 guard.

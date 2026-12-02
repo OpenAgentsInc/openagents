@@ -568,4 +568,4 @@ time.
   [test-vectors.csv](../../coax/tests/vectors/upstream/bip340/test-vectors.csv).
 - [libsecp256k1](https://github.com/bitcoin-core/secp256k1), release
   `v0.8.0`, pinned in
-  [UPSTREAM.json](../../tools/coax-nostr/fuzz/UPSTREAM.json).
+  [UPSTREAM.json](../../nostr/coax-nostr/fuzz/UPSTREAM.json).

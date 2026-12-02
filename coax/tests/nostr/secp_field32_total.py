@@ -19,7 +19,7 @@ class TotalField(unittest.TestCase):
  @classmethod
  def setUpClass(cls):
   cls.temp=tempfile.TemporaryDirectory(prefix='coax-total-field-');directory=Path(cls.temp.name);cls.libs=[]
-  paths=[SOURCE,Path(__file__),ROOT/'coax/lib/crypto/secp_field32_total.coax',ROOT/'coax/lib/crypto/secp_field32.coax',ROOT/'coax/lib/crypto/bytes.coax',ROOT/'coax/tests/nostr/secp_field32.py',ROOT/'coax/tests/nostr/secp_field.py',ROOT/'coax/tests/nostr/secp_field_mul.py',ROOT/'coax/tests/quiet_crash.py',ROOT/'tools/coax-nostr/fuzz/oracle.py']
+  paths=[SOURCE,Path(__file__),ROOT/'coax/lib/crypto/secp_field32_total.coax',ROOT/'coax/lib/crypto/secp_field32.coax',ROOT/'coax/lib/crypto/bytes.coax',ROOT/'coax/tests/nostr/secp_field32.py',ROOT/'coax/tests/nostr/secp_field.py',ROOT/'coax/tests/nostr/secp_field_mul.py',ROOT/'coax/tests/quiet_crash.py',ROOT/'nostr/coax-nostr/fuzz/oracle.py']
   cls.report={'schema':'coax.total-field-oracle.v1','scope':'public full-width integer fixtures; no target or production approval','compiler_sha256':file_sha(base.COMPILER),'sources':{str(p.relative_to(ROOT)):file_sha(p) for p in paths},'seed':20261029,'random_pairs':COUNT,'modes':[]}
   for name,flags in [('checked',[]),('release',['--release'])]:
    c=directory/(name+'.c');c.write_text(base.run(base.COMPILER,'c',SOURCE,'--library',*flags).stdout)

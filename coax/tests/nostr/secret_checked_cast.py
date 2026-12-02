@@ -35,7 +35,7 @@ def main():
     sha = lambda p: hashlib.sha256(Path(p).read_bytes()).hexdigest()
     compiler_sha = sha(COMPILER)
     tracked = [SOURCE, HERE/'secret_checked_cast_fixture.c', HERE/'secret_checked_cast_wasm.cjs',
-               *(ROOT/'tools/coax-nostr'/p/'aggregate.coax' for p in profiles)]
+               *(ROOT/'nostr/coax-nostr'/p/'aggregate.coax' for p in profiles)]
     initial = {str(p.resolve()):sha(p) for p in tracked}
     with tempfile.TemporaryDirectory(prefix='coax-checked-casts-') as td:
         d = Path(td)
@@ -44,15 +44,15 @@ def main():
                 # Large profile v2 admits a range-contained checked cast (u8 -> u64).
                 if profile == 'large-source-audit' and entry == 'checked_wide': expected = 'accepted'
                 report = d / 'audit.json'
-                tool = ROOT / 'tools/coax-nostr' / profile / 'aggregate.py'
+                tool = ROOT / 'nostr/coax-nostr' / profile / 'aggregate.py'
                 result = run(sys.executable, tool, SOURCE, '--entry', entry, '--report', report)
                 data = json.loads(report.read_text())
                 accepted = expected == 'accepted'
                 if (result.returncode != (0 if accepted else 1) or data['accepted'] is not accepted or
                     data['error_name'] != expected or data['compiler_sha256'] != compiler_sha or
                     data['source_sha256'] != {str(SOURCE.resolve()): sha(SOURCE)} or
-                    data['audit_input_sha256'].get(str((ROOT/'tools/coax-nostr'/profile/'aggregate.coax').resolve())) !=
-                      initial[str((ROOT/'tools/coax-nostr'/profile/'aggregate.coax').resolve())] or
+                    data['audit_input_sha256'].get(str((ROOT/'nostr/coax-nostr'/profile/'aggregate.coax').resolve())) !=
+                      initial[str((ROOT/'nostr/coax-nostr'/profile/'aggregate.coax').resolve())] or
                     (accepted and data['return_dependency_mask'] != 1)):
                     raise AssertionError((profile, entry, result.returncode, data))
                 results.append([profile, entry, data['accepted'], data['error_name']])

@@ -12,7 +12,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='coax-public-arithmetic-') as tmp:
         d=Path(tmp)
         for profile in ('secret-check','public-view-check','large-source-audit'):
-            tool=ROOT/'tools/coax-nostr'/profile/'aggregate.py'; policy=(tool.parent/'aggregate.coax').resolve(); policy_hash=sha(policy)
+            tool=ROOT/'nostr/coax-nostr'/profile/'aggregate.py'; policy=(tool.parent/'aggregate.coax').resolve(); policy_hash=sha(policy)
             if profile=='large-source-audit':
                 p=subprocess.Popen([sys.executable,str(tool),str(SOURCE),'--entry','checked_add','--classification-stdio'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
                 hello=json.loads(p.stdout.readline())

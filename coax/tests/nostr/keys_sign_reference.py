@@ -7,7 +7,7 @@ Python computes, sharing no code with Coax: each agent's account key at
 m/48h/1h/0h/2h (keys_reference.py's pure-integer BIP-32), the child keys at
 receive 0 and 1, the P2WSH witness scripts, and the BIP-143 SIGHASH_ALL
 digests (written here from BIP-143's text). The pinned libsecp256k1 v0.8.0
-oracle (tools/coax-nostr/fuzz) makes the RFC 6979, low-S ECDSA signatures.
+oracle (nostr/coax-nostr/fuzz) makes the RFC 6979, low-S ECDSA signatures.
 Python then assembles each signer's PSBT (BIP-174 PSBT_IN_PARTIAL_SIG) and
 the final transaction, and checks the transaction as a verifier would:
 each input's witness script hashes to its P2WSH program, the signatures
@@ -20,7 +20,7 @@ import ctypes as C, hashlib, sys
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 R = HERE.parents[2]
-sys.path.insert(0, str(HERE)); sys.path.insert(0, str(R / "tools/coax-nostr/fuzz"))
+sys.path.insert(0, str(HERE)); sys.path.insert(0, str(R / "nostr/coax-nostr/fuzz"))
 import keys_reference as K
 from oracle import NativeOracle, DEFAULT_LIBRARY
 

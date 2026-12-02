@@ -12,10 +12,10 @@ def run(*args):return subprocess.run([str(x) for x in args],capture_output=True,
 def require(result):
  if result.returncode:raise AssertionError((result.args,result.returncode,result.stdout,result.stderr))
  return result.stdout
-profiles={'scalar':'tools/coax-nostr/secret-check/check.py','legacy':'tools/coax-nostr/secret-check/aggregate.py','public':'tools/coax-nostr/public-view-check/aggregate.py','large':'tools/coax-nostr/large-source-audit/aggregate.py'}
+profiles={'scalar':'nostr/coax-nostr/secret-check/check.py','legacy':'nostr/coax-nostr/secret-check/aggregate.py','public':'nostr/coax-nostr/public-view-check/aggregate.py','large':'nostr/coax-nostr/large-source-audit/aggregate.py'}
 entries={'checked_add':'unsupported','checked_sub':'unsupported','checked_mul':'unsupported','checked_neg':'unsupported','compound':'unsupported','secret_shift':'secret-shift','secret_div':'unsupported','wrapping_add':'accepted'}
 expected_trap={0:"integer overflow in '+'",1:"integer overflow in '-'",2:"integer overflow in '*'",3:"integer overflow in unary '-'",4:"integer overflow in '+'",5:'shift amount out of range',6:"division by zero",9:"integer overflow in '+'"}
-tracked=[SOURCE,HERE/'secret_checked_arithmetic_fixture.c',HERE/'secret_checked_cast_wasm.cjs',COMPILER,ROOT/'coax/lib/crypto/secret-flow.coax']+[ROOT/'tools/coax-nostr'/p/'aggregate.coax' for p in ('secret-check','public-view-check','large-source-audit')]
+tracked=[SOURCE,HERE/'secret_checked_arithmetic_fixture.c',HERE/'secret_checked_cast_wasm.cjs',COMPILER,ROOT/'coax/lib/crypto/secret-flow.coax']+[ROOT/'nostr/coax-nostr'/p/'aggregate.coax' for p in ('secret-check','public-view-check','large-source-audit')]
 initial={str(p.resolve()):sha(p) for p in tracked};results=[]
 tool_inputs={};target_tools={name:str(Path(path).resolve()) for name,path in {'cc':shutil.which('cc'),'clang':CLANG,'node':shutil.which('node')}.items()}
 target_hashes={name:sha(path) for name,path in target_tools.items()}

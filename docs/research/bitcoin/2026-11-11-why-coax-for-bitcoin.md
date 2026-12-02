@@ -251,7 +251,7 @@ address or variable-time instruction.
   procedures in `coax/lib/bitcoin` carry it.
 - The evidence chain is real but sits outside the language:
   - the source audit
-    ([`tools/coax-nostr/secret-check/`](../../../tools/coax-nostr/secret-check/README.md));
+    ([`nostr/coax-nostr/secret-check/`](../../../nostr/coax-nostr/secret-check/README.md));
   - a disassembly scan ([`coax/tests/constant_time.py`](../../../coax/tests/constant_time.py));
   - Memcheck probes for the ECDSA and Schnorr signers, with declassifications
     bound to a line

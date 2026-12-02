@@ -5,7 +5,7 @@
 Explicit test tooling only. Every case is decided three ways: the Coax
 fixed-work ssv_verify, the existing Coax variable-time schnorr_verify_vartime
 (oracle on public data, tests only) and the independent Python reference in
-tools/coax-nostr/fuzz/oracle.py. The candidates are public test fixtures.
+nostr/coax-nostr/fuzz/oracle.py. The candidates are public test fixtures.
 """
 import ctypes as C
 import json

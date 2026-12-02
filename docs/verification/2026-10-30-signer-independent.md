@@ -113,7 +113,7 @@ with exact-boundary checks before a whole-signer flow result is available.
 - [Latest signer comparison](data/signer-independent-2026-10-30/signer-declassification.json.gz): complete structured contexts, fixture outcomes and wrong-signature check for `37df0fbb7c`, with measurement-tool sources embedded.
 - [Initial gate negative test](data/signer-independent-2026-10-30/gate-negative.json) and [reusable-tool reproduction](data/signer-independent-2026-10-30/gate-negative-reproduction.json).
 - [Signer input inventory](data/signer-independent-2026-10-30/signer-inventory.json).
-- [Runner instructions](../../tools/coax-nostr/signer-verification/README.md).
+- [Runner instructions](../../nostr/coax-nostr/signer-verification/README.md).
 
 Compressed artifacts are ordinary gzip JSON. For example:
 

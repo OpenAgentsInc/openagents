@@ -16,9 +16,9 @@ The [recorded result](2026-10-29-public-peer-guard-binding.json) includes the un
 On the recorded host and toolchain, use a fresh unused bytecode-cache prefix and a report path that does not exist:
 
 ```sh
-coax/bin/coax test tools/coax-nostr/public-guard-binding/policy.coax
-coax/bin/coax mutate tools/coax-nostr/public-guard-binding/policy.coax --mutation-stats
+coax/bin/coax test nostr/coax-nostr/public-guard-binding/policy.coax
+coax/bin/coax mutate nostr/coax-nostr/public-guard-binding/policy.coax --mutation-stats
 work_dir=$(mktemp -d)
-python3 -I -S -B -X "pycache_prefix=$work_dir/unused" tools/coax-nostr/public-guard-binding/test_binding.py
-python3 -I -S -B -X "pycache_prefix=$work_dir/unused" tools/coax-nostr/public-guard-binding/run.py --reviewed-variable-base --report "$work_dir/decision.json"
+python3 -I -S -B -X "pycache_prefix=$work_dir/unused" nostr/coax-nostr/public-guard-binding/test_binding.py
+python3 -I -S -B -X "pycache_prefix=$work_dir/unused" nostr/coax-nostr/public-guard-binding/run.py --reviewed-variable-base --report "$work_dir/decision.json"
 ```

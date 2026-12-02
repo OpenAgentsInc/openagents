@@ -16,7 +16,7 @@ to C in checked and release builds and runs:
 Every decision is compared with a separate Python verifier (affine
 integers and a strict DER reader) and with libsecp256k1 v0.8.0
 (secp256k1_ecdsa_signature_parse_der, _normalize, _verify), built by
-tools/coax-nostr/fuzz/build_oracle.py --fetch --reviewed. Then it builds
+nostr/coax-nostr/fuzz/build_oracle.py --fetch --reviewed. Then it builds
 the same C for wasm32 and runs the Wycheproof cases again in Node. Run from
 the repository root:
 
@@ -36,7 +36,7 @@ import unittest
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 sys.path.insert(0, str(ROOT / "coax/tests/nostr"))
-sys.path.insert(0, str(ROOT / "tools/coax-nostr/fuzz"))
+sys.path.insert(0, str(ROOT / "nostr/coax-nostr/fuzz"))
 from wasm_toolchain import WASM_CLANG, WASM_SYSROOT, WASM_RESOURCES  # noqa: E402
 from oracle import DEFAULT_LIBRARY  # noqa: E402
 
@@ -188,7 +188,7 @@ def coax_verify(lib, digest, key, der, low_s):
 class EcdsaVerify(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        assert DEFAULT_LIBRARY.exists(), "build libsecp256k1 first: python3 tools/coax-nostr/fuzz/build_oracle.py --fetch --reviewed"
+        assert DEFAULT_LIBRARY.exists(), "build libsecp256k1 first: python3 nostr/coax-nostr/fuzz/build_oracle.py --fetch --reviewed"
         cls.temp = tempfile.TemporaryDirectory(prefix="coax-ecdsa-verify-")
         cls.dir = Path(cls.temp.name)
         cls.secp = Libsecp()

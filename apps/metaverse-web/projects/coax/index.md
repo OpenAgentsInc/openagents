@@ -256,7 +256,7 @@ Extend the conservative scalar/straight-line source checker to typed aggregate f
 
 ## Files
 
-- `tools/coax-nostr/secret-check/`
+- `nostr/coax-nostr/secret-check/`
 - `coax/tests/nostr/`
 - `docs/verification/`
 
@@ -287,7 +287,7 @@ Plan (4 of 4 done, updated 10-29 00:49 CDT by codex-nostr-profiles):
 - [x] Verify real crypto closure and independent negative controls without changing resource limits
 - [x] Run full authority mutation and document source identity and remaining security boundaries
 
-Extend the aggregate source auditor so actual fixed-work cryptographic closures with nested public loops can be analyzed within deterministic bounded resources. The variable-base candidate currently reproduces a refusal with `python3 tools/coax-nostr/secret-check/aggregate.py coax/lib/crypto/secp_mult_const.coax --entry smc_multiply --report /tmp/variable-source.json`: the existing visit limit is reached before the closure is analyzed. Reproduce against a source-hashed candidate or committed fixture; preserve exact typed source and origin tracking. Sound public-loop and direct-callee summaries may be reused only when their effects, regions and dependency masks are conservatively proven; otherwise refuse. Do not raise or waive existing audit limits to turn the refusal into acceptance. Existing secret-derived authored guard obligations stay unresolved unless discharged by their separate review; this task cannot authorize production paths, generated objects or JIT behavior.
+Extend the aggregate source auditor so actual fixed-work cryptographic closures with nested public loops can be analyzed within deterministic bounded resources. The variable-base candidate currently reproduces a refusal with `python3 nostr/coax-nostr/secret-check/aggregate.py coax/lib/crypto/secp_mult_const.coax --entry smc_multiply --report /tmp/variable-source.json`: the existing visit limit is reached before the closure is analyzed. Reproduce against a source-hashed candidate or committed fixture; preserve exact typed source and origin tracking. Sound public-loop and direct-callee summaries may be reused only when their effects, regions and dependency masks are conservatively proven; otherwise refuse. Do not raise or waive existing audit limits to turn the refusal into acceptance. Existing secret-derived authored guard obligations stay unresolved unless discharged by their separate review; this task cannot authorize production paths, generated objects or JIT behavior.
 
 ## Acceptance
 
@@ -298,7 +298,7 @@ Extend the aggregate source auditor so actual fixed-work cryptographic closures 
 
 ## Files
 
-- `tools/coax-nostr/secret-check/`
+- `nostr/coax-nostr/secret-check/`
 - `coax/lib/crypto/secret-flow.coax`
 - `coax/tests/nostr/`
 - `docs/verification/`
@@ -539,7 +539,7 @@ Extend the source-bound aggregate auditor for an explicitly classified public-pe
 
 ## Files
 
-- `tools/coax-nostr/secret-check/`
+- `nostr/coax-nostr/secret-check/`
 - `coax/tests/nostr/`
 - `docs/verification/`
 
@@ -577,7 +577,7 @@ Provide an explicit fail-closed connection between the independently reviewed fi
 
 ## Files
 
-- `tools/coax-nostr/`
+- `nostr/coax-nostr/`
 - `coax/tests/nostr/`
 - `docs/verification/`
 
@@ -653,7 +653,7 @@ Bind the reviewed bounded-peer normalization proof to the exact revised classifi
 
 ## Files
 
-- `tools/coax-nostr/`
+- `nostr/coax-nostr/`
 - `coax/tests/nostr/`
 - `docs/verification/`
 
@@ -689,7 +689,7 @@ Extend the source-bound audit for explicitly classified public and secret byte v
 
 ## Files
 
-- `tools/coax-nostr/secret-check/`
+- `nostr/coax-nostr/secret-check/`
 - `coax/lib/crypto/secret-flow.coax`
 - `coax/tests/nostr/`
 - `docs/verification/`
@@ -731,7 +731,7 @@ The classified byte-view audit of the exact ECDH entry traverses its full source
 ## Files
 
 - `coax/lib/crypto/`
-- `tools/coax-nostr/`
+- `nostr/coax-nostr/`
 - `coax/tests/nostr/`
 - `docs/verification/`
 
@@ -771,7 +771,7 @@ The experimental raw stage is externally exported and the old caller-workspace w
 - `coax/lib/crypto/ecdh.coax`
 - `coax/lib/crypto/platform/`
 - `coax/tests/nostr/`
-- `tools/coax-nostr/ecdh-public-guards/`
+- `nostr/coax-nostr/ecdh-public-guards/`
 - `docs/verification/`
 
 Notes:
@@ -894,7 +894,7 @@ A native test that fetches the sealed test deck's wrap fixture (checked in from 
 
 ## Files
 
-- `tools/coax-nostr/tests/`
+- `nostr/coax-nostr/tests/`
 
 ### #fd70 Key slots, storage records and the NIP-07 adapter
 
@@ -935,7 +935,7 @@ Complete production HTTP sessions after signed login: atomic replay window acros
 ## Files
 
 - `coax/lib/nostr/nip98.coax`
-- `tools/coax-nostr/server/`
+- `nostr/coax-nostr/server/`
 - `coax/tests/nostr/`
 
 ### #4d3e Consumer-backed GS, MP, PL and RS proto projections
@@ -1740,7 +1740,7 @@ Waits on: #ef5a NIP-59 rumor, seal and gift wrap (resolved); #fdce The 3188 arti
 
 Event: `nevent1qqs96xh488r7lqt6xfh3luc5qz9wjpw8yuqdqlvjf4wweefheh9e9hgprfmhxue69uhhyetvv9ujummsv4hxzem9de68xtnrdaksygy7lyhrgx6ra0zkz7n4ealv5l3wxrawg8sg5ps55dzds5wesuc4w5psgqqqqe2s9g9ngq` (id `5d1af539c7ef817a326f1ff314008ae905c72700d07d924d5cece537cdcb92dd`)
 
-tools/coax-nostr/: a native program built from the same modules: keygen, seal deck.md --author --to, gate (writes unlock entries for deploy.sh), publish (sign and send events to a relay with AUTH, using a small native socket), verify, fetch.
+nostr/coax-nostr/: a native program built from the same modules: keygen, seal deck.md --author --to, gate (writes unlock entries for deploy.sh), publish (sign and send events to a relay with AUTH, using a small native socket), verify, fetch.
 
 ## Acceptance
 
@@ -1749,7 +1749,7 @@ tools/coax-nostr/: a native program built from the same modules: keygen, seal de
 
 ## Files
 
-- `tools/coax-nostr/`
+- `nostr/coax-nostr/`
 - `coax/web/deploy.sh`
 
 ### #97b8 INVARIANTS: Coaxial pages draw and compute everything in Coax
@@ -1790,7 +1790,7 @@ Replace the already-working TS publisher with native Coax tooling. Preserve ever
 
 ## Files
 
-- `tools/coax-nostr/`
+- `nostr/coax-nostr/`
 - `apps/metaverse-web/projects/coax/work/`
 
 ### #4356 Claim a task from the page with a signed event
@@ -2004,7 +2004,7 @@ Execute the same pinned full-vector corpus and malformed-input cases through act
 
 ## Files
 
-- `tools/coax-nostr/vectors.sh`
+- `nostr/coax-nostr/vectors.sh`
 - `coax/tests/nostr/`
 - `apps/openagents-ios/Tests/`
 - `docs/verification/`
@@ -2026,7 +2026,7 @@ Audit generated objects for scalar multiplication, sign, ECDH, MAC compare and e
 
 ## Files
 
-- `tools/coax-nostr/codegen/`
+- `nostr/coax-nostr/codegen/`
 - `docs/verification/`
 
 ### #4163 Independent review before production cryptography

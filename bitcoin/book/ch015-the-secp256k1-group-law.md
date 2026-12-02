@@ -398,7 +398,7 @@ formulas, and libsecp256k1, Bitcoin Core's secp256k1 library.
   code.
 
 The libsecp256k1 tests need the native oracle in
-`tools/coax-nostr/fuzz/.cache/`. Build it from the pinned `v0.8.0` archive
+`nostr/coax-nostr/fuzz/.cache/`. Build it from the pinned `v0.8.0` archive
 as chapter 13 describes, then run:
 
 ```shell
@@ -561,6 +561,6 @@ nothing. `euler` now reads the exponent from the low bit up, and a
   for `add-2007-bl` and `dbl-2009-l`.
 - [libsecp256k1](https://github.com/bitcoin-core/secp256k1), release
   `v0.8.0`, pinned in
-  [UPSTREAM.json](../../tools/coax-nostr/fuzz/UPSTREAM.json).
+  [UPSTREAM.json](../../nostr/coax-nostr/fuzz/UPSTREAM.json).
 - Record:
   [coax-secp-group-2026-10-28.md](../../docs/verification/coax-secp-group-2026-10-28.md).

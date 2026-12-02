@@ -43,7 +43,7 @@ field/scalar arithmetic, exact-chain field inverse/root, resumable PBKDF2,
 identified-buffer erasure and integer-profile JCS. Each slice retains its own
 native/Wasm/oracle/mutation evidence; that is not a completed Nostr client or
 approval for production secrets. The timing controls in
-[`tools/coax-nostr/timing/`](../tools/coax-nostr/timing/README.md) record real
+[`nostr/coax-nostr/timing/`](../nostr/coax-nostr/timing/README.md) record real
 million-observation arm64, x86-64 and Chrome/Wasm runs, including deliberately
 leaky branch/index fixtures. No-detection is scoped evidence, never proof.
 
@@ -152,7 +152,7 @@ coax/lib/nostr/
 coax/web/host.js          generic effects, never Nostr policy or UI
 apps/openagents-ios/     Keychain/network/camera effects; Coax state and decisions
 metaverse/                   the same verified projections and authority path
-tools/coax-nostr/       native keygen, verify, fetch, publish, seal and gate
+nostr/coax-nostr/       native keygen, verify, fetch, publish, seal and gate
 ```
 
 Names above describe planned modules; they are not installed APIs. A bounded

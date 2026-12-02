@@ -39,7 +39,7 @@ The policy suite passed 160 checks; its full mutation gate killed 2,395 of
 skipped 103,786 by the validated dependency scheduler, with no fallback. Nine
 parsed-source tests passed, including the runtime witness, deliberate broken
 rule control and native sanitizer coverage; the six scalar-profile regressions
-also passed. The retained [observations](../../tools/coax-nostr/secret-check/evidence/aggregate-stale-literal-2026-10-29.json)
+also passed. The retained [observations](../../nostr/coax-nostr/secret-check/evidence/aggregate-stale-literal-2026-10-29.json)
 contain exact source identities and individual case results.
 
 Revalidation covered `sc_mul` and `sg_choose` as admitted source, and

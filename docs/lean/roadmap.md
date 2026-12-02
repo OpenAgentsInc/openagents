@@ -26,7 +26,7 @@ As verified on 2026-11-21, `elan`, `lean`, and `lake` are not installed on this 
 - `coax/lib/lean/policy.coax` (`#authority;`, 0 surviving mutants)
 - `coax/lib/lean/wire.coax` + `wire-checks.coax`
 - `coax/lib/lean/verify.coax`
-- `resources/lean-checker/OpenAgentsVerify.lean` (zero-Mathlib `Init`/`Lean` kernel replay + statement-match + axiom-audit script)
+- `coax/lib/lean/OpenAgentsVerify.lean` (zero-Mathlib `Init`/`Lean` kernel replay + statement-match + axiom-audit script)
 - `evals/openagents-desktop/lean/samples/add_zero_right/` (`Spec.lean`, `Solution.lean`, `lean-toolchain`) + anti-cheat test fixtures (`cheat_sorry`, `cheat_custom_axiom`, `cheat_native_decide`, `cheat_statement_weaken`, `cheat_wrong_name`)
 - `coder/tui/lean-run.coax` (`doctor`, `verify`, `sample` verbs + `OA-SHOW` card output)
 - `coax/lib/agent/desktop/worker.coax` (add `~/.elan/bin` to `dc_worker_path`; add `lean_run` to `dc_tools_note`)

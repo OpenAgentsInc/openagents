@@ -5,7 +5,7 @@
 #   2. coax mutate --library --root-only on every #authority module (0 survivors required)
 #   3. C11 emission + native ASan/UBSan execution (including 600k-round PBKDF2 vector) + adapter C11 compile
 #   4. wasm32-wasip1 freestanding compile check (phase1_unit + app_unit, zero host leaks)
-#   5. oagen-coax drift check (when tools/oagen-coax/node_modules is present)
+#   5. oagen-coax drift check (when coax/lib/workos/oagen-coax/node_modules is present)
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -58,10 +58,10 @@ else
 fi
 
 echo "==> [5/5] oagen-coax drift check"
-if [[ -d "$repo/tools/oagen-coax/node_modules" ]] && command -v bun >/dev/null 2>&1; then
-  (cd "$repo/tools/oagen-coax" && bun run typecheck && bun run check)
+if [[ -d "$repo/coax/lib/workos/oagen-coax/node_modules" ]] && command -v bun >/dev/null 2>&1; then
+  (cd "$repo/coax/lib/workos/oagen-coax" && bun run typecheck && bun run check)
 else
-  echo "  note: tools/oagen-coax/node_modules not installed; skipping oagen-coax --check (run 'cd tools/oagen-coax && bun install && bun run check')"
+  echo "  note: coax/lib/workos/oagen-coax/node_modules not installed; skipping oagen-coax --check (run 'cd coax/lib/workos/oagen-coax && bun install && bun run check')"
 fi
 
 echo "==> workos SDK verification PASSED"

@@ -867,9 +867,9 @@
     "coax/tests/nostr/schnorr_wasm.c": "a933aab9f4b315cbf3d692715dac8a5afc9ca6955a2078e95d2f0bd823882739",
     "coax/tests/nostr/schnorr_wasm.cjs": "cf4cbe6f70fa3b5b604fbd76ec80a1a75b3eb768bfdd21099a207e4d921fb662",
     "coax/tests/nostr/secp_field.py": "e2449aa8475c32d4fbcfe17fea520b3fb502555897412e7d1a82b2bb4d93143f",
-    "tools/coax-nostr/fuzz/UPSTREAM.json": "dfc511b8c6ab64e780f52bf9e4ce77c8273b96edd64827459f37c1e9b8bbf33e",
-    "tools/coax-nostr/fuzz/oracle.c": "552eee1f5dfe5c275b141750bd8df255b437cefd0b6529cb719455d60465fe47",
-    "tools/coax-nostr/fuzz/oracle.py": "d690d0f5e5318e96fc6c6c5f56ce87af5543d90d8acb8f53abc67381d7626cd9"
+    "nostr/coax-nostr/fuzz/UPSTREAM.json": "dfc511b8c6ab64e780f52bf9e4ce77c8273b96edd64827459f37c1e9b8bbf33e",
+    "nostr/coax-nostr/fuzz/oracle.c": "552eee1f5dfe5c275b141750bd8df255b437cefd0b6529cb719455d60465fe47",
+    "nostr/coax-nostr/fuzz/oracle.py": "d690d0f5e5318e96fc6c6c5f56ce87af5543d90d8acb8f53abc67381d7626cd9"
   },
   "temporary_bytes": 6364204,
   "wasm": [

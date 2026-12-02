@@ -5,7 +5,7 @@
     "coax/lib/crypto/ecdh.coax": "2f6509d0bb427fa811c274838ad19aa6d1a22550663b62720d2cd595e4d35c39",
     "coax/lib/crypto/bytes.coax": "af7b98d78a60dcf3fd13964e20e80d5c8fddd7554571b168a9dba983234ae4bd",
     "coax/tests/nostr/ecdh_serialization_proof.py": "1abdf2e510fbbd7cee6a853e87742f62712344e026ee0b17f5a5a0f3b2eb8362",
-    "tools/coax-nostr/ecdh/prove_fused.py": "7b1e8888f1a6f7d89fb15a336978ed5fda7e54d300c9c412ea1a35d940f6da07",
+    "nostr/coax-nostr/ecdh/prove_fused.py": "7b1e8888f1a6f7d89fb15a336978ed5fda7e54d300c9c412ea1a35d940f6da07",
     "coax/tests/nostr/ecdh_vectors.py": "57490509c8a4566745b26e668434e21f032d2331bf6dbcb3797e8baacc581385",
     "coax/tests/nostr/ecdh_wasm.c": "f7c06d724386c2d9ccfbc3cfb8bdeb61b679a7830d5f8c12f4486037acff5ec4",
     "coax/tests/nostr/ecdh_wasm.cjs": "b14f9262f02aaa6080bf4b0be61692dc5b5ff9c4cbc85d3857053e4cdf1bcb31",

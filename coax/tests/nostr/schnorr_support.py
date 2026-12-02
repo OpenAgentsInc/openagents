@@ -12,7 +12,7 @@ ROOT=base.ROOT
 SOURCE=ROOT/'coax/lib/crypto/schnorr.coax'
 VECTORS=ROOT/'coax/tests/vectors/upstream/bip340/test-vectors.csv'
 VECTOR_SHA='34c9d1d9c3a88d524bc80778540dc43f8306ec249a7485293063c376db851c2d'
-SOURCES=[SOURCE,ROOT/'coax/lib/crypto/secp_mult.coax',ROOT/'coax/lib/crypto/secp_group.coax',ROOT/'coax/lib/crypto/secp_field.coax',ROOT/'coax/lib/crypto/secp_scalar.coax',ROOT/'coax/lib/crypto/sha256.coax',ROOT/'coax/lib/proto/fingerprint.coax',ROOT/'coax/lib/crypto/bytes.coax',ROOT/'coax/tests/nostr/secp_field.py',Path(__file__),ROOT/'tools/coax-nostr/fuzz/oracle.py',ROOT/'tools/coax-nostr/fuzz/oracle.c',ROOT/'tools/coax-nostr/fuzz/UPSTREAM.json']
+SOURCES=[SOURCE,ROOT/'coax/lib/crypto/secp_mult.coax',ROOT/'coax/lib/crypto/secp_group.coax',ROOT/'coax/lib/crypto/secp_field.coax',ROOT/'coax/lib/crypto/secp_scalar.coax',ROOT/'coax/lib/crypto/sha256.coax',ROOT/'coax/lib/proto/fingerprint.coax',ROOT/'coax/lib/crypto/bytes.coax',ROOT/'coax/tests/nostr/secp_field.py',Path(__file__),ROOT/'nostr/coax-nostr/fuzz/oracle.py',ROOT/'nostr/coax-nostr/fuzz/oracle.c',ROOT/'nostr/coax-nostr/fuzz/UPSTREAM.json']
 def sha(path):return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 def source_pins():return {str(p.relative_to(ROOT)):sha(p) for p in SOURCES}
 def check_inputs():return {str(p.relative_to(ROOT)):sha(p) for p in [ROOT/'coax/tests/nostr/schnorr_checks.coax',ROOT/'coax/tests/nostr/schnorr_fixtures.coax',ROOT/'coax/tests/nostr/make_schnorr_fixtures.py']}

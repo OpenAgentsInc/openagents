@@ -914,7 +914,7 @@ int main(int argc, char **argv) {
       uint32_t ddw = 1280, ddh = 720;
       if (desk_size) sscanf(desk_size, "%ux%u", &ddw, &ddh);
       if (!vkdesk_open(&v, &desk, desk_dir, ddw, ddh)) {
-        // a start in a mode is the toggle's own key pressed once (os/verse-panel.coax decides)
+        // a start in a mode is the toggle's own key pressed once (metaverse/gpu/verse-panel.coax decides)
         if (desk_mode && !strcmp(desk_mode, "docked")) desk.mode = metaverse_panel_next(desk.mode, 67);
         if (desk_mode && !strcmp(desk_mode, "flat")) desk.mode = metaverse_panel_next(desk.mode, 68);
         // the realm learns it has a desk, so a realm with a screen for it shows that screen

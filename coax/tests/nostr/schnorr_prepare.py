@@ -5,7 +5,7 @@ if not __debug__: raise SystemExit('tests require Python assertions')
 import os as _os,sys as _sys;_sys.path.insert(0,_os.path.dirname(_os.path.abspath(__file__)));from wasm_toolchain import WASM_CLANG,WASM_SYSROOT,WASM_RESOURCES
 import ctypes as C,hashlib,json,os,random,subprocess,sys,tempfile
 from pathlib import Path
-R=Path(__file__).resolve().parents[3];sys.path.insert(0,str(R/'tools/coax-nostr/fuzz'))
+R=Path(__file__).resolve().parents[3];sys.path.insert(0,str(R/'nostr/coax-nostr/fuzz'))
 from oracle import N,NativeOracle,DEFAULT_LIBRARY,point_mul,encode_point
 compiler=R/'coax/bin/coax';platform=R/'coax/lib/crypto/platform';rng=random.Random(3404)
 values=[0,1,2,3,N-3,N-1,N,N+1,(1<<256)-1]+[rng.getrandbits(256) for _ in range(500)];cases=[];ref=NativeOracle(DEFAULT_LIBRARY)

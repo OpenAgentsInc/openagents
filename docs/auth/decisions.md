@@ -133,7 +133,7 @@ environments and the five secrets named above, and nothing else.
 
 **Updated 2026-11-26: adopt WorkOS on a Hybrid `acct_` spine ([#14103](https://github.com/OpenAgentsInc/openagents/issues/14103)).**
 Provision fresh WorkOS staging/production environments (`#14097`), build our own Sans-I/O
-Coax WorkOS SDK (`coax/lib/workos/` + `tools/oagen-coax/` emitter, `#14098`/`#14099`),
+Coax WorkOS SDK (`coax/lib/workos/` + `coax/lib/workos/oagen-coax/` emitter, `#14098`/`#14099`),
 keep Custom Coax UI and OpenAgents opaque sessions with `OA-Device-Proof` (Option A1),
 and mirror WorkOS users/orgs/events into Cloud SQL via a pure Coax/C Events API poller +
 webhooks (`#14100`) so our locked backups and `acct_` identity graph stay complete. See

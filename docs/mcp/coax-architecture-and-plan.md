@@ -73,7 +73,7 @@ Six concrete gaps separate today's `coax/lib/` from passing 100% of `@modelconte
   - Server-side `Bearer` token validator + audience check + PRM `/.well-known/oauth-protected-resource` responder + `401`/`403` `WWW-Authenticate` emitter.
 
 ### Gap 6 — Unified `coax/lib/mcp/` Protocol Core, Client/Server APIs & Conformance Harnesses
-- Pure `#authority` protocol codecs, state machines, MRTR HMAC/AEAD `requestState` sealer, and high-level `McpServer` / `McpClient` APIs supporting both `2025-11-25` and `2026-07-28`, plus `tools/mcp-conformance/` binaries for CI verification.
+- Pure `#authority` protocol codecs, state machines, MRTR HMAC/AEAD `requestState` sealer, and high-level `McpServer` / `McpClient` APIs supporting both `2025-11-25` and `2026-07-28`, plus `coax/lib/mcp/conformance/` binaries for CI verification.
 
 ---
 
@@ -117,7 +117,7 @@ coax/lib/mcp/
     ├── server_card.coax       # SEP-2127 GET /server-card metadata
     └── apps.coax              # io.modelcontextprotocol/ui (SEP-1865)
 
-tools/mcp-conformance/         # Official @modelcontextprotocol/conformance harnesses
+coax/lib/mcp/conformance/         # Official @modelcontextprotocol/conformance harnesses
 ├── everything-server.coax     # Coax Streamable HTTP conformance server (2025-11-25 + 2026-07-28)
 ├── everything-client.coax     # Coax Streamable HTTP + OAuth conformance client (2025-11-25 + 2026-07-28)
 └── run.sh                     # Builds both binaries & executes @modelcontextprotocol/conformance --requirements 2025-11-25 & 2026-07-28
@@ -151,7 +151,7 @@ We combine **four independent verification layers**:
    - Matches OpenAgents' zero-survivor standard established on `coax/lib/workos/` and `coax/lib/bounded.coax`.
 3. **In-memory & stdio integration tests:**
    - Full `McpClient` ↔ `McpServer` end-to-end runs over `memory_transport.coax` and `stdio_client.coax` ↔ `stdio_server.coax` covering both `2025-11-25` and `2026-07-28`, multi-round MRTR, subscriptions, cancellation, and progress streaming.
-4. **Authoritative `@modelcontextprotocol/conformance` CI gate (`tools/mcp-conformance/run.sh`):**
+4. **Authoritative `@modelcontextprotocol/conformance` CI gate (`coax/lib/mcp/conformance/run.sh`):**
    - Runs all four scored conformance legs with **zero `--expected-failures`**:
      - `conformance server --url http://127.0.0.1:<port>/mcp --requirements 2025-11-25` (**30/30**)
      - `conformance server --url http://127.0.0.1:<port>/mcp --requirements 2026-07-28` (**37/37**)
@@ -172,15 +172,15 @@ We combine **four independent verification layers**:
 - **Gate:** Full in-memory client↔server tests across all 21 `2026-07-28` methods and all 31 `2025-11-25` methods, golden checks against official `schema/2026-07-28/examples/`, 0 surviving mutants.
 
 ### Phase 2 — Stdio & Child-Process Transports + Repo Migration (Part 1)
-- **Deliverables:** `stdio_server.coax`, `stdio_client.coax` (built on `coax/lib/sys/proc.coax`), `server/discover` → `initialize` backward-compat probe, `notifications/cancelled` over stdio, and `tools/mcp-conformance/` skeleton.
+- **Deliverables:** `stdio_server.coax`, `stdio_client.coax` (built on `coax/lib/sys/proc.coax`), `server/discover` → `initialize` backward-compat probe, `notifications/cancelled` over stdio, and `coax/lib/mcp/conformance/` skeleton.
 - **Gate:** Coax stdio client interoperates cleanly with official `@modelcontextprotocol/server-everything` (from `~/work/projects/repos/mcp/servers`) and Coax stdio server passes `@modelcontextprotocol/inspector --cli` checks; `coax/lib/agent/claude/mcp.coax` and `apps/openagents-cli/mcp.coax` ready for cutover.
 
 ### Phase 3 — Streaming HTTP/1.1 Server & Streamable HTTP Server Conformance
-- **Deliverables:** `http_wire.coax`, `http_server.coax` (on `socket-server-native.c`), `tools/mcp-conformance/everything-server.coax` implementing all 2025 & 2026 server conformance fixtures (tools, image/audio/embedded/mixed content, errors, progress, resources, binary resources, URI templates, prompts, completions, MRTR 14 scenarios, caching, multi-stream SSE, SEP-1699 polling, DNS rebinding `403`, stateless header validation).
+- **Deliverables:** `http_wire.coax`, `http_server.coax` (on `socket-server-native.c`), `coax/lib/mcp/conformance/everything-server.coax` implementing all 2025 & 2026 server conformance fixtures (tools, image/audio/embedded/mixed content, errors, progress, resources, binary resources, URI templates, prompts, completions, MRTR 14 scenarios, caching, multi-stream SSE, SEP-1699 polling, DNS rebinding `403`, stateless header validation).
 - **Gate:** **100% pass** on `@modelcontextprotocol/conformance server --requirements 2025-11-25` (30/30) and `--requirements 2026-07-28` (37/37).
 
 ### Phase 4 — Incremental Streaming HTTP/1.1 + SSE Client & Non-Auth Client Conformance
-- **Deliverables:** `coax/lib/net/http_stream.coax` (incremental chunked/SSE HTTP/1.1 client), `http_client.coax` (Streamable HTTP client with `Mcp-Method`/`Mcp-Name`/`x-mcp-header`, MRTR loop, disconnect cancellation, `2025-11-25` session/SSE-retry/server-requests, optional `2024-11-05` HTTP+SSE fallback), `tools/mcp-conformance/everything-client.coax`.
+- **Deliverables:** `coax/lib/net/http_stream.coax` (incremental chunked/SSE HTTP/1.1 client), `http_client.coax` (Streamable HTTP client with `Mcp-Method`/`Mcp-Name`/`x-mcp-header`, MRTR loop, disconnect cancellation, `2025-11-25` session/SSE-retry/server-requests, optional `2024-11-05` HTTP+SSE fallback), `coax/lib/mcp/conformance/everything-client.coax`.
 - **Gate:** **100% pass** on all non-auth client conformance scenarios for `2025-11-25` and `2026-07-28` (`initialize`, `tools_call`, `sse-retry`, `elicitation-sep1034-client-defaults`, `request-metadata`, `sep-2322-client-request-state`, `http-standard-headers`, `http-custom-headers`, `http-invalid-tool-headers`, `json-schema-2020-12-preservation`, `json-schema-ref-no-deref`).
 
 ### Phase 5 — Full OAuth 2.1 Client & Resource Server Conformance
@@ -192,7 +192,7 @@ We combine **four independent verification layers**:
 - **Gate:** Passing conformance extension scenarios (`tasks-*`, `sep-2640-*`, `auth/client-credentials-*`, `auth/dpop*`, `auth/enterprise-managed-authorization`).
 
 ### Phase 7 — Product Integration & Repo Cleanup
-- **Deliverables:** Migrate all 5 existing ad-hoc MCP implementations (`apps/openagents-cli/{mcp,executor-mcp}.coax`, `coder/tui/{oasim,lean-run}-mcp.coax`, `coax/lib/agent/claude/mcp.coax`) onto `coax/lib/mcp/`; expose MCP client manager + IDE config importer for OpenAgents Desktop / Coder / CLI hosts; register `coax/lib/mcp/` in `coax/LIBRARIES.md`; wire `tools/mcp-conformance/run.sh` into CI.
+- **Deliverables:** Migrate all 5 existing ad-hoc MCP implementations (`apps/openagents-cli/{mcp,executor-mcp}.coax`, `coder/tui/{oasim,lean-run}-mcp.coax`, `coax/lib/agent/claude/mcp.coax`) onto `coax/lib/mcp/`; expose MCP client manager + IDE config importer for OpenAgents Desktop / Coder / CLI hosts; register `coax/lib/mcp/` in `coax/LIBRARIES.md`; wire `coax/lib/mcp/conformance/run.sh` into CI.
 - **Gate:** Zero ad-hoc JSON-RPC MCP framing left in the repository; green CI conformance gate on both `2025-11-25` and `2026-07-28`.
 
 ### Phase 8 — Unified MCP Tool Gateway (`coax/lib/mcp/gateway/`)
