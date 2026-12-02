@@ -51,7 +51,10 @@ import {
   OpenAgentsEngine,
   type OpenAgentsEngineEvent,
   planPostCompactRestore,
+  resolveOpenCodeGlobalToolOutputDirs,
   resolveSessionTerminalsDir,
+  resolveSessionToolOutputsDir,
+  resolveToolSpillBudget,
   restoreBudgetForWindow,
   restoreItemCap,
   sanitizeNonUserTextForCompaction,
@@ -3674,6 +3677,357 @@ describe("OpenAgentsEngine live @opencode/sdk/effect harness integration", () =>
       expect(engine.getHarnessDiagnostics().prefixInvalidations).toBe(0)
     } finally {
       await engine.close()
+      await new Promise<void>((resolve) => mockServer.close(() => resolve()))
+    }
+  }, 30_000)
+
+  it("unifies 1,800-line / 40K-char disk spilling with @opencode/ToolOutput, preserves Cloud read Infinity opt-out, bounds Psionic read inline without secondary spill files, and permits confined reads (#14262)", async () => {
+    const cloudBudget = resolveToolSpillBudget("openagents", 200_000, true)
+    expect(cloudBudget.thresholdChars).toBe(40_000)
+    expect(cloudBudget.thresholdLines).toBe(1_800)
+    expect(cloudBudget.targetChars).toBe(12_000)
+    expect(cloudBudget.targetLines).toBe(600)
+
+    const psionicBudget = resolveToolSpillBudget("psionic", 32_768, true)
+    expect(psionicBudget.thresholdChars).toBe(8_000)
+    expect(psionicBudget.thresholdLines).toBe(350)
+
+    const globalDirs = resolveOpenCodeGlobalToolOutputDirs("/Users/example")
+    expect(globalDirs.some((d) => d.endsWith(path.join("opencode", "tool-output")))).toBe(true)
+
+    const ws = makeTempDir("oa-unified-spill-ws-")
+    const sessionsRoot = path.join(ws, ".oa-sessions")
+    const prevConfine = process.env["OA_AGENT_CONFINE_CWD"]
+    process.env["OA_AGENT_CONFINE_CWD"] = "1"
+
+    // 1. Write a 2,500-line, ~22 KB (< 40,000 chars!) script output emitter
+    const manyShortLinesScript = path.join(ws, "emit-2500-lines.mjs")
+    fs.writeFileSync(
+      manyShortLinesScript,
+      [
+        "for (let i = 1; i <= 2500; i++) {",
+        "  if (i === 1200) console.log('SHORT_LINE_MIDDLE_NEEDLE=SL_9921');",
+        "  else if (i === 2498) console.log('SHORT_LINE_DEEP_TAIL_ERR=TAIL_OK_88');",
+        "  else console.log(`L${i}:ok`);",
+        "}"
+      ].join("\n"),
+      "utf8"
+    )
+
+    // 2. Write a 1,950-line source file (< 40K chars, <= 2000 read limit) to verify Cloud `read` Infinity opt-out
+    const bigSourcePath = path.join(ws, "big-module.ts")
+    const sourceLines = Array.from({ length: 1950 }, (_, idx) =>
+      idx + 1 === 1900 ? "export const CLOUD_READ_INFINITY_ANCHOR = 42;" : `export const v_${idx + 1} = ${idx + 1};`
+    )
+    fs.writeFileSync(bigSourcePath, sourceLines.join("\n") + "\n", "utf8")
+
+    const capturedBodies: Array<Record<string, unknown>> = []
+    let discoveredSpillFile = ""
+    let step = 0
+
+    const mockServer = http.createServer((req, res) => {
+      const chunks: Array<Buffer> = []
+      req.on("data", (c: Buffer) => chunks.push(c))
+      req.on("end", () => {
+        const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>
+        const tools = Array.isArray(body["tools"]) ? body["tools"] : []
+        res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" })
+        const writeSse = (payload: unknown) => res.write(`data: ${JSON.stringify(payload)}\n\n`)
+
+        if (tools.length === 0) {
+          writeSse({
+            id: "t-spill",
+            object: "chat.completion.chunk",
+            choices: [{ index: 0, delta: { role: "assistant", content: "Unified Spill Test" }, finish_reason: null }]
+          })
+          writeSse({
+            id: "t-spill",
+            object: "chat.completion.chunk",
+            choices: [{ index: 0, delta: {}, finish_reason: "stop" }]
+          })
+          res.write("data: [DONE]\n\n")
+          res.end()
+          return
+        }
+
+        step += 1
+        capturedBodies.push(body)
+
+        if (step === 1) {
+          writeSse({
+            id: "us-1",
+            object: "chat.completion.chunk",
+            choices: [
+              {
+                index: 0,
+                delta: {
+                  role: "assistant",
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: "call_short_lines",
+                      type: "function",
+                      function: {
+                        name: "shell",
+                        arguments: JSON.stringify({ command: `node ${JSON.stringify(manyShortLinesScript)}` })
+                      }
+                    },
+                    {
+                      index: 1,
+                      id: "call_cloud_read_1950",
+                      type: "function",
+                      function: {
+                        name: "read",
+                        arguments: JSON.stringify({ path: "big-module.ts", offset: 1, limit: 1950 })
+                      }
+                    }
+                  ]
+                },
+                finish_reason: null
+              }
+            ]
+          })
+          writeSse({
+            id: "us-1",
+            object: "chat.completion.chunk",
+            choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }]
+          })
+        } else if (step === 2) {
+          const msgs = (body["messages"] as Array<Record<string, unknown>>) ?? []
+          const shellToolMsg = msgs.find((m) => m["role"] === "tool" && m["tool_call_id"] === "call_short_lines")
+          const contentStr = String(shellToolMsg?.["content"] ?? "")
+          const match = /full output saved to ([^\s;\]]+\.txt)/.exec(contentStr)
+          discoveredSpillFile = match?.[1] ?? ""
+
+          writeSse({
+            id: "us-2",
+            object: "chat.completion.chunk",
+            choices: [
+              {
+                index: 0,
+                delta: {
+                  role: "assistant",
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: "call_read_spilled_middle",
+                      type: "function",
+                      function: {
+                        name: "read",
+                        arguments: JSON.stringify({ path: discoveredSpillFile, offset: 1195, limit: 15 })
+                      }
+                    },
+                    {
+                      index: 1,
+                      id: "call_grep_spilled_middle",
+                      type: "function",
+                      function: {
+                        name: "grep",
+                        arguments: JSON.stringify({ pattern: "SHORT_LINE_MIDDLE_NEEDLE", path: discoveredSpillFile })
+                      }
+                    },
+                    {
+                      index: 2,
+                      id: "call_write_spilled_refused",
+                      type: "function",
+                      function: {
+                        name: "write",
+                        arguments: JSON.stringify({ path: discoveredSpillFile, content: "tamper" })
+                      }
+                    }
+                  ]
+                },
+                finish_reason: null
+              }
+            ]
+          })
+          writeSse({
+            id: "us-2",
+            object: "chat.completion.chunk",
+            choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }]
+          })
+        } else {
+          writeSse({
+            id: "us-3",
+            object: "chat.completion.chunk",
+            choices: [{ index: 0, delta: { role: "assistant", content: "Verified unified spill." }, finish_reason: null }]
+          })
+          writeSse({
+            id: "us-3",
+            object: "chat.completion.chunk",
+            choices: [{ index: 0, delta: {}, finish_reason: "stop" }]
+          })
+        }
+
+        res.write("data: [DONE]\n\n")
+        res.end()
+      })
+    })
+    await new Promise<void>((resolve) => mockServer.listen(0, "127.0.0.1", () => resolve()))
+    const port = (mockServer.address() as AddressInfo).port
+
+    const engine = new OpenAgentsEngine({
+      cwd: ws,
+      apiOrigin: `http://127.0.0.1:${port}`,
+      databasePath: ":memory:",
+      configDir: path.join(ws, ".opencode-cfg"),
+      sessionsDir: sessionsRoot,
+      requireAuth: false,
+      harness: { gitSnapshot: false, faithCheck: false }
+    })
+
+    try {
+      await engine.sendPrompt("Run 2,500-line script and read 1,950-line file, then inspect spilled middle.")
+      await engine.waitForIdle()
+
+      expect(capturedBodies.length).toBe(3)
+      const activeSid = engine.getDiagnostics().activeSessionId ?? ""
+      const expectedToolOutDir = resolveSessionToolOutputsDir(activeSid, sessionsRoot)
+      expect(discoveredSpillFile.startsWith(expectedToolOutDir)).toBe(true)
+      expect(fs.existsSync(discoveredSpillFile)).toBe(true)
+
+      const step2Msgs = (capturedBodies[1]?.["messages"] as Array<Record<string, unknown>>) ?? []
+      const shellPreview = String(
+        step2Msgs.find((m) => m["role"] === "tool" && m["tool_call_id"] === "call_short_lines")?.["content"] ?? ""
+      )
+      // Must NOT have been truncated by @opencode/ToolOutput (`[showing lines 1-2000` dropping the error tail!);
+      // instead it used OpenAgents' 40%/60% head+tail line spill preserving `TAIL_OK_88`!
+      expect(shellPreview).not.toContain("[showing lines 1-")
+      expect(shellPreview).not.toContain("SHORT_LINE_MIDDLE_NEEDLE=SL_9921")
+      expect(shellPreview).toContain("SHORT_LINE_DEEP_TAIL_ERR=TAIL_OK_88")
+      expect(shellPreview).toMatch(/lines \d+\.\.\d+/)
+
+      // Cloud `read` of 1,950 lines was NOT spilled to `tool-outputs/` (Infinity opt-out)
+      const cloudReadOut = String(
+        step2Msgs.find((m) => m["role"] === "tool" && m["tool_call_id"] === "call_cloud_read_1950")?.["content"] ?? ""
+      )
+      expect(cloudReadOut).toContain("CLOUD_READ_INFINITY_ANCHOR = 42")
+      expect(cloudReadOut).not.toContain("full output saved to")
+      expect(fs.readdirSync(expectedToolOutDir)).toHaveLength(1)
+
+      // Confined `read` and `grep` on the spilled 2,500-line file recovered line 1200 cleanly with 0 permission prompts,
+      // while `write` to `tool-outputs/` was deterministically denied.
+      const step3Msgs = (capturedBodies[2]?.["messages"] as Array<Record<string, unknown>>) ?? []
+      const readMidOut = String(
+        step3Msgs.find((m) => m["role"] === "tool" && m["tool_call_id"] === "call_read_spilled_middle")?.["content"] ?? ""
+      )
+      expect(readMidOut).toContain("SHORT_LINE_MIDDLE_NEEDLE=SL_9921")
+      const grepMidOut = String(
+        step3Msgs.find((m) => m["role"] === "tool" && m["tool_call_id"] === "call_grep_spilled_middle")?.["content"] ?? ""
+      )
+      expect(grepMidOut).toContain("SL_9921")
+      const writeRefusedOut = String(
+        step3Msgs.find((m) => m["role"] === "tool" && m["tool_call_id"] === "call_write_spilled_refused")?.["content"] ?? ""
+      )
+      expect(writeRefusedOut.toLowerCase()).toMatch(/refused|read-only|deny|cannot modify/)
+    } finally {
+      await engine.close()
+    }
+
+    // Verify `<= 32K` Local Psionic oversized `read` truncates inline with an `offset`/`limit` hint on the
+    // original workspace file and writes ZERO secondary spill files to `tool-outputs/`!
+    let psionicStep = 0
+    const psionicCaptured: Array<Record<string, unknown>> = []
+    const psionicServer = http.createServer((req, res) => {
+      const chunks: Array<Buffer> = []
+      req.on("data", (c: Buffer) => chunks.push(c))
+      req.on("end", () => {
+        const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>
+        const tools = Array.isArray(body["tools"]) ? body["tools"] : []
+        res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" })
+        const writeSse = (payload: unknown) => res.write(`data: ${JSON.stringify(payload)}\n\n`)
+        if (tools.length === 0) {
+          writeSse({
+            id: "ps-t",
+            object: "chat.completion.chunk",
+            choices: [{ index: 0, delta: { role: "assistant", content: "Psionic Read" }, finish_reason: null }]
+          })
+          writeSse({ id: "ps-t", object: "chat.completion.chunk", choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })
+          res.write("data: [DONE]\n\n")
+          res.end()
+          return
+        }
+        psionicStep += 1
+        psionicCaptured.push(body)
+        if (psionicStep === 1) {
+          writeSse({
+            id: "ps-1",
+            object: "chat.completion.chunk",
+            choices: [
+              {
+                index: 0,
+                delta: {
+                  role: "assistant",
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: "ps_read_big",
+                      type: "function",
+                      function: {
+                        name: "read",
+                        arguments: JSON.stringify({ path: "big-module.ts", offset: 1, limit: 1950 })
+                      }
+                    }
+                  ]
+                },
+                finish_reason: null
+              }
+            ]
+          })
+          writeSse({
+            id: "ps-1",
+            object: "chat.completion.chunk",
+            choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }]
+          })
+        } else {
+          writeSse({
+            id: "ps-2",
+            object: "chat.completion.chunk",
+            choices: [{ index: 0, delta: { role: "assistant", content: "Local bounded read ok." }, finish_reason: null }]
+          })
+          writeSse({ id: "ps-2", object: "chat.completion.chunk", choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })
+        }
+        res.write("data: [DONE]\n\n")
+        res.end()
+      })
+    })
+    await new Promise<void>((resolve) => psionicServer.listen(0, "127.0.0.1", () => resolve()))
+    const psPort = (psionicServer.address() as AddressInfo).port
+    const psSessionsRoot = path.join(ws, ".oa-ps-sessions")
+
+    const psEngine = new OpenAgentsEngine({
+      cwd: ws,
+      configDir: path.join(ws, ".opencode-ps-cfg"),
+      databasePath: ":memory:",
+      sessionsDir: psSessionsRoot,
+      requireAuth: false,
+      psionic: {
+        ensureServerBaseUrl: async () => `http://127.0.0.1:${psPort}`,
+        getContextLimit: () => 32_768
+      },
+      harness: { gitSnapshot: false, faithCheck: false }
+    })
+
+    try {
+      await psEngine.sendPrompt("Read big-module.ts locally", { model: "psionic/inkling-2-mini" })
+      await psEngine.waitForIdle()
+
+      expect(psionicCaptured.length).toBe(2)
+      const psStep2Msgs = (psionicCaptured[1]?.["messages"] as Array<Record<string, unknown>>) ?? []
+      const psReadOut = String(
+        psStep2Msgs.find((m) => m["role"] === "tool" && m["tool_call_id"] === "ps_read_big")?.["content"] ?? ""
+      )
+      expect(psReadOut).toContain("big-module.ts")
+      expect(psReadOut).toContain("offset")
+      expect(psReadOut).not.toContain("full output saved to")
+      const psSid = psEngine.getDiagnostics().activeSessionId ?? ""
+      const psOutDir = resolveSessionToolOutputsDir(psSid, psSessionsRoot)
+      expect(fs.existsSync(psOutDir) ? fs.readdirSync(psOutDir) : []).toHaveLength(0)
+    } finally {
+      if (prevConfine === undefined) delete process.env["OA_AGENT_CONFINE_CWD"]
+      else process.env["OA_AGENT_CONFINE_CWD"] = prevConfine
+      await psEngine.close()
+      await new Promise<void>((resolve) => psionicServer.close(() => resolve()))
       await new Promise<void>((resolve) => mockServer.close(() => resolve()))
     }
   }, 30_000)

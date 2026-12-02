@@ -43,6 +43,26 @@ export const resolveSessionTerminalsDir = (sessionId: string, sessionsRoot?: str
 export const resolveSessionMcpsDir = (sessionId: string, sessionsRoot?: string): string =>
   path.join(resolveSessionArtifactsDir(sessionId, sessionsRoot), "mcps")
 
+/**
+ * Candidate global `tool-output` directories used by upstream `@opencode/core` (`ToolOutput`).
+ * Whitelisted read-only as defense-in-depth so confined workspaces (`OA_AGENT_CONFINE_CWD=1`)
+ * never deadlock if any upstream/non-plugin path emits a `tool_<id>` spill artifact (#14262).
+ */
+export const resolveOpenCodeGlobalToolOutputDirs = (homedir = os.homedir()): Array<string> => {
+  const candidates: Array<string> = []
+  const xdgDataHome = process.env["XDG_DATA_HOME"]?.trim()
+  if (xdgDataHome) {
+    candidates.push(path.resolve(xdgDataHome, "opencode", "tool-output"))
+  }
+  const localAppData = process.env["LOCALAPPDATA"]?.trim()
+  if (localAppData) {
+    candidates.push(path.resolve(localAppData, "opencode", "tool-output"))
+  }
+  candidates.push(path.resolve(homedir, ".local", "share", "opencode", "tool-output"))
+  candidates.push(path.resolve(homedir, "Library", "Application Support", "opencode", "tool-output"))
+  return Array.from(new Set(candidates))
+}
+
 export const countTextLines = (text: string): number => {
   if (text.length === 0) return 0
   let lines = 1
@@ -136,6 +156,7 @@ export interface SpillOversizedToolOutputInput {
   readonly callId: string
   readonly rawText: string
   readonly targetChars: number
+  readonly targetLines?: number | undefined
   readonly sessionsRoot?: string | undefined
   readonly maxQuotaBytes?: number | undefined
   readonly evictionHeadroomBytes?: number | undefined
@@ -229,16 +250,45 @@ export const spillOversizedToolOutput = (
   const headLen = Math.max(48, Math.floor(avail * 0.4))
   const tailLen = Math.max(48, avail - headLen)
 
+  const exceedsChars = input.rawText.length > headLen + tailLen
+  const targetLines =
+    typeof input.targetLines === "number" && Number.isFinite(input.targetLines) && input.targetLines > 0
+      ? Math.floor(input.targetLines)
+      : 0
+  const exceedsLines = targetLines > 0 && totalLines > targetLines
+
   let truncatedText: string
   let omittedChars = 0
   let omittedLines = 0
 
-  if (input.rawText.length <= headLen + tailLen) {
+  if (!exceedsChars && !exceedsLines) {
     truncatedText = `${input.rawText}\n[trimmed tool output: full output (${totalBytes.toLocaleString("en-US")} bytes, ${totalLines.toLocaleString("en-US")} lines) saved to ${spillPath}]`
   } else {
-    const head = input.rawText.slice(0, headLen)
-    const middle = input.rawText.slice(headLen, input.rawText.length - tailLen)
-    const tail = input.rawText.slice(input.rawText.length - tailLen)
+    let headEnd = exceedsChars ? headLen : input.rawText.length
+    let tailStart = exceedsChars ? input.rawText.length - tailLen : 0
+
+    if (exceedsLines) {
+      const rawLines = input.rawText.split("\n")
+      const headLineBudget = Math.max(4, Math.floor(targetLines * 0.4))
+      const tailLineBudget = Math.max(4, targetLines - headLineBudget)
+      if (rawLines.length > headLineBudget + tailLineBudget) {
+        const lineHeadLen = rawLines.slice(0, headLineBudget).join("\n").length
+        const lineTailLen = rawLines.slice(rawLines.length - tailLineBudget).join("\n").length
+        headEnd = exceedsChars ? Math.min(headEnd, lineHeadLen) : lineHeadLen
+        tailStart = exceedsChars
+          ? Math.max(tailStart, input.rawText.length - lineTailLen)
+          : input.rawText.length - lineTailLen
+      }
+    }
+
+    if (tailStart <= headEnd) {
+      headEnd = Math.min(headLen, Math.floor(input.rawText.length * 0.4))
+      tailStart = Math.max(headEnd + 1, input.rawText.length - Math.min(tailLen, Math.floor(input.rawText.length * 0.4)))
+    }
+
+    const head = input.rawText.slice(0, headEnd)
+    const middle = input.rawText.slice(headEnd, tailStart)
+    const tail = input.rawText.slice(tailStart)
     omittedChars = middle.length
     omittedLines = countTextLines(middle)
     const startLine = Math.max(1, countTextLines(head))

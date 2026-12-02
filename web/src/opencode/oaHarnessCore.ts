@@ -273,7 +273,9 @@ export const PSIONIC_REPEAT_HARD_BUMP_FREQUENCY_PENALTY = 0.5
 
 export interface ToolSpillBudget {
   readonly thresholdChars: number
+  readonly thresholdLines: number
   readonly targetChars: number
+  readonly targetLines: number
 }
 
 export const isPatchEditingModel = (modelId: string): boolean => {
@@ -303,15 +305,20 @@ export const resolveToolSpillBudget = (
   diskBacked = false
 ): ToolSpillBudget => {
   if (providerID !== "psionic") {
-    return { thresholdChars: 40_000, targetChars: diskBacked ? 12_000 : 36_000 }
+    return {
+      thresholdChars: 40_000,
+      thresholdLines: 1_800,
+      targetChars: diskBacked ? 12_000 : 36_000,
+      targetLines: diskBacked ? 600 : 1_500
+    }
   }
   if (contextWindowTokens <= 8_192) {
-    return { thresholdChars: 2_500, targetChars: 1_800 }
+    return { thresholdChars: 2_500, thresholdLines: 120, targetChars: 1_800, targetLines: 80 }
   }
   if (contextWindowTokens <= 16_384) {
-    return { thresholdChars: 4_000, targetChars: 3_000 }
+    return { thresholdChars: 4_000, thresholdLines: 200, targetChars: 3_000, targetLines: 130 }
   }
-  return { thresholdChars: 8_000, targetChars: 6_000 }
+  return { thresholdChars: 8_000, thresholdLines: 350, targetChars: 6_000, targetLines: 240 }
 }
 
 export const estimateTextTokens = (chars: number): number =>

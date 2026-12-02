@@ -271,6 +271,7 @@ export {
   projectMcpCatalogToDisk,
   removeTerminalMirror,
   resolveOpenAgentsSessionsRoot,
+  resolveOpenCodeGlobalToolOutputDirs,
   resolveSessionArtifactsDir,
   resolveSessionMcpsDir,
   resolveSessionTerminalsDir,

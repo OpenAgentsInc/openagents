@@ -130,8 +130,10 @@ import {
 import { OPENAGENTS_PROVIDER_ID } from "./neonProviderPlugin.ts"
 import { PSIONIC_PROVIDER_ID } from "./psionicProviderPlugin.ts"
 import {
+  countTextLines,
   projectMcpCatalogToDisk,
   resolveOpenAgentsSessionsRoot,
+  resolveOpenCodeGlobalToolOutputDirs,
   resolveSessionMcpsDir,
   resolveSessionTerminalsDir,
   resolveSessionToolOutputsDir,
@@ -540,14 +542,43 @@ interface ReplaceOversizedSpillContext {
   readonly diagnostics?: OaHarnessDiagnostics | undefined
 }
 
+interface SpillChunkOutcome {
+  readonly text: string
+  readonly spilledPath?: string | undefined
+  readonly originalBytes?: number | undefined
+  readonly originalLines?: number | undefined
+}
+
+const boundLinesAndCharsInline = (rawText: string, targetChars: number, targetLines: number): string => {
+  let bounded = rawText
+  if (targetLines > 0) {
+    const lines = bounded.split("\n")
+    if (lines.length > targetLines) {
+      const headLines = Math.max(4, Math.floor(targetLines * 0.4))
+      const tailLines = Math.max(4, targetLines - headLines)
+      const omitted = Math.max(0, lines.length - headLines - tailLines)
+      bounded = `${lines.slice(0, headLines).join("\n")}\n... [trimmed tool output: omitted ${omitted.toLocaleString("en-US")} lines (${lines.length.toLocaleString("en-US")} lines total)] ...\n${lines.slice(lines.length - tailLines).join("\n")}`
+    }
+  }
+  if (bounded.length > targetChars) {
+    bounded = shrinkHeadTail(bounded, targetChars, "trimmed tool output")
+  }
+  return bounded
+}
+
 const spillAndTruncateChunk = (
   rawText: string,
   targetChars: number,
+  targetLines: number,
   spillCtx?: ReplaceOversizedSpillContext,
   partSuffix = ""
-): string => {
+): SpillChunkOutcome => {
   if (!spillCtx) {
-    return shrinkHeadTail(rawText, targetChars, "trimmed tool output")
+    return {
+      text: boundLinesAndCharsInline(rawText, targetChars, targetLines),
+      originalBytes: Buffer.byteLength(rawText, "utf8"),
+      originalLines: countTextLines(rawText)
+    }
   }
   try {
     const spilled = spillOversizedToolOutput({
@@ -555,6 +586,7 @@ const spillAndTruncateChunk = (
       callId: partSuffix ? `${spillCtx.callId}_${partSuffix}` : spillCtx.callId,
       rawText,
       targetChars,
+      targetLines,
       sessionsRoot: spillCtx.sessionsRoot,
       maxQuotaBytes: spillCtx.maxQuotaBytes
     })
@@ -562,11 +594,40 @@ const spillAndTruncateChunk = (
       spillCtx.diagnostics.spilledToolOutputs += 1
       spillCtx.diagnostics.spilledToolOutputBytes += spilled.storedBytes
     }
-    return spilled.truncatedText
+    return {
+      text: spilled.truncatedText,
+      spilledPath: spilled.spillPath,
+      originalBytes: spilled.totalBytes,
+      originalLines: spilled.totalLines
+    }
   } catch {
-    return shrinkHeadTail(rawText, targetChars, "trimmed tool output")
+    return {
+      text: boundLinesAndCharsInline(rawText, targetChars, targetLines),
+      originalBytes: Buffer.byteLength(rawText, "utf8"),
+      originalLines: countTextLines(rawText)
+    }
   }
 }
+
+const isChunkOversized = (text: string, spillBudget: ToolSpillBudget): boolean =>
+  text.length > spillBudget.thresholdChars ||
+  Buffer.byteLength(text, "utf8") > spillBudget.thresholdChars ||
+  countTextLines(text) > spillBudget.thresholdLines
+
+const stampToolResultTruncatedMeta = (
+  result: Tool.Result,
+  truncated: boolean,
+  extra?: Partial<Pick<SpillChunkOutcome, "spilledPath" | "originalBytes" | "originalLines">>
+): Tool.Result => ({
+  ...result,
+  metadata: {
+    ...asRecord(result.metadata),
+    truncated,
+    ...(extra?.spilledPath ? { spilledPath: extra.spilledPath } : {}),
+    ...(extra?.originalBytes !== undefined ? { originalBytes: extra.originalBytes } : {}),
+    ...(extra?.originalLines !== undefined ? { originalLines: extra.originalLines } : {})
+  }
+})
 
 const readCompleteShellSourceIfAvailable = (result: Tool.Result): string | null => {
   const outRec = asRecord(result.output)
@@ -586,47 +647,58 @@ const replaceOversizedToolResult = (
   result: Tool.Result,
   spillBudget: ToolSpillBudget,
   spillCtx?: ReplaceOversizedSpillContext
-): Tool.Result => {
-  const { thresholdChars, targetChars } = spillBudget
+): { readonly result: Tool.Result; readonly truncated: boolean } => {
+  const { targetChars, targetLines } = spillBudget
   const fullShellSource = spillCtx ? readCompleteShellSourceIfAvailable(result) : null
-  if (typeof result.content === "string" && result.content.length > thresholdChars) {
+  if (typeof result.content === "string" && isChunkOversized(result.content, spillBudget)) {
+    const out = spillAndTruncateChunk(fullShellSource ?? result.content, targetChars, targetLines, spillCtx)
     return {
-      ...result,
-      content: spillAndTruncateChunk(fullShellSource ?? result.content, targetChars, spillCtx)
+      result: stampToolResultTruncatedMeta({ ...result, content: out.text }, true, out),
+      truncated: true
     }
   }
   if (Array.isArray(result.content)) {
     const parts = result.content
     let changed = false
     let usedFullShellSource = false
+    let firstSpillMeta: SpillChunkOutcome | undefined
     const next = parts.map((part, idx) => {
-      if (part.type === "text" && part.text.length > thresholdChars) {
+      if (part.type === "text" && isChunkOversized(part.text, spillBudget)) {
         changed = true
         const rawSource =
           !usedFullShellSource && fullShellSource && fullShellSource.length >= part.text.length
             ? ((usedFullShellSource = true), fullShellSource)
             : part.text
+        const out = spillAndTruncateChunk(
+          rawSource,
+          targetChars,
+          targetLines,
+          spillCtx,
+          parts.length > 1 && idx > 0 ? `p${idx}` : ""
+        )
+        if (!firstSpillMeta) firstSpillMeta = out
         return {
           ...part,
-          text: spillAndTruncateChunk(
-            rawSource,
-            targetChars,
-            spillCtx,
-            parts.length > 1 && idx > 0 ? `p${idx}` : ""
-          )
+          text: out.text
         }
       }
       return part
     })
-    if (changed) return { ...result, content: next }
-  }
-  if (typeof result.output === "string" && result.output.length > thresholdChars) {
-    return {
-      ...result,
-      output: spillAndTruncateChunk(fullShellSource ?? result.output, targetChars, spillCtx)
+    if (changed) {
+      return {
+        result: stampToolResultTruncatedMeta({ ...result, content: next }, true, firstSpillMeta),
+        truncated: true
+      }
     }
   }
-  return result
+  if (typeof result.output === "string" && isChunkOversized(result.output, spillBudget)) {
+    const out = spillAndTruncateChunk(fullShellSource ?? result.output, targetChars, targetLines, spillCtx)
+    return {
+      result: stampToolResultTruncatedMeta({ ...result, output: out.text }, true, out),
+      truncated: true
+    }
+  }
+  return { result, truncated: false }
 }
 
 const extractTextFromResultValue = (val: unknown): { readonly text: string; readonly isError: boolean } => {
@@ -1653,11 +1725,13 @@ export const createOaWorkerHarnessPlugin = (
               return path.isAbsolute(stripped) ? stripped : path.resolve(cwd, stripped)
             }
 
+            const opencodeGlobalToolOutputDirs = resolveOpenCodeGlobalToolOutputDirs()
             const readOnlySystemDirs = [
               sessionsRoot,
               projectsRoot,
               stores.sessionStoreSyncDir,
-              stores.personalStoreSyncDir
+              stores.personalStoreSyncDir,
+              ...opencodeGlobalToolOutputDirs
             ]
             const allowedWriteDirs = [stores.sessionStoreFilesDir, stores.personalStoreFilesDir]
             const allowedReadDirs = [
@@ -1665,6 +1739,7 @@ export const createOaWorkerHarnessPlugin = (
               sessionTerminalsDir,
               sessionMcpsDir,
               projectsRoot,
+              ...opencodeGlobalToolOutputDirs,
               ...allowedWriteDirs
             ]
 
@@ -1789,20 +1864,23 @@ export const createOaWorkerHarnessPlugin = (
           const stores = ensureMountedStoresInitialized(event.sessionID)
           const confineCwd = process.env["OA_AGENT_CONFINE_CWD"] === "1"
           if (cfg.tccGuard || confineCwd) {
+            const opencodeGlobalToolOutputDirs = resolveOpenCodeGlobalToolOutputDirs()
             const refusal = checkBroadOrTccScan(event.tool, event.input, cwd, os.homedir(), {
               confineCwd,
               allowedReadPrefixes: [
                 sessionToolOutputsDir,
                 sessionTerminalsDir,
                 sessionMcpsDir,
-                projectsRoot
+                projectsRoot,
+                ...opencodeGlobalToolOutputDirs
               ],
               allowedWritePrefixes: [stores.sessionStoreFilesDir, stores.personalStoreFilesDir],
               readOnlyManagedPrefixes: [
                 sessionsRoot,
                 projectsRoot,
                 stores.sessionStoreSyncDir,
-                stores.personalStoreSyncDir
+                stores.personalStoreSyncDir,
+                ...opencodeGlobalToolOutputDirs
               ]
             })
             if (refusal) {
@@ -2021,30 +2099,62 @@ export const createOaWorkerHarnessPlugin = (
             const active = resolveSessionProviderAndContext(event.sessionID, st)
             const isPsionic = active.providerID === PSIONIC_PROVIDER_ID
 
-            // Bound oversized tool outputs while preserving deep error tails.
-            // For local `psionic` (8K/16K/32K), guard ALL tools including `read` using
-            // dynamic context-scaled thresholds; for cloud `openagents`, preserve Neon's
-            // 40K/36K non-read spill policy unchanged.
-            if (isCompleted && (isPsionic || toolName !== "read")) {
-              const spillBudget = resolveToolSpillBudget(
-                active.providerID,
-                active.contextTokens,
-                cfg.diskToolSpill
-              )
-              const sessionsRoot = resolveOpenAgentsSessionsRoot(options.sessionsDir)
-              event.result = replaceOversizedToolResult(
-                event.result,
-                spillBudget,
-                cfg.diskToolSpill
-                  ? {
-                      sessionId: event.sessionID,
-                      callId: String(event.id),
-                      sessionsRoot,
-                      maxQuotaBytes: options.toolOutputQuotaBytes,
-                      diagnostics: diag
-                    }
-                  : undefined
-              )
+            // Bound oversized tool outputs while preserving deep error tails and coordinating
+            // `metadata.truncated` with `@opencode/ToolOutput` so `<sessionsRoot>/<sessionId>/tool-outputs/`
+            // is the single authoritative spill directory (#14262):
+            // - Cloud `read`: exempt from disk spilling (`Infinity` opt-out; prevents recursive spill loops).
+            // - Local `psionic` (`<= 32K`) `read`: bound inline with an `offset`/`limit` continuation hint
+            //   on the original workspace file and ZERO secondary spill files in `tool-outputs/`.
+            // - All non-`read` tools: spill above `thresholdChars` (`40K` Cloud) OR `thresholdLines` (`1,800` Cloud).
+            if (isCompleted) {
+              if (!isPsionic && toolName === "read") {
+                const existingTruncated = Boolean(asRecord(event.result.metadata)["truncated"])
+                event.result = stampToolResultTruncatedMeta(event.result, existingTruncated)
+              } else if (isPsionic && toolName === "read") {
+                const spillBudget = resolveToolSpillBudget(active.providerID, active.contextTokens, false)
+                const bounded = replaceOversizedToolResult(event.result, spillBudget, undefined)
+                if (bounded.truncated) {
+                  const rawFilePath = strField(inp, "path", "filePath", "file_path") || "<file>"
+                  const reqOffset =
+                    typeof inp["offset"] === "number" && Number.isFinite(inp["offset"])
+                      ? Math.max(1, Math.floor(inp["offset"]))
+                      : 1
+                  const nextOffset = reqOffset + Math.max(40, Math.floor(spillBudget.targetLines * 0.4))
+                  event.result = appendNoticeToToolResult(
+                    bounded.result,
+                    `[Psionic Read Window: bounded inline for <=32K context. Call read({ path: ${JSON.stringify(rawFilePath)}, offset: ${nextOffset}, limit: 120 }) to inspect remaining lines.]`
+                  )
+                } else {
+                  const existingTruncated = Boolean(asRecord(event.result.metadata)["truncated"])
+                  event.result = stampToolResultTruncatedMeta(event.result, existingTruncated)
+                }
+              } else {
+                const spillBudget = resolveToolSpillBudget(
+                  active.providerID,
+                  active.contextTokens,
+                  cfg.diskToolSpill
+                )
+                const sessionsRoot = resolveOpenAgentsSessionsRoot(options.sessionsDir)
+                const replaced = replaceOversizedToolResult(
+                  event.result,
+                  spillBudget,
+                  cfg.diskToolSpill
+                    ? {
+                        sessionId: event.sessionID,
+                        callId: String(event.id),
+                        sessionsRoot,
+                        maxQuotaBytes: options.toolOutputQuotaBytes,
+                        diagnostics: diag
+                      }
+                    : undefined
+                )
+                if (replaced.truncated) {
+                  event.result = replaced.result
+                } else {
+                  const existingTruncated = Boolean(asRecord(event.result.metadata)["truncated"])
+                  event.result = stampToolResultTruncatedMeta(event.result, existingTruncated)
+                }
+              }
             }
 
             // Cache concise observed output per (editEpoch, callSig) so any subsequent duplicate

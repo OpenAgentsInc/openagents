@@ -13,9 +13,12 @@ import {
   FileOperationLockManager,
   OpenAgentsEngine,
   projectMcpCatalogToDisk,
+  resolveOpenCodeGlobalToolOutputDirs,
   resolveSessionMcpsDir,
+  resolveToolSpillBudget,
   SingleMessageLoopDetector,
   SpeculativeCompactionOrchestrator,
+  spillOversizedToolOutput,
   type LongReasoningReminderState,
   type OpenAgentsEngineEvent
 } from "../opencode/index.ts"
@@ -711,5 +714,41 @@ describe("Wave 2 OpenCode v2 + Gemini 4 Neon runtime adaptations", () => {
       await engine.close()
       server.close()
     }
+  })
+
+  it("slices >1,800-line short-line outputs via 40%/60% head+tail line budgets with exact omitted line ranges (#14262)", () => {
+    const sessionsRoot = makeTempDir("oa-w2-spill-lines-")
+    const budget = resolveToolSpillBudget("openagents", 200_000, true)
+    expect(budget).toEqual({
+      thresholdChars: 40_000,
+      thresholdLines: 1_800,
+      targetChars: 12_000,
+      targetLines: 600
+    })
+
+    // 2,400 short lines (~14 KB total, well below 40,000 chars and even near 12,000 targetChars)
+    const rawLines = Array.from({ length: 2_400 }, (_, i) =>
+      i + 1 === 1_200 ? "MIDDLE_OMITTED_MARKER" : i + 1 === 2_395 ? "DEEP_TAIL_PRESERVED_ERR" : `r${i + 1}`
+    )
+    const rawText = rawLines.join("\n")
+    expect(rawText.length).toBeLessThan(budget.thresholdChars)
+
+    const spilled = spillOversizedToolOutput({
+      sessionId: "sess_line_spill",
+      callId: "call_2400",
+      rawText,
+      targetChars: budget.targetChars,
+      targetLines: budget.targetLines,
+      sessionsRoot
+    })
+    expect(fs.existsSync(spilled.spillPath)).toBe(true)
+    expect(spilled.totalLines).toBe(2_400)
+    expect(spilled.omittedLines).toBeGreaterThan(1_500)
+    expect(spilled.truncatedText).not.toContain("MIDDLE_OMITTED_MARKER")
+    expect(spilled.truncatedText).toContain("DEEP_TAIL_PRESERVED_ERR")
+    expect(spilled.truncatedText).toMatch(/lines \d+\.\.\d+/)
+
+    const globalDirs = resolveOpenCodeGlobalToolOutputDirs("/Users/tester")
+    expect(globalDirs.length).toBeGreaterThanOrEqual(2)
   })
 })
