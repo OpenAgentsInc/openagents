@@ -1,0 +1,133 @@
+import fs from "node:fs"
+import path from "node:path"
+import { fileURLToPath } from "node:url"
+import { describe, expect, it } from "vitest"
+
+const pkgRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
+const srcRoot = path.join(pkgRoot, "src")
+const stylesRoot = path.join(pkgRoot, "styles")
+
+function collectTsFiles(dir: string): Array<string> {
+  const results: Array<string> = []
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name)
+    if (entry.isDirectory()) {
+      results.push(...collectTsFiles(full))
+    } else if (entry.isFile() && entry.name.endsWith(".ts")) {
+      results.push(full)
+    }
+  }
+  return results
+}
+
+function extractStaticImports(source: string): Array<string> {
+  const imports: Array<string> = []
+  const re = /(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?["']([^"']+)["']/g
+  let match: RegExpExecArray | null
+  while ((match = re.exec(source)) !== null) {
+    if (match[1]) imports.push(match[1])
+  }
+  return imports
+}
+
+function collectTransitiveGraph(entryAbs: string): Set<string> {
+  const visited = new Set<string>()
+  const queue: Array<string> = [entryAbs]
+
+  while (queue.length > 0) {
+    const current = queue.pop()!
+    if (visited.has(current)) continue
+    visited.add(current)
+
+    if (!fs.existsSync(current) || !current.endsWith(".ts")) continue
+    const source = fs.readFileSync(current, "utf8")
+    for (const spec of extractStaticImports(source)) {
+      if (spec.startsWith(".")) {
+        const resolved = path.resolve(path.dirname(current), spec)
+        if (fs.existsSync(resolved)) {
+          queue.push(resolved)
+        } else if (fs.existsSync(`${resolved}.ts`)) {
+          queue.push(`${resolved}.ts`)
+        }
+      } else {
+        visited.add(`pkg:${spec}`)
+      }
+    }
+  }
+  return visited
+}
+
+describe("@openagentsinc/ui package & bundle boundaries", () => {
+  it("enforces zero upward app imports anywhere under packages/ui/src", () => {
+    const files = collectTsFiles(srcRoot)
+    expect(files.length).toBeGreaterThan(80)
+    const violations: Array<string> = []
+    for (const file of files) {
+      const source = fs.readFileSync(file, "utf8")
+      for (const spec of extractStaticImports(source)) {
+        if (
+          spec.startsWith("@openagentsinc/web") ||
+          spec.startsWith("@openagentsinc/desktop") ||
+          spec.includes("/apps/")
+        ) {
+          violations.push(`${path.relative(pkgRoot, file)} -> ${spec}`)
+        }
+      }
+    }
+    expect(violations).toEqual([])
+  })
+
+  it("isolates ghostty .wasm strictly to @openagentsinc/ui/terminal (0 wasm in core/primitives/ai/composer)", () => {
+    const nonTerminalEntries = [
+      "src/contracts/index.ts",
+      "src/tokens/index.ts",
+      "src/icons/index.ts",
+      "src/dom/index.ts",
+      "src/primitives/index.ts",
+      "src/ai/index.ts",
+      "src/composer/index.ts",
+      "src/workbench/index.ts",
+      "src/desktop-kit/index.ts"
+    ]
+    for (const rel of nonTerminalEntries) {
+      const graph = collectTransitiveGraph(path.join(pkgRoot, rel))
+      const wasmHits = [...graph].filter((node) => node.includes("ghostty") || node.endsWith(".wasm"))
+      expect(wasmHits, `${rel} must not transitively import ghostty/wasm`).toEqual([])
+    }
+  })
+
+  it("isolates prosemirror-* strictly to @openagentsinc/ui/composer/prosemirror (0 prosemirror in primitives & core composer)", () => {
+    const nonProseMirrorEntries = [
+      "src/contracts/index.ts",
+      "src/tokens/index.ts",
+      "src/icons/index.ts",
+      "src/dom/index.ts",
+      "src/primitives/index.ts",
+      "src/composer/index.ts"
+    ]
+    for (const rel of nonProseMirrorEntries) {
+      const graph = collectTransitiveGraph(path.join(pkgRoot, rel))
+      const pmHits = [...graph].filter((node) => node.includes("prosemirror"))
+      expect(pmHits, `${rel} must not transitively import prosemirror-*`).toEqual([])
+    }
+  })
+
+  it("ships layered CSS entrypoints with lean bare.css and mobile.css host budgets", () => {
+    const layers = fs.readFileSync(path.join(stylesRoot, "layers.css"), "utf8")
+    expect(layers).toContain("@layer oa.reset, oa.tokens, oa.themes, oa.primitives")
+
+    const indexCss = fs.readFileSync(path.join(stylesRoot, "index.css"), "utf8")
+    const bareCss = fs.readFileSync(path.join(stylesRoot, "bare.css"), "utf8")
+    const mobileCss = fs.readFileSync(path.join(stylesRoot, "mobile.css"), "utf8")
+
+    expect(indexCss).toContain('@import "./layers.css"')
+    expect(bareCss).toContain('@import "./layers.css"')
+    expect(mobileCss).toContain('@import "./layers.css"')
+
+    expect(bareCss).not.toContain("home-countdown.css")
+    expect(bareCss).not.toContain("public-projects.css")
+    expect(mobileCss).not.toContain("desktop-kit.css")
+    expect(mobileCss).not.toContain("ide-workbench.css")
+    expect(mobileCss).not.toContain("desktop-chrome.css")
+  })
+})

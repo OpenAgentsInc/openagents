@@ -1,0 +1,82 @@
+import { describe, expect, it } from "vitest"
+import {
+  computeScrollFadeEdges,
+  getSpinnerEpochMs,
+  markWindowBlurred,
+  markWindowFocused,
+  resetSpinnerEpochForTests,
+  resetWindowRefocusGuardForTests,
+  shouldSuppressOutsidePressOnWindowRefocus,
+  tokenizeCodeLines
+} from "../src/dom/index.ts"
+import { DEFAULT_COLOR_THEME_ID, UI_COLOR_THEMES } from "../src/tokens/index.ts"
+
+describe("@openagentsinc/ui DOM utilities & tokens", () => {
+  it("suppresses outside-press dismissal immediately after Electron/browser window refocus", () => {
+    resetWindowRefocusGuardForTests()
+    expect(shouldSuppressOutsidePressOnWindowRefocus(1000)).toBe(false)
+
+    markWindowBlurred()
+    expect(shouldSuppressOutsidePressOnWindowRefocus(1010)).toBe(true)
+
+    markWindowFocused(2000)
+    expect(shouldSuppressOutsidePressOnWindowRefocus(2050)).toBe(true)
+    expect(shouldSuppressOutsidePressOnWindowRefocus(2179)).toBe(true)
+    expect(shouldSuppressOutsidePressOnWindowRefocus(2180)).toBe(false)
+  })
+
+  it("locks spinner animation epoch to a single stable timestamp", () => {
+    resetSpinnerEpochForTests()
+    const first = getSpinnerEpochMs(123456.7)
+    const second = getSpinnerEpochMs(999999.9)
+    expect(first).toBe(123456)
+    expect(second).toBe(123456)
+  })
+
+  it("computes scroll fade edges accurately across vertical and horizontal overflow", () => {
+    expect(
+      computeScrollFadeEdges({
+        scrollTop: 0,
+        scrollHeight: 500,
+        clientHeight: 200,
+        scrollLeft: 0,
+        scrollWidth: 200,
+        clientWidth: 200
+      })
+    ).toEqual({ top: false, bottom: true, left: false, right: false })
+
+    expect(
+      computeScrollFadeEdges({
+        scrollTop: 150,
+        scrollHeight: 500,
+        clientHeight: 200,
+        scrollLeft: 40,
+        scrollWidth: 400,
+        clientWidth: 200
+      })
+    ).toEqual({ top: true, bottom: true, left: true, right: true })
+  })
+
+  it("tokenizes code lines with the zero-dependency fallback tokenizer", () => {
+    const lines = tokenizeCodeLines('const count = 42 // answer\nexport type Name = "oa"')
+    expect(lines).toHaveLength(2)
+    expect(lines[0]).toEqual([
+      { kind: "keyword", text: "const" },
+      { kind: "plain", text: " " },
+      { kind: "plain", text: "count" },
+      { kind: "plain", text: " = " },
+      { kind: "number", text: "42" },
+      { kind: "plain", text: " " },
+      { kind: "comment", text: "// answer" }
+    ])
+    expect(lines[1]?.some((t) => t.kind === "type" && t.text === "Name")).toBe(true)
+    expect(lines[1]?.some((t) => t.kind === "string" && t.text === '"oa"')).toBe(true)
+  })
+
+  it("exports all 8 workspace color themes with Institute Noir as default", () => {
+    expect(DEFAULT_COLOR_THEME_ID).toBe("institute-noir")
+    expect(UI_COLOR_THEMES).toHaveLength(8)
+    expect(UI_COLOR_THEMES[0]?.id).toBe("institute-noir")
+    expect(UI_COLOR_THEMES[0]?.windowBackgroundHex).toBe("#09090a")
+  })
+})

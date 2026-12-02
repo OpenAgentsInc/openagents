@@ -1,9 +1,9 @@
 # `@openagentsinc/ui` — Unified Design System & Agent UI Package Specification
 
-- **Status:** Proposed Architecture & Migration Plan
+- **Status:** Implemented in `packages/ui/` (post-#14277 unified root workspace)
 - **Date:** 2026-12-02
 - **Canonical Package Name:** `@openagentsinc/ui`
-- **Proposed Repository Path:** `web/packages/ui/`
+- **Repository Path:** `packages/ui/` *(promoted from `web/packages/ui/` during #14277)*
 - **License:** Apache-2.0
 - **Target Hosts:** OpenAgents Web (`web/` SSR + SPA & `OpenAgentsInc/openagents.com`), OpenAgents Electron Desktop (`apps/desktop/` `BareApp` + IDE Workbench), OpenAgents iOS (`apps/ios/` WKWebView `build:mobile`), OpenAgents Android (`apps/android/`), and standalone external `effect/ui` consumers.
 

@@ -1,0 +1,16 @@
+/* Full Web + Desktop IDE stylesheet entrypoint (@openagentsinc/ui/styles/index.css). */
+@import "./layers.css";
+@import "./base.css";
+@import "./variables-primitive.css";
+@import "./variables-semantic.css";
+@import "./variables-components.css";
+@import "./tailwind-utilities.css";
+@import "./globals.css";
+@import "./components.css";
+@import "./ai-elements.css";
+@import "./oa-composer.css";
+@import "./sidebar.css";
+@import "./ide-workbench.css";
+@import "./desktop-kit.css";
+@import "./desktop-chrome.css";
+@import "./color-themes.css";
