@@ -4,6 +4,7 @@ import { OPENAGENTS_NEON_MODELS } from "@openagentsinc/agent"
 import type { BareAuthSession } from "../auth.ts"
 import type { DesktopRuntime } from "../desktopRuntime.ts"
 import {
+  ERGO_LOCAL_MODEL_OPTION_ID,
   LOCAL_MODEL_OPTION_ID,
   buildDesktopModelsList,
   isErgoModelSelection,
@@ -64,9 +65,13 @@ export function handleDesktopMessageWithContext(ctx: DesktopMessageContext, raw:
       const prevPrefs = rt.prefs
       const needsModel = !shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)
       if (needsModel || !rt.prefs.localOnlyMode) {
+        const defaultLocalModel =
+          !rt.localModels.hasAnyInstalledVariant() && rt.ergoLocal.resolvePaths().installed
+            ? ERGO_LOCAL_MODEL_OPTION_ID
+            : LOCAL_MODEL_OPTION_ID
         rt.prefs = rt.store.savePrefs({
           localOnlyMode: true,
-          ...(needsModel ? { selectedModel: LOCAL_MODEL_OPTION_ID } : {})
+          ...(needsModel ? { selectedModel: defaultLocalModel } : {})
         })
         if (needsModel) {
           rt.engine.setModel(rt.prefs.selectedModel)

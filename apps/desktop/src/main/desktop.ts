@@ -663,7 +663,11 @@ async function verifyAuthStateAsync(): Promise<void> {
       rt.engine.setAccessToken(null)
       if (!shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)) {
         const prevPrefs = rt.prefs
-        rt.prefs = rt.store.savePrefs({ selectedModel: LOCAL_MODEL_OPTION_ID })
+        const defaultLocalModel =
+          !rt.localModels.hasAnyInstalledVariant() && rt.ergoLocal.resolvePaths().installed
+            ? ERGO_LOCAL_MODEL_OPTION_ID
+            : LOCAL_MODEL_OPTION_ID
+        rt.prefs = rt.store.savePrefs({ selectedModel: defaultLocalModel })
         rt.engine.setModel(rt.prefs.selectedModel)
         rt.localModels.handlePrefsChanged(prevPrefs, rt.prefs)
         pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
@@ -681,10 +685,11 @@ async function verifyAuthStateAsync(): Promise<void> {
       void rt.localModels.probeAndPrewarmIfConfigured().catch(() => undefined)
     } else if (offline) {
       await rt.localModels.ensureProbed().catch(() => null)
+      const ergoLocalInstalled = rt.ergoLocal.resolvePaths().installed
       const useLocalOffline = shouldEnterOfflineLocalOnlyMode({
         offline: true,
         selectedModel: rt.prefs.selectedModel,
-        hasInstalledLocalWeights: rt.localModels.hasAnyInstalledVariant()
+        hasInstalledLocalWeights: rt.localModels.hasAnyInstalledVariant() || ergoLocalInstalled
       })
       rt.authVerified = false
       rt.engine.setAccessToken(null)
@@ -692,7 +697,11 @@ async function verifyAuthStateAsync(): Promise<void> {
         rt.localOnlyMode = true
         if (!shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)) {
           const prevPrefs = rt.prefs
-          rt.prefs = rt.store.savePrefs({ selectedModel: LOCAL_MODEL_OPTION_ID })
+          const defaultLocalModel =
+            !rt.localModels.hasAnyInstalledVariant() && ergoLocalInstalled
+              ? ERGO_LOCAL_MODEL_OPTION_ID
+              : LOCAL_MODEL_OPTION_ID
+          rt.prefs = rt.store.savePrefs({ selectedModel: defaultLocalModel })
           rt.engine.setModel(rt.prefs.selectedModel)
           rt.localModels.handlePrefsChanged(prevPrefs, rt.prefs)
           pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })

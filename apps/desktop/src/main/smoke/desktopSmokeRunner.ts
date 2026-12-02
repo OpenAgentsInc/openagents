@@ -249,11 +249,13 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
             }
             return null;
           };
-          let trigger = await waitForSelector('[data-testid="bare-model-trigger"]', 5000);
+          let trigger = await waitForSelector('[data-testid="bare-model-trigger"]', 4000);
           if (!trigger) {
-            const localBtn = document.querySelector('[data-testid="bare-login-local-only-btn"]');
+            const localBtn =
+              (await waitForSelector('[data-testid="bare-local-only-btn"]', 4000)) ||
+              document.querySelector('[data-testid="bare-login-local-only-btn"]');
             if (localBtn) localBtn.click();
-            trigger = await waitForSelector('[data-testid="bare-model-trigger"]', 5000);
+            trigger = await waitForSelector('[data-testid="bare-model-trigger"]', 6000);
           }
           if (trigger) {
             trigger.click();
@@ -321,11 +323,13 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
             }
             return null;
           };
-          let trigger = await waitForSelector('[data-testid="bare-model-trigger"]', 5000);
+          let trigger = await waitForSelector('[data-testid="bare-model-trigger"]', 4000);
           if (!trigger) {
-            const localBtn = document.querySelector('[data-testid="bare-login-local-only-btn"]');
+            const localBtn =
+              (await waitForSelector('[data-testid="bare-local-only-btn"]', 4000)) ||
+              document.querySelector('[data-testid="bare-login-local-only-btn"]');
             if (localBtn) localBtn.click();
-            trigger = await waitForSelector('[data-testid="bare-model-trigger"]', 5000);
+            trigger = await waitForSelector('[data-testid="bare-model-trigger"]', 6000);
           }
           if (trigger) {
             trigger.click();
@@ -605,6 +609,21 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
       resolvedBinaryPath
     })
 
+    const ergoSmokeRequired = process.env["OA_SMOKE_ERGO_LOCAL"] === "1"
+    const ergoTurn1 = (domCheck.ergoLocalE2E?.["turn1"] as Record<string, unknown> | undefined) ?? null
+    const ergoTurn2 = (domCheck.ergoLocalE2E?.["turn2"] as Record<string, unknown> | undefined) ?? null
+    const ergoSmokeOk =
+      !ergoSmokeRequired ||
+      Boolean(
+        domCheck.ergoLocalInModels &&
+          typeof ergoTurn1?.["reply"] === "string" &&
+          ergoTurn1["reply"].length > 0 &&
+          !ergoTurn1["err"] &&
+          typeof ergoTurn2?.["reply"] === "string" &&
+          ergoTurn2["reply"].length > 0 &&
+          !ergoTurn2["err"]
+      )
+
     const ok =
       domCheck.hostAttr === "electron" &&
       domCheck.hasBridge &&
@@ -621,6 +640,7 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
       domCheck.fireworksOk &&
       domCheck.fireworksModelInModels &&
       psionicSmoke.ok &&
+      ergoSmokeOk &&
       clientReady
 
     console.log(
