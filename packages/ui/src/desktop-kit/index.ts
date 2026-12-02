@@ -1,3 +1,4 @@
+export * from "./DesktopPrimitives.ts"
 export * from "./DesktopFrame.ts"
 export * from "./DesktopMessages.ts"
 export * from "./DesktopArtifactPane.ts"

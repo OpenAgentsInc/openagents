@@ -1,9 +1,10 @@
 import type { Html } from "effect/ui/html"
 import { Icon, type IconName } from "../Icon.ts"
 import type { UiSlot } from "../types.ts"
+import { DesktopButton } from "./DesktopPrimitives.ts"
 
 /* ============================================================================
- * 1. Quick-Entry Spotlight Card (ported from OpenDesktop quick.tsx)
+ * 1. Quick-Entry Floating Window (exact --dk-df-shadow-pop + Clay Send CTA)
  * ========================================================================== */
 
 export type QuickEntryMode = "chat" | "code"
@@ -22,79 +23,76 @@ export const DesktopQuickEntry = <Msg>(
   h: Html.H<Msg>,
   options: DesktopQuickEntryOptions<Msg>
 ) =>
-  h.div.class("dk-spotlight").attrs({ "data-testid": "dk-quick-entry", "data-mode": options.mode }).children(
-    h.div.class("flex items-center justify-between gap-2").children(
-      h.div.class("flex items-center gap-2").children(
-        h.span.class("dk-working-mark"),
-        h.span.class("text-xs font-semibold").children("Quick Entry"),
-        h.button
-          .class("dk-pill dk-pill-accent dk-focus-ring")
-          .attrs({
-            type: "button",
-            "data-testid": "dk-quick-mode-toggle"
-          })
-          .on("click", () => options.onToggleMode())
-          .children(
-            Icon(h, { name: options.mode === "code" ? "code" : "message-square", size: 11 }),
-            h.span(options.mode === "code" ? "Code mode" : "Chat mode")
-          )
+  h.div
+    .class("dk-float-panel p-4 flex flex-col gap-3")
+    .attrs({ "data-testid": "dk-quick-entry", "data-mode": options.mode })
+    .children(
+      h.div.class("flex items-center justify-between gap-2").children(
+        h.div.class("flex items-center gap-2").children(
+          h.span.class("dk-working-mark"),
+          h.span.class("text-xs font-semibold").children("Quick Entry"),
+          h.button
+            .class("dk-badge dk-badge--accent dk-focus-ring cursor-pointer border-0")
+            .attrs({
+              type: "button",
+              "data-testid": "dk-quick-mode-toggle"
+            })
+            .on("click", () => options.onToggleMode())
+            .children(
+              Icon(h, { name: options.mode === "code" ? "code" : "message-square", size: 11 }),
+              h.span(options.mode === "code" ? "Code mode" : "Chat mode")
+            )
+        ),
+        h.span.class("text-[11px] opacity-65").children("Tab switches mode")
       ),
-      h.span.class("text-[11px] opacity-65").children("Press Tab to switch mode")
-    ),
-    h.input
-      .class("dk-spotlight-input")
-      .attrs({
-        type: "text",
-        placeholder:
-          options.mode === "code"
-            ? "Describe a code task in the active repo..."
-            : "Ask anything across your desktop workspace...",
-        "aria-label": "Quick entry prompt",
-        "data-testid": "dk-quick-input"
-      })
-      .value(options.prompt)
-      .on("input", ({ value }) => options.onInput(value))
-      .on("keydown", (evt) => {
-        if (evt.key === "Tab") {
-          return options.onToggleMode()
-        }
-        if (evt.key === "Enter" && options.prompt.trim().length > 0) {
-          return options.onSubmit()
-        }
-        if (evt.key === "Escape") {
-          return options.onClear()
-        }
-        return undefined
-      }),
-    h.div.class("flex flex-wrap items-center justify-between gap-2 border-t pt-2.5").attrs({
-      style: "border-color: var(--dk-border-subtle)"
-    }).children(
-      h.div.class("flex items-center gap-2 text-[11px] opacity-75").children(
-        h.span.class("inline-flex items-center gap-1").children(h.span.class("dk-kbd").children("Tab"), h.span("Mode")),
-        h.span.class("inline-flex items-center gap-1").children(h.span.class("dk-kbd").children("↵"), h.span("Send")),
-        h.span.class("inline-flex items-center gap-1").children(h.span.class("dk-kbd").children("Esc"), h.span("Clear"))
-      ),
-      h.button
-        .class("dk-btn dk-btn-accent dk-focus-ring")
+      h.input
+        .class("dk-input-bare")
         .attrs({
-          type: "button",
-          disabled: options.prompt.trim().length === 0 ? "" : undefined,
-          "data-testid": "dk-quick-submit"
+          type: "text",
+          placeholder:
+            options.mode === "code"
+              ? "Describe a code task in the active repo..."
+              : "Ask anything across your desktop workspace...",
+          "aria-label": "Quick entry prompt",
+          "data-testid": "dk-quick-input"
         })
-        .on("click", () => options.onSubmit())
-        .children(Icon(h, { name: "send", size: 12 }), h.span("Launch"))
-    ),
-    options.lastSubmitted !== undefined && options.lastSubmitted !== null
-      ? h.div
-          .key("quick-last-submitted")
-          .class("text-xs opacity-75")
-          .attrs({ "data-testid": "dk-quick-last" })
-          .children(`Last launched: ${options.lastSubmitted}`)
-      : null
-  )
+        .value(options.prompt)
+        .on("input", ({ value }) => options.onInput(value))
+        .on("keydown", (evt) => {
+          if (evt.key === "Tab") return options.onToggleMode()
+          if (evt.key === "Enter" && options.prompt.trim().length > 0) return options.onSubmit()
+          if (evt.key === "Escape") return options.onClear()
+          return undefined
+        }),
+      h.div
+        .class("flex flex-wrap items-center justify-between gap-2 border-t pt-2.5")
+        .attrs({ style: "border-color: var(--dk-border-line-muted)" })
+        .children(
+          h.div.class("flex items-center gap-2 text-[11px] opacity-75").children(
+            h.span.class("inline-flex items-center gap-1").children(h.span.class("dk-kbd").children("Tab"), h.span("Mode")),
+            h.span.class("inline-flex items-center gap-1").children(h.span.class("dk-kbd").children("↵"), h.span("Send")),
+            h.span.class("inline-flex items-center gap-1").children(h.span.class("dk-kbd").children("Esc"), h.span("Clear"))
+          ),
+          DesktopButton(h, {
+            variant: "brand",
+            size: "sm",
+            disabled: options.prompt.trim().length === 0,
+            testId: "dk-quick-submit",
+            onClick: options.onSubmit,
+            children: [Icon(h, { name: "arrow-up", size: 13 }), h.span("Launch")]
+          })
+        ),
+      options.lastSubmitted !== undefined && options.lastSubmitted !== null
+        ? h.div
+            .key("quick-last-submitted")
+            .class("text-xs opacity-75")
+            .attrs({ "data-testid": "dk-quick-last" })
+            .children(`Last launched: ${options.lastSubmitted}`)
+        : null
+    )
 
 /* ============================================================================
- * 2. Command Palette (ported from OpenDesktop CommandPalette.tsx)
+ * 2. Command Palette (⌘K with Conversation Outline)
  * ========================================================================== */
 
 export interface DesktopCommandItem {
@@ -133,35 +131,38 @@ export const DesktopCommandPalette = <Msg>(
   const clampedIndex = filtered.length === 0 ? 0 : Math.min(options.selectedIndex, filtered.length - 1)
   const groups: ReadonlyArray<DesktopCommandItem["group"]> = ["Actions", "Threads", "Outline"]
 
-  return h.div.class("dk-palette").attrs({ "data-testid": "dk-command-palette" }).children(
-    h.div.class("dk-palette-head").children(
-      Icon(h, { name: "search", size: 15 }),
-      h.input
-        .class("dk-palette-input")
-        .attrs({
-          type: "text",
-          placeholder: "Search commands, threads, or outline headings...",
-          "aria-label": "Command palette search",
-          "data-testid": "dk-palette-input"
-        })
-        .value(options.query)
-        .on("input", ({ value }) => options.onQueryChange(value))
-        .on("keydown", (evt) => {
-          if (filtered.length === 0) return undefined
-          if (evt.key === "ArrowDown") {
-            return options.onMoveSelection((clampedIndex + 1) % filtered.length)
-          }
-          if (evt.key === "ArrowUp") {
-            return options.onMoveSelection((clampedIndex - 1 + filtered.length) % filtered.length)
-          }
-          if (evt.key === "Enter") {
-            const target = filtered[clampedIndex]
-            return target !== undefined ? options.onSelect(target) : undefined
-          }
-          return undefined
-        }),
-      h.span.class("dk-kbd").children("⌘K")
-    ),
+  return h.div.class("dk-float-panel flex flex-col").attrs({ "data-testid": "dk-command-palette" }).children(
+    h.div
+      .class("flex items-center gap-2.5 border-b px-3.5 py-2.5")
+      .attrs({ style: "border-color: var(--dk-border-line-muted)" })
+      .children(
+        Icon(h, { name: "search", size: 15 }),
+        h.input
+          .class("dk-input-bare text-sm")
+          .attrs({
+            type: "text",
+            placeholder: "Search commands, threads, or conversation outline...",
+            "aria-label": "Command palette search",
+            "data-testid": "dk-palette-input"
+          })
+          .value(options.query)
+          .on("input", ({ value }) => options.onQueryChange(value))
+          .on("keydown", (evt) => {
+            if (filtered.length === 0) return undefined
+            if (evt.key === "ArrowDown") {
+              return options.onMoveSelection((clampedIndex + 1) % filtered.length)
+            }
+            if (evt.key === "ArrowUp") {
+              return options.onMoveSelection((clampedIndex - 1 + filtered.length) % filtered.length)
+            }
+            if (evt.key === "Enter") {
+              const target = filtered[clampedIndex]
+              return target !== undefined ? options.onSelect(target) : undefined
+            }
+            return undefined
+          }),
+        h.span.class("dk-kbd").children("⌘K")
+      ),
     h.div.class("dk-palette-list").attrs({ role: "listbox", "data-testid": "dk-palette-list" }).children(
       filtered.length === 0
         ? h.div.key("palette-empty").class("px-3 py-6 text-center text-xs opacity-65").children(
@@ -206,7 +207,7 @@ export const DesktopCommandPalette = <Msg>(
           .key("palette-last")
           .class("border-t px-3.5 py-2 text-xs opacity-75")
           .attrs({
-            style: "border-color: var(--dk-border-subtle)",
+            style: "border-color: var(--dk-border-line-muted)",
             "data-testid": "dk-palette-last"
           })
           .children(`Executed: ${options.lastTriggered}`)
@@ -215,7 +216,7 @@ export const DesktopCommandPalette = <Msg>(
 }
 
 /* ============================================================================
- * 3. Find-in-Page Bar (ported from OpenDesktop FindBar.tsx)
+ * 3. Find-in-Page Floating Overlay (320x40 compact lifted pill)
  * ========================================================================== */
 
 export interface DesktopFindBarOptions<Msg> {
@@ -248,9 +249,8 @@ export const DesktopFindBar = <Msg>(
   options: DesktopFindBarOptions<Msg>
 ) => {
   const total = countFindMatches(options.sampleText, options.query)
-  const active = total === 0 ? 0 : ((options.activeIndex % total) + total) % total + 1
+  const active = total === 0 ? 0 : (((options.activeIndex % total) + total) % total) + 1
 
-  // Render highlighted segments cleanly
   const segments: Array<UiSlot<Msg>> = []
   const q = options.query.trim()
   if (q.length === 0 || total === 0) {
@@ -284,7 +284,7 @@ export const DesktopFindBar = <Msg>(
     h.div.class("dk-findbar").children(
       Icon(h, { name: "search", size: 14 }),
       h.input
-        .class("dk-findbar-input dk-focus-ring")
+        .class("dk-input-bare min-w-[160px] flex-1 text-xs")
         .attrs({
           type: "text",
           placeholder: "Find in conversation...",
@@ -294,53 +294,53 @@ export const DesktopFindBar = <Msg>(
         .value(options.query)
         .on("input", ({ value }) => options.onQueryChange(value))
         .on("keydown", (evt) => {
-          if (evt.key === "Enter") {
-            return evt.shift ? options.onPrev() : options.onNext()
-          }
-          if (evt.key === "Escape") {
-            return options.onClear()
-          }
+          if (evt.key === "Enter") return evt.shift ? options.onPrev() : options.onNext()
+          if (evt.key === "Escape") return options.onClear()
           return undefined
         }),
       h.span
-        .class(total === 0 && q.length > 0 ? "dk-pill dk-pill-danger" : "dk-pill")
+        .class(total === 0 && q.length > 0 ? "dk-badge dk-badge--danger" : "dk-badge")
         .attrs({ "data-testid": "dk-find-count" })
         .children(`${active} / ${total}`),
-      h.button
-        .class("dk-btn dk-btn-ghost dk-btn-icon dk-focus-ring")
-        .attrs({
-          type: "button",
-          "aria-label": "Previous match",
-          disabled: total === 0 ? "" : undefined,
-          "data-testid": "dk-find-prev"
-        })
-        .on("click", () => options.onPrev())
-        .children(Icon(h, { name: "arrow-up", size: 13 })),
-      h.button
-        .class("dk-btn dk-btn-ghost dk-btn-icon dk-focus-ring")
-        .attrs({
-          type: "button",
-          "aria-label": "Next match",
-          disabled: total === 0 ? "" : undefined,
-          "data-testid": "dk-find-next"
-        })
-        .on("click", () => options.onNext())
-        .children(Icon(h, { name: "arrow-down", size: 13 })),
-      h.button
-        .class("dk-btn dk-btn-ghost dk-btn-icon dk-focus-ring")
-        .attrs({ type: "button", "aria-label": "Clear find", "data-testid": "dk-find-clear" })
-        .on("click", () => options.onClear())
-        .children(Icon(h, { name: "x", size: 13 }))
+      DesktopButton(h, {
+        variant: "ghost",
+        size: "sm",
+        iconOnly: true,
+        ariaLabel: "Previous match",
+        disabled: total === 0,
+        testId: "dk-find-prev",
+        onClick: options.onPrev,
+        children: Icon(h, { name: "arrow-up", size: 13 })
+      }),
+      DesktopButton(h, {
+        variant: "ghost",
+        size: "sm",
+        iconOnly: true,
+        ariaLabel: "Next match",
+        disabled: total === 0,
+        testId: "dk-find-next",
+        onClick: options.onNext,
+        children: Icon(h, { name: "arrow-down", size: 13 })
+      }),
+      DesktopButton(h, {
+        variant: "ghost",
+        size: "sm",
+        iconOnly: true,
+        ariaLabel: "Clear find",
+        testId: "dk-find-clear",
+        onClick: options.onClear,
+        children: Icon(h, { name: "x", size: 13 })
+      })
     ),
     h.div
-      .class("dk-mcp-card text-xs leading-relaxed")
+      .class("dk-surface-card text-xs leading-relaxed")
       .attrs({ "data-testid": "dk-find-preview" })
       .children(...segments)
   )
 }
 
 /* ============================================================================
- * 4. Approval & AskUserQuestion Dock (ported from Desktop spec)
+ * 4. Approval Card & AskUserQuestion Dock (with cds-resolve-square animation)
  * ========================================================================== */
 
 export type ApprovalDecision = "pending" | "denied" | "once" | "session"
@@ -363,9 +363,9 @@ export const DesktopApprovalDock = <Msg>(
   options: DesktopApprovalDockOptions<Msg>
 ) =>
   h.div.class("grid gap-4 md:grid-cols-2").attrs({ "data-testid": "dk-approval-grid" }).children(
-    // Tool Execution Approval Card
-    h.section.class("dk-approval-card").attrs({ "data-testid": "dk-approval-card" }).children(
-      h.header.class("dk-approval-head").children(
+    // Tool Execution Approval Card ([data-approval-card-root])
+    h.section.class("dk-dock-card").attrs({ "data-testid": "dk-approval-card" }).children(
+      h.header.class("dk-dock-card-head").children(
         h.div.class("flex items-center gap-2").children(
           Icon(h, { name: "shield", size: 15 }),
           h.span.class("text-xs font-semibold").children(`Allow ${options.toolName}?`)
@@ -373,36 +373,42 @@ export const DesktopApprovalDock = <Msg>(
         h.span
           .class(
             options.risk === "high"
-              ? "dk-pill dk-pill-danger"
+              ? "dk-badge dk-badge--danger"
               : options.risk === "medium"
-                ? "dk-pill dk-pill-warning"
-                : "dk-pill dk-pill-success"
+                ? "dk-badge dk-badge--warning"
+                : "dk-badge dk-badge--success"
           )
           .children(`${options.risk} risk`)
       ),
-      h.div.class("dk-approval-body").children(
-        h.div.class("flex items-center gap-2 text-[11px] opacity-75").children(
+      h.div.class("p-3.5 flex flex-col gap-2.5").children(
+        h.div.class("flex items-center gap-2 text-[11px] opacity-70").children(
           Icon(h, { name: "folder", size: 12 }),
           h.span.class("font-mono").children(options.cwd)
         ),
-        h.pre.class("dk-tool-pre").children(options.command),
+        h.div.class("dk-code-block").children(h.pre.children(options.command)),
         options.decision === "pending"
           ? h.div.key("app-actions").class("flex flex-wrap items-center justify-end gap-2 pt-1").children(
-              h.button
-                .class("dk-btn dk-btn-danger dk-focus-ring")
-                .attrs({ type: "button", "data-testid": "dk-approve-deny" })
-                .on("click", () => options.onDecide("denied"))
-                .children("Deny"),
-              h.button
-                .class("dk-btn dk-focus-ring")
-                .attrs({ type: "button", "data-testid": "dk-approve-once" })
-                .on("click", () => options.onDecide("once"))
-                .children("Allow once"),
-              h.button
-                .class("dk-btn dk-btn-accent dk-focus-ring")
-                .attrs({ type: "button", "data-testid": "dk-approve-session" })
-                .on("click", () => options.onDecide("session"))
-                .children("Allow for session")
+              DesktopButton(h, {
+                variant: "danger",
+                size: "sm",
+                testId: "dk-approve-deny",
+                onClick: () => options.onDecide("denied"),
+                children: "Deny"
+              }),
+              DesktopButton(h, {
+                variant: "secondary",
+                size: "sm",
+                testId: "dk-approve-once",
+                onClick: () => options.onDecide("once"),
+                children: "Allow once"
+              }),
+              DesktopButton(h, {
+                variant: "primary",
+                size: "sm",
+                testId: "dk-approve-session",
+                onClick: () => options.onDecide("session"),
+                children: "Allow for session"
+              })
             )
           : h.div
               .key("app-resolved")
@@ -410,7 +416,7 @@ export const DesktopApprovalDock = <Msg>(
               .attrs({ "data-testid": "dk-approval-status" })
               .children(
                 h.span
-                  .class(options.decision === "denied" ? "dk-pill dk-pill-danger" : "dk-pill dk-pill-success")
+                  .class(options.decision === "denied" ? "dk-badge dk-badge--danger" : "dk-badge dk-badge--success")
                   .children(
                     options.decision === "denied"
                       ? "Denied by user"
@@ -418,34 +424,37 @@ export const DesktopApprovalDock = <Msg>(
                         ? "Allowed once"
                         : "Allowed for this session"
                   ),
-                h.button
-                  .class("dk-btn dk-btn-ghost dk-focus-ring")
-                  .attrs({ type: "button", "data-testid": "dk-approval-reset" })
-                  .on("click", () => options.onDecide("pending"))
-                  .children("Reset")
+                DesktopButton(h, {
+                  variant: "ghost",
+                  size: "sm",
+                  testId: "dk-approval-reset",
+                  onClick: () => options.onDecide("pending"),
+                  children: "Reset"
+                })
               )
       )
     ),
 
-    // AskUserQuestion Card
-    h.section.class("dk-approval-card").attrs({ "data-testid": "dk-question-card" }).children(
-      h.header.class("dk-approval-head").children(
+    // AskUserQuestion Card ([data-cds=AskUserQuestion])
+    h.section.class("dk-dock-card").attrs({ "data-testid": "dk-question-card" }).children(
+      h.header.class("dk-dock-card-head").children(
         h.div.class("flex items-center gap-2").children(
           Icon(h, { name: "sparkles", size: 15 }),
           h.span.class("text-xs font-semibold").children("Clarification Needed")
         ),
-        h.span.class("dk-pill").children("Single choice")
+        h.span.class("dk-badge").children("Single choice")
       ),
-      h.div.class("dk-approval-body").children(
+      h.div.class("p-3.5 flex flex-col gap-2.5").children(
         h.div.class("text-xs font-medium").children(options.questionTitle),
         h.div.class("flex flex-col gap-2").children(
-          options.questionOptions.map((opt) =>
-            h.button
+          options.questionOptions.map((opt) => {
+            const picked = options.pickedOptionId === opt.id
+            return h.button
               .key(`qopt-${opt.id}`)
               .class("dk-question-option dk-focus-ring")
               .attrs({
                 type: "button",
-                "data-picked": options.pickedOptionId === opt.id ? "true" : "false",
+                "data-picked": picked ? "true" : "false",
                 "data-testid": `dk-question-opt-${opt.id}`
               })
               .on("click", () => options.onPickOption(opt.id))
@@ -454,11 +463,14 @@ export const DesktopApprovalDock = <Msg>(
                   h.span.class("text-xs font-semibold").children(opt.label),
                   h.span.class("text-[11px] opacity-70").children(opt.hint)
                 ),
-                options.pickedOptionId === opt.id
-                  ? h.span.key(`picked-${opt.id}`).class("dk-pill dk-pill-accent").children("Selected")
+                picked
+                  ? h.span
+                      .key(`picked-${opt.id}`)
+                      .class("inline-flex h-4 w-4 items-center justify-center rounded bg-[var(--dk-fill-accent)] text-white shrink-0")
+                      .children(Icon(h, { name: "check", size: 11 }))
                   : null
               )
-          )
+          })
         )
       )
     )

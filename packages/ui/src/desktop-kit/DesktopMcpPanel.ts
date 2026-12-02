@@ -1,5 +1,6 @@
 import type { Html } from "effect/ui/html"
 import { Icon } from "../Icon.ts"
+import { DesktopButton, DesktopSwitch } from "./DesktopPrimitives.ts"
 
 export type DesktopMcpTransport = "stdio" | "sse"
 
@@ -41,32 +42,34 @@ export const DesktopMcpPanel = <Msg>(
   return h.section.class("flex flex-col gap-3").attrs({ "data-testid": "dk-mcp-panel" }).children(
     h.div.class("flex flex-wrap items-center justify-between gap-2").children(
       h.div.class("flex items-center gap-2").children(
-        h.span.class("text-sm font-semibold").children("MCP Servers"),
-        h.span.class("dk-pill dk-pill-success").attrs({ "data-testid": "dk-mcp-count" }).children(
+        h.span.class("text-sm font-semibold").children("Local & Remote MCP Servers"),
+        h.span.class("dk-badge dk-badge--success").attrs({ "data-testid": "dk-mcp-count" }).children(
           `${connectedCount} / ${options.servers.length} active`
         )
       ),
-      h.button
-        .class("dk-btn dk-btn-accent dk-focus-ring")
-        .attrs({ type: "button", "data-testid": "dk-mcp-add-toggle" })
-        .on("click", () => options.onToggleAddForm())
-        .children(
+      DesktopButton(h, {
+        variant: "primary",
+        size: "sm",
+        testId: "dk-mcp-add-toggle",
+        onClick: options.onToggleAddForm,
+        children: [
           Icon(h, { name: options.showAddForm ? "x" : "plus", size: 13 }),
-          h.span(options.showAddForm ? "Cancel" : "Add MCP Server")
-        )
+          h.span(options.showAddForm ? "Cancel" : "Add Server")
+        ]
+      })
     ),
 
     options.showAddForm
       ? h.div
           .key("mcp-add-form")
-          .class("dk-mcp-card")
+          .class("dk-surface-card flex flex-col gap-3")
           .attrs({ "data-testid": "dk-mcp-add-form" })
           .children(
             h.div.class("grid gap-2.5 sm:grid-cols-3").children(
               h.div.class("flex flex-col gap-1").children(
                 h.label.class("text-[11px] font-medium opacity-75").children("Server Name"),
                 h.input
-                  .class("dk-mcp-input dk-focus-ring")
+                  .class("dk-input-field dk-focus-ring")
                   .attrs({
                     type: "text",
                     placeholder: "e.g. linear-workspace",
@@ -78,7 +81,7 @@ export const DesktopMcpPanel = <Msg>(
               h.div.class("flex flex-col gap-1").children(
                 h.label.class("text-[11px] font-medium opacity-75").children("Transport"),
                 h.select
-                  .class("dk-mcp-input dk-focus-ring")
+                  .class("dk-input-field dk-focus-ring")
                   .attrs({ "data-testid": "dk-mcp-draft-transport" })
                   .value(options.draft.transport)
                   .on("change", ({ value }) =>
@@ -96,7 +99,7 @@ export const DesktopMcpPanel = <Msg>(
                   options.draft.transport === "stdio" ? "Command" : "Endpoint URL"
                 ),
                 h.input
-                  .class("dk-mcp-input dk-focus-ring")
+                  .class("dk-input-field dk-focus-ring")
                   .attrs({
                     type: "text",
                     placeholder:
@@ -110,18 +113,15 @@ export const DesktopMcpPanel = <Msg>(
               )
             ),
             h.div.class("flex justify-end").children(
-              h.button
-                .class("dk-btn dk-btn-accent dk-focus-ring")
-                .attrs({
-                  type: "button",
-                  disabled:
-                    options.draft.name.trim().length === 0 || options.draft.target.trim().length === 0
-                      ? ""
-                      : undefined,
-                  "data-testid": "dk-mcp-draft-submit"
-                })
-                .on("click", () => options.onSubmitDraft())
-                .children(Icon(h, { name: "plus", size: 12 }), h.span("Connect Server"))
+              DesktopButton(h, {
+                variant: "primary",
+                size: "sm",
+                disabled:
+                  options.draft.name.trim().length === 0 || options.draft.target.trim().length === 0,
+                testId: "dk-mcp-draft-submit",
+                onClick: options.onSubmitDraft,
+                children: [Icon(h, { name: "plus", size: 12 }), h.span("Connect Server")]
+              })
             )
           )
       : null,
@@ -130,10 +130,10 @@ export const DesktopMcpPanel = <Msg>(
       options.servers.map((server) =>
         h.article
           .key(`mcp-${server.id}`)
-          .class("dk-mcp-card")
+          .class("dk-surface-card flex flex-col gap-2.5")
           .attrs({ "data-testid": `dk-mcp-card-${server.id}` })
           .children(
-            h.div.class("flex items-start justify-between gap-2").children(
+            h.div.class("flex items-center justify-between gap-2").children(
               h.div.class("flex items-center gap-2 min-w-0").children(
                 h.span.class(
                   server.enabled && server.status === "connected"
@@ -143,27 +143,23 @@ export const DesktopMcpPanel = <Msg>(
                       : "dk-status-dot dk-status-dot--off"
                 ),
                 h.span.class("text-xs font-semibold truncate").children(server.name),
-                h.span.class("dk-pill").children(server.transport)
+                h.span.class("dk-badge").children(server.transport)
               ),
-              h.div.class("flex items-center gap-1.5 shrink-0").children(
-                h.button
-                  .class(server.enabled ? "dk-btn dk-btn-accent dk-focus-ring" : "dk-btn dk-focus-ring")
-                  .attrs({
-                    type: "button",
-                    "aria-pressed": server.enabled ? "true" : "false",
-                    "data-testid": `dk-mcp-toggle-${server.id}`
-                  })
-                  .on("click", () => options.onToggleServer(server.id))
-                  .children(server.enabled ? "Enabled" : "Paused"),
-                h.button
-                  .class("dk-btn dk-btn-ghost dk-btn-icon dk-focus-ring")
-                  .attrs({
-                    type: "button",
-                    "aria-label": `Remove ${server.name}`,
-                    "data-testid": `dk-mcp-remove-${server.id}`
-                  })
-                  .on("click", () => options.onRemoveServer(server.id))
-                  .children(Icon(h, { name: "trash", size: 12 }))
+              h.div.class("flex items-center gap-2 shrink-0").children(
+                DesktopSwitch(h, {
+                  checked: server.enabled,
+                  testId: `dk-mcp-toggle-${server.id}`,
+                  onToggle: () => options.onToggleServer(server.id)
+                }),
+                DesktopButton(h, {
+                  variant: "ghost",
+                  size: "sm",
+                  iconOnly: true,
+                  ariaLabel: `Remove ${server.name}`,
+                  testId: `dk-mcp-remove-${server.id}`,
+                  onClick: () => options.onRemoveServer(server.id),
+                  children: Icon(h, { name: "trash", size: 12 })
+                })
               )
             ),
             h.div.class("text-[11px] font-mono opacity-70 truncate").children(server.target),

@@ -9,7 +9,7 @@ import { TestClock } from "effect/testing"
 import { UiDesktopKitPage } from "../client/pages/UiDesktopKitPage.ts"
 import { countFindMatches } from "@openagentsinc/ui/desktop-kit/index.ts"
 
-describe("Root viewport scroll fix & Desktop Kit UI", () => {
+describe("Root viewport scroll fix & Decompiled Desktop Kit UI", () => {
   it("keeps html/body on overflow-x: clip without body overscroll-behavior trap", () => {
     const baseCss = fs.readFileSync(path.resolve(process.cwd(), "../../packages/ui/styles/base.css"), "utf8")
     const globalsCss = fs.readFileSync(path.resolve(process.cwd(), "../../packages/ui/styles/globals.css"), "utf8")
@@ -19,40 +19,64 @@ describe("Root viewport scroll fix & Desktop Kit UI", () => {
     assert.notMatch(globalsCss, /body\s*\{[^}]*overscroll-behavior:\s*none/s)
   })
 
+  it("includes verbatim 35-step gray scale, Retina hairlines, and asymmetric hover timings in desktop-kit.css", () => {
+    const css = fs.readFileSync(path.resolve(process.cwd(), "../../packages/ui/styles/desktop-kit.css"), "utf8")
+    assert.include(css, "--dk-gray-900: #0b0b0b;")
+    assert.include(css, "--dk-ring-hairline: 0.5px;")
+    assert.include(css, "--dk-ring-hairline: calc(1px / 3);")
+    assert.include(css, "--dk-msg-actions-in-delay: 0.1s;")
+    assert.include(css, "--dk-dur-fast: 60ms;")
+    assert.include(css, "mask-image: linear-gradient(90deg, #000 calc(100% - 12px), #0000);")
+  })
+
   it("counts live find-in-page matches accurately", () => {
     assert.strictEqual(countFindMatches("Desktop Kit and desktop kit", "desktop kit"), 2)
     assert.strictEqual(countFindMatches("Desktop Kit", ""), 0)
     assert.strictEqual(countFindMatches("Desktop Kit", "missing"), 0)
   })
 
-  it.effect("renders /ui/desktop-kit and exercises DesktopFrame, Messages, and ArtifactPane", () =>
+  it.effect("renders /ui/desktop-kit and exercises Ion/Warm palettes, floating sidebar, ComposerDock, Messages, and FileDiff", () =>
     Effect.gen(function*() {
       const play = yield* HtmlPlay.make(UiDesktopKitPage, { theme: "dark" })
       yield* TestClock.adjust("20 millis")
 
       yield* play.expect(Locator.testId("ui-desktop-kit-page")).toExist()
       yield* play.expect(Locator.testId("dk-desktop-frame")).toExist()
-      yield* play.expect(Locator.testId("dk-surface")).toHaveAttribute("data-dk-palette", "warm")
+      yield* play.expect(Locator.testId("dk-surface")).toHaveAttribute("data-dk-palette", "ion")
       yield* play.expect(Locator.testId("dk-surface")).toHaveAttribute("data-dk-density", "default")
+      yield* play.expect(Locator.testId("dk-surface")).toHaveAttribute("data-window-active", "true")
 
-      // Switch palette & density
-      yield* play.click(Locator.testId("dk-palette-control-neutral"))
-      yield* play.expect(Locator.testId("dk-surface")).toHaveAttribute("data-dk-palette", "neutral")
+      // Switch palette (Ion -> Warm Paper), density, and window focus dimming
+      yield* play.click(Locator.testId("dk-palette-control-warm"))
+      yield* play.expect(Locator.testId("dk-surface")).toHaveAttribute("data-dk-palette", "warm")
       yield* play.click(Locator.testId("dk-density-control-compact"))
       yield* play.expect(Locator.testId("dk-surface")).toHaveAttribute("data-dk-density", "compact")
+      yield* play.click(Locator.testId("dk-window-active-toggle"))
+      yield* play.expect(Locator.testId("dk-surface")).toHaveAttribute("data-window-active", "false")
 
-      // Collapse & expand sidebar
+      // Collapse floating sidebar into inline top-left cluster & re-expand
       yield* play.expect(Locator.testId("dk-sidebar")).toHaveAttribute("data-collapsed", "false")
       yield* play.click(Locator.testId("dk-sidebar-collapse"))
       yield* play.expect(Locator.testId("dk-sidebar")).toHaveAttribute("data-collapsed", "true")
       yield* play.click(Locator.testId("dk-sidebar-expand"))
       yield* play.expect(Locator.testId("dk-sidebar")).toHaveAttribute("data-collapsed", "false")
 
-      // Switch segmented mode [Chat | Cowork | Code]
+      // Switch pill mode [Chat | Cowork | Code] & check repo-tree mode attribute
+      yield* play.expect(Locator.testId("dk-sidebar")).toHaveAttribute("data-code-list", "true")
       yield* play.click(Locator.testId("dk-frame-mode-cowork"))
       yield* play.expect(Locator.testId("dk-desktop-frame")).toHaveAttribute("data-mode", "cowork")
+      yield* play.expect(Locator.testId("dk-sidebar")).toHaveAttribute("data-code-list", "false")
 
-      // Toggle Thinking & Tool disclosures + Message actions
+      // Dismiss ComposerDock queued turn, quote & attachment chip
+      yield* play.expect(Locator.testId("dk-composer-queued")).toExist()
+      yield* play.click(Locator.testId("dk-composer-queued-dismiss"))
+      yield* play.expect(Locator.testId("dk-composer-queued")).toBeAbsent()
+      yield* play.click(Locator.testId("dk-composer-quote-dismiss"))
+      yield* play.expect(Locator.testId("dk-composer-quote")).toBeAbsent()
+      yield* play.click(Locator.testId("dk-attachment-remove-att-css"))
+      yield* play.expect(Locator.testId("dk-attachment-att-css")).toBeAbsent()
+
+      // Toggle TurnStatus steps & Message actions
       yield* play.expect(Locator.testId("dk-thinking-frame-think")).toHaveAttribute("data-open", "true")
       yield* play.click(Locator.testId("dk-thinking-toggle-frame-think"))
       yield* play.expect(Locator.testId("dk-thinking-frame-think")).toHaveAttribute("data-open", "false")
@@ -64,6 +88,11 @@ describe("Root viewport scroll fix & Desktop Kit UI", () => {
       yield* play.expect(Locator.testId("dk-msg-copy-frame-asst")).toHaveAttribute("data-active", "true")
       yield* play.click(Locator.testId("dk-msg-vote-up-frame-asst"))
       yield* play.expect(Locator.testId("dk-msg-vote-up-frame-asst")).toHaveAttribute("data-active", "true")
+
+      // Toggle atomic switches
+      yield* play.expect(Locator.testId("dk-demo-switch-a")).toHaveAttribute("aria-checked", "true")
+      yield* play.click(Locator.testId("dk-demo-switch-a"))
+      yield* play.expect(Locator.testId("dk-demo-switch-a")).toHaveAttribute("aria-checked", "false")
 
       // New Chat -> Starter Grid -> pick starter card
       yield* play.click(Locator.testId("dk-new-chat"))
@@ -94,9 +123,9 @@ describe("Root viewport scroll fix & Desktop Kit UI", () => {
       yield* play.expect(Locator.testId("dk-quick-entry")).toHaveAttribute("data-mode", "code")
       yield* play.click(Locator.testId("dk-quick-mode-toggle"))
       yield* play.expect(Locator.testId("dk-quick-entry")).toHaveAttribute("data-mode", "chat")
-      yield* play.type(Locator.testId("dk-quick-input"), "Ship desktop kit")
+      yield* play.type(Locator.testId("dk-quick-input"), "Ship pixel-perfect kit")
       yield* play.click(Locator.testId("dk-quick-submit"))
-      yield* play.expect(Locator.testId("dk-quick-last")).toHaveText("Last launched: [chat] Ship desktop kit")
+      yield* play.expect(Locator.testId("dk-quick-last")).toHaveText("Last launched: [chat] Ship pixel-perfect kit")
 
       // Command Palette filter & trigger
       yield* play.type(Locator.testId("dk-palette-input"), "artifact")
@@ -116,10 +145,10 @@ describe("Root viewport scroll fix & Desktop Kit UI", () => {
       yield* play.expect(Locator.text("Allowed once")).toExist()
       yield* play.click(Locator.testId("dk-approval-reset"))
       yield* play.expect(Locator.testId("dk-approve-session")).toExist()
-      yield* play.click(Locator.testId("dk-question-opt-neutral"))
-      yield* play.expect(Locator.testId("dk-question-opt-neutral")).toHaveAttribute("data-picked", "true")
+      yield* play.click(Locator.testId("dk-question-opt-warm"))
+      yield* play.expect(Locator.testId("dk-question-opt-warm")).toHaveAttribute("data-picked", "true")
 
-      // MCP Server Manager: toggle existing & add new server
+      // MCP Server Manager: switch toggle & add new server
       yield* play.expect(Locator.testId("dk-mcp-count")).toHaveText("2 / 3 active")
       yield* play.click(Locator.testId("dk-mcp-toggle-mcp-fs"))
       yield* play.expect(Locator.testId("dk-mcp-count")).toHaveText("1 / 3 active")

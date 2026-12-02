@@ -1,5 +1,6 @@
 import type { Html } from "effect/ui/html"
 import { Icon } from "../Icon.ts"
+import { DesktopButton, DesktopDiffIndicator } from "./DesktopPrimitives.ts"
 
 export type DesktopArtifactViewMode = "preview" | "diff" | "raw"
 
@@ -100,10 +101,10 @@ export const DesktopArtifactPane = <Msg>(
   const rawLines = current.code.split("\n")
 
   return h.section
-    .class("dk-artifact")
+    .class("dk-epitaxy-pane")
     .attrs({ "data-testid": "dk-artifact-pane", "data-view-mode": options.viewMode })
     .children(
-      h.header.class("dk-artifact-header").children(
+      h.header.class("dk-pane-strip").children(
         h.div.class("flex items-center gap-2 min-w-0").children(
           Icon(h, { name: "file-code", size: 15 }),
           h.div.class("min-w-0").children(
@@ -115,7 +116,7 @@ export const DesktopArtifactPane = <Msg>(
         ),
         h.div.class("flex flex-wrap items-center gap-2").children(
           h.select
-            .class("dk-artifact-select dk-focus-ring")
+            .class("dk-select dk-focus-ring")
             .attrs({
               "aria-label": "Artifact version",
               "data-testid": "dk-artifact-version-select"
@@ -129,10 +130,7 @@ export const DesktopArtifactPane = <Msg>(
               options.versions.map((v) =>
                 h.option
                   .key(`ver-${v.version}`)
-                  .attrs({
-                    value: String(v.version),
-                    selected: v.version === current.version ? "" : undefined
-                  })
+                  .attrs({ value: String(v.version) })
                   .children(`v${v.version} — ${v.label}`)
               )
             ),
@@ -143,7 +141,7 @@ export const DesktopArtifactPane = <Msg>(
               VIEW_MODES.map((m) =>
                 h.button
                   .key(`art-mode-${m.id}`)
-                  .class("dk-segmented-btn dk-focus-ring")
+                  .class("dk-focus-ring")
                   .attrs({
                     type: "button",
                     role: "radio",
@@ -154,45 +152,52 @@ export const DesktopArtifactPane = <Msg>(
                   .children(m.label)
               )
             ),
-          h.button
-            .class("dk-btn dk-focus-ring")
-            .attrs({ type: "button", "data-testid": "dk-artifact-copy" })
-            .on("click", () => options.onCopy())
-            .children(
+          DesktopButton(h, {
+            variant: "secondary",
+            size: "sm",
+            testId: "dk-artifact-copy",
+            onClick: options.onCopy,
+            children: [
               Icon(h, { name: options.copied ? "check" : "copy", size: 12 }),
               h.span(options.copied ? "Copied" : "Copy")
-            ),
-          h.button
-            .class("dk-btn dk-focus-ring")
-            .attrs({ type: "button", "data-testid": "dk-artifact-save" })
-            .on("click", () => options.onSave())
-            .children(
+            ]
+          }),
+          DesktopButton(h, {
+            variant: "secondary",
+            size: "sm",
+            testId: "dk-artifact-save",
+            onClick: options.onSave,
+            children: [
               Icon(h, { name: options.saved ? "check" : "save", size: 12 }),
               h.span(options.saved ? "Saved" : "Save")
-            ),
+            ]
+          }),
           options.onClose !== undefined
-            ? h.button
-                .key("art-close")
-                .class("dk-btn dk-btn-ghost dk-btn-icon dk-focus-ring")
-                .attrs({ type: "button", "aria-label": "Close artifact", "data-testid": "dk-artifact-close" })
-                .on("click", () => options.onClose!())
-                .children(Icon(h, { name: "x", size: 14 }))
+            ? DesktopButton(h, {
+                variant: "ghost",
+                size: "sm",
+                iconOnly: true,
+                ariaLabel: "Close artifact",
+                testId: "dk-artifact-close",
+                onClick: options.onClose,
+                children: Icon(h, { name: "x", size: 14 })
+              })
             : null
         )
       ),
-      h.div.class("dk-artifact-body").children(
+      h.div.children(
         options.viewMode === "preview"
-          ? h.div.key("art-preview").class("dk-artifact-preview-stage").children(
+          ? h.div.key("art-preview").class("p-5 flex flex-col gap-3").children(
               h.div.class("flex items-center justify-between gap-2").children(
-                h.span.class("dk-pill dk-pill-accent").children(`Live Preview · v${current.version}`),
+                h.span.class("dk-badge dk-badge--accent").children(`Live Preview · v${current.version}`),
                 h.span.class("text-[11px] opacity-65").children(current.timestamp)
               ),
-              h.div.class("dk-mcp-card").children(
+              h.div.class("dk-surface-card flex flex-col gap-2").children(
                 h.div.class("text-sm font-semibold").children(current.label),
                 h.p.class("text-xs opacity-80").children(current.previewSummary),
                 h.div.class("flex flex-wrap gap-1.5 pt-1").children(
                   current.previewHighlights.map((item, idx) =>
-                    h.span.key(`hl-${idx}`).class("dk-pill dk-pill-success").children(item)
+                    h.span.key(`hl-${idx}`).class("dk-badge dk-badge--success").children(item)
                   )
                 )
               )
@@ -205,10 +210,7 @@ export const DesktopArtifactPane = <Msg>(
                       ? `Initial revision v${current.version}`
                       : `Comparing v${previous.version} → v${current.version}`
                   ),
-                  h.span.class("inline-flex items-center gap-2").children(
-                    h.span.class("dk-pill dk-pill-success").children(`+${diff.added}`),
-                    h.span.class("dk-pill dk-pill-danger").children(`-${diff.removed}`)
-                  )
+                  DesktopDiffIndicator(h, diff.added, diff.removed, "dk-artifact-diff-stats")
                 ),
                 h.div.class("dk-diff-table").attrs({ "data-testid": "dk-artifact-diff-table" }).children(
                   diff.lines.map((line, idx) =>

@@ -6,18 +6,25 @@ import {
   Button,
   ButtonLink,
   Card,
+  DesktopActivityDots,
   DesktopApprovalDock,
   DesktopArtifactPane,
+  DesktopAssistantTurn,
+  DesktopBanner,
+  DesktopButton,
   DesktopCommandPalette,
+  DesktopComposerDock,
+  DesktopDiffIndicator,
   DesktopFindBar,
   DesktopFrame,
   DesktopMcpPanel,
   DesktopModeSegmented,
   DesktopQuickEntry,
+  DesktopSwitch,
   DesktopThinkingDisclosure,
   DesktopToolCallDisclosure,
+  DesktopUsageMeter,
   DesktopUserBubble,
-  DesktopAssistantTurn,
   DesktopWorkingMark,
   Icon,
   OAComposer,
@@ -49,7 +56,7 @@ export const UiDesktopKitPageEvents = UiSchema.TaggedEnum({
 export type UiDesktopKitPageEvents = typeof UiDesktopKitPageEvents.Type
 
 const DesktopModeSchema = Schema.Literals(["chat", "cowork", "code"])
-const DesktopPaletteSchema = Schema.Literals(["warm", "neutral"])
+const DesktopPaletteSchema = Schema.Literals(["ion", "warm"])
 const DesktopDensitySchema = Schema.Literals(["compact", "default", "comfortable"])
 const ArtifactViewModeSchema = Schema.Literals(["preview", "diff", "raw"])
 const FeedbackVoteSchema = Schema.Literals(["none", "up", "down"])
@@ -62,7 +69,18 @@ const ThreadRowSchema = Schema.Struct({
   title: Schema.String,
   group: Schema.Literals(["Today", "Yesterday", "Previous 7 days"]),
   mode: DesktopModeSchema,
-  projectId: Schema.optional(Schema.String)
+  projectId: Schema.optional(Schema.String),
+  repoName: Schema.optional(Schema.String),
+  unread: Schema.optional(Schema.Boolean),
+  running: Schema.optional(Schema.Boolean),
+  diffAdded: Schema.optional(Schema.Number),
+  diffRemoved: Schema.optional(Schema.Number)
+})
+
+const DockAttachmentSchema = Schema.Struct({
+  id: Schema.String,
+  label: Schema.String,
+  kind: Schema.Literals(["file", "image"])
 })
 
 const McpServerRowSchema = Schema.Struct({
@@ -78,6 +96,7 @@ const McpServerRowSchema = Schema.Struct({
 const UiDesktopKitPageModel = Schema.Struct({
   palette: DesktopPaletteSchema,
   density: DesktopDensitySchema,
+  windowActive: Schema.Boolean,
   sidebarCollapsed: Schema.Boolean,
   mode: DesktopModeSchema,
   activeProjectId: Schema.NullOr(Schema.String),
@@ -85,12 +104,17 @@ const UiDesktopKitPageModel = Schema.Struct({
   activeThreadId: Schema.NullOr(Schema.String),
   showArtifactInFrame: Schema.Boolean,
   frameLastPrompt: Schema.NullOr(Schema.String),
+  dockQueuedTurn: Schema.NullOr(Schema.String),
+  dockQuoteText: Schema.NullOr(Schema.String),
+  dockAttachments: Schema.Array(DockAttachmentSchema),
   thinkingOpen: Schema.Boolean,
   thinkingStreaming: Schema.Boolean,
   toolOpen: Schema.Boolean,
   msgCopied: Schema.Boolean,
   msgVote: FeedbackVoteSchema,
   msgRetryCount: Schema.Number,
+  demoSwitchA: Schema.Boolean,
+  demoSwitchB: Schema.Boolean,
   artifactVersion: Schema.Number,
   artifactViewMode: ArtifactViewModeSchema,
   artifactCopied: Schema.Boolean,
@@ -116,6 +140,7 @@ const UiDesktopKitPageMessage = UiSchema.TaggedEnum({
   ClickedToggleTheme: {},
   ChangedPalette: { palette: DesktopPaletteSchema },
   ChangedDensity: { density: DesktopDensitySchema },
+  ToggledWindowActive: { checked: Schema.Boolean },
   ToggledSidebar: {},
   ChangedMode: { mode: DesktopModeSchema },
   ClickedNewChat: {},
@@ -125,12 +150,17 @@ const UiDesktopKitPageMessage = UiSchema.TaggedEnum({
   PickedStarter: { title: Schema.String, prompt: Schema.String, mode: DesktopModeSchema },
   ToggledArtifactInFrame: {},
   FrameComposerSubmitted: { prompt: Schema.String },
+  DismissedDockQueued: {},
+  DismissedDockQuote: {},
+  RemovedDockAttachment: { id: Schema.String },
   ToggledThinking: {},
   ToggledThinkingStreaming: { checked: Schema.Boolean },
   ToggledToolCall: {},
   CopiedMessage: {},
   RetriedMessage: {},
   VotedMessage: { vote: FeedbackVoteSchema },
+  ToggledDemoSwitchA: {},
+  ToggledDemoSwitchB: {},
   SelectedArtifactVersion: { version: Schema.Number },
   ChangedArtifactViewMode: { mode: ArtifactViewModeSchema },
   CopiedArtifact: {},
@@ -158,40 +188,55 @@ const UiDesktopKitPageMessage = UiSchema.TaggedEnum({
 })
 
 const DEMO_PROJECTS: ReadonlyArray<DesktopProjectItem> = [
-  { id: "oa-web", name: "openagents/web", color: "#c96442" },
-  { id: "psionic", name: "psionic/kernels", color: "#2a7d56" },
-  { id: "coax", name: "coax/compiler", color: "#2d6bc4" }
+  { id: "oa-web", name: "openagents/web", color: "#257de0" },
+  { id: "psionic", name: "psionic/kernels", color: "#10a122" },
+  { id: "coax", name: "coax/compiler", color: "#785ee8" }
 ]
 
 const INITIAL_THREADS: ReadonlyArray<DesktopThreadItem> = [
   {
     id: "t-scroll",
-    title: "Fix root viewport wheel scroll lock",
+    title: "Exact decompiled CSS token & hairline port",
     group: "Today",
     mode: "code",
-    projectId: "oa-web"
+    projectId: "oa-web",
+    repoName: "openagents/apps/web",
+    running: true,
+    diffAdded: 214,
+    diffRemoved: 38
   },
   {
     id: "t-composer",
-    title: "ProseMirror headless editor port",
+    title: "ProseMirror headless editor & dock chin",
     group: "Today",
     mode: "code",
-    projectId: "oa-web"
+    projectId: "oa-web",
+    repoName: "openagents/apps/web",
+    unread: true,
+    diffAdded: 86,
+    diffRemoved: 12
   },
   {
     id: "t-cowork",
-    title: "Release notes & milestone checklist",
+    title: "Release checklist & workspace audit",
     group: "Yesterday",
     mode: "cowork",
-    projectId: "coax"
+    projectId: "coax",
+    repoName: "openagents/coax"
   },
   {
     id: "t-metal",
     title: "FlashAttention Metal tile benchmark",
     group: "Previous 7 days",
     mode: "chat",
-    projectId: "psionic"
+    projectId: "psionic",
+    repoName: "openagents/psionic"
   }
+]
+
+const INITIAL_ATTACHMENTS = [
+  { id: "att-css", label: "desktop-kit.css", kind: "file" as const },
+  { id: "att-frame", label: "DesktopFrame.ts", kind: "file" as const }
 ]
 
 const DEMO_STARTERS: ReadonlyArray<DesktopStarterPrompt> = [
@@ -228,84 +273,81 @@ const DEMO_STARTERS: ReadonlyArray<DesktopStarterPrompt> = [
 const ARTIFACT_VERSIONS: ReadonlyArray<DesktopArtifactVersion> = [
   {
     version: 1,
-    label: "Initial root scroll rules",
+    label: "Approximate prototype palette",
     timestamp: "10:14 AM",
-    previewSummary: "Original stylesheet trapped mouse wheel gestures inside body via overflow-x: hidden + overscroll-behavior: none.",
-    previewHighlights: ["html/body competing scrollers", "wheel delta trapped"],
+    previewSummary: "Original prototype used flat docked sidebar, approximate hexes, and heavy terracotta fills on every button.",
+    previewHighlights: ["Flat docked sidebar", "Single border width", "Uniform hover timing"],
     code: [
-      "@layer base {",
-      "  html,",
-      "  :host {",
-      "    overflow-x: hidden;",
-      "    max-width: 100%;",
-      "  }",
-      "  body {",
-      "    overflow-x: hidden;",
-      "    overscroll-behavior: none;",
-      "  }",
+      ".dk-surface {",
+      "  --dk-bg-sidebar: #f4f2ec;",
+      "  --dk-accent: #c96442;",
+      "  --dk-hairline: 1px;",
+      "}",
+      ".dk-sidebar {",
+      "  width: 252px;",
+      "  border-right: 1px solid var(--dk-border-subtle);",
       "}"
     ].join("\n")
   },
   {
     version: 2,
-    label: "Switch to overflow-x: clip",
-    timestamp: "10:21 AM",
-    previewSummary: "Replaces overflow-x: hidden with clip so body never becomes a non-viewport scroll container, unlocking native wheel scrolling.",
-    previewHighlights: ["overflow-x: clip", "Single viewport scroller", "Zero horizontal drift"],
+    label: "Verbatim 35-step gray & floating inset sidebar",
+    timestamp: "1:36 PM",
+    previewSummary: "Ports exact 35-step --gray-0..900 scale, CSS Color 5 relative alpha, floating 8px-inset sidebar card, and blue feathered focus halos.",
+    previewHighlights: ["35-step gray ramp", "8px floating inset sidebar", "5-stop blue focus halo", "0.5px / 0.333px hairlines"],
     code: [
-      "@layer base {",
-      "  html,",
-      "  :host {",
-      "    overflow-x: clip;",
-      "    max-width: 100%;",
-      "    overscroll-behavior: none;",
-      "  }",
-      "  body {",
-      "    overflow-x: clip;",
-      "    max-width: 100%;",
-      "  }",
+      ".dk-surface {",
+      "  --dk-gray-0: #ffffff;",
+      "  --dk-gray-900: #0b0b0b;",
+      "  --dk-alpha-2: hsl(from var(--dk-neutral-900) h s l / 10%);",
+      "  --dk-fill-accent: #257de0;",
+      "  --dk-ring-hairline: 0.5px;",
+      "}",
+      ".dk-dframe-sidebar {",
+      "  position: absolute;",
+      "  inset-block: 8px;",
+      "  inset-inline-start: 8px;",
+      "  width: 276px;",
+      "  border-radius: 8px;",
+      "  box-shadow: var(--dk-df-shadow-card);",
       "}"
     ].join("\n")
   },
   {
     version: 3,
-    label: "Add Retina hairline & density tokens",
-    timestamp: "10:38 AM",
-    previewSummary: "Adds Desktop Kit elevation, 0.5px/0.333px Retina hairline scaling, and --dk-rem-scale compact/default/comfortable density.",
-    previewHighlights: ["Retina 0.5px hairlines", "Double-ring panels", "Density scale"],
+    label: "Add asymmetric hover & window-inactive dimming",
+    timestamp: "1:44 PM",
+    previewSummary: "Adds exact 100ms-delayed 120ms MessageActions entrance + 60ms crisp exit, .df-fade-truncate alpha masks, and native background-window dimming.",
+    previewHighlights: ["100ms in / 60ms out reveal", ".df-fade-truncate mask", "Window-inactive ink dimming"],
     code: [
-      "@layer base {",
-      "  html,",
-      "  :host {",
-      "    overflow-x: clip;",
-      "    max-width: 100%;",
-      "    overscroll-behavior: none;",
-      "  }",
-      "  body {",
-      "    overflow-x: clip;",
-      "    max-width: 100%;",
-      "  }",
+      ".dk-msg-actions {",
+      "  opacity: 0;",
+      "  transition: opacity 60ms cubic-bezier(.32, .72, 0, 1) 0s;",
       "}",
-      "@media (min-resolution: 2dppx) {",
-      "  .dk-surface { --dk-hairline: 0.5px; }",
+      ".dk-message-row:hover .dk-msg-actions {",
+      "  opacity: 1;",
+      "  transition: opacity .12s cubic-bezier(.32, .72, 0, 1) .1s;",
+      "}",
+      ".dk-fade-truncate {",
+      "  mask-image: linear-gradient(90deg, #000 calc(100% - 12px), #0000);",
       "}"
     ].join("\n")
   }
 ]
 
 const COMMAND_PALETTE_ITEMS: ReadonlyArray<DesktopCommandItem> = [
-  { id: "new-chat", group: "Actions", label: "New conversation", shortcut: "⌘N", icon: "plus" },
-  { id: "toggle-sidebar", group: "Actions", label: "Toggle sidebar", shortcut: "⌘B", icon: "panel-left" },
+  { id: "new-chat", group: "Actions", label: "New conversation", shortcut: "⌘N", icon: "square-pen" },
+  { id: "toggle-sidebar", group: "Actions", label: "Toggle floating sidebar", shortcut: "⌘B", icon: "panel-left" },
   { id: "open-artifact", group: "Actions", label: "Toggle artifact split pane", shortcut: "⌘\\", icon: "columns" },
   { id: "switch-code", group: "Actions", label: "Switch to Code mode", shortcut: "⌘3", icon: "code" },
-  { id: "thread-scroll", group: "Threads", label: "Fix root viewport wheel scroll lock", subtitle: "Today · Code", icon: "message-square" },
-  { id: "thread-composer", group: "Threads", label: "ProseMirror headless editor port", subtitle: "Today · Code", icon: "message-square" },
-  { id: "outline-tokens", group: "Outline", label: "1. Elevation, Hairlines & Focus Halos", icon: "palette" },
-  { id: "outline-mcp", group: "Outline", label: "5. MCP Server Registry Panel", icon: "terminal" }
+  { id: "thread-scroll", group: "Threads", label: "Exact decompiled CSS token & hairline port", subtitle: "Today · Code", icon: "git-branch" },
+  { id: "thread-composer", group: "Threads", label: "ProseMirror headless editor & dock chin", subtitle: "Today · Code", icon: "git-branch" },
+  { id: "outline-tokens", group: "Outline", label: "01 · Floating Inset Frame & Pill Switcher", icon: "monitor" },
+  { id: "outline-primitives", group: "Outline", label: "02 · Atomic Controls, Banners & Meters", icon: "sliders" }
 ]
 
 const FIND_SAMPLE_TEXT =
-  "Desktop Kit renders crisp Retina hairlines, double-ring elevation panels, smooth grid-template-rows disclosures, and asymmetric hover-reveal message actions. Every Desktop Kit control is built in pure effect/ui with keyboard navigation and zero React runtime overhead."
+  "Desktop Kit renders 35-step neutral ramps, Retina 0.5px hairlines, floating 8px-inset sidebar cards, 100ms-delayed asymmetric hover-reveal message actions, and fluid right-stop prose. Every Desktop Kit primitive is built in pure effect/ui with zero React overhead."
 
 const INITIAL_MCP_SERVERS: ReadonlyArray<DesktopMcpServerItem> = [
   {
@@ -339,19 +381,19 @@ const INITIAL_MCP_SERVERS: ReadonlyArray<DesktopMcpServerItem> = [
 
 const DEMO_QUESTION_OPTIONS = [
   {
-    id: "warm",
-    label: "Warm Editorial Paper",
-    hint: "Parchment light / warm charcoal dark surfaces with terracotta accent."
+    id: "ion",
+    label: "Ion 35-Step Surface Scale (Default)",
+    hint: "Floating 8px-inset sidebar card, #191919/#1f1f1f dark micro-steps, blue #257de0 focus halos."
   },
   {
-    id: "neutral",
-    label: "OpenAgents Monochrome",
-    hint: "Crisp neutral surfaces tuned for high-contrast code and diff review."
+    id: "warm",
+    label: "Warm Paper Editorial Palette",
+    hint: "Verbatim HSL warm parchment (#FAF9F5 / #F5F4ED) and warm charcoal (#262624 / #1F1E1D)."
   },
   {
     id: "adaptive",
     label: "Follow Workspace Mode",
-    hint: "Warm palette in Chat/Cowork, monochrome precision in Code mode."
+    hint: "Warm Paper in Chat/Cowork, Ion precision surfaces in Code mode."
   }
 ] as const
 
@@ -378,8 +420,9 @@ export const UiDesktopKitPage = Html.component({
   restore: false
 }).make({
   init: () => ({
-    palette: "warm" as const,
+    palette: "ion" as const,
     density: "default" as const,
+    windowActive: true,
     sidebarCollapsed: false,
     mode: "code" as const,
     activeProjectId: null,
@@ -387,12 +430,17 @@ export const UiDesktopKitPage = Html.component({
     activeThreadId: "t-scroll",
     showArtifactInFrame: true,
     frameLastPrompt: null,
+    dockQueuedTurn: "Run pnpm check:ui and capture light/dark screenshots",
+    dockQuoteText: "box-shadow: inset 0 0 0 var(--dk-ring-inner) var(--dk-ring-color), var(--dk-shadow-popover);",
+    dockAttachments: INITIAL_ATTACHMENTS,
     thinkingOpen: true,
     thinkingStreaming: false,
     toolOpen: true,
     msgCopied: false,
     msgVote: "none" as const,
     msgRetryCount: 0,
+    demoSwitchA: true,
+    demoSwitchB: false,
     artifactVersion: 2,
     artifactViewMode: "diff" as const,
     artifactCopied: false,
@@ -406,7 +454,7 @@ export const UiDesktopKitPage = Html.component({
     findQuery: "Desktop Kit",
     findIndex: 0,
     approvalDecision: "pending" as const,
-    pickedQuestionId: "warm",
+    pickedQuestionId: "ion",
     mcpServers: INITIAL_MCP_SERVERS,
     mcpShowAddForm: false,
     mcpDraftName: "",
@@ -417,6 +465,7 @@ export const UiDesktopKitPage = Html.component({
     ClickedToggleTheme: ($) => $.emit(UiDesktopKitPageEvents.RequestedToggleTheme()),
     ChangedPalette: ($, { palette }) => $.evolve({ palette }),
     ChangedDensity: ($, { density }) => $.evolve({ density }),
+    ToggledWindowActive: ($, { checked }) => $.evolve({ windowActive: checked }),
     ToggledSidebar: ($) => $.evolve({ sidebarCollapsed: !$.model.sidebarCollapsed }),
     ChangedMode: ($, { mode }) => $.evolve({ mode }),
     ClickedNewChat: ($) => $.evolve({ activeThreadId: null, frameLastPrompt: null }),
@@ -432,7 +481,8 @@ export const UiDesktopKitPage = Html.component({
       const remaining = $.model.threads.filter((t) => t.id !== threadId)
       return $.evolve({
         threads: remaining,
-        activeThreadId: $.model.activeThreadId === threadId ? (remaining[0]?.id ?? null) : $.model.activeThreadId
+        activeThreadId:
+          $.model.activeThreadId === threadId ? (remaining[0]?.id ?? null) : $.model.activeThreadId
       })
     },
     PickedStarter: ($, { title, prompt, mode }) => {
@@ -441,7 +491,7 @@ export const UiDesktopKitPage = Html.component({
         mode,
         activeThreadId: id,
         frameLastPrompt: prompt,
-        threads: [{ id, title, group: "Today" as const, mode }, ...$.model.threads]
+        threads: [{ id, title, group: "Today" as const, mode, repoName: "openagents/apps/web" }, ...$.model.threads]
       })
     },
     ToggledArtifactInFrame: ($) => $.evolve({ showArtifactInFrame: !$.model.showArtifactInFrame }),
@@ -457,18 +507,25 @@ export const UiDesktopKitPage = Html.component({
             id,
             title: trimmed.length > 42 ? `${trimmed.slice(0, 42)}…` : trimmed,
             group: "Today" as const,
-            mode: $.model.mode
+            mode: $.model.mode,
+            repoName: "openagents/apps/web"
           },
           ...$.model.threads
         ]
       })
     },
+    DismissedDockQueued: ($) => $.evolve({ dockQueuedTurn: null }),
+    DismissedDockQuote: ($) => $.evolve({ dockQuoteText: null }),
+    RemovedDockAttachment: ($, { id }) =>
+      $.evolve({ dockAttachments: $.model.dockAttachments.filter((a) => a.id !== id) }),
     ToggledThinking: ($) => $.evolve({ thinkingOpen: !$.model.thinkingOpen }),
     ToggledThinkingStreaming: ($, { checked }) => $.evolve({ thinkingStreaming: checked }),
     ToggledToolCall: ($) => $.evolve({ toolOpen: !$.model.toolOpen }),
     CopiedMessage: ($) => $.evolve({ msgCopied: !$.model.msgCopied }),
     RetriedMessage: ($) => $.evolve({ msgRetryCount: $.model.msgRetryCount + 1 }),
     VotedMessage: ($, { vote }) => $.evolve({ msgVote: vote }),
+    ToggledDemoSwitchA: ($) => $.evolve({ demoSwitchA: !$.model.demoSwitchA }),
+    ToggledDemoSwitchB: ($) => $.evolve({ demoSwitchB: !$.model.demoSwitchB }),
     SelectedArtifactVersion: ($, { version }) =>
       $.evolve({ artifactVersion: version, artifactCopied: false, artifactSaved: false }),
     ChangedArtifactViewMode: ($, { mode }) => $.evolve({ artifactViewMode: mode }),
@@ -556,17 +613,17 @@ export const UiDesktopKitPage = Html.component({
       .attrs({ "data-testid": "ui-desktop-kit-page" })
       .class("mx-auto w-full max-w-6xl flex-1 space-y-6 px-4 py-8")
       .children(
-        // Hero Header + Cross-Navigation
+        // Hero Header
         h.div.class("flex flex-wrap items-center justify-between gap-4 border-b border-default pb-6").children(
           h.div.children(
             h.div.class("mb-2 flex flex-wrap items-center gap-2").children(
               Badge(h, { color: "info", variant: "soft", pill: true, children: "Desktop Kit" }),
-              Badge(h, { color: "success", variant: "outline", pill: true, children: "Pure Effect UI" }),
-              Badge(h, { color: "secondary", variant: "outline", pill: true, children: "Zero React" })
+              Badge(h, { color: "success", variant: "outline", pill: true, children: "Decompiled CSS Spec" }),
+              Badge(h, { color: "secondary", variant: "outline", pill: true, children: "Pure Effect UI" })
             ),
             h.h1.class("heading-xl text-primary").children("OpenAgents Desktop Kit"),
             h.p.class("mt-1 max-w-2xl text-sm text-secondary").children(
-              "Direct clean-room Effect UI port of desktop shell primitives: collapsible sidebar, Chat / Cowork / Code switcher, fluid-measure turns, thinking & tool disclosures, versioned artifact diff pane, Spotlight quick entry, command palette, find bar, approval dock, and MCP manager."
+              "Pixel-accurate pure Effect UI port of the decompiled desktop CSS system: 35-step gray ramp, CSS Color 5 relative alpha, floating 8px-inset sidebar card, full-pill Chat/Cowork/Code switcher, 100ms-delayed asymmetric hover actions, borderless TurnStatus steps, ChatComposerDock + Chin, and Epitaxy FileDiff workbench."
             )
           ),
           h.div.class("flex flex-wrap items-center gap-2").children(
@@ -595,7 +652,7 @@ export const UiDesktopKitPage = Html.component({
           )
         ),
 
-        // Live Token & Density Controls Bar
+        // Live Token, Density & Window-Focus Controls Bar
         Card(h, { elevation: "secondary", className: "p-4" }).children(
           h.div.class("flex flex-wrap items-center justify-between gap-4").children(
             h.div.class("flex flex-wrap items-center gap-4").children(
@@ -608,11 +665,11 @@ export const UiDesktopKitPage = Html.component({
                   ariaLabel: "Desktop kit palette",
                   testId: "dk-palette-control",
                   options: [
-                    { value: "warm", label: "Warm Paper" },
-                    { value: "neutral", label: "Monochrome" }
+                    { value: "ion", label: "Ion (35-Step)" },
+                    { value: "warm", label: "Warm Paper" }
                   ],
                   onChange: (value) =>
-                    value === "warm" || value === "neutral"
+                    value === "ion" || value === "warm"
                       ? UiDesktopKitPageMessage.ChangedPalette({ palette: value })
                       : undefined
                 })
@@ -637,11 +694,13 @@ export const UiDesktopKitPage = Html.component({
                 })
               )
             ),
-            h.div.class("flex flex-wrap items-center gap-2 text-xs text-secondary").children(
-              Badge(h, { color: "secondary", variant: "soft", size: "sm", children: "Retina 0.5px hairlines" }),
-              Badge(h, { color: "secondary", variant: "soft", size: "sm", children: "Double-ring panels" }),
-              Badge(h, { color: "secondary", variant: "soft", size: "sm", children: "Feathered focus ring" })
-            )
+            Switch(h, {
+              checked: model.windowActive,
+              label: "Window active",
+              testId: "dk-window-active-toggle",
+              onCheckedChange: (checked) =>
+                UiDesktopKitPageMessage.ToggledWindowActive({ checked })
+            })
           )
         ),
 
@@ -652,16 +711,17 @@ export const UiDesktopKitPage = Html.component({
             "data-dk-theme": theme,
             "data-dk-palette": model.palette,
             "data-dk-density": model.density,
+            "data-window-active": model.windowActive ? "true" : "false",
             "data-testid": "dk-surface"
           })
           .children(
-            // 1. Desktop Frame + Sidebar + Mode Switcher + Embedded OAComposer
+            // 01. Desktop Frame + Floating Inset Sidebar + Pill Mode Switcher + ChatComposerDock
             Card(h, { elevation: "secondary", className: "p-5" }).children(
               SectionHeader(
                 h,
-                "01 · Shell & Navigation",
-                "Desktop Frame, Collapsible Sidebar & Mode Switcher",
-                "Try collapsing the sidebar, filtering by project swatch, switching Chat / Cowork / Code modes, clicking New chat to see the Starter Grid, or submitting a prompt through the embedded OAComposer."
+                "01 · Shell & Transcript",
+                "Floating Inset Sidebar, Pill Mode Switcher, TurnStatus & Composer Dock",
+                "Floating 8px-inset sidebar card collapses into a top-left inline cluster beside traffic lights. Switch Code ↔ Chat/Cowork to see repo-grouped trees with blue unread dots and staggered 3-dot activity indicators."
               ),
               DesktopFrame(h, {
                 mode: model.mode,
@@ -694,51 +754,57 @@ export const UiDesktopKitPage = Html.component({
                     ? h.div.class("dk-thread").children(
                         DesktopUserBubble(h, {
                           id: "frame-user",
-                          attachmentLabel: "web/src/styles/base.css",
+                          attachmentLabel: "packages/ui/styles/desktop-kit.css",
                           text:
                             model.frameLastPrompt ??
-                            `In "${activeThread.title}", why did wheel scrolling freeze on /ui and how do we prevent body from becoming a competing scroll container?`
+                            `In "${activeThread.title}", port the exact 35-step gray ramp, floating 8px-inset sidebar card, and 100ms-delayed hover message actions from the decompiled CSS.`
                         }),
                         DesktopAssistantTurn(h, {
                           id: "frame-asst",
                           children: [
-                            DesktopThinkingDisclosure(h, {
-                              id: "frame-think",
-                              summary: model.thinkingStreaming
-                                ? "Inspecting root viewport scroll containers..."
-                                : "Thought for 1.8s · 2 CSS rules checked",
-                              content:
-                                "1. Computed styles show html (clientH: 713, scrollH: 3934) and body (clientH: 3934, scrollH: 3934) both set overflow-x: hidden.\n2. Per CSS Overflow spec, setting overflow-x: hidden forces overflow-y to compute to auto, turning body into a scroll container.\n3. Combined with body { overscroll-behavior: none }, wheel events are trapped inside body and cannot chain to html.",
-                              open: model.thinkingOpen,
-                              streaming: model.thinkingStreaming,
-                              onToggle: () => UiDesktopKitPageMessage.ToggledThinking()
-                            }),
-                            DesktopToolCallDisclosure(h, {
-                              id: "frame-tool",
-                              name: "edit_file",
-                              summary: "web/src/styles/base.css & globals.css",
-                              status: "done",
-                              durationMs: 42,
-                              inputJson: JSON.stringify(
-                                {
-                                  path: "web/src/styles/base.css",
-                                  change: "overflow-x: hidden -> overflow-x: clip"
-                                },
-                                null,
-                                2
-                              ),
-                              outputText: "Updated html, :host and body to overflow-x: clip; removed body overscroll-behavior: none.",
-                              open: model.toolOpen,
-                              onToggle: () => UiDesktopKitPageMessage.ToggledToolCall()
-                            }),
-                            h.div.class("dk-assistant-prose").children(
-                              "Replacing ",
-                              h.code("overflow-x: hidden"),
-                              " with ",
-                              h.code("overflow-x: clip"),
-                              " prevents the browser from turning ",
-                              h.code("body"),
-                              " into a secondary scroll container, while keeping horizontal overflow strictly clipped. Notice the fluid right-stop measure and asymmetric hover-reveal action bar below."
+                            h.div.key("turn-status-stack").class("dk-turn-status").children(
+                              DesktopThinkingDisclosure(h, {
+                                id: "frame-think",
+                                summary: model.thinkingStreaming
+                                  ? "Extracting verbatim surface tokens and dframe shadow stacks..."
+                                  : "Thought for 2.1s · Verified 35 gray micro-steps & 6 keyframes",
+                                content:
+                                  "1. Extracted exact --gray-0..900 micro-steps, CSS Color 5 relative alpha scale, and 0.5px/0.333px Retina hairline math.\n2. Replaced flat docked sidebar with floating 8px-inset card (border-radius: 8px, --df-shadow-card) + collapsed inline top-left cluster.\n3. Applied 100ms entrance delay / 60ms crisp exit on MessageActions and borderless TurnStatus timeline steps.",
+                                open: model.thinkingOpen,
+                                streaming: model.thinkingStreaming,
+                                onToggle: () => UiDesktopKitPageMessage.ToggledThinking()
+                              }),
+                              DesktopToolCallDisclosure(h, {
+                                id: "frame-tool",
+                                name: "write_file",
+                                summary: "packages/ui/styles/desktop-kit.css",
+                                status: "done",
+                                durationMs: 38,
+                                diffAdded: 214,
+                                diffRemoved: 38,
+                                inputJson: JSON.stringify(
+                                  {
+                                    path: "packages/ui/styles/desktop-kit.css",
+                                    tokens: ["35-step gray", "alpha-0..7", "df-shadow-card", "focus-halo-steps"]
+                                  },
+                                  null,
+                                  2
+                                ),
+                                outputText: "Wrote verbatim token ramp, floating inset sidebar geometry, and asymmetric hover states.",
+                                open: model.toolOpen,
+                                onToggle: () => UiDesktopKitPageMessage.ToggledToolCall()
+                              })
+                            ),
+                            h.div.class("dk-response-prose").children(
+                              "Ported the exact ",
+                              h.code("35-step gray ramp"),
+                              ", floating ",
+                              h.code("8px"),
+                              "-inset sidebar card, full-pill ",
+                              h.code("Chat / Cowork / Code"),
+                              " switcher, fluid right-stop measure ",
+                              h.code("clamp(0px, (100% - 384px) * 0.175, 56px)"),
+                              ", and asymmetric hover-reveal action bar below."
                             )
                           ],
                           actions: {
@@ -748,8 +814,8 @@ export const UiDesktopKitPage = Html.component({
                             meta:
                               model.msgRetryCount > 0
                                 ? `Retries: ${model.msgRetryCount}`
-                                : "2.1k tokens · 1.8s",
-                            pinned: true,
+                                : "2.4k tok · 2.1s",
+                            alwaysVisible: true,
                             onCopy: () => UiDesktopKitPageMessage.CopiedMessage(),
                             onRetry: () => UiDesktopKitPageMessage.RetriedMessage(),
                             onVote: (vote: DesktopFeedbackVote) =>
@@ -758,28 +824,41 @@ export const UiDesktopKitPage = Html.component({
                         })
                       )
                     : null,
-                composerSlot: OAComposer(h, {
-                  key: "dk-embedded-composer",
-                  props: {
-                    placeholder:
-                      model.mode === "code"
-                        ? "Send a code prompt inside Desktop Frame..."
-                        : model.mode === "cowork"
-                          ? "Coordinate a cowork task..."
-                          : "Reply in Desktop Frame...",
-                    running: false,
-                    editorEngine: "textarea",
-                    controlSize: "xs",
-                    compactNotch: false,
-                    showContextStrip: false,
-                    environmentLabel: "openagents/web",
-                    branchLabel: "main",
-                    testId: "dk-embedded-composer"
-                  },
-                  onEmit: (event) =>
-                    event._tag === "Submitted"
-                      ? UiDesktopKitPageMessage.FrameComposerSubmitted({ prompt: event.prompt })
-                      : undefined
+                composerSlot: DesktopComposerDock(h, {
+                  notice: null,
+                  queuedTurn: model.dockQueuedTurn,
+                  quoteText: model.dockQuoteText,
+                  attachments: model.dockAttachments,
+                  workspaceLabel: "openagents/apps/web",
+                  branchLabel: "main",
+                  diffAdded: 214,
+                  diffRemoved: 38,
+                  onDismissQueued: () => UiDesktopKitPageMessage.DismissedDockQueued(),
+                  onDismissQuote: () => UiDesktopKitPageMessage.DismissedDockQuote(),
+                  onRemoveAttachment: (id) => UiDesktopKitPageMessage.RemovedDockAttachment({ id }),
+                  composerCard: OAComposer(h, {
+                    key: "dk-embedded-composer",
+                    props: {
+                      placeholder:
+                        model.mode === "code"
+                          ? "Reply in Code mode (@file, /plan, !bash)..."
+                          : model.mode === "cowork"
+                            ? "Coordinate a cowork task..."
+                            : "Message OpenAgents...",
+                      running: false,
+                      editorEngine: "textarea",
+                      controlSize: "xs",
+                      compactNotch: false,
+                      showContextStrip: false,
+                      environmentLabel: "openagents/apps/web",
+                      branchLabel: "main",
+                      testId: "dk-embedded-composer"
+                    },
+                    onEmit: (event) =>
+                      event._tag === "Submitted"
+                        ? UiDesktopKitPageMessage.FrameComposerSubmitted({ prompt: event.prompt })
+                        : undefined
+                  })
                 })
               }),
               h.div.class("mt-4 flex flex-wrap items-center justify-between gap-3").children(
@@ -790,9 +869,9 @@ export const UiDesktopKitPage = Html.component({
                   onCheckedChange: (checked) =>
                     UiDesktopKitPageMessage.ToggledThinkingStreaming({ checked })
                 }),
-                h.div.class("flex items-center gap-2").children(
+                h.div.class("flex items-center gap-3").children(
                   DesktopWorkingMark(h, {
-                    label: model.thinkingStreaming ? "Streaming reasoning..." : "Idle ready",
+                    label: model.thinkingStreaming ? "Reasoning about layout..." : "Idle ready",
                     streaming: model.thinkingStreaming
                   }),
                   Button(h, {
@@ -806,17 +885,97 @@ export const UiDesktopKitPage = Html.component({
               )
             ),
 
-            // 2. Versioned Artifact Split Pane (Preview / Diff / Raw)
+            // 02. Exact Atomic & Molecule Primitives Catalog
             Card(h, { elevation: "secondary", className: "p-5" }).children(
               SectionHeader(
                 h,
-                "02 · Artifacts & Diffs",
-                "Versioned Artifact Pane (Preview / Diff / Raw)",
-                "Ported from OpenDesktop ArtifactPane: switch between v1, v2, and v3 to compute live unified diffs with dual line-number gutters and +add / -del badges."
+                "02 · Atomic & Molecule Catalog",
+                "Buttons, Switches, Badges, Banners, Activity Dots & Usage Meters",
+                "Exact primary (#191919 / #efefef), secondary alpha-ring, ghost, clay brand CTA (#ba5b3c / #d97757), danger, 20px switch tracks, staggered 3-dot pulses, and usage meters."
+              ),
+              h.div.class("grid gap-5 lg:grid-cols-2").children(
+                // Left column: Buttons, ButtonGroup, Switches, Badges
+                h.div.class("dk-surface-card flex flex-col gap-4").children(
+                  h.div.class("flex flex-wrap items-center gap-2").children(
+                    DesktopButton(h, { variant: "primary", children: "Primary" }),
+                    DesktopButton(h, { variant: "secondary", shortcut: "⌘K", children: "Secondary" }),
+                    DesktopButton(h, { variant: "ghost", children: "Ghost" }),
+                    DesktopButton(h, { variant: "brand", children: [Icon(h, { name: "arrow-up", size: 13 }), h.span("Send")] }),
+                    DesktopButton(h, { variant: "danger", children: "Deny" }),
+                    DesktopButton(h, { variant: "secondary", disabled: true, children: "Disabled" })
+                  ),
+                  h.div.class("flex flex-wrap items-center gap-3").children(
+                    h.div.class("dk-btn-group").children(
+                      DesktopButton(h, { variant: "secondary", size: "sm", children: "Commit" }),
+                      DesktopButton(h, { variant: "secondary", size: "sm", iconOnly: true, ariaLabel: "More commit actions", children: Icon(h, { name: "chevron-down", size: 13 }) })
+                    ),
+                    DesktopSwitch(h, {
+                      checked: model.demoSwitchA,
+                      label: "Extended thinking",
+                      testId: "dk-demo-switch-a",
+                      onToggle: () => UiDesktopKitPageMessage.ToggledDemoSwitchA()
+                    }),
+                    DesktopSwitch(h, {
+                      checked: model.demoSwitchB,
+                      label: "Auto-approve reads",
+                      testId: "dk-demo-switch-b",
+                      onToggle: () => UiDesktopKitPageMessage.ToggledDemoSwitchB()
+                    })
+                  ),
+                  h.div.class("flex flex-wrap items-center gap-2").children(
+                    h.span.class("dk-badge").children("Local"),
+                    h.span.class("dk-badge dk-badge--accent").children("Beta"),
+                    h.span.class("dk-badge dk-badge--pro").children("Pro"),
+                    h.span.class("dk-badge dk-badge--success").children("Connected"),
+                    h.span.class("dk-badge dk-badge--warning").children("Sandboxed"),
+                    h.span.class("dk-badge dk-badge--danger").children("Denied"),
+                    DesktopDiffIndicator(h, 214, 38, "dk-demo-diff-ind"),
+                    DesktopActivityDots(h, "md")
+                  )
+                ),
+                // Right column: Banners & Usage Meters
+                h.div.class("dk-surface-card flex flex-col gap-3").children(
+                  DesktopBanner(h, {
+                    tone: "accent",
+                    icon: "info",
+                    title: "Retina hairline scaling active",
+                    description: "1px @1x · 0.5px @2x · 0.333px @3x via CSS min-resolution media queries."
+                  }),
+                  DesktopBanner(h, {
+                    tone: "warning",
+                    icon: "warning",
+                    title: "Local worktree has 4 modified files",
+                    description: "Review diffs before pushing to origin/main."
+                  }),
+                  DesktopUsageMeter(h, {
+                    label: "Session context window",
+                    valueLabel: "42k / 200k",
+                    percent: 21,
+                    tone: "accent",
+                    testId: "dk-meter-context"
+                  }),
+                  DesktopUsageMeter(h, {
+                    label: "Weekly usage quota",
+                    valueLabel: "68%",
+                    percent: 68,
+                    tone: "clay",
+                    testId: "dk-meter-quota"
+                  })
+                )
+              )
+            ),
+
+            // 03. Epitaxy Split Pane & Versioned FileDiff Workbench
+            Card(h, { elevation: "secondary", className: "p-5" }).children(
+              SectionHeader(
+                h,
+                "03 · Artifacts & FileDiff",
+                "Epitaxy Split Pane & Versioned Diff Workbench (Preview / Diff / Raw)",
+                "Switch between v1, v2, and v3 to inspect exact git-added (#1e9e3c / #32d74b) and git-removed (#cd2054 / #ff2c56) wash bands with 40% border accents."
               ),
               DesktopArtifactPane(h, {
-                title: "Root Viewport Scroll & Hairline Rules",
-                filename: "web/src/styles/base.css",
+                title: "Decompiled Token Ramp & Floating Sidebar",
+                filename: "packages/ui/styles/desktop-kit.css",
                 language: "CSS",
                 versions: ARTIFACT_VERSIONS,
                 activeVersion: model.artifactVersion,
@@ -832,14 +991,14 @@ export const UiDesktopKitPage = Html.component({
               })
             ),
 
-            // 3. Spotlight Quick Entry + Command Palette (2-col grid)
+            // 04 & 05. Quick Entry & Command Palette
             h.div.class("grid gap-6 lg:grid-cols-2").children(
               Card(h, { elevation: "secondary", className: "p-5" }).children(
                 SectionHeader(
                   h,
-                  "03 · Spotlight Window",
-                  "Quick-Entry Floating Card",
-                  "Ported from OpenDesktop quick.tsx: focus the input and press Tab to toggle Chat / Code mode, Enter to launch, or Esc to clear."
+                  "04 · Floating Window",
+                  "Quick-Entry Spotlight Card",
+                  "Elevated with exact --df-shadow-pop and terracotta Clay Send button. Press Tab to toggle Chat / Code mode, Enter to submit, or Esc to clear."
                 ),
                 DesktopQuickEntry(h, {
                   prompt: model.quickPrompt,
@@ -854,9 +1013,9 @@ export const UiDesktopKitPage = Html.component({
               Card(h, { elevation: "secondary", className: "p-5" }).children(
                 SectionHeader(
                   h,
-                  "04 · Keyboard Navigation",
-                  "Command Palette (⌘K)",
-                  "Ported from OpenDesktop CommandPalette: filter across Actions, Threads, and Outline headings using ArrowUp / ArrowDown / Enter."
+                  "05 · Keyboard Navigation",
+                  "Command Palette (⌘K) with Conversation Outline",
+                  "Filter across Actions, Threads, and Conversation Outline headings using ArrowUp / ArrowDown / Enter."
                 ),
                 DesktopCommandPalette(h, {
                   query: model.paletteQuery,
@@ -872,16 +1031,16 @@ export const UiDesktopKitPage = Html.component({
               )
             ),
 
-            // 4. Find-in-Page Bar + Segmented Mode Standalone
+            // 06. Find-in-Page Floating Pill & Mode Switcher
             Card(h, { elevation: "secondary", className: "p-5" }).children(
               SectionHeader(
                 h,
-                "05 · In-Page Search & Mode Switcher",
-                "Find-in-Page Bar (⌘F) & Standalone Mode Control",
-                "Ported from OpenDesktop FindBar: live substring matching with active-match highlight, Enter / Shift+Enter stepping, and Esc clear."
+                "06 · In-Page Overlay",
+                "Find-in-Page Floating Pill (⌘F) & Synced Pill Mode Switcher",
+                "Compact 40px lifted pill (--df-shadow-lifted) with live match counter, blue active match highlight, and Enter / Shift+Enter stepping."
               ),
               h.div.class("mb-4 flex flex-wrap items-center justify-between gap-3").children(
-                h.span.class("text-xs opacity-75").children("Synced workspace mode switcher:"),
+                h.span.class("text-xs opacity-75").children("Synced .df-app-switch pill control:"),
                 DesktopModeSegmented(h, {
                   value: model.mode,
                   testId: "dk-standalone-mode",
@@ -899,21 +1058,21 @@ export const UiDesktopKitPage = Html.component({
               })
             ),
 
-            // 5. Approval & AskUserQuestion Dock
+            // 07. Approval & AskUserQuestion Dock
             Card(h, { elevation: "secondary", className: "p-5" }).children(
               SectionHeader(
                 h,
-                "06 · Agent Supervision",
-                "Tool Approval & Clarification Question Dock",
-                "Anchored permission card above the composer with explicit Deny / Allow once / Allow for session states alongside interactive structured clarifications."
+                "07 · Agent Supervision",
+                "Approval Card & AskUserQuestion Dock",
+                "Double-ring elevated cards anchored above the composer with Deny / Allow once / Allow for session states and structured single-choice clarifications."
               ),
               DesktopApprovalDock(h, {
                 toolName: "run_command",
-                command: "pnpm --dir web verify && git status --short",
-                cwd: "~/work/openagents/web",
+                command: "pnpm --dir apps/web verify && git status --short",
+                cwd: "~/work/openagents/apps/web",
                 risk: "medium",
                 decision: model.approvalDecision,
-                questionTitle: "Which visual surface should open by default in Desktop?",
+                questionTitle: "Which surface palette should open by default in Desktop?",
                 questionOptions: DEMO_QUESTION_OPTIONS,
                 pickedOptionId: model.pickedQuestionId,
                 onDecide: (decision) => UiDesktopKitPageMessage.DecidedApproval({ decision }),
@@ -921,13 +1080,13 @@ export const UiDesktopKitPage = Html.component({
               })
             ),
 
-            // 6. MCP Server Manager Panel
+            // 08. MCP Server Manager
             Card(h, { elevation: "secondary", className: "p-5" }).children(
               SectionHeader(
                 h,
-                "07 · Tooling & Extensions",
-                "MCP Server Manager",
-                "Ported from OpenDesktop McpModal: live status indicators, stdio/sse transport badges, per-server enable toggles, tool chips, and inline server registration."
+                "08 · Extensions & Developer Settings",
+                "MCP Server Registry",
+                "Surface cards with 20px switch tracks, connected git-green / offline status dots, transport badges, tool chips, and inline server registration."
               ),
               DesktopMcpPanel(h, {
                 servers: model.mcpServers,
