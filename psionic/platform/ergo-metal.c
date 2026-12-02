@@ -1677,9 +1677,21 @@ int ergo_metal_generate(
 
     uint16_t *seen_cnt = use_penalties ? (uint16_t *)calloc((size_t)eng->vocab, sizeof(uint16_t)) : NULL;
     if (use_penalties && seen_cnt) {
+        /* Seed cross-turn penalties from the most recent assistant <ctrl1>..<ctrl2> reasoning span (#14226, #14245). */
+        int last_c1 = -1, last_c2 = -1;
+        for (int pi = 0; pi < n_prompt - 2; pi++) {
+            if (prompt_ids[pi] == ER_CTRL1_TOK) { last_c1 = pi; last_c2 = -1; }
+            else if (prompt_ids[pi] == ER_CTRL2_TOK && last_c1 >= 0 && last_c2 < 0) last_c2 = pi;
+        }
+        if (last_c1 >= 0 && last_c2 > last_c1) {
+            for (int pi = last_c1 + 1; pi < last_c2; pi++) {
+                int32_t pt = prompt_ids[pi];
+                if (pt >= 256 && pt < eng->vocab && seen_cnt[pt] < 65535) seen_cnt[pt]++;
+            }
+        }
         first_tok = pick_penalized_argmax((const float *)pm_contents(eng->buf_logits), seen_cnt, eng->vocab,
                                           eng->freq_penalty, eng->pres_penalty, eng->rep_penalty);
-        if (first_tok >= 0 && first_tok < eng->vocab) seen_cnt[first_tok]++;
+        if (first_tok >= 0 && first_tok < eng->vocab && seen_cnt[first_tok] < 65535) seen_cnt[first_tok]++;
     }
 
     if (out_ids) out_ids[0] = first_tok;

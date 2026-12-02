@@ -577,7 +577,11 @@ export const resolvePsionicErgoHealthUrl = (rawBaseUrl: string): string => {
 
 export const normalizePsionicErgoRequestBody = (
   bodyObj: Record<string, unknown>,
-  targetModelId: string = PSIONIC_ERGO_MODEL_ID
+  targetModelId: string = PSIONIC_ERGO_MODEL_ID,
+  options?: {
+    readonly deterministic?: boolean | undefined
+    readonly repeatSamplingBump?: boolean | 0 | 1 | 2 | undefined
+  }
 ): Record<string, unknown> => {
   const next: Record<string, unknown> = { ...bodyObj }
   next["model"] = targetModelId
@@ -594,6 +598,48 @@ export const normalizePsionicErgoRequestBody = (
         include_usage: true
       }
     }
+  }
+  const signalLevel: 0 | 1 | 2 =
+    options?.repeatSamplingBump === true
+      ? 1
+      : options?.repeatSamplingBump === 2
+        ? 2
+        : options?.repeatSamplingBump === 1
+          ? 1
+          : 0
+  const reasoningSeverity: 0 | 1 | 2 = Array.isArray(next["messages"])
+    ? detectReasoningRepeatSeverity(next["messages"])
+    : 0
+  const repeatLevel: 0 | 1 | 2 =
+    signalLevel >= 2 || reasoningSeverity >= 2
+      ? 2
+      : signalLevel >= 1 || reasoningSeverity >= 1
+        ? 1
+        : 0
+  if (!options?.deterministic && repeatLevel > 0) {
+    const targetPres =
+      repeatLevel >= 2
+        ? PSIONIC_REPEAT_HARD_BUMP_PRESENCE_PENALTY
+        : PSIONIC_REPEAT_BUMP_PRESENCE_PENALTY
+    const targetFreq =
+      repeatLevel >= 2
+        ? PSIONIC_REPEAT_HARD_BUMP_FREQUENCY_PENALTY
+        : PSIONIC_REPEAT_BUMP_FREQUENCY_PENALTY
+    const curPres =
+      typeof next["presence_penalty"] === "number" && Number.isFinite(next["presence_penalty"])
+        ? next["presence_penalty"]
+        : 0
+    next["presence_penalty"] = Math.max(curPres, targetPres)
+    const curFreq =
+      typeof next["frequency_penalty"] === "number" && Number.isFinite(next["frequency_penalty"])
+        ? next["frequency_penalty"]
+        : 0
+    next["frequency_penalty"] = Math.max(curFreq, targetFreq)
+    const curRep =
+      typeof next["repetition_penalty"] === "number" && Number.isFinite(next["repetition_penalty"])
+        ? next["repetition_penalty"]
+        : 1.0
+    next["repetition_penalty"] = Math.max(curRep, repeatLevel >= 2 ? 1.12 : 1.06)
   }
   if (Array.isArray(next["messages"])) {
     const sigStripped = stripForeignGoogleThoughtSignatures(next["messages"])
@@ -948,8 +994,14 @@ export const createPsionicProviderPlugin = (
                   : (process.env["OA_PSIONIC_ERGO_LOCAL_URL"] ?? DEFAULT_ERGO_LOCAL_BASE_URL)
                 targetUrl = resolvePsionicErgoChatCompletionsUrl(rawErgoLocalBase)
                 if (parsedBody !== null) {
+                  const rawBump = options.shouldBumpSampling?.(event.sessionID)
+                  const repeatBump: boolean | 0 | 1 | 2 =
+                    rawBump === true || rawBump === 1 || rawBump === 2 ? rawBump : 0
                   bodyText = JSON.stringify(
-                    normalizePsionicErgoRequestBody(parsedBody, PSIONIC_ERGO_LOCAL_MODEL_ID)
+                    normalizePsionicErgoRequestBody(parsedBody, PSIONIC_ERGO_LOCAL_MODEL_ID, {
+                      deterministic: process.env["OA_PSIONIC_DETERMINISTIC"] === "1",
+                      repeatSamplingBump: repeatBump
+                    })
                   )
                 }
               } else if (isErgo) {
@@ -971,7 +1023,15 @@ export const createPsionicProviderPlugin = (
                   )
                 }
                 if (parsedBody !== null) {
-                  bodyText = JSON.stringify(normalizePsionicErgoRequestBody(parsedBody))
+                  const rawBump = options.shouldBumpSampling?.(event.sessionID)
+                  const repeatBump: boolean | 0 | 1 | 2 =
+                    rawBump === true || rawBump === 1 || rawBump === 2 ? rawBump : 0
+                  bodyText = JSON.stringify(
+                    normalizePsionicErgoRequestBody(parsedBody, PSIONIC_ERGO_MODEL_ID, {
+                      deterministic: process.env["OA_PSIONIC_DETERMINISTIC"] === "1",
+                      repeatSamplingBump: repeatBump
+                    })
+                  )
                 }
               } else {
                 const liveBaseUrl = yield* Effect.promise(() => options.ensureServerBaseUrl())

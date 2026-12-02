@@ -706,16 +706,20 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
     const ergoSmokeRequired = process.env["OA_SMOKE_ERGO_LOCAL"] === "1"
     const ergoTurn1 = (domCheck.ergoLocalE2E?.["turn1"] as Record<string, unknown> | undefined) ?? null
     const ergoTurn2 = (domCheck.ergoLocalE2E?.["turn2"] as Record<string, unknown> | undefined) ?? null
+    const ergoTurn1Reply = typeof ergoTurn1?.["reply"] === "string" ? ergoTurn1["reply"] : ""
+    const ergoTurn2Reply = typeof ergoTurn2?.["reply"] === "string" ? ergoTurn2["reply"] : ""
     const ergoSmokeOk =
       !ergoSmokeRequired ||
       Boolean(
         domCheck.ergoLocalInModels &&
-          typeof ergoTurn1?.["reply"] === "string" &&
-          ergoTurn1["reply"].length > 0 &&
-          !ergoTurn1["err"] &&
-          typeof ergoTurn2?.["reply"] === "string" &&
-          ergoTurn2["reply"].length > 0 &&
-          !ergoTurn2["err"]
+          ergoTurn1Reply.length > 0 &&
+          !ergoTurn1Reply.includes("[FireLoop]") &&
+          ergoTurn1Reply.includes("0.2") &&
+          !ergoTurn1?.["err"] &&
+          ergoTurn2Reply.length > 0 &&
+          !ergoTurn2Reply.includes("[FireLoop]") &&
+          ergoTurn2Reply.includes("0.85") &&
+          !ergoTurn2?.["err"]
       )
 
     const isolationSmokeRequired = process.env["OA_SMOKE_ISOLATION"] === "1"

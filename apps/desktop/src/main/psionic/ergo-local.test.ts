@@ -72,6 +72,21 @@ describe("Local Psionic Ergo E32 Maya-S (Metal 4 + DSpark)", () => {
     )
     expect(normalized["model"]).toBe("ergo-e32-maya-s")
     expect(normalized["stream_options"]).toEqual({ include_usage: true })
+    expect(normalized["frequency_penalty"]).toBeUndefined()
+    expect(normalized["presence_penalty"]).toBeUndefined()
+
+    const bumped = normalizePsionicErgoRequestBody(
+      {
+        model: "psionic/ergo-e32-maya-s",
+        messages: [{ role: "user", content: "hello" }],
+        stream: true
+      },
+      PSIONIC_ERGO_LOCAL_MODEL_ID,
+      { repeatSamplingBump: 2 }
+    )
+    expect(Number(bumped["frequency_penalty"])).toBeGreaterThan(0)
+    expect(Number(bumped["presence_penalty"])).toBeGreaterThan(0)
+    expect(Number(bumped["repetition_penalty"])).toBeGreaterThan(1)
   })
 
   it("discovers staged psionic-ergo-metal + ergo-kernels.metal + QPack checkpoint directory on darwin-arm64", () => {

@@ -923,7 +923,32 @@ static std::string ergo_format_chat(
     bool tools_pending = (tools && tools->type == EJ_ARR && !tools->arr.empty());
     std::string tools_block = tools_pending ? ergo_format_tools(tools) : "";
 
-    auto emit_turn = [&](const std::string &role, const EjVal *msg) {
+    auto format_tool_call_sig = [](const EjVal &tc) -> std::string {
+        const EjVal *fn = tc.get("function");
+        if (!fn || fn->type != EJ_OBJ) return "";
+        const EjVal *nm = fn->get("name");
+        if (!nm || nm->type != EJ_STR || nm->sval.empty()) return "";
+        std::string sig = nm->sval;
+        sig.push_back('(');
+        const EjVal *args = fn->get("arguments");
+        std::string arg_str;
+        if (args && args->type == EJ_STR && !args->sval.empty()) {
+            arg_str = args->sval;
+        } else if (args && args->type != EJ_NULL) {
+            ej_serialize_compact(arg_str, *args);
+        } else {
+            arg_str = "{}";
+        }
+        if (arg_str.size() > 200) {
+            arg_str.resize(197);
+            arg_str += "...";
+        }
+        sig += arg_str;
+        sig.push_back(')');
+        return sig;
+    };
+
+    auto emit_turn = [&](const std::string &role, const EjVal *msg, const std::string *tool_sig = nullptr) {
         std::string label = ergo_role_label(role);
         if (started) out.push_back('\n');
         started = true;
@@ -955,10 +980,20 @@ static std::string ergo_format_chat(
                 }
             }
         } else {
-            if (msg) out += ergo_text_of(msg->get("content"));
+            std::string body = msg ? ergo_text_of(msg->get("content")) : "";
+            out += body;
             if (label == "System" && tools_pending) {
                 out += tools_block;
                 tools_pending = false;
+            }
+            /* Keep tool-completion provenance inside Ergo's 512-token SWA local window on long outputs (#14245). */
+            if ((role == "tool" || role == "function") && body.size() > 512) {
+                out += "\n[End of CodeExecutor output";
+                if (tool_sig && !tool_sig->empty()) {
+                    out += " for ";
+                    out += *tool_sig;
+                }
+                out += " — tool call already completed; use the result above and do not repeat the same tool call.]";
             }
         }
         out += "<ctrl100>";
@@ -998,23 +1033,30 @@ static std::string ergo_format_chat(
                     results.push_back(&messages->arr[j]);
                 }
                 std::vector<std::string> call_ids;
+                std::vector<std::string> call_sigs;
                 for (const auto &tc : tcs->arr) {
                     const EjVal *idv = tc.get("id");
                     if (idv && idv->type == EJ_STR &&
                         std::find(call_ids.begin(), call_ids.end(), idv->sval) == call_ids.end()) {
                         call_ids.push_back(idv->sval);
+                        call_sigs.push_back(format_tool_call_sig(tc));
                     }
                 }
-                for (const auto &cid : call_ids) {
+                for (size_t ci = 0; ci < call_ids.size(); ci++) {
+                    const auto &cid = call_ids[ci];
+                    const std::string &csig = call_sigs[ci];
                     for (const EjVal *res : results) {
                         const EjVal *tcid = res->get("tool_call_id");
-                        if (tcid && tcid->type == EJ_STR && tcid->sval == cid) emit_turn("tool", res);
+                        if (tcid && tcid->type == EJ_STR && tcid->sval == cid) emit_turn("tool", res, &csig);
                     }
                 }
+                std::string fallback_sig = (!tcs->arr.empty()) ? format_tool_call_sig(tcs->arr[0]) : "";
                 for (const EjVal *res : results) {
                     const EjVal *tcid = res->get("tool_call_id");
                     std::string sv = (tcid && tcid->type == EJ_STR) ? tcid->sval : "";
-                    if (std::find(call_ids.begin(), call_ids.end(), sv) == call_ids.end()) emit_turn("tool", res);
+                    if (std::find(call_ids.begin(), call_ids.end(), sv) == call_ids.end()) {
+                        emit_turn("tool", res, fallback_sig.empty() ? nullptr : &fallback_sig);
+                    }
                 }
             }
         }
@@ -1238,8 +1280,8 @@ struct ErgoStreamState {
         }
         if (name.empty()) return;
         int idx = tool_idx++;
-        char tcid[64];
-        snprintf(tcid, sizeof(tcid), "call_ergo_%d", idx + 1);
+        char tcid[128];
+        snprintf(tcid, sizeof(tcid), "call_%s_%d", req_id.empty() ? "ergo" : req_id.c_str(), idx + 1);
         all_tools.push_back({tcid, name, args});
         if (stream && client_alive) {
             std::string ev;
