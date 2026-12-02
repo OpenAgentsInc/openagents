@@ -24,6 +24,7 @@ import { Effect, Schema } from "effect"
 import {
   buildCompactBenchSummary,
   buildCompactLocalCodingSystemPrompt,
+  buildContextDeltaReminder,
   buildHillclimbedCodingSystemPrompt,
   buildMaskedObservationStub,
   buildQueryKnowledgeRecall,
@@ -36,6 +37,7 @@ import {
   CLOUD_OBS_MASK_KEEP_RECENT,
   collectGitDirtyPaths,
   COMPACTION_32K_POST_TARGET_TOKENS,
+  computePromptPrefixFingerprint,
   computeToolCallSig,
   computeToolPulseErrorSig,
   computeTrackedRepoHash,
@@ -45,6 +47,7 @@ import {
   defaultMaxSummaryCharsForWindow,
   detectReasoningRepeatSeverity,
   detectShellModifiedFiles,
+  diffPromptPrefixFingerprints,
   discoverMultiRepoWorkspaceSection,
   estimateTextTokens,
   evaluateFaithCheckReply,
@@ -73,9 +76,11 @@ import {
   shrinkHeadTail,
   stabilizePsionicSessionDate,
   type CompactableMessage,
+  type ContextDeltaSnapshot,
   type FaithCheckReceipts,
   type OaHarnessDiagnostics,
   type OaWorkerHarnessConfig,
+  type PromptPrefixFingerprint,
   type ShellMutationSnapshot,
   type ToolCallWindowEntry,
   type ToolSpillBudget,
@@ -117,6 +122,8 @@ export interface OaWorkerHarnessPluginOptions {
   readonly getCwd: (sessionID?: string) => string
   /** Optional dynamic pinned context (`MWW_PINNED`, non-evictable across compaction). */
   readonly getPinnedContext?: (() => string) | undefined
+  /** Optional local IANA timezone provider (defaults to `process.env.TZ` / system `Intl` timezone). */
+  readonly getTimezone?: (() => string) | undefined
   /** Optional harness config overrides (defaults to hillclimbed production settings + `OA_EXP_*` env). */
   readonly config?: Partial<OaWorkerHarnessConfig> | undefined
   /** Optional shared mutable diagnostics counter object read by `OpenAgentsEngine.getHarnessDiagnostics()`. */
@@ -190,6 +197,19 @@ interface SessionHarnessState {
   latestUserTurnText: string
   // Break-even observation masking sticky cache (callId -> deterministic stub)
   readonly maskedCallStubs: Map<string, string>
+  // Frozen prefix baseline, sticky tail context deltas & prefix-cache observer (#14250)
+  compactionEpoch: number
+  frozenPrefixBaseline: {
+    readonly providerId: string
+    readonly contextTier: string
+    readonly customSysPrompt: string
+  } | null
+  lastEmittedContextState: ContextDeltaSnapshot | null
+  readonly stickyContextDeltas: Array<{
+    readonly msgIndex: number
+    readonly deltaBlock: string
+  }>
+  lastPrefixFingerprint: PromptPrefixFingerprint | null
 }
 
 const createSessionState = (cwd: string): SessionHarnessState => ({
@@ -236,7 +256,12 @@ const createSessionState = (cwd: string): SessionHarnessState => ({
   receipts: createEmptyFaithCheckReceipts(),
   originalUserGoal: "",
   latestUserTurnText: "",
-  maskedCallStubs: new Map()
+  maskedCallStubs: new Map(),
+  compactionEpoch: 0,
+  frozenPrefixBaseline: null,
+  lastEmittedContextState: null,
+  stickyContextDeltas: [],
+  lastPrefixFingerprint: null
 })
 
 const asRecord = (val: unknown): Record<string, unknown> =>
@@ -309,6 +334,81 @@ const appendNoticeToToolResult = (result: Tool.Result, notice: string): Tool.Res
   return {
     ...result,
     content: [{ type: "text" as const, text: notice }]
+  }
+}
+
+const appendDeltaToContextMessage = <M extends object>(msg: M, deltaBlock: string): M => {
+  if (!deltaBlock.trim()) return msg
+  const rec = msg as unknown as Record<string, unknown>
+  const role = rec["role"]
+  const content = rec["content"]
+
+  if (role === "tool" && Array.isArray(content) && content.length > 0) {
+    const parts = [...(content as Array<Record<string, unknown>>)]
+    for (let i = parts.length - 1; i >= 0; i--) {
+      const part = parts[i]!
+      if (part["type"] !== "tool-result") continue
+      const resVal = part["result"]
+      if (typeof resVal === "string") {
+        parts[i] = { ...part, result: `${resVal}\n\n${deltaBlock}` }
+      } else if (typeof resVal === "object" && resVal !== null) {
+        const resRec = resVal as Record<string, unknown>
+        if (resRec["type"] === "text" && typeof resRec["value"] === "string") {
+          parts[i] = {
+            ...part,
+            result: { ...resRec, value: `${resRec["value"]}\n\n${deltaBlock}` }
+          }
+        } else if (resRec["type"] === "content" && Array.isArray(resRec["value"])) {
+          parts[i] = {
+            ...part,
+            result: {
+              ...resRec,
+              value: [...(resRec["value"] as Array<unknown>), { type: "text", text: `\n\n${deltaBlock}` }]
+            }
+          }
+        } else {
+          const base = extractTextFromResultValue(resVal).text
+          parts[i] = {
+            ...part,
+            result: { type: "text", value: base ? `${base}\n\n${deltaBlock}` : deltaBlock }
+          }
+        }
+      } else {
+        parts[i] = { ...part, result: { type: "text", value: deltaBlock } }
+      }
+      return { ...msg, content: parts } as M
+    }
+  }
+
+  if (typeof content === "string") {
+    return { ...msg, content: content.length > 0 ? `${content}\n\n${deltaBlock}` : deltaBlock } as M
+  }
+  if (Array.isArray(content)) {
+    return {
+      ...msg,
+      content: [...content, { type: "text", text: `\n\n${deltaBlock}` }]
+    } as M
+  }
+  return msg
+}
+
+const findLastContextTailMessageIndex = (messages: ReadonlyArray<unknown>): number => {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const rec = asRecord(messages[i])
+    if (rec["role"] === "user" || rec["role"] === "tool") return i
+  }
+  return messages.length > 0 ? messages.length - 1 : -1
+}
+
+const resolveActiveTimezone = (getTimezone?: (() => string) | undefined): string => {
+  const explicit = getTimezone?.()?.trim() ?? ""
+  if (explicit.length > 0) return explicit
+  const envTz = (process.env["TZ"] ?? "").trim()
+  if (envTz.length > 0) return envTz
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
+  } catch {
+    return "UTC"
   }
 }
 
@@ -862,6 +962,10 @@ export const createOaWorkerHarnessPlugin = (
       st.staticMultiRepoSection = null
       st.staticGitSnapshotSection = null
       st.initialDirtyPaths = null
+      st.frozenPrefixBaseline = null
+      st.lastEmittedContextState = null
+      st.stickyContextDeltas.length = 0
+      st.lastPrefixFingerprint = null
     }
     return st
   }
@@ -1475,6 +1579,8 @@ export const createOaWorkerHarnessPlugin = (
                     sessionId: event.sessionID
                   })
                 : ""
+              const currentPinnedContext = options.getPinnedContext?.() ?? ""
+              const currentTimezone = resolveActiveTimezone(options.getTimezone)
 
               const modelIdentity = resolveHarnessModelIdentity(active.providerID)
 
@@ -1487,6 +1593,54 @@ export const createOaWorkerHarnessPlugin = (
               }
               stabilizePsionicSessionDate(event.system, event.messages, st.frozenSessionDate)
 
+              const contextTier = isPsionic
+                ? active.contextTokens <= 8_192
+                  ? "psionic:8k"
+                  : active.contextTokens <= 16_384
+                    ? "psionic:16k"
+                    : "psionic:32k+"
+                : "cloud"
+              const providerOrTierSwitched =
+                st.frozenPrefixBaseline !== null &&
+                (st.frozenPrefixBaseline.providerId !== active.providerID ||
+                  st.frozenPrefixBaseline.contextTier !== contextTier)
+              if (st.frozenPrefixBaseline === null || providerOrTierSwitched) {
+                const frozenSysPrompt = isPsionic
+                  ? buildCompactLocalCodingSystemPrompt({
+                      cwd: st.cwd,
+                      modelIdentity,
+                      contextTokens: active.contextTokens,
+                      multiRepoSection: includeWorkspaceDumps ? (st.staticMultiRepoSection ?? "") : "",
+                      gitSnapshotSection: includeWorkspaceDumps ? (st.staticGitSnapshotSection ?? "") : "",
+                      pinnedContext: currentPinnedContext,
+                      activeMemorySection
+                    })
+                  : buildHillclimbedCodingSystemPrompt({
+                      cwd: st.cwd,
+                      modelIdentity,
+                      memoryToolsEnabled: cfg.memoryTools,
+                      cloudSandbox: process.env["OA_CLOUD_SANDBOX"] === "1",
+                      multiRepoSection: st.staticMultiRepoSection ?? "",
+                      gitSnapshotSection: st.staticGitSnapshotSection ?? "",
+                      pinnedContext: currentPinnedContext,
+                      activeMemorySection
+                    })
+                st.frozenPrefixBaseline = {
+                  providerId: active.providerID,
+                  contextTier,
+                  customSysPrompt: frozenSysPrompt
+                }
+                st.lastEmittedContextState = {
+                  activeMemory: activeMemorySection,
+                  pinnedContext: currentPinnedContext,
+                  timezone: currentTimezone
+                }
+                st.stickyContextDeltas.length = 0
+                if (providerOrTierSwitched) {
+                  st.lastPrefixFingerprint = null
+                }
+              }
+
               if (isPsionic) {
                 const reasoningSeverity = detectReasoningRepeatSeverity(event.messages)
                 const effectiveLevel: 0 | 1 | 2 =
@@ -1497,23 +1651,18 @@ export const createOaWorkerHarnessPlugin = (
                       : 0
                 options.onSamplingRepeatBumpChange?.(event.sessionID, effectiveLevel > 0, effectiveLevel)
 
-                const localSysPrompt = buildCompactLocalCodingSystemPrompt({
-                  cwd: st.cwd,
-                  modelIdentity,
-                  contextTokens: active.contextTokens,
-                  multiRepoSection: includeWorkspaceDumps ? (st.staticMultiRepoSection ?? "") : "",
-                  gitSnapshotSection: includeWorkspaceDumps ? (st.staticGitSnapshotSection ?? "") : "",
-                  pinnedContext: options.getPinnedContext?.(),
-                  activeMemorySection
-                })
                 // Replace OpenCode's verbose default system prompt (Code Mode / skills / volatile date)
-                // with the compact < 2.2 KB local prompt for SWA recency & KV prefix cache stability.
-                event.system.splice(0, event.system.length, { type: "text", text: localSysPrompt })
+                // with the frozen < 2.2 KB local prompt for SWA recency & KV prefix cache stability (#14250).
+                event.system.splice(0, event.system.length, {
+                  type: "text",
+                  text: st.frozenPrefixBaseline.customSysPrompt
+                })
                 // Prune Code Mode / subagent / skill schemas that rely on omitted default docs or
                 // concurrent GPU sessions, keeping all direct coding tools intact in sorted order.
                 const filteredTools: typeof event.tools = {}
                 for (const name of Object.keys(event.tools).sort()) {
                   if (name === "execute" || name === "subagent" || name === "skill") continue
+                  if (active.contextTokens <= 16_384 && name.startsWith("memory_")) continue
                   if (
                     active.contextTokens <= 8_192 &&
                     (name === "question" || name === "webfetch" || name === "websearch")
@@ -1524,17 +1673,7 @@ export const createOaWorkerHarnessPlugin = (
                 }
                 event.tools = filteredTools
               } else {
-                const sysPrompt = buildHillclimbedCodingSystemPrompt({
-                  cwd: st.cwd,
-                  modelIdentity,
-                  memoryToolsEnabled: cfg.memoryTools,
-                  cloudSandbox: process.env["OA_CLOUD_SANDBOX"] === "1",
-                  multiRepoSection: st.staticMultiRepoSection ?? "",
-                  gitSnapshotSection: st.staticGitSnapshotSection ?? "",
-                  pinnedContext: options.getPinnedContext?.(),
-                  activeMemorySection
-                })
-                event.system.push({ type: "text", text: sysPrompt })
+                event.system.push({ type: "text", text: st.frozenPrefixBaseline.customSysPrompt })
                 // Canonicalize tool declaration ordering across steps/turns so cloud prefix caches
                 // (Vertex AI implicit caching, Anthropic prompt cache, OpenAI prefix cache) hit.
                 const sortedTools: typeof event.tools = {}
@@ -1566,6 +1705,74 @@ export const createOaWorkerHarnessPlugin = (
                   diag.obsMasks += maskedCount
                 }
               }
+
+              // Re-apply previously emitted sticky context deltas onto their original message indices
+              // (after ObsMask so active verified-memory / pinned-context deltas are never masked out),
+              // then emit a new tail <context_delta> iff context changed since lastEmittedContextState (#14250).
+              for (let i = st.stickyContextDeltas.length - 1; i >= 0; i--) {
+                if (st.stickyContextDeltas[i]!.msgIndex >= event.messages.length) {
+                  st.stickyContextDeltas.splice(i, 1)
+                }
+              }
+              for (const entry of st.stickyContextDeltas) {
+                event.messages[entry.msgIndex] = appendDeltaToContextMessage(
+                  event.messages[entry.msgIndex]!,
+                  entry.deltaBlock
+                )
+              }
+
+              const currentSnapshot: ContextDeltaSnapshot = {
+                activeMemory: activeMemorySection,
+                pinnedContext: currentPinnedContext,
+                timezone: currentTimezone
+              }
+              if (st.lastEmittedContextState !== null) {
+                const deltaBlock = buildContextDeltaReminder(st.lastEmittedContextState, currentSnapshot)
+                if (deltaBlock.length > 0) {
+                  const targetIdx = findLastContextTailMessageIndex(event.messages)
+                  if (targetIdx >= 0) {
+                    event.messages[targetIdx] = appendDeltaToContextMessage(
+                      event.messages[targetIdx]!,
+                      deltaBlock
+                    )
+                    st.stickyContextDeltas.push({ msgIndex: targetIdx, deltaBlock })
+                    st.lastEmittedContextState = currentSnapshot
+                    diag.contextDeltasEmitted += 1
+                  }
+                }
+              }
+
+              const modelRefId = String(
+                (event.model as unknown as Record<string, unknown>)["id"] ??
+                  (event.model as unknown as Record<string, unknown>)["modelID"] ??
+                  ""
+              )
+              const currentFp = computePromptPrefixFingerprint({
+                compactionEpoch: st.compactionEpoch,
+                providerId: active.providerID,
+                modelId: modelRefId,
+                system: event.system,
+                tools: event.tools as unknown as Readonly<Record<string, unknown>>,
+                messages: event.messages
+              })
+              if (
+                st.lastPrefixFingerprint !== null &&
+                st.lastPrefixFingerprint.compactionEpoch === currentFp.compactionEpoch &&
+                st.lastPrefixFingerprint.providerId === currentFp.providerId
+              ) {
+                const prefixDiff = diffPromptPrefixFingerprints(st.lastPrefixFingerprint, currentFp)
+                const isIntentionalObsMaskOnly =
+                  maskedCount > 0 &&
+                  prefixDiff.causes.length === 1 &&
+                  prefixDiff.causes[0] === "message_rewritten"
+                const isExplicitModelSwitchOnly =
+                  prefixDiff.causes.length === 1 && prefixDiff.causes[0] === "model_switch"
+                if (prefixDiff.invalidated && !isIntentionalObsMaskOnly && !isExplicitModelSwitchOnly) {
+                  diag.prefixInvalidations += 1
+                  diag.lastPrefixInvalidationCauses = prefixDiff.causes
+                }
+              }
+              st.lastPrefixFingerprint = currentFp
 
               if (!computedExtraPromptChars) {
                 const systemChars = event.system.reduce(
@@ -1687,6 +1894,11 @@ export const createOaWorkerHarnessPlugin = (
               st.lastObsMaskTurn = -100
               st.lastCompactionTurn = st.contextTurnCount
               st.justCompactedPendingCheck = true
+              st.compactionEpoch += 1
+              st.frozenPrefixBaseline = null
+              st.lastEmittedContextState = null
+              st.stickyContextDeltas.length = 0
+              st.lastPrefixFingerprint = null
               diag.compactions += 1
               diag.memTraceDrifts += built.driftCount
               diag.workingSetRestores += built.restoredFiles

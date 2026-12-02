@@ -7,6 +7,7 @@ import path from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import {
   buildCompactBenchSummary,
+  buildContextDeltaReminder,
   buildMemTraceReport,
   buildPostCompactWorkingSetSection,
   buildQueryKnowledgeRecall,
@@ -14,12 +15,14 @@ import {
   captureShellMutationSnapshot,
   checkBroadOrTccScan,
   checkEditIntegrity,
+  computePromptPrefixFingerprint,
   computeToolCallSig,
   computeToolPulseErrorSig,
   computeTrackedRepoHash,
   createEmptyFaithCheckReceipts,
   detectSecretInMemoryText,
   detectShellModifiedFiles,
+  diffPromptPrefixFingerprints,
   discoverMultiRepoWorkspaceSection,
   DUPLICATE_TOOL_HARD_BLOCK_MESSAGE,
   evaluateFaithCheckReply,
@@ -1892,6 +1895,453 @@ describe("OpenAgentsEngine live @opencode/sdk/effect harness integration", () =>
     } finally {
       await engine.close()
       server.close()
+    }
+  }, 30_000)
+
+  it("attributes system_content, model_switch, tool_added, tool_removed, tool_schema_changed, and message_rewritten in PromptPrefixFingerprint (#14250)", () => {
+    const base = computePromptPrefixFingerprint({
+      compactionEpoch: 0,
+      providerId: "openagents",
+      modelId: "google/gemini-4-neon",
+      system: [{ type: "text", text: "System baseline v1" }],
+      tools: {
+        read: { name: "read", description: "Read file", parameters: { type: "object" } },
+        shell: { name: "shell", description: "Run shell", parameters: { type: "object" } }
+      },
+      messages: [
+        { id: "m1", role: "user", content: "Inspect main.ts" },
+        { id: "m2", role: "assistant", content: "Reading main.ts" }
+      ]
+    })
+
+    // Append-only message growth + transient id changes must NOT invalidate prefix
+    const appended = computePromptPrefixFingerprint({
+      compactionEpoch: 0,
+      providerId: "openagents",
+      modelId: "google/gemini-4-neon",
+      system: [{ type: "text", text: "System baseline v1" }],
+      tools: {
+        shell: { name: "shell", description: "Run shell", parameters: { type: "object" } },
+        read: { name: "read", description: "Read file", parameters: { type: "object" } }
+      },
+      messages: [
+        { id: "m1-new-id", role: "user", content: "Inspect main.ts" },
+        { id: "m2-new-id", role: "assistant", content: "Reading main.ts" },
+        { id: "m3", role: "user", content: "Now run tests" }
+      ]
+    })
+    expect(diffPromptPrefixFingerprints(base, appended)).toEqual({
+      invalidated: false,
+      causes: [],
+      addedTools: [],
+      removedTools: [],
+      changedSchemaTools: [],
+      firstRewrittenMessageIndex: null
+    })
+
+    // Mutate system, model, tools (+mcp, -shell, ~read), and earlier message[0]
+    const mutated = computePromptPrefixFingerprint({
+      compactionEpoch: 0,
+      providerId: "openagents",
+      modelId: "google/gemini-4-carbon",
+      system: [{ type: "text", text: "System baseline MUTATED" }],
+      tools: {
+        read: { name: "read", description: "Read file v2 schema", parameters: { type: "object" } },
+        mcp_extra: { name: "mcp_extra", description: "Added MCP", parameters: { type: "object" } }
+      },
+      messages: [
+        { role: "user", content: "Inspect REWRITTEN.ts" },
+        { role: "assistant", content: "Reading main.ts" }
+      ]
+    })
+    const diff = diffPromptPrefixFingerprints(base, mutated)
+    expect(diff.invalidated).toBe(true)
+    expect(diff.causes).toEqual([
+      "model_switch",
+      "system_content",
+      "tool_added",
+      "tool_removed",
+      "tool_schema_changed",
+      "message_rewritten"
+    ])
+    expect(diff.addedTools).toEqual(["mcp_extra"])
+    expect(diff.removedTools).toEqual(["shell"])
+    expect(diff.changedSchemaTools).toEqual(["read"])
+    expect(diff.firstRewrittenMessageIndex).toBe(0)
+
+    const delta = buildContextDeltaReminder(
+      { activeMemory: "", pinnedContext: "RULE_A", timezone: "UTC" },
+      {
+        activeMemory: "# Active Verified Memory Facts\n- [project] region (v1): us-east1",
+        pinnedContext: "RULE_B",
+        timezone: "America/Chicago"
+      }
+    )
+    expect(delta).toContain('<context_delta sections="verified_memory,pinned_context,timezone">')
+    expect(delta).toContain("region (v1): us-east1")
+    expect(delta).toContain("RULE_B")
+    expect(delta).toContain("America/Chicago")
+  })
+
+  it("keeps system prefix frozen across 5-step Neon & Psionic memory/pinned/timezone updates, emits tail <context_delta>, retains cachedTokens, and folds on compaction (#14250)", async () => {
+    const ws = makeTempDir("oa-prefix-freeze-ws-")
+    const cfgNeon = makeTempDir("oa-prefix-freeze-neon-cfg-")
+    const cfgPsionic = makeTempDir("oa-prefix-freeze-psionic-cfg-")
+    const memNeon = path.join(makeTempDir("oa-prefix-mem-neon-"), "events.jsonl")
+    const memPsionic = path.join(makeTempDir("oa-prefix-mem-psionic-"), "events.jsonl")
+    fs.writeFileSync(path.join(ws, "service.ts"), "export const port = 8080\n", "utf8")
+
+    // --- Part A: 5-step Gemini 4 Neon turn + memory_remember/revise/forget + setPinnedContext + setTimezone + compaction ---
+    const neonBodies: Array<Record<string, unknown>> = []
+    const neonEvents: Array<OpenAgentsEngineEvent> = []
+    let neonStep = 0
+    let engineNeonRef: OpenAgentsEngine | null = null
+
+    const serverNeon = http.createServer(async (req, res) => {
+      const chunks: Array<Buffer> = []
+      for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>
+      const tools = Array.isArray(body["tools"]) ? body["tools"] : []
+      res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" })
+      const frame = (
+        delta: Record<string, unknown>,
+        finish: string | null = null,
+        usage?: Record<string, unknown>
+      ) =>
+        `data: ${JSON.stringify({
+          id: `neon-pf-${neonStep}`,
+          object: "chat.completion.chunk",
+          created: 1,
+          model: "google/gemini-4-neon",
+          choices: [{ index: 0, delta, finish_reason: finish }],
+          ...(usage ? { usage } : {})
+        })}\n\n`
+
+      if (tools.length === 0) {
+        res.write(frame({ role: "assistant", content: "Prefix Freeze Check" }))
+        res.write(frame({}, "stop"))
+        res.write("data: [DONE]\n\n")
+        res.end()
+        return
+      }
+
+      neonStep += 1
+      neonBodies.push(body)
+
+      if (neonStep === 1) {
+        res.write(
+          frame({
+            role: "assistant",
+            tool_calls: [
+              {
+                index: 0,
+                id: "pf_call_1",
+                type: "function",
+                function: {
+                  name: "memory_remember",
+                  arguments: JSON.stringify({ key: "db_pool", value: "32", scope: "project" })
+                }
+              }
+            ]
+          })
+        )
+        res.write(frame({}, "tool_calls", { prompt_tokens: 2400, completion_tokens: 40, prompt_tokens_details: { cached_tokens: 0 } }))
+      } else if (neonStep === 2) {
+        // Also mutate pinned context and timezone mid-turn before step 3!
+        engineNeonRef?.setPinnedContext("PINNED_V2_UPDATED_MID_SESSION")
+        engineNeonRef?.setTimezone("Europe/London")
+        res.write(
+          frame({
+            role: "assistant",
+            tool_calls: [
+              {
+                index: 0,
+                id: "pf_call_2",
+                type: "function",
+                function: {
+                  name: "memory_revise",
+                  arguments: JSON.stringify({
+                    key: "db_pool",
+                    value: "64",
+                    reason: "update",
+                    scope: "project"
+                  })
+                }
+              }
+            ]
+          })
+        )
+        res.write(frame({}, "tool_calls", { prompt_tokens: 2800, completion_tokens: 40, prompt_tokens_details: { cached_tokens: 2200 } }))
+      } else if (neonStep === 3) {
+        res.write(
+          frame({
+            role: "assistant",
+            tool_calls: [
+              {
+                index: 0,
+                id: "pf_call_3",
+                type: "function",
+                function: { name: "read", arguments: JSON.stringify({ path: "service.ts" }) }
+              },
+              {
+                index: 1,
+                id: "pf_call_3b",
+                type: "function",
+                function: {
+                  name: "memory_remember",
+                  arguments: JSON.stringify({ key: "ephemeral_flag", value: "obsolete", scope: "project" })
+                }
+              }
+            ]
+          })
+        )
+        res.write(frame({}, "tool_calls", { prompt_tokens: 3200, completion_tokens: 35, prompt_tokens_details: { cached_tokens: 2700 } }))
+      } else if (neonStep === 4) {
+        res.write(
+          frame({
+            role: "assistant",
+            tool_calls: [
+              {
+                index: 0,
+                id: "pf_call_4",
+                type: "function",
+                function: {
+                  name: "memory_remember",
+                  arguments: JSON.stringify({ key: "cache_mode", value: "strict_prefix", scope: "project" })
+                }
+              },
+              {
+                index: 1,
+                id: "pf_call_4b",
+                type: "function",
+                function: {
+                  name: "memory_forget",
+                  arguments: JSON.stringify({ key: "ephemeral_flag", scope: "project" })
+                }
+              }
+            ]
+          })
+        )
+        res.write(frame({}, "tool_calls", { prompt_tokens: 3500, completion_tokens: 35, prompt_tokens_details: { cached_tokens: 3100 } }))
+      } else if (neonStep === 5) {
+        res.write(frame({ role: "assistant", content: "Completed 5-step prefix-stable Neon run." }))
+        res.write(frame({}, "stop", { prompt_tokens: 3800, completion_tokens: 30, prompt_tokens_details: { cached_tokens: 3450 } }))
+      } else {
+        res.write(frame({ role: "assistant", content: "Post-compaction baseline verified." }))
+        res.write(frame({}, "stop", { prompt_tokens: 2600, completion_tokens: 25, prompt_tokens_details: { cached_tokens: 2100 } }))
+      }
+      res.write("data: [DONE]\n\n")
+      res.end()
+    })
+    await new Promise<void>((resolve) => serverNeon.listen(0, "127.0.0.1", () => resolve()))
+    const portNeon = (serverNeon.address() as AddressInfo).port
+
+    const engineNeon = new OpenAgentsEngine({
+      cwd: ws,
+      apiOrigin: `http://127.0.0.1:${portNeon}`,
+      configDir: cfgNeon,
+      databasePath: ":memory:",
+      requireAuth: true,
+      initialAuthHeader: "Bearer oa_at_prefix_neon",
+      harness: { memoryLogPath: memNeon, gitSnapshot: false },
+      onEvent: (ev) => neonEvents.push(ev)
+    })
+    engineNeonRef = engineNeon
+    engineNeon.setPinnedContext("PINNED_V1_INITIAL")
+    engineNeon.setTimezone("America/Chicago")
+
+    try {
+      await engineNeon.sendPrompt("Configure db_pool and inspect service.ts")
+      await engineNeon.waitForIdle()
+
+      expect(neonBodies.length).toBe(5)
+      const getSysContent = (b: Record<string, unknown>) =>
+        String(
+          ((b["messages"] as Array<Record<string, unknown>>).find((m) => m["role"] === "system") ?? {})[
+            "content"
+          ] ?? ""
+        )
+
+      // System message across ALL 5 pre-compaction steps MUST be 100% byte-identical!
+      const baseSys = getSysContent(neonBodies[0]!)
+      expect(baseSys).toContain("PINNED_V1_INITIAL")
+      expect(baseSys).not.toContain("PINNED_V2_UPDATED_MID_SESSION")
+      expect(baseSys).not.toContain("db_pool")
+      for (let i = 1; i < 5; i++) {
+        expect(getSysContent(neonBodies[i]!)).toBe(baseSys)
+      }
+
+      // Updates must appear in tail <context_delta> reminders without invalidating prefix!
+      const step4Json = JSON.stringify(neonBodies[3])
+      expect(step4Json).toContain("ephemeral_flag (v1): obsolete")
+      const step5Msgs = neonBodies[4]!["messages"] as Array<Record<string, unknown>>
+      const step5TailJson = JSON.stringify(step5Msgs.slice(-1))
+      expect(step5TailJson).toContain("<context_delta")
+      expect(step5TailJson).toContain("db_pool (v2): 64")
+      expect(step5TailJson).toContain("cache_mode (v1): strict_prefix")
+      expect(step5TailJson).not.toContain("ephemeral_flag (v1): obsolete")
+      expect(JSON.stringify(neonBodies[4])).toContain("PINNED_V2_UPDATED_MID_SESSION")
+      expect(JSON.stringify(neonBodies[4])).toContain("Europe/London")
+
+      const diagPre = engineNeon.getHarnessDiagnostics()
+      expect(diagPre.prefixInvalidations).toBe(0)
+      expect(diagPre.contextDeltasEmitted).toBeGreaterThanOrEqual(3)
+
+      // Verify cachedTokens retention in EngineTurnStats!
+      const endedNeon = neonEvents.find(
+        (e): e is Extract<OpenAgentsEngineEvent, { kind: "ended" }> => e.kind === "ended"
+      )
+      expect(endedNeon?.stats?.cachedTokens).toBeGreaterThanOrEqual(3450)
+
+      // Compact session -> compactionEpoch increments, folding latest memory & pinnedContext into system baseline and clearing <context_delta>!
+      const cRes = await engineNeon.compactSession()
+      expect(cRes.ok).toBe(true)
+      await engineNeon.sendPrompt("Confirm folded baseline after compaction.")
+      await engineNeon.waitForIdle()
+
+      const postSys = getSysContent(neonBodies[neonBodies.length - 1]!)
+      expect(postSys).toContain("PINNED_V2_UPDATED_MID_SESSION")
+      expect(postSys).toContain("db_pool (v2): 64")
+      expect(postSys).toContain("cache_mode (v1): strict_prefix")
+      const postMsgsNonSys = (neonBodies[neonBodies.length - 1]!["messages"] as Array<Record<string, unknown>>).filter(
+        (m) => m["role"] !== "system"
+      )
+      expect(JSON.stringify(postMsgsNonSys)).not.toContain("<context_delta")
+      expect(engineNeon.getHarnessDiagnostics().prefixInvalidations).toBe(0)
+    } finally {
+      await engineNeon.close()
+      serverNeon.close()
+    }
+
+    // --- Part B: 5-step Psionic local turn + mid-session memory/pinned update -> prefixInvalidations === 0 + cachedTokens retained ---
+    const psionicBodies: Array<Record<string, unknown>> = []
+    const psionicEvents: Array<OpenAgentsEngineEvent> = []
+    const psionicLedger = new VerifiedMemoryLedger(memPsionic)
+    let enginePsionicRef: OpenAgentsEngine | null = null
+    let psionicStep = 0
+    const serverPsionic = http.createServer(async (req, res) => {
+      if (req.url?.endsWith("/health")) {
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(JSON.stringify({ status: "ok" }))
+        return
+      }
+      const chunks: Array<Buffer> = []
+      for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>
+      const tools = Array.isArray(body["tools"]) ? body["tools"] : []
+      res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" })
+      const frame = (
+        delta: Record<string, unknown>,
+        finish: string | null = null,
+        usage?: Record<string, unknown>
+      ) =>
+        `data: ${JSON.stringify({
+          id: `psi-pf-${psionicStep}`,
+          object: "chat.completion.chunk",
+          created: 1,
+          model: "inkling-2-mini",
+          choices: [{ index: 0, delta, finish_reason: finish }],
+          ...(usage ? { usage } : {})
+        })}\n\n`
+      if (tools.length === 0) {
+        res.write(frame({ role: "assistant", content: "Psionic Prefix" }))
+        res.write(frame({}, "stop"))
+        res.write("data: [DONE]\n\n")
+        res.end()
+        return
+      }
+      psionicStep += 1
+      psionicBodies.push(body)
+      if (psionicStep === 1) {
+        psionicLedger.remember({ key: "local_quant", value: "q8_0", scope: "project", projectRoot: ws })
+        enginePsionicRef?.setPinnedContext("PSIONIC_PINNED_UPDATED")
+        res.write(
+          frame({
+            role: "assistant",
+            tool_calls: [
+              {
+                index: 0,
+                id: "psi_call_1",
+                type: "function",
+                function: {
+                  name: "read",
+                  arguments: JSON.stringify({ path: "service.ts" })
+                }
+              }
+            ]
+          })
+        )
+        res.write(frame({}, "tool_calls", { prompt_tokens: 900, completion_tokens: 25, prompt_tokens_details: { cached_tokens: 0 } }))
+      } else if (psionicStep <= 4) {
+        res.write(
+          frame({
+            role: "assistant",
+            tool_calls: [
+              {
+                index: 0,
+                id: `psi_call_${psionicStep}`,
+                type: "function",
+                function: {
+                  name: "shell",
+                  arguments: JSON.stringify({ command: `echo psionic_step_${psionicStep}` })
+                }
+              }
+            ]
+          })
+        )
+        res.write(frame({}, "tool_calls", { prompt_tokens: 1100 + psionicStep * 100, completion_tokens: 20, prompt_tokens_details: { cached_tokens: 850 + psionicStep * 80 } }))
+      } else {
+        res.write(frame({ role: "assistant", content: "Psionic 5-step run complete." }))
+        res.write(frame({}, "stop", { prompt_tokens: 1680, completion_tokens: 20, prompt_tokens_details: { cached_tokens: 1420 } }))
+      }
+      res.write("data: [DONE]\n\n")
+      res.end()
+    })
+    await new Promise<void>((resolve) => serverPsionic.listen(0, "127.0.0.1", () => resolve()))
+    const portPsionic = (serverPsionic.address() as AddressInfo).port
+
+    const enginePsionic = new OpenAgentsEngine({
+      cwd: ws,
+      configDir: cfgPsionic,
+      databasePath: ":memory:",
+      requireAuth: false,
+      psionic: {
+        ensureServerBaseUrl: async () => `http://127.0.0.1:${portPsionic}`,
+        getContextLimit: () => 32_768
+      },
+      harness: { memoryLogPath: memPsionic, gitSnapshot: false },
+      onEvent: (ev) => psionicEvents.push(ev)
+    })
+    enginePsionicRef = enginePsionic
+    enginePsionic.setModel("psionic/inkling-2-mini")
+
+    try {
+      await enginePsionic.sendPrompt("Remember local_quant and run 3 quick shell probes.")
+      await enginePsionic.waitForIdle()
+
+      expect(psionicBodies.length).toBe(5)
+      const psiSys0 = String(
+        ((psionicBodies[0]!["messages"] as Array<Record<string, unknown>>).find((m) => m["role"] === "system") ?? {})[
+          "content"
+        ] ?? ""
+      )
+      for (let i = 1; i < 5; i++) {
+        const sysI = String(
+          ((psionicBodies[i]!["messages"] as Array<Record<string, unknown>>).find((m) => m["role"] === "system") ?? {})[
+            "content"
+          ] ?? ""
+        )
+        expect(sysI).toBe(psiSys0)
+      }
+      expect(JSON.stringify(psionicBodies[4])).toContain("local_quant (v1): q8_0")
+      expect(enginePsionic.getHarnessDiagnostics().prefixInvalidations).toBe(0)
+      const endedPsi = psionicEvents.find(
+        (e): e is Extract<OpenAgentsEngineEvent, { kind: "ended" }> => e.kind === "ended"
+      )
+      expect(endedPsi?.stats?.cachedTokens).toBe(1420)
+    } finally {
+      await enginePsionic.close()
+      serverPsionic.close()
     }
   }, 30_000)
 })

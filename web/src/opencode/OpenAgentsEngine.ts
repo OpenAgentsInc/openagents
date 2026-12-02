@@ -1213,6 +1213,7 @@ export const makeOpenAgentsOpenCodeLayer = (
     readonly getAuthHeader: () => string | null
     readonly getCwd?: ((sessionID?: string) => string) | undefined
     readonly getPinnedContext?: (() => string) | undefined
+    readonly getTimezone?: (() => string) | undefined
     readonly getActiveProviderAndContext?: ((sessionID?: string) => ActiveProviderAndContext) | undefined
     readonly harnessDiagnostics?: OaHarnessDiagnostics | undefined
     readonly isManualCompactionInFlight?: ((sessionID?: string) => boolean) | undefined
@@ -1250,6 +1251,7 @@ export const makeOpenAgentsOpenCodeLayer = (
   const harnessPlugin = createOaWorkerHarnessPlugin({
     getCwd: options.getCwd ?? (() => options.cwd),
     ...(options.getPinnedContext !== undefined ? { getPinnedContext: options.getPinnedContext } : {}),
+    ...(options.getTimezone !== undefined ? { getTimezone: options.getTimezone } : {}),
     ...(options.getActiveProviderAndContext !== undefined
       ? { getActiveProviderAndContext: options.getActiveProviderAndContext }
       : {}),
@@ -1319,6 +1321,7 @@ export class OpenAgentsEngine {
   private lastRequestedModel: string = DEFAULT_NEON_MODEL_ID
   private authHeader: string | null
   private pinnedContext = ""
+  private timezoneOverride = ""
 
   private hostScope: Scope.Closeable | null = null
   private opencode: OpenCode.Interface | null = null
@@ -1552,6 +1555,10 @@ export class OpenAgentsEngine {
     this.pinnedContext = pinned
   }
 
+  setTimezone(timezone: string): void {
+    this.timezoneOverride = timezone.trim()
+  }
+
   setCwd(nextCwd: string): boolean {
     if (this.activeSessionId && this.activeSessions.has(this.activeSessionId)) return false
     const trimmed = nextCwd.trim()
@@ -1687,6 +1694,7 @@ export class OpenAgentsEngine {
           : {}),
         getCwd: (sessionID) => (sessionID ? (self.sessionCwd.get(sessionID) ?? self.cwd) : self.cwd),
         getPinnedContext: () => self.pinnedContext,
+        getTimezone: () => self.timezoneOverride,
         getActiveProviderAndContext: (sessionID) => self.resolveActiveProviderAndContext(sessionID),
         harnessDiagnostics: self.harnessDiagnostics,
         isManualCompactionInFlight: (sessionID) => !!sessionID && self.manualCompactionSessions.has(sessionID),
