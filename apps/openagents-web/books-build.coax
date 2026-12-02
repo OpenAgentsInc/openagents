@@ -1,5 +1,5 @@
 // Pure-Coax static SSR books build tool for apps/openagents-web.
-// Renders all 9 repository books into apps/openagents-web/build/books/ with 0 KB JS / 0 KB Wasm,
+// Renders all 8 repository books into apps/openagents-web/build/books/ with 0 KB JS / 0 KB Wasm,
 // reusing apps/openagents-web/demos/docs-starter/books.coax via books-emit.coax.
 // Run from the repository root:
 //   coax/web/tool.sh apps/openagents-web/books-build.coax [--out DIR]

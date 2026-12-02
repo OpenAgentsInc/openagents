@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 /**
- * Single-repo native bridge parity verifier (`pnpm --dir web check:native-bridges`, CONSOL-3 #69).
+ * Single-repo native bridge parity verifier (`pnpm --dir web check:native-bridges`, CONSOL-3 #69, #14260).
  *
- * Verifies that `web/src/client/services/{DesktopBridge,MobileBridge}.ts` and native Swift hosts
- * (`apps/openagents-desktop/{DesktopWebWindow,DesktopBridgeHost}.swift` and
- * `apps/openagents-ios/Sources/{MobileWebViewController,MobileBridgeHost}.swift`)
+ * Verifies that `web/src/client/services/MobileBridge.ts` and the native iOS Swift host
+ * (`apps/openagents-ios/Sources/{MobileWebViewController,MobileBridgeHost}.swift`)
  * share identical WKWebView globals/handlers and handle every required RPC invoked from TypeScript.
+ * (Legacy `apps/openagents-desktop` Swift WKWebView host was removed in #14260; Desktop now uses Electron in `apps/desktop/`.)
  */
 import fs from "node:fs"
 import path from "node:path"
@@ -13,31 +13,14 @@ import path from "node:path"
 const WEB_ROOT = process.cwd()
 const REPO_ROOT = path.resolve(WEB_ROOT, "..")
 
-const DESKTOP_SWIFT = path.join(REPO_ROOT, "apps/openagents-desktop/DesktopBridgeHost.swift")
-const DESKTOP_WINDOW = path.join(REPO_ROOT, "apps/openagents-desktop/DesktopWebWindow.swift")
 const MOBILE_SWIFT = path.join(REPO_ROOT, "apps/openagents-ios/Sources/MobileBridgeHost.swift")
 const MOBILE_VC = path.join(REPO_ROOT, "apps/openagents-ios/Sources/MobileWebViewController.swift")
 const CLIENT_DIR = path.join(WEB_ROOT, "src/client")
 
-if (
-  !fs.existsSync(DESKTOP_SWIFT) ||
-  !fs.existsSync(DESKTOP_WINDOW) ||
-  !fs.existsSync(MOBILE_SWIFT) ||
-  !fs.existsSync(MOBILE_VC)
-) {
+if (!fs.existsSync(MOBILE_SWIFT) || !fs.existsSync(MOBILE_VC)) {
   console.log("check:native-bridges skipped (not running inside full OpenAgentsInc/openagents monorepo)")
   process.exit(0)
 }
-
-/**
- * Desktop RPCs intentionally guarded with graceful browser fallback on hosts that do not expose them yet.
- */
-const OPTIONAL_FALLBACK_DESKTOP_RPCS = new Set([
-  "shell.openExternal",
-  "workspace.openInEditor",
-  "account.connectGitHub",
-  "http.sseClose"
-])
 
 const walkTs = (dir, out = []) => {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -65,29 +48,12 @@ const collectLiteralRpcs = (fnName) => {
 
 const violations = []
 
-const desktopTs = fs.readFileSync(path.join(CLIENT_DIR, "services/DesktopBridge.ts"), "utf8")
-const desktopSwift = fs.readFileSync(DESKTOP_SWIFT, "utf8")
-const desktopWindow = fs.readFileSync(DESKTOP_WINDOW, "utf8")
-for (const token of ["__OA_DESKTOP_INIT__", "oaDesktop"]) {
-  if (!desktopTs.includes(token) || !desktopWindow.includes(token)) {
-    violations.push(`Desktop bridge channel token "${token}" missing across DesktopBridge.ts / DesktopWebWindow.swift`)
-  }
-}
-
 const mobileTs = fs.readFileSync(path.join(CLIENT_DIR, "services/MobileBridge.ts"), "utf8")
 const mobileSwift = fs.readFileSync(MOBILE_SWIFT, "utf8")
 const mobileVc = fs.readFileSync(MOBILE_VC, "utf8")
 for (const token of ["__OA_MOBILE_INIT__", "oaMobile"]) {
   if (!mobileTs.includes(token) || !mobileVc.includes(token)) {
     violations.push(`Mobile bridge channel token "${token}" missing across MobileBridge.ts / MobileWebViewController.swift`)
-  }
-}
-
-const desktopRpcs = collectLiteralRpcs("invokeDesktopRpc")
-for (const [method, rel] of desktopRpcs) {
-  if (OPTIONAL_FALLBACK_DESKTOP_RPCS.has(method)) continue
-  if (!desktopSwift.includes(`"${method}"`)) {
-    violations.push(`Desktop RPC "${method}" invoked in ${rel} is missing from DesktopBridgeHost.swift`)
   }
 }
 
@@ -105,5 +71,5 @@ if (violations.length > 0) {
 }
 
 console.log(
-  `check:native-bridges passed (Desktop: ${desktopRpcs.size} RPCs + Mobile: ${mobileRpcs.size} RPCs + WKWebView channels verified in lockstep)`
+  `check:native-bridges passed (Mobile: ${mobileRpcs.size} RPCs + WKWebView channels verified in lockstep)`
 )

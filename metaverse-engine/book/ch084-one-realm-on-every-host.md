@@ -27,7 +27,7 @@ as a versioned host.
 
 Desktop workspaces open more than one 3D surface at once—for example, a chat
 thread with an inline preview alongside the right-side Metaverse pane
-([`apps/openagents-desktop/page/metaversepane.coax`](../../apps/openagents-desktop/page/metaversepane.coax),
+(`apps/openagents-desktop/page/metaversepane.coax`,
 `#14040`). `aethyr-host-v2` replaces global host statics with explicit
 instance handles (`AETHYR_MAX_INSTANCES = 16`, four kinds: `VIEWER`, `REALM`,
 `GAMEBUILDER`, `INLINE`) governed by one `#authority` Coax budget and refresh

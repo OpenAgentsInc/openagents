@@ -144,8 +144,7 @@
       ],
       "adopted_by": [
         "openagents/runtime/oa-worker.coax",
-        "coder/tui/coder.coax",
-        "apps/openagents-desktop/page.coax"
+        "coder/tui/coder.coax"
       ]
     },
     {
@@ -177,8 +176,7 @@
         "cpu"
       ],
       "adopted_by": [
-        "openagents/runtime/oa-worker.coax",
-        "apps/openagents-desktop/desktop-core.coax"
+        "openagents/runtime/oa-worker.coax"
       ]
     },
     {
@@ -363,7 +361,6 @@
         "macos-arm64"
       ],
       "adopted_by": [
-        "apps/openagents-desktop/LocalModels.swift",
         "openagents/runtime/oa-worker.coax"
       ]
     },
@@ -418,7 +415,6 @@
         "openagents/core/agents.coax",
         "openagents/core/tasks.coax",
         "openagents/runtime/oa-subagent.coax",
-        "apps/openagents-desktop/page/goal.coax",
         "coder/tui/session.coax",
         "coder/tui/coder.coax",
         "coder/tui/tests/smoke.py"
@@ -482,8 +478,7 @@
       ],
       "adopted_by": [
         "openagents/runtime/oa-worker.coax",
-        "coder/tui/coder.coax",
-        "apps/openagents-desktop/page.coax"
+        "coder/tui/coder.coax"
       ]
     },
     {
@@ -1031,7 +1026,6 @@
         "cpu"
       ],
       "adopted_by": [
-        "apps/openagents-desktop/Worker.swift",
         "openagents/workers/agyworker.coax"
       ]
     },
@@ -1040,38 +1034,24 @@
       "title": "The desktop app",
       "file": "ch040-the-desktop-app.md",
       "status": "implemented",
-      "profile": "unified `apps/openagents-desktop/` (`OpenAgents.app`, `--minimal`/`--full`, macOS Metal + Linux/Windows Vulkan, modular `page/*.coax`)",
+      "profile": "Electron + effect/ui + @opencode/sdk/effect (`apps/desktop/`)",
       "depends_on": [
         9,
         10,
         36
       ],
       "source": [
-        "apps/openagents-desktop/app.coax",
-        "apps/openagents-desktop/page.coax",
-        "apps/openagents-desktop/page/checkpoint.coax",
-        "apps/openagents-desktop/page/filepane.coax",
-        "apps/openagents-desktop/page/usage.coax",
-        "apps/openagents-desktop/page/voice.coax",
-        "apps/openagents-desktop/page/walletpane.coax",
-        "apps/openagents-desktop/page/metaversepane.coax",
-        "apps/openagents-desktop/page/browserpane.coax",
-        "apps/openagents-desktop/page/dashboard.coax",
-        "apps/openagents-desktop/host.h",
-        "apps/openagents-desktop/host.c",
-        "apps/openagents-desktop/carrier.c",
-        "apps/openagents-desktop/Worker.swift",
-        "apps/openagents-desktop/Store.swift",
-        "apps/openagents-desktop/Window.swift",
-        "apps/openagents-desktop/build.sh",
-        "apps/openagents-desktop/README.md"
+        "apps/desktop/src/main/index.ts",
+        "apps/desktop/src/main/desktop.ts",
+        "apps/desktop/src/renderer/main.ts",
+        "apps/desktop/build.sh",
+        "apps/desktop/README.md"
       ],
       "qualified_targets": [
         "macos-arm64"
       ],
       "adopted_by": [
-        "apps/openagents-desktop/Window.swift",
-        "apps/openagents-desktop/page.coax"
+        "apps/desktop/build.sh"
       ]
     },
     {
@@ -1093,16 +1073,12 @@
         "openagents/workers/legacy/inky.coax",
         "openagents/workers/agyworker.coax",
         "openagents/workers/legacy/mcworker.coax",
-        "openagents/workers/claudeworker.coax",
-        "apps/openagents-desktop/page.coax",
-        "apps/openagents-desktop/Worker.swift"
+        "openagents/workers/claudeworker.coax"
       ],
       "qualified_targets": [
         "macos-arm64"
       ],
       "adopted_by": [
-        "apps/openagents-desktop/Worker.swift",
-        "apps/openagents-desktop/page.coax",
         "openagents/runtime/oa-worker.coax"
       ]
     },
@@ -1128,10 +1104,6 @@
       ],
       "source": [
         "coax/lib/agent/desktop/introspect.coax",
-        "apps/openagents-desktop/page/introspect.coax",
-        "apps/openagents-desktop/page/environments.coax",
-        "apps/openagents-desktop/Window+Introspect.swift",
-        "apps/openagents-desktop/DaemonClient.swift",
         "openagents/daemon/host.coax",
         "openagents/daemon/host-phone.coax",
         "openagents/workers/claudeworker.coax",
@@ -1140,22 +1112,13 @@
         "coax/lib/agent/desktop/operator-vault.coax",
         "coax/lib/agent/desktop/capability-author.coax",
         "coax/lib/agent/environment/phone-agent-policy.coax",
-        "apps/openagents-desktop/page/browserpane.coax",
-        "apps/openagents-desktop/page/metaversepane.coax",
-        "apps/openagents-desktop/page/permit.coax",
-        "apps/openagents-desktop/linux/main.c",
-        "apps/openagents-desktop/windows/main.c",
-        "apps/openagents-ios/gpu-page.coax",
-        "apps/openagents-desktop/page/checks/introspect-checks.coax",
-        "apps/openagents-desktop/page/checks/agents-checks.coax"
+        "apps/openagents-ios/gpu-page.coax"
       ],
       "qualified_targets": [
         "cpu",
         "macos-arm64"
       ],
       "adopted_by": [
-        "apps/openagents-desktop/Window.swift",
-        "apps/openagents-desktop/page.coax",
         "openagents/runtime/oa-worker.coax",
         "openagents/daemon/host-antigravity-ext.coax"
       ]
@@ -1164,27 +1127,17 @@
       "number": 43,
       "title": "The Foreman",
       "file": "ch043-the-foreman.md",
-      "status": "partly implemented",
-      "profile": "Foreman supervisory chat in `apps/openagents-desktop/` (`Foreman.swift`, `Window+Foreman.swift`, `Window+ForemanAPI.swift`), feature-flagged under `foreman`",
+      "status": "design draft",
       "depends_on": [
         17,
         40,
         41,
         42
       ],
-      "source": [
-        "apps/openagents-desktop/Foreman.swift",
-        "apps/openagents-desktop/ForemanOperator.swift",
-        "apps/openagents-desktop/Window+Foreman.swift",
-        "apps/openagents-desktop/Window+ForemanAPI.swift",
-        "apps/openagents-desktop/foreman-control-test.sh"
-      ],
-      "qualified_targets": [
-        "macos-arm64"
-      ],
-      "adopted_by": [
-        "apps/openagents-desktop/Window.swift"
-      ]
+      "source": [],
+      "qualified_targets": [],
+      "adopted_by": [],
+      "profile": ""
     }
   ]
 }

@@ -214,35 +214,11 @@ coder() {
   step coder-checks coax/bin/coax test coder/tui/coder.coax || status=1
   step coder-smoke python3 coder/tui/tests/smoke.py || status=1
   desktop_core
-  # Coder Desktop's evals that need no model or window (#13705): replay_test.coax loads page.coax,
-  # so this runs the page's own tests too; the host scenarios drive the real page headless on the
-  # mock worker, and the compaction suite needs no model (#13734).
-  desktop_evals
-}
-desktop_evals() {
-  step coder-desktop-evals coax/bin/coax test evals/openagents-desktop/tier1/replay_test.coax --library || status=1
-  step coder-desktop-scenarios python3 evals/openagents-desktop/tier1/run_scenarios.py || status=1
-  step coder-desktop-compaction sh evals/openagents-desktop/compaction/run.sh || status=1
-  # every page check file in the evaluator under 85% of the value slots (#13767): a run of one
-  # check, or a host whose native checks fall back, needs the page to fit there
-  step coder-desktop-page-slots apps/openagents-desktop/page-slots.sh || status=1
-  desktop_linux
-  windows_build
 }
 # The portable desktop core (#13787): its #test checks are suites (coax/lib); its smoke runs the
 # modules against this host's real files, git, processes and local sockets, in a temporary folder.
 desktop_core() { step desktop-core-smoke coax/web/tool.sh coax/lib/agent/desktop/smoke.coax || status=1; }
-# with Nix the real window's input test too: a headless sway, a virtual keyboard and pointer (input-test.sh)
-desktop_linux() {
-  [[ "$(uname)" == Linux ]] || return 0
-  local tests=(--smoke --flow-test)
-  command -v nix-shell >/dev/null 2>&1 && tests+=(--input-test)
-  step desktop-linux-smoke apps/openagents-desktop/linux/build.sh "${tests[@]}" || status=1
-}
-# The Windows app (#13782): build.sh cross-compiles it and mcworker with zig (from nix on a host).
-windows_build() { step windows-build apps/openagents-desktop/windows/build.sh --check || status=1; }
 desktop_core_touched() { grep -Eq '^(coax/lib/agent/desktop/|coax/lib/agent/environment/daemon-wire\.coax|coax/lib/(sys|net|json|text)/|coax/lib/crypto/(ed25519|sha256|entropy|rand_foreign)|coax/platform/|proto/coder/desktop-update)' "$out/changed"; }
-desktop_touched() { grep -Eq '^(apps/openagents-desktop|evals/openagents-desktop|components|openagents/(core|runtime|daemon|workers))/' "$out/changed"; }
 coder_touched() {   # whether the change since $arg reaches Coder (yes when the graph can't tell)
   grep -Eq '^(coder|openagents/(runtime|daemon|workers))/' "$out/changed" && return 0
   affected_files || return 0
@@ -740,8 +716,6 @@ run() {   # mode arg: one check
     coder) coder ;;
     desktop-core) desktop_core ;;
     desktop-units) desktop_units ;;
-    desktop-linux) desktop_linux ;;
-    windows-build) windows_build ;;
     *) return 2 ;;
   esac
   return 0
@@ -791,9 +765,8 @@ case "$mode" in
   coder-since)
     changed_since
     if grep -qvE '(\.md$|^docs/)' "$out/changed" && coder_touched; then coder
-    elif grep -qvE '(\.md$|^docs/)' "$out/changed" && desktop_touched; then desktop_evals   # only Coder Desktop: no TUI smoke
     elif ! grep -qvE '(\.md$|^docs/)' "$out/changed" || ! desktop_core_touched; then echo "== coder: skipped, the change doesn't reach Coder" >> "$log"; fi
-    if grep -qvE '(\.md$|^docs/)' "$out/changed" && desktop_core_touched && ! coder_touched; then desktop_core; windows_build; fi ;;
+    if grep -qvE '(\.md$|^docs/)' "$out/changed" && desktop_core_touched && ! coder_touched; then desktop_core; fi ;;
   room-since)
     changed_since
     if grep -v '\.md$' "$out/changed" | grep -Eq "$web_inputs" && room_touched; then room "${also[0]:-}"

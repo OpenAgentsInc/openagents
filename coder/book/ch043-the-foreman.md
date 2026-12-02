@@ -1,14 +1,10 @@
 # 43. The Foreman
 
-> **Status: partly implemented.** The Foreman now ships behind the `foreman`
-> feature flag in `apps/openagents-desktop/` (`Foreman.swift`,
-> `ForemanOperator.swift`, `Window+Foreman.swift`, `Window+ForemanAPI.swift`,
-> `foreman-ctl`, verified by `foreman-control-test.sh`): a persistent
-> supervisory chat pinned at the top of the sidebar (`⌘\``) that inspects,
-> spawns, and commands sidebar chats with worktree isolation, repo/chat search,
-> `From Foreman` attribution, and `Stop All`. Unflagging it by default across
-> all platforms and bridging remote cross-device control (`#14067`) remain
-> open. The full engineering specification lives in
+> **Status: unimplemented — design draft.** The earlier Swift/Coax desktop
+> prototype in `apps/openagents-desktop/` was retired in `#14260` when Desktop
+> moved to Electron + `effect/ui` (`apps/desktop/`). Re-implementing the
+> persistent supervisory Foreman chat in `apps/desktop/` / `web/` remains a
+> design draft. The full engineering specification lives in
 > [`docs/coder/foreman-spec.md`](../../docs/coder/foreman-spec.md).
 
 ---

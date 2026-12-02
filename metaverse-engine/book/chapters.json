@@ -2189,9 +2189,7 @@
         "cpu",
         "wasm"
       ],
-      "adopted_by": [
-        "apps/openagents-desktop/page/metaversepane.coax"
-      ]
+      "adopted_by": []
     },
     {
       "number": 85,

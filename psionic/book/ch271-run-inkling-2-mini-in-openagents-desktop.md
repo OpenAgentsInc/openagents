@@ -13,24 +13,24 @@ and the `/v1/responses` + strict JSON-schema server
   [`psionic/examples/inkling-desktop.coax`](../examples/inkling-desktop.coax)
 - OpenAgents Desktop integration:
   - Unified Desktop build (`apps/openagents-desktop/build.sh` `#14116`, with `--minimal` accepted as the default compatibility alias and clean staging `.app` assembly so retired `mcworker` / `inky` / `flawedworker` binaries never linger):
-    [`apps/openagents-desktop/build.sh`](../../apps/openagents-desktop/build.sh),
+    `apps/openagents-desktop/build.sh`,
     [`psionic/platform/inkling-build.sh`](../platform/inkling-build.sh)
   - Composer model picker, multi-variant GGUF/Maple catalog (`#14028`, `feff1652bc`), Linux/Windows variant picker (`3c3a222ce2`), and `--model inkling-2-mini` launch support:
-    [`apps/openagents-desktop/page/models.coax`](../../apps/openagents-desktop/page/models.coax),
-    [`apps/openagents-desktop/page/layout/conversation.coax`](../../apps/openagents-desktop/page/layout/conversation.coax),
-    [`apps/openagents-desktop/desktop-core.coax`](../../apps/openagents-desktop/desktop-core.coax),
-    [`apps/openagents-desktop/host-core.coax`](../../apps/openagents-desktop/host-core.coax),
-    [`apps/openagents-desktop/Window.swift`](../../apps/openagents-desktop/Window.swift)
+    `apps/openagents-desktop/page/models.coax`,
+    `apps/openagents-desktop/page/layout/conversation.coax`,
+    `apps/openagents-desktop/desktop-core.coax`,
+    `apps/openagents-desktop/host-core.coax`,
+    `apps/openagents-desktop/Window.swift`
   - Verified Local Models downloader & SHA-256 store (`~/.openagents/models/inkling-2-mini/`):
-    [`apps/openagents-desktop/LocalModels.swift`](../../apps/openagents-desktop/LocalModels.swift),
-    [`apps/openagents-desktop/host-main.c`](../../apps/openagents-desktop/host-main.c)
+    `apps/openagents-desktop/LocalModels.swift`,
+    `apps/openagents-desktop/host-main.c`
   - Resident 32K-context Psionic Metal/CUDA server lifecycle, cloud-first `$0.00` local tier onboarding (`#14072`, `#14087`), and bundled `oa-worker` (`openagents/runtime/oa-worker.coax` on `openagents/core/`) routing:
-    [`apps/openagents-desktop/Window+Dialogs.swift`](../../apps/openagents-desktop/Window+Dialogs.swift),
-    [`apps/openagents-desktop/Window+Runs.swift`](../../apps/openagents-desktop/Window+Runs.swift),
-    [`apps/openagents-desktop/page/usage.coax`](../../apps/openagents-desktop/page/usage.coax),
+    `apps/openagents-desktop/Window+Dialogs.swift`,
+    `apps/openagents-desktop/Window+Runs.swift`,
+    `apps/openagents-desktop/page/usage.coax`,
     [`openagents/runtime/oa-worker.coax`](../../openagents/runtime/oa-worker.coax),
     [`openagents/core/core.coax`](../../openagents/core/core.coax),
-    [`apps/openagents-desktop/AppDelegate.swift`](../../apps/openagents-desktop/AppDelegate.swift)
+    `apps/openagents-desktop/AppDelegate.swift`
 
 ```shell
 $ coax run psionic/examples/inkling-desktop.coax

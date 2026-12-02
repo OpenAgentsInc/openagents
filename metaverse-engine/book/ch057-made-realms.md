@@ -64,7 +64,7 @@ them, and every engine improvement reaches all of them at once.
 - `/realms/built` and `/realms/drop` have goldens.
 - **Embedded Desktop GameBuilder & Metaverse Pane (`#14040`–`#14045`):**
   OpenAgents Desktop embeds [`gamebuilder/core/desktop-bridge.coax`](../../gamebuilder/core/desktop-bridge.coax)
-  inside [`apps/openagents-desktop/page/metaversepane.coax`](../../apps/openagents-desktop/page/metaversepane.coax)
+  inside `apps/openagents-desktop/page/metaversepane.coax`
   with live `--attach` editing, `TK_WORLD` round-trips, a Studio drawer
   (Agents, Claims, Replay Scrubber, Publish, and Nostr Lobby), and the
   universal pure-Coax 3D/realm viewer ([`metaverse-engine/content/model-view.coax`](../content/model-view.coax)).

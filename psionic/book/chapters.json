@@ -1976,7 +1976,7 @@
     },
     {
       "number": 89,
-      "title": "DeepSeek’s front door",
+      "title": "DeepSeek\u2019s front door",
       "file": "ch089-deepseeks-front-door.md",
       "status": "implemented",
       "profile": "original V4.1 text tokenizer and bounded recipe/stream",
@@ -6372,11 +6372,7 @@
       ],
       "source": [
         "psionic/examples/inkling-desktop.coax",
-        "psionic/lib/inkling-desktop.coax",
-        "apps/openagents-desktop/LocalModels.swift",
-        "apps/openagents-desktop/page/models.coax",
-        "apps/openagents-desktop/Window+Dialogs.swift",
-        "apps/openagents-desktop/Window+Runs.swift"
+        "psionic/lib/inkling-desktop.coax"
       ],
       "qualified_targets": [
         "cpu",
@@ -6384,11 +6380,6 @@
         "cuda"
       ],
       "adopted_by": [
-        "apps/openagents-desktop/page/models.coax",
-        "apps/openagents-desktop/host-core.coax",
-        "apps/openagents-desktop/build.sh",
-        "apps/openagents-desktop/desktop-core.coax",
-        "apps/openagents-desktop/AppDelegate.swift",
         "openagents/runtime/oa-worker.coax"
       ]
     },
@@ -6539,7 +6530,7 @@
       "title": "Pretrain Olmicro from scratch to parity",
       "file": "ch278-pretrain-olmicro-from-scratch-to-parity.md",
       "status": "partly implemented",
-      "profile": "olmicro-optim-v1, #authority SkipStepAdamW + live RTX 4080 from-scratch hybrid pretraining, NaN recovery & bit-exact resume (24 TB Dolma 3 HSDP & V2–V8 parity remain)",
+      "profile": "olmicro-optim-v1, #authority SkipStepAdamW + live RTX 4080 from-scratch hybrid pretraining, NaN recovery & bit-exact resume (24 TB Dolma 3 HSDP & V2\u2013V8 parity remain)",
       "depends_on": [
         122,
         128,

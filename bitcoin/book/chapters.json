@@ -2665,9 +2665,7 @@
       "qualified_targets": [
         "cpu"
       ],
-      "adopted_by": [
-        "apps/openagents-desktop/Window+Wallet.swift"
-      ]
+      "adopted_by": []
     },
     {
       "number": 122,
@@ -2714,7 +2712,6 @@
       ],
       "adopted_by": [
         "apps/openagents-cli/pylon-settle.coax",
-        "apps/openagents-desktop/Window+Wallet.swift",
         "openagents/core/members.coax"
       ]
     },

@@ -2,6 +2,14 @@
 
 > Historical entries from 2026-10-29 through 2026-11-02 (95 sections) were archived verbatim to [docs/archive/needs-owner-2026-11.md](docs/archive/needs-owner-2026-11.md) (#13845).
 
+## Retire legacy `com.openagents.desktop-update` LaunchAgent on developer Macs (#14260, 2026-12-02)
+
+- [ ] `apps/openagents-desktop/` was deleted in `#14260` (canonical Desktop is now Electron `apps/desktop/`). On any Mac that previously ran `apps/openagents-desktop/install.sh --agent`, boot out and delete the legacy LaunchAgent so it stops invoking the deleted script every 15 minutes:
+  ```sh
+  launchctl bootout "gui/$(id -u)/com.openagents.desktop-update" 2>/dev/null || true
+  rm -f "$HOME/Library/LaunchAgents/com.openagents.desktop-update.plist"
+  ```
+
 ## Windows Authenticode code signing for OpenAgents Desktop (#14207, 2026-11-30)
 
 - [ ] Provision **Azure Trusted Signing** (recommended, ~$10/mo, immediate SmartScreen reputation) or an OV/EV Authenticode certificate for OpenAgents Inc., and provide the signing credentials/tenant info for the Windows Desktop release pipeline so we can Authenticode-sign `OpenAgents.exe` + `openagents-desktop-win-{x64,arm64}.exe` and flip `win.verifyUpdateCodeSignature: true` in `apps/desktop/electron-builder.config.ts`.

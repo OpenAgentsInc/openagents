@@ -64,7 +64,7 @@ def problems(root):
 # the same checks for Psionic, the Metaverse Engine, Nostr, Coder, Bitcoin,
 # OpenAgents, Everglade and Claude Code (and delegates `coax` here).
 BOOKS = {"coax": "coax/book", "psionic": "psionic/book", "aethyr": "metaverse-engine/book", "nostr": "nostr/book",
-         "coder": "coder/book", "bitcoin": "bitcoin/book", "openagents": "openagents/book",
+         "coder": "coder/book", "bitcoin": "bitcoin/book",
          "everglade": "everglade/book", "claude-code": "claude-code/book"}
 BOOK_ALIASES = {"metaverse-engine": "aethyr", "cc": "claude-code"}
 # A moved chapter keeps its number so the numbering stays 1..N; its title names
@@ -78,8 +78,7 @@ TARGETS = ("cpu", "cuda", "metal", "wasm")
 # its own extra targets.
 # The OpenAgents book's apps qualify per host; a simulator or emulator is
 # evidence for itself only (openagents/book/CONTRACT.md, "Targets").
-BOOK_TARGETS = {"coder": ("macos-arm64",),
-                "openagents": ("web", "ios-simulator", "ios-device", "android-emulator", "android-device", "macos-arm64")}
+BOOK_TARGETS = {"coder": ("macos-arm64",)}
 EXTERNAL = re.compile(r"[\w.-]+/[\w.-]+:[^\s:]+")
 DRAFT = "> **Status: unimplemented — design draft.**"
 PARTLY = "> **Status: partly implemented.**"

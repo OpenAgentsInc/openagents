@@ -47,12 +47,11 @@ BOOKS = {
     "nostr": ("nostr/book", "nostr/examples", "nostr/README.md", 0),
     "coder": ("coder/book", "coder/examples", None, 1),
     "bitcoin": ("bitcoin/book", "bitcoin/examples", "bitcoin/README.md", 0),
-    "openagents": ("openagents/book", "openagents/examples", None, 0),
     "everglade": ("everglade/book", "everglade/examples", "everglade/README.md", 0),
     "claude-code": ("claude-code/book", None, None, 0),
 }
 ALIASES = {"metaverse-engine": "aethyr", "cc": "claude-code"}
-ALL_BOOKS = ("coax", "psionic", "aethyr", "nostr", "coder", "bitcoin", "openagents", "everglade", "claude-code")
+ALL_BOOKS = ("coax", "psionic", "aethyr", "nostr", "coder", "bitcoin", "everglade", "claude-code")
 # Books whose example programs are inventoried by another book (currently none).
 BORROWED = {}
 # Fences a book may use besides jai, shell and text.
@@ -66,7 +65,7 @@ TASKS = {"aethyr": "apps/openagents-web/projects/verse/work/engine-core.json"}
 DRAFT = "> **Status: unimplemented — design draft.**"
 # The OpenAgents book's contract (openagents/book/CONTRACT.md): its provenance
 # file, and planned paths that must not duplicate a current owner.
-PROVENANCE = {"openagents": "openagents/book/provenance.json"}
+PROVENANCE = {}
 SUPERSEDED = {
     "openagents/agent/journal": "coax/lib/agent/journal.coax",
     "openagents/agent/session": "coax/lib/agent/session/",

@@ -37,9 +37,6 @@
       "codec": "coax/lib/agent/desktop/update.coax",
       "check": "coax/bin/coax test coax/lib/agent/desktop/update.coax --library",
       "step": "new",
-      "files": [
-        "apps/openagents-desktop/Updater.swift"
-      ],
       "tests": [
         "coax/lib/agent/desktop/smoke.coax"
       ],
@@ -53,9 +50,6 @@
       "codec": "coax/lib/agent/desktop/metaverse-route.coax",
       "check": "coax/bin/coax test coax/lib/agent/desktop/metaverse-route.coax --library",
       "step": "new",
-      "files": [
-        "apps/openagents-desktop/desktop-core.coax"
-      ],
       "note": "Canonical #authority 3D scene, model, realm, and GameBuilder routing decision for OpenAgents Desktop (#14038)."
     },
     {
@@ -66,9 +60,6 @@
       "codec": "coax/lib/agent/desktop/metaverse-route.coax",
       "check": "coax/bin/coax test coax/lib/agent/desktop/metaverse-route.coax --library",
       "step": "new",
-      "files": [
-        "apps/openagents-desktop/desktop-core.coax"
-      ],
       "note": "Structured 3D viewport selection and picked-point context chip attached to OpenAgents Desktop chat composer (#14038)."
     },
     {
@@ -79,9 +70,6 @@
       "codec": "coax/lib/agent/desktop/metaverse-route.coax",
       "check": "coax/bin/coax test coax/lib/agent/desktop/metaverse-route.coax --library",
       "step": "new",
-      "files": [
-        "apps/openagents-desktop/desktop-core.coax"
-      ],
       "note": "Persisted Metaverse Viewer & GameBuilder right-side pane tab state (#14038)."
     },
     {
@@ -92,10 +80,6 @@
       "codec": "coax/lib/agent/desktop/browser-route.coax",
       "check": "coax/bin/coax test coax/lib/agent/desktop/browser-route.coax --library",
       "step": "new",
-      "files": [
-        "apps/openagents-desktop/desktop-core.coax",
-        "apps/openagents-desktop/host-core.coax"
-      ],
       "note": "Canonical #authority embedded browser URL routing, scheme confinement, and profile isolation decision (#14106)."
     },
     {
@@ -106,9 +90,6 @@
       "codec": "coax/lib/agent/desktop/browser-route.coax",
       "check": "coax/bin/coax test coax/lib/agent/desktop/browser-route.coax --library",
       "step": "new",
-      "files": [
-        "apps/openagents-desktop/desktop-core.coax"
-      ],
       "note": "Structured DOM element picker selection chip attached to OpenAgents Desktop chat composer (#14106)."
     },
     {
@@ -119,9 +100,6 @@
       "codec": "coax/lib/agent/desktop/browser-route.coax",
       "check": "coax/bin/coax test coax/lib/agent/desktop/browser-route.coax --library",
       "step": "new",
-      "files": [
-        "apps/openagents-desktop/desktop-core.coax"
-      ],
       "note": "Persisted embedded Browser right-side pane tab session state (#14106)."
     },
     {
@@ -132,9 +110,6 @@
       "codec": "coax/lib/agent/desktop/browser-route.coax",
       "check": "coax/bin/coax test coax/lib/agent/desktop/browser-route.coax --library",
       "step": "new",
-      "files": [
-        "apps/openagents-desktop/desktop-core.coax"
-      ],
       "note": "Agent automation command envelope over owner-only ~/.openagents/desktop/browser.sock and MCP attach (#14106)."
     },
     {
@@ -291,7 +266,6 @@
       "codec": "coax/native/account-view-wire.coax",
       "check": "coax/bin/coax test coax/native/account-view-wire.coax",
       "step": "13645",
-      "files": [],
       "tests": [
         "coax/native/account-view-wire.coax"
       ],
@@ -1346,7 +1320,6 @@
       "codec": "coax/native/account-wire.coax",
       "check": "coax/web/tool.sh coax/native/account-profile.coax",
       "step": "new",
-      "files": [],
       "tests": [
         "coax/web/api/tests/account_settings_checks.coax"
       ]
@@ -1475,8 +1448,7 @@
       "check": "coax/bin/coax test coax/native/text-services-wire.coax --library",
       "step": "new",
       "tests": [
-        "coax/native/text-copy-policy.coax",
-        "apps/openagents-desktop/home/durable-checks.coax"
+        "coax/native/text-copy-policy.coax"
       ],
       "note": "Complete 128 KiB message copy on a new installed native service. Existing clipboard v1 retains its 64 KiB limit."
     },
@@ -3096,7 +3068,6 @@
       "codec": "metaverse-engine/editor/file-wire.coax",
       "check": "coax/web/tool.sh metaverse-engine/tools/files-profile.coax proto/world/files-v1.json",
       "step": "new",
-      "files": [],
       "tests": [
         "proto/world/files-v1.json",
         "metaverse-engine/tools/files-profile.coax"
@@ -3111,7 +3082,6 @@
       "codec": "metaverse-engine/editor/file-wire.coax",
       "check": "coax/web/tool.sh metaverse-engine/tools/files-profile.coax proto/world/files-v1.json",
       "step": "new",
-      "files": [],
       "tests": [
         "proto/world/files-v1.json",
         "metaverse-engine/tools/files-profile.coax"
@@ -3126,7 +3096,6 @@
       "codec": "metaverse-engine/editor/file-wire.coax",
       "check": "coax/web/tool.sh metaverse-engine/tools/files-profile.coax proto/world/files-v1.json",
       "step": "new",
-      "files": [],
       "tests": [
         "proto/world/files-v1.json",
         "metaverse-engine/tools/files-profile.coax"
@@ -3141,7 +3110,6 @@
       "codec": "metaverse-engine/editor/file-wire.coax",
       "check": "coax/web/tool.sh metaverse-engine/tools/files-profile.coax proto/world/files-v1.json",
       "step": "new",
-      "files": [],
       "tests": [
         "proto/world/files-v1.json",
         "metaverse-engine/tools/files-profile.coax"
@@ -3156,7 +3124,6 @@
       "codec": "metaverse-engine/editor/file-wire.coax",
       "check": "coax/web/tool.sh metaverse-engine/tools/files-profile.coax proto/world/files-v1.json",
       "step": "new",
-      "files": [],
       "tests": [
         "proto/world/files-v1.json",
         "metaverse-engine/tools/files-profile.coax"
@@ -3171,7 +3138,6 @@
       "codec": "metaverse-engine/editor/file-wire.coax",
       "check": "coax/web/tool.sh metaverse-engine/tools/files-profile.coax proto/world/files-v1.json",
       "step": "new",
-      "files": [],
       "tests": [
         "proto/world/files-v1.json",
         "metaverse-engine/tools/files-profile.coax"
@@ -3186,7 +3152,6 @@
       "codec": "metaverse-engine/editor/file-wire.coax",
       "check": "coax/web/tool.sh metaverse-engine/tools/files-profile.coax proto/world/files-v1.json",
       "step": "new",
-      "files": [],
       "tests": [
         "proto/world/files-v1.json",
         "metaverse-engine/tools/files-profile.coax"
@@ -5177,8 +5142,7 @@
       "step": "C13",
       "tests": [
         "proto/external/claude-code-stream-json.json",
-        "coax/lib/agent/claude/claude-external-profile.coax",
-        "apps/openagents-desktop/zeron/fixtures/claude-tools.jsonl"
+        "coax/lib/agent/claude/claude-external-profile.coax"
       ],
       "note": "Claude Code's stream-json and control frames. Anticorruption layer: coax/lib/agent/claude/ is the only folder that parses this format, and its output is our own record types (ClHeader, ClAssistant, ClResult, ClControlRequest)."
     },
@@ -6658,8 +6622,7 @@
       "schema": "proto/world/native-assets-v1.json",
       "codec": "coax/native/worlds/assets-wire.coax",
       "check": "coax/bin/coax test coax/native/worlds/assets-wire.coax",
-      "step": "new",
-      "files": []
+      "step": "new"
     },
     {
       "id": "coax.native.world.open.v1",
@@ -6668,8 +6631,7 @@
       "schema": "proto/world/native-open-v1.json",
       "codec": "coax/native/worlds/open-wire.coax",
       "check": "coax/bin/coax test coax/native/worlds/open-wire.coax",
-      "step": "new",
-      "files": []
+      "step": "new"
     },
     {
       "id": "openagents.world.account-turn.v1",
@@ -7473,8 +7435,7 @@
       "step": "new",
       "tests": [
         "pay/receipt-policy.coax",
-        "pay/payout-policy.coax",
-        "openagents/examples/capability-economy-e2e.coax"
+        "pay/payout-policy.coax"
       ],
       "note": "Verifiable paid capability call receipt and public deterministic meter input (#14060); canonical key-sorted JCS carrying payment_hash and conservation-checked millisatoshi splits without prompt/response text or preimage."
     },
@@ -7487,8 +7448,7 @@
       "check": "coax/bin/coax test pay/payout-policy.coax --library",
       "step": "new",
       "tests": [
-        "pay/payout-policy.coax",
-        "openagents/examples/capability-economy-e2e.coax"
+        "pay/payout-policy.coax"
       ],
       "note": "Idempotent Bitcoin/Lightning/Spark author payout settlement record (#14060); canonical key-sorted JCS enforcing paid + held == earned conservation and truthful real_bitcoin_moved proof."
     },

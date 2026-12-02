@@ -121,7 +121,7 @@ The checked fixture is [sandbox-approvals.out](../examples/sandbox-approvals.out
   and [`openagents/core/members.coax`](../../openagents/core/members.coax).
 - Adopted live in [`openagents/runtime/oa-worker.coax`](../../openagents/runtime/oa-worker.coax),
   [`coder/tui/coder.coax`](../../coder/tui/coder.coax), and
-  [`apps/openagents-desktop/page.coax`](../../apps/openagents-desktop/page.coax),
+  `apps/openagents-desktop/page.coax`,
   with native Linux confinement in
   [`coax/lib/agent/native-profile.coax`](../../coax/lib/agent/native-profile.coax).
 

@@ -30,23 +30,23 @@ mobile devices.
   (`IS_KIND_DESKTOP`, `IS_KIND_TUI`, `IS_KIND_HARNESS`, `IS_KIND_REMOTE`) with
   parsers for `tmux list-panes`, `ps` rows, external local harnesses, and
   remote Tailscale/SSH machines.
-  [`apps/openagents-desktop/page/introspect.coax`](../../apps/openagents-desktop/page/introspect.coax),
-  [`apps/openagents-desktop/page/environments.coax`](../../apps/openagents-desktop/page/environments.coax)
+  `apps/openagents-desktop/page/introspect.coax`,
+  `apps/openagents-desktop/page/environments.coax`
   (promoted into `--minimal` with `Settings -> Connections` un-gated), and
-  [`apps/openagents-desktop/Window+Introspect.swift`](../../apps/openagents-desktop/Window+Introspect.swift)
+  `apps/openagents-desktop/Window+Introspect.swift`
   render collapsible, count-badged sidebar sections (`TUI & Terminal`,
   `Other Harnesses`, `Machines`) with click-to-inspect live output in the main
   pane. Reconciled with `#14071`, discovery of other local harnesses is
   strictly read-only and non-commandable unless opted in under
   `Settings -> Agent`.
 - **Cross-platform native carriers (`#14046`):** Linux Wayland/X11 + Vulkan
-  ([`apps/openagents-desktop/linux/main.c`](../../apps/openagents-desktop/linux/main.c))
+  (`apps/openagents-desktop/linux/main.c`)
   and Windows Win32 + Vulkan
-  ([`apps/openagents-desktop/windows/main.c`](../../apps/openagents-desktop/windows/main.c))
+  (`apps/openagents-desktop/windows/main.c`)
   compile the exact same Coax `page/*.coax` UI and SPIR-V GPU shaders as macOS
   Metal.
 - **Resident `coder-host` converged onto `oa-worker` (`#14073`, `#14060`):**
-  [`apps/openagents-desktop/DaemonClient.swift`](../../apps/openagents-desktop/DaemonClient.swift),
+  `apps/openagents-desktop/DaemonClient.swift`,
   [`openagents/daemon/host.coax`](../../openagents/daemon/host.coax), and
   [`openagents/daemon/host-phone.coax`](../../openagents/daemon/host-phone.coax) let runs
   survive closing `OpenAgents.app`, reattach to live streams, and deliver Stop
@@ -74,7 +74,7 @@ mobile devices.
   without a restart (alongside the shared `OA_PACK_KNOWLEDGE` hybrid BM25 +
   dense retriever in `#14058`).
 - **Interactive approvals, Plan Mode, Full Auto & Operator Vault (`#13873`, `#14063`, `#14057`):**
-  [`apps/openagents-desktop/page/permit.coax`](../../apps/openagents-desktop/page/permit.coax)
+  `apps/openagents-desktop/page/permit.coax`
   renders inline permission/question cards, while `#authority`
   [`coax/lib/agent/desktop/full-auto.coax`](../../coax/lib/agent/desktop/full-auto.coax)
   and
@@ -85,9 +85,9 @@ mobile devices.
   `oa-worker` reads images with dimension/byte caps, while desktop ships the
   embedded terminal (`page/termpane.coax`), File Viewer (`page/filepane.coax`),
   expandable Metaverse/GameBuilder pane
-  ([`apps/openagents-desktop/page/metaversepane.coax`](../../apps/openagents-desktop/page/metaversepane.coax),
+  (`apps/openagents-desktop/page/metaversepane.coax`,
   `#14040`), multi-tab Embedded Desktop Browser pane
-  ([`apps/openagents-desktop/page/browserpane.coax`](../../apps/openagents-desktop/page/browserpane.coax),
+  (`apps/openagents-desktop/page/browserpane.coax`,
   `#14105`–`#14110`, with WKWebView on macOS, WebKitGTK 6 on Linux, WebView2 on
   Windows, and `#authority` `browser-policy.coax`), plus built-in gBench,
   Terminal-Bench 4.1, and ATIF-v1.8 scorecards (`evals/session-history/`).
