@@ -13,6 +13,14 @@
     background: transparent;
     color: inherit;
     overflow: visible;
+    -webkit-app-region: no-drag;
+    app-region: no-drag;
+  }
+
+  .oa-positioner *,
+  .oa-dialog-portal * {
+    -webkit-app-region: no-drag;
+    app-region: no-drag;
   }
 
   .oa-backdrop {
@@ -22,6 +30,8 @@
     padding: 0;
     border: 0;
     background: transparent;
+    -webkit-app-region: no-drag;
+    app-region: no-drag;
   }
 
   .oa-dialog-portal {
@@ -33,6 +43,8 @@
     overflow: visible;
     max-width: none;
     max-height: none;
+    -webkit-app-region: no-drag;
+    app-region: no-drag;
   }
 
   /* =============================================

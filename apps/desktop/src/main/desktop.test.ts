@@ -3664,4 +3664,32 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       fs.rmSync(tmp, { recursive: true, force: true })
     }
   })
+
+  it("excludes top-layer popovers, dropdown options, and modal blockers from Electron window drag regions", () => {
+    const electronCssPath = path.resolve(__dirname, "../renderer/electron.css")
+    const electronCss = fs.readFileSync(electronCssPath, "utf8")
+    const noDragBlockIdx = electronCss.indexOf("-webkit-app-region: no-drag")
+    expect(noDragBlockIdx).toBeGreaterThan(-1)
+    const noDragSection = electronCss.slice(electronCss.indexOf("html[data-desktop-host=\"electron\"] button"), noDragBlockIdx)
+    for (const selector of [
+      "[popover]",
+      "[popover] *",
+      ".oa-positioner",
+      ".oa-positioner *",
+      "[data-select-blocker]",
+      "[data-menu-blocker]",
+      "[data-dialog-blocker]",
+      "[data-combobox-blocker]",
+      '[role="option"]',
+      '[role="listbox"]',
+      '[role="menuitem"]'
+    ]) {
+      expect(noDragSection).toContain(selector)
+    }
+
+    const componentsCssPath = path.resolve(__dirname, "../../../../web/src/styles/components.css")
+    const componentsCss = fs.readFileSync(componentsCssPath, "utf8")
+    expect(componentsCss).toContain(".oa-positioner")
+    expect(componentsCss).toContain("-webkit-app-region: no-drag")
+  })
 })

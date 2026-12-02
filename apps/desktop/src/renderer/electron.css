@@ -3,14 +3,39 @@ html[data-desktop-host="electron"] [data-slot="sidebar-header"],
 html[data-desktop-host="electron"] .oa-bare-header,
 html[data-desktop-host="electron"] .oa-ide-dock-header {
   -webkit-app-region: drag;
+  app-region: drag;
 }
 
+/* Interactive controls, top-layer popovers, dropdown options, and modal outside-click blockers
+ * must never inherit drag from an ancestor header — otherwise Electron on macOS turns the
+ * entire dropdown/blocker into a native NSWindow drag region and swallows all clicks. */
 html[data-desktop-host="electron"] button,
 html[data-desktop-host="electron"] a,
 html[data-desktop-host="electron"] input,
 html[data-desktop-host="electron"] textarea,
+html[data-desktop-host="electron"] select,
 html[data-desktop-host="electron"] [role="button"],
+html[data-desktop-host="electron"] [role="combobox"],
 html[data-desktop-host="electron"] [role="listbox"],
+html[data-desktop-host="electron"] [role="option"],
+html[data-desktop-host="electron"] [role="menu"],
+html[data-desktop-host="electron"] [role="menuitem"],
+html[data-desktop-host="electron"] [role="menuitemcheckbox"],
+html[data-desktop-host="electron"] [role="menuitemradio"],
+html[data-desktop-host="electron"] [role="dialog"],
+html[data-desktop-host="electron"] [popover],
+html[data-desktop-host="electron"] [popover] *,
+html[data-desktop-host="electron"] .oa-positioner,
+html[data-desktop-host="electron"] .oa-positioner *,
+html[data-desktop-host="electron"] .oa-backdrop,
+html[data-desktop-host="electron"] .oa-dialog-portal,
+html[data-desktop-host="electron"] .oa-dialog-portal *,
+html[data-desktop-host="electron"] .oa-select-popup,
+html[data-desktop-host="electron"] .oa-select-option,
+html[data-desktop-host="electron"] [data-select-blocker],
+html[data-desktop-host="electron"] [data-menu-blocker],
+html[data-desktop-host="electron"] [data-dialog-blocker],
+html[data-desktop-host="electron"] [data-combobox-blocker],
 html[data-desktop-host="electron"] [data-slot="sidebar-icon-btn"],
 html[data-desktop-host="electron"] [data-slot="sidebar-menu"],
 html[data-desktop-host="electron"] .oa-ide-topbar,
@@ -19,4 +44,5 @@ html[data-desktop-host="electron"] .oa-ide-resize-handle,
 html[data-desktop-host="electron"] .oa-right-pane,
 html[data-desktop-host="electron"] .oa-right-pane-splitter {
   -webkit-app-region: no-drag;
+  app-region: no-drag;
 }

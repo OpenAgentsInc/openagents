@@ -46,6 +46,12 @@ const installBackgroundWindowDrag = () => {
       (target.closest(".oa-bare-bar") ||
         target.closest(".oa-bare-context-strip") ||
         target.closest(".oa-menu-popup") ||
+        target.closest(".oa-select-popup") ||
+        target.closest(".oa-positioner") ||
+        target.closest(".oa-dialog-portal") ||
+        target.closest("[popover]") ||
+        target.closest('[role="listbox"], [role="option"], [role="menu"], [role="menuitem"], [role="dialog"]') ||
+        target.closest("[data-select-blocker], [data-menu-blocker], [data-dialog-blocker], [data-combobox-blocker]") ||
         target.closest(".oa-bare-thread-inner") ||
         target.closest('[data-slot="sidebar-content-wrapper"]') ||
         target.closest('[data-slot="sidebar-footer"]') ||
@@ -53,7 +59,7 @@ const installBackgroundWindowDrag = () => {
         target.closest('[data-slot="sidebar-icon-btn"]') ||
         target.closest(".oa-right-pane") ||
         target.closest(".oa-right-pane-splitter") ||
-        target.closest("button, a, input, textarea") ||
+        target.closest("button, a, input, textarea, select") ||
         target.closest(".lw-box"))
     ) {
       return

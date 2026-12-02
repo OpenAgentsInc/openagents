@@ -78,7 +78,7 @@ const installDesktopWindowDrag = () => {
     if (!(target instanceof Element)) return false
     return Boolean(
       target.closest(
-        "button, a, input, textarea, select, [role=\"button\"], [role=\"menuitem\"], [contenteditable=\"true\"]"
+        "button, a, input, textarea, select, [popover], .oa-positioner, .oa-dialog-portal, [role=\"button\"], [role=\"combobox\"], [role=\"listbox\"], [role=\"option\"], [role=\"menu\"], [role=\"menuitem\"], [role=\"dialog\"], [contenteditable=\"true\"]"
       )
     )
   }
