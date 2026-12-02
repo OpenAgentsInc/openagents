@@ -17,8 +17,7 @@
 #load "../lib/sys/tool.coax";
 #load "../lib/sys/fs.coax";
 
-ESC_FILES :: [26] string.[
-  "metaverse/web/site-side.coax",       // the site's side: its rules only; its look is the kit's (#13471)
+ESC_FILES :: [25] string.[
   "metaverse/web/crew-pane.coax",       // Crew's pane has no look of its own either (#13462)
   "metaverse/web/crew-pane-face.c",
   "metaverse/web/scene-pane.coax",      // a scene's HUD: the kit's scene set, in plain words (#13685)
