@@ -947,7 +947,7 @@
       "source": [
         "apps/desktop/src/main/index.ts",
         "apps/desktop/src/main/desktop.ts",
-        "apps/desktop/src/renderer/main.ts",
+        "apps/desktop/src/preload/index.ts",
         "apps/desktop/build.sh",
         "apps/desktop/README.md"
       ],
