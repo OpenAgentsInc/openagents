@@ -6,11 +6,13 @@ import {
   GeminiLiveVoiceSession,
   SARAH_VOICE_CONFIG,
   VOICE_PRESETS,
+  VoiceActionRecord,
   VoiceActivityState,
   VoiceConnectionStatus,
   VoiceKeySource,
   VoiceThinkingLevel,
   VoiceTranscriptEntry,
+  type CompletedVoiceTurn,
   type VoiceSessionSnapshot
 } from "@openagentsinc/voice"
 import { Alert } from "@openagentsinc/ui/Alert.ts"
@@ -20,6 +22,14 @@ import { Icon } from "@openagentsinc/ui/Icon.ts"
 import { LoadingIndicator } from "@openagentsinc/ui/Indicator.ts"
 import { Input } from "@openagentsinc/ui/Input.ts"
 import { Select } from "@openagentsinc/ui/Select.ts"
+import {
+  VOICE_AGENT_TOOLS,
+  buildVoiceSystemInstruction,
+  executeVoiceToolCall,
+  readStoredVoicePrefs,
+  type VoiceAccountContextInput,
+  type VoiceToolHostDeps
+} from "../services/BareVoiceTools.ts"
 
 export const BareVoiceState = Schema.Struct({
   status: VoiceConnectionStatus,
@@ -40,6 +50,9 @@ export const BareVoiceState = Schema.Struct({
   connectedAtMs: Schema.NullOr(Schema.Number),
   error: Schema.NullOr(Schema.String),
   transcripts: Schema.Array(VoiceTranscriptEntry),
+  actions: Schema.Array(VoiceActionRecord),
+  voiceConversationId: Schema.NullOr(Schema.String),
+  savedTurnCount: Schema.Number,
   promptDraft: Schema.String,
   keyPanelOpen: Schema.Boolean,
   apiKeyDraft: Schema.String,
@@ -47,30 +60,38 @@ export const BareVoiceState = Schema.Struct({
 })
 export type BareVoiceState = typeof BareVoiceState.Type
 
-export const INITIAL_BARE_VOICE_STATE: BareVoiceState = {
-  status: "idle",
-  activity: "idle",
-  model: GEMINI_LIVE_DEFAULT_MODEL,
-  voiceName: GEMINI_LIVE_DEFAULT_VOICE,
-  thinkingLevel: "MINIMAL",
-  configured: false,
-  configLoaded: false,
-  keySource: "none",
-  micPermission: "unknown",
-  muted: false,
-  micActive: false,
-  micNotice: null,
-  inputLevel: 0,
-  outputLevel: 0,
-  ttfaMs: null,
-  connectedAtMs: null,
-  error: null,
-  transcripts: [],
-  promptDraft: "",
-  keyPanelOpen: false,
-  apiKeyDraft: "",
-  keyBusy: false
+export function makeInitialBareVoiceState(): BareVoiceState {
+  const prefs = readStoredVoicePrefs()
+  return {
+    status: "idle",
+    activity: "idle",
+    model: GEMINI_LIVE_DEFAULT_MODEL,
+    voiceName: prefs.voiceName,
+    thinkingLevel: prefs.thinkingLevel,
+    configured: false,
+    configLoaded: false,
+    keySource: "none",
+    micPermission: "unknown",
+    muted: false,
+    micActive: false,
+    micNotice: null,
+    inputLevel: 0,
+    outputLevel: 0,
+    ttfaMs: null,
+    connectedAtMs: null,
+    error: null,
+    transcripts: [],
+    actions: [],
+    voiceConversationId: null,
+    savedTurnCount: 0,
+    promptDraft: "",
+    keyPanelOpen: false,
+    apiKeyDraft: "",
+    keyBusy: false
+  }
 }
+
+export const INITIAL_BARE_VOICE_STATE: BareVoiceState = makeInitialBareVoiceState()
 
 export interface BareVoiceConfigResult {
   readonly configured: boolean
@@ -118,9 +139,25 @@ export interface BareVoiceSnapshotPatch {
   readonly connectedAtMs: number | null
   readonly error: string | null
   readonly transcripts: ReadonlyArray<VoiceTranscriptEntry>
+  readonly actions: ReadonlyArray<VoiceActionRecord>
+  readonly voiceConversationId: string | null
+  readonly savedTurnCount: number
 }
 
-function toSnapshotPatch(s: VoiceSessionSnapshot): BareVoiceSnapshotPatch {
+export interface BareVoiceHostHooks extends VoiceToolHostDeps {
+  readonly saveVoiceTurn: (options: {
+    readonly conversationId: string
+    readonly turn: CompletedVoiceTurn
+    readonly isFirstMessage: boolean
+  }) => Promise<boolean>
+  readonly generateConversationId: () => string
+}
+
+function toSnapshotPatch(
+  s: VoiceSessionSnapshot,
+  voiceConversationId: string | null,
+  savedTurnCount: number
+): BareVoiceSnapshotPatch {
   return {
     status: s.status,
     activity: s.activity,
@@ -135,21 +172,33 @@ function toSnapshotPatch(s: VoiceSessionSnapshot): BareVoiceSnapshotPatch {
     ttfaMs: s.ttfaMs,
     connectedAtMs: s.connectedAtMs,
     error: s.error,
-    transcripts: [...s.transcripts]
+    transcripts: [...s.transcripts],
+    actions: [...s.actions],
+    voiceConversationId,
+    savedTurnCount
   }
 }
 
 class BareVoiceRuntime {
   private session: GeminiLiveVoiceSession | null = null
   private sessionUnsub: (() => void) | null = null
+  private hostHooks: BareVoiceHostHooks | null = null
   private readonly listeners = new Set<(snapshot: BareVoiceSnapshotPatch) => void>()
   private connectGen = 0
   private inMemoryWebKey: string | null = null
+  private voiceConversationId: string | null = null
+  private savedTurnCount = 0
+
+  setHostHooks(hooks: BareVoiceHostHooks | null): void {
+    this.hostHooks = hooks
+  }
 
   subscribe(listener: (snapshot: BareVoiceSnapshotPatch) => void): () => void {
     this.listeners.add(listener)
     if (this.session) {
-      listener(toSnapshotPatch(this.session.getSnapshot()))
+      listener(
+        toSnapshotPatch(this.session.getSnapshot(), this.voiceConversationId, this.savedTurnCount)
+      )
     }
     return () => {
       this.listeners.delete(listener)
@@ -157,7 +206,7 @@ class BareVoiceRuntime {
   }
 
   private emit(snapshot: VoiceSessionSnapshot): void {
-    const patch = toSnapshotPatch(snapshot)
+    const patch = toSnapshotPatch(snapshot, this.voiceConversationId, this.savedTurnCount)
     for (const listener of this.listeners) {
       listener(patch)
     }
@@ -244,9 +293,17 @@ class BareVoiceRuntime {
   async connect(options: {
     readonly voiceName: string
     readonly thinkingLevel: VoiceThinkingLevel
-  }): Promise<{ readonly ok: true; readonly config: BareVoiceConfigResult } | { readonly ok: false; readonly error: string; readonly config?: BareVoiceConfigResult }> {
+    readonly preserveConversation?: boolean | undefined
+  }): Promise<
+    | { readonly ok: true; readonly config: BareVoiceConfigResult }
+    | { readonly ok: false; readonly error: string; readonly config?: BareVoiceConfigResult }
+  > {
     const gen = ++this.connectGen
     await this.disconnectInternal()
+    if (!options.preserveConversation) {
+      this.voiceConversationId = null
+      this.savedTurnCount = 0
+    }
 
     const bridge = getElectronVoiceBridge()
     let authToken: string | undefined
@@ -305,19 +362,49 @@ class BareVoiceRuntime {
       return { ok: true, config }
     }
 
-    const preset = VOICE_PRESETS.find((v) => v.voiceName === options.voiceName)
-    const personaNote =
-      options.voiceName === "Sulafat" || options.voiceName === "Leda"
-        ? SARAH_VOICE_CONFIG.systemInstruction
-        : `${SARAH_VOICE_CONFIG.systemInstruction} You are currently speaking with the ${preset?.name ?? options.voiceName} voice.`
+    const hooks = this.hostHooks
+    const contextInput: VoiceAccountContextInput | null = hooks
+      ? { ...hooks.getContext(), voiceName: options.voiceName }
+      : null
+    const systemInstruction = contextInput
+      ? buildVoiceSystemInstruction(contextInput)
+      : SARAH_VOICE_CONFIG.systemInstruction
 
     const session = new GeminiLiveVoiceSession({
       config: {
         ...SARAH_VOICE_CONFIG,
         voiceName: options.voiceName,
         thinkingLevel: options.thinkingLevel,
-        systemInstruction: personaNote
-      }
+        systemInstruction,
+        tools: hooks ? VOICE_AGENT_TOOLS : undefined,
+        enableGoogleSearch: true,
+        enableSessionResumption: true
+      },
+      ...(hooks
+        ? {
+            onToolCall: async (call) => executeVoiceToolCall(call, hooks),
+            onTurnCompleted: (turn) => {
+              const currentHooks = this.hostHooks
+              if (!currentHooks) return
+              if (!this.voiceConversationId) {
+                this.voiceConversationId = currentHooks.generateConversationId()
+              }
+              const convId = this.voiceConversationId
+              const isFirst = this.savedTurnCount === 0
+              this.savedTurnCount += 1
+              if (this.session === session) {
+                this.emit(session.getSnapshot())
+              }
+              void currentHooks
+                .saveVoiceTurn({
+                  conversationId: convId,
+                  turn,
+                  isFirstMessage: isFirst
+                })
+                .catch(() => {})
+            }
+          }
+        : {})
     })
     this.session = session
     this.sessionUnsub = session.subscribe((snap) => {
@@ -361,6 +448,10 @@ class BareVoiceRuntime {
     return this.session?.sendText(text) ?? false
   }
 
+  sendContextUpdate(text: string): boolean {
+    return this.session?.sendContextUpdate(text) ?? false
+  }
+
   interrupt(): void {
     this.session?.interrupt()
   }
@@ -382,12 +473,18 @@ export interface BareVoiceScreenCallbacks<Msg> {
   readonly onChangeApiKeyDraft: (value: string) => Msg
   readonly onSaveApiKey: () => Msg
   readonly onClearApiKey: () => Msg
+  readonly onOpenActionTarget: (target: {
+    readonly view: string | null
+    readonly projectId: string | null
+    readonly conversationId: string | null
+  }) => Msg
+  readonly onOpenSavedConversation: (conversationId: string) => Msg
 }
 
 const DEMO_PROMPTS: ReadonlyArray<{ readonly label: string; readonly text: string }> = [
-  { label: "Say hello", text: "Hey Sarah, say hello and tell me how fast Gemini 4 Live feels today." },
-  { label: "What can we build?", text: "What should we build together in OpenAgents Desktop next?" },
-  { label: "Quick pep talk", text: "Give me a sharp one-sentence pep talk before I ship this release." }
+  { label: "What projects do I have?", text: "What projects do I have in my account right now?" },
+  { label: "Check git status", text: "Check git status in my current local repository and summarize it." },
+  { label: "Catch me up", text: "List my recent chats and catch me up on what I was working on." }
 ]
 
 const THINKING_OPTIONS: ReadonlyArray<{ readonly value: VoiceThinkingLevel; readonly label: string }> = [
@@ -419,7 +516,7 @@ function voiceStatusPresentation(voice: BareVoiceState): {
   if (voice.status === "connecting" || voice.status === "reconnecting") {
     return {
       label: "Connecting",
-      subtitle: `Minting ephemeral token & opening Gemini 4 Live (${voice.voiceName})...`,
+      subtitle: `Loading account context & opening Gemini 4 Live (${voice.voiceName})...`,
       orbState: "connecting",
       badgeColor: "info"
     }
@@ -433,6 +530,15 @@ function voiceStatusPresentation(voice: BareVoiceState): {
     }
   }
   if (voice.status === "connected") {
+    const runningActions = voice.actions.filter((a) => a.status === "running").length
+    if (runningActions > 0) {
+      return {
+        label: `Working (${runningActions})`,
+        subtitle: `Running ${runningActions} tool${runningActions === 1 ? "" : "s"} in parallel — keep talking anytime.`,
+        orbState: "thinking",
+        badgeColor: "info"
+      }
+    }
     if (voice.activity === "speaking") {
       return {
         label: "Speaking",
@@ -460,7 +566,7 @@ function voiceStatusPresentation(voice: BareVoiceState): {
     return {
       label: "Listening",
       subtitle: voice.micActive
-        ? `Live with ${voice.voiceName} — speak naturally or type a prompt below.`
+        ? `Live with ${voice.voiceName} — talk about your projects or rattle off tasks.`
         : `Connected to ${voice.voiceName} — use the prompt bar below to talk.`,
       orbState: "listening",
       badgeColor: "success"
@@ -472,6 +578,74 @@ function voiceStatusPresentation(voice: BareVoiceState): {
     orbState: "idle",
     badgeColor: "secondary"
   }
+}
+
+export const renderBareVoiceMiniPill = <Msg>(
+  h: Html.H<Msg>,
+  voice: BareVoiceState,
+  cb: {
+    readonly onExpand: () => Msg
+    readonly onToggleMute: () => Msg
+    readonly onDisconnect: () => Msg
+  }
+) => {
+  const pres = voiceStatusPresentation(voice)
+  return h.div
+    .key("bare-voice-mini-pill")
+    .class("oa-voice-mini-pill")
+    .attrs({
+      "data-testid": "bare-voice-mini-pill",
+      "data-voice-status": voice.status,
+      "data-voice-activity": voice.activity
+    })
+    .children(
+      Button(h, {
+        size: "xs",
+        variant: "ghost",
+        color: "secondary",
+        pill: true,
+        className: "oa-voice-mini-pill-main",
+        attrs: {
+          "data-testid": "bare-voice-mini-expand",
+          title: "Return to live Voice screen"
+        },
+        onClick: cb.onExpand,
+        children: [
+          h.span.class("oa-voice-mini-dot"),
+          h.span(`Sarah (${voice.voiceName}) · ${pres.label}`)
+        ]
+      }),
+      voice.status === "connected"
+        ? Button(h, {
+            size: "xs",
+            variant: "ghost",
+            color: voice.muted ? "warning" : "secondary",
+            uniform: true,
+            pill: true,
+            attrs: {
+              "data-testid": "bare-voice-mini-mute",
+              "aria-label": voice.muted ? "Unmute microphone" : "Mute microphone",
+              title: voice.muted ? "Unmute" : "Mute"
+            },
+            onClick: cb.onToggleMute,
+            children: Icon(h, { name: voice.muted ? "mic-off" : "mic", size: 12 })
+          })
+        : null,
+      Button(h, {
+        size: "xs",
+        variant: "ghost",
+        color: "danger",
+        uniform: true,
+        pill: true,
+        attrs: {
+          "data-testid": "bare-voice-mini-end",
+          "aria-label": "End voice session",
+          title: "End voice"
+        },
+        onClick: cb.onDisconnect,
+        children: Icon(h, { name: "stop", size: 11 })
+      })
+    )
 }
 
 export const renderBareVoiceScreen = <Msg>(
@@ -517,6 +691,14 @@ export const renderBareVoiceScreen = <Msg>(
             pill: true,
             children: voice.model
           }),
+          Badge(h, {
+            color: "secondary",
+            variant: "soft",
+            size: "sm",
+            pill: true,
+            attrs: { "data-testid": "bare-voice-tools-badge" },
+            children: `${VOICE_AGENT_TOOLS.length} tools + Search`
+          }),
           voice.ttfaMs !== null
             ? Badge(h, {
                 color: "info",
@@ -534,6 +716,23 @@ export const renderBareVoiceScreen = <Msg>(
                 size: "sm",
                 pill: true,
                 children: keySourceLabel
+              })
+            : null,
+          voice.voiceConversationId && voice.savedTurnCount > 0
+            ? Button(h, {
+                size: "xs",
+                variant: "ghost",
+                color: "secondary",
+                pill: true,
+                attrs: {
+                  "data-testid": "bare-voice-saved-chat-btn",
+                  title: "Open this saved voice conversation in Chat"
+                },
+                onClick: () => cb.onOpenSavedConversation(voice.voiceConversationId!),
+                children: [
+                  Icon(h, { name: "message-square", size: 12 }),
+                  h.span(`Saved (${voice.savedTurnCount})`)
+                ]
               })
             : null
         ),
@@ -665,7 +864,7 @@ export const renderBareVoiceScreen = <Msg>(
           )
         : null,
 
-      // Center stage: reactive orb + live transcript
+      // Center stage: reactive orb + live action cards + live transcript
       h.div.class("oa-voice-stage").children(
         h.div
           .class("oa-voice-orb-section")
@@ -699,6 +898,59 @@ export const renderBareVoiceScreen = <Msg>(
             )
           ),
 
+        // Live Action Cards rail (dispatched NON_BLOCKING tools & background tasks)
+        voice.actions.length > 0
+          ? h.div
+              .class("oa-voice-actions")
+              .attrs({ "data-testid": "bare-voice-actions" })
+              .children(
+                ...voice.actions.slice(0, 6).map((action) => {
+                  const hasTarget = Boolean(
+                    action.targetProjectId || action.targetConversationId || action.targetView
+                  )
+                  return h.div
+                    .key(action.id)
+                    .class("oa-voice-action-card")
+                    .attrs({
+                      "data-testid": `bare-voice-action-${action.id}`,
+                      "data-status": action.status
+                    })
+                    .children(
+                      h.span.class("oa-voice-action-icon").children(
+                        action.status === "running"
+                          ? LoadingIndicator(h, { size: 13 })
+                          : Icon(h, {
+                              name: action.status === "done" ? "check" : "x",
+                              size: 13
+                            })
+                      ),
+                      h.div.class("oa-voice-action-copy").children(
+                        h.span.class("oa-voice-action-title").children(action.title),
+                        h.span.class("oa-voice-action-summary").children(action.summary)
+                      ),
+                      hasTarget
+                        ? Button(h, {
+                            size: "xs",
+                            variant: "ghost",
+                            color: "secondary",
+                            attrs: { "data-testid": `bare-voice-action-open-${action.id}` },
+                            onClick: () =>
+                              cb.onOpenActionTarget({
+                                view: action.targetView,
+                                projectId: action.targetProjectId,
+                                conversationId: action.targetConversationId
+                              }),
+                            children: [
+                              h.span("Open"),
+                              Icon(h, { name: "arrow-right", size: 11 })
+                            ]
+                          })
+                        : null
+                    )
+                })
+              )
+          : null,
+
         // Transcript log
         h.div
           .class("oa-voice-transcript")
@@ -708,8 +960,8 @@ export const renderBareVoiceScreen = <Msg>(
               ? h.div.class("oa-voice-transcript-empty").children(
                   h.div.class("oa-voice-transcript-empty-label").children(
                     isConnected
-                      ? "Say something aloud, or try a quick demo prompt:"
-                      : "Live conversation transcript will stream here."
+                      ? "Say what you want done across your projects, or try:"
+                      : "Live conversation transcript will stream here and save to Recent chats."
                   ),
                   isConnected
                     ? h.div.class("oa-voice-chips").children(
@@ -807,7 +1059,7 @@ export const renderBareVoiceScreen = <Msg>(
               pill: true,
               value: voice.promptDraft,
               placeholder: isConnected
-                ? `Speak aloud or type a message to ${voice.voiceName}...`
+                ? `Speak aloud or type a task for ${voice.voiceName}...`
                 : `Connect to ${voice.voiceName} to start talking...`,
               ariaLabel: "Send a message to voice session",
               testId: "bare-voice-prompt-input",

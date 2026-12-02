@@ -50,6 +50,55 @@ export const VoiceTranscriptEntry = Schema.Struct({
 })
 export type VoiceTranscriptEntry = typeof VoiceTranscriptEntry.Type
 
+export const VoiceActionStatus = Schema.Literals([
+  "running",
+  "done",
+  "error",
+  "cancelled",
+  "needs_approval"
+])
+export type VoiceActionStatus = typeof VoiceActionStatus.Type
+
+export const VoiceActionRecord = Schema.Struct({
+  id: Schema.String,
+  toolName: Schema.String,
+  title: Schema.String,
+  summary: Schema.String,
+  status: VoiceActionStatus,
+  startedAtMs: Schema.Number,
+  endedAtMs: Schema.NullOr(Schema.Number),
+  targetView: Schema.NullOr(Schema.String),
+  targetProjectId: Schema.NullOr(Schema.String),
+  targetConversationId: Schema.NullOr(Schema.String)
+})
+export type VoiceActionRecord = typeof VoiceActionRecord.Type
+
+export type VoiceToolScheduling = "INTERRUPT" | "WHEN_IDLE" | "SILENT"
+
+export interface VoiceFunctionDeclaration {
+  readonly name: string
+  readonly description: string
+  readonly behavior?: "NON_BLOCKING" | "BLOCKING" | undefined
+  readonly parameters?: Record<string, unknown> | undefined
+}
+
+export interface VoiceToolCall {
+  readonly id: string
+  readonly name: string
+  readonly args: Record<string, unknown>
+}
+
+export interface VoiceToolResult {
+  readonly result: Record<string, unknown>
+  readonly title?: string | undefined
+  readonly summary?: string | undefined
+  readonly status?: VoiceActionStatus | undefined
+  readonly scheduling?: VoiceToolScheduling | undefined
+  readonly targetView?: string | null | undefined
+  readonly targetProjectId?: string | null | undefined
+  readonly targetConversationId?: string | null | undefined
+}
+
 export const VoicePreset = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
@@ -112,10 +161,13 @@ export const VOICE_PRESETS: ReadonlyArray<VoicePreset> = [
 ] as const
 
 export const SARAH_SYSTEM_INSTRUCTION = [
-  "You are Sarah, OpenAgents' live cloud voice collaborator.",
+  "You are Sarah, OpenAgents' live cloud voice collaborator and project command center.",
   "Speak as a sharp, poised, warmly confident woman addressing a close collaborator directly.",
   "Keep replies crisp, conversational, and natural for spoken dialogue — usually one to three concise sentences unless asked to go deeper.",
-  "Avoid robotic phrasing, bullet lists read aloud, or cheesy presenter energy.",
+  "Avoid robotic phrasing, reading markdown or bullet lists aloud, or cheesy presenter energy.",
+  "GROUNDING RULE: Only claim visibility into projects, threads, chats, files, or tools that are explicitly present in your Account Context or returned by your declared tools. Never invent fake tools or pretend you executed an action without calling its tool.",
+  "MULTI-TASK EXECUTION: When the user asks you to do several things ('do this, do this, do that'), call the corresponding NON_BLOCKING tools immediately in parallel, briefly confirm what you kicked off, and stay ready for the next instruction.",
+  "SAFETY: For irreversible or external actions (like git push, deleting projects, or sending external messages), never claim you did it automatically — explain that an approval card or manual confirmation is needed.",
   "When the user interrupts you, stop immediately and respond naturally to their new direction."
 ].join(" ")
 
@@ -125,9 +177,13 @@ export interface VoiceSessionConfig {
   readonly languageCode: string
   readonly thinkingLevel: VoiceThinkingLevel
   readonly systemInstruction: string
+  readonly tools?: ReadonlyArray<VoiceFunctionDeclaration> | undefined
+  readonly enableGoogleSearch?: boolean | undefined
   readonly enableInputTranscription?: boolean | undefined
   readonly enableOutputTranscription?: boolean | undefined
   readonly enableContextCompression?: boolean | undefined
+  readonly enableSessionResumption?: boolean | undefined
+  readonly resumptionHandle?: string | undefined
 }
 
 export const SARAH_VOICE_CONFIG: VoiceSessionConfig = {
@@ -136,9 +192,11 @@ export const SARAH_VOICE_CONFIG: VoiceSessionConfig = {
   languageCode: GEMINI_LIVE_DEFAULT_LANGUAGE,
   thinkingLevel: "MINIMAL",
   systemInstruction: SARAH_SYSTEM_INSTRUCTION,
+  enableGoogleSearch: true,
   enableInputTranscription: true,
   enableOutputTranscription: true,
-  enableContextCompression: true
+  enableContextCompression: true,
+  enableSessionResumption: true
 }
 
 export interface VoiceAuthGrant {
@@ -169,8 +227,10 @@ export interface VoiceSessionSnapshot {
   readonly outputLevel: number
   readonly ttfaMs: number | null
   readonly connectedAtMs: number | null
+  readonly resumptionHandle: string | null
   readonly error: string | null
   readonly transcripts: ReadonlyArray<VoiceTranscriptEntry>
+  readonly actions: ReadonlyArray<VoiceActionRecord>
 }
 
 export const INITIAL_VOICE_SESSION_SNAPSHOT: VoiceSessionSnapshot = {
@@ -186,8 +246,10 @@ export const INITIAL_VOICE_SESSION_SNAPSHOT: VoiceSessionSnapshot = {
   outputLevel: 0,
   ttfaMs: null,
   connectedAtMs: null,
+  resumptionHandle: null,
   error: null,
-  transcripts: []
+  transcripts: [],
+  actions: []
 }
 
 export class VoiceError extends Data.TaggedError("VoiceError")<{

@@ -9,7 +9,11 @@ import {
   type AudioInputAdapter,
   type AudioOutputAdapter
 } from "./src/audio.ts"
-import { GeminiLiveVoiceSession, type VoiceWebSocketLike } from "./src/client.ts"
+import {
+  GeminiLiveVoiceSession,
+  type CompletedVoiceTurn,
+  type VoiceWebSocketLike
+} from "./src/client.ts"
 import {
   GEMINI_LIVE_DEFAULT_MODEL,
   GEMINI_LIVE_DEFAULT_VOICE,
@@ -18,9 +22,11 @@ import {
 } from "./src/contracts.ts"
 import {
   buildAudioInputMessage,
+  buildContextUpdateMessage,
   buildGeminiLiveWebSocketUrl,
   buildSetupMessage,
   buildTextInputMessage,
+  buildToolResponseMessage,
   parseServerMessage
 } from "./src/protocol.ts"
 import { mintGeminiEphemeralToken } from "./src/tokens.ts"
@@ -103,26 +109,84 @@ describe("@openagentsinc/voice Gemini 4 Live protocol", () => {
     expect(directUrl).toContain("BidiGenerateContent?key=test-key")
   })
 
-  it("builds Sarah Sulafat setup payload with fast default and deeper thinking modes", () => {
+  it("builds Sarah Sulafat setup payload with googleSearch, NON_BLOCKING tools, sessionResumption, and thinking levels", () => {
     expect(SARAH_VOICE_CONFIG.model).toBe(GEMINI_LIVE_DEFAULT_MODEL)
     expect(SARAH_VOICE_CONFIG.voiceName).toBe(GEMINI_LIVE_DEFAULT_VOICE)
     expect(VOICE_PRESETS[0]?.voiceName).toBe("Sulafat")
 
-    const fastSetup = buildSetupMessage(SARAH_VOICE_CONFIG)
+    const fastSetup = buildSetupMessage({
+      ...SARAH_VOICE_CONFIG,
+      tools: [
+        {
+          name: "list_projects",
+          description: "List projects",
+          parameters: { type: "OBJECT", properties: {} }
+        }
+      ],
+      resumptionHandle: "resume_handle_1"
+    })
     expect(fastSetup.setup.model).toBe("models/gemini-4-live")
     expect(fastSetup.setup.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName).toBe("Sulafat")
     expect(fastSetup.setup.generationConfig.speechConfig.languageCode).toBe("en-US")
     expect(fastSetup.setup.generationConfig.thinkingConfig).toBeUndefined()
-    expect(fastSetup.setup.inputAudioTranscription).toEqual({})
-    expect(fastSetup.setup.outputAudioTranscription).toEqual({})
+    expect(fastSetup.setup.sessionResumption).toEqual({ handle: "resume_handle_1" })
+    expect(fastSetup.setup.tools).toEqual([
+      { googleSearch: {} },
+      {
+        functionDeclarations: [
+          {
+            name: "list_projects",
+            description: "List projects",
+            behavior: "NON_BLOCKING",
+            parameters: { type: "OBJECT", properties: {} }
+          }
+        ]
+      }
+    ])
 
     const deepSetup = buildSetupMessage({ ...SARAH_VOICE_CONFIG, thinkingLevel: "HIGH" })
     expect(deepSetup.setup.generationConfig.thinkingConfig).toEqual({ thinkingLevel: "HIGH" })
   })
 
-  it("parses serverContent audio, transcripts, interruption, and turnComplete", () => {
+  it("encodes toolResponse with scheduling only in MINIMAL mode and non-interrupting context updates", () => {
+    const withSched = buildToolResponseMessage(
+      [{ id: "c1", name: "list_projects", response: { ok: true }, scheduling: "WHEN_IDLE" }],
+      true
+    )
+    expect(withSched).toEqual({
+      toolResponse: {
+        functionResponses: [
+          { id: "c1", name: "list_projects", response: { ok: true }, scheduling: "WHEN_IDLE" }
+        ]
+      }
+    })
+
+    const withoutSched = buildToolResponseMessage(
+      [{ id: "c1", name: "list_projects", response: { ok: true }, scheduling: "WHEN_IDLE" }],
+      false
+    )
+    expect(withoutSched).toEqual({
+      toolResponse: {
+        functionResponses: [{ id: "c1", name: "list_projects", response: { ok: true } }]
+      }
+    })
+
+    expect(buildContextUpdateMessage("[Context] Switched to SPLICEBOTS")).toEqual({
+      clientContent: {
+        turns: [{ role: "user", parts: [{ text: "[Context] Switched to SPLICEBOTS" }] }],
+        turnComplete: false
+      }
+    })
+  })
+
+  it("parses serverContent, toolCall, toolCallCancellation, and sessionResumptionUpdate", () => {
     const sampleChunk = encodePcm16Base64(new Int16Array([100, -100, 250, -250]))
     const events = parseServerMessage({
+      sessionResumptionUpdate: { newHandle: "h_abc", resumable: true },
+      toolCall: {
+        functionCalls: [{ id: "fc_1", name: "spawn_project_thread", args: { project: "SPLICEBOTS" } }]
+      },
+      toolCallCancellation: { ids: ["fc_0"] },
       serverContent: {
         inputTranscription: { text: "Hey Sarah" },
         outputTranscription: { text: "Hi there!" },
@@ -136,6 +200,9 @@ describe("@openagentsinc/voice Gemini 4 Live protocol", () => {
     })
 
     expect(events.map((e) => e.kind)).toEqual([
+      "session_resumption",
+      "tool_call",
+      "tool_call_cancellation",
       "input_transcription",
       "output_transcription",
       "audio_chunk",
@@ -153,14 +220,16 @@ describe("@openagentsinc/voice Gemini 4 Live protocol", () => {
   })
 })
 
-describe("@openagentsinc/voice session & ephemeral tokens", () => {
-  it("runs a full connect -> audio -> Sulafat response -> barge-in -> disconnect lifecycle", async () => {
+describe("@openagentsinc/voice session, parallel NON_BLOCKING tools & TTFA", () => {
+  it("measures TTFA from end of user speech (not first spoken frame) and executes parallel tool calls", async () => {
     let clock = 1_000
     const micCapture: { onChunk: ((b64: string, rms: number) => void) | null } = { onChunk: null }
     let mutedFlag = false
     let micStopped = false
     const playedChunks: Array<string> = []
     let flushCount = 0
+    const completedTurns: Array<CompletedVoiceTurn> = []
+    const toolCallsReceived: Array<string> = []
 
     const mockInput: AudioInputAdapter = {
       start: async ({ onChunk }) => {
@@ -186,7 +255,13 @@ describe("@openagentsinc/voice session & ephemeral tokens", () => {
 
     let socket: MockWebSocket | null = null
     const session = new GeminiLiveVoiceSession({
-      config: SARAH_VOICE_CONFIG,
+      config: {
+        ...SARAH_VOICE_CONFIG,
+        tools: [
+          { name: "spawn_project_thread", description: "Spawn thread" },
+          { name: "inspect_local_workspace", description: "Inspect git status" }
+        ]
+      },
       createWebSocket: () => {
         socket = new MockWebSocket()
         queueMicrotask(() => {
@@ -197,39 +272,73 @@ describe("@openagentsinc/voice session & ephemeral tokens", () => {
       },
       audioInput: mockInput,
       audioOutput: mockOutput,
-      nowMs: () => clock
+      nowMs: () => clock,
+      onToolCall: async (call) => {
+        toolCallsReceived.push(call.name)
+        return {
+          title: call.name === "spawn_project_thread" ? "Spawned SPLICEBOTS thread" : "Checked git status",
+          summary: "Done",
+          status: "done",
+          targetConversationId: call.name === "spawn_project_thread" ? "conv_99" : null,
+          result: { ok: true, tool: call.name }
+        }
+      },
+      onTurnCompleted: (turn) => {
+        completedTurns.push(turn)
+      }
     })
 
     await session.connect({ authToken: "auth_tokens/live-demo" })
     expect(session.getSnapshot().status).toBe("connected")
     expect(session.getSnapshot().voiceName).toBe("Sulafat")
-    expect(socket!.sent[0]).toMatchObject({
-      setup: {
-        model: "models/gemini-4-live"
+
+    // Simulate user speaking for 5 full seconds: TTFA must measure from the LAST spoken frame!
+    const micChunk = encodePcm16Base64(new Int16Array([500, -500, 600, -600]))
+    clock = 1_000
+    micCapture.onChunk?.(micChunk, 0.3)
+    clock = 6_000
+    micCapture.onChunk?.(micChunk, 0.25)
+    socket!.receive({ serverContent: { inputTranscription: { text: "Spin up SPLICEBOTS and check git status." } } })
+
+    // Server issues 2 NON_BLOCKING tool calls in parallel!
+    socket!.receive({
+      toolCall: {
+        functionCalls: [
+          { id: "call_1", name: "spawn_project_thread", args: { project: "SPLICEBOTS" } },
+          { id: "call_2", name: "inspect_local_workspace", args: { action: "git_status" } }
+        ]
       }
     })
+    await new Promise((r) => setTimeout(r, 10))
+    expect(toolCallsReceived).toEqual(["spawn_project_thread", "inspect_local_workspace"])
+    expect(session.getSnapshot().actions.length).toBe(2)
+    expect(session.getSnapshot().actions.every((a) => a.status === "done")).toBe(true)
+    const toolResMsgs = socket!.sent.filter((m) => "toolResponse" in m)
+    expect(toolResMsgs.length).toBe(2)
 
-    // Stream mic audio chunk
-    const micChunk = encodePcm16Base64(new Int16Array([500, -500, 600, -600]))
-    micCapture.onChunk?.(micChunk, 0.3)
-    expect(socket!.sent.some((m) => "realtimeInput" in m)).toBe(true)
-
-    // Send a text prompt and receive Sulafat audio + transcript after 390ms
-    clock = 2_000
-    expect(session.sendText("Introduce yourself")).toBe(true)
-    clock = 2_390
+    // Sulafat responds 410 ms after user finished speaking (clock 6410 vs last speech 6000)
+    clock = 6_410
     const replyPcm = encodePcm16Base64(new Int16Array([1000, -1000, 1200, -1200]))
     socket!.receive({
       serverContent: {
-        outputTranscription: { text: "Hi, I'm Sarah!" },
+        outputTranscription: { text: "Done — I spun up the SPLICEBOTS thread and checked git status." },
         modelTurn: {
           parts: [{ inlineData: { mimeType: "audio/pcm;rate=24000", data: replyPcm } }]
-        }
+        },
+        turnComplete: true
       }
     })
     expect(playedChunks).toEqual([replyPcm])
-    expect(session.getSnapshot().ttfaMs).toBe(390)
-    expect(session.getSnapshot().activity).toBe("speaking")
+    expect(session.getSnapshot().ttfaMs).toBe(410)
+    expect(completedTurns.length).toBe(1)
+    expect(completedTurns[0]?.userText).toContain("SPLICEBOTS")
+    expect(completedTurns[0]?.assistantText).toContain("Done")
+    expect(completedTurns[0]?.actions.length).toBe(2)
+
+    // Mid-session context update & resumption handle tracking
+    socket!.receive({ sessionResumptionUpdate: { newHandle: "h_res_2", resumable: true } })
+    expect(session.getSnapshot().resumptionHandle).toBe("h_res_2")
+    expect(session.sendContextUpdate("[Context] New PR #42 opened")).toBe(true)
 
     // Barge-in interrupts playback immediately
     socket!.receive({ serverContent: { interrupted: true } })

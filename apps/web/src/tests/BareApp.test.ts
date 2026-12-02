@@ -5558,6 +5558,9 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
                   micPermission: "granted"
                 }
               }
+              if (method === "ideGitStatus") {
+                return { ok: true, branch: "main", modified: ["packages/voice/src/client.ts"] }
+              }
               return { ok: true }
             }
           }
@@ -5599,6 +5602,33 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             const voiceCfg = speechCfg["voiceConfig"] as Record<string, unknown>
             const prebuilt = voiceCfg["prebuiltVoiceConfig"] as Record<string, unknown>
             assert.strictEqual(prebuilt["voiceName"], "Sulafat")
+            assert.ok(Array.isArray(setup["tools"]) && (setup["tools"] as unknown[]).length === 2)
+            const sysText = String(
+              (
+                (setup["systemInstruction"] as { parts: Array<{ text: string }> }).parts[0]
+                  ?.text ?? ""
+              )
+            )
+            assert.ok(sysText.includes("OPENAGENTS LIVE ACCOUNT CONTEXT"))
+
+            // Trigger a live NON_BLOCKING toolCall from Sarah and verify Action Card + toolResponse!
+            lastSocket?.emitMessage({
+              toolCall: {
+                functionCalls: [
+                  {
+                    id: "tc_git_1",
+                    name: "inspect_local_workspace",
+                    args: { action: "git_status" }
+                  }
+                ]
+              }
+            })
+            yield* TestHost.settle
+            yield* TestHost.settle
+            assert.ok(mintedMethods.includes("ideGitStatus"))
+            yield* play.expect(Locator.testId("bare-voice-actions")).toExist()
+            yield* play.expect(Locator.testId("bare-voice-action-tc_git_1")).toExist()
+            assert.ok(sentWsPayloads.some((p) => "toolResponse" in p))
 
             // Send a live demo prompt and receive Sulafat transcript + audio.
             yield* play.click(Locator.testId("bare-voice-demo-chip-0"))
@@ -5616,6 +5646,14 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
 
             yield* play.expect(Locator.text("Hey! Sarah here on Sulafat.")).toExist()
             yield* play.expect(Locator.testId("bare-voice-ttfa-badge")).toExist()
+
+            // Navigate back to chat while connected -> floating header voice mini-pill stays live!
+            yield* play.click(Locator.testId("bare-header-voice-btn"))
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("bare-voice-mini-pill")).toExist()
+            yield* play.click(Locator.testId("bare-voice-mini-expand"))
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("bare-voice-screen")).toExist()
 
             // Toggle mute & end session cleanly.
             yield* play.click(Locator.testId("bare-voice-mute-btn"))

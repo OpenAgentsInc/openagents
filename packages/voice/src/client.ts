@@ -7,17 +7,22 @@ import {
 import {
   INITIAL_VOICE_SESSION_SNAPSHOT,
   SARAH_VOICE_CONFIG,
+  type VoiceActionRecord,
   type VoiceAuthGrant,
   type VoiceSessionConfig,
   type VoiceSessionSnapshot,
+  type VoiceToolCall,
+  type VoiceToolResult,
   type VoiceTranscriptEntry
 } from "./contracts.ts"
 import {
   buildAudioInputMessage,
   buildAudioStreamEndMessage,
+  buildContextUpdateMessage,
   buildGeminiLiveWebSocketUrl,
   buildSetupMessage,
   buildTextInputMessage,
+  buildToolResponseMessage,
   parseServerMessage
 } from "./protocol.ts"
 
@@ -30,6 +35,12 @@ export interface VoiceWebSocketLike {
 
 export type VoiceWebSocketFactory = (url: string) => VoiceWebSocketLike
 
+export interface CompletedVoiceTurn {
+  readonly userText: string
+  readonly assistantText: string
+  readonly actions: ReadonlyArray<VoiceActionRecord>
+}
+
 export interface GeminiLiveVoiceSessionOptions {
   readonly config?: Partial<VoiceSessionConfig> | undefined
   readonly createWebSocket?: VoiceWebSocketFactory | undefined
@@ -38,10 +49,17 @@ export interface GeminiLiveVoiceSessionOptions {
   readonly enableMic?: boolean | undefined
   readonly nowMs?: (() => number) | undefined
   readonly onSnapshot?: ((snapshot: VoiceSessionSnapshot) => void) | undefined
+  readonly onToolCall?: (
+    call: VoiceToolCall,
+    signal: AbortSignal
+  ) => Promise<VoiceToolResult>
+  readonly onTurnCompleted?: ((turn: CompletedVoiceTurn) => void) | undefined
 }
 
 const WS_OPEN = 1
-const MAX_TRANSCRIPTS = 80
+const MAX_TRANSCRIPTS = 100
+const MAX_ACTIONS = 40
+const SPEECH_RMS_THRESHOLD = 0.065
 
 function mergeTranscriptText(prev: string, nextChunk: string, interim: boolean): string {
   if (interim) return nextChunk
@@ -50,16 +68,28 @@ function mergeTranscriptText(prev: string, nextChunk: string, interim: boolean):
   return `${prev}${nextChunk}`
 }
 
+function humanizeToolName(name: string): string {
+  return name
+    .replaceAll("_", " ")
+    .replace(/\b\w/g, (ch) => ch.toUpperCase())
+}
+
 /**
  * Bidirectional Gemini 4 Live session controller managing WebSocket lifecycle,
- * Sulafat (or chosen preset) setup, mic capture, gapless 24 kHz playback,
- * instant barge-in flush, TTFA telemetry, and dual input/output transcripts.
+ * Sulafat (or chosen preset) setup, NON_BLOCKING parallel tool execution,
+ * session resumption handles, live context updates, mic capture, gapless 24 kHz
+ * playback, instant barge-in flush, accurate end-of-speech TTFA telemetry, and
+ * dual input/output transcripts.
  */
 export class GeminiLiveVoiceSession {
   private readonly config: VoiceSessionConfig
   private readonly createWebSocket: VoiceWebSocketFactory
   private readonly nowMs: () => number
   private readonly enableMic: boolean
+  private readonly onToolCall:
+    | ((call: VoiceToolCall, signal: AbortSignal) => Promise<VoiceToolResult>)
+    | undefined
+  private readonly onTurnCompleted: ((turn: CompletedVoiceTurn) => void) | undefined
   private readonly listeners = new Set<(snapshot: VoiceSessionSnapshot) => void>()
 
   private audioInput: AudioInputAdapter | null
@@ -68,9 +98,13 @@ export class GeminiLiveVoiceSession {
   private ws: VoiceWebSocketLike | null = null
   private snapshot: VoiceSessionSnapshot
   private turnSeq = 0
-  private pendingTurnStartMs: number | null = null
+  private lastUserSpeechMs: number | null = null
   private activeUserEntryId: string | null = null
   private activeAssistantEntryId: string | null = null
+  private turnUserText = ""
+  private turnAssistantText = ""
+  private turnActionIds = new Set<string>()
+  private readonly runningToolAborts = new Map<string, AbortController>()
   private lastLevelEmitMs = 0
   private closedByClient = false
 
@@ -82,6 +116,8 @@ export class GeminiLiveVoiceSession {
     this.createWebSocket = options.createWebSocket ?? ((url) => new WebSocket(url))
     this.nowMs = options.nowMs ?? (() => Date.now())
     this.enableMic = options.enableMic !== false
+    this.onToolCall = options.onToolCall
+    this.onTurnCompleted = options.onTurnCompleted
     this.audioInput = options.audioInput ?? null
     this.audioOutput = options.audioOutput ?? null
     this.injectedAudioOutput = options.audioOutput !== undefined
@@ -93,7 +129,8 @@ export class GeminiLiveVoiceSession {
       ...INITIAL_VOICE_SESSION_SNAPSHOT,
       model: this.config.model,
       voiceName: this.config.voiceName,
-      thinkingLevel: this.config.thinkingLevel
+      thinkingLevel: this.config.thinkingLevel,
+      resumptionHandle: this.config.resumptionHandle ?? null
     }
   }
 
@@ -131,11 +168,14 @@ export class GeminiLiveVoiceSession {
       const idx = list.findIndex((e) => e.id === currentId)
       if (idx >= 0) {
         const prev = list[idx]!
+        const nextText = mergeTranscriptText(prev.text, clean, !final && role === "user")
         list[idx] = {
           ...prev,
-          text: mergeTranscriptText(prev.text, clean, !final && role === "user"),
+          text: nextText,
           final
         }
+        if (role === "user") this.turnUserText = nextText
+        if (role === "assistant") this.turnAssistantText = nextText
         this.update({ transcripts: list.slice(-MAX_TRANSCRIPTS) })
         return
       }
@@ -149,8 +189,14 @@ export class GeminiLiveVoiceSession {
       final,
       timestampMs: this.nowMs()
     }
-    if (role === "user") this.activeUserEntryId = id
-    if (role === "assistant") this.activeAssistantEntryId = id
+    if (role === "user") {
+      this.activeUserEntryId = id
+      this.turnUserText = clean
+    }
+    if (role === "assistant") {
+      this.activeAssistantEntryId = id
+      this.turnAssistantText = clean
+    }
     list.push(entry)
     this.update({ transcripts: list.slice(-MAX_TRANSCRIPTS) })
   }
@@ -166,12 +212,43 @@ export class GeminiLiveVoiceSession {
     this.update({ transcripts: list })
   }
 
+  private upsertAction(record: VoiceActionRecord): void {
+    const list = [...this.snapshot.actions]
+    const idx = list.findIndex((a) => a.id === record.id)
+    if (idx >= 0) {
+      list[idx] = record
+    } else {
+      list.unshift(record)
+    }
+    this.update({ actions: list.slice(0, MAX_ACTIONS) })
+  }
+
+  private flushCompletedTurn(): void {
+    const userText = this.turnUserText.trim()
+    const assistantText = this.turnAssistantText.trim()
+    if (!userText && !assistantText && this.turnActionIds.size === 0) return
+    const turnActions = this.snapshot.actions.filter((a) => this.turnActionIds.has(a.id))
+    this.turnUserText = ""
+    this.turnAssistantText = ""
+    this.turnActionIds = new Set<string>()
+    if (this.onTurnCompleted && (userText.length > 0 || assistantText.length > 0)) {
+      this.onTurnCompleted({
+        userText,
+        assistantText,
+        actions: turnActions
+      })
+    }
+  }
+
   async connect(grant: VoiceAuthGrant): Promise<void> {
     await this.disconnect()
     this.closedByClient = false
     this.activeUserEntryId = null
     this.activeAssistantEntryId = null
-    this.pendingTurnStartMs = null
+    this.lastUserSpeechMs = null
+    this.turnUserText = ""
+    this.turnAssistantText = ""
+    this.turnActionIds = new Set<string>()
 
     this.update({
       status: "connecting",
@@ -219,7 +296,12 @@ export class GeminiLiveVoiceSession {
 
       ws.addEventListener("open", () => {
         if (this.ws !== ws) return
-        const setup = buildSetupMessage(this.config)
+        const setup = buildSetupMessage({
+          ...this.config,
+          ...(this.snapshot.resumptionHandle
+            ? { resumptionHandle: this.snapshot.resumptionHandle }
+            : {})
+        })
         ws.send(JSON.stringify(setup))
       })
 
@@ -238,14 +320,16 @@ export class GeminiLiveVoiceSession {
       ws.addEventListener("close", (rawEvent: unknown) => {
         if (this.ws !== ws) return
         this.ws = null
+        this.abortRunningTools()
         void this.stopMic()
         const rec =
           rawEvent && typeof rawEvent === "object"
             ? (rawEvent as { code?: number; reason?: string })
             : {}
-        const reason = typeof rec.reason === "string" && rec.reason.trim().length > 0
-          ? rec.reason.trim()
-          : null
+        const reason =
+          typeof rec.reason === "string" && rec.reason.trim().length > 0
+            ? rec.reason.trim()
+            : null
         const unexpected = !this.closedByClient && rec.code !== 1000 && rec.code !== 1005
         if (unexpected) {
           const errText = reason
@@ -272,6 +356,106 @@ export class GeminiLiveVoiceSession {
         }
       })
     })
+  }
+
+  private abortRunningTools(): void {
+    for (const ctrl of this.runningToolAborts.values()) {
+      try {
+        ctrl.abort()
+      } catch {
+        // ignore
+      }
+    }
+    this.runningToolAborts.clear()
+  }
+
+  private dispatchToolCalls(calls: ReadonlyArray<VoiceToolCall>): void {
+    const allowScheduling = this.config.thinkingLevel === "MINIMAL"
+    for (const call of calls) {
+      const startedAtMs = this.nowMs()
+      const ctrl = new AbortController()
+      this.runningToolAborts.set(call.id, ctrl)
+      this.turnActionIds.add(call.id)
+
+      const initialRecord: VoiceActionRecord = {
+        id: call.id,
+        toolName: call.name,
+        title: humanizeToolName(call.name),
+        summary: "Running...",
+        status: "running",
+        startedAtMs,
+        endedAtMs: null,
+        targetView: null,
+        targetProjectId: null,
+        targetConversationId: null
+      }
+      this.upsertAction(initialRecord)
+
+      void (async () => {
+        let toolResult: VoiceToolResult
+        try {
+          if (!this.onToolCall) {
+            toolResult = {
+              result: { ok: false, error: `Tool "${call.name}" is not mounted in this runtime.` },
+              summary: "Tool unavailable",
+              status: "error",
+              scheduling: "WHEN_IDLE"
+            }
+          } else {
+            toolResult = await this.onToolCall(call, ctrl.signal)
+          }
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err)
+          toolResult = {
+            result: { ok: false, error: message },
+            summary: message,
+            status: ctrl.signal.aborted ? "cancelled" : "error",
+            scheduling: "WHEN_IDLE"
+          }
+        } finally {
+          this.runningToolAborts.delete(call.id)
+        }
+
+        if (ctrl.signal.aborted) {
+          this.upsertAction({
+            ...initialRecord,
+            status: "cancelled",
+            summary: "Cancelled",
+            endedAtMs: this.nowMs()
+          })
+          return
+        }
+
+        this.upsertAction({
+          ...initialRecord,
+          title: toolResult.title ?? initialRecord.title,
+          summary: toolResult.summary ?? "Completed",
+          status: toolResult.status ?? "done",
+          endedAtMs: this.nowMs(),
+          targetView: toolResult.targetView ?? null,
+          targetProjectId: toolResult.targetProjectId ?? null,
+          targetConversationId: toolResult.targetConversationId ?? null
+        })
+
+        if (this.ws && this.ws.readyState === WS_OPEN) {
+          this.ws.send(
+            JSON.stringify(
+              buildToolResponseMessage(
+                [
+                  {
+                    id: call.id,
+                    name: call.name,
+                    response: toolResult.result,
+                    scheduling: toolResult.scheduling ?? "WHEN_IDLE"
+                  }
+                ],
+                allowScheduling
+              )
+            )
+          )
+        }
+      })()
+    }
   }
 
   private async handleIncomingMessage(rawEvent: unknown, onSetupReady: () => void): Promise<void> {
@@ -315,10 +499,40 @@ export class GeminiLiveVoiceSession {
           }
           break
         }
-        case "input_transcription": {
-          if (this.pendingTurnStartMs === null) {
-            this.pendingTurnStartMs = this.nowMs()
+        case "session_resumption": {
+          if (ev.newHandle) {
+            this.update({ resumptionHandle: ev.newHandle })
           }
+          break
+        }
+        case "tool_call": {
+          this.update({ activity: "thinking" })
+          this.dispatchToolCalls(ev.calls)
+          break
+        }
+        case "tool_call_cancellation": {
+          for (const id of ev.ids) {
+            const ctrl = this.runningToolAborts.get(id)
+            if (ctrl) {
+              ctrl.abort()
+              this.runningToolAborts.delete(id)
+            }
+            const existing = this.snapshot.actions.find((a) => a.id === id)
+            if (existing && existing.status === "running") {
+              this.upsertAction({
+                ...existing,
+                status: "cancelled",
+                summary: "Cancelled by interruption",
+                endedAtMs: this.nowMs()
+              })
+            }
+          }
+          break
+        }
+        case "input_transcription": {
+          // Always advance speech-end marker while user is speaking so TTFA reflects
+          // end-of-speech -> first audio byte, never the beginning of a long utterance.
+          this.lastUserSpeechMs = this.nowMs()
           this.upsertTranscript("user", ev.text, !ev.interim)
           break
         }
@@ -334,9 +548,9 @@ export class GeminiLiveVoiceSession {
         }
         case "audio_chunk": {
           this.finalizeTranscript("user")
-          if (this.pendingTurnStartMs !== null) {
-            const elapsed = Math.max(0, this.nowMs() - this.pendingTurnStartMs)
-            this.pendingTurnStartMs = null
+          if (this.lastUserSpeechMs !== null) {
+            const elapsed = Math.max(0, this.nowMs() - this.lastUserSpeechMs)
+            this.lastUserSpeechMs = null
             this.update({ ttfaMs: elapsed, activity: "speaking" })
           } else if (this.snapshot.activity !== "speaking") {
             this.update({ activity: "speaking" })
@@ -347,7 +561,8 @@ export class GeminiLiveVoiceSession {
         case "interrupted": {
           this.audioOutput?.flush()
           this.finalizeTranscript("assistant")
-          this.pendingTurnStartMs = this.nowMs()
+          this.flushCompletedTurn()
+          this.lastUserSpeechMs = this.nowMs()
           this.update({ activity: "listening", outputLevel: 0 })
           break
         }
@@ -358,11 +573,14 @@ export class GeminiLiveVoiceSession {
           }
           break
         }
-        case "generation_complete":
+        case "generation_complete": {
+          break
+        }
         case "turn_complete": {
           this.finalizeTranscript("user")
           this.finalizeTranscript("assistant")
-          this.pendingTurnStartMs = null
+          this.flushCompletedTurn()
+          this.lastUserSpeechMs = null
           if (this.snapshot.status === "connected") {
             this.update({ activity: "listening" })
           }
@@ -388,8 +606,10 @@ export class GeminiLiveVoiceSession {
       await this.audioInput.start({
         onChunk: (pcm16Base64, rmsLevel) => {
           if (this.ws && this.ws.readyState === WS_OPEN && !this.snapshot.muted) {
-            if (rmsLevel > 0.08 && this.pendingTurnStartMs === null && this.snapshot.activity !== "speaking") {
-              this.pendingTurnStartMs = this.nowMs()
+            // Update speech-end timestamp continuously while active speech is detected
+            // so TTFA measures from the final spoken frame rather than the first one.
+            if (rmsLevel > SPEECH_RMS_THRESHOLD && this.snapshot.activity !== "speaking") {
+              this.lastUserSpeechMs = this.nowMs()
             }
             this.ws.send(JSON.stringify(buildAudioInputMessage(pcm16Base64)))
           }
@@ -443,15 +663,27 @@ export class GeminiLiveVoiceSession {
     this.activeUserEntryId = null
     this.upsertTranscript("user", trimmed, true)
     this.activeUserEntryId = null
-    this.pendingTurnStartMs = this.nowMs()
+    this.turnUserText = trimmed
+    this.lastUserSpeechMs = this.nowMs()
     this.update({ activity: "thinking" })
     this.ws.send(JSON.stringify(buildTextInputMessage(trimmed)))
+    return true
+  }
+
+  /**
+   * Injects a live context update mid-session without interrupting speech or triggering a turn.
+   */
+  sendContextUpdate(text: string): boolean {
+    const trimmed = text.trim()
+    if (!trimmed || !this.ws || this.ws.readyState !== WS_OPEN) return false
+    this.ws.send(JSON.stringify(buildContextUpdateMessage(trimmed)))
     return true
   }
 
   interrupt(): void {
     this.audioOutput?.flush()
     this.finalizeTranscript("assistant")
+    this.flushCompletedTurn()
     if (this.snapshot.status === "connected") {
       this.update({ activity: "listening", outputLevel: 0 })
     }
@@ -459,6 +691,7 @@ export class GeminiLiveVoiceSession {
 
   async disconnect(): Promise<void> {
     this.closedByClient = true
+    this.abortRunningTools()
     await this.stopMic()
     if (this.audioOutput) {
       await this.audioOutput.close()
@@ -475,7 +708,7 @@ export class GeminiLiveVoiceSession {
         // ignore
       }
     }
-    this.pendingTurnStartMs = null
+    this.lastUserSpeechMs = null
     this.activeUserEntryId = null
     this.activeAssistantEntryId = null
     this.update({

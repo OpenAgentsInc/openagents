@@ -6,6 +6,7 @@ Documentation and product/architecture specs for **OpenAgents Cloud Voice** — 
 
 - [gemini-4-live.md](gemini-4-live.md) — Summary of Google's Dec 2, 2026 announcement, model capabilities, latency/benchmark numbers, Live API specifications, availability, and primary links.
 - [architecture.md](architecture.md) — Architecture and product spec for **One Cloud Voice Agent, Live Everywhere**: shared `@effect/ui` voice surface, ephemeral-token / WebSocket & WebRTC media plane, `NON_BLOCKING` tool bridge to `@opencode/sdk/effect`, cross-device continuity, platform notes (Web, Desktop, iOS, Android, CLI), safety, and phased rollout.
+- [command-center-spec.md](command-center-spec.md) — Full-context Voice Command Center spec: Account Context Pack, 11 parallel `NON_BLOCKING` tools, live Action Cards, floating header mini-pill, and normal Convex conversation persistence.
 - [hex-comparison.md](hex-comparison.md) — Deep dive into [Hex (`anomalyco/hex`)](https://github.com/anomalyco/hex) (v3.5.2, MIT) and side-by-side comparison to OpenAgents Cloud Voice (`gemini-4-live`), including patterns to borrow and direct MCP / Effect v4 integration opportunities.
 
 ## Related Internal Docs

@@ -119,11 +119,18 @@ import {
 } from "./components/BareTeamsProjects.ts"
 import {
   BareVoiceState,
-  INITIAL_BARE_VOICE_STATE,
   bareVoiceRuntime,
+  makeInitialBareVoiceState,
+  renderBareVoiceMiniPill,
   renderBareVoiceScreen
 } from "./components/BareVoiceScreen.ts"
 import {
+  type VoiceAccountContextInput,
+  voiceActionsToActivityItems,
+  writeStoredVoicePrefs
+} from "./services/BareVoiceTools.ts"
+import {
+  VoiceActionRecord,
   VoiceActivityState,
   VoiceConnectionStatus,
   VoiceKeySource,
@@ -2769,7 +2776,10 @@ export const BareMsg = UiSchema.TaggedEnum({
     ttfaMs: Schema.NullOr(Schema.Number),
     connectedAtMs: Schema.NullOr(Schema.Number),
     error: Schema.NullOr(Schema.String),
-    transcripts: Schema.Array(VoiceTranscriptEntry)
+    transcripts: Schema.Array(VoiceTranscriptEntry),
+    actions: Schema.Array(VoiceActionRecord),
+    voiceConversationId: Schema.NullOr(Schema.String),
+    savedTurnCount: Schema.Number
   },
   VoiceConfigLoaded: {
     configured: Schema.Boolean,
@@ -2805,6 +2815,11 @@ export const BareMsg = UiSchema.TaggedEnum({
     micPermission: Schema.Literals(["granted", "denied", "not-determined", "unknown"]),
     autoConnect: Schema.Boolean,
     error: Schema.NullOr(Schema.String)
+  },
+  VoiceOpenTargetRequested: {
+    view: Schema.NullOr(Schema.String),
+    projectId: Schema.NullOr(Schema.String),
+    conversationId: Schema.NullOr(Schema.String)
   },
   TpToggledProjectsGroup: {},
   TpPickedTeamContext: { value: Schema.String },
@@ -4600,17 +4615,206 @@ const makeBareJobPollSubscription = (jobId: string) =>
     )
   )
 
+let latestBareVoiceModel: BareModel | null = null
+let activeBareVoiceMsgDispatch: ((msg: BareMsg) => void) | null = null
+
+const buildLiveVoiceContextFromModel = (model: BareModel | null): VoiceAccountContextInput => {
+  if (!model) {
+    return {
+      userLabel: "User",
+      userEmail: "",
+      activeTeamId: null,
+      teams: [],
+      projects: [],
+      activeProjectWorkspace: null,
+      cwd: "",
+      recentCwds: [],
+      conversations: [],
+      runningWork: [],
+      creditsLabel: "$0.00",
+      voiceName: "Sulafat",
+      hasElectronDesktop: hasElectronIdeBridge(),
+      hasCloudAuth: false
+    }
+  }
+  const runningWork = [
+    ...model.subagents
+      .filter((s) => s.status === "running")
+      .map((s) => ({
+        id: s.id,
+        title: s.description || s.agent || "Subagent",
+        status: s.status,
+        kind: "subagent" as const,
+        detail: s.currentAction || undefined
+      })),
+    ...model.jobs
+      .filter((j) => j.status === "running")
+      .map((j) => ({
+        id: j.id,
+        title: j.title || j.command || "Background job",
+        status: j.status,
+        kind: "job" as const,
+        detail: j.command || undefined
+      }))
+  ]
+  return {
+    userLabel: model.authLabel || model.authEmail || "User",
+    userEmail: model.authEmail || "",
+    activeTeamId: model.tp.activeTeamId,
+    teams: model.tp.teams,
+    projects: model.tp.projects,
+    activeProjectWorkspace: model.tp.workspace,
+    cwd: model.cwd,
+    recentCwds: model.recentCwds,
+    conversations: model.conversations.map((c) => ({
+      id: c.id,
+      title: c.title,
+      cwd: c.workspace
+    })),
+    runningWork,
+    creditsLabel: formatUsdCredits(model.credits.balanceUsdMicros),
+    voiceName: model.voice.voiceName,
+    hasElectronDesktop: hasElectronIdeBridge(),
+    hasCloudAuth: model.authState === "signed_in"
+  }
+}
+
+const ensureBareVoiceHostHooks = (): void => {
+  bareVoiceRuntime.setHostHooks({
+    getContext: () => buildLiveVoiceContextFromModel(latestBareVoiceModel),
+    callCloudApi: (method, path, body) =>
+      callBareCloudApi(invokeNativeRpc, method, path, body),
+    loadConversationPreview: async (conversationId) => {
+      try {
+        const snap = await defaultConvexSync.loadConversationSnapshot(conversationId)
+        if (!snap) {
+          return { ok: false, messages: [], error: "Conversation not found in Convex." }
+        }
+        const meta = latestBareVoiceModel?.conversations.find((c) => c.id === conversationId)
+        return {
+          ok: true,
+          title: meta?.title || undefined,
+          messages: snap.messages.map((m) => ({
+            role: m.role,
+            text: m.text
+          }))
+        }
+      } catch (err) {
+        return {
+          ok: false,
+          messages: [],
+          error: err instanceof Error ? err.message : String(err)
+        }
+      }
+    },
+    invokeElectronIde: async <T = Record<string, unknown>>(
+      method: string,
+      params?: Record<string, unknown>
+    ) => {
+      const bridge = getBareIdeBridge()
+      if (!bridge?.invokeIde) return null
+      try {
+        return await bridge.invokeIde<T>(method, params)
+      } catch {
+        return null
+      }
+    },
+    dispatchCodingChat: async ({ conversationId, prompt }) => {
+      const targetConvId = conversationId?.trim() || generateBareUuid()
+      const cwd = latestBareVoiceModel?.cwd ?? ""
+      const selectedModel = latestBareVoiceModel?.selectedModel || "google/gemini-4-neon"
+      const isSignedIn = latestBareVoiceModel?.authState === "signed_in"
+      const isNew = !conversationId?.trim()
+      if (isSignedIn) {
+        void defaultConvexSync
+          .saveUserMessage({
+            conversationId: targetConvId,
+            turnId: generateBareUuid(),
+            text: prompt,
+            cwd,
+            isFirstMessage: isNew,
+            model: selectedModel
+          })
+          .catch(() => {})
+      }
+      ensureNativeDispatchers()
+      const reqId = `bare_voice_${++nextRequestSeq}`
+      const sent = postNativeMessage({
+        id: reqId,
+        method: "submit",
+        conversationId: targetConvId,
+        text: prompt
+      })
+      if (!sent) {
+        return {
+          ok: false,
+          conversationId: targetConvId,
+          error: "OpenAgents Desktop coding engine bridge is unavailable."
+        }
+      }
+      return { ok: true, conversationId: targetConvId }
+    },
+    navigate: ({ conversationId, projectId, view }) => {
+      activeBareVoiceMsgDispatch?.(
+        BareMsg.VoiceOpenTargetRequested({
+          view,
+          projectId: projectId ?? null,
+          conversationId: conversationId ?? null
+        })
+      )
+    },
+    refreshProjects: () => {
+      activeBareVoiceMsgDispatch?.(BareMsg.TpRefreshedAll())
+    },
+    generateConversationId: () => generateBareUuid(),
+    saveVoiceTurn: async ({ conversationId, isFirstMessage, turn }) => {
+      const model = latestBareVoiceModel
+      if (!model || model.authState !== "signed_in") return false
+      const turnId = generateBareUuid()
+      const cwd = model.cwd || ""
+      const voiceModelId = `google/${model.voice.model || "gemini-4-live"}`
+      const userPrompt = turn.userText.trim() || "(Voice turn)"
+      const okUser = await defaultConvexSync.saveUserMessage({
+        conversationId,
+        turnId,
+        text: userPrompt,
+        cwd,
+        isFirstMessage,
+        model: voiceModelId
+      })
+      const activity = voiceActionsToActivityItems(turn.actions)
+      const okAssistant = await defaultConvexSync.saveAssistantTurn({
+        conversationId,
+        turnId,
+        text: turn.assistantText.trim() || (activity.length > 0 ? "Completed requested actions." : ""),
+        activity,
+        errorText: "",
+        ending: "finished",
+        cwd,
+        model: voiceModelId
+      })
+      return okUser || okAssistant
+    }
+  })
+}
+
 const voiceConnectCmd = Command.make(
   "openagents/VoiceConnect",
   {
     args: {
       voiceName: Schema.String,
-      thinkingLevel: VoiceThinkingLevel
+      thinkingLevel: VoiceThinkingLevel,
+      preserveConversation: Schema.optional(Schema.Boolean)
     }
   },
-  ({ voiceName, thinkingLevel }) =>
+  ({ preserveConversation, thinkingLevel, voiceName }) =>
     Effect.promise<BareMsg>(async () => {
-      const result = await bareVoiceRuntime.connect({ voiceName, thinkingLevel })
+      ensureBareVoiceHostHooks()
+      const result = await bareVoiceRuntime.connect({
+        voiceName,
+        thinkingLevel,
+        preserveConversation
+      })
       if (result.ok) {
         return BareMsg.VoiceConnectSettled({
           ok: true,
@@ -4696,8 +4900,12 @@ const bareVoiceEventsSubscription = Subscription.make(
   Stream.callback<BareMsg>((queue) =>
     Effect.gen(function* () {
       let disposed = false
+      ensureBareVoiceHostHooks()
       yield* Effect.acquireRelease(
         Effect.sync(() => {
+          activeBareVoiceMsgDispatch = (msg) => {
+            if (!disposed) Queue.offerUnsafe(queue, msg)
+          }
           const unsub = bareVoiceRuntime.subscribe((snap) => {
             if (disposed) return
             Queue.offerUnsafe(
@@ -4716,12 +4924,16 @@ const bareVoiceEventsSubscription = Subscription.make(
                 ttfaMs: snap.ttfaMs,
                 connectedAtMs: snap.connectedAtMs,
                 error: snap.error,
-                transcripts: [...snap.transcripts]
+                transcripts: [...snap.transcripts],
+                actions: [...snap.actions],
+                voiceConversationId: snap.voiceConversationId,
+                savedTurnCount: snap.savedTurnCount
               })
             )
           })
           return () => {
             disposed = true
+            activeBareVoiceMsgDispatch = null
             unsub()
           }
         }),
@@ -10456,7 +10668,7 @@ export const BareApp = Html.component({
       settingsOpen: false,
       activeView: "chat" as const,
       tp: INITIAL_BARE_TEAMS_PROJECTS_STATE,
-      voice: INITIAL_BARE_VOICE_STATE,
+      voice: makeInitialBareVoiceState(),
       colorTheme: initialColorTheme,
       previewColorTheme: null,
       pinnedPreviewColorTheme: false,
@@ -12387,6 +12599,7 @@ export const BareApp = Html.component({
     },
 
     ToggledVoiceView: ($) => {
+      latestBareVoiceModel = $.model
       if ($.model.previewColorTheme !== null || $.model.pinnedPreviewColorTheme) {
         applyColorTheme($.model.colorTheme, { persist: false })
         previewDesktopIdeTheme($.model.colorTheme)
@@ -12443,7 +12656,10 @@ export const BareApp = Html.component({
           ttfaMs: msg.ttfaMs,
           connectedAtMs: msg.connectedAtMs,
           error: msg.error,
-          transcripts: msg.transcripts
+          transcripts: msg.transcripts,
+          actions: msg.actions,
+          voiceConversationId: msg.voiceConversationId,
+          savedTurnCount: msg.savedTurnCount
         }
       }),
 
@@ -12459,8 +12675,9 @@ export const BareApp = Html.component({
         }
       }),
 
-    VoiceConnectRequested: ($) =>
-      $.evolve({
+    VoiceConnectRequested: ($) => {
+      latestBareVoiceModel = $.model
+      return $.evolve({
         voice: {
           ...$.model.voice,
           status: "connecting" as const,
@@ -12471,7 +12688,8 @@ export const BareApp = Html.component({
           voiceName: $.model.voice.voiceName,
           thinkingLevel: $.model.voice.thinkingLevel
         })
-      ),
+      )
+    },
 
     VoiceConnectSettled: ($, msg) =>
       $.evolve({
@@ -12533,6 +12751,11 @@ export const BareApp = Html.component({
     VoicePresetSelected: ($, { voiceName }) => {
       const clean = voiceName.trim()
       if (!clean || clean === $.model.voice.voiceName) return $.model
+      writeStoredVoicePrefs({
+        voiceName: clean,
+        thinkingLevel: $.model.voice.thinkingLevel
+      })
+      latestBareVoiceModel = $.model
       const shouldReconnect =
         $.model.voice.status === "connected" || $.model.voice.status === "connecting"
       const evolved = $.evolve({
@@ -12546,7 +12769,8 @@ export const BareApp = Html.component({
         ? evolved.run(
             voiceConnectCmd.make({
               voiceName: clean,
-              thinkingLevel: $.model.voice.thinkingLevel
+              thinkingLevel: $.model.voice.thinkingLevel,
+              preserveConversation: true
             })
           )
         : evolved
@@ -12554,6 +12778,11 @@ export const BareApp = Html.component({
 
     VoiceThinkingLevelSelected: ($, { thinkingLevel }) => {
       if (thinkingLevel === $.model.voice.thinkingLevel) return $.model
+      writeStoredVoicePrefs({
+        voiceName: $.model.voice.voiceName,
+        thinkingLevel
+      })
+      latestBareVoiceModel = $.model
       const shouldReconnect =
         $.model.voice.status === "connected" || $.model.voice.status === "connecting"
       const evolved = $.evolve({
@@ -12567,7 +12796,8 @@ export const BareApp = Html.component({
         ? evolved.run(
             voiceConnectCmd.make({
               voiceName: $.model.voice.voiceName,
-              thinkingLevel
+              thinkingLevel,
+              preserveConversation: true
             })
           )
         : evolved
@@ -12660,6 +12890,83 @@ export const BareApp = Html.component({
             })
           )
         : evolved
+    },
+
+    VoiceOpenTargetRequested: ($, { conversationId, projectId, view }) => {
+      const cleanConvId = conversationId?.trim() ?? ""
+      const cleanProjId = projectId?.trim() ?? ""
+      if (cleanConvId.length > 0 && (view === "conversation" || !view || view === "chat")) {
+        const nextGen = $.model.conversationLoadGen + 1
+        return $.evolve({
+          settingsOpen: false,
+          activeView: "chat" as const,
+          conversationId: cleanConvId,
+          loadingConversationId: cleanConvId,
+          conversationLoadGen: nextGen
+        }).run(
+          LoadBareConversation.make({
+            accountId: $.model.authAccountId,
+            conversationId: cleanConvId,
+            gen: nextGen
+          })
+        )
+      }
+      if (cleanProjId.length > 0 && (view === "project" || !view)) {
+        const proj = $.model.tp.projects.find((p) => p.id === cleanProjId) ?? null
+        return $.evolve({
+          settingsOpen: false,
+          activeView: "project" as const,
+          tp: {
+            ...$.model.tp,
+            activeProjectId: cleanProjId,
+            workspaceTab: "coordinator" as const,
+            workspaceLoading: true,
+            workspace:
+              $.model.tp.workspace?.project.id === cleanProjId ? $.model.tp.workspace : null,
+            error: null,
+            notice: null,
+            projectEditingId: cleanProjId,
+            projectDraftName: proj?.name ?? "",
+            projectDraftGoal: proj?.goal ?? "",
+            projectDraftDescription: proj?.description ?? "",
+            projectDraftInstructions: proj?.instructions ?? "",
+            projectDraftRepos: proj ? [...proj.repos] : []
+          }
+        }).run(fetchBareProjectWorkspaceCmd.make({ projectId: cleanProjId }))
+      }
+      if (view === "projects") {
+        return $.evolve({
+          settingsOpen: false,
+          activeView: "projects" as const
+        }).run(
+          fetchBareTeamsProjectsCmd.make({
+            teamId: $.model.tp.activeTeamId,
+            initialAutoPick: !$.model.tp.loaded
+          })
+        )
+      }
+      if (view === "teams") {
+        return $.evolve({
+          settingsOpen: false,
+          activeView: "teams" as const
+        })
+      }
+      if (view === "settings") {
+        return $.evolve({
+          settingsOpen: true,
+          activeView: "settings" as const
+        })
+      }
+      if (view === "voice") {
+        return $.evolve({
+          settingsOpen: false,
+          activeView: "voice" as const
+        })
+      }
+      return $.evolve({
+        settingsOpen: false,
+        activeView: "chat" as const
+      })
     },
 
     TpToggledProjectsGroup: ($) =>
@@ -13879,6 +14186,7 @@ export const BareApp = Html.component({
     }
   },
   view: (h, model) => {
+    latestBareVoiceModel = model
     if (model.authState === "checking") {
       return h.main
         .class("lw-page")
@@ -14029,9 +14337,23 @@ export const BareApp = Html.component({
                     })
                   : null
             ),
-            model.activeView === "chat" && (hasJobs || hasSubagents)
+            (model.activeView !== "voice" &&
+              (model.voice.status === "connected" || model.voice.status === "connecting")) ||
+            (model.activeView === "chat" && (hasJobs || hasSubagents))
               ? h.div.class("oa-bare-header-right").children(
-                  hasJobs
+                  model.voice.status === "connected" || model.voice.status === "connecting"
+                    ? renderBareVoiceMiniPill(h, model.voice, {
+                        onExpand: () =>
+                          BareMsg.VoiceOpenTargetRequested({
+                            view: "voice",
+                            projectId: null,
+                            conversationId: null
+                          }),
+                        onToggleMute: () => BareMsg.VoiceToggledMute(),
+                        onDisconnect: () => BareMsg.VoiceDisconnectRequested()
+                      })
+                    : null,
+                  model.activeView === "chat" && hasJobs
                     ? Button(h, {
                         key: "bare-header-jobs-btn",
                         color: "secondary",
@@ -14063,7 +14385,7 @@ export const BareApp = Html.component({
                         ]
                       })
                     : null,
-                  hasSubagents
+                  model.activeView === "chat" && hasSubagents
                     ? Button(h, {
                         key: "bare-header-subagents-btn",
                         color: "secondary",
@@ -14643,7 +14965,15 @@ export const BareApp = Html.component({
                         onChangeApiKeyDraft: (value) =>
                           BareMsg.VoiceApiKeyDraftChanged({ value }),
                         onSaveApiKey: () => BareMsg.VoiceApiKeySaveRequested(),
-                        onClearApiKey: () => BareMsg.VoiceApiKeyClearRequested()
+                        onClearApiKey: () => BareMsg.VoiceApiKeyClearRequested(),
+                        onOpenActionTarget: ({ conversationId, projectId, view }) =>
+                          BareMsg.VoiceOpenTargetRequested({ view, projectId, conversationId }),
+                        onOpenSavedConversation: (conversationId) =>
+                          BareMsg.VoiceOpenTargetRequested({
+                            view: "conversation",
+                            projectId: null,
+                            conversationId
+                          })
                       })
                     : (() => {
                       const activeSubagent =

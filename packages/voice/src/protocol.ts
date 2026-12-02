@@ -3,7 +3,10 @@ import {
   GEMINI_LIVE_DEFAULT_MODEL,
   GEMINI_LIVE_DEFAULT_VOICE,
   type VoiceAuthGrant,
-  type VoiceSessionConfig
+  type VoiceFunctionDeclaration,
+  type VoiceSessionConfig,
+  type VoiceToolCall,
+  type VoiceToolScheduling
 } from "./contracts.ts"
 
 export const GEMINI_LIVE_WS_HOST = "generativelanguage.googleapis.com"
@@ -36,6 +39,10 @@ export function buildGeminiLiveWebSocketUrl(grant: VoiceAuthGrant): string {
   throw new Error("Gemini Live connection requires either an ephemeral authToken or apiKey.")
 }
 
+export type BidiToolEntry =
+  | { readonly googleSearch: Record<string, never> }
+  | { readonly functionDeclarations: ReadonlyArray<VoiceFunctionDeclaration> }
+
 export interface BidiGenerateContentSetupPayload {
   readonly setup: {
     readonly model: string
@@ -55,6 +62,10 @@ export interface BidiGenerateContentSetupPayload {
     }
     readonly systemInstruction?: {
       readonly parts: ReadonlyArray<{ readonly text: string }>
+    } | undefined
+    readonly tools?: ReadonlyArray<BidiToolEntry> | undefined
+    readonly sessionResumption?: {
+      readonly handle?: string | undefined
     } | undefined
     readonly inputAudioTranscription?: Record<string, never> | undefined
     readonly outputAudioTranscription?: Record<string, never> | undefined
@@ -97,12 +108,33 @@ export function buildSetupMessage(
     generationConfig.thinkingConfig = { thinkingLevel }
   }
 
+  const tools: Array<BidiToolEntry> = []
+  if (config.enableGoogleSearch) {
+    tools.push({ googleSearch: {} })
+  }
+  if (config.tools && config.tools.length > 0) {
+    // Deeper thinking modes (LOW/MEDIUM/HIGH) require NON_BLOCKING declarations.
+    const declarations = config.tools.map((fn) => ({
+      name: fn.name,
+      description: fn.description,
+      behavior: fn.behavior ?? "NON_BLOCKING",
+      ...(fn.parameters ? { parameters: fn.parameters } : {})
+    }))
+    tools.push({ functionDeclarations: declarations })
+  }
+
+  const resumptionHandle = config.resumptionHandle?.trim()
+
   return {
     setup: {
       model,
       generationConfig,
       ...(systemInstruction
         ? { systemInstruction: { parts: [{ text: systemInstruction }] } }
+        : {}),
+      ...(tools.length > 0 ? { tools } : {}),
+      ...(config.enableSessionResumption !== false
+        ? { sessionResumption: resumptionHandle ? { handle: resumptionHandle } : {} }
         : {}),
       ...(config.enableInputTranscription !== false ? { inputAudioTranscription: {} } : {}),
       ...(config.enableOutputTranscription !== false ? { outputAudioTranscription: {} } : {}),
@@ -157,6 +189,55 @@ export function buildAudioStreamEndMessage(): Record<string, unknown> {
   }
 }
 
+export interface ToolResponsePayloadItem {
+  readonly id: string
+  readonly name: string
+  readonly response: Record<string, unknown>
+  readonly scheduling?: VoiceToolScheduling | undefined
+}
+
+/**
+ * Builds a `BidiGenerateContentToolResponse` message matching incoming `toolCall` IDs.
+ *
+ * When `allowScheduling` is true (`MINIMAL` thinking mode), attaches `scheduling`
+ * (`INTERRUPT`, `WHEN_IDLE`, or `SILENT`); omits it in deeper thinking modes where
+ * Gemini Live disallows explicit function response scheduling.
+ */
+export function buildToolResponseMessage(
+  responses: ReadonlyArray<ToolResponsePayloadItem>,
+  allowScheduling = true
+): Record<string, unknown> {
+  return {
+    toolResponse: {
+      functionResponses: responses.map((item) => ({
+        id: item.id,
+        name: item.name,
+        response: item.response,
+        ...(allowScheduling && item.scheduling ? { scheduling: item.scheduling } : {})
+      }))
+    }
+  }
+}
+
+/**
+ * Pushes a live non-interrupting context update into the active Gemini Live session
+ * (`turnComplete: false`) so Sarah learns about completed background tasks, active
+ * project switches, or newly created threads without triggering a spurious turn.
+ */
+export function buildContextUpdateMessage(text: string): Record<string, unknown> {
+  return {
+    clientContent: {
+      turns: [
+        {
+          role: "user",
+          parts: [{ text }]
+        }
+      ],
+      turnComplete: false
+    }
+  }
+}
+
 export type ParsedGeminiLiveEvent =
   | { readonly kind: "setup_complete" }
   | { readonly kind: "audio_chunk"; readonly base64: string; readonly mimeType: string; readonly sampleRate: number }
@@ -167,6 +248,9 @@ export type ParsedGeminiLiveEvent =
   | { readonly kind: "generation_complete" }
   | { readonly kind: "turn_complete" }
   | { readonly kind: "interaction_status"; readonly status: string }
+  | { readonly kind: "tool_call"; readonly calls: ReadonlyArray<VoiceToolCall> }
+  | { readonly kind: "tool_call_cancellation"; readonly ids: ReadonlyArray<string> }
+  | { readonly kind: "session_resumption"; readonly newHandle: string | null; readonly resumable: boolean }
   | { readonly kind: "go_away"; readonly timeLeft: string | null }
 
 function parseSampleRateFromMime(mimeType: string): number {
@@ -195,12 +279,50 @@ export function parseServerMessage(raw: unknown): ReadonlyArray<ParsedGeminiLive
     events.push({ kind: "setup_complete" })
   }
 
+  const resumption = asRecord(msg["sessionResumptionUpdate"])
+  if (resumption) {
+    const handle =
+      typeof resumption["newHandle"] === "string" && resumption["newHandle"].trim().length > 0
+        ? resumption["newHandle"].trim()
+        : null
+    events.push({
+      kind: "session_resumption",
+      newHandle: handle,
+      resumable: resumption["resumable"] === true
+    })
+  }
+
   const goAway = asRecord(msg["goAway"])
   if (goAway) {
     events.push({
       kind: "go_away",
       timeLeft: typeof goAway["timeLeft"] === "string" ? goAway["timeLeft"] : null
     })
+  }
+
+  const toolCall = asRecord(msg["toolCall"])
+  if (toolCall && Array.isArray(toolCall["functionCalls"])) {
+    const calls: Array<VoiceToolCall> = []
+    for (const rawCall of toolCall["functionCalls"]) {
+      const rec = asRecord(rawCall)
+      if (!rec) continue
+      const id = typeof rec["id"] === "string" ? rec["id"] : ""
+      const name = typeof rec["name"] === "string" ? rec["name"] : ""
+      if (!id || !name) continue
+      const args = asRecord(rec["args"]) ?? {}
+      calls.push({ id, name, args })
+    }
+    if (calls.length > 0) {
+      events.push({ kind: "tool_call", calls })
+    }
+  }
+
+  const toolCancel = asRecord(msg["toolCallCancellation"])
+  if (toolCancel && Array.isArray(toolCancel["ids"])) {
+    const ids = toolCancel["ids"].filter((v): v is string => typeof v === "string" && v.length > 0)
+    if (ids.length > 0) {
+      events.push({ kind: "tool_call_cancellation", ids })
+    }
   }
 
   const sc = asRecord(msg["serverContent"])
