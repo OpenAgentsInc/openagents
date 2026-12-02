@@ -5,48 +5,46 @@ earn from, on open protocols and Bitcoin.
 
 ## Desktop & Mobile Apps
 
-Native **macOS, Linux, Windows, and iOS** apps for Antigravity and local coding agents, paired directly over Tailscale with zero public relays.
+Cross-platform **macOS, Linux, Windows, iOS, and Android** apps built on a single `@effect/ui` frontend (`web/`):
 
-- **macOS:** [Download for Mac at openagents.com](https://openagents.com/) (signed universal `OpenAgents.dmg`)
-- **iOS:** [Join the TestFlight](https://testflight.apple.com/join/dvQdns5B) ([`apps/openagents-ios/`](apps/openagents-ios/README.md))
-- **Desktop source:** [`apps/openagents-desktop/`](apps/openagents-desktop/README.md) (GPU-accelerated Metal/Vulkan Coax UI) · [`apps/openagents-macos/`](apps/openagents-macos/README.md) (SwiftUI macOS client)
+- **Desktop (`apps/desktop/`):** Electron + `@effect/ui` + embedded `@opencode/sdk/effect` coding agent ([`apps/desktop/README.md`](apps/desktop/README.md)) · [Download for Mac at openagents.com](https://openagents.com/)
+- **iOS (`apps/openagents-ios/`):** Thin SwiftUI + `web/` WKWebView client · [Join the TestFlight](https://testflight.apple.com/join/dvQdns5B) ([`apps/openagents-ios/README.md`](apps/openagents-ios/README.md))
+- **Android (`apps/openagents-android/`):** Native Android client wrapping `web/`
+- **Web & Control Plane (`web/`):** Unified `@effect/ui` ADE frontend, `@openagentsinc/effect-acp`, `effect-3d`, Effect MCP 2026, and Confect/Convex backend ([`web/README.md`](web/README.md))
 
-### Build the Desktop App from Source
+### Build & Run from Source
 
-Clone **one level deep** (`--depth 1`) so you don't download years of repository history, then build the `coax` compiler:
+**Desktop (macOS / Linux / Windows):**
 
 ```sh
-git clone --depth 1 https://github.com/OpenAgentsInc/openagents.git
-cd openagents
-coax/build.sh
+pnpm --dir web install
+pnpm --dir apps/desktop install
+
+# Development with Vite HMR:
+pnpm --dir apps/desktop dev
+
+# Build and launch packaged OpenAgents Desktop:
+apps/desktop/build.sh --open
 ```
 
-**macOS:**
+**Web & Shared `@effect/ui` Workspace:**
 
 ```sh
-# Build and launch OpenAgents.app (Coax/Metal desktop app; pass --full for all dev surfaces)
-apps/openagents-desktop/build.sh --open
-
-# Or build and install directly to /Applications/OpenAgents.app
-apps/openagents-desktop/install.sh
-```
-
-**Linux (Wayland + Vulkan):**
-
-```sh
-apps/openagents-desktop/linux/build.sh --open
-```
-
-**Windows (x64 & ARM64 cross-build via `zig` + Vulkan headers):**
-
-```sh
-apps/openagents-desktop/windows/build.sh
+pnpm --dir web dev
+pnpm --dir web verify
 ```
 
 **iOS (Xcode Simulator):**
 
 ```sh
 apps/openagents-ios/build.sh
+```
+
+**Coax Compiler, CLI & Game Engine (`metaverse-engine/`, `everglade/`, `gamebuilder/`, `apps/metaverse-web/`):**
+
+```sh
+coax/build.sh
+apps/openagents-cli/build.sh
 ```
 
 ---
@@ -110,7 +108,6 @@ the argument the books share, the order to read them in and a
 In progress and repository books:
 
 - [**Building Everglade**](everglade/book/README.md): an MMORPG on the D&D 5E SRD with action combat and rooms of up to 16 players, built from scratch on the Metaverse Engine in Coax.
-- [**The OpenAgents Book**](openagents/book/README.md): OpenAgents Desktop, iOS, Coax Web/UI SSR, Bitcoin/Lightning wallet, and the composable general agent.
 - [**Reverse Engineering Claude Code**](claude-code/book/README.md): a 25-chapter bottom-up reverse-engineering guide to the Claude Code 2.1.88–2.1.331 codebase.
 
 For a short core path in each book, and routes you can run from a terminal

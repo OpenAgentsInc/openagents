@@ -389,7 +389,6 @@ coax/web/room/build.sh
 coax/web/room/deploy.sh
 coax/web/smoke-compare.sh
 coax/web/tests/smoke_compare_test.sh
-openagents/workers/tests/claude_stub.py
 coder/tui/tests/filter_eval.py
 coder/tui/tests/inject_lab.py
 coder/tui/tests/local_model.py

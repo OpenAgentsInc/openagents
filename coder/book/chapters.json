@@ -253,7 +253,6 @@
         "coax/lib/microcoder/tools_smoke.coax",
         "coax/lib/microcoder/tools_smoke.sh",
         "coax/lib/inky/loop.coax",
-        "openagents/workers/legacy/inky.coax",
         "openagents/core/core.coax",
         "openagents/core/query_loop.coax",
         "openagents/runtime/oa-worker.coax",
@@ -301,8 +300,7 @@
         "macos-arm64"
       ],
       "adopted_by": [
-        "coder/tui/coder.coax",
-        "openagents/workers/claudeworker.coax"
+        "coder/tui/coder.coax"
       ]
     },
     {
@@ -350,7 +348,6 @@
       ],
       "source": [
         "openagents/runtime/oa-worker.coax",
-        "openagents/workers/legacy/inky.coax",
         "psionic/lib/executor-desktop.coax",
         "coax/lib/microcoder/keys.coax",
         "openagents/workers/legacy/mcworker.coax",
@@ -622,7 +619,6 @@
         "coax/lib/gbench/policy.coax",
         "coax/lib/gbench/suites.coax",
         "coax/lib/tbench/suites.coax",
-        "coax/lib/agent/desktop/gym.coax",
         "coder/tests/repository.coax",
         "coder/tests/repository-summary.coax",
         "evals/session-history/README.md"
@@ -632,8 +628,7 @@
         "macos-arm64"
       ],
       "adopted_by": [
-        "openagents/runtime/oa-worker.coax",
-        "coax/lib/agent/desktop/capability-eval.coax"
+        "openagents/runtime/oa-worker.coax"
       ]
     },
     {
@@ -655,7 +650,6 @@
         "coder/examples/candidate-eval.out",
         "coax/lib/agent/desktop/capability-gate.coax",
         "coax/lib/agent/desktop/capability-author.coax",
-        "coax/lib/agent/desktop/capability-eval.coax",
         "coax/lib/gbench/policy.coax",
         "coax/lib/gbench/hillclimb.coax"
       ],
@@ -664,8 +658,7 @@
       ],
       "adopted_by": [
         "openagents/runtime/oa-worker.coax",
-        "coax/lib/agent/desktop/capability-author.coax",
-        "coax/lib/agent/desktop/capability-eval.coax"
+        "coax/lib/agent/desktop/capability-author.coax"
       ]
     },
     {
@@ -1005,7 +998,7 @@
       "title": "Drive Antigravity",
       "file": "ch039-drive-antigravity.md",
       "status": "implemented",
-      "profile": "`agy` ACP + `openagents/workers/agyworker.coax` with T3 quirk fixes, prompt-cache expiry/idle compaction, and opt-in subagent delegation",
+      "profile": "`agy` ACP driver (`coax/lib/agent/engine/antigravity.coax`) with T3 quirk fixes, prompt-cache expiry/idle compaction, and subagent delegation",
       "depends_on": [
         5,
         13,
@@ -1017,17 +1010,13 @@
         "coax/lib/agent/engine/cursor.coax",
         "coax/lib/agent/cursor/client.coax",
         "coax/lib/agent/cursor/transport.coax",
-        "openagents/workers/agyworker.coax",
         "coder/tui/cursor.coax",
-        "openagents/workers/tests/agy_standin.coax",
         "coder/tui/coder.coax"
       ],
       "qualified_targets": [
         "cpu"
       ],
-      "adopted_by": [
-        "openagents/workers/agyworker.coax"
-      ]
+      "adopted_by": []
     },
     {
       "number": 40,
@@ -1059,7 +1048,7 @@
       "title": "Worker protocol and sub-agents",
       "file": "ch041-worker-protocol-and-sub-agents.md",
       "status": "implemented",
-      "profile": "`mcworker-wire.coax` JSON-lines protocol driving `oa-worker`, `oa-subagent`, `inky`, `agyworker`, `claudeworker`, and legacy `mcworker`",
+      "profile": "`mcworker-wire.coax` JSON-lines protocol driving `oa-worker`, `oa-subagent`, and legacy `mcworker`",
       "depends_on": [
         9,
         10,
@@ -1070,10 +1059,7 @@
         "coax/lib/agent/engine/mcworker-wire.coax",
         "openagents/runtime/oa-worker.coax",
         "openagents/runtime/oa-subagent.coax",
-        "openagents/workers/legacy/inky.coax",
-        "openagents/workers/agyworker.coax",
-        "openagents/workers/legacy/mcworker.coax",
-        "openagents/workers/claudeworker.coax"
+        "openagents/workers/legacy/mcworker.coax"
       ],
       "qualified_targets": [
         "macos-arm64"
@@ -1103,13 +1089,10 @@
         41
       ],
       "source": [
-        "coax/lib/agent/desktop/introspect.coax",
         "openagents/daemon/host.coax",
         "openagents/daemon/host-phone.coax",
-        "openagents/workers/claudeworker.coax",
         "openagents/runtime/oa-subagent.coax",
         "coax/lib/agent/desktop/full-auto.coax",
-        "coax/lib/agent/desktop/operator-vault.coax",
         "coax/lib/agent/desktop/capability-author.coax",
         "coax/lib/agent/environment/phone-agent-policy.coax"
       ],

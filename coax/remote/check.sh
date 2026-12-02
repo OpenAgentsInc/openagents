@@ -213,12 +213,7 @@ api() { step api coax/web/api/test.sh --part "$1" || status=1; }
 coder() {
   step coder-checks coax/bin/coax test coder/tui/coder.coax || status=1
   step coder-smoke python3 coder/tui/tests/smoke.py || status=1
-  desktop_core
 }
-# The portable desktop core (#13787): its #test checks are suites (coax/lib); its smoke runs the
-# modules against this host's real files, git, processes and local sockets, in a temporary folder.
-desktop_core() { step desktop-core-smoke coax/web/tool.sh coax/lib/agent/desktop/smoke.coax || status=1; }
-desktop_core_touched() { grep -Eq '^(coax/lib/agent/desktop/|coax/lib/agent/environment/daemon-wire\.coax|coax/lib/(sys|net|json|text)/|coax/lib/crypto/(ed25519|sha256|entropy|rand_foreign)|coax/platform/|proto/coder/desktop-update)' "$out/changed"; }
 coder_touched() {   # whether the change since $arg reaches Coder (yes when the graph can't tell)
   grep -Eq '^(coder|openagents/(runtime|daemon|workers))/' "$out/changed" && return 0
   affected_files || return 0
@@ -713,8 +708,6 @@ run() {   # mode arg: one check
     counts) [[ -n "$arg" ]] || return 2
         counts_since "$arg" ;;
     coder) coder ;;
-    desktop-core) desktop_core ;;
-    desktop-units) desktop_units ;;
     *) return 2 ;;
   esac
   return 0
@@ -764,8 +757,7 @@ case "$mode" in
   coder-since)
     changed_since
     if grep -qvE '(\.md$|^docs/)' "$out/changed" && coder_touched; then coder
-    elif ! grep -qvE '(\.md$|^docs/)' "$out/changed" || ! desktop_core_touched; then echo "== coder: skipped, the change doesn't reach Coder" >> "$log"; fi
-    if grep -qvE '(\.md$|^docs/)' "$out/changed" && desktop_core_touched && ! coder_touched; then desktop_core; fi ;;
+    else echo "== coder: skipped, the change doesn't reach Coder" >> "$log"; fi ;;
   room-since)
     changed_since
     if grep -v '\.md$' "$out/changed" | grep -Eq "$web_inputs" && room_touched; then room "${also[0]:-}"

@@ -121,7 +121,7 @@ ok   status of an unknown ID exits 6
 In addition to plain local or Pylon inference, `oa-worker` and OpenAgents
 Desktop run the live **hybrid executor** ([Psionic chapter 236](../../psionic/book/ch236-a-frozen-exact-core-with-a-learned-interface.md),
 [`psionic/lib/executor-desktop.coax`](../../psionic/lib/executor-desktop.coax),
-[`coax/lib/agent/desktop/executor-store.coax`](../../coax/lib/agent/desktop/executor-store.coax)):
+`coax/lib/agent/desktop/executor-store.coax` (retired in #14260)):
 the real 16.38 GB `Inkling-2-Mini` GGUF on Apple Silicon Metal 4 paired with a
 hot-swappable rank-8 LoRA routing adapter that invokes frozen compiled weight
 cores while reusing the KV cache (`11/48 → 48/48` on held-out tasks, `0` silent

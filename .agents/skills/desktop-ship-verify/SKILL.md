@@ -1,47 +1,53 @@
 ---
 name: desktop-ship-verify
 description: >-
-  Use when building, installing, shipping, or verifying changes to OpenAgents
-  Desktop (/Applications/OpenAgents.app), Desktop workers (inky, agyworker),
-  or paired Mac daemon / iOS Tailscale flows.
+  Use when building, packaging, shipping, or verifying changes to OpenAgents
+  Desktop (apps/desktop/ Electron + @effect/ui + @opencode/sdk/effect),
+  OpenAgents Web (web/), or OpenAgents iOS (apps/openagents-ios/).
 ---
 
-# OpenAgents Desktop Ship & Live Verification Runbook
+# OpenAgents Desktop & Mobile Ship & Verification Runbook
 
 ## 1. Ground-Truth Check (Before Debugging or Editing)
-Never guess what build is installed from `ls -ld /Applications/OpenAgents.app`. Inspect `Info.plist` directly:
+Always inspect canonical `origin/main` first and check any installed `/Applications/OpenAgents.app` metadata directly:
 
 ```sh
-/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" \
-  -c "Print :CFBundleVersion" -c "Print :OACommit" -c "Print :OAProfile" \
-  /Applications/OpenAgents.app/Contents/Info.plist
 git fetch origin main && git rev-parse --short origin/main
+if [ -f /Applications/OpenAgents.app/Contents/Info.plist ]; then
+  /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" \
+    -c "Print :CFBundleVersion" \
+    /Applications/OpenAgents.app/Contents/Info.plist
+fi
 ```
 
 ## 2. Develop & Test in a Fresh Worktree
 - Branch from `origin/main`: `git worktree add ../oa-<topic> origin/main`.
-- Fast local compile check: `apps/openagents-desktop/build.sh --fast` (defaults to `--minimal`, `-Onone` Swift).
-- Run touched Coax page/desktop unit suites:
+- Run Desktop typecheck and tests:
   ```sh
-  ./coax/bin/coax test apps/openagents-desktop/page.coax --library
-  ./coax/bin/coax test coax/lib/inky/loop.coax --library
+  pnpm --dir apps/desktop typecheck
+  pnpm --dir apps/desktop test
   ```
-- Verify bundle layout:
+- Run shared `web/` verification gate (covers `@effect/ui`, `effect-acp`, `effect-3d`, `check:native-bridges`, tests, web build, and mobile WebUI build):
   ```sh
-  coax/web/tool.sh apps/openagents-desktop/v1-bundle-check.coax apps/openagents-desktop/build/OpenAgents.app
+  pnpm --dir web verify
+  ```
+- If you touched iOS (`apps/openagents-ios/` or mobile bridge):
+  ```sh
+  apps/openagents-ios/build.sh
+  apps/openagents-ios/check.sh
   ```
 
 ## 3. Mandatory Live E2E Verification (Do NOT Skip)
 Verify the **actual user flow** affected by your change before claiming done:
-- **UI / inputs / clicks:** Run interactive pointer/keyboard dispatch through AppKit/host (or Tier 3 UI eval `evals/openagents-desktop/run.sh --tier 3`), not just `cp_press` unit tests or static `--shot` PNGs. Check empty-state visuals and `file://` / worktree clicks.
-- **Local Inkling (`--minimal` uses `inky`, NOT `mcworker`):** Run a timeout-bounded live `req#1` test (`timeout 60 ...`) against `/Applications/OpenAgents.app/Contents/Resources/inky` verifying streamed thoughts + non-empty reply.
-- **Antigravity (`agyworker`):** Always set `SSH_CONNECTION=1` for diagnostic `agy` probes; verify real model list + escalated command execution in `auto` mode.
-- **Mobile / Tailscale / Daemon:** Verify `DescribeEnvironment` -> `ListSessions` (against real `~/.openagents/coder/host/runs` session count, confirming `< JCS_MAX_KEYS`) -> `CreateSession` -> Desktop `sweepRuns()` -> `ReadSession`.
+- **Desktop UI / Electron shell:** Build and test the real packaged app (`apps/desktop/build.sh --open` or `pnpm --dir apps/desktop dev`), exercising real clicks, focus, keyboard shortcuts, and window controls.
+- **Agent turns / WorkOS / Convex sync:** Run a timeout-bounded live session verifying WorkOS sign-in gating, live streaming responses, tool execution, and Convex conversation hydration.
+- **Mobile (`apps/openagents-ios/`):** Verify `generate.sh` + `xcodebuild -sdk iphonesimulator` + `check.sh` (confirming zero `.wasm` in `Generated/WebUI/`).
+- **Safe probes:** Always set `SSH_CONNECTION=1` for any diagnostic `agy` / OAuth CLI commands so macOS `open` never hijacks Chrome.
 
-## 4. Canonical Ship & Install (Never Hand-Copy Branch Builds)
-1. Rebase onto `origin/main` and push (`git push origin HEAD:main`, with `Co-Authored-By:` and `Agent:` trailers).
-2. Run `apps/openagents-desktop/install.sh` (defaults to `--minimal`; installs from `origin/main`, runs `v1-bundle-check.coax`, syncs `~/.openagents/bin/openagents-environment`).
-3. Check the exit status!
-   - Exit `0`: installed and launched. Re-read `Info.plist` `OACommit` to confirm it matches your pushed SHA.
-   - Exit `4`: deferred (active chat replies or lock held). Report honestly or, if the user explicitly requested an immediate reinstall, re-run with `OA_INSTALL_FORCE=1 apps/openagents-desktop/install.sh`.
-4. Clean up your temporary worktree (`git worktree remove ../oa-<topic>`).
+## 4. Ship & Clean Up
+1. Rebase onto `origin/main`, verify `git show --stat`, and push (`git push origin HEAD:main`, with `Co-Authored-By:` and `Agent:` trailers).
+2. Package installers when cutting a release:
+   ```sh
+   OA_CHANNEL=prod apps/desktop/build.sh --installer
+   ```
+3. Remove your temporary worktree (`git worktree remove ../oa-<topic>`).

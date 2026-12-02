@@ -25,7 +25,7 @@ mobile devices.
 ## Implemented and verified
 
 - **Universal Introspection sidebar & live inspector (`#14066`):**
-  [`coax/lib/agent/desktop/introspect.coax`](../../coax/lib/agent/desktop/introspect.coax)
+  `coax/lib/agent/desktop/introspect.coax` (retired in #14260)
   defines a pure-Coax, zero-allocation session and machine model
   (`IS_KIND_DESKTOP`, `IS_KIND_TUI`, `IS_KIND_HARNESS`, `IS_KIND_REMOTE`) with
   parsers for `tmux list-panes`, `ps` rows, external local harnesses, and
@@ -56,7 +56,7 @@ mobile devices.
   `oa:gemini-4-neon`, optional `$0` `oa:inkling-2-mini`) as the primary engine
   across local and Tailscale-connected hosts.
 - **Opt-in Claude sub-agent delegation (`#14104`):**
-  [`openagents/workers/claudeworker.coax`](../../openagents/workers/claudeworker.coax) and
+  `openagents/workers/claudeworker.coax` (retired in #14260) and
   [`openagents/runtime/oa-subagent.coax`](../../openagents/runtime/oa-subagent.coax) ship on
   macOS `--minimal` and Linux with a non-interactive `--auth` probe (hard 5 s
   deadline, `SSH_CONNECTION=1`, `NO_OPEN_BROWSER=1`), live sign-in status in
@@ -78,7 +78,7 @@ mobile devices.
   renders inline permission/question cards, while `#authority`
   [`coax/lib/agent/desktop/full-auto.coax`](../../coax/lib/agent/desktop/full-auto.coax)
   and
-  [`coax/lib/agent/desktop/operator-vault.coax`](../../coax/lib/agent/desktop/operator-vault.coax)
+  `coax/lib/agent/desktop/operator-vault.coax` (retired in #14260)
   enable opt-in Full Auto and Operator Vault autofill while keeping `WalletPay`
   bypass-immune in `openagents/core/members.coax`.
 - **Multimodal attachments, workspace panes & Gym benchmarks (`#13992`, `#14040`, `#14105`):**

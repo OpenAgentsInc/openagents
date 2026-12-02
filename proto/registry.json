@@ -113,16 +113,6 @@
       "note": "Agent automation command envelope over owner-only ~/.openagents/desktop/browser.sock and MCP attach (#14106)."
     },
     {
-      "id": "openagents.desktop.browser-helper.v1",
-      "kind": "profile",
-      "owner": "coder",
-      "schema": "proto/coder/desktop-browser-helper-v1.json",
-      "codec": "coax/lib/agent/desktop/browser-policy.coax",
-      "check": "coax/bin/coax test coax/lib/agent/desktop/browser-policy.coax --library",
-      "step": "new",
-      "note": "Signed Ed25519+SHA-256 manifest for on-demand out-of-process oa-browser-helper CEF OSR engine (#14109)."
-    },
-    {
       "id": "splice.run.v1",
       "kind": "local",
       "owner": "splice",
@@ -4004,7 +3994,6 @@
       "step": "C11",
       "files": [
         "openagents/workers/legacy/mcworker.coax",
-        "openagents/workers/agyworker.coax",
         "coax/lib/agent/engine/mcworker-client.coax",
         "coder/tui/microcoder.coax",
         "coax/lib/agent/engine/run.coax",

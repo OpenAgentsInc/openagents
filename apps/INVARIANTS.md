@@ -1,6 +1,6 @@
 # Invariants — apps/INVARIANTS.md
 
-> Scope: Desktop, iOS, web, CLI, Coder, Zeron, components, Metaverse OS (5 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
+> Scope: Desktop, iOS, web, CLI, Coder, Metaverse OS (6 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
 
 ## Coder reads foreign conversations as bounded inert data
 
@@ -109,42 +109,32 @@ entry point; the voice wire contract is unchanged. Native diagnostics timestamp
 capture phases/reasons without recording audio or transcript content, and keep
 one previous voice-host log across launches.
 
-Coder dictation's `apps/shared/dictation-policy.coax` is `#authority`: it gates
+Coder dictation's `coax/lib/dictation/dictation-policy.coax` is `#authority`: it gates
 readiness/consent, 450 ms pre-roll, 300 ms minimum hold, 200 ms tail, a 60-second
 capture cap, silence and current-ticket final publication. `dictation.coax`
 reuses the Metaverse's resampling/VAD and plans complete nonoverlapping Parakeet slices:
 at most three, each cut in a pause before its limit (the quietest-boundary
 rule `metaverse/asr-cut.coax` shares with the voice host), with 300 ms of silence
 the host adds before a later slice and after an earlier one inside the model's
-20.47 s; the silence is never part of the clip (#12694). The Mac C bridge
-forwards those Coax counts and the Swift worker adds exactly that padding;
-it checks the current ticket between calls. Exact call-payload/cancellation,
-native sanitizer, recorded Metal and rebuilt offscreen app evidence is in
-`docs/verification/dictation-eval-2026-11-02/README.md` (2026-11-03 follow-up).
-The desktop insertion authority holds the original composer text, selection
-and send count. It admits one complete UTF-8 insertion only for the current
-unchanged draft; edits, cancellation, IME and navigation invalidate it. Literal
-newlines stay draft bytes. It never calls a send operation. Local device choice
+20.47 s; the silence is never part of the clip (#12694). Local device choice
 is explicit and persisted by stable CoreAudio UID; a missing explicit input never
 falls back to another microphone. Device/configuration changes stop the capture
 generation, clear audio and cancel pending insertion. The shared
-`apps/shared/dictation-device.coax` policy admits exact selected/default identity
+`coax/lib/dictation/dictation-device.coax` policy admits exact selected/default identity
 and exact supported rates, channels and planar/interleaved strides; late callbacks
-cannot enter a replacement generation. Checks and explicit
-hardware limits: `docs/verification/coder-dictation-2026-11-02/README.md`.
-Code-aware text and vocabulary (#12670) are opt-in per command (`--format
-code`, `--terms FILE`). `apps/shared/dictation-text.coax` (`#authority`)
-only rewrites the draft's words. It never changes a word with a digit, never
-reads a word as a command, and its only possible control byte is the line
-feed of "new line", inserted as text. A refusal keeps the raw transcript.
-`psionic/lib/parakeet/vocab.coax` (`#authority`) replaces a span only when
-Parakeet's own transducer scores the term within its bias. A span with a
-digit, or one differing from the term only in case, is never a candidate.
-The result keeps `raw_text`.
-The CLI links the same controller unchanged; its own choices (backends,
-devices, duration, keys, a stalled input, results and exit codes) are the
-`#authority` `apps/openagents-cli/dictate-rules.coax`. Its checks inject
-recorded audio through a test capture backend and never open a microphone:
+cannot enter a replacement generation. Code-aware text and vocabulary (#12670)
+are opt-in per command (`--format code`, `--terms FILE`).
+`coax/lib/dictation/dictation-text.coax` (`#authority`) only rewrites the draft's
+words. It never changes a word with a digit, never reads a word as a command,
+and its only possible control byte is the line feed of "new line", inserted as
+text. A refusal keeps the raw transcript. `psionic/lib/parakeet/vocab.coax`
+(`#authority`) replaces a span only when Parakeet's own transducer scores the
+term within its bias. A span with a digit, or one differing from the term only
+in case, is never a candidate. The result keeps `raw_text`. The CLI links the
+same controller unchanged; its own choices (backends, devices, duration, keys,
+a stalled input, results and exit codes) are the `#authority`
+`apps/openagents-cli/dictate-rules.coax`. Its checks inject recorded audio
+through a test capture backend and never open a microphone:
 `docs/verification/dictate-cli-2026-11-02/README.md`.
 
 Model-boundary exception: Debug builds accept `-OAVoiceFixture` (a bundled
@@ -236,7 +226,7 @@ budget; earlier software submission/total-runtime failures remain retained.
 The product's submission fence is unchanged. See
 `docs/verification/host-contract-2026-11-05/linux-world-recovery.md`.
 
-## OpenAgents Desktop worker mounts core tools and workspace awareness unconditionally on every normal turn
+## OpenAgents sandbox worker mounts core tools and workspace awareness unconditionally on every normal turn
 
 `openagents/runtime/oa-worker.coax` never strips the 8 core tools (`Read`, `Edit`, `Write`, `Bash`,
 `Glob`, `Grep`, `TodoWrite`, `WebFetch`) or the `Working directory:` workspace context based
@@ -249,9 +239,7 @@ System One routing (`fww_route_auto_plan_ex`) always receives the detected enclo
 repository name (`fww_detect_repo_name`, resolving linked worktree `.git` pointer files) so
 natural-language workspace prompts inside a repo are never misrouted as non-repo general
 chat.
-Checks: `coax/bin/coax test openagents/runtime/oa-worker.coax --library` (wired into
-`evals/openagents-desktop/run.sh --tier 0`) and Tier 2 live regression task
-`evals/openagents-desktop/tier2/tasks/f5_summarize_open_issues_no_jargon.json`.
+Checks: `coax/bin/coax test openagents/runtime/oa-worker.coax --library`.
 
 ## Resident `openagents-environment` daemon owns scheduled tasks, wake catch-up, run receipts, and persistent webhook dedupe
 
@@ -261,20 +249,16 @@ signed HMAC-SHA256 webhook replay deduplication are `#authority` policies in
 and `coax/lib/agent/desktop/webhook-auth.coax` (`sched_webhook_admit`, `sched_dedup_serialize`,
 `sched_dedup_load_text`), both mutated to zero surviving mutants. The resident
 `openagents-environment` daemon (`openagents/daemon/host-scheduled.coax`) evaluates
-`~/.openagents/coder/scheduled-tasks.jsonl` and `~/.openagents/desktop/scheduled-tasks.json`
-independently of `OpenAgents.app`, enforcing configurable wake catch-up (`misfire_window_min`,
-default 15 minutes), `skip_if_running` overlap protection, at-most-once execution via the durable
+`~/.openagents/coder/scheduled-tasks.jsonl` and `~/.openagents/desktop/scheduled-tasks.json`,
+enforcing configurable wake catch-up (`misfire_window_min`, default 15 minutes),
+`skip_if_running` overlap protection, at-most-once execution via the durable
 append-only receipts ledger (`~/.openagents/coder/scheduled-runs.jsonl` keyed by `(task_id, slot_min)`),
 and atomic webhook deduplication persistence (`~/.openagents/coder/webhook-dedup.jsonl` via
-`fs_replace_durable`) reloaded across restarts. Desktop GUI timers (`ScheduledTasks.swift`,
-`Window+Scheduled.swift`) remain non-authoritative UI refreshes whenever the daemon is running so
-tasks never double-fire and always survive `OpenAgents.app` quit, while `DesktopBridgeHost.swift`
-exposes CRUD, `runNow`, and receipt history RPCs to the shared `@effect/ui` Desktop shell (#14173).
+`fs_replace_durable`) reloaded across restarts.
 Checks: `coax/bin/coax test coax/lib/agent/desktop/scheduled.coax`,
 `coax/bin/coax mutate coax/lib/agent/desktop/scheduled.coax --changed origin/main`,
 `coax/bin/coax test coax/lib/agent/desktop/webhook-auth.coax`,
 `coax/bin/coax mutate coax/lib/agent/desktop/webhook-auth.coax --changed origin/main`,
-`coax/bin/coax test coax/lib/agent/desktop/sched-runner.coax`,
 `coax/bin/coax test openagents/daemon/host.coax`, and `openagents/daemon/host.coax sched-selftest`.
 
 

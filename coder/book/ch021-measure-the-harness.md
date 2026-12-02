@@ -45,7 +45,7 @@ three verifiable pillars:
      and [`coax/lib/tbench/suites.coax`](../../coax/lib/tbench/suites.coax).
    - **ATIF-v1.8 session-history friction scorecard:**
      [`evals/session-history/README.md`](../../evals/session-history/README.md).
-   - **Desktop Gym A/B subagent bench:** [`coax/lib/agent/desktop/gym.coax`](../../coax/lib/agent/desktop/gym.coax).
+   - **Desktop Gym A/B subagent bench:** `coax/lib/agent/desktop/gym.coax` (retired in #14260).
 
 ## Profile
 
