@@ -2683,7 +2683,7 @@ const buildBareModelPickerOptions = (model: BareModel): Array<ModelPickerOption>
       const reachable = Boolean(fw?.reachable ?? m.ready)
       const configured = Boolean(fw?.hasApiKey || fw?.configured)
       const statusBadge = reachable
-        ? "Connected · 1,200+ tok/s"
+        ? "Connected"
         : configured
           ? fw?.error
             ? "Auth error"
@@ -9948,7 +9948,7 @@ const renderBareSettingsPane = (
                         h.p
                           .class("text-xs text-secondary")
                           .children(
-                            "Stream DeepSeek V4.1 Flash 1017 Ultra-fast (1,200+ tok/s · 1M ctx) directly through Fireworks AI using your API key."
+                            "Stream DeepSeek V4.1 Flash 1017 Ultra-fast (1M ctx) directly through Fireworks AI using your API key."
                           )
                       )
                     ),
