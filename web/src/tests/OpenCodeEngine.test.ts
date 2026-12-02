@@ -845,7 +845,7 @@ describe("OpenAgents OpenCode v2 Effect Engine", () => {
                   function: {
                     name: "shell",
                     arguments: JSON.stringify({
-                      command: "node -e 'setTimeout(() => console.log(\"BG_QUIET_OK\"), 120)'",
+                      command: "node -e 'setTimeout(() => console.log(\"BG_QUIET_OK\"), 350)'",
                       background: true
                     })
                   }

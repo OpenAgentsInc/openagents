@@ -93,6 +93,7 @@ export {
   formatDuplicateToolHardBlockMessage,
   formatFireLoopStatusSummary,
   hashFileOnDisk,
+  isAllowedExtraPrefix,
   isExternalOrReadOnlyShellCommand,
   isGoalModePrompt,
   isHighValueAnchorToken,
@@ -205,6 +206,24 @@ export {
   type GetDynamicToolsInput,
   type ResolvedDynamicCall
 } from "./dynamicTools.ts"
+export {
+  countTextLines,
+  DEFAULT_TERMINAL_MIRROR_MAX_SCROLLBACK_CHARS,
+  DEFAULT_TOOL_OUTPUT_EVICTION_HEADROOM_BYTES,
+  DEFAULT_TOOL_OUTPUT_QUOTA_BYTES,
+  formatTerminalMirrorContent,
+  removeTerminalMirror,
+  resolveOpenAgentsSessionsRoot,
+  resolveSessionArtifactsDir,
+  resolveSessionTerminalsDir,
+  resolveSessionToolOutputsDir,
+  sanitizeArtifactSegment,
+  spillOversizedToolOutput,
+  writeTerminalMirror,
+  type SpillOversizedToolOutputInput,
+  type SpillOversizedToolOutputResult,
+  type TerminalMirrorMetadata
+} from "./sessionArtifacts.ts"
 export {
   computeCompactionPrefixDigest,
   DEFAULT_SPECULATIVE_PERSIST_RATIO,

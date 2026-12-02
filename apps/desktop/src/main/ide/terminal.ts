@@ -1,10 +1,21 @@
 // Firm reason: 6 (Multi-tab interactive workspace shell terminal manager modeled on OpenCode gui-plugins/src/terminal).
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
 import path from "node:path"
+import {
+  removeTerminalMirror,
+  resolveOpenAgentsSessionsRoot,
+  writeTerminalMirror
+} from "../../../../../web/src/opencode/sessionArtifacts.ts"
 import { getUserShell, resolveLoginShellEnv } from "../shell-env.ts"
 
 const MAX_SCROLLBACK_CHARS = 120_000
 const MAX_TABS = 8
+
+// Hidden OSC 777 telemetry emitted after interactive POSIX commands so `last_exit_code` and `cwd`
+// stay live on `terminals/<tabId>.txt` without polluting visible terminal scrollback (#14255).
+const OSC_777_TELEMETRY_RE =
+  // eslint-disable-next-line no-control-regex
+  /\x1B\]777;oa_rc=(-?\d+);cwd=([^\x07\x1B]*)(?:\x07|\x1B\\)/g
 
 // Strip ANSI escape sequences for clean monochrome @effect/ui terminal display while keeping text/newlines crisp.
 const ANSI_ESCAPE_RE =
@@ -22,6 +33,9 @@ export interface TerminalTabSnapshot {
   readonly cwd: string
   readonly shell: string
   readonly scrollback: string
+  readonly pid?: number | null
+  readonly lastCommand?: string
+  readonly startedAt?: string
   readonly exitCode?: number | null
 }
 
@@ -32,7 +46,14 @@ interface InternalTab {
   shell: string
   proc: ChildProcessWithoutNullStreams | null
   scrollback: string
+  lastCommand: string
+  startedAt: string
   exitCode: number | null
+}
+
+export interface DesktopTerminalMirrorOptions {
+  readonly getSessionId?: (() => string | null) | undefined
+  readonly sessionsDir?: string | undefined
 }
 
 export interface DesktopTerminalCallbacks {
@@ -53,10 +74,48 @@ export class DesktopTerminalManager {
   private nextTabNum = 1
   private defaultCwd: string
   private readonly callbacks: DesktopTerminalCallbacks
+  private readonly mirrorOptions?: DesktopTerminalMirrorOptions | undefined
 
-  constructor(initialCwd: string, callbacks: DesktopTerminalCallbacks) {
+  constructor(
+    initialCwd: string,
+    callbacks: DesktopTerminalCallbacks,
+    mirrorOptions?: DesktopTerminalMirrorOptions
+  ) {
     this.defaultCwd = initialCwd
     this.callbacks = callbacks
+    this.mirrorOptions = mirrorOptions
+  }
+
+  private resolveMirrorSessionId(explicitSessionId?: string): string {
+    const cleanExplicit = explicitSessionId?.trim()
+    if (cleanExplicit && cleanExplicit.length > 0) return cleanExplicit
+    const dynamic = this.mirrorOptions?.getSessionId?.()?.trim()
+    return dynamic && dynamic.length > 0 ? dynamic : "desktop"
+  }
+
+  private syncTabMirror(tab: InternalTab, explicitSessionId?: string): void {
+    try {
+      writeTerminalMirror({
+        sessionId: this.resolveMirrorSessionId(explicitSessionId),
+        shellId: tab.id,
+        pid: tab.proc?.pid ?? null,
+        cwd: tab.cwd,
+        active: this.isTabRunning(tab),
+        lastCommand: tab.lastCommand,
+        lastExitCode: tab.exitCode,
+        startedAt: tab.startedAt,
+        scrollback: tab.scrollback,
+        sessionsRoot: resolveOpenAgentsSessionsRoot(this.mirrorOptions?.sessionsDir)
+      })
+    } catch {
+      // Mirror I/O errors must never disrupt interactive terminal usage.
+    }
+  }
+
+  syncAllMirrors(explicitSessionId?: string): void {
+    for (const tab of this.tabs.values()) {
+      this.syncTabMirror(tab, explicitSessionId)
+    }
   }
 
   private resolveTab(tabId?: string): InternalTab | null {
@@ -82,6 +141,9 @@ export class DesktopTerminalManager {
       cwd: tab.cwd,
       shell: tab.shell,
       scrollback: tab.scrollback,
+      pid: tab.proc?.pid ?? null,
+      lastCommand: tab.lastCommand,
+      startedAt: tab.startedAt,
       exitCode: tab.exitCode
     }
   }
@@ -118,12 +180,31 @@ export class DesktopTerminalManager {
   }
 
   private pushOutput(tab: InternalTab, raw: string): void {
+    let sawTelemetry = false
+    let m: RegExpExecArray | null
+    OSC_777_TELEMETRY_RE.lastIndex = 0
+    while ((m = OSC_777_TELEMETRY_RE.exec(raw)) !== null) {
+      const rc = Number.parseInt(m[1] ?? "", 10)
+      if (Number.isFinite(rc)) {
+        tab.exitCode = rc
+        sawTelemetry = true
+      }
+      const nextCwd = (m[2] ?? "").trim()
+      if (nextCwd.length > 0) {
+        tab.cwd = nextCwd
+        sawTelemetry = true
+      }
+    }
     const text = stripTerminalAnsi(raw)
-    if (!text) return
+    if (!text) {
+      if (sawTelemetry) this.syncTabMirror(tab)
+      return
+    }
     tab.scrollback += text
     if (tab.scrollback.length > MAX_SCROLLBACK_CHARS) {
       tab.scrollback = tab.scrollback.slice(-MAX_SCROLLBACK_CHARS)
     }
+    this.syncTabMirror(tab)
     this.callbacks.onData(text, tab.id)
   }
 
@@ -141,6 +222,8 @@ export class DesktopTerminalManager {
       shell: getUserShell(),
       proc: null,
       scrollback: "",
+      lastCommand: "",
+      startedAt: new Date().toISOString(),
       exitCode: null
     }
     this.tabs.set(id, tab)
@@ -169,6 +252,11 @@ export class DesktopTerminalManager {
     const tab = this.tabs.get(tabId)
     if (!tab) return false
     this.killTabProc(tab)
+    removeTerminalMirror(
+      this.resolveMirrorSessionId(),
+      tabId,
+      resolveOpenAgentsSessionsRoot(this.mirrorOptions?.sessionsDir)
+    )
     this.tabs.delete(tabId)
     if (this.activeTabId === tabId) {
       const next = this.tabs.values().next().value as InternalTab | undefined
@@ -223,6 +311,8 @@ export class DesktopTerminalManager {
       windowsHide: true
     })
     tab.proc = child
+    tab.startedAt = new Date().toISOString()
+    this.syncTabMirror(tab)
     this.callbacks.onStatus({
       tabId: tab.id,
       name: tab.name,
@@ -239,6 +329,7 @@ export class DesktopTerminalManager {
         tab.proc = null
       }
       tab.exitCode = code
+      this.syncTabMirror(tab)
       this.callbacks.onStatus({
         tabId: tab.id,
         name: tab.name,
@@ -255,6 +346,7 @@ export class DesktopTerminalManager {
         tab.proc = null
       }
       tab.exitCode = 1
+      this.syncTabMirror(tab)
       this.callbacks.onStatus({
         tabId: tab.id,
         name: tab.name,
@@ -294,9 +386,26 @@ export class DesktopTerminalManager {
     if (tab.proc && !tab.proc.stdin.destroyed) {
       const trimmed = input.replace(/\r?\n$/, "")
       if (trimmed.length > 0) {
+        tab.lastCommand = trimmed
         this.pushOutput(tab, `$ ${trimmed}\n`)
       }
-      tab.proc.stdin.write(input)
+      const shellBase = path.basename(tab.shell).toLowerCase()
+      const isPosixShell = shellBase === "zsh" || shellBase === "bash" || shellBase === "sh"
+      const canProbeExit =
+        process.platform !== "win32" &&
+        isPosixShell &&
+        /\r?\n$/.test(input) &&
+        trimmed.length > 0 &&
+        !trimmed.includes("\n") &&
+        !/[\\'"]$/.test(trimmed) &&
+        !/<<|^\s*exit\b/.test(trimmed)
+      if (canProbeExit) {
+        tab.proc.stdin.write(
+          `${trimmed}\n__oa_rc=$?; printf '\\033]777;oa_rc=%d;cwd=%s\\007' "$__oa_rc" "$PWD"; (exit "$__oa_rc")\n`
+        )
+      } else {
+        tab.proc.stdin.write(input)
+      }
     }
   }
 
@@ -317,7 +426,10 @@ export class DesktopTerminalManager {
 
   clear(tabId?: string): void {
     const tab = this.resolveTab(tabId)
-    if (tab) tab.scrollback = ""
+    if (tab) {
+      tab.scrollback = ""
+      this.syncTabMirror(tab)
+    }
   }
 
   async restart(cwd?: string, tabId?: string): Promise<TerminalTabSnapshot> {
@@ -334,8 +446,11 @@ export class DesktopTerminalManager {
   }
 
   kill(): void {
+    const sid = this.resolveMirrorSessionId()
+    const root = resolveOpenAgentsSessionsRoot(this.mirrorOptions?.sessionsDir)
     for (const tab of this.tabs.values()) {
       this.killTabProc(tab)
+      removeTerminalMirror(sid, tab.id, root)
     }
     this.tabs.clear()
     this.activeTabId = null

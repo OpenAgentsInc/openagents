@@ -2080,14 +2080,20 @@ function ensureRuntime(): DesktopRuntime {
   })
   inferenceViewerRef = inferenceViewer
 
-  const terminalManager = new DesktopTerminalManager(persistedCwd.cwd, {
-    onData: (chunk, tabId) => {
-      pushIdeEventToWeb({ kind: "term_data", tabId, chunk })
+  const terminalManager = new DesktopTerminalManager(
+    persistedCwd.cwd,
+    {
+      onData: (chunk, tabId) => {
+        pushIdeEventToWeb({ kind: "term_data", tabId, chunk })
+      },
+      onStatus: (status) => {
+        pushIdeEventToWeb({ kind: "term_status", status })
+      }
     },
-    onStatus: (status) => {
-      pushIdeEventToWeb({ kind: "term_status", status })
+    {
+      getSessionId: () => rt?.engine.getDiagnostics().activeSessionId ?? null
     }
-  })
+  )
 
   const refreshGitStatusAndPush = async (): Promise<GitReviewSnapshot> => {
     const curRt = rt!
@@ -2137,6 +2143,7 @@ function ensureRuntime(): DesktopRuntime {
       const curRt = rt!
       if (event.kind === "turn_started") {
         curRt.replyPreviewByConv.delete(event.conversationId || "__default__")
+        curRt.terminalManager.syncAllMirrors(event.sessionId)
         setDesktopStreamingProgress(windows.all(), true)
         pushEventToWeb(event as unknown as Record<string, unknown>)
         return

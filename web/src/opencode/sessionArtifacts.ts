@@ -1,0 +1,308 @@
+// Firm reason: 6 (Approved web/ TypeScript Effect v4 workspace exception #14167/#14190)
+/**
+ * Session-scoped disk-backed tool-output spilling (`50 MiB` LRU quota, `0600` permissions)
+ * and live terminal YAML frontmatter + scrollback mirrors (`#14255`).
+ */
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+
+export const DEFAULT_TOOL_OUTPUT_QUOTA_BYTES = 50 * 1024 * 1024 // 50 MiB
+export const DEFAULT_TOOL_OUTPUT_EVICTION_HEADROOM_BYTES = 1 * 1024 * 1024 // 1 MiB
+export const DEFAULT_TERMINAL_MIRROR_MAX_SCROLLBACK_CHARS = 32_000
+
+let monotonicSpillClockMs = 0
+let atomicTmpCounter = 0
+
+export const resolveOpenAgentsSessionsRoot = (overrideDir?: string): string => {
+  const explicit = overrideDir?.trim() || process.env["OA_SESSIONS_DIR"]?.trim()
+  if (explicit && explicit.length > 0) {
+    return path.resolve(explicit)
+  }
+  return path.join(os.homedir(), ".openagents", "sessions")
+}
+
+export const sanitizeArtifactSegment = (raw: string, fallback = "default"): string => {
+  const cleaned = raw
+    .trim()
+    .replace(/[^A-Za-z0-9._-]/g, "_")
+    .replace(/^\.+$/, "_")
+    .slice(0, 128)
+  return cleaned.length > 0 ? cleaned : fallback
+}
+
+export const resolveSessionArtifactsDir = (sessionId: string, sessionsRoot?: string): string =>
+  path.join(resolveOpenAgentsSessionsRoot(sessionsRoot), sanitizeArtifactSegment(sessionId, "session"))
+
+export const resolveSessionToolOutputsDir = (sessionId: string, sessionsRoot?: string): string =>
+  path.join(resolveSessionArtifactsDir(sessionId, sessionsRoot), "tool-outputs")
+
+export const resolveSessionTerminalsDir = (sessionId: string, sessionsRoot?: string): string =>
+  path.join(resolveSessionArtifactsDir(sessionId, sessionsRoot), "terminals")
+
+export const countTextLines = (text: string): number => {
+  if (text.length === 0) return 0
+  let lines = 1
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) === 10) lines += 1
+  }
+  return lines
+}
+
+const writeUtf8Atomically0600 = (targetPath: string, content: string): void => {
+  const dir = path.dirname(targetPath)
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+  atomicTmpCounter = (atomicTmpCounter + 1) % 1_000_000
+  const tmpPath = `${targetPath}.tmp.${process.pid}.${atomicTmpCounter}`
+  try {
+    fs.writeFileSync(tmpPath, content, { encoding: "utf8", mode: 0o600 })
+    if (process.platform !== "win32") {
+      try {
+        fs.chmodSync(tmpPath, 0o600)
+      } catch {
+        // ignore chmod failures on synthetic filesystems
+      }
+    }
+    fs.renameSync(tmpPath, targetPath)
+  } catch (err) {
+    try {
+      fs.rmSync(tmpPath, { force: true })
+    } catch {
+      // ignore cleanup failure
+    }
+    throw err
+  }
+}
+
+interface ExistingSpillFile {
+  readonly absPath: string
+  readonly sizeBytes: number
+  readonly mtimeMs: number
+}
+
+const collectAllSessionToolOutputFiles = (sessionsRoot: string): Array<ExistingSpillFile> => {
+  const files: Array<ExistingSpillFile> = []
+  let sessionDirs: Array<fs.Dirent> = []
+  try {
+    sessionDirs = fs.readdirSync(sessionsRoot, { withFileTypes: true })
+  } catch {
+    return files
+  }
+
+  for (const sDir of sessionDirs) {
+    if (!sDir.isDirectory()) continue
+    const toolOutDir = path.join(sessionsRoot, sDir.name, "tool-outputs")
+    let entries: Array<fs.Dirent> = []
+    try {
+      entries = fs.readdirSync(toolOutDir, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    for (const entry of entries) {
+      if (!entry.isFile()) continue
+      if (entry.name.includes(".tmp.")) continue
+      const absPath = path.join(toolOutDir, entry.name)
+      try {
+        const st = fs.statSync(absPath)
+        files.push({
+          absPath,
+          sizeBytes: st.size,
+          mtimeMs: st.mtimeMs
+        })
+      } catch {
+        // file may have been concurrently evicted
+      }
+    }
+  }
+
+  files.sort((a, b) => {
+    if (a.mtimeMs !== b.mtimeMs) return a.mtimeMs - b.mtimeMs
+    return a.absPath.localeCompare(b.absPath)
+  })
+  return files
+}
+
+const sliceUtf8ToMaxBytes = (text: string, maxBytes: number): string => {
+  if (Buffer.byteLength(text, "utf8") <= maxBytes) return text
+  const buf = Buffer.from(text, "utf8")
+  return buf.subarray(0, Math.max(0, maxBytes)).toString("utf8")
+}
+
+export interface SpillOversizedToolOutputInput {
+  readonly sessionId: string
+  readonly callId: string
+  readonly rawText: string
+  readonly targetChars: number
+  readonly sessionsRoot?: string | undefined
+  readonly maxQuotaBytes?: number | undefined
+  readonly evictionHeadroomBytes?: number | undefined
+}
+
+export interface SpillOversizedToolOutputResult {
+  readonly spillPath: string
+  readonly truncatedText: string
+  readonly totalBytes: number
+  readonly storedBytes: number
+  readonly totalLines: number
+  readonly omittedChars: number
+  readonly omittedLines: number
+  readonly evictedFiles: number
+  readonly totalDirectoryBytes: number
+}
+
+/**
+ * Atomically writes complete oversized tool/MCP output (`0600`) to
+ * `<sessionsRoot>/<sessionId>/tool-outputs/<sanitizedCallId>.txt`, enforces the
+ * `50 MiB` LRU quota across `<sessionsRoot>/*\/tool-outputs/`, and returns a
+ * head+tail preview embedding the exact spill path, byte count, and line count.
+ */
+export const spillOversizedToolOutput = (
+  input: SpillOversizedToolOutputInput
+): SpillOversizedToolOutputResult => {
+  const root = resolveOpenAgentsSessionsRoot(input.sessionsRoot)
+  const maxQuotaBytes = Math.max(4_096, input.maxQuotaBytes ?? DEFAULT_TOOL_OUTPUT_QUOTA_BYTES)
+  const headroomBytes = Math.min(
+    Math.floor(maxQuotaBytes * 0.25),
+    Math.max(0, input.evictionHeadroomBytes ?? DEFAULT_TOOL_OUTPUT_EVICTION_HEADROOM_BYTES)
+  )
+
+  const toolOutputsDir = resolveSessionToolOutputsDir(input.sessionId, root)
+  const safeCallId = sanitizeArtifactSegment(input.callId, "call")
+  const spillPath = path.join(toolOutputsDir, `${safeCallId}.txt`)
+
+  const totalBytes = Buffer.byteLength(input.rawText, "utf8")
+  const totalLines = countTextLines(input.rawText)
+  const payloadToWrite =
+    totalBytes > maxQuotaBytes ? sliceUtf8ToMaxBytes(input.rawText, maxQuotaBytes) : input.rawText
+  const storedBytes = Buffer.byteLength(payloadToWrite, "utf8")
+
+  const existing = collectAllSessionToolOutputFiles(root).filter((f) => f.absPath !== spillPath)
+  let currentBytes = existing.reduce((acc, f) => acc + f.sizeBytes, 0)
+  let evictedFiles = 0
+
+  if (currentBytes + storedBytes > maxQuotaBytes) {
+    const targetCeiling = Math.max(0, maxQuotaBytes - headroomBytes - storedBytes)
+    for (const victim of existing) {
+      if (currentBytes <= targetCeiling) break
+      try {
+        fs.rmSync(victim.absPath, { force: true })
+        currentBytes = Math.max(0, currentBytes - victim.sizeBytes)
+        evictedFiles += 1
+      } catch {
+        // ignore concurrent deletion
+      }
+    }
+  }
+
+  writeUtf8Atomically0600(spillPath, payloadToWrite)
+  monotonicSpillClockMs = Math.max(Date.now(), monotonicSpillClockMs + 1)
+  try {
+    const tsSec = monotonicSpillClockMs / 1000
+    fs.utimesSync(spillPath, tsSec, tsSec)
+  } catch {
+    // ignore utimes failures on read-only/virtual mounts
+  }
+
+  const totalDirectoryBytes = currentBytes + storedBytes
+
+  // Build head+tail stub preserving 60% for deep error tails (matching shrinkHeadTail) while
+  // embedding exact spill path, omitted chars/lines, and total bytes/lines.
+  const preliminaryMarker = `\n... [trimmed tool output: omitted ${input.rawText.length.toLocaleString("en-US")} chars / ${totalLines.toLocaleString("en-US")} lines (${totalBytes.toLocaleString("en-US")} bytes total) — full output saved to ${spillPath}; use \`read\` with offset/limit or \`grep\` on that path to inspect specific sections without re-running the command] ...\n`
+  const avail = Math.max(160, input.targetChars - preliminaryMarker.length)
+  const headLen = Math.max(64, Math.floor(avail * 0.4))
+  const tailLen = Math.max(64, avail - headLen)
+
+  let truncatedText: string
+  let omittedChars = 0
+  let omittedLines = 0
+
+  if (input.rawText.length <= headLen + tailLen) {
+    truncatedText = `${input.rawText}\n[trimmed tool output: full output (${totalBytes.toLocaleString("en-US")} bytes, ${totalLines.toLocaleString("en-US")} lines) saved to ${spillPath}]`
+  } else {
+    const head = input.rawText.slice(0, headLen)
+    const middle = input.rawText.slice(headLen, input.rawText.length - tailLen)
+    const tail = input.rawText.slice(input.rawText.length - tailLen)
+    omittedChars = middle.length
+    omittedLines = countTextLines(middle)
+    const marker = `\n... [trimmed tool output: omitted ${omittedChars.toLocaleString("en-US")} chars / ${omittedLines.toLocaleString("en-US")} lines (${totalBytes.toLocaleString("en-US")} bytes, ${totalLines.toLocaleString("en-US")} lines total) — full output saved to ${spillPath}; use \`read\` with offset/limit or \`grep\` on that path to inspect specific sections without re-running the command] ...\n`
+    truncatedText = `${head}${marker}${tail}`
+  }
+
+  return {
+    spillPath,
+    truncatedText,
+    totalBytes,
+    storedBytes,
+    totalLines,
+    omittedChars,
+    omittedLines,
+    evictedFiles,
+    totalDirectoryBytes
+  }
+}
+
+export interface TerminalMirrorMetadata {
+  readonly sessionId: string
+  readonly shellId: string
+  readonly pid: number | null
+  readonly cwd: string
+  readonly active: boolean
+  readonly lastCommand: string
+  readonly lastExitCode: number | null
+  readonly startedAt: string | number
+  readonly scrollback: string
+  readonly sessionsRoot?: string | undefined
+  readonly maxScrollbackChars?: number | undefined
+}
+
+const yamlScalar = (val: string): string => JSON.stringify(val)
+
+export const formatTerminalMirrorContent = (meta: TerminalMirrorMetadata): string => {
+  const startedIso =
+    typeof meta.startedAt === "number"
+      ? new Date(meta.startedAt).toISOString()
+      : meta.startedAt.trim() || new Date(0).toISOString()
+  const maxScroll = Math.max(512, meta.maxScrollbackChars ?? DEFAULT_TERMINAL_MIRROR_MAX_SCROLLBACK_CHARS)
+  const cleanScroll =
+    meta.scrollback.length > maxScroll ? meta.scrollback.slice(-maxScroll) : meta.scrollback
+
+  const headerLines = [
+    "---",
+    `shell_id: ${yamlScalar(meta.shellId)}`,
+    `pid: ${meta.pid !== null && Number.isFinite(meta.pid) ? meta.pid : "null"}`,
+    `cwd: ${yamlScalar(meta.cwd)}`,
+    `active: ${meta.active ? "true" : "false"}`,
+    `last_command: ${yamlScalar(meta.lastCommand)}`,
+    `last_exit_code: ${meta.lastExitCode !== null && Number.isFinite(meta.lastExitCode) ? meta.lastExitCode : "null"}`,
+    `started_at: ${yamlScalar(startedIso)}`,
+    "---"
+  ]
+
+  return cleanScroll.length > 0
+    ? `${headerLines.join("\n")}\n${cleanScroll.endsWith("\n") ? cleanScroll : `${cleanScroll}\n`}`
+    : `${headerLines.join("\n")}\n`
+}
+
+export const writeTerminalMirror = (meta: TerminalMirrorMetadata): string => {
+  const terminalsDir = resolveSessionTerminalsDir(meta.sessionId, meta.sessionsRoot)
+  const safeShellId = sanitizeArtifactSegment(meta.shellId, "shell")
+  const mirrorPath = path.join(terminalsDir, `${safeShellId}.txt`)
+  const rendered = formatTerminalMirrorContent(meta)
+  writeUtf8Atomically0600(mirrorPath, rendered)
+  return mirrorPath
+}
+
+export const removeTerminalMirror = (
+  sessionId: string,
+  shellId: string,
+  sessionsRoot?: string
+): void => {
+  const terminalsDir = resolveSessionTerminalsDir(sessionId, sessionsRoot)
+  const safeShellId = sanitizeArtifactSegment(shellId, "shell")
+  const mirrorPath = path.join(terminalsDir, `${safeShellId}.txt`)
+  try {
+    fs.rmSync(mirrorPath, { force: true })
+  } catch {
+    // ignore missing file
+  }
+}

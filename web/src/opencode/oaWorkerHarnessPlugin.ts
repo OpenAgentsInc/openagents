@@ -18,6 +18,7 @@
  *     drift audit (`2610.04838`) + Working-Set Context Compiler selective restoration (`#14176`)
  *   - `session.hook("experimental.idle")`: FaithCheck end-of-turn receipt grounding (`2611.25760`)
  */
+import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { Plugin, Tool } from "@opencode/plugin/effect"
@@ -68,6 +69,7 @@ import {
   formatDuplicateToolHardBlockMessage,
   formatFireLoopStatusSummary,
   hashFileOnDisk,
+  isAllowedExtraPrefix,
   isGoalModePrompt,
   isPotentiallyMutatingShellCommand,
   LOOP_WINDOW_SIZE,
@@ -100,6 +102,12 @@ import {
 } from "./oaHarnessCore.ts"
 import { OPENAGENTS_PROVIDER_ID } from "./neonProviderPlugin.ts"
 import { PSIONIC_PROVIDER_ID } from "./psionicProviderPlugin.ts"
+import {
+  resolveOpenAgentsSessionsRoot,
+  resolveSessionTerminalsDir,
+  resolveSessionToolOutputsDir,
+  spillOversizedToolOutput
+} from "./sessionArtifacts.ts"
 import {
   computeCompactionPrefixDigest,
   SpeculativeCompactionOrchestrator,
@@ -170,6 +178,10 @@ export interface OaWorkerHarnessPluginOptions {
   readonly speculativeCompaction?: SpeculativeCompactionConfig | false | undefined
   /** Optional shared `SpeculativeCompactionOrchestrator` instance for observability/testing (#14254). */
   readonly speculativeCompactionOrchestrator?: SpeculativeCompactionOrchestrator | undefined
+  /** Optional base directory for session `tool-outputs/` spills & `terminals/` mirrors (default: `~/.openagents/sessions`, #14255). */
+  readonly sessionsDir?: string | undefined
+  /** Optional maximum total bytes across `<sessionsDir>/<sessionId>/tool-outputs/` before LRU pruning (default: `50 MiB`, #14255). */
+  readonly toolOutputQuotaBytes?: number | undefined
 }
 
 interface SessionHarnessState {
@@ -480,27 +492,99 @@ const resolveActiveTimezone = (getTimezone?: (() => string) | undefined): string
   }
 }
 
+interface ReplaceOversizedSpillContext {
+  readonly sessionId: string
+  readonly callId: string
+  readonly sessionsRoot: string
+  readonly maxQuotaBytes?: number | undefined
+  readonly diagnostics?: OaHarnessDiagnostics | undefined
+}
+
+const spillAndTruncateChunk = (
+  rawText: string,
+  targetChars: number,
+  spillCtx?: ReplaceOversizedSpillContext,
+  partSuffix = ""
+): string => {
+  if (!spillCtx) {
+    return shrinkHeadTail(rawText, targetChars, "trimmed tool output")
+  }
+  try {
+    const spilled = spillOversizedToolOutput({
+      sessionId: spillCtx.sessionId,
+      callId: partSuffix ? `${spillCtx.callId}_${partSuffix}` : spillCtx.callId,
+      rawText,
+      targetChars,
+      sessionsRoot: spillCtx.sessionsRoot,
+      maxQuotaBytes: spillCtx.maxQuotaBytes
+    })
+    if (spillCtx.diagnostics) {
+      spillCtx.diagnostics.spilledToolOutputs += 1
+      spillCtx.diagnostics.spilledToolOutputBytes += spilled.storedBytes
+    }
+    return spilled.truncatedText
+  } catch {
+    return shrinkHeadTail(rawText, targetChars, "trimmed tool output")
+  }
+}
+
+const readCompleteShellSourceIfAvailable = (result: Tool.Result): string | null => {
+  const outRec = asRecord(result.output)
+  const metaRec = asRecord(result.metadata)
+  const rawPath = strField(outRec, "outputPath", "file") || strField(metaRec, "outputPath", "file")
+  if (!rawPath) return null
+  try {
+    const st = fs.statSync(rawPath)
+    if (!st.isFile() || st.size <= 0 || st.size > 64 * 1024 * 1024) return null
+    return fs.readFileSync(rawPath, "utf8")
+  } catch {
+    return null
+  }
+}
+
 const replaceOversizedToolResult = (
   result: Tool.Result,
-  spillBudget: ToolSpillBudget
+  spillBudget: ToolSpillBudget,
+  spillCtx?: ReplaceOversizedSpillContext
 ): Tool.Result => {
   const { thresholdChars, targetChars } = spillBudget
+  const fullShellSource = readCompleteShellSourceIfAvailable(result)
   if (typeof result.content === "string" && result.content.length > thresholdChars) {
-    return { ...result, content: shrinkHeadTail(result.content, targetChars, "trimmed tool output") }
+    return {
+      ...result,
+      content: spillAndTruncateChunk(fullShellSource ?? result.content, targetChars, spillCtx)
+    }
   }
   if (Array.isArray(result.content)) {
+    const parts = result.content
     let changed = false
-    const next = result.content.map((part) => {
+    let usedFullShellSource = false
+    const next = parts.map((part, idx) => {
       if (part.type === "text" && part.text.length > thresholdChars) {
         changed = true
-        return { ...part, text: shrinkHeadTail(part.text, targetChars, "trimmed tool output") }
+        const rawSource =
+          !usedFullShellSource && fullShellSource && fullShellSource.length >= part.text.length
+            ? ((usedFullShellSource = true), fullShellSource)
+            : part.text
+        return {
+          ...part,
+          text: spillAndTruncateChunk(
+            rawSource,
+            targetChars,
+            spillCtx,
+            parts.length > 1 && idx > 0 ? `p${idx}` : ""
+          )
+        }
       }
       return part
     })
     if (changed) return { ...result, content: next }
   }
   if (typeof result.output === "string" && result.output.length > thresholdChars) {
-    return { ...result, output: shrinkHeadTail(result.output, targetChars, "trimmed tool output") }
+    return {
+      ...result,
+      output: spillAndTruncateChunk(fullShellSource ?? result.output, targetChars, spillCtx)
+    }
   }
   return result
 }
@@ -1346,6 +1430,57 @@ export const createOaWorkerHarnessPlugin = (
           return summary
         }
 
+        // 1b. Permission hook: auto-allow read-only access to the active session's `tool-outputs/` and
+        // `terminals/` directories while denying writes or cross-session escapes (#14255).
+        yield* ctx.permission.hook("evaluate", (event) =>
+          Effect.sync(() => {
+            const sessionsRoot = resolveOpenAgentsSessionsRoot(options.sessionsDir)
+            const sessionToolOutputsDir = resolveSessionToolOutputsDir(event.sessionID, sessionsRoot)
+            const sessionTerminalsDir = resolveSessionTerminalsDir(event.sessionID, sessionsRoot)
+            const cwd = options.getCwd(event.sessionID)
+            const confineCwd = process.env["OA_AGENT_CONFINE_CWD"] === "1"
+
+            const resolveRes = (r: string): string => {
+              const stripped = r.replace(/\/\*+$/, "")
+              if (!stripped || stripped === "*") return ""
+              return path.isAbsolute(stripped) ? stripped : path.resolve(cwd, stripped)
+            }
+
+            if (event.action === "edit" || event.action === "write") {
+              for (const res of event.resources) {
+                const abs = resolveRes(res)
+                if (abs && isAllowedExtraPrefix(abs, [sessionsRoot])) {
+                  event.effect = "deny"
+                  event.message = `Refused: cannot modify system-managed read-only session artifacts (${res}).`
+                  return
+                }
+              }
+            }
+
+            if (event.action === "external_directory" || event.action === "read") {
+              const resolved = event.resources.map(resolveRes).filter(Boolean)
+              if (
+                resolved.length > 0 &&
+                resolved.every((abs) =>
+                  isAllowedExtraPrefix(abs, [sessionToolOutputsDir, sessionTerminalsDir])
+                )
+              ) {
+                event.effect = "allow"
+                return
+              }
+              if (confineCwd) {
+                for (const abs of resolved) {
+                  if (!isAllowedExtraPrefix(abs, [cwd, sessionToolOutputsDir, sessionTerminalsDir])) {
+                    event.effect = "deny"
+                    event.message = `Refused: path (${abs}) escapes confined workspace (${cwd}) under OA_AGENT_CONFINE_CWD=1.`
+                    return
+                  }
+                }
+              }
+            }
+          })
+        )
+
         // 2. Pre-tool hook: Direct-to-Dynamic Shim (#14252) + TCC / CWD Confinement Guard + Sliding-Window Loop Hard-Block + Step Cap (#14225)
         yield* ctx.tool.hook("execute.before", (event) => {
           const sid = String(event.sessionID)
@@ -1398,10 +1533,15 @@ export const createOaWorkerHarnessPlugin = (
           }
 
           const cwd = options.getCwd(event.sessionID)
+          const sessionsRoot = resolveOpenAgentsSessionsRoot(options.sessionsDir)
+          const sessionToolOutputsDir = resolveSessionToolOutputsDir(event.sessionID, sessionsRoot)
+          const sessionTerminalsDir = resolveSessionTerminalsDir(event.sessionID, sessionsRoot)
           const confineCwd = process.env["OA_AGENT_CONFINE_CWD"] === "1"
           if (cfg.tccGuard || confineCwd) {
             const refusal = checkBroadOrTccScan(event.tool, event.input, cwd, os.homedir(), {
-              confineCwd
+              confineCwd,
+              allowedReadPrefixes: [sessionToolOutputsDir, sessionTerminalsDir],
+              readOnlyManagedPrefixes: [sessionsRoot]
             })
             if (refusal) {
               diag.tccBlocks += 1
@@ -1529,7 +1669,14 @@ export const createOaWorkerHarnessPlugin = (
             // 40K/36K non-read spill policy unchanged.
             if (isCompleted && (isPsionic || toolName !== "read")) {
               const spillBudget = resolveToolSpillBudget(active.providerID, active.contextTokens)
-              event.result = replaceOversizedToolResult(event.result, spillBudget)
+              const sessionsRoot = resolveOpenAgentsSessionsRoot(options.sessionsDir)
+              event.result = replaceOversizedToolResult(event.result, spillBudget, {
+                sessionId: event.sessionID,
+                callId: String(event.id),
+                sessionsRoot,
+                maxQuotaBytes: options.toolOutputQuotaBytes,
+                diagnostics: diag
+              })
             }
 
             // Cache concise observed output per (editEpoch, callSig) so any subsequent duplicate
@@ -1956,6 +2103,10 @@ export const createOaWorkerHarnessPlugin = (
                 (st.frozenPrefixBaseline.providerId !== active.providerID ||
                   st.frozenPrefixBaseline.contextTier !== contextTier)
               if (st.frozenPrefixBaseline === null || providerOrTierSwitched) {
+                const sessionTerminalsDir = resolveSessionTerminalsDir(
+                  event.sessionID,
+                  resolveOpenAgentsSessionsRoot(options.sessionsDir)
+                )
                 const frozenSysPrompt = isPsionic
                   ? buildCompactLocalCodingSystemPrompt({
                       cwd: st.cwd,
@@ -1964,7 +2115,8 @@ export const createOaWorkerHarnessPlugin = (
                       multiRepoSection: includeWorkspaceDumps ? (st.staticMultiRepoSection ?? "") : "",
                       gitSnapshotSection: includeWorkspaceDumps ? (st.staticGitSnapshotSection ?? "") : "",
                       pinnedContext: currentPinnedContext,
-                      activeMemorySection
+                      activeMemorySection,
+                      terminalsDir: includeWorkspaceDumps ? sessionTerminalsDir : ""
                     })
                   : buildHillclimbedCodingSystemPrompt({
                       cwd: st.cwd,
@@ -1975,7 +2127,8 @@ export const createOaWorkerHarnessPlugin = (
                       multiRepoSection: st.staticMultiRepoSection ?? "",
                       gitSnapshotSection: st.staticGitSnapshotSection ?? "",
                       pinnedContext: currentPinnedContext,
-                      activeMemorySection
+                      activeMemorySection,
+                      terminalsDir: sessionTerminalsDir
                     })
                 st.frozenPrefixBaseline = {
                   providerId: active.providerID,

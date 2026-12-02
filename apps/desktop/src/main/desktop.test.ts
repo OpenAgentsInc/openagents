@@ -3755,4 +3755,84 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       fs.rmSync(tmp, { recursive: true, force: true })
     }
   })
+
+  it("maintains live terminals/<shellId>.txt YAML header + scrollback mirrors across Desktop PTY commands and session switches (#14255)", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-term-mirror-"))
+    const sessionsDir = path.join(tmp, "sessions")
+    const wsDir = path.join(tmp, "workspace")
+    const subDir = path.join(wsDir, "subpkg")
+    fs.mkdirSync(subDir, { recursive: true })
+
+    let activeSessionId = "sess-desktop-1"
+    let collected = ""
+    let onDoneMarker: (() => void) | null = null
+    const donePromise = new Promise<void>((resolve) => {
+      onDoneMarker = resolve
+    })
+
+    const term = new DesktopTerminalManager(
+      wsDir,
+      {
+        onData: (chunk) => {
+          collected += chunk
+          if (collected.includes("MIRROR_DONE_MARKER")) {
+            onDoneMarker?.()
+          }
+        },
+        onStatus: () => undefined
+      },
+      {
+        getSessionId: () => activeSessionId,
+        sessionsDir
+      }
+    )
+
+    try {
+      const tab = await term.createTab(wsDir, "DevShell")
+      const mirrorPath1 = path.join(sessionsDir, "sess-desktop-1", "terminals", `${tab.id}.txt`)
+      expect(fs.existsSync(mirrorPath1)).toBe(true)
+      if (process.platform !== "win32") {
+        expect(fs.statSync(mirrorPath1).mode & 0o777).toBe(0o600)
+      }
+
+      const initialMirror = fs.readFileSync(mirrorPath1, "utf8")
+      expect(initialMirror.startsWith("---\n")).toBe(true)
+      expect(initialMirror).toContain(`shell_id: "${tab.id}"`)
+      expect(initialMirror).toContain("active: true")
+      expect(initialMirror).toContain("last_exit_code: null")
+
+      // Execute a non-zero exit subcommand followed by cd + echo marker
+      await term.write("(exit 17)\n", tab.id)
+      await term.write(`cd ${JSON.stringify(subDir)} && echo MIRROR_DONE_MARKER\n`, tab.id)
+      await Promise.race([
+        donePromise,
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error("Timed out waiting for MIRROR_DONE_MARKER")), 10_000)
+        )
+      ])
+
+      // Allow OSC 777 trailing telemetry chunk to flush
+      await new Promise((r) => setTimeout(r, 60))
+
+      const updatedMirror = fs.readFileSync(mirrorPath1, "utf8")
+      expect(updatedMirror).toContain("active: true")
+      expect(updatedMirror).toContain("last_exit_code: 0")
+      expect(updatedMirror).toContain("MIRROR_DONE_MARKER")
+      expect(updatedMirror).not.toContain("777;oa_rc=")
+      expect(updatedMirror).toContain("subpkg")
+
+      // Sync mirrors onto a newly started session (`sess-desktop-2`) and verify closeTab removes mirror
+      activeSessionId = "sess-desktop-2"
+      term.syncAllMirrors("sess-desktop-2")
+      const mirrorPath2 = path.join(sessionsDir, "sess-desktop-2", "terminals", `${tab.id}.txt`)
+      expect(fs.existsSync(mirrorPath2)).toBe(true)
+      expect(fs.readFileSync(mirrorPath2, "utf8")).toContain("MIRROR_DONE_MARKER")
+
+      expect(term.closeTab(tab.id)).toBe(true)
+      expect(fs.existsSync(mirrorPath2)).toBe(false)
+    } finally {
+      term.kill()
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
 })

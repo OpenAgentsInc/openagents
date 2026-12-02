@@ -105,6 +105,8 @@ export interface OaHarnessDiagnostics {
   speculativeCompactionsCommitted: number
   speculativeCompactionsDiscarded: number
   speculativeCompactionTimeSavedMs: number
+  spilledToolOutputs: number
+  spilledToolOutputBytes: number
 }
 
 export const createEmptyHarnessDiagnostics = (): OaHarnessDiagnostics => ({
@@ -136,7 +138,9 @@ export const createEmptyHarnessDiagnostics = (): OaHarnessDiagnostics => ({
   speculativeCompactionsStarted: 0,
   speculativeCompactionsCommitted: 0,
   speculativeCompactionsDiscarded: 0,
-  speculativeCompactionTimeSavedMs: 0
+  speculativeCompactionTimeSavedMs: 0,
+  spilledToolOutputs: 0,
+  spilledToolOutputBytes: 0
 })
 
 const envBool = (
@@ -445,6 +449,7 @@ export interface CompactLocalCodingSystemPromptOptions {
   readonly gitSnapshotSection?: string | undefined
   readonly pinnedContext?: string | undefined
   readonly activeMemorySection?: string | undefined
+  readonly terminalsDir?: string | undefined
 }
 
 /**
@@ -531,6 +536,9 @@ export const buildCompactLocalCodingSystemPrompt = (
     if (opts.gitSnapshotSection?.trim()) {
       const compactGit = compactLocalGitSnapshot(opts.gitSnapshotSection, Math.min(280, remainingBytes - 2))
       if (compactGit) tryPush(compactGit, 280)
+    }
+    if (opts.terminalsDir?.trim()) {
+      tryPush(`Terminals: ${opts.terminalsDir.trim()}`, 160)
     }
   }
 
@@ -641,6 +649,7 @@ export const buildHillclimbedCodingSystemPrompt = (opts: {
   readonly gitSnapshotSection?: string | undefined
   readonly pinnedContext?: string | undefined
   readonly activeMemorySection?: string | undefined
+  readonly terminalsDir?: string | undefined
 }): string => {
   const platform = opts.platform ?? (process.platform === "linux" ? "Linux" : process.platform === "darwin" ? "macOS" : process.platform)
   const modelIdentity = opts.modelIdentity?.trim() || NEON_MODEL_IDENTITY
@@ -649,7 +658,12 @@ export const buildHillclimbedCodingSystemPrompt = (opts: {
     [
       `You are OpenAgents, an autonomous software engineering coding agent powered by ${modelIdentity}.`,
       `Working directory: ${opts.cwd}`,
-      `Platform: ${platform}`
+      `Platform: ${platform}`,
+      ...(opts.terminalsDir?.trim()
+        ? [
+            `Active terminal mirrors (read-only YAML status + scrollback): ${opts.terminalsDir.trim()}`
+          ]
+        : [])
     ].join("\n"),
     [
       "# Working Efficiently & Using Tools",
@@ -770,14 +784,40 @@ export interface TccAndConfinementOptions {
   readonly confineCwd?: boolean | undefined
   readonly allowedReadPrefixes?: ReadonlyArray<string> | undefined
   readonly allowedWritePrefixes?: ReadonlyArray<string> | undefined
+  readonly readOnlyManagedPrefixes?: ReadonlyArray<string> | undefined
 }
 
-const isAllowedExtraPrefix = (absPath: string, prefixes?: ReadonlyArray<string>): boolean => {
+const canonicalizeForPrefixMatch = (rawPath: string): string => {
+  const stripped = rawPath.replace(/\/\*+$/, "")
+  const resolved = path.resolve(stripped)
+  try {
+    return fs.realpathSync(resolved)
+  } catch {
+    // Target file may not exist yet (e.g. write attempt); resolve deepest existing ancestor.
+    let cur = resolved
+    const suffixParts: Array<string> = []
+    for (let depth = 0; depth < 8; depth++) {
+      const parent = path.dirname(cur)
+      if (parent === cur) break
+      suffixParts.unshift(path.basename(cur))
+      cur = parent
+      try {
+        const realAncestor = fs.realpathSync(cur)
+        return path.join(realAncestor, ...suffixParts)
+      } catch {
+        // continue climbing
+      }
+    }
+    return resolved
+  }
+}
+
+export const isAllowedExtraPrefix = (absPath: string, prefixes?: ReadonlyArray<string>): boolean => {
   if (!prefixes || prefixes.length === 0) return false
-  const normTarget = path.resolve(absPath)
+  const normTarget = canonicalizeForPrefixMatch(absPath)
   for (const rawPrefix of prefixes) {
     if (!rawPrefix) continue
-    const normPref = path.resolve(rawPrefix)
+    const normPref = canonicalizeForPrefixMatch(rawPrefix)
     if (normTarget === normPref || normTarget.startsWith(`${normPref}${path.sep}`)) {
       return true
     }
@@ -821,6 +861,12 @@ export const checkBroadOrTccScan = (
     const tccHit = isBroadOrTccPath(candidate, cwd, homeDir)
     if (tccHit) {
       return `Refused: ${toolName} targets broad/TCC path (${tccHit}) outside the workspace (${cwd}), which triggers macOS permission prompts. Stay inside the workspace or target a narrow path.`
+    }
+    if (!isReadOnlyTool && opts?.readOnlyManagedPrefixes && opts.readOnlyManagedPrefixes.length > 0) {
+      const resolvedManaged = expandUserPath(candidate, cwd, homeDir)
+      if (isAllowedExtraPrefix(resolvedManaged, opts.readOnlyManagedPrefixes)) {
+        return `Refused: ${toolName} cannot modify system-managed read-only session artifacts (${candidate}). Use read or grep only.`
+      }
     }
     if (confineCwd) {
       const resolvedAbs = expandUserPath(candidate, cwd, homeDir)

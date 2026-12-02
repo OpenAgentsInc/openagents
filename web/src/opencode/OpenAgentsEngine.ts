@@ -55,6 +55,11 @@ import {
   type FireLoopHaltEvent,
   type OaHarnessMetricsEvent
 } from "./oaWorkerHarnessPlugin.ts"
+import {
+  removeTerminalMirror,
+  resolveOpenAgentsSessionsRoot,
+  writeTerminalMirror
+} from "./sessionArtifacts.ts"
 import type { SpeculativeCompactionConfig } from "./speculativeCompaction.ts"
 import { makeFireLoopMonitor, type FireLoopMonitorApi } from "../server/FireLoopMonitor.ts"
 import type { FireLoopConfig } from "../shared/hybrid-offload.ts"
@@ -375,6 +380,10 @@ export interface OpenAgentsEngineOptions {
   readonly onPipelineTelemetry?: ((snapshot: EnginePipelineTelemetrySnapshot) => void) | undefined
   /** Optional two-threshold speculative compaction configuration (`false` disables speculative compaction, #14254). */
   readonly speculativeCompaction?: SpeculativeCompactionConfig | false | undefined
+  /** Optional base directory for session `tool-outputs/` spills and `terminals/` YAML mirrors (default: `~/.openagents/sessions`, #14255). */
+  readonly sessionsDir?: string | undefined
+  /** Optional total byte quota across `<sessionsDir>/<sessionId>/tool-outputs/` before LRU pruning (default: `50 MiB`, #14255). */
+  readonly toolOutputQuotaBytes?: number | undefined
 }
 
 interface TrackedToolCall {
@@ -1302,6 +1311,10 @@ export const makeOpenAgentsOpenCodeLayer = (
     ...(options.dynamicToolRegistry !== undefined ? { dynamicToolRegistry: options.dynamicToolRegistry } : {}),
     ...(options.speculativeCompaction !== undefined
       ? { speculativeCompaction: options.speculativeCompaction }
+      : {}),
+    ...(options.sessionsDir !== undefined ? { sessionsDir: options.sessionsDir } : {}),
+    ...(options.toolOutputQuotaBytes !== undefined
+      ? { toolOutputQuotaBytes: options.toolOutputQuotaBytes }
       : {})
   })
 
@@ -2842,6 +2855,11 @@ export class OpenAgentsEngine {
     if (event.type === "shell.deleted") {
       const shellId = typeof data["id"] === "string" ? data["id"].trim() : ""
       if (shellId.length > 0) {
+        const matched = this.findBackgroundJobByShellId(shellId)
+        const sid = matched?.sessionId || (this.activeSessionId ?? "")
+        if (sid.length > 0) {
+          removeTerminalMirror(sid, shellId, this.options.sessionsDir)
+        }
         this.shellInfoById.delete(shellId)
       }
       return
@@ -4734,7 +4752,35 @@ export class OpenAgentsEngine {
     })
   }
 
+  private syncBackgroundShellTerminalMirror(job: TrackedBackgroundJobState): void {
+    if (job.kind !== "shell") return
+    const targetSessionId = job.sessionId || (this.activeSessionId ?? "")
+    const targetShellId = job.shellId || job.id
+    if (!targetSessionId || !targetShellId) return
+    let scrollback = job.output
+    if (!scrollback && job.outputPath.length > 0) {
+      scrollback = readBoundedTailFromFile(job.outputPath, 32_000)?.output ?? ""
+    }
+    try {
+      writeTerminalMirror({
+        sessionId: targetSessionId,
+        shellId: targetShellId,
+        pid: job.pid,
+        cwd: job.cwd || this.cwd,
+        active: job.status === "running",
+        lastCommand: job.command || job.title,
+        lastExitCode: job.exitCode,
+        startedAt: job.startedAtMs,
+        scrollback,
+        sessionsRoot: resolveOpenAgentsSessionsRoot(this.options.sessionsDir)
+      })
+    } catch {
+      // Terminal mirror I/O must never disrupt background job tracking.
+    }
+  }
+
   private emitBackgroundJobUpdate(job: TrackedBackgroundJobState): void {
+    this.syncBackgroundShellTerminalMirror(job)
     this.emit({ kind: "job_update", job: this.snapshotBackgroundJob(job) })
   }
 
@@ -4813,6 +4859,7 @@ export class OpenAgentsEngine {
       job.outputTruncated = outData.size > MAX_JOB_OUTPUT_BYTES || outData.truncated
       const preview = extractJobTailPreviewLine(cleanOutput)
       if (preview.length > 0) job.outputPreview = preview
+      this.syncBackgroundShellTerminalMirror(job)
       return
     }
 
@@ -4827,6 +4874,7 @@ export class OpenAgentsEngine {
         if (preview.length > 0) job.outputPreview = preview
       }
     }
+    this.syncBackgroundShellTerminalMirror(job)
   }
 
   private async refreshShellJobMetadataAndTail(jobId: string): Promise<void> {

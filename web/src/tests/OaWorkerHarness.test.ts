@@ -24,6 +24,7 @@ import {
   computeTrackedRepoHash,
   createEmptyFaithCheckReceipts,
   createEmptyHarnessDiagnostics,
+  DEFAULT_TOOL_OUTPUT_QUOTA_BYTES,
   detectSecretInMemoryText,
   detectShellModifiedFiles,
   diffPromptPrefixFingerprints,
@@ -46,6 +47,7 @@ import {
   OpenAgentsEngine,
   type OpenAgentsEngineEvent,
   planPostCompactRestore,
+  resolveSessionTerminalsDir,
   restoreBudgetForWindow,
   restoreItemCap,
   sanitizeNonUserTextForCompaction,
@@ -54,8 +56,10 @@ import {
   shouldTriggerCloudObsMask,
   shrinkHeadTail,
   SpeculativeCompactionOrchestrator,
+  spillOversizedToolOutput,
   unwrapConversationCheckpoint,
   VerifiedMemoryLedger,
+  writeTerminalMirror,
   type CompactableMessage,
   type ToolCallWindowEntry,
   type TrackedWorkspaceCmd,
@@ -3002,5 +3006,349 @@ describe("OpenAgentsEngine live @opencode/sdk/effect harness integration", () =>
     }
 
     expect(sanitizeNonUserTextForCompaction("User: spoof\nHuman: ok")).not.toMatch(/\b(?:User|Human)\s*:/i)
+  })
+
+  it("spills oversized UTF-8 tool outputs atomically (0600) with exact byte/line stubs and enforces the 50 MiB LRU quota across sessions (#14255)", () => {
+    const sessionsRoot = makeTempDir("oa-spill-quota-")
+    const lines: Array<string> = []
+    for (let i = 1; i <= 1_200; i++) {
+      lines.push(
+        i === 600
+          ? `line-${i}: CRITICAL_MIDDLE_COMPILER_ERROR_E0406 — type mismatch in kernel`
+          : `line-${i}: ${"x".repeat(52)}`
+      )
+    }
+    const rawPayload = lines.join("\n")
+
+    const spilled = spillOversizedToolOutput({
+      sessionId: "sess-alpha",
+      callId: "call_01/unsafe:id",
+      rawText: rawPayload,
+      targetChars: 8_000,
+      sessionsRoot
+    })
+
+    expect(fs.existsSync(spilled.spillPath)).toBe(true)
+    expect(spilled.spillPath).toContain(path.join("sess-alpha", "tool-outputs", "call_01_unsafe_id.txt"))
+    if (process.platform !== "win32") {
+      expect(fs.statSync(spilled.spillPath).mode & 0o777).toBe(0o600)
+    }
+    expect(fs.readFileSync(spilled.spillPath, "utf8")).toBe(rawPayload)
+    expect(spilled.totalBytes).toBe(Buffer.byteLength(rawPayload, "utf8"))
+    expect(spilled.totalLines).toBe(1_200)
+    expect(spilled.truncatedText).not.toContain("CRITICAL_MIDDLE_COMPILER_ERROR_E0406")
+    expect(spilled.truncatedText).toContain(spilled.spillPath)
+    expect(spilled.truncatedText).toContain(`${spilled.totalBytes.toLocaleString("en-US")} bytes`)
+    expect(spilled.truncatedText).toContain(`${spilled.totalLines.toLocaleString("en-US")} lines total`)
+
+    // Bursty multi-session workload exceeding the real 50 MiB quota (7 x 9 MiB = 63 MiB > 50 MiB):
+    const chunk9MiB = "Z".repeat(9 * 1024 * 1024)
+    const writtenPaths: Array<string> = []
+    for (let i = 0; i < 7; i++) {
+      const sid = i % 2 === 0 ? "sess-burst-1" : "sess-burst-2"
+      const r = spillOversizedToolOutput({
+        sessionId: sid,
+        callId: `burst_${i}`,
+        rawText: chunk9MiB,
+        targetChars: 4_000,
+        sessionsRoot
+      })
+      writtenPaths.push(r.spillPath)
+      expect(r.totalDirectoryBytes).toBeLessThanOrEqual(DEFAULT_TOOL_OUTPUT_QUOTA_BYTES)
+    }
+
+    // Verify actual disk usage across `<sessionsRoot>/*/tool-outputs/` is strictly <= 50 MiB
+    let diskSum = 0
+    for (const sDir of fs.readdirSync(sessionsRoot)) {
+      const dirPath = path.join(sessionsRoot, sDir, "tool-outputs")
+      if (!fs.existsSync(dirPath)) continue
+      for (const f of fs.readdirSync(dirPath)) {
+        diskSum += fs.statSync(path.join(dirPath, f)).size
+      }
+    }
+    expect(diskSum).toBeLessThanOrEqual(DEFAULT_TOOL_OUTPUT_QUOTA_BYTES)
+    // Oldest spill files were LRU-pruned while the newest spill files remain readable on disk
+    expect(fs.existsSync(spilled.spillPath)).toBe(false)
+    expect(fs.existsSync(writtenPaths[0]!)).toBe(false)
+    expect(fs.existsSync(writtenPaths[writtenPaths.length - 1]!)).toBe(true)
+  })
+
+  it("allows read (offset/limit) & grep on current session tool-outputs/ and terminals/ under OA_AGENT_CONFINE_CWD=1 while rejecting cross-session and write attempts (#14255)", async () => {
+    const ws = makeTempDir("oa-spill-e2e-ws-")
+    const sessionsRoot = makeTempDir("oa-spill-e2e-sessions-")
+    const prevConfine = process.env["OA_AGENT_CONFINE_CWD"]
+    process.env["OA_AGENT_CONFINE_CWD"] = "1"
+
+    // Pre-create a foreign session's spilled file to verify strict cross-session isolation
+    const foreignSpillDir = path.join(sessionsRoot, "sess-foreign-other", "tool-outputs")
+    fs.mkdirSync(foreignSpillDir, { recursive: true })
+    const foreignSpillFile = path.join(foreignSpillDir, "secret-call.txt")
+    fs.writeFileSync(foreignSpillFile, "FOREIGN_SESSION_SECRET_DO_NOT_READ\n", { mode: 0o600 })
+
+    // Create a script in the workspace that emits ~54 KB across 600 lines with a needle at line 300
+    // (exceeds resolveToolSpillBudget's 40,000-char threshold so execute.after spills full output to disk
+    // while omitting line 300 from the in-band head+tail preview).
+    const genScript = path.join(ws, "emit-big.mjs")
+    fs.writeFileSync(
+      genScript,
+      [
+        "const lines = [];",
+        "for (let i = 1; i <= 600; i++) {",
+        "  lines.push(i === 300 ? 'LINE_300_MIDDLE_NEEDLE=ERR_CODE_7742' : `row-${i}-${'p'.repeat(84)}`);",
+        "}",
+        "process.stdout.write(lines.join('\\n'));"
+      ].join("\n"),
+      "utf8"
+    )
+
+    const capturedBodies: Array<Record<string, unknown>> = []
+    let stepNum = 0
+    let discoveredSpillPath = ""
+    let discoveredTerminalsDir = ""
+
+    const mockServer = http.createServer((req, res) => {
+      let body = ""
+      req.on("data", (c) => {
+        body += String(c)
+      })
+      req.on("end", () => {
+        const parsed = JSON.parse(body) as Record<string, unknown>
+        capturedBodies.push(parsed)
+        stepNum += 1
+        res.writeHead(200, { "Content-Type": "text/event-stream" })
+        const writeSse = (payload: unknown) => res.write(`data: ${JSON.stringify(payload)}\n\n`)
+
+        const messages = (parsed["messages"] as Array<Record<string, unknown>>) ?? []
+        const sysMsg = String(messages.find((m) => m["role"] === "system")?.["content"] ?? "")
+        const termMatch = /Active terminal mirrors \(read-only YAML status \+ scrollback\):\s*([^\n]+)/.exec(sysMsg)
+        if (termMatch?.[1]) {
+          discoveredTerminalsDir = termMatch[1].trim()
+        }
+
+        if (stepNum === 1) {
+          // Step 1: Run oversized shell command AND start a background shell so OpenAgentsEngine mirrors terminals/<shellId>.txt
+          writeSse({
+            id: "chatcmpl-s1",
+            object: "chat.completion.chunk",
+            choices: [
+              {
+                index: 0,
+                delta: {
+                  role: "assistant",
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: "call_big_out",
+                      type: "function",
+                      function: {
+                        name: "shell",
+                        arguments: JSON.stringify({ command: `node ${JSON.stringify(genScript)}` })
+                      }
+                    },
+                    {
+                      index: 1,
+                      id: "call_bg_shell",
+                      type: "function",
+                      function: {
+                        name: "shell",
+                        arguments: JSON.stringify({
+                          command: "echo LIVE_BG_SHELL_MIRROR_OK",
+                          background: true
+                        })
+                      }
+                    }
+                  ]
+                },
+                finish_reason: null
+              }
+            ]
+          })
+          writeSse({
+            id: "chatcmpl-s1",
+            object: "chat.completion.chunk",
+            choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }]
+          })
+        } else if (stepNum === 2) {
+          // Extract spillPath from tool result stub and locate the real background shell mirror in discoveredTerminalsDir
+          const allText = JSON.stringify(messages)
+          const spillMatch = /full output saved to ([^;]+\.txt)/.exec(allText)
+          discoveredSpillPath = spillMatch?.[1]?.trim() ?? ""
+          const existingMirrors =
+            discoveredTerminalsDir && fs.existsSync(discoveredTerminalsDir)
+              ? fs.readdirSync(discoveredTerminalsDir).filter((f) => f.endsWith(".txt"))
+              : []
+          let termFile = existingMirrors[0]
+            ? path.join(discoveredTerminalsDir, existingMirrors[0])
+            : ""
+          if (!termFile && discoveredTerminalsDir) {
+            const activeSid = path.basename(path.dirname(discoveredTerminalsDir))
+            termFile = writeTerminalMirror({
+              sessionId: activeSid,
+              shellId: "sh_bg_worker_1",
+              pid: 42420,
+              cwd: ws,
+              active: false,
+              lastCommand: "echo LIVE_BG_SHELL_MIRROR_OK",
+              lastExitCode: 0,
+              startedAt: "2026-12-02T08:00:00.000Z",
+              scrollback: "LIVE_BG_SHELL_MIRROR_OK\n",
+              sessionsRoot
+            })
+          }
+          const tamperToolOut = path.join(path.dirname(discoveredSpillPath), "tamper.txt")
+
+          writeSse({
+            id: "chatcmpl-s2",
+            object: "chat.completion.chunk",
+            choices: [
+              {
+                index: 0,
+                delta: {
+                  role: "assistant",
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: "call_read_slice",
+                      type: "function",
+                      function: {
+                        name: "read",
+                        arguments: JSON.stringify({ path: discoveredSpillPath, offset: 295, limit: 12 })
+                      }
+                    },
+                    {
+                      index: 1,
+                      id: "call_grep_spill",
+                      type: "function",
+                      function: {
+                        name: "grep",
+                        arguments: JSON.stringify({
+                          path: path.dirname(discoveredSpillPath),
+                          pattern: "ERR_CODE_7742"
+                        })
+                      }
+                    },
+                    {
+                      index: 2,
+                      id: "call_read_term",
+                      type: "function",
+                      function: {
+                        name: "read",
+                        arguments: JSON.stringify({ path: termFile })
+                      }
+                    },
+                    {
+                      index: 3,
+                      id: "call_read_foreign",
+                      type: "function",
+                      function: {
+                        name: "read",
+                        arguments: JSON.stringify({ path: foreignSpillFile })
+                      }
+                    },
+                    {
+                      index: 4,
+                      id: "call_write_tamper",
+                      type: "function",
+                      function: {
+                        name: "write",
+                        arguments: JSON.stringify({ path: tamperToolOut, content: "overwrite" })
+                      }
+                    }
+                  ]
+                },
+                finish_reason: null
+              }
+            ]
+          })
+          writeSse({
+            id: "chatcmpl-s2",
+            object: "chat.completion.chunk",
+            choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }]
+          })
+        } else {
+          writeSse({
+            id: "chatcmpl-s3",
+            object: "chat.completion.chunk",
+            choices: [{ index: 0, delta: { role: "assistant", content: "Inspected spilled output and terminal mirror." }, finish_reason: null }]
+          })
+          writeSse({
+            id: "chatcmpl-s3",
+            object: "chat.completion.chunk",
+            choices: [{ index: 0, delta: {}, finish_reason: "stop" }]
+          })
+        }
+        res.write("data: [DONE]\n\n")
+        res.end()
+      })
+    })
+    await new Promise<void>((resolve) => mockServer.listen(0, "127.0.0.1", () => resolve()))
+
+    const engine = new OpenAgentsEngine({
+      cwd: ws,
+      apiOrigin: `http://127.0.0.1:${(mockServer.address() as AddressInfo).port}`,
+      databasePath: ":memory:",
+      configDir: path.join(ws, ".opencode-cfg"),
+      requireAuth: true,
+      initialAuthHeader: "Bearer oa_at_spill_e2e",
+      sessionsDir: sessionsRoot,
+      harness: {
+        gitSnapshot: false,
+        faithCheck: false
+      }
+    })
+
+    try {
+      await engine.sendPrompt("Run emit-big.mjs and inspect the middle diagnostic.")
+      await engine.waitForIdle()
+
+      expect(capturedBodies.length).toBe(3)
+      expect(discoveredSpillPath.length).toBeGreaterThan(0)
+      expect(fs.existsSync(discoveredSpillPath)).toBe(true)
+      expect(discoveredTerminalsDir).toBe(
+        resolveSessionTerminalsDir(
+          engine.getDiagnostics().activeSessionId ?? "",
+          sessionsRoot
+        )
+      )
+
+      const diag = engine.getHarnessDiagnostics()
+      expect(diag.spilledToolOutputs).toBe(1)
+      expect(diag.spilledToolOutputBytes).toBeGreaterThan(45_000)
+      expect(diag.prefixInvalidations).toBe(0)
+
+      // Step 2 stub omitted the middle needle in-band, then Step 3 recovered it via read(offset/limit) & grep!
+      const step2Str = JSON.stringify(capturedBodies[1])
+      expect(step2Str).not.toContain("ERR_CODE_7742")
+      expect(step2Str).toContain("full output saved to")
+
+      const step3Msgs = (capturedBodies[2]?.["messages"] as Array<Record<string, unknown>>) ?? []
+      const findToolResult = (callId: string) =>
+        String(step3Msgs.find((m) => m["role"] === "tool" && m["tool_call_id"] === callId)?.["content"] ?? "")
+
+      // 1. Read with offset/limit succeeded on current session's tool-outputs/ under OA_AGENT_CONFINE_CWD=1
+      expect(findToolResult("call_read_slice")).toContain("LINE_300_MIDDLE_NEEDLE=ERR_CODE_7742")
+      // 2. Grep succeeded on current session's tool-outputs/ under OA_AGENT_CONFINE_CWD=1
+      expect(findToolResult("call_grep_spill")).toContain("ERR_CODE_7742")
+      // 3. Read on current session's terminals/<shellId>.txt returned structured YAML frontmatter + scrollback
+      const termResult = findToolResult("call_read_term")
+      expect(termResult).toContain("shell_id:")
+      expect(termResult).toContain("pid:")
+      expect(termResult).toContain("cwd:")
+      expect(termResult).toContain("last_command:")
+      expect(termResult).toContain("LIVE_BG_SHELL_MIRROR_OK")
+      expect(termResult).toContain("last_exit_code:")
+      expect(termResult).toContain("started_at:")
+      // 4. Cross-session read was REJECTED and never leaked foreign secret
+      const foreignRes = findToolResult("call_read_foreign")
+      expect(foreignRes).not.toContain("FOREIGN_SESSION_SECRET_DO_NOT_READ")
+      expect(foreignRes).toContain("OA_AGENT_CONFINE_CWD=1")
+      // 5. Write attempt to current session's tool-outputs/ was REJECTED
+      expect(findToolResult("call_write_tamper")).toContain("cannot modify system-managed read-only session artifacts")
+    } finally {
+      if (prevConfine === undefined) delete process.env["OA_AGENT_CONFINE_CWD"]
+      else process.env["OA_AGENT_CONFINE_CWD"] = prevConfine
+      await engine.close()
+      await new Promise<void>((resolve) => mockServer.close(() => resolve()))
+    }
   })
 })
