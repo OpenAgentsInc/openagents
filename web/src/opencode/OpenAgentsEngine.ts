@@ -28,7 +28,10 @@ import {
 } from "./neonProviderPlugin.ts"
 import {
   createPsionicProviderPlugin,
+  DEFAULT_ERGO_CONTEXT_TOKENS,
   DEFAULT_PSIONIC_MODEL_ID,
+  isPsionicErgoModelId,
+  PSIONIC_ERGO_MODEL_ID,
   PSIONIC_PROVIDER_ID,
   type PsionicProviderPluginOptions,
   type PsionicTurnTelemetry
@@ -70,6 +73,19 @@ export interface EngineUsageSnapshot {
   readonly cacheReadTokens: number
   readonly cacheWriteTokens: number
   readonly costUsd: number
+}
+
+export interface EngineTurnStats {
+  readonly model: string
+  readonly ttftMs: number
+  readonly decodeMs: number
+  readonly outputTokens: number
+  readonly reasoningTokens?: number | undefined
+  readonly promptTokens?: number | undefined
+  readonly cachedTokens?: number | undefined
+  readonly tokPerSec: number
+  readonly dsparkActive?: boolean | undefined
+  readonly avgAccept?: number | undefined
 }
 
 export interface EngineActiveToolTelemetry {
@@ -232,7 +248,13 @@ export type OpenAgentsEngineEvent =
     }
   | { readonly kind: "view"; readonly path: string; readonly found: boolean; readonly conversationId?: string | undefined }
   | { readonly kind: "reply"; readonly text: string; readonly conversationId?: string | undefined }
-  | { readonly kind: "ended"; readonly ending: string; readonly text: string; readonly conversationId?: string | undefined }
+  | {
+      readonly kind: "ended"
+      readonly ending: string
+      readonly text: string
+      readonly stats?: EngineTurnStats | undefined
+      readonly conversationId?: string | undefined
+    }
   | {
       readonly kind: "subagent_spawned"
       readonly ticket: number
@@ -1102,6 +1124,12 @@ export const parseModelRef = (
 ): Model.Ref => {
   const clean = rawModel?.trim() ?? ""
   const lower = clean.toLowerCase()
+  if (isPsionicErgoModelId(lower) || lower === "ergo" || lower === "oa:ergo") {
+    return Model.Ref.make({
+      providerID: Provider.ID.make(PSIONIC_PROVIDER_ID),
+      id: Model.ID.make(PSIONIC_ERGO_MODEL_ID)
+    })
+  }
   if (
     lower === "local" ||
     lower === "oa:local" ||
@@ -1191,6 +1219,7 @@ export const makeOpenAgentsOpenCodeLayer = (
     readonly onFireLoopHalt?: ((event: FireLoopHaltEvent) => void) | undefined
     readonly onSamplingRepeatBumpChange?: ((sessionID: string, active: boolean, level?: 0 | 1 | 2) => void) | undefined
     readonly registerTurnHaltReset?: ((resetFn: (sessionID: string) => void) => void) | undefined
+    readonly onNeonTelemetry?: ((telemetry: PsionicTurnTelemetry) => void) | undefined
   }
 ) => {
   const baseCfg = defaultConfigBaseDir()
@@ -1214,6 +1243,7 @@ export const makeOpenAgentsOpenCodeLayer = (
       : {}),
     requireAuth: options.requireAuth,
     ...(options.getPinnedContext !== undefined ? { getPinnedContext: options.getPinnedContext } : {}),
+    ...(options.onNeonTelemetry !== undefined ? { onTelemetry: options.onNeonTelemetry } : {}),
     includeDefaultSystemNotice: !resolvedHarness.enabled
   })
 
@@ -1330,6 +1360,29 @@ export class OpenAgentsEngine {
   private harnessObsMaskTriggered = false
   private harnessCtxFraction = 0
   private localTelemetry: PsionicTurnTelemetry | null = null
+  private readonly turnPerfBySession = new Map<
+    string,
+    {
+      startPerfMs: number
+      firstDeltaPerfMs: number | null
+      lastDeltaPerfMs: number | null
+      deltaChunks: number
+      llmCalls: number
+      firstTtftMs: number
+      sumDecodeMs: number
+      sumOutputTokens: number
+      sumReasoningTokens: number
+      promptTokens: number
+      cachedTokens: number
+      dsparkActive: boolean
+      avgAccept?: number | undefined
+      model: string
+      usageOutputTokens: number
+      usageReasoningTokens: number
+      usagePromptTokens: number
+      usageCachedTokens: number
+    }
+  >()
   private usage: EngineUsageSnapshot = {
     sessionId: "",
     model: DEFAULT_NEON_MODEL_ID,
@@ -1559,6 +1612,17 @@ export class OpenAgentsEngine {
       (this.lastRequestedModel || this.selectedModel)
     const ref = parseModelRef(rawModel)
     if (ref.providerID === PSIONIC_PROVIDER_ID) {
+      if (isPsionicErgoModelId(String(ref.id))) {
+        const rawErgo = this.options.psionic?.getErgoContextLimit?.()
+        const contextTokens =
+          typeof rawErgo === "number" && Number.isFinite(rawErgo) && rawErgo >= 4096
+            ? Math.floor(rawErgo)
+            : DEFAULT_ERGO_CONTEXT_TOKENS
+        return {
+          providerID: PSIONIC_PROVIDER_ID,
+          contextTokens
+        }
+      }
       const rawLimit = this.options.psionic?.getContextLimit()
       const contextTokens =
         typeof rawLimit === "number" && Number.isFinite(rawLimit) && rawLimit > 0
@@ -1592,6 +1656,7 @@ export class OpenAgentsEngine {
             },
             onTelemetry: (telemetry) => {
               self.localTelemetry = telemetry
+              self.recordHttpTurnTelemetry(telemetry)
               self.options.psionic?.onTelemetry?.(telemetry)
             }
           }
@@ -1600,6 +1665,9 @@ export class OpenAgentsEngine {
       const layer = makeOpenAgentsOpenCodeLayer({
         ...self.options,
         ...(psionicOptions !== undefined ? { psionic: psionicOptions } : {}),
+        onNeonTelemetry: (telemetry) => {
+          self.recordHttpTurnTelemetry(telemetry)
+        },
         apiOrigin: self.apiOrigin,
         databasePath: self.databasePath,
         configDir: self.configDir,
@@ -1858,6 +1926,27 @@ export class OpenAgentsEngine {
     this.managedSessions.add(sessionId)
     this.activeSessions.add(sessionId)
     this.settledTurnTools.length = 0
+    const activeModel =
+      this.sessionModel.get(sessionId) ?? (this.lastRequestedModel || this.selectedModel)
+    this.turnPerfBySession.set(sessionId, {
+      startPerfMs: performance.now(),
+      firstDeltaPerfMs: null,
+      lastDeltaPerfMs: null,
+      deltaChunks: 0,
+      llmCalls: 0,
+      firstTtftMs: 0,
+      sumDecodeMs: 0,
+      sumOutputTokens: 0,
+      sumReasoningTokens: 0,
+      promptTokens: 0,
+      cachedTokens: 0,
+      dsparkActive: false,
+      model: activeModel,
+      usageOutputTokens: 0,
+      usageReasoningTokens: 0,
+      usagePromptTokens: 0,
+      usageCachedTokens: 0
+    })
     this.fireLoopMonitor.resetRunSync(sessionId)
     this.fireLoopHaltedSessions.delete(sessionId)
     this.fireLoopHaltReasonBySession.delete(sessionId)
@@ -1873,6 +1962,115 @@ export class OpenAgentsEngine {
       resolveFn = resolve
     })
     this.activeTurnDoneBySession.set(sessionId, { promise, resolve: resolveFn })
+  }
+
+  private recordHttpTurnTelemetry(telemetry: PsionicTurnTelemetry): void {
+    const sid = telemetry.sessionId || this.activeSessionId || ""
+    if (!sid) return
+    const acc = this.turnPerfBySession.get(sid)
+    if (!acc) return
+    if (acc.llmCalls === 0) {
+      acc.firstTtftMs = Math.max(0, Math.round(telemetry.prefillMs))
+    }
+    acc.llmCalls += 1
+    acc.sumDecodeMs += Math.max(1, Math.round(telemetry.decodeMs))
+    acc.sumOutputTokens += Math.max(0, Math.round(telemetry.completionTokens))
+    acc.sumReasoningTokens += Math.max(0, Math.round(telemetry.reasoningTokens))
+    if (telemetry.promptTokens > 0) acc.promptTokens = telemetry.promptTokens
+    if (telemetry.cachedTokens > 0) acc.cachedTokens = telemetry.cachedTokens
+    if (telemetry.dsparkActive) acc.dsparkActive = true
+    if (telemetry.avgAccept !== undefined) acc.avgAccept = telemetry.avgAccept
+    if (telemetry.modelId && telemetry.modelId.trim().length > 0) {
+      acc.model = telemetry.modelId.trim()
+    }
+  }
+
+  private recordTurnDeltaTiming(sessionId: string): void {
+    const sid = sessionId || this.activeSessionId || ""
+    if (!sid) return
+    const acc = this.turnPerfBySession.get(sid)
+    if (!acc) return
+    const now = performance.now()
+    if (acc.firstDeltaPerfMs === null) acc.firstDeltaPerfMs = now
+    acc.lastDeltaPerfMs = now
+    acc.deltaChunks += 1
+  }
+
+  private finalizeTurnStats(sessionId: string): EngineTurnStats | undefined {
+    const sid = sessionId || this.activeSessionId || ""
+    if (!sid) return undefined
+    const acc = this.turnPerfBySession.get(sid)
+    this.turnPerfBySession.delete(sid)
+    if (!acc) return undefined
+
+    const model = this.sessionModel.get(sid) ?? acc.model ?? this.selectedModel
+    if (acc.llmCalls > 0) {
+      const outputTokens =
+        acc.sumOutputTokens > 0
+          ? acc.sumOutputTokens
+          : acc.usageOutputTokens + acc.usageReasoningTokens > 0
+            ? acc.usageOutputTokens + acc.usageReasoningTokens
+            : acc.deltaChunks
+      const ttftMs =
+        acc.firstTtftMs > 0
+          ? acc.firstTtftMs
+          : acc.firstDeltaPerfMs !== null
+            ? Math.max(0, Math.round(acc.firstDeltaPerfMs - acc.startPerfMs))
+            : 0
+      const decodeMs = Math.max(1, Math.round(acc.sumDecodeMs))
+      if (outputTokens <= 0 && ttftMs <= 0) return undefined
+      const tokPerSec =
+        outputTokens > 0
+          ? acc.llmCalls === 1 && outputTokens > 1 && decodeMs >= 5
+            ? Math.round(((outputTokens - 1) / (decodeMs / 1000)) * 10) / 10
+            : Math.round((outputTokens / (decodeMs / 1000)) * 10) / 10
+          : 0
+      const promptTokens = acc.promptTokens > 0 ? acc.promptTokens : acc.usagePromptTokens
+      const cachedTokens = acc.cachedTokens > 0 ? acc.cachedTokens : acc.usageCachedTokens
+      const reasoningTokens =
+        acc.sumReasoningTokens > 0 ? acc.sumReasoningTokens : acc.usageReasoningTokens
+      return {
+        model,
+        ttftMs,
+        decodeMs,
+        outputTokens,
+        tokPerSec,
+        ...(reasoningTokens > 0 ? { reasoningTokens } : {}),
+        ...(promptTokens > 0 ? { promptTokens } : {}),
+        ...(cachedTokens > 0 ? { cachedTokens } : {}),
+        ...(acc.dsparkActive ? { dsparkActive: true } : {}),
+        ...(acc.avgAccept !== undefined ? { avgAccept: acc.avgAccept } : {})
+      }
+    }
+
+    if (acc.firstDeltaPerfMs !== null) {
+      const now = performance.now()
+      const ttftMs = Math.max(0, Math.round(acc.firstDeltaPerfMs - acc.startPerfMs))
+      const rawDecode = Math.max(0, (acc.lastDeltaPerfMs ?? now) - acc.firstDeltaPerfMs)
+      const decodeMs = Math.max(1, Math.round(rawDecode > 0 ? rawDecode : now - acc.startPerfMs))
+      const outputTokens =
+        acc.usageOutputTokens + acc.usageReasoningTokens > 0
+          ? acc.usageOutputTokens + acc.usageReasoningTokens
+          : acc.deltaChunks
+      const tokPerSec =
+        outputTokens > 1 && rawDecode >= 5
+          ? Math.round(((outputTokens - 1) / (rawDecode / 1000)) * 10) / 10
+          : outputTokens > 0
+            ? Math.round((outputTokens / (decodeMs / 1000)) * 10) / 10
+            : 0
+      return {
+        model,
+        ttftMs,
+        decodeMs,
+        outputTokens,
+        tokPerSec,
+        ...(acc.usageReasoningTokens > 0 ? { reasoningTokens: acc.usageReasoningTokens } : {}),
+        ...(acc.usagePromptTokens > 0 ? { promptTokens: acc.usagePromptTokens } : {}),
+        ...(acc.usageCachedTokens > 0 ? { cachedTokens: acc.usageCachedTokens } : {})
+      }
+    }
+
+    return undefined
   }
 
   private markTurnInactive(sessionId: string): void {
@@ -2666,6 +2864,7 @@ export class OpenAgentsEngine {
         const delta = typeof data["delta"] === "string" ? data["delta"] : ""
         if (delta.length > 0) {
           ensureActiveTurnStarted()
+          this.recordTurnDeltaTiming(sessionID)
           this.emit({ kind: "thought", text: delta, ...convField })
         }
         break
@@ -2675,6 +2874,7 @@ export class OpenAgentsEngine {
         const delta = typeof data["delta"] === "string" ? data["delta"] : ""
         if (delta.length > 0) {
           ensureActiveTurnStarted()
+          this.recordTurnDeltaTiming(sessionID)
           this.emit({ kind: "reply", text: delta, ...convField })
         }
         break
@@ -3063,6 +3263,13 @@ export class OpenAgentsEngine {
         const baseCacheWrite = sameSession ? this.usage.cacheWriteTokens : 0
         const baseCost = sameSession ? this.usage.costUsd : 0
         if (event.type === "session.usage.recorded") {
+          const turnAcc = this.turnPerfBySession.get(nextSessionId)
+          if (turnAcc) {
+            turnAcc.usageOutputTokens += output
+            turnAcc.usageReasoningTokens += reasoning
+            if (input > 0) turnAcc.usagePromptTokens = input
+            if (cacheRead > 0) turnAcc.usageCachedTokens = cacheRead
+          }
           this.usage = {
             sessionId: nextSessionId,
             model: usageModel,
@@ -3091,9 +3298,16 @@ export class OpenAgentsEngine {
 
       case "session.execution.succeeded": {
         this.emitFireLoopSummaryReplyOnce(sessionID, convField)
+        const stats = this.finalizeTurnStats(sessionID)
         this.markTurnInactive(sessionID)
         this.emitPipelineTelemetry(sessionID)
-        this.emit({ kind: "ended", ending: "finished", text: "", ...convField })
+        this.emit({
+          kind: "ended",
+          ending: "finished",
+          text: "",
+          ...(stats !== undefined ? { stats } : {}),
+          ...convField
+        })
         this.resolveTurnDone(sessionID)
         break
       }
@@ -3101,9 +3315,16 @@ export class OpenAgentsEngine {
       case "session.execution.interrupted": {
         const haltSummary = this.fireLoopHaltSummaryBySession.get(sessionID) ?? ""
         this.emitFireLoopSummaryReplyOnce(sessionID, convField)
+        const stats = this.finalizeTurnStats(sessionID)
         this.markTurnInactive(sessionID)
         this.emitPipelineTelemetry(sessionID)
-        this.emit({ kind: "ended", ending: "interrupted", text: haltSummary, ...convField })
+        this.emit({
+          kind: "ended",
+          ending: "interrupted",
+          text: haltSummary,
+          ...(stats !== undefined ? { stats } : {}),
+          ...convField
+        })
         this.resolveTurnDone(sessionID)
         break
       }
@@ -3119,16 +3340,25 @@ export class OpenAgentsEngine {
         )
         const providerLabel =
           activeRef.providerID === PSIONIC_PROVIDER_ID
-            ? "Psionic Local"
+            ? isPsionicErgoModelId(String(activeRef.id))
+              ? "Psionic Ergo 1.1T"
+              : "Psionic Local"
             : `${activeRef.providerID}/${activeRef.id}`
         const message =
           typeof errObj?.["message"] === "string" && errObj["message"].trim().length > 0
             ? errObj["message"].trim()
             : `${providerLabel} request failed.`
         this.emitFireLoopSummaryReplyOnce(sessionID, convField)
+        const stats = this.finalizeTurnStats(sessionID)
         this.markTurnInactive(sessionID)
         this.emitPipelineTelemetry(sessionID)
-        this.emit({ kind: "ended", ending: "error", text: message, ...convField })
+        this.emit({
+          kind: "ended",
+          ending: "error",
+          text: message,
+          ...(stats !== undefined ? { stats } : {}),
+          ...convField
+        })
         this.resolveTurnDone(sessionID)
         break
       }

@@ -19,6 +19,10 @@ import {
   rewriteVertexThoughtJsonPayload
 } from "../shared/vertex-thoughts.ts"
 import { isTransientNeonError } from "./oaHarnessCore.ts"
+import {
+  wrapPsionicResponseForTelemetry,
+  type PsionicTurnTelemetry
+} from "./psionicProviderPlugin.ts"
 
 export const OPENAGENTS_PROVIDER_ID = "openagents"
 export const DEFAULT_NEON_MODEL_ID = "google/gemini-4-neon"
@@ -91,6 +95,8 @@ export interface NeonProviderPluginOptions {
    * is disabled (default: true when used standalone; `OpenAgentsEngine` sets false when harness is enabled).
    */
   readonly includeDefaultSystemNotice?: boolean | undefined
+  /** Optional per-request HTTP TTFT/decode telemetry listener for message footers & diagnostics. */
+  readonly onTelemetry?: ((telemetry: PsionicTurnTelemetry) => void) | undefined
 }
 
 export const resolveInferenceEndpointUrl = (
@@ -188,6 +194,10 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
         }
 
         const outgoingJsonBodies = new WeakMap<Request, string>()
+        const requestTimingMeta = new WeakMap<
+          Request,
+          { readonly startPerfMs: number; readonly modelId?: string | undefined; readonly sessionId?: string | undefined }
+        >()
 
         yield* ctx.session.hook(
           "http.request",
@@ -226,6 +236,7 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
                   ? undefined
                   : yield* Effect.promise(() => event.request.clone().text())
 
+              let requestedModelId: string | undefined
               // Always sanitize malformed/truncated inline media pre-flight across BOTH
               // direct Vertex AI (Cloud Sandbox) and /api/v1/inference (Desktop/Mobile/Web).
               // Direct Vertex endpoints also need `google.thinking_config` and stripped
@@ -235,6 +246,9 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
                   const parsed = JSON.parse(bodyText) as unknown
                   if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
                     const bodyObj = parsed as Record<string, unknown>
+                    if (typeof bodyObj["model"] === "string" && bodyObj["model"].trim().length > 0) {
+                      requestedModelId = bodyObj["model"].trim()
+                    }
                     let changed = false
                     if (isDirectVertexInferenceUrl(targetUrl)) {
                       applyVertexThinkingConfig(bodyObj, bodyObj)
@@ -304,6 +318,11 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
               if (bodyText !== undefined) {
                 outgoingJsonBodies.set(nextRequest, bodyText)
               }
+              requestTimingMeta.set(nextRequest, {
+                startPerfMs: performance.now(),
+                ...(requestedModelId ? { modelId: requestedModelId } : {}),
+                ...(event.sessionID ? { sessionId: event.sessionID } : {})
+              })
               event.request = nextRequest
             }),
           { providerID: OPENAGENTS_PROVIDER_ID }
@@ -392,17 +411,37 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
                 }
               }
 
-              if (!event.response.ok || !isDirectVertexInferenceUrl(event.request.url)) return
+              if (!event.response.ok) return
+              const timingMeta = requestTimingMeta.get(event.request)
+              const wrapForTelemetry = (resp: Response): Response => {
+                if (!options.onTelemetry || !resp.ok || !resp.body) return resp
+                return wrapPsionicResponseForTelemetry(resp, {
+                  startPerfMs: timingMeta?.startPerfMs ?? performance.now(),
+                  isDsparkActive: () => false,
+                  onTelemetry: options.onTelemetry,
+                  emitInitialPrefill: false,
+                  emitFallbackWithoutUsage: true,
+                  ...(timingMeta?.modelId ? { modelId: timingMeta.modelId } : {}),
+                  ...(timingMeta?.sessionId ? { sessionId: timingMeta.sessionId } : {})
+                })
+              }
+
+              if (!isDirectVertexInferenceUrl(event.request.url)) {
+                event.response = wrapForTelemetry(event.response)
+                return
+              }
               const contentType = (event.response.headers.get("content-type") ?? "").toLowerCase()
               if (contentType.includes("text/event-stream") && event.response.body) {
                 const transformed = event.response.body.pipeThrough(
                   createVertexThoughtSseTransformStream()
                 )
-                event.response = new Response(transformed, {
-                  status: event.response.status,
-                  statusText: event.response.statusText,
-                  headers: event.response.headers
-                })
+                event.response = wrapForTelemetry(
+                  new Response(transformed, {
+                    status: event.response.status,
+                    statusText: event.response.statusText,
+                    headers: event.response.headers
+                  })
+                )
                 return
               }
               if (contentType.includes("application/json")) {
@@ -410,11 +449,13 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
                 const rewritten = rewriteVertexThoughtJsonPayload(raw)
                 const headers = new Headers(event.response.headers)
                 headers.delete("content-length")
-                event.response = new Response(rewritten, {
-                  status: event.response.status,
-                  statusText: event.response.statusText,
-                  headers
-                })
+                event.response = wrapForTelemetry(
+                  new Response(rewritten, {
+                    status: event.response.status,
+                    statusText: event.response.statusText,
+                    headers
+                  })
+                )
               }
             }),
           { providerID: OPENAGENTS_PROVIDER_ID }

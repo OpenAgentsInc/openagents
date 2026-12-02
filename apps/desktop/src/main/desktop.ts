@@ -6,11 +6,16 @@ import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import {
+  DEFAULT_ERGO_CONTEXT_TOKENS,
+  DEFAULT_ERGO_OUTPUT_TOKENS,
   DEFAULT_PSIONIC_MODEL_ID,
   OPENAGENTS_NEON_MODELS,
   OpenAgentsEngine,
+  PSIONIC_ERGO_MODEL_ID,
   PSIONIC_PROVIDER_ID,
+  isPsionicErgoModelId,
   parseModelRef,
+  resolvePsionicErgoHealthUrl,
   type EngineImageAttachment,
   type PsionicTurnTelemetry
 } from "../../../../web/src/opencode/index.ts"
@@ -26,6 +31,7 @@ import {
   type DesktopIdeInvokeRequest,
   type DesktopInitialState,
   type DesktopModelOption,
+  type ErgoEndpointStatus,
   type InferenceViewerAccent,
   type InferenceViewerMode,
   type InferenceViewerPrefs,
@@ -128,6 +134,8 @@ import { DesktopWindowRegistry } from "./windows/registry.ts"
 import { isTrustedIpcSender, type IpcSenderEventLike } from "./windows/scheme.ts"
 
 export const LOCAL_MODEL_OPTION_ID = `${PSIONIC_PROVIDER_ID}/${DEFAULT_PSIONIC_MODEL_ID}`
+export const ERGO_MODEL_OPTION_ID = `${PSIONIC_PROVIDER_ID}/${PSIONIC_ERGO_MODEL_ID}`
+const ERGO_API_KEY_SECRET_NAME = "psionic.ergo.apiKey"
 
 const ALLOWED_IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"])
 
@@ -157,12 +165,18 @@ function sanitizeImageAttachments(raw: unknown): ReadonlyArray<EngineImageAttach
   return out
 }
 
+export function isErgoModelSelection(modelId: string): boolean {
+  const ref = parseModelRef(modelId)
+  return ref.providerID === PSIONIC_PROVIDER_ID && isPsionicErgoModelId(String(ref.id))
+}
+
 export function isLocalModelSelection(modelId: string): boolean {
-  return parseModelRef(modelId).providerID === PSIONIC_PROVIDER_ID
+  const ref = parseModelRef(modelId)
+  return ref.providerID === PSIONIC_PROVIDER_ID && !isPsionicErgoModelId(String(ref.id))
 }
 
 export function shouldBypassCloudAuthForSubmit(selectedModel: string): boolean {
-  return isLocalModelSelection(selectedModel)
+  return isLocalModelSelection(selectedModel) || isErgoModelSelection(selectedModel)
 }
 
 export function shouldEnterOfflineLocalOnlyMode(input: {
@@ -171,11 +185,145 @@ export function shouldEnterOfflineLocalOnlyMode(input: {
   readonly hasInstalledLocalWeights: boolean
 }): boolean {
   if (!input.offline) return false
-  return input.hasInstalledLocalWeights || isLocalModelSelection(input.selectedModel)
+  return (
+    input.hasInstalledLocalWeights ||
+    isLocalModelSelection(input.selectedModel) ||
+    isErgoModelSelection(input.selectedModel)
+  )
+}
+
+export function resolveEffectiveErgoEndpointUrl(prefs: DesktopPrefs): string {
+  return prefs.ergoEndpointUrl.trim() || process.env["OA_PSIONIC_ERGO_URL"]?.trim() || ""
+}
+
+export function makeDefaultErgoEndpointStatus(
+  url: string,
+  hasApiKey: boolean
+): ErgoEndpointStatus {
+  const trimmed = url.trim()
+  return {
+    url: trimmed,
+    configured: trimmed.length > 0,
+    reachable: false,
+    model: null,
+    backend: null,
+    gpus: null,
+    specK: null,
+    maxCtx: null,
+    latencyMs: null,
+    error: null,
+    hasApiKey,
+    checkedAtMs: 0
+  }
+}
+
+export async function probeErgoEndpoint(
+  rawUrl: string,
+  opts?: { readonly apiKey?: string | null | undefined; readonly hasApiKey?: boolean | undefined }
+): Promise<ErgoEndpointStatus> {
+  const trimmed = rawUrl.trim()
+  const hasApiKey = Boolean(opts?.hasApiKey ?? (opts?.apiKey && opts.apiKey.trim().length > 0))
+  const checkedAtMs = Date.now()
+  if (trimmed.length === 0) {
+    return makeDefaultErgoEndpointStatus("", hasApiKey)
+  }
+  let healthUrl: string
+  try {
+    healthUrl = resolvePsionicErgoHealthUrl(trimmed)
+  } catch (err) {
+    return {
+      url: trimmed,
+      configured: true,
+      reachable: false,
+      model: null,
+      backend: null,
+      gpus: null,
+      specK: null,
+      maxCtx: null,
+      latencyMs: null,
+      error: err instanceof Error ? err.message : String(err),
+      hasApiKey,
+      checkedAtMs
+    }
+  }
+  const t0 = performance.now()
+  try {
+    const headers: Record<string, string> = { accept: "application/json" }
+    const key = opts?.apiKey?.trim() ?? ""
+    if (key.length > 0) {
+      headers["authorization"] = key.toLowerCase().startsWith("bearer ") ? key : `Bearer ${key}`
+    }
+    const resp = await fetch(healthUrl, {
+      method: "GET",
+      headers,
+      signal: AbortSignal.timeout(2500)
+    })
+    const latencyMs = Math.max(1, Math.round(performance.now() - t0))
+    if (!resp.ok) {
+      return {
+        url: trimmed,
+        configured: true,
+        reachable: false,
+        model: null,
+        backend: null,
+        gpus: null,
+        specK: null,
+        maxCtx: null,
+        latencyMs,
+        error: `HTTP ${resp.status} from ${healthUrl}`,
+        hasApiKey,
+        checkedAtMs
+      }
+    }
+    let body: Record<string, unknown> = {}
+    try {
+      const parsed = (await resp.json()) as unknown
+      if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+        body = parsed as Record<string, unknown>
+      }
+    } catch {
+      // Allow non-JSON 200 OK health responses.
+    }
+    const numOrNull = (v: unknown): number | null =>
+      typeof v === "number" && Number.isFinite(v) ? v : null
+    const strOrNull = (v: unknown): string | null =>
+      typeof v === "string" && v.trim().length > 0 ? v.trim() : null
+    return {
+      url: trimmed,
+      configured: true,
+      reachable: body["ok"] !== false,
+      model: strOrNull(body["model"]) ?? PSIONIC_ERGO_MODEL_ID,
+      backend: strOrNull(body["backend"]),
+      gpus: numOrNull(body["gpus"]),
+      specK: numOrNull(body["spec_k"] ?? body["specK"]),
+      maxCtx: numOrNull(body["max_ctx"] ?? body["maxCtx"]),
+      latencyMs,
+      error: null,
+      hasApiKey,
+      checkedAtMs
+    }
+  } catch (err) {
+    const latencyMs = Math.max(1, Math.round(performance.now() - t0))
+    return {
+      url: trimmed,
+      configured: true,
+      reachable: false,
+      model: null,
+      backend: null,
+      gpus: null,
+      specK: null,
+      maxCtx: null,
+      latencyMs,
+      error: err instanceof Error ? err.message : String(err),
+      hasApiKey,
+      checkedAtMs
+    }
+  }
 }
 
 export function buildDesktopModelsList(
-  localSnapshot: LocalModelSnapshot | null
+  localSnapshot: LocalModelSnapshot | null,
+  ergoStatus?: ErgoEndpointStatus | null
 ): ReadonlyArray<DesktopModelOption> {
   const cloud: Array<DesktopModelOption> = OPENAGENTS_NEON_MODELS.map((m) => ({
     id: m.id,
@@ -201,6 +349,18 @@ export function buildDesktopModelsList(
     outputLimit: Math.min(8192, Math.floor(activeCtx / 4)),
     local: true,
     ready
+  })
+  const ergoCtx =
+    ergoStatus?.maxCtx && ergoStatus.maxCtx >= 4096
+      ? ergoStatus.maxCtx
+      : DEFAULT_ERGO_CONTEXT_TOKENS
+  cloud.push({
+    id: ERGO_MODEL_OPTION_ID,
+    name: "Amazon Ergo 1.1T (Psionic)",
+    contextLimit: ergoCtx,
+    outputLimit: Math.min(DEFAULT_ERGO_OUTPUT_TOKENS, Math.floor(ergoCtx / 2)),
+    local: false,
+    ready: Boolean(ergoStatus?.reachable)
   })
   return cloud
 }
@@ -1725,6 +1885,7 @@ interface DesktopRuntime {
   readonly inferenceViewer: InferenceViewerController
   readonly engine: OpenAgentsEngine
   prefs: DesktopPrefs
+  ergoStatus: ErgoEndpointStatus
   authVerified: boolean
   localOnlyMode: boolean
   authCheckInFlight: boolean
@@ -1949,6 +2110,12 @@ function ensureRuntime(): DesktopRuntime {
       getReasoningEffort: () => getCurrentPrefs().localModelReasoningEffort,
       getModelDisplayName: () => localModels.getModelDisplayName(),
       isDsparkActive: () => localModels.isDsparkActive(),
+      resolveErgoServerBaseUrl: () => resolveEffectiveErgoEndpointUrl(getCurrentPrefs()),
+      getErgoApiKey: () =>
+        store.getSecret(ERGO_API_KEY_SECRET_NAME, safeStorage) ??
+        process.env["OA_PSIONIC_ERGO_API_KEY"] ??
+        null,
+      getErgoContextLimit: () => rt?.ergoStatus.maxCtx ?? DEFAULT_ERGO_CONTEXT_TOKENS,
       onStreamTick: (tick) => {
         inferenceTelemetryHub.ingestStreamTick(tick)
       },
@@ -2087,6 +2254,11 @@ function ensureRuntime(): DesktopRuntime {
     inferenceViewer,
     engine,
     prefs: initialPrefs,
+    ergoStatus: makeDefaultErgoEndpointStatus(
+      resolveEffectiveErgoEndpointUrl(initialPrefs),
+      store.hasSecret(ERGO_API_KEY_SECRET_NAME) ||
+        Boolean(process.env["OA_PSIONIC_ERGO_API_KEY"]?.trim())
+    ),
     authVerified: false,
     localOnlyMode: initialPrefs.localOnlyMode,
     authCheckInFlight: false,
@@ -2462,19 +2634,37 @@ export async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Rec
 
   switch (method) {
     case "ideGetState": {
-      const [git, worktreeInfo, localModel] = await Promise.all([
+      const ergoUrl = resolveEffectiveErgoEndpointUrl(rt.prefs)
+      const ergoKey =
+        rt.store.getSecret(ERGO_API_KEY_SECRET_NAME, safeStorage) ??
+        process.env["OA_PSIONIC_ERGO_API_KEY"] ??
+        null
+      const [git, worktreeInfo, localModel, ergoStatus] = await Promise.all([
         refreshGitStatusAndPush(),
         listGitWorktreesAndBranches(rt.activeCwd),
-        rt.localModels.getSnapshotAsync()
+        rt.localModels.getSnapshotAsync(),
+        ergoUrl.length > 0
+          ? probeErgoEndpoint(ergoUrl, {
+              apiKey: ergoKey,
+              hasApiKey: Boolean(ergoKey && ergoKey.trim().length > 0)
+            })
+          : Promise.resolve(
+              makeDefaultErgoEndpointStatus(
+                "",
+                Boolean(ergoKey && ergoKey.trim().length > 0)
+              )
+            )
       ])
+      rt.ergoStatus = ergoStatus
       return {
         platform: "electron",
         cwd: rt.activeCwd,
         recentCwds: rt.recentCwds,
         prefs: rt.prefs,
+        ergoStatus,
         inferenceViewer: rt.inferenceViewer.getPrefs(),
         inferenceHudPoppedOut: rt.inferenceViewer.isPoppedOut(),
-        models: buildDesktopModelsList(localModel),
+        models: buildDesktopModelsList(localModel, ergoStatus),
         localModel,
         git,
         worktrees: worktreeInfo.worktrees,
@@ -2501,6 +2691,57 @@ export async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Rec
       }
     }
 
+    case "ergoGetStatus": {
+      const ergoUrl = resolveEffectiveErgoEndpointUrl(rt.prefs)
+      const ergoKey =
+        rt.store.getSecret(ERGO_API_KEY_SECRET_NAME, safeStorage) ??
+        process.env["OA_PSIONIC_ERGO_API_KEY"] ??
+        null
+      const status = await probeErgoEndpoint(ergoUrl, {
+        apiKey: ergoKey,
+        hasApiKey: Boolean(ergoKey && ergoKey.trim().length > 0)
+      })
+      rt.ergoStatus = status
+      pushIdeEventToWeb({
+        kind: "ergo_status",
+        ergoStatus: status,
+        models: buildDesktopModelsList(rt.localModels.buildSnapshot(), status)
+      })
+      return { ok: true, ergoStatus: status }
+    }
+
+    case "ergoSetEndpoint": {
+      const nextUrl = typeof params["url"] === "string" ? params["url"].trim() : rt.prefs.ergoEndpointUrl
+      if (typeof params["apiKey"] === "string") {
+        const trimmedKey = params["apiKey"].trim()
+        if (trimmedKey.length > 0) {
+          rt.store.setSecret(ERGO_API_KEY_SECRET_NAME, trimmedKey, safeStorage)
+        } else {
+          rt.store.deleteSecret(ERGO_API_KEY_SECRET_NAME)
+        }
+      }
+      rt.prefs = rt.store.savePrefs({ ergoEndpointUrl: nextUrl })
+      const effectiveUrl = resolveEffectiveErgoEndpointUrl(rt.prefs)
+      const ergoKey =
+        rt.store.getSecret(ERGO_API_KEY_SECRET_NAME, safeStorage) ??
+        process.env["OA_PSIONIC_ERGO_API_KEY"] ??
+        null
+      const status = await probeErgoEndpoint(effectiveUrl, {
+        apiKey: ergoKey,
+        hasApiKey: Boolean(ergoKey && ergoKey.trim().length > 0)
+      })
+      rt.ergoStatus = status
+      const models = buildDesktopModelsList(rt.localModels.buildSnapshot(), status)
+      pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
+      pushIdeEventToWeb({ kind: "ergo_status", ergoStatus: status, models })
+      return {
+        ok: true,
+        prefs: rt.prefs,
+        ergoStatus: status,
+        models
+      }
+    }
+
     case "ideSetPrefs":
     case "ideSetPreferences": {
       const prevPrefs = rt.prefs
@@ -2508,6 +2749,9 @@ export async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Rec
       const patch: Partial<DesktopPrefs> = {
         ...(typeof params["selectedModel"] === "string"
           ? { selectedModel: params["selectedModel"] }
+          : {}),
+        ...(typeof params["ergoEndpointUrl"] === "string"
+          ? { ergoEndpointUrl: params["ergoEndpointUrl"] }
           : {}),
         ...(typeof params["panelOpen"] === "boolean"
           ? { panelOpen: params["panelOpen"] }

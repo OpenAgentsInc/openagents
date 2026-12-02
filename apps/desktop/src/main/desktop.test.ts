@@ -88,6 +88,7 @@ import {
 import { app, session, type BrowserWindow } from "electron"
 import { BareAuthManager, type BareAuthSession } from "./auth.ts"
 import {
+  ERGO_MODEL_OPTION_ID,
   LOCAL_MODEL_OPTION_ID,
   buildDesktopModelsList,
   buildDiagnosticsInferenceTraceSidecar,
@@ -97,7 +98,9 @@ import {
   createTrustedIpcHandlers,
   createWorkingDirectorySwitcher,
   evaluatePackagedPsionicSmoke,
+  isErgoModelSelection,
   isLocalModelSelection,
+  probeErgoEndpoint,
   shouldBypassCloudAuthForSubmit,
   shouldEnterOfflineLocalOnlyMode
 } from "./desktop.ts"
@@ -3691,5 +3694,65 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
     const componentsCss = fs.readFileSync(componentsCssPath, "utf8")
     expect(componentsCss).toContain(".oa-positioner")
     expect(componentsCss).toContain("-webkit-app-region: no-drag")
+  })
+
+  it("wires psionic/ergo-1.1t into Desktop models, bypasses cloud auth without triggering Inkling local prewarm, persists ergoEndpointUrl, and probes live /health", async () => {
+    expect(isErgoModelSelection(ERGO_MODEL_OPTION_ID)).toBe(true)
+    expect(isLocalModelSelection(ERGO_MODEL_OPTION_ID)).toBe(false)
+    expect(shouldBypassCloudAuthForSubmit(ERGO_MODEL_OPTION_ID)).toBe(true)
+
+    const server = http.createServer((req, res) => {
+      if (req.url === "/health") {
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(
+          JSON.stringify({
+            ok: true,
+            model: "ergo-1.1t",
+            backend: "psionic-cuda-tp16-dspark",
+            gpus: 16,
+            spec_k: 7,
+            max_ctx: 32768
+          })
+        )
+        return
+      }
+      res.writeHead(404)
+      res.end()
+    })
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+    const addr = server.address() as net.AddressInfo
+    const endpointUrl = `http://127.0.0.1:${addr.port}/v1`
+
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-desktop-ergo-"))
+    try {
+      const status = await probeErgoEndpoint(endpointUrl)
+      expect(status.configured).toBe(true)
+      expect(status.reachable).toBe(true)
+      expect(status.model).toBe("ergo-1.1t")
+      expect(status.backend).toBe("psionic-cuda-tp16-dspark")
+      expect(status.gpus).toBe(16)
+      expect(status.specK).toBe(7)
+      expect(status.maxCtx).toBe(32768)
+
+      const models = buildDesktopModelsList(null, status)
+      const ergoOpt = models.find((m) => m.id === ERGO_MODEL_OPTION_ID)
+      expect(ergoOpt).toBeDefined()
+      expect(ergoOpt?.ready).toBe(true)
+      expect(ergoOpt?.contextLimit).toBe(32768)
+
+      const dbPath = path.join(tmp, "desktop.sqlite")
+      const store1 = createDesktopStore(dbPath)
+      expect(store1.getPrefs().ergoEndpointUrl).toBe("")
+      store1.savePrefs({ ergoEndpointUrl: endpointUrl, selectedModel: ERGO_MODEL_OPTION_ID })
+      store1.close()
+
+      const store2 = createDesktopStore(dbPath)
+      expect(store2.getPrefs().ergoEndpointUrl).toBe(endpointUrl)
+      expect(store2.getPrefs().selectedModel).toBe(ERGO_MODEL_OPTION_ID)
+      store2.close()
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
   })
 })

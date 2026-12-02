@@ -328,6 +328,24 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-bare-header {
   word-break: break-word;
 }
 
+.oa-bare-msg-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  padding-top: 2px;
+  color: var(--color-text-tertiary);
+}
+
+.oa-bare-msg-metrics {
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--color-text-tertiary);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.005em;
+  user-select: text;
+}
+
 .oa-bare-composer-wrap {
   width: 100%;
   display: flex;

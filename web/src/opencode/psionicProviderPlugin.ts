@@ -25,9 +25,23 @@ import {
 
 export const PSIONIC_PROVIDER_ID = "psionic"
 export const DEFAULT_PSIONIC_MODEL_ID = "inkling-2-mini"
+export const PSIONIC_ERGO_MODEL_ID = "ergo-1.1t"
+export const DEFAULT_ERGO_CONTEXT_TOKENS = 131_072
+export const DEFAULT_ERGO_OUTPUT_TOKENS = 16_384
+export const DEFAULT_ERGO_BASE_URL = "http://127.0.0.1:8091/v1"
+
+export const isPsionicErgoModelId = (rawModelId: string | undefined | null): boolean => {
+  const clean = (rawModelId ?? "").trim().toLowerCase()
+  return (
+    clean === PSIONIC_ERGO_MODEL_ID ||
+    clean === `${PSIONIC_PROVIDER_ID}/${PSIONIC_ERGO_MODEL_ID}` ||
+    clean === "amazon-fmr/ergo"
+  )
+}
 
 const PSIONIC_PLACEHOLDER_BASE_URL = "http://127.0.0.1:18794/v1"
 const PSIONIC_ATTACHMENT_OMITTED_TEXT = "[Attachment omitted: local Inkling 2 Mini is text-only]"
+const PSIONIC_ERGO_ATTACHMENT_OMITTED_TEXT = "[Attachment omitted: Amazon Ergo 1.1T is text-only]"
 const UNSUPPORTED_MEDIA_PART_TYPES = new Set([
   "image_url",
   "input_image",
@@ -49,6 +63,18 @@ export interface PsionicTurnTelemetry {
   readonly dsparkActive: boolean
   readonly costUsd: 0
   readonly atMs: number
+  readonly modelId?: string | undefined
+  readonly sessionId?: string | undefined
+  readonly avgAccept?: number | undefined
+}
+
+export interface PsionicServerMetrics {
+  readonly ttftMs?: number | undefined
+  readonly prefillMs?: number | undefined
+  readonly decodeMs?: number | undefined
+  readonly decodeTokPerSec?: number | undefined
+  readonly avgAccept?: number | undefined
+  readonly dsparkActive?: boolean | undefined
 }
 
 export interface PsionicRawUsage {
@@ -81,6 +107,11 @@ export interface PsionicProviderPluginOptions {
   readonly getReasoningEffort?: (() => "low" | "medium" | "high") | undefined
   readonly getModelDisplayName?: (() => string) | undefined
   readonly isDsparkActive?: (() => boolean) | undefined
+  /** Optional resolver for remote/tunneled Psionic Ergo 1.1T server URL (e.g. http://127.0.0.1:8091/v1). */
+  readonly resolveErgoServerBaseUrl?: (() => Promise<string> | string) | undefined
+  /** Optional Bearer API key for authenticated remote Psionic Ergo 1.1T endpoints. */
+  readonly getErgoApiKey?: (() => string | null | undefined) | undefined
+  readonly getErgoContextLimit?: (() => number) | undefined
   readonly onTelemetry?: ((telemetry: PsionicTurnTelemetry) => void) | undefined
   readonly onStreamTick?: ((tick: PsionicStreamTick) => void) | undefined
   /** Optional predicate signaling that the harness detected a repeat/loop on this session (`#14226`). Returns boolean or severity level `0 | 1 | 2`. */
@@ -131,6 +162,46 @@ export const extractPsionicUsageFromPayload = (payload: unknown): PsionicRawUsag
   }
 }
 
+export const extractPsionicServerMetricsFromPayload = (
+  payload: unknown
+): PsionicServerMetrics | null => {
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return null
+  const raw = (payload as Record<string, unknown>)["psionic_metrics"]
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
+  const m = raw as Record<string, unknown>
+  const finitePos = (v: unknown): number | undefined =>
+    typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined
+  const ttftMs = finitePos(m["ttft_ms"] ?? m["ttftMs"])
+  const prefillMs = finitePos(m["prefill_ms"] ?? m["prefillMs"])
+  const decodeMs = finitePos(m["decode_ms"] ?? m["decodeMs"])
+  const decodeTokPerSec = finitePos(m["decode_tok_s"] ?? m["decodeTokPerSec"])
+  const avgAccept = finitePos(m["avg_accept"] ?? m["avgAccept"])
+  const dsparkActive =
+    typeof m["dspark_active"] === "boolean"
+      ? m["dspark_active"]
+      : typeof m["dsparkActive"] === "boolean"
+        ? m["dsparkActive"]
+        : undefined
+  if (
+    ttftMs === undefined &&
+    prefillMs === undefined &&
+    decodeMs === undefined &&
+    decodeTokPerSec === undefined &&
+    avgAccept === undefined &&
+    dsparkActive === undefined
+  ) {
+    return null
+  }
+  return {
+    ...(ttftMs !== undefined ? { ttftMs } : {}),
+    ...(prefillMs !== undefined ? { prefillMs } : {}),
+    ...(decodeMs !== undefined ? { decodeMs } : {}),
+    ...(decodeTokPerSec !== undefined ? { decodeTokPerSec } : {}),
+    ...(avgAccept !== undefined ? { avgAccept } : {}),
+    ...(dsparkActive !== undefined ? { dsparkActive } : {})
+  }
+}
+
 export const computePsionicTurnTelemetry = (input: {
   readonly usage: PsionicRawUsage
   readonly startPerfMs: number
@@ -139,17 +210,27 @@ export const computePsionicTurnTelemetry = (input: {
   readonly endPerfMs: number
   readonly dsparkActive: boolean
   readonly atMs?: number | undefined
+  readonly serverMetrics?: PsionicServerMetrics | null | undefined
+  readonly modelId?: string | undefined
+  readonly sessionId?: string | undefined
 }): PsionicTurnTelemetry => {
+  const sm = input.serverMetrics ?? null
   const rawElapsed = Math.max(0, input.endPerfMs - input.startPerfMs)
   const elapsedMs = Math.max(1, Math.round(rawElapsed))
   const prefillMs =
     input.firstTokenPerfMs !== null
       ? Math.max(0, Math.round(input.firstTokenPerfMs - input.startPerfMs))
-      : 0
+      : sm?.ttftMs !== undefined
+        ? Math.round(sm.ttftMs)
+        : sm?.prefillMs !== undefined
+          ? Math.round(sm.prefillMs)
+          : 0
   const rawDecode =
     input.firstTokenPerfMs !== null
       ? Math.max(0, (input.lastTokenPerfMs ?? input.endPerfMs) - input.firstTokenPerfMs)
-      : rawElapsed
+      : sm?.decodeMs !== undefined && sm.decodeMs > 0
+        ? sm.decodeMs
+        : rawElapsed
   const decodeMs = Math.max(1, Math.round(rawDecode > 0 ? rawDecode : rawElapsed))
 
   let decodeTokPerSec = 0
@@ -157,10 +238,14 @@ export const computePsionicTurnTelemetry = (input: {
     if (input.firstTokenPerfMs !== null && rawDecode >= 5 && input.usage.completionTokens > 1) {
       decodeTokPerSec =
         Math.round(((input.usage.completionTokens - 1) / (rawDecode / 1000)) * 10) / 10
+    } else if (sm?.decodeTokPerSec !== undefined && sm.decodeTokPerSec > 0) {
+      decodeTokPerSec = Math.round(sm.decodeTokPerSec * 10) / 10
     } else {
       const denomSec = Math.max(0.001, rawElapsed / 1000)
       decodeTokPerSec = Math.round((input.usage.completionTokens / denomSec) * 10) / 10
     }
+  } else if (sm?.decodeTokPerSec !== undefined && sm.decodeTokPerSec > 0) {
+    decodeTokPerSec = Math.round(sm.decodeTokPerSec * 10) / 10
   }
 
   const cacheHitRate =
@@ -180,9 +265,12 @@ export const computePsionicTurnTelemetry = (input: {
     prefillMs,
     decodeMs,
     elapsedMs,
-    dsparkActive: input.dsparkActive,
+    dsparkActive: sm?.dsparkActive ?? input.dsparkActive,
     costUsd: 0,
-    atMs: input.atMs ?? Date.now()
+    atMs: input.atMs ?? Date.now(),
+    ...(input.modelId ? { modelId: input.modelId } : {}),
+    ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+    ...(sm?.avgAccept !== undefined ? { avgAccept: sm.avgAccept } : {})
   }
 }
 
@@ -268,6 +356,9 @@ export const wrapPsionicResponseForTelemetry = (
     readonly tickThrottleMs?: number | undefined
     readonly nowPerfMs?: (() => number) | undefined
     readonly emitInitialPrefill?: boolean | undefined
+    readonly emitFallbackWithoutUsage?: boolean | undefined
+    readonly modelId?: string | undefined
+    readonly sessionId?: string | undefined
   }
 ): Response => {
   if (!response.ok || !response.body) return response
@@ -283,6 +374,7 @@ export const wrapPsionicResponseForTelemetry = (
   let firstTokenPerfMs: number | null = null
   let lastTokenPerfMs: number | null = null
   let lastUsage: PsionicRawUsage | null = null
+  let lastServerMetrics: PsionicServerMetrics | null = null
   let reportedTelemetry = false
   let emittedIdleTick = false
 
@@ -379,20 +471,24 @@ export const wrapPsionicResponseForTelemetry = (
         completionTokensSoFar = Math.max(completionTokensSoFar, usage.completionTokens)
         reasoningTokensSoFar = Math.max(reasoningTokensSoFar, usage.reasoningTokens)
       }
+      const sm = extractPsionicServerMetricsFromPayload(parsed)
+      if (sm !== null) {
+        lastServerMetrics = sm
+      }
       const deltaInfo = extractSseGeneratedDelta(parsed)
       if (deltaInfo !== null) {
         const now = nowPerf()
         const prevTokenPerf = lastTokenPerfMs
         if (firstTokenPerfMs === null) firstTokenPerfMs = now
         lastTokenPerfMs = now
+        completionTokensSoFar += 1
+        if (deltaInfo.isReasoning) {
+          reasoningTokensSoFar += 1
+        }
 
         if (opts.onStreamTick) {
           if (prevTokenPerf !== null) {
             lastItlMs = Math.max(0, Math.round((now - prevTokenPerf) * 100) / 100)
-          }
-          completionTokensSoFar += 1
-          if (deltaInfo.isReasoning) {
-            reasoningTokensSoFar += 1
           }
           if (deltaInfo.preview.length > 0) {
             lastTokenPreview = truncateTokenPreview(deltaInfo.preview)
@@ -418,7 +514,7 @@ export const wrapPsionicResponseForTelemetry = (
               reasoningTokensSoFar,
               prefillMs: computePrefillMs(),
               lastTokenPreview,
-              dsparkActive: opts.isDsparkActive(),
+              dsparkActive: lastServerMetrics?.dsparkActive ?? opts.isDsparkActive(),
               atMs: Date.now()
             })
           }
@@ -430,15 +526,28 @@ export const wrapPsionicResponseForTelemetry = (
   }
 
   const emitOnce = () => {
-    if (!reportedTelemetry && lastUsage !== null && opts.onTelemetry) {
+    const effectiveUsage: PsionicRawUsage | null =
+      lastUsage ??
+      (opts.emitFallbackWithoutUsage && (completionTokensSoFar > 0 || lastServerMetrics !== null)
+        ? {
+            promptTokens: 0,
+            cachedTokens: 0,
+            completionTokens: completionTokensSoFar,
+            reasoningTokens: reasoningTokensSoFar
+          }
+        : null)
+    if (!reportedTelemetry && effectiveUsage !== null && opts.onTelemetry) {
       reportedTelemetry = true
       const telemetry = computePsionicTurnTelemetry({
-        usage: lastUsage,
+        usage: effectiveUsage,
         startPerfMs: opts.startPerfMs,
         firstTokenPerfMs,
         lastTokenPerfMs,
         endPerfMs: nowPerf(),
-        dsparkActive: opts.isDsparkActive()
+        dsparkActive: opts.isDsparkActive(),
+        serverMetrics: lastServerMetrics,
+        modelId: opts.modelId,
+        sessionId: opts.sessionId
       })
       try {
         opts.onTelemetry(telemetry)
@@ -469,6 +578,8 @@ export const wrapPsionicResponseForTelemetry = (
               const parsed = JSON.parse(full) as unknown
               const usage = extractPsionicUsageFromPayload(parsed)
               if (usage !== null) lastUsage = usage
+              const sm = extractPsionicServerMetricsFromPayload(parsed)
+              if (sm !== null) lastServerMetrics = sm
             } catch {
               // Ignore non-JSON body.
             }
@@ -538,6 +649,105 @@ export const resolvePsionicChatCompletionsUrl = (rawBaseUrl: string): string => 
     )
   }
   return trimmed.endsWith("/chat/completions") ? trimmed : `${trimmed}/chat/completions`
+}
+
+/**
+ * Validates and resolves a Psionic Ergo 1.1T server URL (loopback SSH tunnel, LAN/Tailscale HTTP,
+ * or remote HTTPS) into a `/v1/chat/completions` endpoint URL.
+ */
+export const resolvePsionicErgoChatCompletionsUrl = (rawBaseUrl: string): string => {
+  const trimmed = rawBaseUrl.trim().replace(/\/+$/, "")
+  if (trimmed.length === 0) {
+    throw new Error(
+      "Psionic Ergo 1.1T requires a configured server URL (e.g. http://127.0.0.1:8091/v1)."
+    )
+  }
+  let parsed: URL
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    throw new Error(`Invalid Psionic Ergo server URL: ${rawBaseUrl}`)
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(
+      `Psionic Ergo server URL must use http:// or https:// (got ${parsed.protocol}).`
+    )
+  }
+  const pathClean = parsed.pathname.replace(/\/+$/, "")
+  if (pathClean.endsWith("/chat/completions")) {
+    return `${parsed.origin}${pathClean}`
+  }
+  if (pathClean.endsWith("/v1")) {
+    return `${parsed.origin}${pathClean}/chat/completions`
+  }
+  if (pathClean.length === 0) {
+    return `${parsed.origin}/v1/chat/completions`
+  }
+  return `${parsed.origin}${pathClean}/chat/completions`
+}
+
+/**
+ * Resolves the `/health` probe URL for a configured Psionic Ergo 1.1T server URL.
+ */
+export const resolvePsionicErgoHealthUrl = (rawBaseUrl: string): string => {
+  const chatUrl = resolvePsionicErgoChatCompletionsUrl(rawBaseUrl)
+  const parsed = new URL(chatUrl)
+  const stripped = parsed.pathname
+    .replace(/\/v1\/chat\/completions$/, "")
+    .replace(/\/chat\/completions$/, "")
+    .replace(/\/+$/, "")
+  return `${parsed.origin}${stripped}/health`
+}
+
+export const normalizePsionicErgoRequestBody = (
+  bodyObj: Record<string, unknown>
+): Record<string, unknown> => {
+  const next: Record<string, unknown> = { ...bodyObj }
+  next["model"] = PSIONIC_ERGO_MODEL_ID
+  if (next["stream"] === true) {
+    const existingOpts =
+      typeof next["stream_options"] === "object" &&
+      next["stream_options"] !== null &&
+      !Array.isArray(next["stream_options"])
+        ? (next["stream_options"] as Record<string, unknown>)
+        : {}
+    if (existingOpts["include_usage"] !== true) {
+      next["stream_options"] = {
+        ...existingOpts,
+        include_usage: true
+      }
+    }
+  }
+  if (Array.isArray(next["messages"])) {
+    let messagesChanged = false
+    const sanitizedMessages = next["messages"].map((entry) => {
+      if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
+        return entry
+      }
+      const msg = entry as Record<string, unknown>
+      if (!Array.isArray(msg["content"])) {
+        return msg
+      }
+      let contentChanged = false
+      const sanitizedContent = msg["content"].map((part) => {
+        if (isUnsupportedMediaPart(part)) {
+          contentChanged = true
+          return {
+            type: "text",
+            text: PSIONIC_ERGO_ATTACHMENT_OMITTED_TEXT
+          }
+        }
+        return part
+      })
+      if (!contentChanged) return msg
+      messagesChanged = true
+      return { ...msg, content: sanitizedContent }
+    })
+    if (messagesChanged) {
+      next["messages"] = sanitizedMessages
+    }
+  }
+  return next
 }
 
 const isUnsupportedMediaPart = (part: unknown): boolean => {
@@ -681,8 +891,14 @@ export const createPsionicProviderPlugin = (
       Effect.gen(function* () {
         const providerID = Provider.ID.make(PSIONIC_PROVIDER_ID)
         const modelID = Model.ID.make(DEFAULT_PSIONIC_MODEL_ID)
+        const ergoModelID = Model.ID.make(PSIONIC_ERGO_MODEL_ID)
         const requestStartPerf = new WeakMap<Request, number>()
+        const requestMeta = new WeakMap<
+          Request,
+          { readonly isErgo: boolean; readonly modelId: string; readonly sessionId?: string | undefined }
+        >()
         const prefillEmittedRequests = new WeakSet<Request>()
+        const lastRequestWasErgoBySession = new Map<string, boolean>()
 
         yield* ctx.provider.transform((editor) => {
           const contextLimit = Math.max(1024, Math.floor(options.getContextLimit()))
@@ -718,10 +934,46 @@ export const createPsionicProviderPlugin = (
             ]
           }
 
+          const rawErgoCtx = options.getErgoContextLimit?.()
+          const ergoContextLimit =
+            typeof rawErgoCtx === "number" && Number.isFinite(rawErgoCtx) && rawErgoCtx >= 4096
+              ? Math.floor(rawErgoCtx)
+              : DEFAULT_ERGO_CONTEXT_TOKENS
+          const ergoBase = Model.Info.default(providerID, ergoModelID)
+          const ergoModel: Model.Info = {
+            ...ergoBase,
+            name: "Amazon Ergo 1.1T (Psionic)",
+            enabled: true,
+            capabilities: {
+              ...ergoBase.capabilities,
+              tools: true,
+              temperature: true,
+              input: ["text"],
+              output: ["text"]
+            },
+            compatibility: {
+              reasoningField: "reasoning_content"
+            },
+            limit: {
+              context: ergoContextLimit,
+              output: Math.min(DEFAULT_ERGO_OUTPUT_TOKENS, Math.floor(ergoContextLimit / 2))
+            },
+            cost: [
+              {
+                input: Money.USDPerMillionTokens.zero,
+                output: Money.USDPerMillionTokens.zero,
+                cache: {
+                  read: Money.USDPerMillionTokens.zero,
+                  write: Money.USDPerMillionTokens.zero
+                }
+              }
+            ]
+          }
+
           editor.add({
             info: {
               ...Provider.Info.empty(providerID),
-              name: "Psionic Local",
+              name: "Psionic",
               activation: "enabled",
               package: "@opencode/ai/providers/openai-compatible",
               settings: {
@@ -729,7 +981,7 @@ export const createPsionicProviderPlugin = (
                 apiKey: "psionic-local"
               }
             },
-            models: [model]
+            models: [model, ergoModel]
           })
         })
 
@@ -737,38 +989,70 @@ export const createPsionicProviderPlugin = (
           "http.request",
           (event) =>
             Effect.gen(function* () {
-              const liveBaseUrl = yield* Effect.promise(() => options.ensureServerBaseUrl())
-              const targetUrl = resolvePsionicChatCompletionsUrl(liveBaseUrl)
-
-              const headers = new Headers(event.request.headers)
-              headers.delete("authorization")
-              headers.delete("content-length")
-              headers.set("x-openagents-client", "opencode-v2-effect")
-
               let bodyText =
                 event.request.method === "GET" || event.request.method === "HEAD"
                   ? undefined
                   : yield* Effect.promise(() => event.request.clone().text())
 
+              let parsedBody: Record<string, unknown> | null = null
               if (bodyText !== undefined) {
                 try {
                   const parsed = JSON.parse(bodyText) as unknown
                   if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-                    const rawBump = options.shouldBumpSampling?.(event.sessionID)
-                    const repeatBump: boolean | 0 | 1 | 2 =
-                      rawBump === true || rawBump === 1 || rawBump === 2 ? rawBump : 0
-                    const normalized = normalizePsionicRequestBody(
-                      parsed as Record<string, unknown>,
-                      {
-                        reasoningEffort: options.getReasoningEffort?.() ?? "medium",
-                        deterministic: process.env["OA_PSIONIC_DETERMINISTIC"] === "1",
-                        repeatSamplingBump: repeatBump
-                      }
-                    )
-                    bodyText = JSON.stringify(normalized)
+                    parsedBody = parsed as Record<string, unknown>
                   }
                 } catch {
                   // Leave non-JSON bodies untouched.
+                }
+              }
+
+              const requestedModelRaw =
+                typeof parsedBody?.["model"] === "string" ? parsedBody["model"] : ""
+              const isErgo = isPsionicErgoModelId(requestedModelRaw)
+              if (event.sessionID) {
+                lastRequestWasErgoBySession.set(event.sessionID, isErgo)
+              }
+
+              let targetUrl: string
+              const headers = new Headers(event.request.headers)
+              headers.delete("authorization")
+              headers.delete("content-length")
+              headers.set("x-openagents-client", "opencode-v2-effect")
+
+              if (isErgo) {
+                const rawErgoBase = options.resolveErgoServerBaseUrl
+                  ? yield* Effect.promise(() =>
+                      Promise.resolve(options.resolveErgoServerBaseUrl!())
+                    )
+                  : (process.env["OA_PSIONIC_ERGO_URL"] ?? "")
+                targetUrl = resolvePsionicErgoChatCompletionsUrl(rawErgoBase)
+                const apiKey = (
+                  options.getErgoApiKey?.() ??
+                  process.env["OA_PSIONIC_ERGO_API_KEY"] ??
+                  ""
+                ).trim()
+                if (apiKey.length > 0) {
+                  headers.set(
+                    "authorization",
+                    apiKey.toLowerCase().startsWith("bearer ") ? apiKey : `Bearer ${apiKey}`
+                  )
+                }
+                if (parsedBody !== null) {
+                  bodyText = JSON.stringify(normalizePsionicErgoRequestBody(parsedBody))
+                }
+              } else {
+                const liveBaseUrl = yield* Effect.promise(() => options.ensureServerBaseUrl())
+                targetUrl = resolvePsionicChatCompletionsUrl(liveBaseUrl)
+                if (parsedBody !== null) {
+                  const rawBump = options.shouldBumpSampling?.(event.sessionID)
+                  const repeatBump: boolean | 0 | 1 | 2 =
+                    rawBump === true || rawBump === 1 || rawBump === 2 ? rawBump : 0
+                  const normalized = normalizePsionicRequestBody(parsedBody, {
+                    reasoningEffort: options.getReasoningEffort?.() ?? "medium",
+                    deterministic: process.env["OA_PSIONIC_DETERMINISTIC"] === "1",
+                    repeatSamplingBump: repeatBump
+                  })
+                  bodyText = JSON.stringify(normalized)
                 }
               }
 
@@ -778,6 +1062,13 @@ export const createPsionicProviderPlugin = (
                 ...(bodyText !== undefined ? { body: bodyText } : {})
               })
               requestStartPerf.set(nextRequest, performance.now())
+              requestMeta.set(nextRequest, {
+                isErgo,
+                modelId: isErgo
+                  ? `${PSIONIC_PROVIDER_ID}/${PSIONIC_ERGO_MODEL_ID}`
+                  : `${PSIONIC_PROVIDER_ID}/${DEFAULT_PSIONIC_MODEL_ID}`,
+                ...(event.sessionID ? { sessionId: event.sessionID } : {})
+              })
               if (options.onStreamTick) {
                 prefillEmittedRequests.add(nextRequest)
                 try {
@@ -790,7 +1081,7 @@ export const createPsionicProviderPlugin = (
                     reasoningTokensSoFar: 0,
                     prefillMs: 0,
                     lastTokenPreview: "",
-                    dsparkActive: options.isDsparkActive?.() === true,
+                    dsparkActive: isErgo ? true : options.isDsparkActive?.() === true,
                     atMs: Date.now()
                   })
                 } catch {
@@ -808,6 +1099,8 @@ export const createPsionicProviderPlugin = (
             Effect.sync(() => {
               if (!options.onTelemetry && !options.onStreamTick) return
               const startPerfMs = requestStartPerf.get(event.request) ?? performance.now()
+              const meta = requestMeta.get(event.request)
+              const isErgo = meta?.isErgo === true
               const prefillAlreadyEmitted = prefillEmittedRequests.has(event.request)
               if ((!event.response.ok || !event.response.body) && prefillAlreadyEmitted && options.onStreamTick) {
                 try {
@@ -820,7 +1113,7 @@ export const createPsionicProviderPlugin = (
                     reasoningTokensSoFar: 0,
                     prefillMs: 0,
                     lastTokenPreview: "",
-                    dsparkActive: options.isDsparkActive?.() === true,
+                    dsparkActive: isErgo ? true : options.isDsparkActive?.() === true,
                     atMs: Date.now()
                   })
                 } catch {
@@ -830,10 +1123,13 @@ export const createPsionicProviderPlugin = (
               }
               event.response = wrapPsionicResponseForTelemetry(event.response, {
                 startPerfMs,
-                isDsparkActive: () => options.isDsparkActive?.() === true,
+                isDsparkActive: () => (isErgo ? true : options.isDsparkActive?.() === true),
                 ...(options.onTelemetry ? { onTelemetry: options.onTelemetry } : {}),
                 ...(options.onStreamTick ? { onStreamTick: options.onStreamTick } : {}),
-                emitInitialPrefill: !prefillAlreadyEmitted
+                emitInitialPrefill: !prefillAlreadyEmitted,
+                ...(isErgo ? { emitFallbackWithoutUsage: true } : {}),
+                ...(meta?.modelId ? { modelId: meta.modelId } : {}),
+                ...(meta?.sessionId ? { sessionId: meta.sessionId } : {})
               })
             }),
           { providerID: PSIONIC_PROVIDER_ID }
@@ -846,6 +1142,18 @@ export const createPsionicProviderPlugin = (
               const status = event.error.status
               // Never retry HTTP 400 client/schema errors.
               if (status === 400) {
+                event.decision = { retry: false }
+                return
+              }
+              // Do not restart local Inkling sidecar when a remote Psionic Ergo request fails.
+              const sessionWasErgo = event.sessionID
+                ? lastRequestWasErgoBySession.get(event.sessionID) === true
+                : false
+              if (sessionWasErgo) {
+                if (event.attempt <= 2 && (status === 502 || status === 503)) {
+                  event.decision = { retry: true, delay: 400 }
+                  return
+                }
                 event.decision = { retry: false }
                 return
               }

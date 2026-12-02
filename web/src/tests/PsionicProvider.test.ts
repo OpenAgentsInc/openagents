@@ -9,9 +9,11 @@ import {
   DEFAULT_PSIONIC_MODEL_ID,
   detectConsecutiveReasoningRepeat,
   detectReasoningRepeatSeverity,
+  isPsionicErgoModelId,
   normalizePsionicRequestBody,
   OpenAgentsEngine,
   parseModelRef,
+  PSIONIC_ERGO_MODEL_ID,
   PSIONIC_PROVIDER_ID,
   PSIONIC_REPEAT_BUMP_FREQUENCY_PENALTY,
   PSIONIC_REPEAT_BUMP_PRESENCE_PENALTY,
@@ -20,6 +22,8 @@ import {
   PSIONIC_REPEAT_HARD_BUMP_PRESENCE_PENALTY,
   PSIONIC_REPEAT_HARD_BUMP_TEMPERATURE,
   resolvePsionicChatCompletionsUrl,
+  resolvePsionicErgoChatCompletionsUrl,
+  resolvePsionicErgoHealthUrl,
   wrapPsionicResponseForTelemetry,
   type EnginePipelineTelemetrySnapshot,
   type OaHarnessMetricsEvent,
@@ -1136,6 +1140,149 @@ describe("Psionic Local Provider Plugin & OpenAgentsEngine routing", () => {
     } finally {
       await engine.close()
       await mock.close()
+    }
+  }, 30_000)
+
+  it("routes psionic/ergo-1.1t to configured Psionic Ergo server with Bearer auth and emits exact TTFT + tok/s stats on ended", async () => {
+    expect(isPsionicErgoModelId("psionic/ergo-1.1t")).toBe(true)
+    expect(isPsionicErgoModelId("ergo-1.1t")).toBe(true)
+    expect(isPsionicErgoModelId("psionic/inkling-2-mini")).toBe(false)
+    expect(parseModelRef("psionic/ergo-1.1t")).toEqual({
+      providerID: PSIONIC_PROVIDER_ID,
+      id: PSIONIC_ERGO_MODEL_ID
+    })
+    expect(resolvePsionicErgoChatCompletionsUrl("http://127.0.0.1:8091")).toBe(
+      "http://127.0.0.1:8091/v1/chat/completions"
+    )
+    expect(resolvePsionicErgoChatCompletionsUrl("http://127.0.0.1:8091/v1")).toBe(
+      "http://127.0.0.1:8091/v1/chat/completions"
+    )
+    expect(resolvePsionicErgoChatCompletionsUrl("https://ergo.internal.example/v1/")).toBe(
+      "https://ergo.internal.example/v1/chat/completions"
+    )
+    expect(resolvePsionicErgoHealthUrl("http://127.0.0.1:8091/v1")).toBe(
+      "http://127.0.0.1:8091/health"
+    )
+    expect(() => resolvePsionicErgoChatCompletionsUrl("")).toThrow()
+    expect(() => resolvePsionicErgoChatCompletionsUrl("file:///etc/passwd")).toThrow()
+
+    const capturedAuthHeaders: Array<string> = []
+    const capturedBodies: Array<Record<string, unknown>> = []
+    const server = http.createServer((req, res) => {
+      const chunks: Array<Buffer> = []
+      req.on("data", (c: Buffer) => chunks.push(c))
+      req.on("end", () => {
+        capturedAuthHeaders.push(String(req.headers["authorization"] ?? ""))
+        const rawBody = Buffer.concat(chunks).toString("utf8")
+        try {
+          capturedBodies.push(JSON.parse(rawBody) as Record<string, unknown>)
+        } catch {
+          capturedBodies.push({})
+        }
+        res.writeHead(200, {
+          "content-type": "text/event-stream; charset=utf-8",
+          "cache-control": "no-cache",
+          connection: "keep-alive"
+        })
+        const frames = [
+          {
+            id: "chatcmpl-ergo-1",
+            object: "chat.completion.chunk",
+            model: "ergo-1.1t",
+            choices: [{ index: 0, delta: { role: "assistant", reasoning_content: "Checking bounds." }, finish_reason: null }]
+          },
+          {
+            id: "chatcmpl-ergo-1",
+            object: "chat.completion.chunk",
+            model: "ergo-1.1t",
+            choices: [{ index: 0, delta: { content: "Ergo 1.1T " }, finish_reason: null }]
+          },
+          {
+            id: "chatcmpl-ergo-1",
+            object: "chat.completion.chunk",
+            model: "ergo-1.1t",
+            choices: [{ index: 0, delta: { content: "live reply." }, finish_reason: "stop" }]
+          },
+          {
+            id: "chatcmpl-ergo-1",
+            object: "chat.completion.chunk",
+            model: "ergo-1.1t",
+            choices: [],
+            usage: {
+              prompt_tokens: 4096,
+              completion_tokens: 150,
+              total_tokens: 4246,
+              prompt_tokens_details: { cached_tokens: 3072 },
+              completion_tokens_details: { reasoning_tokens: 32 }
+            },
+            psionic_metrics: {
+              ttft_ms: 410,
+              decode_ms: 1180,
+              decode_tok_s: 125.9,
+              avg_accept: 3.05,
+              dspark_active: true
+            }
+          }
+        ]
+        for (const frame of frames) {
+          res.write(`data: ${JSON.stringify(frame)}\n\n`)
+        }
+        res.write("data: [DONE]\n\n")
+        res.end()
+      })
+    })
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+    const addr = server.address() as AddressInfo
+    const ergoBaseUrl = `http://127.0.0.1:${addr.port}/v1`
+
+    const tmpDir = makeTempDir("oa-ergo-engine-")
+    const engineEvents: Array<OpenAgentsEngineEvent> = []
+    const engine = new OpenAgentsEngine({
+      cwd: tmpDir,
+      databasePath: path.join(tmpDir, "opencode.db"),
+      configDir: path.join(tmpDir, "opencode"),
+      requireAuth: true,
+      initialAuthHeader: null,
+      psionic: {
+        ensureServerBaseUrl: async () => {
+          throw new Error("Local Inkling server must NOT be started for Ergo 1.1T requests")
+        },
+        resolveErgoServerBaseUrl: () => ergoBaseUrl,
+        getErgoApiKey: () => "ergo-secret-key",
+        getContextLimit: () => 32_768,
+        getErgoContextLimit: () => 131_072
+      },
+      onEvent: (ev) => engineEvents.push(ev)
+    })
+
+    try {
+      await engine.sendPrompt("Reply from Ergo", { model: "psionic/ergo-1.1t" })
+      await engine.waitForIdle()
+
+      expect(capturedAuthHeaders[0]).toBe("Bearer ergo-secret-key")
+      expect(capturedBodies[0]?.["model"]).toBe("ergo-1.1t")
+      expect(
+        (capturedBodies[0]?.["stream_options"] as Record<string, unknown> | undefined)?.[
+          "include_usage"
+        ]
+      ).toBe(true)
+
+      const ended = engineEvents.find(
+        (e): e is Extract<OpenAgentsEngineEvent, { kind: "ended" }> => e.kind === "ended"
+      )
+      expect(ended).toBeDefined()
+      expect(ended?.ending).toBe("finished")
+      expect(ended?.stats).toBeDefined()
+      expect(ended?.stats?.model).toBe("psionic/ergo-1.1t")
+      expect(ended?.stats?.outputTokens).toBe(150)
+      expect(ended?.stats?.promptTokens).toBe(4096)
+      expect(ended?.stats?.cachedTokens).toBe(3072)
+      expect(ended?.stats?.dsparkActive).toBe(true)
+      expect(ended?.stats?.avgAccept).toBeCloseTo(3.05, 2)
+      expect(ended?.stats?.tokPerSec).toBeGreaterThan(0)
+    } finally {
+      await engine.close()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
     }
   }, 30_000)
 })

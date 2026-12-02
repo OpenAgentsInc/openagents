@@ -50,7 +50,7 @@ import {
   MessageAttachmentGallery,
   processImageFiles
 } from "../ui/ai/ImageAttachments.ts"
-import { WorkingRow } from "../ui/ai/Message.ts"
+import { formatTurnInfoText, MessageCopyAction, WorkingRow } from "../ui/ai/Message.ts"
 import { Alert } from "../ui/Alert.ts"
 import { Badge } from "../ui/Badge.ts"
 import { Button } from "../ui/Button.ts"
@@ -864,6 +864,52 @@ const parseBareSubagentDelta = (raw: unknown): BareSubagentActivityDelta | null 
   }
 }
 
+export const BareTurnStats = Schema.Struct({
+  model: Schema.String,
+  ttftMs: Schema.Number,
+  decodeMs: Schema.Number,
+  outputTokens: Schema.Number,
+  reasoningTokens: Schema.optional(Schema.Number),
+  promptTokens: Schema.optional(Schema.Number),
+  cachedTokens: Schema.optional(Schema.Number),
+  tokPerSec: Schema.Number,
+  dsparkActive: Schema.optional(Schema.Boolean),
+  avgAccept: Schema.optional(Schema.Number)
+})
+export type BareTurnStats = typeof BareTurnStats.Type
+
+const parseBareTurnStats = (raw: unknown): BareTurnStats | undefined => {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined
+  const obj = raw as Record<string, unknown>
+  const ttftMs = Math.max(0, Math.round(asNumber(obj["ttftMs"], 0)))
+  const decodeMs = Math.max(0, Math.round(asNumber(obj["decodeMs"], 0)))
+  const outputTokens = Math.max(0, Math.round(asNumber(obj["outputTokens"], 0)))
+  const tokPerSecRaw = asNumber(obj["tokPerSec"], 0)
+  const tokPerSec =
+    tokPerSecRaw > 0
+      ? Math.round(tokPerSecRaw * 10) / 10
+      : decodeMs > 0 && outputTokens > 0
+        ? Math.round((outputTokens / (decodeMs / 1000)) * 10) / 10
+        : 0
+  if (ttftMs <= 0 && tokPerSec <= 0 && outputTokens <= 0) return undefined
+  const reasoningTokens = Math.max(0, Math.round(asNumber(obj["reasoningTokens"], 0)))
+  const promptTokens = Math.max(0, Math.round(asNumber(obj["promptTokens"], 0)))
+  const cachedTokens = Math.max(0, Math.round(asNumber(obj["cachedTokens"], 0)))
+  const avgAcceptRaw = asNumber(obj["avgAccept"], -1)
+  return {
+    model: asString(obj["model"]),
+    ttftMs,
+    decodeMs,
+    outputTokens,
+    tokPerSec,
+    ...(reasoningTokens > 0 ? { reasoningTokens } : {}),
+    ...(promptTokens > 0 ? { promptTokens } : {}),
+    ...(cachedTokens > 0 ? { cachedTokens } : {}),
+    ...(obj["dsparkActive"] === true ? { dsparkActive: true } : {}),
+    ...(avgAcceptRaw >= 0 ? { avgAccept: Math.round(avgAcceptRaw * 100) / 100 } : {})
+  }
+}
+
 export const BareWorkerEvent = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("auth"),
@@ -912,6 +958,7 @@ export const BareWorkerEvent = Schema.Union([
     kind: Schema.Literal("ended"),
     ending: Schema.String,
     text: Schema.String,
+    stats: Schema.optional(BareTurnStats),
     conversationId: Schema.optional(Schema.String)
   }),
   Schema.Struct({
@@ -1034,13 +1081,16 @@ export const parseBareWorkerEvent = (raw: unknown): BareWorkerEvent | null => {
       }
     case "reply":
       return { kind: "reply", text: asString(obj["text"]), ...convField }
-    case "ended":
+    case "ended": {
+      const stats = parseBareTurnStats(obj["stats"])
       return {
         kind: "ended",
         ending: asString(obj["ending"], "finished"),
         text: asString(obj["text"]),
+        ...(stats !== undefined ? { stats } : {}),
         ...convField
       }
+    }
     case "fire_loop_halted":
       return {
         kind: "fire_loop_halted",
@@ -1441,7 +1491,10 @@ export const BareMessage = Schema.Struct({
   activity: Schema.Array(ActivityItem),
   errorText: Schema.String,
   startedAtMs: Schema.Number,
+  firstTokenAtMs: Schema.optional(Schema.Number),
   durationMs: Schema.NullOr(Schema.Number),
+  model: Schema.optional(Schema.String),
+  stats: Schema.optional(BareTurnStats),
   streaming: Schema.Boolean,
   fadeActive: Schema.Boolean
 })
@@ -1597,9 +1650,26 @@ const parseBareCreditsPayload = (raw: unknown): BareCreditsSnapshot | null => {
 
 const LOCAL_MODEL_TEXT_ONLY_TOOLTIP =
   "Inkling 2 Mini is text-only. Switch to Gemini 4 Neon to attach images."
+const ERGO_MODEL_TEXT_ONLY_TOOLTIP =
+  "Amazon Ergo 1.1T is text-only. Switch to Gemini 4 Neon to attach images."
+const ERGO_MODEL_ID = "psionic/ergo-1.1t"
+const DEFAULT_ERGO_URL_PLACEHOLDER = "http://127.0.0.1:8091/v1"
+const BARE_MSG_STATS_STORAGE_KEY = "oa.bare.msgStats.v1"
+
+const isPsionicErgoModel = (modelId: string): boolean => {
+  const lower = modelId.trim().toLowerCase()
+  return (
+    lower === "ergo-1.1t" ||
+    lower === "psionic/ergo-1.1t" ||
+    lower === "ergo" ||
+    lower === "oa:ergo" ||
+    lower === "amazon-fmr/ergo"
+  )
+}
 
 const isLocalPsionicModel = (modelId: string): boolean => {
   const lower = modelId.trim().toLowerCase()
+  if (isPsionicErgoModel(lower)) return false
   return (
     lower === "local" ||
     lower === "oa:local" ||
@@ -1608,6 +1678,180 @@ const isLocalPsionicModel = (modelId: string): boolean => {
     lower.startsWith("inkling-2-mini-") ||
     lower.startsWith("psionic/")
   )
+}
+
+const isAnyPsionicModel = (modelId: string): boolean =>
+  isLocalPsionicModel(modelId) || isPsionicErgoModel(modelId)
+
+const formatBareModelDisplayName = (rawModel: string | undefined): string | undefined => {
+  const clean = rawModel?.trim() ?? ""
+  if (clean.length === 0) return undefined
+  if (isPsionicErgoModel(clean)) return "Ergo 1.1T"
+  if (isLocalPsionicModel(clean)) return "Inkling 2 Mini"
+  const lower = clean.toLowerCase()
+  if (lower.endsWith("gemini-4-neon")) return "Gemini 4 Neon"
+  if (lower.endsWith("gemini-4-carbon")) return "Gemini 4 Carbon"
+  if (lower.endsWith("gemini-4-hydrogen")) return "Gemini 4 Hydrogen"
+  if (lower.endsWith("gemini-4-argon")) return "Gemini 4 Argon"
+  if (lower.endsWith("gemini-3.8-flash")) return "Gemini 3.8 Flash"
+  const slash = clean.lastIndexOf("/")
+  return slash >= 0 ? clean.slice(slash + 1) : clean
+}
+
+const bareMsgStatsCacheKey = (conversationId: string, text: string): string => {
+  const norm = text.trim().slice(0, 120)
+  return `${conversationId.trim()}|${norm.length}|${norm}`
+}
+
+const readCachedBareMsgStats = (
+  conversationId: string,
+  text: string
+): BareTurnStats | undefined => {
+  if (typeof window === "undefined" || conversationId.trim().length === 0 || text.trim().length === 0) {
+    return undefined
+  }
+  try {
+    const raw = window.localStorage.getItem(BARE_MSG_STATS_STORAGE_KEY)
+    if (!raw) return undefined
+    const parsed = JSON.parse(raw) as Record<string, unknown>
+    const key = bareMsgStatsCacheKey(conversationId, text)
+    return parseBareTurnStats(parsed[key])
+  } catch {
+    return undefined
+  }
+}
+
+const writeCachedBareMsgStats = (
+  conversationId: string,
+  text: string,
+  stats: BareTurnStats | undefined
+): void => {
+  if (
+    !stats ||
+    typeof window === "undefined" ||
+    conversationId.trim().length === 0 ||
+    text.trim().length === 0
+  ) {
+    return
+  }
+  try {
+    const raw = window.localStorage.getItem(BARE_MSG_STATS_STORAGE_KEY)
+    const parsed: Record<string, BareTurnStats> =
+      raw && raw.trim().startsWith("{") ? (JSON.parse(raw) as Record<string, BareTurnStats>) : {}
+    const key = bareMsgStatsCacheKey(conversationId, text)
+    parsed[key] = stats
+    const keys = Object.keys(parsed)
+    if (keys.length > 200) {
+      for (const oldKey of keys.slice(0, keys.length - 200)) {
+        delete parsed[oldKey]
+      }
+    }
+    window.localStorage.setItem(BARE_MSG_STATS_STORAGE_KEY, JSON.stringify(parsed))
+  } catch {
+    // Ignore localStorage quota errors.
+  }
+}
+
+export const formatBareMessageMetricsText = (msg: BareMessage): string | undefined => {
+  const stats = msg.stats
+  const rawModel = stats?.model || msg.model
+  const modelLabel = formatBareModelDisplayName(rawModel)
+  const providerLabel =
+    rawModel && isPsionicErgoModel(rawModel)
+      ? "Psionic"
+      : rawModel && isLocalPsionicModel(rawModel)
+        ? "Psionic Local"
+        : undefined
+
+  if (!stats) return undefined
+
+  // Reuse formatTurnInfoText from src/ui/ai/Message.ts; ensure tok/s uses exact measured rate
+  // when available (e.g. (N-1)/decodeSec or server-measured decodeTokPerSec).
+  const syntheticDecodeMs =
+    stats.tokPerSec > 0 && stats.outputTokens > 0
+      ? Math.max(1, Math.round((stats.outputTokens / stats.tokPerSec) * 1000))
+      : stats.decodeMs
+  const base = formatTurnInfoText({
+    ...(providerLabel ? { providerLabel } : {}),
+    ...(modelLabel ? { modelLabel } : {}),
+    stats: {
+      ttftMs: stats.ttftMs,
+      decodeMs: syntheticDecodeMs,
+      outputTokens: stats.outputTokens > 0 ? stats.outputTokens : stats.tokPerSec > 0 ? 1 : 0
+    }
+  })
+  if (!base) return undefined
+  if (stats.dsparkActive) {
+    return `${base} · DSpark`
+  }
+  return base
+}
+
+const formatBareMessageMetricsTooltip = (msg: BareMessage): string | undefined => {
+  const stats = msg.stats
+  if (!stats) return undefined
+  const parts: Array<string> = []
+  if (stats.model) parts.push(`Model: ${stats.model}`)
+  if (stats.tokPerSec > 0) parts.push(`Decode: ${stats.tokPerSec.toFixed(1)} tok/s`)
+  if (stats.ttftMs > 0) parts.push(`TTFT: ${stats.ttftMs} ms`)
+  if (stats.outputTokens > 0) parts.push(`Output: ${stats.outputTokens} tok`)
+  if (stats.reasoningTokens && stats.reasoningTokens > 0) {
+    parts.push(`Reasoning: ${stats.reasoningTokens} tok`)
+  }
+  if (stats.promptTokens && stats.promptTokens > 0) {
+    parts.push(`Prompt: ${stats.promptTokens} tok`)
+  }
+  if (stats.cachedTokens && stats.cachedTokens > 0) {
+    parts.push(`Cached: ${stats.cachedTokens} tok`)
+  }
+  if (stats.dsparkActive) {
+    parts.push(
+      stats.avgAccept !== undefined
+        ? `DSpark avg accept: ${stats.avgAccept.toFixed(2)}`
+        : "DSpark speculative decode"
+    )
+  }
+  return parts.length > 0 ? parts.join(" · ") : undefined
+}
+
+const BareErgoEndpointStatus = Schema.Struct({
+  url: Schema.String,
+  configured: Schema.Boolean,
+  reachable: Schema.Boolean,
+  model: Schema.NullOr(Schema.String),
+  backend: Schema.NullOr(Schema.String),
+  gpus: Schema.NullOr(Schema.Number),
+  specK: Schema.NullOr(Schema.Number),
+  maxCtx: Schema.NullOr(Schema.Number),
+  latencyMs: Schema.NullOr(Schema.Number),
+  error: Schema.NullOr(Schema.String),
+  hasApiKey: Schema.Boolean,
+  checkedAtMs: Schema.Number
+})
+type BareErgoEndpointStatus = typeof BareErgoEndpointStatus.Type
+
+const parseErgoEndpointStatus = (raw: unknown): BareErgoEndpointStatus | null => {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
+  const r = raw as Record<string, unknown>
+  if (typeof r["url"] !== "string" && typeof r["configured"] !== "boolean") return null
+  const strOrNull = (v: unknown): string | null =>
+    typeof v === "string" && v.trim().length > 0 ? v.trim() : null
+  const numOrNull = (v: unknown): number | null =>
+    typeof v === "number" && Number.isFinite(v) ? v : null
+  return {
+    url: asString(r["url"]).trim(),
+    configured: asBool(r["configured"]),
+    reachable: asBool(r["reachable"]),
+    model: strOrNull(r["model"]),
+    backend: strOrNull(r["backend"]),
+    gpus: numOrNull(r["gpus"]),
+    specK: numOrNull(r["specK"]),
+    maxCtx: numOrNull(r["maxCtx"]),
+    latencyMs: numOrNull(r["latencyMs"]),
+    error: strOrNull(r["error"]),
+    hasApiKey: asBool(r["hasApiKey"]),
+    checkedAtMs: asNumber(r["checkedAtMs"], 0)
+  }
 }
 
 interface BareIdeBridgeApi {
@@ -2051,29 +2295,48 @@ const DEFAULT_BARE_MODELS: ReadonlyArray<BareModelOption> = [
 
 const syncAvailableModelsWithLocalSnapshot = (
   models: ReadonlyArray<BareModelOption>,
-  lm: BareLocalModelSnapshot | null
+  lm: BareLocalModelSnapshot | null,
+  ergoStatus?: BareErgoEndpointStatus | null
 ): Array<BareModelOption> => {
   const base = models.length > 0 ? [...models] : [...DEFAULT_BARE_MODELS]
-  if (lm === null) return base
-  const activeVariant = lm.variants.find((v) => v.id === lm.activeVariantId) ?? null
-  const ready = Boolean(
-    lm.hardware.supported && activeVariant && activeVariant.installed && activeVariant.supportedOnHardware
-  )
-  const ctx = Math.max(4096, lm.effectiveContextTokens || 32768)
-  const out = Math.min(8192, Math.floor(ctx / 4))
-  const localEntry: BareModelOption = {
-    id: "psionic/inkling-2-mini",
-    name: "Inkling 2 Mini (Local · $0)",
-    contextLimit: ctx,
-    outputLimit: out,
-    local: true,
-    ready
+  if (lm !== null) {
+    const activeVariant = lm.variants.find((v) => v.id === lm.activeVariantId) ?? null
+    const ready = Boolean(
+      lm.hardware.supported && activeVariant && activeVariant.installed && activeVariant.supportedOnHardware
+    )
+    const ctx = Math.max(4096, lm.effectiveContextTokens || 32768)
+    const out = Math.min(8192, Math.floor(ctx / 4))
+    const localEntry: BareModelOption = {
+      id: "psionic/inkling-2-mini",
+      name: "Inkling 2 Mini (Local · $0)",
+      contextLimit: ctx,
+      outputLimit: out,
+      local: true,
+      ready
+    }
+    const existingIdx = base.findIndex((m) => isLocalPsionicModel(m.id))
+    if (existingIdx >= 0) {
+      base[existingIdx] = { ...base[existingIdx]!, ...localEntry }
+    } else {
+      base.push(localEntry)
+    }
   }
-  const existingIdx = base.findIndex((m) => isLocalPsionicModel(m.id))
-  if (existingIdx >= 0) {
-    base[existingIdx] = { ...base[existingIdx]!, ...localEntry }
-  } else {
-    base.push(localEntry)
+  if (ergoStatus !== undefined && ergoStatus !== null) {
+    const ergoCtx = ergoStatus.maxCtx && ergoStatus.maxCtx >= 4096 ? ergoStatus.maxCtx : 131_072
+    const ergoEntry: BareModelOption = {
+      id: ERGO_MODEL_ID,
+      name: "Amazon Ergo 1.1T (Psionic)",
+      contextLimit: ergoCtx,
+      outputLimit: Math.min(16_384, Math.floor(ergoCtx / 2)),
+      local: false,
+      ready: ergoStatus.reachable
+    }
+    const existingErgoIdx = base.findIndex((m) => isPsionicErgoModel(m.id))
+    if (existingErgoIdx >= 0) {
+      base[existingErgoIdx] = { ...base[existingErgoIdx]!, ...ergoEntry }
+    } else {
+      base.push(ergoEntry)
+    }
   }
   return base
 }
@@ -2081,14 +2344,54 @@ const syncAvailableModelsWithLocalSnapshot = (
 const buildBareModelPickerOptions = (model: BareModel): Array<ModelPickerOption> => {
   const source = syncAvailableModelsWithLocalSnapshot(
     model.availableModels.length > 0 ? model.availableModels : DEFAULT_BARE_MODELS,
-    model.localModel
+    model.localModel,
+    model.ergoStatus
   )
   const lm = model.localModel
+  const ergo = model.ergoStatus
   const activeVariant = lm
     ? lm.variants.find((v) => v.id === lm.activeVariantId) ?? lm.variants[0] ?? null
     : null
 
   return source.map((m): ModelPickerOption => {
+    if (isPsionicErgoModel(m.id)) {
+      const reachable = Boolean(ergo?.reachable ?? m.ready)
+      const configured = Boolean(ergo?.configured)
+      const gpusLabel = ergo?.gpus ? `${ergo.gpus}× GPU` : "Psionic"
+      const statusBadge = reachable
+        ? `Connected · ${gpusLabel}`
+        : configured
+          ? "Offline"
+          : "Configure URL"
+      const statusTone: ModelPickerOption["statusTone"] = reachable
+        ? "success"
+        : configured
+          ? "warning"
+          : "info"
+      const detailParts = ["1.1T MoE · DSpark"]
+      if (ergo?.url) detailParts.push(ergo.url)
+      else detailParts.push("Connect Psionic Ergo server in Settings")
+      return {
+        id: m.id,
+        name: m.name,
+        providerId: "psionic",
+        providerName: "Psionic · Ergo 1.1T",
+        contextLimit: m.contextLimit ?? ergo?.maxCtx ?? 131_072,
+        outputLimit: m.outputLimit ?? 16_384,
+        local: false,
+        ready: reachable,
+        supported: true,
+        costBadge: "$0",
+        statusBadge,
+        statusTone,
+        detailNote: detailParts.join(" · "),
+        supportsImages: false,
+        supportsTools: true,
+        supportsReasoning: true,
+        searchTokens: ["ergo", "amazon", "1.1t", "psionic", "dspark", "moe", "a100", "tpu"]
+      }
+    }
+
     const isLocal = m.local === true || isLocalPsionicModel(m.id)
     if (!isLocal) {
       return {
@@ -2258,6 +2561,21 @@ export const BareMsg = UiSchema.TaggedEnum({
     interactiveApprovals: Schema.Boolean,
     models: Schema.Array(BareModelOption)
   },
+  ErgoStatusReceived: {
+    status: BareErgoEndpointStatus,
+    models: Schema.optional(Schema.Array(BareModelOption))
+  },
+  ErgoUrlDraftChanged: { value: Schema.String },
+  ErgoApiKeyDraftChanged: { value: Schema.String },
+  ErgoClickedSaveAndTest: {},
+  ErgoClickedTest: {},
+  ErgoActionSettled: {
+    ok: Schema.Boolean,
+    status: Schema.NullOr(BareErgoEndpointStatus),
+    models: Schema.optional(Schema.Array(BareModelOption)),
+    error: Schema.NullOr(Schema.String)
+  },
+  RequestedOpenErgoSettings: {},
   RequestedLogout: {},
   InsertedMentionText: { text: Schema.String },
 
@@ -2548,6 +2866,92 @@ const stopBareJobCmd = Command.make(
       )
       return BareMsg.StopJobSettled({ id: jobId, ok: res?.["ok"] === true })
     })
+)
+
+const saveErgoEndpointCmd = Command.make(
+  "openagents/SaveErgoEndpoint",
+  {
+    args: {
+      url: Schema.String,
+      apiKey: Schema.optional(Schema.String)
+    }
+  },
+  ({ url, apiKey }) =>
+    Effect.promise<BareMsg>(async () => {
+      const bridge = getBareIdeBridge()
+      if (!bridge?.invokeIde) {
+        return BareMsg.ErgoActionSettled({
+          ok: false,
+          status: null,
+          error: "Electron desktop bridge is not available."
+        })
+      }
+      try {
+        const res = await bridge.invokeIde<Record<string, unknown>>("ergoSetEndpoint", {
+          url,
+          ...(apiKey !== undefined ? { apiKey } : {})
+        })
+        const status = parseErgoEndpointStatus(res?.["ergoStatus"])
+        const rawModels = Array.isArray(res?.["models"]) ? res["models"] : []
+        const models: Array<BareModelOption> = []
+        for (const item of rawModels) {
+          if (typeof item === "object" && item !== null && !Array.isArray(item)) {
+            const m = item as Record<string, unknown>
+            const id = asString(m["id"]).trim()
+            if (id.length > 0) {
+              models.push({
+                id,
+                name: asString(m["name"], id),
+                ...(typeof m["contextLimit"] === "number" ? { contextLimit: m["contextLimit"] } : {}),
+                ...(typeof m["outputLimit"] === "number" ? { outputLimit: m["outputLimit"] } : {}),
+                ...(typeof m["local"] === "boolean" ? { local: m["local"] } : {}),
+                ...(typeof m["ready"] === "boolean" ? { ready: m["ready"] } : {})
+              })
+            }
+          }
+        }
+        return BareMsg.ErgoActionSettled({
+          ok: res?.["ok"] !== false,
+          status,
+          ...(models.length > 0 ? { models } : {}),
+          error: status?.error ?? null
+        })
+      } catch (err) {
+        return BareMsg.ErgoActionSettled({
+          ok: false,
+          status: null,
+          error: err instanceof Error ? err.message : String(err)
+        })
+      }
+    })
+)
+
+const probeErgoEndpointCmd = Command.make("openagents/ProbeErgoEndpoint", {}, () =>
+  Effect.promise<BareMsg>(async () => {
+    const bridge = getBareIdeBridge()
+    if (!bridge?.invokeIde) {
+      return BareMsg.ErgoActionSettled({
+        ok: false,
+        status: null,
+        error: "Electron desktop bridge is not available."
+      })
+    }
+    try {
+      const res = await bridge.invokeIde<Record<string, unknown>>("ergoGetStatus")
+      const status = parseErgoEndpointStatus(res?.["ergoStatus"])
+      return BareMsg.ErgoActionSettled({
+        ok: res?.["ok"] !== false,
+        status,
+        error: status?.error ?? null
+      })
+    } catch (err) {
+      return BareMsg.ErgoActionSettled({
+        ok: false,
+        status: null,
+        error: err instanceof Error ? err.message : String(err)
+      })
+    }
+  })
 )
 
 const fetchLocalModelStateCmd = Command.make("openagents/FetchLocalModelState", {}, () =>
@@ -3169,21 +3573,30 @@ const toBareMessages = (
     readonly errorText: string
     readonly createdMs: number
     readonly streaming?: boolean | undefined
-  }>
+  }>,
+  conversationId = ""
 ): ReadonlyArray<BareMessage> =>
-  saved.map((m) => ({
-    id: m.id,
-    role: m.role,
-    text: m.text,
-    rawText: m.text,
-    ...(m.attachments && m.attachments.length > 0 ? { attachments: [...m.attachments] } : {}),
-    activity: [...m.activity],
-    errorText: m.errorText,
-    startedAtMs: m.createdMs,
-    durationMs: null,
-    streaming: m.streaming === true,
-    fadeActive: false
-  }))
+  saved.map((m) => {
+    const cachedStats =
+      m.role === "assistant" && conversationId.length > 0
+        ? readCachedBareMsgStats(conversationId, m.text)
+        : undefined
+    return {
+      id: m.id,
+      role: m.role,
+      text: m.text,
+      rawText: m.text,
+      ...(m.attachments && m.attachments.length > 0 ? { attachments: [...m.attachments] } : {}),
+      activity: [...m.activity],
+      errorText: m.errorText,
+      startedAtMs: m.createdMs,
+      durationMs: null,
+      ...(cachedStats?.model ? { model: cachedStats.model } : {}),
+      ...(cachedStats !== undefined ? { stats: cachedStats } : {}),
+      streaming: m.streaming === true,
+      fadeActive: false
+    }
+  })
 
 export class HydrateBareConvex extends Command.Service<HydrateBareConvex>()(
   "openagents/HydrateBareConvex",
@@ -3200,7 +3613,7 @@ export class HydrateBareConvex extends Command.Service<HydrateBareConvex>()(
           result: { accountId, conversationId: "", lastEventSeq: 0, conversations: [], messages: [] }
         })
       }
-      const bareMessages = toBareMessages(loaded.messages)
+      const bareMessages = toBareMessages(loaded.messages, loaded.conversationId)
       if (loaded.conversationId.length > 0) {
         const knownChildIds = extractKnownSubagentIdsFromMessages(bareMessages)
         postNativeMessage({
@@ -3248,7 +3661,7 @@ export class LoadBareConversation extends Command.Service<LoadBareConversation>(
           gen,
           ok: true,
           lastEventSeq: loaded.lastEventSeq,
-          messages: toBareMessages(loaded.messages)
+          messages: toBareMessages(loaded.messages, conversationId)
         }
       })
     })
@@ -3811,6 +4224,12 @@ const bareLocalModelSubscription = Subscription.make(
                 Queue.offerUnsafe(queue, BareMsg.LocalModelSnapshotReceived({ snapshot: parsed }))
               }
             }
+            if (ev["kind"] === "ergo_status") {
+              const parsedErgo = parseErgoEndpointStatus(ev["ergoStatus"])
+              if (parsedErgo) {
+                Queue.offerUnsafe(queue, BareMsg.ErgoStatusReceived({ status: parsedErgo }))
+              }
+            }
           })
           return () => {
             disposed = true
@@ -3825,20 +4244,19 @@ const bareLocalModelSubscription = Subscription.make(
         yield* Effect.forkScoped(
           Effect.promise(async () => {
             try {
-              const res = await invokeIde<Record<string, unknown>>("localModelGetState")
+              const [res, ideRes] = await Promise.all([
+                invokeIde<Record<string, unknown>>("localModelGetState").catch(() => null),
+                invokeIde<Record<string, unknown>>("ideGetState").catch(() => null)
+              ])
               if (disposed) return
-              const parsed = parseLocalModelSnapshot(res)
+              const parsed =
+                parseLocalModelSnapshot(res) ?? parseLocalModelSnapshot(ideRes?.["localModel"])
               if (parsed) {
                 Queue.offerUnsafe(queue, BareMsg.LocalModelSnapshotReceived({ snapshot: parsed }))
-                return
               }
-              const ideRes = await invokeIde<Record<string, unknown>>("ideGetState").catch(
-                () => null
-              )
-              if (disposed || !ideRes) return
-              const fromIde = parseLocalModelSnapshot(ideRes["localModel"])
-              if (fromIde) {
-                Queue.offerUnsafe(queue, BareMsg.LocalModelSnapshotReceived({ snapshot: fromIde }))
+              const parsedErgo = parseErgoEndpointStatus(ideRes?.["ergoStatus"])
+              if (parsedErgo) {
+                Queue.offerUnsafe(queue, BareMsg.ErgoStatusReceived({ status: parsedErgo }))
               }
             } catch {
               // Ignore probe errors; live events or manual settings refresh will populate state.
@@ -4249,6 +4667,11 @@ export const BareModel = Schema.Struct({
   localModelAdvancedOpen: Schema.Boolean,
   localModelHighlight: Schema.Boolean,
   localModelHfTokenDraft: Schema.String,
+  ergoStatus: Schema.NullOr(BareErgoEndpointStatus),
+  ergoUrlDraft: Schema.String,
+  ergoApiKeyDraft: Schema.String,
+  ergoActionBusy: Schema.Boolean,
+  ergoError: Schema.NullOr(Schema.String),
   draft: Schema.String,
   attachments: Schema.Array(ImageAttachment),
   processingImages: Schema.Boolean,
@@ -5066,7 +5489,10 @@ const applyBackgroundWorkerEvent = (
   let replyRawText = last.rawText
   let errorText = last.errorText
   const startedAtMs = last.startedAtMs > 0 ? last.startedAtMs : at
+  let firstTokenAtMs = last.firstTokenAtMs
   let durationMs = last.durationMs
+  let messageModel = last.model
+  let messageStats = last.stats
   let streaming = last.streaming
   let submitting = bg.submitting
   let activeTurnId = bg.activeTurnId
@@ -5090,6 +5516,7 @@ const applyBackgroundWorkerEvent = (
   switch (event.kind) {
     case "thought": {
       if (event.text.length === 0) return { model, commands: [] }
+      if (firstTokenAtMs === undefined && at > 0) firstTokenAtMs = at
       if (model.authState === "signed_in") {
         queueBareStreamDelta(bg.conversationId, bg.activeTurnId, "thinking_delta", event.text)
       }
@@ -5227,6 +5654,7 @@ const applyBackgroundWorkerEvent = (
     }
     case "reply": {
       if (event.text.length === 0) return { model, commands: [] }
+      if (firstTokenAtMs === undefined && at > 0) firstTokenAtMs = at
       if (model.authState === "signed_in") {
         queueBareStreamDelta(bg.conversationId, bg.activeTurnId, "text_delta", event.text)
       }
@@ -5262,6 +5690,28 @@ const applyBackgroundWorkerEvent = (
       if (turnDuration !== undefined) {
         durationMs = turnDuration
       }
+      const fallbackTtftMs =
+        firstTokenAtMs !== undefined && startedAtMs > 0 && firstTokenAtMs >= startedAtMs
+          ? Math.round(firstTokenAtMs - startedAtMs)
+          : 0
+      const resolvedModel = event.stats?.model || messageModel || model.selectedModel
+      messageModel = resolvedModel
+      if (event.stats !== undefined) {
+        messageStats = {
+          ...event.stats,
+          model: resolvedModel,
+          ttftMs: event.stats.ttftMs > 0 ? event.stats.ttftMs : fallbackTtftMs
+        }
+      } else if (fallbackTtftMs > 0) {
+        messageStats = {
+          model: resolvedModel,
+          ttftMs: fallbackTtftMs,
+          decodeMs: Math.max(1, turnDuration ?? 1),
+          outputTokens: 0,
+          tokPerSec: 0
+        }
+      }
+      writeCachedBareMsgStats(bg.conversationId, replyText, messageStats)
       const isErr =
         event.ending === "error" ||
         event.ending === "failed" ||
@@ -5300,7 +5750,10 @@ const applyBackgroundWorkerEvent = (
     activity,
     errorText,
     startedAtMs,
+    ...(firstTokenAtMs !== undefined ? { firstTokenAtMs } : {}),
     durationMs,
+    ...(messageModel !== undefined ? { model: messageModel } : {}),
+    ...(messageStats !== undefined ? { stats: messageStats } : {}),
     streaming,
     fadeActive: false
   }
@@ -5918,7 +6371,10 @@ const applyWorkerEvent = (
   let replyRawText = last.rawText
   let errorText = last.errorText
   const startedAtMs = last.startedAtMs > 0 ? last.startedAtMs : at
+  let firstTokenAtMs = last.firstTokenAtMs
   let durationMs = last.durationMs
+  let messageModel = last.model
+  let messageStats = last.stats
   let streaming = last.streaming
   let fadeActive = last.fadeActive
   const commands: Array<BareStreamCommand> = []
@@ -5946,6 +6402,7 @@ const applyWorkerEvent = (
   switch (event.kind) {
     case "thought": {
       if (event.text.length === 0) return { model: workingModel, commands: [] }
+      if (firstTokenAtMs === undefined && at > 0) firstTokenAtMs = at
       if (workingModel.authState === "signed_in") {
         queueBareStreamDelta(
           workingModel.conversationId,
@@ -6053,6 +6510,7 @@ const applyWorkerEvent = (
     }
     case "reply": {
       if (event.text.length === 0) return { model: workingModel, commands: [] }
+      if (firstTokenAtMs === undefined && at > 0) firstTokenAtMs = at
       if (workingModel.authState === "signed_in") {
         queueBareStreamDelta(
           workingModel.conversationId,
@@ -6199,6 +6657,28 @@ const applyWorkerEvent = (
       if (turnDuration !== undefined) {
         durationMs = turnDuration
       }
+      const fallbackTtftMs =
+        firstTokenAtMs !== undefined && startedAtMs > 0 && firstTokenAtMs >= startedAtMs
+          ? Math.round(firstTokenAtMs - startedAtMs)
+          : 0
+      const resolvedModel = event.stats?.model || messageModel || workingModel.selectedModel
+      messageModel = resolvedModel
+      if (event.stats !== undefined) {
+        messageStats = {
+          ...event.stats,
+          model: resolvedModel,
+          ttftMs: event.stats.ttftMs > 0 ? event.stats.ttftMs : fallbackTtftMs
+        }
+      } else if (fallbackTtftMs > 0) {
+        messageStats = {
+          model: resolvedModel,
+          ttftMs: fallbackTtftMs,
+          decodeMs: Math.max(1, turnDuration ?? 1),
+          outputTokens: 0,
+          tokPerSec: 0
+        }
+      }
+      writeCachedBareMsgStats(workingModel.conversationId, replyText, messageStats)
       const isErr =
         event.ending === "error" ||
         event.ending === "failed" ||
@@ -6248,7 +6728,10 @@ const applyWorkerEvent = (
     activity,
     errorText,
     startedAtMs,
+    ...(firstTokenAtMs !== undefined ? { firstTokenAtMs } : {}),
     durationMs,
+    ...(messageModel !== undefined ? { model: messageModel } : {}),
+    ...(messageStats !== undefined ? { stats: messageStats } : {}),
     streaming,
     fadeActive
   }
@@ -8146,19 +8629,24 @@ const renderBareSettingsPane = (
 ) => {
   const isLocalOnly = model.authState === "local_only"
   const activeModelIsLocal = isLocalPsionicModel(model.selectedModel)
+  const activeModelIsErgo = isPsionicErgoModel(model.selectedModel)
+  const activeModelIsPsionic = activeModelIsLocal || activeModelIsErgo
   const showLocalModelsCard = isElectronLocalModelHost() && model.localModel !== null
+  const showErgoServerCard = isElectronLocalModelHost()
   const credits = model.credits
   const balanceText =
-    activeModelIsLocal || isLocalOnly
+    activeModelIsPsionic || isLocalOnly
       ? !isLocalOnly && credits.loaded && credits.balanceUsdMicros > 0
-        ? `${formatUsdCredits(credits.balanceUsdMicros)} · $0.00 (Local)`
-        : "$0.00 (Local)"
+        ? `${formatUsdCredits(credits.balanceUsdMicros)} · $0.00 (${activeModelIsErgo ? "Ergo" : "Local"})`
+        : activeModelIsErgo
+          ? "$0.00 (Ergo)"
+          : "$0.00 (Local)"
       : credits.loaded
         ? formatUsdCredits(credits.balanceUsdMicros)
         : "—"
   const canClaim =
     !isLocalOnly &&
-    !activeModelIsLocal &&
+    !activeModelIsPsionic &&
     credits.loaded &&
     !credits.starterClaimed &&
     !credits.starterCapReached &&
@@ -8168,8 +8656,10 @@ const renderBareSettingsPane = (
       ? formatCreditExpiryRemaining(credits.nearestExpiryMs)
       : null
   const creditsDescription =
-    activeModelIsLocal || isLocalOnly
-      ? "Local Inkling 2 Mini runs on your GPU at $0.00 per turn. Cloud credits apply only to OpenAgents Cloud models."
+    activeModelIsErgo
+      ? "Amazon Ergo 1.1T runs on your configured Psionic GPU/TPU server at $0.00 OpenAgents cloud credit cost."
+      : activeModelIsLocal || isLocalOnly
+        ? "Local Inkling 2 Mini runs on your GPU at $0.00 per turn. Cloud credits apply only to OpenAgents Cloud models."
       : !credits.loaded
         ? "Live USD credit balance will appear once synced."
         : credits.balanceUsdMicros > 0
@@ -8303,6 +8793,106 @@ const renderBareSettingsPane = (
           // 3b. Local Models (Psionic) — strictly Electron-only
           showLocalModelsCard && model.localModel !== null
             ? renderLocalModelsSettingsCard(h, model, model.localModel)
+            : null,
+
+          // 3b-ii. Amazon Ergo 1.1T (Psionic GPU/TPU Server) — Electron-only
+          showErgoServerCard
+            ? (() => {
+                const es = model.ergoStatus
+                const statusBadge: {
+                  readonly label: string
+                  readonly color: "secondary" | "success" | "warning" | "danger" | "info"
+                } = model.ergoActionBusy
+                  ? { label: "Checking…", color: "info" }
+                  : es?.reachable
+                    ? { label: "Connected", color: "success" }
+                    : es?.configured
+                      ? { label: "Offline", color: "warning" }
+                      : { label: "Not configured", color: "secondary" }
+                const connectedMetaParts: Array<string> = []
+                if (es?.reachable) {
+                  if (es.gpus) connectedMetaParts.push(`${es.gpus}× GPU`)
+                  if (es.backend) connectedMetaParts.push(es.backend)
+                  if (es.specK) connectedMetaParts.push(`DSpark K=${es.specK}`)
+                  if (es.maxCtx) connectedMetaParts.push(`${Math.round(es.maxCtx / 1024)}K ctx`)
+                  if (es.latencyMs !== null) connectedMetaParts.push(`${es.latencyMs}ms`)
+                }
+                const errLine = model.ergoError ?? es?.error ?? null
+                return h.section
+                  .key("bare-settings-ergo-server")
+                  .class("oa-bare-local-card")
+                  .attrs({ "data-testid": "bare-settings-ergo-server" })
+                  .children(
+                    h.div.class("oa-bare-local-header").children(
+                      h.div.class("flex flex-col gap-0.5 min-w-0").children(
+                        h.div.class("flex items-center gap-2").children(
+                          h.h3
+                            .class("text-sm font-semibold text-primary")
+                            .children("Amazon Ergo 1.1T (Psionic Server)"),
+                          Badge(h, {
+                            color: statusBadge.color,
+                            variant: "soft",
+                            size: "sm",
+                            pill: true,
+                            attrs: { "data-testid": "bare-ergo-status-badge" },
+                            children: statusBadge.label
+                          })
+                        ),
+                        h.p
+                          .class("text-xs text-secondary")
+                          .children(
+                            "Connect OpenAgents Desktop to a running psionic-ergo-tp16-dspark --serve endpoint (SSH tunnel or remote URL)."
+                          )
+                      )
+                    ),
+                    h.div.class("flex flex-col gap-2 pt-1").children(
+                      h.div.class("flex items-center gap-2").children(
+                        h.div.class("flex-1 min-w-0").children(
+                          Input(h, {
+                            value: model.ergoUrlDraft,
+                            placeholder: DEFAULT_ERGO_URL_PLACEHOLDER,
+                            type: "url",
+                            size: "sm",
+                            variant: "outline",
+                            ariaLabel: "Psionic Ergo server URL",
+                            testId: "bare-ergo-url-input",
+                            onInput: (value) => BareMsg.ErgoUrlDraftChanged({ value })
+                          })
+                        ),
+                        Button(h, {
+                          color: "primary",
+                          variant: "solid",
+                          size: "sm",
+                          disabled: model.ergoActionBusy,
+                          attrs: { "data-testid": "bare-ergo-save-btn" },
+                          onClick: BareMsg.ErgoClickedSaveAndTest(),
+                          children: model.ergoActionBusy ? "Testing…" : "Save & Test"
+                        }),
+                        Button(h, {
+                          color: "secondary",
+                          variant: "outline",
+                          size: "sm",
+                          disabled: model.ergoActionBusy || !es?.configured,
+                          attrs: { "data-testid": "bare-ergo-test-btn" },
+                          onClick: BareMsg.ErgoClickedTest(),
+                          children: "Ping"
+                        })
+                      ),
+                      connectedMetaParts.length > 0
+                        ? h.div
+                            .class("text-xs text-secondary")
+                            .attrs({ "data-testid": "bare-ergo-meta" })
+                            .children(`Ready: ${connectedMetaParts.join(" · ")}`)
+                        : null,
+                      errLine
+                        ? h.div
+                            .class("text-xs text-danger")
+                            .attrs({ "data-testid": "bare-ergo-error" })
+                            .children(errLine)
+                        : null
+                    )
+                  )
+              })()
             : null,
 
           // 3c. 3D Inference HUD — strictly Electron-only
@@ -9684,6 +10274,11 @@ export const BareApp = Html.component({
       localModelAdvancedOpen: false,
       localModelHighlight: false,
       localModelHfTokenDraft: "",
+      ergoStatus: null,
+      ergoUrlDraft: "",
+      ergoApiKeyDraft: "",
+      ergoActionBusy: false,
+      ergoError: null,
       draft: "",
       attachments: [],
       processingImages: false,
@@ -10431,10 +11026,12 @@ export const BareApp = Html.component({
       ) {
         return $.model.draggingImages ? $.evolve({ draggingImages: false }) : $.model
       }
-      if (isLocalPsionicModel($.model.selectedModel)) {
+      if (isAnyPsionicModel($.model.selectedModel)) {
         return $.evolve({
           draggingImages: false,
-          attachmentError: LOCAL_MODEL_TEXT_ONLY_TOOLTIP
+          attachmentError: isPsionicErgoModel($.model.selectedModel)
+            ? ERGO_MODEL_TEXT_ONLY_TOOLTIP
+            : LOCAL_MODEL_TEXT_ONLY_TOOLTIP
         })
       }
       const nextGen = $.model.attachmentGen
@@ -10476,7 +11073,7 @@ export const BareApp = Html.component({
       $.model.attachmentError !== null ? $.evolve({ attachmentError: null }) : $.model,
 
     DraggingImagesChanged: ($, { dragging }) => {
-      if (!isBareInteractiveAuth($.model.authState) || isLocalPsionicModel($.model.selectedModel)) {
+      if (!isBareInteractiveAuth($.model.authState) || isAnyPsionicModel($.model.selectedModel)) {
         return $.model.draggingImages ? $.evolve({ draggingImages: false }) : $.model
       }
       return $.model.draggingImages === dragging
@@ -10516,7 +11113,7 @@ export const BareApp = Html.component({
       }
       // In signed-out Local Mode, never silently black-hole a prompt sent to a cloud model.
       // Keep the user's draft intact so the inline sign-in / switch-to-local banner handles it cleanly.
-      if ($.model.authState === "local_only" && !isLocalPsionicModel($.model.selectedModel)) {
+      if ($.model.authState === "local_only" && !isAnyPsionicModel($.model.selectedModel)) {
         return $.model
       }
       const workerPrompt =
@@ -10569,6 +11166,7 @@ export const BareApp = Html.component({
           errorText: "",
           startedAtMs: 0,
           durationMs: null,
+          model: $.model.selectedModel,
           streaming: true,
           fadeActive: true
         }
@@ -11024,6 +11622,8 @@ export const BareApp = Html.component({
       const nextRecent = pushRecentModelId($.model.recentModels, next)
       writeStoredModelIds(MODEL_PICKER_RECENT_STORAGE_KEY, nextRecent)
       const selectingLocal = isLocalPsionicModel(next)
+      const selectingErgo = isPsionicErgoModel(next)
+      const selectingPsionic = selectingLocal || selectingErgo
       const lm = $.model.localModel
       const activeVariant = lm
         ? lm.variants.find((v) => v.id === lm.activeVariantId) ?? null
@@ -11041,12 +11641,12 @@ export const BareApp = Html.component({
       if ($.model.modelPickerOpen && !$.model.settingsOpen) {
         queueMicrotask(() => focusBareInput(true))
       }
-      return $.evolve({
+      const tr = $.evolve({
         selectedModel: next,
         modelPickerOpen: false,
         recentModels: [...nextRecent],
         localModelHighlight: needsDownloadHighlight,
-        ...(selectingLocal
+        ...(selectingPsionic
           ? {
               attachments: [],
               draggingImages: false,
@@ -11055,6 +11655,10 @@ export const BareApp = Html.component({
             }
           : {})
       })
+      if (selectingErgo && isElectronLocalModelHost() && !$.model.ergoActionBusy) {
+        return tr.run(probeErgoEndpointCmd.make())
+      }
+      return tr
     },
 
     SettingsToggledApprovals: ($, { enabled }) => {
@@ -11065,9 +11669,9 @@ export const BareApp = Html.component({
     IdePreferencesSynced: ($, msg) => {
       const keepLocalModel =
         $.model.authState === "local_only" &&
-        isLocalPsionicModel($.model.selectedModel) &&
+        isAnyPsionicModel($.model.selectedModel) &&
         msg.selectedModel.length > 0 &&
-        !isLocalPsionicModel(msg.selectedModel)
+        !isAnyPsionicModel(msg.selectedModel)
       return $.evolve({
         selectedModel: keepLocalModel
           ? $.model.selectedModel
@@ -11077,10 +11681,88 @@ export const BareApp = Html.component({
           ? {
               availableModels: syncAvailableModelsWithLocalSnapshot(
                 msg.models,
-                $.model.localModel
+                $.model.localModel,
+                $.model.ergoStatus
               )
             }
           : {})
+      })
+    },
+
+    ErgoStatusReceived: ($, { status, models }) =>
+      $.evolve({
+        ergoStatus: status,
+        ergoUrlDraft: $.model.ergoUrlDraft.length > 0 ? $.model.ergoUrlDraft : status.url,
+        ergoError: status.error,
+        availableModels: syncAvailableModelsWithLocalSnapshot(
+          models && models.length > 0 ? models : $.model.availableModels,
+          $.model.localModel,
+          status
+        )
+      }),
+
+    ErgoUrlDraftChanged: ($, { value }) =>
+      $.evolve({
+        ergoUrlDraft: value,
+        ergoError: null
+      }),
+
+    ErgoApiKeyDraftChanged: ($, { value }) =>
+      $.evolve({
+        ergoApiKeyDraft: value
+      }),
+
+    ErgoClickedSaveAndTest: ($) => {
+      const rawUrl = $.model.ergoUrlDraft.trim() || DEFAULT_ERGO_URL_PLACEHOLDER
+      return $.evolve({
+        ergoUrlDraft: rawUrl,
+        ergoActionBusy: true,
+        ergoError: null
+      }).run(
+        saveErgoEndpointCmd.make({
+          url: rawUrl,
+          ...($.model.ergoApiKeyDraft.trim().length > 0
+            ? { apiKey: $.model.ergoApiKeyDraft.trim() }
+            : {})
+        })
+      )
+    },
+
+    ErgoClickedTest: ($) =>
+      $.evolve({
+        ergoActionBusy: true,
+        ergoError: null
+      }).run(probeErgoEndpointCmd.make()),
+
+    ErgoActionSettled: ($, { status, models, error }) =>
+      $.evolve({
+        ergoActionBusy: false,
+        ergoError: error,
+        ...(status !== null
+          ? {
+              ergoStatus: status,
+              ergoUrlDraft: status.url || $.model.ergoUrlDraft,
+              availableModels: syncAvailableModelsWithLocalSnapshot(
+                models && models.length > 0 ? models : $.model.availableModels,
+                $.model.localModel,
+                status
+              )
+            }
+          : {})
+      }),
+
+    RequestedOpenErgoSettings: ($) => {
+      if (typeof document !== "undefined") {
+        queueMicrotask(() => {
+          const el = document.querySelector<HTMLElement>('[data-testid="bare-settings-ergo-server"]')
+          if (el && typeof el.scrollIntoView === "function") {
+            el.scrollIntoView({ behavior: "smooth", block: "nearest" })
+          }
+        })
+      }
+      return $.evolve({
+        settingsOpen: true,
+        modelPickerOpen: false
       })
     },
 
@@ -12151,7 +12833,11 @@ export const BareApp = Html.component({
       const activeVar = snapshot.variants.find((v) => v.id === snapshot.activeVariantId) ?? null
       return $.evolve({
         localModel: snapshot,
-        availableModels: syncAvailableModelsWithLocalSnapshot($.model.availableModels, snapshot),
+        availableModels: syncAvailableModelsWithLocalSnapshot(
+          $.model.availableModels,
+          snapshot,
+          $.model.ergoStatus
+        ),
         ...(activeVar?.installed ? { localModelHighlight: false } : {})
       })
     },
@@ -12166,7 +12852,11 @@ export const BareApp = Html.component({
         ...(snapshot !== null
           ? {
               localModel: snapshot,
-              availableModels: syncAvailableModelsWithLocalSnapshot($.model.availableModels, snapshot)
+              availableModels: syncAvailableModelsWithLocalSnapshot(
+                $.model.availableModels,
+                snapshot,
+                $.model.ergoStatus
+              )
             }
           : {}),
         localModelError: error,
@@ -12626,10 +13316,12 @@ export const BareApp = Html.component({
 
     const isLocalOnly = model.authState === "local_only"
     const activeModelIsLocal = isLocalPsionicModel(model.selectedModel)
+    const activeModelIsErgo = isPsionicErgoModel(model.selectedModel)
+    const activeModelIsPsionic = activeModelIsLocal || activeModelIsErgo
     const shouldShowClaimGate =
       !isLocalOnly &&
       (model.creditsClaimModalOpen ||
-        (!activeModelIsLocal &&
+        (!activeModelIsPsionic &&
           model.credits.loaded &&
           !model.credits.starterClaimed &&
           !model.credits.starterCapReached &&
@@ -12644,15 +13336,19 @@ export const BareApp = Html.component({
       ? "Local Mode"
       : model.authLabel.trim() || model.authEmail.trim() || "Account"
     const accountEmail = isLocalOnly
-      ? "Offline · Inkling 2 Mini ($0.00)"
+      ? activeModelIsErgo
+        ? "Psionic · Amazon Ergo 1.1T ($0.00)"
+        : "Offline · Inkling 2 Mini ($0.00)"
       : model.authEmail.trim() || null
     const accountInitials = isLocalOnly ? "LO" : getBareAccountInitials(accountLabel)
     const sidebarCreditsBadge =
-      activeModelIsLocal || isLocalOnly
-        ? "$0.00 (Local)"
-        : model.credits.loaded
-          ? formatUsdCredits(model.credits.balanceUsdMicros)
-          : null
+      activeModelIsErgo
+        ? "$0.00 (Ergo)"
+        : activeModelIsLocal || isLocalOnly
+          ? "$0.00 (Local)"
+          : model.credits.loaded
+            ? formatUsdCredits(model.credits.balanceUsdMicros)
+            : null
 
     const hasMessages = model.messages.length > 0
     const isLoadingConv = model.loadingConversationId.length > 0
@@ -12670,13 +13366,13 @@ export const BareApp = Html.component({
       !isLoadingConv &&
       !Boolean(localActiveVariant?.installed)
     const isBusy = model.submitting || model.streaming
-    const localCloudBlocked = isLocalOnly && !activeModelIsLocal
+    const localCloudBlocked = isLocalOnly && !activeModelIsPsionic
     const canSubmit =
       !isBusy &&
       !isLoadingConv &&
       !model.processingImages &&
       !localCloudBlocked &&
-      (model.draft.trim().length > 0 || (!activeModelIsLocal && model.attachments.length > 0))
+      (model.draft.trim().length > 0 || (!activeModelIsPsionic && model.attachments.length > 0))
     const atAttachmentLimit = model.attachments.length >= MAX_IMAGE_ATTACHMENTS
     const attachDisabled =
       activeModelIsLocal || isBusy || isLoadingConv || model.processingImages || atAttachmentLimit
@@ -13552,7 +14248,47 @@ export const BareApp = Html.component({
                                         .attrs({ "data-testid": "bare-error" })
                                         .children(msg.errorText)
                                     : null,
-                                  msg.streaming ? WorkingRow(h, { label: workingLabel }) : null
+                                  msg.streaming
+                                    ? WorkingRow(h, {
+                                        label: workingLabel,
+                                        ...(model.inferenceLiveActive &&
+                                        model.inferenceLiveTokPerSec > 0
+                                          ? {
+                                              detail: `${model.inferenceLiveTokPerSec.toFixed(1)} tok/s`
+                                            }
+                                          : {})
+                                      })
+                                    : (() => {
+                                        const metricsText = formatBareMessageMetricsText(msg)
+                                        const metricsTooltip = formatBareMessageMetricsTooltip(msg)
+                                        const showFooter =
+                                          hasReply || metricsText !== undefined
+                                        if (!showFooter) return null
+                                        return h.div
+                                          .key(`footer-${msg.id}`)
+                                          .class("oa-bare-msg-footer")
+                                          .attrs({ "data-testid": "bare-msg-footer" })
+                                          .children(
+                                            hasReply
+                                              ? MessageCopyAction(h, {
+                                                  key: `copy-${msg.id}`,
+                                                  text: msg.text,
+                                                  ariaLabel: "Copy response"
+                                                })
+                                              : null,
+                                            metricsText !== undefined
+                                              ? h.span
+                                                  .class("oa-bare-msg-metrics")
+                                                  .attrs({
+                                                    "data-testid": "bare-msg-metrics",
+                                                    ...(metricsTooltip !== undefined
+                                                      ? { title: metricsTooltip }
+                                                      : {})
+                                                  })
+                                                  .children(metricsText)
+                                              : null
+                                          )
+                                      })()
                                 )
                               )
                           })
@@ -13607,6 +14343,52 @@ export const BareApp = Html.component({
                             })
                           )
                         )
+                    }
+                    if (activeModelIsErgo && isElectronLocalModelHost()) {
+                      const es = model.ergoStatus
+                      if (!es || !es.reachable) {
+                        const titleText =
+                          es && es.configured
+                            ? `Amazon Ergo 1.1T server unreachable at ${es.url}${es.error ? ` (${es.error})` : ""}.`
+                            : "Configure your Psionic Ergo 1.1T server URL (e.g. http://127.0.0.1:8091/v1) to chat with Ergo 1.1T."
+                        return h.div
+                          .key("bare-ergo-setup-banner")
+                          .class("oa-bare-local-composer-banner")
+                          .attrs({
+                            role: "status",
+                            "data-testid": "bare-ergo-setup-banner"
+                          })
+                          .children(
+                            h.div.class("oa-bare-local-composer-banner-copy").children(
+                              h.div.class("oa-bare-local-composer-banner-title").children(
+                                Icon(h, { name: "globe", size: 13 }),
+                                h.span(titleText)
+                              )
+                            ),
+                            h.div.class("oa-bare-local-composer-banner-actions").children(
+                              Button(h, {
+                                color: "primary",
+                                variant: "solid",
+                                size: "xs",
+                                attrs: { "data-testid": "bare-ergo-configure-btn" },
+                                onClick: BareMsg.RequestedOpenErgoSettings(),
+                                children: es?.configured ? "Settings" : "Configure Server"
+                              }),
+                              es?.configured
+                                ? Button(h, {
+                                    color: "secondary",
+                                    variant: "outline",
+                                    size: "xs",
+                                    disabled: model.ergoActionBusy,
+                                    attrs: { "data-testid": "bare-ergo-retry-btn" },
+                                    onClick: BareMsg.ErgoClickedTest(),
+                                    children: model.ergoActionBusy ? "Checking…" : "Retry"
+                                  })
+                                : null
+                            )
+                          )
+                      }
+                      return null
                     }
                     if (!activeModelIsLocal || model.localModel === null) return null
                     const lm = model.localModel

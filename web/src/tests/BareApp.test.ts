@@ -5553,4 +5553,164 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
         }
       })
   )
+
+  it.effect(
+    "renders per-message tok/s & TTFT footer under completed assistant turns and wires Amazon Ergo 1.1T server config in Settings & Model Picker",
+    () =>
+      Effect.gen(function* () {
+        const win = window as unknown as Record<string, unknown>
+        const prevIdeBridge = win["__oaIdeBridge"]
+        const prevHostAttr = document.documentElement.getAttribute("data-desktop-host")
+        const savedEndpoints: Array<string> = []
+        document.documentElement.setAttribute("data-desktop-host", "electron")
+        win["__oaIdeBridge"] = {
+          platform: "electron",
+          invokeIde: async (method: string, params?: Record<string, unknown>) => {
+            if (method === "ideGetState") {
+              return {
+                ok: true,
+                platform: "electron",
+                ergoStatus: {
+                  url: "",
+                  configured: false,
+                  reachable: false,
+                  model: null,
+                  backend: null,
+                  gpus: null,
+                  specK: null,
+                  maxCtx: null,
+                  latencyMs: null,
+                  error: null,
+                  hasApiKey: false,
+                  checkedAtMs: 0
+                },
+                models: [
+                  {
+                    id: "google/gemini-4-neon",
+                    name: "Gemini 4 Neon",
+                    contextLimit: 1_000_000,
+                    outputLimit: 65_536
+                  },
+                  {
+                    id: "psionic/ergo-1.1t",
+                    name: "Amazon Ergo 1.1T (Psionic)",
+                    contextLimit: 131_072,
+                    outputLimit: 16_384,
+                    local: false,
+                    ready: false
+                  }
+                ]
+              }
+            }
+            if (method === "ergoSetEndpoint") {
+              const url = String(params?.["url"] ?? "")
+              savedEndpoints.push(url)
+              return {
+                ok: true,
+                ergoStatus: {
+                  url,
+                  configured: true,
+                  reachable: true,
+                  model: "ergo-1.1t",
+                  backend: "psionic-cuda-tp16-dspark",
+                  gpus: 16,
+                  specK: 7,
+                  maxCtx: 32_768,
+                  latencyMs: 14,
+                  error: null,
+                  hasApiKey: false,
+                  checkedAtMs: Date.now()
+                }
+              }
+            }
+            if (method === "ergoGetStatus") {
+              return {
+                ok: true,
+                ergoStatus: {
+                  url: savedEndpoints[savedEndpoints.length - 1] ?? "",
+                  configured: savedEndpoints.length > 0,
+                  reachable: savedEndpoints.length > 0,
+                  model: savedEndpoints.length > 0 ? "ergo-1.1t" : null,
+                  backend: savedEndpoints.length > 0 ? "psionic-cuda-tp16-dspark" : null,
+                  gpus: savedEndpoints.length > 0 ? 16 : null,
+                  specK: savedEndpoints.length > 0 ? 7 : null,
+                  maxCtx: savedEndpoints.length > 0 ? 32_768 : null,
+                  latencyMs: savedEndpoints.length > 0 ? 14 : null,
+                  error: null,
+                  hasApiKey: false,
+                  checkedAtMs: Date.now()
+                }
+              }
+            }
+            return { ok: true }
+          },
+          onIdeEvent: () => () => {}
+        }
+
+        const submitted: Array<string> = []
+        const testLayer = makeBareTestLayer(submitted)
+
+        try {
+          yield* Effect.gen(function* () {
+            const play = yield* HtmlPlay.make(BareApp, {})
+            signInTestAccount()
+            yield* TestHost.settle
+
+            // Open Settings -> configure Amazon Ergo 1.1T server URL
+            yield* play.click(Locator.testId("bare-account-menu-trigger"))
+            yield* TestHost.settle
+            yield* play.click(Locator.testId("account-menu-item-settings"))
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("bare-settings-ergo-server")).toExist()
+            yield* play.type(Locator.testId("bare-ergo-url-input"), "http://127.0.0.1:8091/v1")
+            yield* play.click(Locator.testId("bare-ergo-save-btn"))
+            yield* TestHost.settle
+
+            assert.deepStrictEqual(savedEndpoints, ["http://127.0.0.1:8091/v1"])
+            yield* play.expect(Locator.testId("bare-ergo-status-badge")).toHaveText("Connected")
+            yield* play.expect(Locator.testId("bare-ergo-meta")).toHaveText(
+              "Ready: 16× GPU · psionic-cuda-tp16-dspark · DSpark K=7 · 32K ctx · 14ms"
+            )
+
+            // Close Settings, submit a prompt, and complete with exact Ergo tok/s & TTFT stats
+            yield* play.click(Locator.testId("bare-settings-back"))
+            yield* TestHost.settle
+            yield* play.type(Locator.testId("bare-input"), "Explain Ergo MoE routing")
+            yield* play.click(Locator.testId("bare-submit"))
+            yield* TestHost.settle
+
+            dispatchBareWorkerEvent({ kind: "reply", text: "Ergo routes top-8 of 256 experts." }, 1000)
+            dispatchBareWorkerEvent(
+              {
+                kind: "ended",
+                ending: "finished",
+                text: "",
+                stats: {
+                  model: "psionic/ergo-1.1t",
+                  ttftMs: 410,
+                  decodeMs: 1180,
+                  outputTokens: 150,
+                  tokPerSec: 125.9,
+                  dsparkActive: true,
+                  avgAccept: 3.05
+                }
+              },
+              2600
+            )
+            yield* TestHost.settle
+
+            yield* play.expect(Locator.testId("bare-msg-footer")).toExist()
+            yield* play
+              .expect(Locator.testId("bare-msg-metrics"))
+              .toHaveText("Psionic · Ergo 1.1T · 125.9 tok/s · 410ms TTFT · DSpark")
+          }).pipe(Effect.provide(testLayer))
+        } finally {
+          resetBareNativeBridgeForTests()
+          if (prevIdeBridge === undefined) delete win["__oaIdeBridge"]
+          else win["__oaIdeBridge"] = prevIdeBridge
+          if (prevHostAttr === null) document.documentElement.removeAttribute("data-desktop-host")
+          else document.documentElement.setAttribute("data-desktop-host", prevHostAttr)
+        }
+      })
+  )
 })

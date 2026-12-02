@@ -202,6 +202,21 @@ export interface DesktopModelOption {
   readonly ready?: boolean | undefined
 }
 
+export interface ErgoEndpointStatus {
+  readonly url: string
+  readonly configured: boolean
+  readonly reachable: boolean
+  readonly model: string | null
+  readonly backend: string | null
+  readonly gpus: number | null
+  readonly specK: number | null
+  readonly maxCtx: number | null
+  readonly latencyMs: number | null
+  readonly error: string | null
+  readonly hasApiKey: boolean
+  readonly checkedAtMs: number
+}
+
 export interface DesktopLocalModelIdeEvent {
   readonly kind: "local_model"
   readonly snapshot: LocalModelSnapshot

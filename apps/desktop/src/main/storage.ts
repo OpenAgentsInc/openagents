@@ -40,6 +40,7 @@ export interface DesktopPrefs {
   readonly localModelPrewarm: boolean
   readonly localModelDsparkEnabled: boolean
   readonly localOnlyMode: boolean
+  readonly ergoEndpointUrl: string
   readonly inferenceViewerMode: InferenceViewerMode
   readonly inferenceViewerWidthPx: number
   readonly inferenceViewerAccent: InferenceViewerAccent
@@ -60,6 +61,7 @@ export const DEFAULT_DESKTOP_PREFS: DesktopPrefs = {
   localModelPrewarm: true,
   localModelDsparkEnabled: true,
   localOnlyMode: false,
+  ergoEndpointUrl: "",
   inferenceViewerMode: "manual",
   inferenceViewerWidthPx: 460,
   inferenceViewerAccent: "cyan",
@@ -363,6 +365,10 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
         typeof raw["localOnlyMode"] === "boolean"
           ? raw["localOnlyMode"]
           : DEFAULT_DESKTOP_PREFS.localOnlyMode,
+      ergoEndpointUrl:
+        typeof raw["ergoEndpointUrl"] === "string"
+          ? raw["ergoEndpointUrl"].trim()
+          : DEFAULT_DESKTOP_PREFS.ergoEndpointUrl,
       inferenceViewerMode:
         typeof raw["inferenceViewerMode"] === "string" &&
         VALID_INFERENCE_VIEWER_MODES.has(raw["inferenceViewerMode"] as InferenceViewerMode)
@@ -439,6 +445,10 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
         typeof patch.localOnlyMode === "boolean"
           ? patch.localOnlyMode
           : prev.localOnlyMode,
+      ergoEndpointUrl:
+        typeof patch.ergoEndpointUrl === "string"
+          ? patch.ergoEndpointUrl.trim()
+          : prev.ergoEndpointUrl,
       inferenceViewerMode:
         patch.inferenceViewerMode && VALID_INFERENCE_VIEWER_MODES.has(patch.inferenceViewerMode)
           ? patch.inferenceViewerMode
