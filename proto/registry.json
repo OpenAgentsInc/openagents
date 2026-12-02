@@ -370,7 +370,7 @@
         "coax/web/api/account-chat-task-route.coax",
         "coax/web/api/account-chat-turns.c",
         "coax/web/api/environment-wire.coax",
-        "apps/openagents-cli/chat.coax",
+        "apps/cli/chat.coax",
         "coax/web/api/account-chat-tasks.c",
         "coax/web/api/environment.c"
       ],
@@ -753,7 +753,7 @@
       "files": [
         "coax/web/api/gamebuilder-agents.c",
         "coax/web/api/account-chat-turns.c",
-        "apps/openagents-cli/chat.coax"
+        "apps/cli/chat.coax"
       ]
     },
     {
@@ -779,7 +779,7 @@
       "files": [
         "coax/web/api/gamebuilder-agents.c",
         "coax/web/api/account-chat-turns.c",
-        "apps/openagents-cli/chat.coax"
+        "apps/cli/chat.coax"
       ]
     },
     {
@@ -800,7 +800,7 @@
       ],
       "files": [
         "coax/web/api/account-chat-turns.c",
-        "apps/openagents-cli/chat.coax"
+        "apps/cli/chat.coax"
       ]
     },
     {
@@ -825,7 +825,7 @@
       ],
       "files": [
         "coax/web/api/account-chat-turns.c",
-        "apps/openagents-cli/chat.coax"
+        "apps/cli/chat.coax"
       ]
     },
     {
@@ -846,7 +846,7 @@
       ],
       "files": [
         "coax/web/api/account-chat-turns.c",
-        "apps/openagents-cli/chat.coax"
+        "apps/cli/chat.coax"
       ]
     },
     {
@@ -867,7 +867,7 @@
       ],
       "files": [
         "coax/web/api/account-chat-turns.c",
-        "apps/openagents-cli/chat.coax"
+        "apps/cli/chat.coax"
       ]
     },
     {
@@ -893,7 +893,7 @@
       "files": [
         "coax/web/api/gamebuilder-agents.c",
         "coax/web/api/account-chat-turns.c",
-        "apps/openagents-cli/chat.coax"
+        "apps/cli/chat.coax"
       ]
     },
     {
@@ -914,7 +914,7 @@
       ],
       "files": [
         "coax/web/api/account-chat-turns.c",
-        "apps/openagents-cli/chat.coax",
+        "apps/cli/chat.coax",
         "coax/web/agent/runner.c"
       ]
     },
@@ -936,7 +936,7 @@
       ],
       "files": [
         "coax/web/api/account-chat-turns.c",
-        "apps/openagents-cli/chat.coax",
+        "apps/cli/chat.coax",
         "coax/web/agent/runner.c"
       ]
     },
@@ -985,7 +985,7 @@
       "note": "Durable-text transactional API, resident-worker and CLI consumer; native client adoption is implemented; installed and live qualification remain in progress (#13619).",
       "files": [
         "coax/web/api/account-chat-turns.c",
-        "apps/openagents-cli/chat.coax"
+        "apps/cli/chat.coax"
       ]
     },
     {
@@ -1006,7 +1006,7 @@
       ],
       "files": [
         "coax/web/api/account-chat-turns.c",
-        "apps/openagents-cli/chat.coax"
+        "apps/cli/chat.coax"
       ]
     },
     {
@@ -1027,7 +1027,7 @@
       ],
       "files": [
         "coax/web/api/account-chat-turns.c",
-        "apps/openagents-cli/chat.coax"
+        "apps/cli/chat.coax"
       ]
     },
     {
@@ -1040,7 +1040,7 @@
       "step": "new",
       "files": [
         "coax/web/api/projects.c",
-        "apps/openagents-cli/projects.coax"
+        "apps/cli/projects.coax"
       ],
       "tests": [
         "coax/web/api/tests/projects_checks.coax",
@@ -1059,7 +1059,7 @@
         "coax/web/api/projects.c",
         "coax/web/api/projects-wire.coax",
         "coax/web/api/account-chat-turns.c",
-        "apps/openagents-cli/chat.coax"
+        "apps/cli/chat.coax"
       ],
       "tests": [
         "coax/web/api/tests/projects_checks.coax",
@@ -1097,7 +1097,7 @@
         "coax/web/api/auth-identity.c"
       ],
       "tests": [
-        "apps/openagents-ios/Tests/IdentityTests.swift",
+        "apps/ios/Tests/IdentityTests.swift",
         "coax/web/api/tests/account_settings_checks.coax"
       ]
     },
@@ -1113,7 +1113,7 @@
         "coax/web/api/auth-identity.c"
       ],
       "tests": [
-        "apps/openagents-ios/Tests/IdentityTests.swift",
+        "apps/ios/Tests/IdentityTests.swift",
         "coax/web/api/tests/account_settings_checks.coax"
       ]
     },
@@ -1177,7 +1177,7 @@
         "coax/web/api/account-settings.c"
       ],
       "tests": [
-        "apps/openagents-ios/Tests/IdentityTests.swift",
+        "apps/ios/Tests/IdentityTests.swift",
         "coax/web/api/tests/account_settings_checks.coax"
       ]
     },
@@ -2304,8 +2304,8 @@
       "check": "coax/web/tool.sh metaverse-engine/tools/op-result-profile.coax proto/world/result-v1.json",
       "step": "new",
       "files": [
-        "apps/openagents-cli/realm-world.coax",
-        "apps/openagents-cli/realm.coax",
+        "apps/cli/realm-world.coax",
+        "apps/cli/realm.coax",
         "coax/web/drive.coax"
       ],
       "tests": [
@@ -3332,7 +3332,7 @@
       "files": [
         "proto/verse/realm-document-v1.json",
         "apps/metaverse-web/myrealm.coax",
-        "apps/openagents-cli/realm.coax"
+        "apps/cli/realm.coax"
       ],
       "tests": [
         "proto/verse/realm-document-v1.json",
@@ -3360,7 +3360,7 @@
         "proto/verse/realm-document-v1.json",
         "metaverse-engine/editor/doc.coax",
         "apps/metaverse-web/myrealm.coax",
-        "apps/openagents-cli/realm.coax"
+        "apps/cli/realm.coax"
       ],
       "tests": [
         "proto/verse/realm-document-v1.json",
@@ -3383,7 +3383,7 @@
       "step": "E11",
       "files": [
         "proto/verse/realm-record-v1.json",
-        "apps/openagents-cli/realm.coax",
+        "apps/cli/realm.coax",
         "apps/metaverse-web/myrealm.coax"
       ],
       "tests": [
@@ -3429,7 +3429,7 @@
         "proto/verse/realm-made-v1.json",
         "apps/metaverse-web/builder.coax",
         "apps/metaverse-web/myrealm.coax",
-        "apps/openagents-cli/realm.coax"
+        "apps/cli/realm.coax"
       ],
       "tests": [
         "proto/verse/realm-made-v1.json",
@@ -3450,10 +3450,10 @@
         "apps/metaverse-web/myrealm.coax",
         "apps/metaverse-web/myrealm/myrealm-site.coax",
         "metaverse/edit/edit.coax",
-        "apps/openagents-cli/commands.coax",
-        "apps/openagents-cli/realm.coax",
-        "apps/openagents-cli/realm-play.coax",
-        "apps/openagents-cli/labs.coax"
+        "apps/cli/commands.coax",
+        "apps/cli/realm.coax",
+        "apps/cli/realm-play.coax",
+        "apps/cli/labs.coax"
       ],
       "tests": [
         "proto/verse/realm-spec-v1.json",
@@ -3473,8 +3473,8 @@
       "files": [
         "proto/openagents/verse/doc/v1alpha1/builder.proto",
         "apps/metaverse-web/builder.coax",
-        "apps/openagents-cli/commands.coax",
-        "apps/openagents-cli/realm.coax"
+        "apps/cli/commands.coax",
+        "apps/cli/realm.coax"
       ],
       "tests": [
         "proto/verse/realm-board-v1.json",
@@ -3495,7 +3495,7 @@
         "proto/verse/realm-edits-v1.json",
         "metaverse/edit/edit.coax",
         "apps/metaverse-web/myrealm.coax",
-        "apps/openagents-cli/realm.coax"
+        "apps/cli/realm.coax"
       ],
       "tests": [
         "proto/verse/realm-edits-v1.json",
@@ -3568,7 +3568,7 @@
       "files": [
         "proto/verse/realm-seat-v1alpha1.json",
         "coax/web/api/seat-wire.coax",
-        "apps/openagents-cli/realm-play.coax",
+        "apps/cli/realm-play.coax",
         "metaverse/edit/agent.coax",
         "coax/web/agent/seat-runner-wire.coax",
         "coax/web/agent/seat-runner.c",
@@ -3585,7 +3585,7 @@
       "sql": [
         "coax/web/api/migrations/0110_realm_seats.sql"
       ],
-      "note": "A seat in a running realm (#13250, E11; the feature is #12655; profile api-routes): the bodies of POST /api/playtest/seats (OpenRequest, Grant), GET /api/playtest/seats (SeatsReply), .../keep (Kept) and .../close (Closed), and what the API sends the runner that holds a hosted seat's page (RunnerOpen, RunnerAct, RunnerClose), and the first line the runner hands the seat's own process (SeatStart). The server builds the grant, the list and the act in SQL as jsonb's text; realm_seat_wire.coax writes and reads the same bytes. seats.c calls the codec through seat-wire.generated.c (coax/web/api/seat-wire.coax, which adds the API's ErrorReply from api-wire.coax) and builds no body. One fixture, taken from a running API: seat-wire-goldens.coax holds it through the codec, and test_room.py requires the API's bytes to be the fixture's and runs each through the same check (--read). A hand codec: jsonb's key order and spacing. The CLI (openagents realm play, apps/openagents-cli/realm-play.coax) and the realm's YOUR AGENT pane (metaverse/edit/agent.coax) write the open body and read the grant through the codec. The runner (coax/web/agent/seat-runner.c) reads its three bodies, writes the seat's first line, {\"closed\":true} and its refusals through seat-runner-wire.c (coax/web/agent/seat-runner-wire.coax) and parses nothing itself; oa-seat (coax/web/agent/seat.coax) reads the first line through the codec; test_room.py holds a running runner to the fixture too. The action of .../act (Action) and the observation it answers (Observation, Near) are the codec's as well: seatw_action_json and seatw_read_action, seatw_obs_json and seatw_read_obs. The CLI and the page write an action and read an observation through it, the seat (coax/lib/media/realm_seat.coax) reads the action and writes the observation, and the local stand-in runner (coax/web/local-origin.coax) does the same. The fixture's observations are lines a seat in a running realm printed in headless Chrome."
+      "note": "A seat in a running realm (#13250, E11; the feature is #12655; profile api-routes): the bodies of POST /api/playtest/seats (OpenRequest, Grant), GET /api/playtest/seats (SeatsReply), .../keep (Kept) and .../close (Closed), and what the API sends the runner that holds a hosted seat's page (RunnerOpen, RunnerAct, RunnerClose), and the first line the runner hands the seat's own process (SeatStart). The server builds the grant, the list and the act in SQL as jsonb's text; realm_seat_wire.coax writes and reads the same bytes. seats.c calls the codec through seat-wire.generated.c (coax/web/api/seat-wire.coax, which adds the API's ErrorReply from api-wire.coax) and builds no body. One fixture, taken from a running API: seat-wire-goldens.coax holds it through the codec, and test_room.py requires the API's bytes to be the fixture's and runs each through the same check (--read). A hand codec: jsonb's key order and spacing. The CLI (openagents realm play, apps/cli/realm-play.coax) and the realm's YOUR AGENT pane (metaverse/edit/agent.coax) write the open body and read the grant through the codec. The runner (coax/web/agent/seat-runner.c) reads its three bodies, writes the seat's first line, {\"closed\":true} and its refusals through seat-runner-wire.c (coax/web/agent/seat-runner-wire.coax) and parses nothing itself; oa-seat (coax/web/agent/seat.coax) reads the first line through the codec; test_room.py holds a running runner to the fixture too. The action of .../act (Action) and the observation it answers (Observation, Near) are the codec's as well: seatw_action_json and seatw_read_action, seatw_obs_json and seatw_read_obs. The CLI and the page write an action and read an observation through it, the seat (coax/lib/media/realm_seat.coax) reads the action and writes the observation, and the local stand-in runner (coax/web/local-origin.coax) does the same. The fixture's observations are lines a seat in a running realm printed in headless Chrome."
     },
     {
       "id": "api-error-v1alpha1",
@@ -4038,8 +4038,8 @@
       "files": [
         "coax/web/api/anime.c",
         "coax/web/api/anime-route-policy.coax",
-        "apps/openagents-cli/anime-rules.coax",
-        "apps/openagents-cli/labs-anime.coax"
+        "apps/cli/anime-rules.coax",
+        "apps/cli/labs-anime.coax"
       ],
       "tests": [
         "coax/web/api/anime-director-profile.coax",
@@ -4060,7 +4060,7 @@
       "files": [
         "coax/web/api/anime-director-profile.coax",
         "metaverse-engine/anim/direction.coax",
-        "apps/openagents-cli/labs-anim-direct.coax",
+        "apps/cli/labs-anim-direct.coax",
         "metaverse/animlab/direct.coax",
         "apps/metaverse-web/labs/animationlab-face.c"
       ],
@@ -4235,7 +4235,7 @@
         "proto/coder/session-log-v1.json",
         "openagents/daemon/host-tasks.coax",
         "coax/lib/agent/environment/transcript-client.coax",
-        "apps/openagents-cli/task-transcript.coax"
+        "apps/cli/task-transcript.coax"
       ],
       "tests": [
         "proto/coder/session-log-v1.json"
@@ -4641,7 +4641,7 @@
       "check": "coax/web/tool.sh coax/lib/local/local-goldens.coax proto/coder/local-inventory-v1.json",
       "step": "C7",
       "files": [
-        "apps/openagents-cli/models.coax",
+        "apps/cli/models.coax",
         "metaverse/aethyrforge/setup.coax"
       ],
       "tests": [
@@ -4660,14 +4660,14 @@
       "step": "C7",
       "files": [
         "proto/coder/dictation-v1.json",
-        "apps/openagents-cli/dictate.coax",
+        "apps/cli/dictate.coax",
         "coder/tui/dictate.coax"
       ],
       "tests": [
         "proto/coder/dictation-v1.json",
         "coax/lib/local/local-goldens.coax"
       ],
-      "note": "`openagents dictate --events|--json`, one JSON object a line (#13250, C7; profile cli-local). coax/lib/local/dictation-wire.coax writes it for the CLI and reads it for Coder's terminal dictation. The fixture holds lines real runs printed, every type and every status state; apps/openagents-cli/tests/dictate-check.coax and coder/tui/tests/dictation_check.coax run the CLI and Coder end to end."
+      "note": "`openagents dictate --events|--json`, one JSON object a line (#13250, C7; profile cli-local). coax/lib/local/dictation-wire.coax writes it for the CLI and reads it for Coder's terminal dictation. The fixture holds lines real runs printed, every type and every status state; apps/cli/tests/dictate-check.coax and coder/tui/tests/dictation_check.coax run the CLI and Coder end to end."
     },
     {
       "id": "openagents.dictation.stream.v1",
@@ -4678,7 +4678,7 @@
       "check": "coax/web/tool.sh coax/lib/local/local-goldens.coax proto/coder/dictation-v1.json",
       "step": "C7",
       "files": [
-        "apps/openagents-cli/dictate-stream.coax"
+        "apps/cli/dictate-stream.coax"
       ],
       "tests": [
         "proto/coder/dictation-v1.json",
@@ -4957,7 +4957,7 @@
       "step": "C13",
       "files": [
         "coax/web/api/account-chat-turns.c",
-        "apps/openagents-cli/chat.coax"
+        "apps/cli/chat.coax"
       ],
       "tests": [
         "proto/external/provider-request-bodies.json",
@@ -5051,7 +5051,7 @@
       "check": "coax/bin/coax test coax/lib/nostr/host/tailnet.coax",
       "tests": [
         "coax/lib/nostr/host/tailnet.coax",
-        "apps/openagents-ios/Tests/MobileCoreTests.swift"
+        "apps/ios/Tests/MobileCoreTests.swift"
       ],
       "note": "Relay-free direct Tailscale grant request from OpenAgents iOS/macOS to host port 47109 (#13993)."
     },
@@ -5065,7 +5065,7 @@
       "check": "coax/bin/coax test coax/lib/nostr/host/tailnet.coax",
       "tests": [
         "coax/lib/nostr/host/tailnet.coax",
-        "apps/openagents-ios/Tests/MobileCoreTests.swift"
+        "apps/ios/Tests/MobileCoreTests.swift"
       ],
       "note": "Relay-free direct Tailscale grant issuance or refusal answer from coder-host (#13993)."
     },
@@ -5079,7 +5079,7 @@
       "check": "coax/bin/coax test coax/lib/nostr/host/tailnet.coax",
       "tests": [
         "coax/lib/nostr/host/tailnet.coax",
-        "apps/openagents-ios/Tests/MobileCoreTests.swift"
+        "apps/ios/Tests/MobileCoreTests.swift"
       ],
       "note": "Real-time Tailscale direct-stream push subscription request (#13993)."
     },
@@ -5093,7 +5093,7 @@
       "check": "coax/bin/coax test coax/lib/nostr/host/tailnet.coax",
       "tests": [
         "coax/lib/nostr/host/tailnet.coax",
-        "apps/openagents-ios/Tests/MobileCoreTests.swift"
+        "apps/ios/Tests/MobileCoreTests.swift"
       ],
       "note": "Real-time Tailscale direct-stream change notification frame carrying zero transcript secrets (#13993)."
     },
@@ -5569,7 +5569,7 @@
       "check": "",
       "step": "unaudited",
       "tests": [
-        "apps/openagents-cli/project-review.coax",
+        "apps/cli/project-review.coax",
         "apps/metaverse-web/.dev/nostr/test.py",
         "nostr/coax-nostr/ecdh-owned-guards/",
         "nostr/coax-nostr/ecdh-owned/build.py",
@@ -5670,7 +5670,7 @@
       "check": "",
       "step": "unaudited",
       "tests": [
-        "apps/openagents-cli/"
+        "apps/cli/"
       ],
       "note": "Aethyr's animation documents (clip, rig, scene, direction) and their tools' records. A family: every id that starts this way. Outside the two areas the compliance plan audited (Coder, Everglade). Registered so a new file that carries it fails; not reviewed for compliance."
     },
@@ -5683,7 +5683,7 @@
       "check": "",
       "step": "unaudited",
       "tests": [
-        "apps/openagents-cli/anime-rules.coax",
+        "apps/cli/anime-rules.coax",
         "coax/web/"
       ],
       "note": "The anime tool's take and catalogue documents. A family: every id that starts this way. Outside the two areas the compliance plan audited (Coder, Everglade). Registered so a new file that carries it fails; not reviewed for compliance."
@@ -5857,7 +5857,7 @@
         "openagents/daemon/host-tasks.coax",
         "coax/web/api/account-chat-turns.c",
         "coax/web/api/account-chat-task-policy.coax",
-        "apps/openagents-cli/chat.coax",
+        "apps/cli/chat.coax",
         "coax/web/api/account-chat-tasks.c"
       ],
       "sql": [
@@ -5928,7 +5928,7 @@
         "coax/web/api/environment.c",
         "coax/web/api/environment-wire.coax",
         "coax/web/api/environment-broker-fixture.coax",
-        "apps/openagents-cli/tasks.coax",
+        "apps/cli/tasks.coax",
         "coax/web/api/account-chat-tasks.c",
         "coax/web/api/account-chat-task-worker-policy.coax"
       ],
@@ -5962,7 +5962,7 @@
         "coax/web/api/environment.c",
         "coax/web/api/environment-wire.coax",
         "coax/web/api/environment-broker-fixture.coax",
-        "apps/openagents-cli/tasks.coax",
+        "apps/cli/tasks.coax",
         "coax/web/api/account-chat-tasks.c",
         "coax/web/api/account-chat-task-worker-policy.coax",
         "coax/lib/agent/environment/task-client-policy.coax"
@@ -5992,9 +5992,9 @@
         "openagents/daemon/host-transcript.coax",
         "openagents/daemon/host-execution.coax",
         "coax/web/api/environment.c",
-        "apps/openagents-cli/tasks.coax",
+        "apps/cli/tasks.coax",
         "coax/lib/agent/environment/transcript-client.coax",
-        "apps/openagents-cli/task-transcript.coax",
+        "apps/cli/task-transcript.coax",
         "coax/lib/agent/environment/chat-capture.coax",
         "coax/web/api/account-chat-tasks.c"
       ],
@@ -6025,7 +6025,7 @@
         "coax/lib/agent/environment/transcript-store.coax",
         "openagents/daemon/host-transcript.coax",
         "coax/lib/agent/environment/transcript-client.coax",
-        "apps/openagents-cli/task-transcript.coax",
+        "apps/cli/task-transcript.coax",
         "coax/lib/agent/environment/chat-capture.coax",
         "coax/web/api/account-chat-tasks.c"
       ],
@@ -6052,9 +6052,9 @@
         "openagents/daemon/host-transcript.coax",
         "openagents/daemon/host-execution.coax",
         "coax/web/api/environment.c",
-        "apps/openagents-cli/tasks.coax",
+        "apps/cli/tasks.coax",
         "coax/lib/agent/environment/transcript-client.coax",
-        "apps/openagents-cli/task-transcript.coax",
+        "apps/cli/task-transcript.coax",
         "coax/lib/agent/environment/chat-capture.coax",
         "coax/web/api/account-chat-tasks.c"
       ],
@@ -6098,7 +6098,7 @@
         "openagents/daemon/host-offers.coax",
         "openagents/daemon/host-execution.coax",
         "coax/web/api/environment.c",
-        "apps/openagents-cli/task-models.coax",
+        "apps/cli/task-models.coax",
         "coax/web/api/account-chat-tasks.c",
         "coax/web/api/account-chat-task-route.coax"
       ],
@@ -6123,7 +6123,7 @@
         "openagents/daemon/host-offers.coax",
         "openagents/daemon/host-execution.coax",
         "coax/web/api/environment.c",
-        "apps/openagents-cli/task-models.coax",
+        "apps/cli/task-models.coax",
         "coax/web/api/account-chat-tasks.c",
         "coax/web/api/account-chat-task-route.coax"
       ],
@@ -6462,7 +6462,7 @@
         "coax/web/api/migrations/0201_account_identity_keys.sql"
       ],
       "tests": [
-        "apps/openagents-ios/Tests/IdentityTests.swift",
+        "apps/ios/Tests/IdentityTests.swift",
         "proto/verse/account-identity-v1.json",
         "coax/web/api/tests/auth_checks.coax"
       ],
@@ -7273,7 +7273,7 @@
         "coax/lib/agent/environment/enroll-policy.coax",
         "coax/web/api/environment-wire.coax",
         "coax/web/api/environment.c",
-        "apps/openagents-cli/environments.coax"
+        "apps/cli/environments.coax"
       ],
       "tests": [
         "coax/lib/agent/environment/enroll-policy.coax",
@@ -7589,7 +7589,7 @@
       "files": [
         "apps/desktop/src/main/updater.ts",
         "apps/desktop/src/main/desktop.ts",
-        "apps/openagents-ios/Sources/MobileBridgeHost.swift",
+        "apps/ios/Sources/MobileBridgeHost.swift",
         "apps/web/src/server/routes/updateRoutes.ts",
         "packages/shared/src/app-update.ts",
         "apps/web/src/client/services/WebUpdateWatcher.ts"

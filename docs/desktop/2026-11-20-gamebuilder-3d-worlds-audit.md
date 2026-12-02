@@ -118,7 +118,7 @@ and Coder Desktop already runs `gamebuilder` through the skill
   `AuthoringTarget`, `AuthoringBinding`, `AuthoringEffect`, `PreviewRequest`
   and `PreviewFrame`. A frame names the revision it actually drew. Its §8.3
   "Milestone 2A" is exactly the side-pane preview this audit proposes.
-- `apps/openagents-cli/realm-world.coax` gives the same `world.edit.v1`
+- `apps/cli/realm-world.coax` gives the same `world.edit.v1`
   commands for realms on openagents.com (`realm world-place`, …).
 - Model viewing: `metaverse-engine/anim/import-container.coax` reads `.gltf`
   and `.glb` within bounds and treats them as data. The Microduck viewer

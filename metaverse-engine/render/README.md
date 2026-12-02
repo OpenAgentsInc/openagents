@@ -318,9 +318,9 @@ or nonfinite viewports preserve caller output. This local synchronous
 descriptor does not represent a retained GPU object. Existing camera equations
 and eye/aim input obligations are unchanged.
 
-The iOS [HomeViewController](../../apps/openagents-ios/OpenAgents/HomeViewController.swift)
+The iOS [HomeViewController](../../apps/ios/OpenAgents/HomeViewController.swift)
 already consumes that function to prepare the cast's view matrix, then the
-[Metal renderer](../../apps/openagents-ios/OpenAgents/Platform/HomeRenderer.swift)
+[Metal renderer](../../apps/ios/OpenAgents/Platform/HomeRenderer.swift)
 binds it. The Haunted House controller also uses the function. This proves a
 direct shared **component** use, without qualifying a complete application or
 moving the hosts' pass construction into the OpenAgents Metaverse Engine. The browser Grid uses the `Render*` facade and its flat-stroke profile rather

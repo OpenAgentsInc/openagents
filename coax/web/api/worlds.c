@@ -1242,7 +1242,7 @@ int world_files_turn(const request *q, PGconn *db, char **out, char *words, size
 // GET /api/worlds: the worlds the asker may edit, Splice first, one line each: "world ID NAME". Who may is the
 // rule a write is held to (wr_may: a site admin, or a realm's owner and admins); someone logged out gets none.
 // The site's side lists them under Worlds, each opening its editor, and `openagents realm list` shows the same
-// rows as its "worlds" (apps/openagents-cli/realm.coax, #13493).
+// rows as its "worlds" (apps/cli/realm.coax, #13493).
 static void world_list(const request *q, PGconn *db) {
   world_asker a;
   if (!who_asks(q, db, &a)) { refuse(q->fd, 500, cs("not read"), -1); return; }

@@ -3,7 +3,7 @@ name: desktop-ship-verify
 description: >-
   Use when building, packaging, shipping, or verifying changes to OpenAgents
   Desktop (apps/desktop/ Electron + @effect/ui + @opencode/sdk/effect),
-  OpenAgents Web (web/), or OpenAgents iOS (apps/openagents-ios/).
+  OpenAgents Web (web/), or OpenAgents iOS (apps/ios/).
 ---
 
 # OpenAgents Desktop & Mobile Ship & Verification Runbook
@@ -31,17 +31,17 @@ fi
   ```sh
   pnpm --dir web verify
   ```
-- If you touched iOS (`apps/openagents-ios/` or mobile bridge):
+- If you touched iOS (`apps/ios/` or mobile bridge):
   ```sh
-  apps/openagents-ios/build.sh
-  apps/openagents-ios/check.sh
+  apps/ios/build.sh
+  apps/ios/check.sh
   ```
 
 ## 3. Mandatory Live E2E Verification (Do NOT Skip)
 Verify the **actual user flow** affected by your change before claiming done:
 - **Desktop UI / Electron shell:** Build and test the real packaged app (`apps/desktop/build.sh --open` or `pnpm --dir apps/desktop dev`), exercising real clicks, focus, keyboard shortcuts, and window controls.
 - **Agent turns / WorkOS / Convex sync:** Run a timeout-bounded live session verifying WorkOS sign-in gating, live streaming responses, tool execution, and Convex conversation hydration.
-- **Mobile (`apps/openagents-ios/`):** Verify `generate.sh` + `xcodebuild -sdk iphonesimulator` + `check.sh` (confirming zero `.wasm` in `Generated/WebUI/`).
+- **Mobile (`apps/ios/`):** Verify `generate.sh` + `xcodebuild -sdk iphonesimulator` + `check.sh` (confirming zero `.wasm` in `Generated/WebUI/`).
 - **Safe probes:** Always set `SSH_CONNECTION=1` for any diagnostic `agy` / OAuth CLI commands so macOS `open` never hijacks Chrome.
 
 ## 4. Ship & Clean Up

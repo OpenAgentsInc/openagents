@@ -2,7 +2,7 @@
 # Builds the voice host and the dev client into metaverse/voice-host/build/.
 #   metaverse/voice-host/build.sh
 # The Coax engine (metaverse/voice*.coax) becomes one C library per file with
-# coax/bin/coax, exactly as apps/openagents-ios/generate.sh does for the app;
+# coax/bin/coax, exactly as apps/ios/generate.sh does for the app;
 # metaverse/platform/voice.c is the C face over it. The client also links
 # the Metaverse Engine's spoken-request gate (metaverse-engine/audio/voice.coax). Every host links Psionic's
 # resident Parakeet (libpsionic-parakeet.a from psionic/platform/parakeet-build.sh;

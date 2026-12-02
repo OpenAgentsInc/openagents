@@ -7,7 +7,7 @@
 // the builder's model.
 // With PINNED=1 the API was started with OA_SITE_BUCKET and OA_ENGINE_TEMPLATE (an engine page), and
 // the publication must pin it; without, the API has no bucket and the publish is unpinned (0107).
-//   CLI=apps/openagents-cli/build/openagents API=http://127.0.0.1:PORT PGURL=... PSQL=psql [PINNED=1] \
+//   CLI=apps/cli/build/openagents API=http://127.0.0.1:PORT PGURL=... PSQL=psql [PINNED=1] \
 //     coax/web/tool.sh coax/web/api/tests/realm_cli_api.coax
 #import "Basic";
 #load "../../../lib/sys/tool.coax";
@@ -204,7 +204,7 @@ tool_main :: () -> int #export_c #effects(all) {
   b1: [1024] u8; b2: [256] u8; b3: [1024] u8; b4: [1024] u8;
   c[0].cli = proc_getenv("CLI", b1[..]); c[0].api = proc_getenv("API", b2[..]);
   c[0].db = proc_getenv("PGURL", b3[..]); c[0].psql = proc_getenv("PSQL", b4[..]);
-  if c[0].cli == "" { c[0].cli = "apps/openagents-cli/build/openagents"; }
+  if c[0].cli == "" { c[0].cli = "apps/cli/build/openagents"; }
   b5: [8] u8; c[0].pinned = proc_getenv("PINNED", b5[..]) == "1";
   if c[0].api.count < 18 || c[0].api[0..<17] != "http://127.0.0.1:" || c[0].db == "" || c[0].psql == "" {
     tool_errln("set API=http://127.0.0.1:PORT (a local API only), PGURL and PSQL (its throwaway database)"); return 2;

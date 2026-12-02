@@ -66,7 +66,7 @@ Microcoder through your Coder, plus the hosted chat) can build worlds.
 - **CLI and MCP:** `openagents realm` has 35 verbs: `new`, `revise`, `switch`,
   `move`, `place`, `apply FILE.jsonl`, `undo`, `publish`, `fork`, `shot`,
   `play`, `look`, `go`, `say` and more. Each verb is also an MCP tool,
-  `realm_*` in `apps/openagents-cli/mcp.coax`.
+  `realm_*` in `apps/cli/mcp.coax`.
 - **Gate:** making a realm is invite only (`make 0` for the public).
 
 **What chat could use:** the most complete agent surface, with typed verbs, MCP
@@ -394,7 +394,7 @@ program (#13257) has already built most of what this needs. The section
   - For Splice, `show` also answers the named landmarks, the kept-clear zones
     and where the player stands, so "by me" works as it does on the desktop.
   - Each verb is an MCP tool, `world_*` beside `realm_*` in
-    `apps/openagents-cli/mcp.coax`.
+    `apps/cli/mcp.coax`.
 - **Coder** gets the tools by default, as it does the realm tools, so Claude
   Code, Codex, Antigravity and Microcoder in `/chat` can all use them.
 - **Cost:** edits that come from an agent never call our Gemini planner. They

@@ -3,7 +3,7 @@
 // documents, notes, links). One codec and one set of rules: the dev server's store
 // (metaverse-engine/tools/files-local.coax), the API (coax/web/api/worlds.c through
 // world-policy.coax), the editor's Files pane (shell-files.coax) and the realm commands
-// (apps/openagents-cli/realm-world.coax) all read and write these bytes and ask these rules.
+// (apps/cli/realm-world.coax) all read and write these bytes and ask these rules.
 // docs/protocol/world-files-v1.md is its spec.
 //
 // An attachment is never a game asset: no pack, no player and no page reads it. Its bytes are

@@ -1,0 +1,1877 @@
+#load "../../coax/lib/json/json.coax";
+// Realm policies and catalogue share one source unit: the CLI stays within
+// the existing 128-unit compiler profile. The Forge arithmetic stays shared.
+#load "../../metaverse-engine/editor/edit.coax";
+#load "../../metaverse-engine/editor/spec.coax";   // a realm's spec lines: one reader
+#load "../../metaverse-engine/editor/board.coax";   // the builder's board lines: one reader
+#authority;
+
+#test "CLI reply revisions require a complete JSON object or a bounded revision line" {
+  #assert realm_reply_rev("{\"rev\":7}") == 7 && realm_reply_rev("{\"rev\":1,\"other\":true}") == 1;
+  #assert realm_reply_rev("{\"rev\":999999999}") == 999999999;
+  #assert realm_reply_rev("rev 8\n") == 8 && realm_reply_rev("realm garden\nrev 999999999\n") == 999999999;
+  #assert realm_reply_rev("rev 1\n") == 1 && realm_reply_rev("rev 1000000000\n") == -1;
+  #assert realm_reply_rev("{}") == -1 && realm_reply_rev("{\"rev\":0}") == -1 && realm_reply_rev("{\"rev\":1000000000}") == -1;
+  #assert realm_reply_rev("{\"rev\":1.5}") == -1 && realm_reply_rev("{\"rev\":\"7\"}") == -1;
+  #assert realm_reply_rev("{\nrev 7\n") == -1 && realm_reply_rev(" \n[\nrev 7\n") == -1;
+  #assert realm_reply_rev("\r{\nrev 7\n") == -1 && realm_reply_rev("\t{\nrev 7\n") == -1;
+  #assert realm_reply_rev("\n{\nrev 7\n") == -1 && realm_reply_rev(" {\nrev 7\n") == -1;
+  #assert realm_reply_rev("[]") == -1 && realm_reply_rev("true") == -1 && realm_reply_rev("") == -1;
+}
+
+realm_reply_rev :: (body: string) -> int #effects(all) {
+  nodes: [2048] JvNode; d: [1] Jv;
+  if jv_parse(d[..],body,nodes[..]) {
+    if jv_kind(d[0],0) != JV_OBJECT { return -1; }
+    at := jv_get(d[0],0,"rev");
+    if jv_kind(d[0],at) != JV_NUMBER { return -1; }
+    return cli_count(jv_raw(d[0],at),1,999999999);
+  }
+  i := 0;
+  while i < body.count && (body[i] == ' ' || body[i] == '\n' || body[i] == '\r' || body[i] == '\t') { i+=1; }
+  if i < body.count && (body[i] == '{' || body[i] == '[') { return -1; }
+  return cli_count(editor_spec_value(body,"rev"),1,999999999);
+}
+
+// The realm and admin domains' decisions, with no host calls: which words a
+// command takes (slugs, visibilities, flags, counts, who), which server a
+// profile talks to, the lines a realm's spec and the admin's access rows say,
+// and what an admin key list says. The server decides every right; these keep
+// a command from sending what the server would refuse and read its answers.
+//   coax/bin/coax test apps/cli/realm_rules.coax --library
+//   coax/bin/coax mutate apps/cli/realm_rules.coax --library
+
+// A realm's address: 1 to 48 of a-z, 0-9 and '-' (realms.c's slug_ok).
+#test "slugs" {
+  #assert cli_slug_ok("everglade") && cli_slug_ok("a") && cli_slug_ok("test-realm-9") && cli_slug_ok("0");
+  #assert cli_slug_ok("abcdefghijklmnopqrstuvwxyz0123456789abcdefghijkl");
+  #assert !cli_slug_ok("abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklm");
+  #assert !cli_slug_ok("") && !cli_slug_ok("A") && !cli_slug_ok("a/b") && !cli_slug_ok("a b") && !cli_slug_ok("a_b");
+  #assert !cli_slug_ok("a.b") && !cli_slug_ok("a`") && !cli_slug_ok("a{") && !cli_slug_ok("a:") && !cli_slug_ok("a@") && !cli_slug_ok("a,");
+}
+cli_slug_ok :: (s: string) -> bool #effects(all) {
+  if s.count < 1 || s.count > 48 { return false; }
+  for c: s {
+    if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-') { return false; }
+  }
+  return true;
+}
+
+// Who sees a realm (migrations/0099_realm_visibility.sql).
+#test "visibilities" {
+  #assert cli_visibility_ok("private") && cli_visibility_ok("unlisted") && cli_visibility_ok("public");
+  #assert !cli_visibility_ok("") && !cli_visibility_ok("Public") && !cli_visibility_ok("listed") && !cli_visibility_ok("publics");
+}
+cli_visibility_ok :: (s: string) -> bool #effects(all) { return s == "private" || s == "unlisted" || s == "public"; }
+
+// on or off: 1, 0, or -1 for anything else.
+#test "on and off" {
+  #assert cli_onoff("on") == 1 && cli_onoff("off") == 0 && cli_onoff("On") == -1 && cli_onoff("") == -1 && cli_onoff("1") == -1;
+}
+cli_onoff :: (s: string) -> int #effects(all) {
+  if s == "on" { return 1; }
+  if s == "off" { return 0; }
+  return -1;
+}
+
+// The access flags an admin turns on or off (0090).
+#test "flag names" {
+  #assert cli_flag_ok("realm_invites");
+  #assert !cli_flag_ok("") && !cli_flag_ok("realm-invites") && !cli_flag_ok("auth_v2") && !cli_flag_ok("realm_invitesx");
+}
+cli_flag_ok :: (s: string) -> bool #effects(all) { return s == "realm_invites"; }
+
+// A count in bounds as typed: plain decimal digits, no sign, at most 18; -1 otherwise.
+#test "counts in bounds" {
+  #assert cli_count("1", 1, 1000) == 1 && cli_count("1000", 1, 1000) == 1000 && cli_count("90", 1, 90) == 90 && cli_count("007", 1, 90) == 7;
+  #assert cli_count("0", 1, 1000) == -1 && cli_count("1001", 1, 1000) == -1 && cli_count("91", 1, 90) == -1;
+  #assert cli_count("", 1, 9) == -1 && cli_count("-1", -5, 9) == -1 && cli_count("1x", 1, 9) == -1 && cli_count("x", 0, 9) == -1;
+  #assert cli_count("1234567890", 0, 2000000000) == 1234567890 && cli_count("1234567890123456789", 0, 2000000000) == -1;
+  #assert cli_count("123456789012345678", 0, 999999999999999999) == 123456789012345678 && cli_count("1000000000000000000", 0, 9000000000000000000) == -1 && cli_count("", 0, 9) == -1;
+  #assert cli_count("1:", 0, 1000) == -1 && cli_count("/", 0, 9) == -1 && cli_count(":", 0, 9) == -1 && cli_count("0", 0, 0) == 0 && cli_count("5", 5, 5) == 5 && cli_count("4", 5, 9) == -1;
+}
+cli_count :: (s: string, lo: int, hi: int) -> int #effects(all) {
+  if s.count < 1 || s.count > 18 { return -1; }
+  v := 0;
+  for c: s {
+    if c < '0' || c > '9' { return -1; }
+    v = v * 10 + cast(int) (c - '0');
+  }
+  if v < lo || v > hi { return -1; }
+  return v;
+}
+
+// 64 lowercase-or-uppercase hex digits: a pubkey as the server names it.
+#test "pubkey hex" {
+  h := "9f4b4c7e00000000000000000000000000000000000000000000000000000000";
+  #assert cli_hex64(h) && cli_hex64("ABCDEF0123456789abcdef0123456789ABCDEF0123456789abcdef0123456789");
+  #assert !cli_hex64(h[0..<63]) && !cli_hex64("") && !cli_hex64("g000000000000000000000000000000000000000000000000000000000000000");
+  #assert !cli_hex64("/000000000000000000000000000000000000000000000000000000000000000") && !cli_hex64(":000000000000000000000000000000000000000000000000000000000000000");
+  #assert !cli_hex64("@000000000000000000000000000000000000000000000000000000000000000") && !cli_hex64("G000000000000000000000000000000000000000000000000000000000000000");
+  #assert !cli_hex64("`000000000000000000000000000000000000000000000000000000000000000");
+}
+cli_hex64 :: (s: string) -> bool #effects(all) {
+  if s.count != 64 { return false; }
+  for c: s {
+    if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) { return false; }
+  }
+  return true;
+}
+
+// Who an admin names as a creator: a pubkey (64 hex) or an account id (e-, n- or w- and 16 to 64
+// hex), the shapes access.add takes; anything else is a usage error before any request.
+#test "who" {
+  #assert cli_who_ok("n-9f4b4c7e00000000000000000000000000000000000000000000000000000000");
+  #assert cli_who_ok("e-0123456789abcdef") && cli_who_ok("w-0123456789abcdef0123") && cli_who_ok("9f4b4c7e00000000000000000000000000000000000000000000000000000000");
+  #assert !cli_who_ok("e-0123456789abcde") && !cli_who_ok("x-0123456789abcdef") && !cli_who_ok("n_0123456789abcdef") && !cli_who_ok("");
+  #assert !cli_who_ok("n-0123456789abcdeg") && !cli_who_ok("n-0123456789ABCDEF") && !cli_who_ok("n-");
+  #assert cli_who_ok("n-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+  #assert !cli_who_ok("n-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0");
+  #assert !cli_who_ok("n-g123456789abcdef") && !cli_who_ok("p-0123456789abcdef") && !cli_who_ok("n-0123456789abcd/f") && !cli_who_ok("n-0123456789abcd:f") && !cli_who_ok("n-0123456789abcd`f");
+}
+cli_who_ok :: (s: string) -> bool #effects(all) {
+  if cli_hex64(s) { return true; }
+  if s.count < 18 || s.count > 66 || s[1] != '-' { return false; }
+  if s[0] != 'e' && s[0] != 'n' && s[0] != 'w' { return false; }
+  for c: s[2..<s.count] {
+    if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return false; }
+  }
+  return true;
+}
+
+// What GET /api/admin/access says, counted: its F (flag), I (invite), R (request) and C (creator)
+// rows (migrations/0090_realm_invites.sql, access.admin_lines).
+AccessSum :: struct { invites_flag: int = -1; invites: int; live: int; requests: int; waiting: int; creators: int; }
+#test "access rows counted" {
+  t := "F|realm_invites|1\nF|old_flag|0\nI|3|1|0|99|live|for kiki\nI|2|1|1|99|used|\nR|5|npub1x|note|a@b.c|waiting|9\nR|4|npub1y|n||approved|8\nC|n-ab|admin|7\nC|p-cd|grandfather|6\n";
+  s := cli_access_sum(t);
+  #assert s.invites_flag == 1 && s.invites == 2 && s.live == 1 && s.requests == 2 && s.waiting == 1 && s.creators == 2;
+  e := cli_access_sum("");
+  #assert e.invites_flag == -1 && e.invites == 0 && e.creators == 0 && e.waiting == 0;
+  o := cli_access_sum("F|old_flag|1\nF|realm_invites|0\nX|1\nI|1|1|0|1|revoked|x|live\nR|1|n|a|b|declined|1\nC|w-1|invite|1");
+  #assert o.invites_flag == 0 && o.invites == 1 && o.live == 0 && o.requests == 1 && o.waiting == 0 && o.creators == 1;
+  #assert cli_access_sum("\nC|x").creators == 1;
+  #assert cli_field("a|b|c", 0) == "a" && cli_field("a|b|c", 2) == "c" && cli_field("a|b|c", 3) == "" && cli_field("|x", 0) == "" && cli_field("a||c", 1) == "";
+}
+cli_access_sum :: (text: string) -> AccessSum #effects(all) {
+  s: AccessSum;
+  at := 0;
+  for end: 0..<text.count + 1 {
+    if end < text.count && text[end] != '\n' { continue; }
+    line := text[at..<end];
+    kind := cli_field(line, 0);
+    if kind == "F" {
+      on := ifx cli_field(line, 2) == "1" then 1 else 0;
+      if cli_field(line, 1) == "realm_invites" { s.invites_flag = on; }
+    }
+    if kind == "I" { s.invites += 1; if cli_field(line, 5) == "live" { s.live += 1; } }
+    if kind == "R" { s.requests += 1; if cli_field(line, 5) == "waiting" { s.waiting += 1; } }
+    if kind == "C" { s.creators += 1; }
+    at = end + 1;
+  }
+  return s;
+}
+// The k-th '|' field of a line, or "".
+cli_field :: (line: string, k: int) -> string #effects(all) {
+  at := 0; seen := 0;
+  for i: 0..<line.count + 1 {
+    if i == line.count || line[i] == '|' {
+      if seen == k { return line[at..<i]; }
+      seen += 1; at = i + 1;
+    }
+  }
+  return "";
+}
+
+// A plan's board as lines (POST /api/playtest/realms/plan?as=lines): "plan N", then a row a line,
+// "f FEATURE 1|0 LABEL". The plan's number (or -1) and each row's on, in order, into on (at most
+// on.count rows; more is -1).
+PlanBoard :: struct { plan: int = -1; rows: int; }
+#test "a plan's board read" {
+  on: [4] bool;
+  b := cli_plan_board("plan 41\nname Koi Garden\nstyle flat\nf water 1 A koi pond\nf trees 0 Cherry trees\nf lanterns 1 Lanterns\nwant a bridge\n", on[..]);
+  #assert b.plan == 41 && b.rows == 3 && on[0] && !on[1] && on[2];
+  n := cli_plan_board("name x\nf water 1 y", on[..]);
+  #assert n.plan == -1 && n.rows == 1 && on[0];
+  o := cli_plan_board("plan 7\nf a 1 x\nf b 1 x\nf c 0 x\nf d 1 x\nf e 1 x", on[..]);
+  #assert o.plan == 7 && o.rows == -1;
+  o = cli_plan_board("f a 1 x\nf b 1 x\nf c 0 x\nf d 1 x\nf e 1 x\nf g 0 x\nplan 9", on[..]);
+  #assert o.plan == 9 && o.rows == -1 && on[0] && on[1] && !on[2] && on[3];
+  #assert cli_plan_board("f a 1x", on[..]).rows == 0 && cli_plan_board("f a 1x y", on[..]).rows == 0 && cli_plan_board("name a 1 x", on[..]).rows == 0 && cli_plan_board("want a 1 x", on[..]).rows == 0;
+  q := cli_plan_board("plan x\nf a 2 x\nff a 1 x\nf a\nplan 12", on[..]);
+  #assert q.plan == 12 && q.rows == 0;
+  #assert cli_plan_board("\nplan 3", on[..]).plan == 3 && cli_plan_board("plan 3\n", on[..]).rows == 0;
+  r := cli_plan_board("f a 0 x\nf b 1 y\n", on[..]);
+  #assert r.rows == 2 && !on[0] && on[1];
+  #assert cli_plan_board("plan 5\nplan ", on[..]).plan == 5 && cli_plan_board("plan 1", on[..]).plan == 1 && cli_plan_board("plan 1000000000", on[..]).plan == -1;
+  #assert cli_plan_board("f a 1", on[..]).rows == 0 && cli_plan_board("f a 1 ", on[..]).rows == 1 && cli_plan_board("f  1 x", on[..]).rows == 0;
+  #assert cli_plan_board("f ab 0 x", on[..]).rows == 1 && !on[0] && cli_plan_board("f ", on[..]).rows == 0 && cli_plan_board("f", on[..]).rows == 0;
+}
+#test "a prefix" {
+  #assert cli_prefix("f a", "f ") && cli_prefix("f ", "f ") && !cli_prefix("f", "f ") && !cli_prefix("g a", "f ") && cli_prefix("x", "");
+}
+cli_prefix :: (s: string, p: string) -> bool #effects(all) { return s.count >= p.count && s[0..<p.count] == p; }
+cli_plan_board :: (text: string, on: [] bool) -> PlanBoard #effects(all) {
+  b: PlanBoard;
+  at := 0;
+  while true {
+    l := editor_board_line(text, at); at = l.next;   // metaverse-engine/editor/board.coax, the board's one reader
+    if l.kind == BOARD_END { break; }
+    if l.kind == BOARD_PLAN && l.line.count > 5 { b.plan = cli_count(editor_board_text(l), 1, 999999999); }
+    if b.rows < 0 { continue; }
+    row := editor_board_row(l);   // a line that is no row has no space after its mark
+    if !row.spaced || (row.mark != '0' && row.mark != '1') { continue; }
+    if b.rows == on.count { b.rows = -1; continue; }
+    on[b.rows] = row.mark == '1';
+    b.rows += 1;
+  }
+  return b;
+}
+
+// Bounded fields for realm edit commands. Words still go to the server's
+// typed planner; these checks parse only coordinates, keys and catalogue names.
+//   coax/bin/coax test apps/cli/realm-edit-rules.coax --library
+//   coax/bin/coax mutate apps/cli/realm-edit-rules.coax --library --root-only
+
+#test "edit coordinates are exact centimetres inside forty metres" {
+  #assert cli_edit_cm("0") == 0 && cli_edit_cm("-0") == 0;
+  #assert cli_edit_cm("4.5") == 450 && cli_edit_cm("-2") == -200;
+  #assert cli_edit_cm("0.01") == 1 && cli_edit_cm("-0.01") == -1;
+  #assert cli_edit_cm("40") == 4000 && cli_edit_cm("-40.00") == -4000;
+  #assert cli_edit_cm("39.99") == 3999 && cli_edit_cm("000.50") == 50;
+  #assert cli_edit_cm("") == 4001 && cli_edit_cm("-") == 4001;
+  #assert cli_edit_cm("40.01") == 4001 && cli_edit_cm("-40.01") == 4001 && cli_edit_cm("40.02") == 4001 && cli_edit_cm("41") == 4001;
+  #assert cli_edit_cm("1.001") == 4001 && cli_edit_cm("1.") == 4001 && cli_edit_cm(".5") == 4001;
+  #assert cli_edit_cm("1.2.3") == 4001 && cli_edit_cm("1e0") == 4001 && cli_edit_cm("NaN") == 4001;
+  #assert cli_edit_cm("+1") == 4001 && cli_edit_cm(" 1") == 4001 && cli_edit_cm("1 ") == 4001;
+  #assert cli_edit_cm("/") == 4001 && cli_edit_cm(":") == 4001 && cli_edit_cm("--1") == 4001;
+  #assert cli_edit_cm("1..2") == 4001 && cli_edit_cm("0000000000000000000") == 4001;
+  #assert cli_edit_cm("1.:") == 4001 && cli_edit_cm("1./") == 4001;
+}
+
+#test "row keys and commits stay bounded path fields" {
+  #assert cli_edit_row_ok("trees") && cli_edit_row_ok("trees:3") && cli_edit_row_ok("a-0:9z");
+  #assert cli_edit_row_ok("a") && cli_edit_row_ok("012345678901234567890123456789012345678901234567890123456789012");
+  #assert !cli_edit_row_ok("") && !cli_edit_row_ok("0123456789012345678901234567890123456789012345678901234567890123");
+  #assert !cli_edit_row_ok("A") && !cli_edit_row_ok("a/b") && !cli_edit_row_ok("a b") && !cli_edit_row_ok("a_b");
+  #assert !cli_edit_row_ok("a@") && !cli_edit_row_ok("a{") && !cli_edit_row_ok("a,") && !cli_edit_row_ok("a;");
+  #assert cli_edit_commit_ok("0123456") && cli_edit_commit_ok("abcdef0");
+  #assert cli_edit_commit_ok("abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789");
+  #assert !cli_edit_commit_ok("abcdef") && !cli_edit_commit_ok("");
+  #assert !cli_edit_commit_ok("abcdef0123456789abcdef0123456789abcdef0123456789abcdef01234567890");
+  #assert !cli_edit_commit_ok("ABCDEF0") && !cli_edit_commit_ok("abcdefg") && !cli_edit_commit_ok("abcdef/") && !cli_edit_commit_ok("abcdef:");
+  #assert !cli_edit_commit_ok("abcdef`");
+}
+
+#test "tools are a nonempty unique list from the server catalogue" {
+  #assert cli_edit_tools("build") && cli_edit_tools("fly") && cli_edit_tools("jump") && cli_edit_tools("map") && cli_edit_tools("talk") && cli_edit_tools("voice");
+  #assert cli_edit_tools("build,fly,jump,map,talk,voice") && cli_edit_tools("voice,talk,map,jump,fly,build");
+  #assert !cli_edit_tools("") && !cli_edit_tools(",build") && !cli_edit_tools("build,") && !cli_edit_tools("build,,fly");
+  #assert !cli_edit_tools("build,build") && !cli_edit_tools("talk,build,talk") && !cli_edit_tools("voice,voice");
+  #assert !cli_edit_tools("Build") && !cli_edit_tools("build, fly") && !cli_edit_tools("builds") && !cli_edit_tools("talk,unknown");
+}
+
+#test "move lines load wholly and keep the read revision" {
+  d: [1] EditorDoc; editor_reset(d[..], 7);
+  #assert cli_edit_read_moves("realm garden\nrev 7\nmoved trees:3 4.50 -2\nmoved rocks:0 -40 40.00\n", d[..]);
+  #assert d[0].rev == 7 && d[0].move_n == 2 && d[0].op_n == 0;
+  #assert editor_where(d[..], "trees:3").x == 450 && editor_where(d[..], "trees:3").z == -200;
+  #assert editor_where(d[..], "rocks:0").x == -4000 && editor_where(d[..], "rocks:0").z == 4000;
+  #assert cli_edit_read_moves("moved trees:0 0 0", d[..]) && d[0].move_n == 1;
+  #assert editor_where(d[..], "trees:0").found && !editor_where(d[..], "trees:3").found;
+  #assert cli_edit_read_moves("\nmoved trees:9 1 2", d[..]) && editor_where(d[..], "trees:9").x == 100;
+  #assert cli_edit_read_moves("realm garden\nrev 7\n", d[..]) && d[0].move_n == 0;
+}
+
+#test "a malformed or duplicate move refuses without losing the prior document" {
+  d: [1] EditorDoc; editor_reset(d[..], 9);
+  #assert editor_move(d[..], "trees:1", 1, 2);
+  bad := [14] string.["moved", "moved ", "moved trees:0 1", "moved trees:0 1 2 3", "moved trees:0 1  2", "moved trees:0  1 2", "moved bad 1 2", "moved trees:0 40.01 0", "moved trees:0 0 -40.01", "moved trees:0 .5 0", "moved trees:0 0 x", "moved trees:0 1 2\nmoved trees:0 2 3", "moved trees:0 1 2\nmoved", "moved trees:0 1 2\nmoved rocks:0 1 2\nmoved bad 0 0"];
+  for s: bad {
+    #assert !cli_edit_read_moves(s, d[..]);
+    #assert d[0].rev == 9 && d[0].move_n == 1 && d[0].op_n == 1 && d[0].done == 1;
+    #assert editor_where(d[..], "trees:1").x == 1 && editor_where(d[..], "trees:1").z == 2;
+  }
+  #assert !cli_edit_read_moves("", d[0..<0]);
+}
+
+// Fixed decimal metres, with no binary floating conversion or rounding.
+// The sentinel is outside the admitted interval on both coordinates.
+cli_edit_cm :: (s: string) -> int #effects(all) {
+  if s.count == 0 { return 4001; }
+  negative := s[0] == '-';
+  start := ifx negative then 1 else 0;
+  dot := s.count;
+  for i: start..<s.count { if s[i] == '.' { dot = i; break; } }
+  fraction := 0;
+  if dot < s.count {
+    decimals := s.count - dot - 1;
+    if decimals < 1 || decimals > 2 { return 4001; }
+    for i: dot + 1..<s.count {
+      c := s[i];
+      if c < '0' || c > '9' { return 4001; }
+      fraction = fraction * 10 + cast(int) (c - '0');
+    }
+    if decimals == 1 { fraction *= 10; }
+  }
+  whole := cli_count(s[start..<dot], 0, ifx fraction == 0 then 40 else 39);
+  if whole < 0 { return 4001; }
+  cm := whole * 100 + fraction;
+  return ifx negative then -cm else cm;
+}
+
+cli_edit_row_ok :: (s: string) -> bool #effects(all) {
+  if s.count < 1 || s.count > 63 { return false; }
+  for c: s {
+    if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= ':') || c == '-') { return false; }
+  }
+  return true;
+}
+
+cli_edit_commit_ok :: (s: string) -> bool #effects(all) {
+  if s.count < 7 || s.count > 64 { return false; }
+  for c: s { if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return false; } }
+  return true;
+}
+
+// Kept in step with verse.builder_tools() in migration 0048.
+cli_edit_tool_bit :: (s: string) -> int #effects(all) {
+  if s == "build" { return 1; }
+  if s == "fly" { return 2; }
+  if s == "jump" { return 4; }
+  if s == "map" { return 8; }
+  if s == "talk" { return 16; }
+  if s == "voice" { return 32; }
+  return 0;
+}
+cli_edit_tools :: (s: string) -> bool #effects(all) {
+  at := 0; seen := 0;
+  for i: 0..<s.count + 1 {
+    if i < s.count && s[i] != ',' { continue; }
+    bit := cli_edit_tool_bit(s[at..<i]);
+    if bit == 0 || (seen & bit) != 0 { return false; }
+    seen = seen | bit;
+    at = i + 1;
+  }
+  return true;
+}
+
+// Read a complete spec into a new move projection. A bad line never changes
+// the caller's document, including its revision and undo history.
+cli_edit_read_moves :: (spec: string, d: [] EditorDoc) -> bool #effects(all) {
+  if d.count < 1 { return false; }
+  next: [1] EditorDoc; editor_reset(next[..], d[0].rev);
+  at := 0;
+  while true {
+    l := editor_spec_line(spec, at); at = l.next;   // metaverse-engine/editor/spec.coax, the spec's one reader
+    if l.kind == SPEC_END { break; }
+    if !l.flush { continue; }
+    if l.kind == SPEC_SHAPED {
+      if !editor_read_shape_line(next[..], l.line) { return false; }
+      continue;
+    }
+    if l.kind != SPEC_MOVED { continue; }
+    m := editor_spec_moved(l);
+    if !m.ok { return false; }
+    x := cli_edit_cm(m.x); z := cli_edit_cm(m.z);
+    if editor_where(next[..], m.entity).found { return false; }
+    if !editor_read_move(next[..], m.entity, x, z) { return false; }
+  }
+  d[0] = next[0];
+  return true;
+}
+
+#test "shaped lines load with the moves; a malformed or repeated one refuses the whole read" {
+  d: [1] EditorDoc; editor_reset(d[..], 4);
+  #assert cli_edit_read_moves("rev 4\nmoved trees:3 1 2\nshaped trees:3 -90 150 0\nshaped rocks:0 180 25 1\nshaped props:1 0 400 0\nshapes 1\n", d[..]);
+  s := editor_shape_of(d[..], "trees:3");
+  #assert s.at && s.x == 100 && s.yaw == -90 && s.scale == 150 && !s.gone && d[0].move_n == 3;
+  s = editor_shape_of(d[..], "rocks:0");
+  #assert !s.at && s.yaw == 180 && s.scale == 25 && s.gone && editor_shape_of(d[..], "props:1").scale == 400;
+  #assert cli_edit_read_moves("shaped trees:1 -179 100 1\nmoved trees:1 0 0", d[..]) && editor_shape_of(d[..], "trees:1").at && editor_shape_of(d[..], "trees:1").gone;
+  bad := [21] string.["shaped", "shaped ", "shaped trees:0 1 100", "shaped trees:0 1 100 0 0", "shaped trees:0 1  100 0", "shaped trees:0 -361 100 0",
+    "shaped trees:0 361 100 0", "shaped trees:0 1 24 0", "shaped trees:0 1 401 0", "shaped trees:0 1 100 2", "shaped trees:0 1.5 100 0", "shaped bad 1 100 0",
+    "shaped trees:0 1 100 0\nshaped trees:0 2 100 0", "moved trees:0 1 2\nmoved trees:0 1 2", "shaped trees:0 0 100 0", "shaped trees:0 1 100 ",
+    "shaped trees:0  100 0", "shaped trees:0 - 100 0", "shaped trees:0 1 100 0 ", "shaped  trees:0 1 100 0", "shaped trees:0 -0 100 0"];
+  for b: bad {
+    #assert !cli_edit_read_moves(b, d[..]);
+    #assert editor_shape_of(d[..], "trees:1").gone && d[0].move_n == 1;
+  }
+  e: [1] EditorDoc; editor_reset(e[..], 1);
+  #assert cli_edit_read_moves("shaped trees:0 1 100 0\nmoved trees:0 1 2\n", e[..]) && editor_where(e[..], "trees:0").found;
+}
+
+#test "all sixty four distinct moves fit and a sixty fifth refuses" {
+  b: [4096] u8; n := 0;
+  for i: 0..<65 {
+    n = editor_put(b[..], n, "moved trees:"); n = editor_put_int(b[..], n, i); n = editor_put(b[..], n, " 0 0\n");
+    if i == 63 {
+      d: [1] EditorDoc; editor_reset(d[..], 2);
+      #assert cli_edit_read_moves(cast(string) b[0..<n], d[..]) && d[0].move_n == 64;
+    }
+  }
+  d: [1] EditorDoc; editor_reset(d[..], 3);
+  #assert !cli_edit_read_moves(cast(string) b[0..<n], d[..]) && d[0].move_n == 0 && d[0].rev == 3;
+}
+
+// The realm command catalogue. Arguments name bounded kinds, flags name their
+// values, and routes are relative to /api/playtest/realms/<slug>. Help, input
+// admission and the future agent adapters consume these same rows.
+#load "../../coax/lib/sys/args.coax";
+
+#test "the realm catalogue covers reads and revisioned writes with unique verbs" {
+  #assert REALM_COMMANDS.count == 64;
+  for i: 0..<REALM_COMMANDS.count {
+    c := REALM_COMMANDS[i];
+    #assert c.domain == "realm" && c.verb.count > 0 && c.help.count > 0;
+    #assert c.method == "GET" || c.method == "POST" || c.method == "LOCAL";
+    #assert rc_find(c.verb) == i;
+    for j: i + 1..<REALM_COMMANDS.count { #assert c.verb != REALM_COMMANDS[j].verb; }
+    for j: 0..<5 { k := cli_field(c.arguments, j); if k != "" { #assert rc_bound(k).max > 0; } }
+  }
+  #assert rc_find("") == -1 && rc_find("Move") == -1 && rc_find("move/x") == -1;
+  #assert REALM_COMMANDS[rc_find("move")].route == "/save";
+  #assert REALM_COMMANDS[rc_find("doc")].method == "GET";
+  #assert REALM_COMMANDS[rc_find("apply")].route == "batch";
+}
+
+#test "argument kinds admit only their declared bounded fields" {
+  #assert rc_value("slug", "a-realm") && !rc_value("slug", "../realm");
+  #assert rc_value("row", "trees") && !rc_value("row", "trees/x");
+  #assert rc_value("entity", "trees:3") && !rc_value("entity", "trees");
+  #assert rc_value("metres", "-40") && rc_value("metres", "40.00") && !rc_value("metres", "40.01");
+  #assert rc_value("onoff", "on") && rc_value("onoff", "off") && !rc_value("onoff", "true");
+  #assert rc_value("id", "1") && rc_value("id", "999999999") && !rc_value("id", "0") && !rc_value("id", "1000000000");
+  #assert rc_value("visibility", "private") && !rc_value("visibility", "listed");
+  #assert rc_value("words", "a pond") && !rc_value("words", "");
+  #assert rc_value("lore", "") && rc_value("file", "scene.jsonl") && !rc_value("file", "");
+  #assert rc_value("who", "Bram") && !rc_value("who", "");
+  #assert !rc_value("unknown", "x");
+  long: [2001] u8; for i: 0..<long.count { long[i] = 'a'; }
+  #assert rc_value("words", cast(string) long[0..<600]) && !rc_value("words", cast(string) long[0..<601]);
+  #assert rc_value("lore", cast(string) long[0..<400]) && !rc_value("lore", cast(string) long[0..<401]);
+  #assert rc_value("who", cast(string) long[0..<40]) && !rc_value("who", cast(string) long[0..<41]);
+  #assert rc_value("file", cast(string) long[0..<1024]) && !rc_value("file", cast(string) long[0..<1025]);
+  #assert rc_bound("unknown").max == 0;
+  #assert rc_value("yaw", "-360") && rc_value("yaw", "360") && !rc_value("yaw", "361") && !rc_value("yaw", "NaN");
+}
+
+#test "the table refuses missing, extra, duplicate and unbounded inputs before requests" {
+  a: [1] Args;
+  #assert args_add(a[..], "realm") && args_add(a[..], "move") && args_add(a[..], "garden") && args_add(a[..], "trees:3") && args_add(a[..], "4.5") && args_add(a[..], "-2");
+  #assert rc_validate(a[..], "move") == "";
+  #assert args_add(a[..], "--rev") && args_add(a[..], "7") && rc_validate(a[..], "move") == "";
+  #assert args_add(a[..], "--rev") && args_add(a[..], "8") && rc_validate(a[..], "move") != "";
+  b: [1] Args;
+  #assert args_add(b[..], "realm") && args_add(b[..], "world-switch") && args_add(b[..], "garden") && args_add(b[..], "trees");
+  #assert rc_validate(b[..], "world-switch") != "";
+  #assert args_add(b[..], "on") && rc_validate(b[..], "world-switch") == "";
+  #assert args_add(b[..], "unexpected") && rc_validate(b[..], "world-switch") != "";
+  c: [1] Args;
+  #assert args_add(c[..], "realm") && args_add(c[..], "undo") && args_add(c[..], "garden") && args_add(c[..], "--other");
+  #assert rc_validate(c[..], "undo") != "";
+  c[0].n = 3; #assert args_add(c[..], "--rev") && rc_validate(c[..], "undo") != "";
+  #assert args_add(c[..], "0") && rc_validate(c[..], "undo") != "";
+  #assert rc_validate(c[..], "no-such-command") != "";
+}
+
+#test "each declared argument and flag kind publishes its exact limits" {
+  kinds := [34] string.["slug","row","entity","metres","yaw","id","words","newwords","lore","who","file","ask","step","commit","tools","onoff","visibility","bool","shotfile","size","waitms","script","style","time","camera","ground","turn","pitch","target","seconds","line","tool","thing","percent"];
+  lows := [34] int.[1,1,3,-40,-360,1,1,1,0,1,1,0,0,7,3,2,6,0,0,0,0,0,4,3,3,4,-180,-60,1,1,1,3,4,25];
+  highs := [34] int.[48,63,24,40,360,999999999,600,2000,400,40,1024,160,100,64,29,3,8,1,1024,19,120000,131072,9,5,5,6,180,60,40,30,400,5,7,400];
+  for i: 0..<kinds.count { b := rc_bound(kinds[i]); #assert b.min == lows[i] && b.max == highs[i]; }
+  for c: REALM_COMMANDS {
+    fi := 0;
+    while cli_field(c.flags,fi) != "" {
+      i := fi; fi += 1;
+      f := cli_field(c.flags,i);
+      colon := -1;
+      for j: 0..<f.count { if f[j] == ':' { colon = j; } }
+      #assert colon > 2 && colon + 1 < f.count;
+      kind := rc_flag_kind(c,f[0..<colon]);
+      #assert kind == f[colon+1..<f.count] && rc_bound(kind).max > 0;
+    }
+    #assert rc_flag_kind(c,"--json") == "bool" && rc_flag_kind(c,"--profile") == "who" && rc_flag_kind(c,"--origin") == "file";
+    #assert rc_flag_kind(c,"--unknown") == "";
+    #assert (rc_flag_kind(c,"--dry-run") == "bool") == (c.effect != "read") && (rc_flag_kind(c,"--key") == "key") == (c.effect != "read");
+  }
+  #assert rc_bound("").min == 0 && rc_bound("").max == 0;
+  #assert rc_flag_kind(REALM_COMMANDS[rc_find("undo")],"--rev:id") == "";
+}
+
+#test "realm routes and methods match the published command contract" {
+  routes := [64] string.["/mine","","/plan","/visibility","/publish","/fork","shot","/doc","/asks","/proposals","/panes","world","/revise","/asks","/asks/:id/delete","/asks/:id/done","/rows/:row/delete","/save","/save","/save","/save","world","/lore","/quest","/proposals/:id/accept","/proposals/:id/decline","/undo","/redo","batch","seat","seat","seat","seat","seat","seat","seat","world","world","world","world","world","world","world","world","world","world","world","world","world","world","world","world","world","world","world","world","world","world","world","files","files","files","files","files"];
+  for i: 0..<REALM_COMMANDS.count {
+    #assert REALM_COMMANDS[i].route == routes[i];
+    method := ifx i == 6 || i == 11 || i == 21 || i >= 28 then "LOCAL" else ifx i == 0 || i == 1 || (i >= 7 && i <= 10) then "GET" else "POST";
+    #assert REALM_COMMANDS[i].method == method;
+  }
+  #assert REALM_COMMANDS[rc_find("new")].arguments == "newwords";
+  for c: REALM_COMMANDS { #assert c.optional == ifx c.verb == "shot" || c.verb == "use" || c.verb == "file-read" then 1 else 0; }
+}
+
+#test "text fields and yaw use their full boundary profiles" {
+  b: [2001] u8; for i: 0..<b.count { b[i] = 'x'; }
+  #assert rc_value("newwords",cast(string)b[0..<2000]) && !rc_value("newwords",cast(string)b[..]);
+  #assert !rc_value("newwords","") && rc_value("newwords","x");
+  #assert rc_value("ask","") && rc_value("ask",cast(string)b[0..<160]) && !rc_value("ask",cast(string)b[0..<161]);
+  #assert rc_value("step","") && rc_value("step",cast(string)b[0..<100]) && !rc_value("step",cast(string)b[0..<101]);
+  #assert rc_value("yaw","0") && rc_value("yaw","-0") && rc_value("yaw","359") && rc_value("yaw","-359");
+  #assert !rc_value("yaw","") && !rc_value("yaw","-") && !rc_value("yaw","-361") && !rc_value("yaw","1.5") && !rc_value("yaw","+1") && !rc_value("yaw","1e2");
+  #assert !rc_value("entity","abcdefghijklmnopqrstu:0") && rc_value("entity","abcdefghijklmnopqrst:999");
+  #assert rc_value("bool","") && rc_value("bool","1") && !rc_value("unknown","");
+}
+
+#test "new and ask alternatives exclude their positional words" {
+  a: [1] Args;
+  for s: [4] string.["realm","new","--from","7"] { #assert args_add(a[..],s); }
+  #assert rc_validate(a[..],"new") == "";
+  #assert args_add(a[..],"a pond") && rc_validate(a[..],"new") != "";
+  b: [1] Args;
+  for s: [5] string.["realm","ask","garden","--doc","design.md"] { #assert args_add(b[..],s); }
+  #assert rc_validate(b[..],"ask") == "";
+  #assert args_add(b[..],"a pond") && rc_validate(b[..],"ask") != "";
+  c: [1] Args;
+  for s: [4] string.["realm","new","a pond","--from"] { #assert args_add(c[..],s); }
+  #assert rc_validate(c[..],"new") != "";
+  d: [1] Args; long: [2001] u8; for i: 0..<long.count { long[i] = 'x'; }
+  for s: [2] string.["realm","new"] { #assert args_add(d[..],s); }
+  #assert args_add(d[..],cast(string)long[0..<2000]) && rc_validate(d[..],"new") == "";
+  d[0].v[2] = cast(string)long[..]; #assert rc_validate(d[..],"new") != "";
+}
+
+#test "only actual flag tokens count for duplicate and required flags" {
+  a: [1] Args;
+  for s: [9] string.["realm","quest","garden","Bram","--ask","--rev","--rev","7","--json"] { #assert args_add(a[..],s); }
+  #assert rc_validate(a[..],"quest") == "";
+  #assert rc_has(a[..],"quest","--rev") && rc_option(a[..],"quest","--rev","") == "7";
+  #assert rc_option(a[..],"quest","--ask","") == "--rev";
+  #assert rc_pos(a[..],"quest",0) == "realm" && rc_pos(a[..],"quest",1) == "quest" && rc_pos(a[..],"quest",2) == "garden" && rc_pos(a[..],"quest",3) == "Bram";
+  #assert rc_pos(a[..],"quest",4) == "" && rc_pos(a[..],"quest",-1) == "";
+  #assert args_add(a[..],"--rev") && args_add(a[..],"8") && rc_validate(a[..],"quest") != "";
+  b: [1] Args;
+  for s: [6] string.["realm","ask","garden","hello","--profile","--doc"] { #assert args_add(b[..],s); }
+  #assert rc_validate(b[..],"ask") == "" && !rc_has(b[..],"ask","--doc");
+  #assert rc_option(b[..],"ask","--doc","fallback") == "fallback" && rc_option(b[..],"ask","--profile","") == "--doc";
+  c: [1] Args;
+  for s: [6] string.["realm","ask-done","garden","1","--profile","--commit"] { #assert args_add(c[..],s); }
+  #assert rc_validate(c[..],"ask-done") != "" && !rc_has(c[..],"ask-done","--commit");
+  d: [1] Args;
+  for s: [4] string.["realm","new","--profile","--from"] { #assert args_add(d[..],s); }
+  #assert rc_validate(d[..],"new") != "" && !rc_has(d[..],"new","--from");
+}
+
+#test "lore deletion and quest requirements preserve empty values and ordered steps" {
+  a: [1] Args;
+  for s: [5] string.["realm","lore","garden","Bram",""] { #assert args_add(a[..],s); }
+  #assert rc_validate(a[..],"lore") == "" && rc_pos(a[..],"lore",4) == "";
+  b: [1] Args;
+  for s: [6] string.["realm","quest","garden","Bram","--ask",""] { #assert args_add(b[..],s); }
+  #assert rc_validate(b[..],"quest") == "";
+  for s: [6] string.["--step","first","--step","--reward","--step","third"] { #assert args_add(b[..],s); }
+  #assert rc_validate(b[..],"quest") == "";
+  #assert rc_option_at(b[..],"quest","--step",0) == "first" && rc_option_at(b[..],"quest","--step",1) == "--reward" && rc_option_at(b[..],"quest","--step",2) == "third";
+  #assert rc_option_at(b[..],"quest","--step",3) == "" && !rc_has(b[..],"quest","--reward");
+  #assert args_add(b[..],"--step") && args_add(b[..],"fourth") && rc_validate(b[..],"quest") != "";
+  c: [1] Args;
+  for s: [3] string.["realm","world-tools","garden"] { #assert args_add(c[..],s); }
+  #assert rc_validate(c[..],"world-tools") != "";
+  #assert args_add(c[..],"--tools") && args_add(c[..],"build,talk") && rc_validate(c[..],"world-tools") == "";
+  d: [1] Args;
+  for s: [4] string.["realm","quest","garden","Bram"] { #assert args_add(d[..],s); }
+  #assert rc_validate(d[..],"quest") != "";
+  e: [1] Args;
+  for s: [6] string.["realm","ask-done","garden","7","--commit","abcdef0"] { #assert args_add(e[..],s); }
+  #assert rc_validate(e[..],"ask-done") == "";
+}
+
+#test "parser helpers handle flags before positionals and refuse truncated argv" {
+  a: [1] Args;
+  for s: [7] string.["--profile","test","--json","realm","undo","garden","--yes"] { #assert args_add(a[..],s); }
+  #assert rc_validate(a[..],"undo") != "";
+  a[0].n = 6; #assert rc_validate(a[..],"undo") == "";
+  #assert rc_option(a[..],"undo","--json","boolean") == "boolean" && rc_option(a[..],"undo","--origin","missing") == "missing";
+  #assert rc_pos(a[..],"undo",0) == "realm" && rc_pos(a[..],"undo",2) == "garden";
+  a[0].full = true; #assert rc_validate(a[..],"undo") != "";
+  b: [1] Args; for s: [2] string.["wrong","list"] { #assert args_add(b[..],s); }
+  #assert rc_validate(b[..],"list") != "";
+  b[0].v[0] = "realm"; b[0].v[1] = "other"; #assert rc_validate(b[..],"list") != "";
+  #assert rc_pos(b[..],"unknown",0) == "" && !rc_has(b[..],"unknown","--json") && rc_option(b[..],"unknown","--rev","missing") == "missing";
+  c: [1] Args; for s: [11] string.["realm","list","a","b","c","d","e","f","g","h","i"] { #assert args_add(c[..],s); }
+  #assert rc_validate(c[..],"list") != "";
+  d: [1] Args; for s: [3] string.["realm","undo","--rev"] { #assert args_add(d[..],s); }
+  #assert rc_option(d[..],"undo","--rev","missing") == "missing";
+  e: [1] Args; for s: [4] string.["--profile","test","realm","list"] { #assert args_add(e[..],s); }
+  #assert rc_validate(e[..],"list") == "" && rc_has(e[..],"list","--profile");
+  #assert rc_option(e[..],"list","--profile","") == "test" && rc_option_at(e[..],"list","--profile",0) == "test";
+  #assert rc_pos(e[..],"list",0) == "realm" && rc_pos(e[..],"list",1) == "list";
+  f: [1] Args; for s: [5] string.["realm","quest","garden","Bram","--ask"] { #assert args_add(f[..],s); }
+  #assert rc_validate(f[..],"quest") != "" && rc_option_at(f[..],"quest","--ask",0) == "";
+  g: [1] Args; for s: [6] string.["realm","undo","--unknown","--rev","7","garden"] { #assert args_add(g[..],s); }
+  #assert rc_option(g[..],"undo","--rev","") == "7" && rc_pos(g[..],"undo",2) == "garden";
+  #assert rc_is_flag("--") && rc_is_flag("--rev") && rc_is_flag("---");
+  #assert !rc_is_flag("") && !rc_is_flag("-") && !rc_is_flag("a--");
+}
+
+#test "realm shots preserve optional output and every implemented labs shot flag" {
+  a: [1] Args;
+  for s: [3] string.["realm","shot","garden"] { #assert args_add(a[..],s); }
+  #assert rc_validate(a[..],"shot") == "";
+  #assert args_add(a[..],"garden.png") && rc_validate(a[..],"shot") == "";
+  #assert args_add(a[..],"extra.png") && rc_validate(a[..],"shot") != "";
+  b: [1] Args;
+  for s: [2] string.["realm","shot"] { #assert args_add(b[..],s); }
+  #assert rc_validate(b[..],"shot") != "";
+  for preset: [3] string.["--phone","--square","--vertical"] {
+    c: [1] Args;
+    for s: [9] string.["realm","shot","garden",preset,"--wait","120000","--eval","--phone","--dark"] { #assert args_add(c[..],s); }
+    #assert args_add(c[..],"--fresh") && rc_validate(c[..],"shot") == "";
+    #assert rc_option(c[..],"shot","--eval","") == "--phone";
+  }
+  d: [1] Args;
+  for s: [5] string.["realm","shot","garden","--size","7680x16"] { #assert args_add(d[..],s); }
+  #assert rc_validate(d[..],"shot") == "";
+  #assert args_add(d[..],"--phone") && rc_validate(d[..],"shot") != "";
+  d[0].v[4] = ""; #assert rc_validate(d[..],"shot") == "";
+  #assert args_add(d[..],"--square") && rc_validate(d[..],"shot") != "";
+  e: [1] Args;
+  for s: [4] string.["realm","shot","garden","--as-me"] { #assert args_add(e[..],s); }
+  #assert rc_validate(e[..],"shot") == ""; // labs_shot keeps its explicit not-built refusal.
+  e[0].v[3] = ""; #assert rc_validate(e[..],"shot") == ""; // explicitly empty OUT uses the default too.
+  e[0].v[3] = "--at"; #assert rc_validate(e[..],"shot") != "";
+  e[0].v[3] = "--stage"; #assert rc_validate(e[..],"shot") != "";
+}
+
+#test "shot size wait script and file fields retain their bounded profiles" {
+  #assert rc_value("size","") && rc_value("size","16x16") && rc_value("size","7680x7680") && rc_value("size","000000016x000007680");
+  #assert !rc_value("size","15x16") && !rc_value("size","16x15") && !rc_value("size","7681x16") && !rc_value("size","16x7681");
+  #assert !rc_value("size","x16") && !rc_value("size","16") && !rc_value("size","16x") && !rc_value("size","16.5x16");
+  #assert rc_value("waitms","0") && rc_value("waitms","120000") && !rc_value("waitms","-1") && !rc_value("waitms","120001") && !rc_value("waitms","");
+  #assert !rc_value("waitms","1.5") && !rc_value("waitms","1e3") && !rc_value("waitms","0000000000");
+  b: [131073] u8; for i: 0..<b.count { b[i] = 'x'; }
+  #assert rc_value("script","") && rc_value("script",cast(string)b[0..<131072]) && !rc_value("script",cast(string)b[..]);
+  #assert rc_value("shotfile","") && rc_value("shotfile",cast(string)b[0..<1024]) && !rc_value("shotfile",cast(string)b[0..<1025]);
+  c: [1] Args;
+  for s: [5] string.["realm","shot","garden","--wait",""] { #assert args_add(c[..],s); }
+  #assert rc_validate(c[..],"shot") != "";
+}
+
+// Every row says what kind of effect its command has and who must agree to it (GitHub #13435;
+// docs/research/summer-what-to-adapt.md S1). The CLI's help and the MCP tool's description say
+// both, from the row (rc_effect_note), so a caller knows before it calls.
+//   effect    read (changes nothing), write (changes the realm, and undo takes it back), publish
+//             (changes what visitors see), player-facing (other people see or hear it), spend
+//             (a model is paid for) or destructive (it can't be undone)
+//   approval  none; owner (the realm's owner or an admin, which the server checks); or confirm:
+//             two steps. Without --yes the command does nothing and answers that it needs
+//             approval; with --yes it runs (rc_needs_yes)
+RC_EFFECTS :: [6] string.["read", "write", "publish", "player-facing", "spend", "destructive"];
+RC_APPROVALS :: [3] string.["none", "owner", "confirm"];
+rc_effect_ok :: (e: string) -> bool #effects(all) { for x: RC_EFFECTS { if x == e { return true; } } return false; }
+rc_approval_ok :: (a: string) -> bool #effects(all) { for x: RC_APPROVALS { if x == a { return true; } } return false; }
+// Whether the row is two-step: it runs only with --yes.
+rc_needs_yes :: (c: CliCommand) -> bool #effects(all) { return c.approval == "confirm"; }
+// What a row's effect and approval add to its help: " [write; the owner]", " [destructive; asks first: --yes]", " [read]".
+rc_effect_note :: (c: CliCommand, out: [] u8) -> string #effects(all) {
+  n := editor_put(out,0," ["); n = editor_put(out,n,c.effect);
+  if c.approval == "owner" { n = editor_put(out,n,"; the owner"); }
+  if c.approval == "confirm" { n = editor_put(out,n,"; asks first: --yes"); }
+  n = editor_put(out,n,"]");
+  return ifx n == -1 then "" else cast(string) out[0..<n];
+}
+#test "every row says its effect and its approval: no write goes unapproved, and what can't be undone is two-step" {
+  nb: [64] u8;
+  for c: REALM_COMMANDS {
+    #assert rc_effect_ok(c.effect) && rc_approval_ok(c.approval);
+    #assert (c.effect == "read") == (c.approval == "none");                    // every row that is not a read has a rule
+    if c.effect == "destructive" { #assert rc_needs_yes(c); }                  // what can't be undone is two-step
+    #assert rc_needs_yes(c) == (rc_flag_kind(c,"--yes") == "bool");            // and only a two-step row takes --yes
+    if c.method == "GET" { #assert c.effect == "read"; }
+    #assert rc_effect_note(c,nb[..]).count > 5;
+  }
+  #assert !rc_effect_ok("") && !rc_effect_ok("Write") && !rc_effect_ok("owner") && !rc_approval_ok("") && !rc_approval_ok("write") && rc_effect_ok("player-facing") && rc_effect_ok("destructive") && rc_approval_ok("confirm");
+  #assert rc_effect_note(REALM_COMMANDS[rc_find("move")],nb[..]) == " [write; the owner]" && rc_effect_note(REALM_COMMANDS[rc_find("list")],nb[..]) == " [read]";
+  #assert rc_effect_note(REALM_COMMANDS[rc_find("row-delete")],nb[..]) == " [destructive; asks first: --yes]" && rc_effect_note(REALM_COMMANDS[rc_find("publish")],nb[..]) == " [publish; asks first: --yes]";
+  #assert rc_effect_note(REALM_COMMANDS[rc_find("move")],nb[0..<10]) == "" && rc_needs_yes(REALM_COMMANDS[rc_find("ask-delete")]) && !rc_needs_yes(REALM_COMMANDS[rc_find("remove")]);
+  #assert REALM_COMMANDS[rc_find("new")].effect == "spend" && REALM_COMMANDS[rc_find("say")].effect == "player-facing" && REALM_COMMANDS[rc_find("visibility")].effect == "publish";
+}
+// label and many name a call of the row and a run of them for a person (the chat's tool rows, #13481): {PROP} is the
+// value of the MCP tool's property PROP, and a [part] is left out when a property in it has no value.
+CliCommand :: struct { domain: string = "realm"; verb: string; effect: string; approval: string; method: string; route: string; arguments: string; optional: int; flags: string; usage: string; help: string; label: string; many: string; }
+// The seat rows (route "seat") drive one realm open in headless Chrome on this computer, as a
+// visitor (apps/cli/realm-play.coax, docs/metaverse/realm-seat.md).
+REALM_COMMANDS :: [64] CliCommand.[
+  CliCommand.{verb="list",effect="read",approval="none",method="GET",route="/mine",help="your realms, and the worlds you may edit as the side lists them",label="List your realms",many="List your realms"},
+  CliCommand.{verb="show",effect="read",approval="none",method="GET",route="",arguments="slug",usage="SLUG",help="the realm's spec and page",label="Show realm {slug}",many="Show realms"},
+  CliCommand.{verb="new",effect="spend",approval="owner",method="POST",route="/plan",arguments="newwords",flags="--from:id|--style:style|--time:time|--camera:camera|--ground:ground",usage="\"WORDS\" [--style S] [--time T] [--camera C] [--ground G] | --from PLAN",help="plan words and make a private realm; --from PLAN makes an existing plan",label="Make a realm[: {words}]",many="Make realms"},
+  CliCommand.{verb="visibility",effect="publish",approval="owner",method="POST",route="/visibility",arguments="slug|visibility",flags="--rev:id",usage="SLUG private|unlisted|public [--rev N]",help="who sees it",label="Make {slug} {visibility}",many="Set who sees realms"},
+  CliCommand.{verb="publish",effect="publish",approval="confirm",method="POST",route="/publish",arguments="slug",flags="--rev:id|--listed:bool|--yes:bool",usage="SLUG [--rev N] [--listed] [--yes]",help="publish the named revision",label="Publish {slug}",many="Publish realms"},
+  CliCommand.{verb="fork",effect="write",approval="owner",method="POST",route="/fork",arguments="slug",flags="--name:who",usage="SLUG [--name NAME]",help="a private copy that you own",label="Fork {slug}",many="Fork realms"},
+  CliCommand.{verb="shot",effect="read",approval="none",method="LOCAL",route="shot",arguments="slug|shotfile",optional=1,flags="--size:size|--phone:bool|--square:bool|--vertical:bool|--wait:waitms|--eval:script|--dark:bool|--fresh:bool|--as-me:bool",usage="SLUG [OUT.png] [--size WxH|--phone|--square|--vertical] [--wait MS] [--eval JS] [--dark] [--fresh] [--as-me]",help="a visitor's PNG in muted headless Chrome, once its scene is drawn; OUT defaults to SLUG.png",label="Take a picture of {slug}",many="Take pictures"},
+  CliCommand.{verb="doc",effect="read",approval="none",method="GET",route="/doc",arguments="slug",usage="SLUG",help="the versioned document and SHA-256",label="Read {slug}'s document",many="Read realm documents"},
+  CliCommand.{verb="asks",effect="read",approval="none",method="GET",route="/asks",arguments="slug",usage="SLUG",help="the feature asks",label="Read {slug}'s asks",many="Read asks"},
+  CliCommand.{verb="proposals",effect="read",approval="none",method="GET",route="/proposals",arguments="slug",usage="SLUG",help="visitors' proposals",label="Read {slug}'s proposals",many="Read proposals"},
+  CliCommand.{verb="panes",effect="read",approval="none",method="GET",route="/panes",arguments="slug",usage="SLUG",help="lore and quests",label="Read {slug}'s lore and quests",many="Read lore and quests"},
+  CliCommand.{verb="world-switch",effect="write",approval="owner",method="LOCAL",route="world",arguments="slug|row|onoff",flags="--rev:id|--shot:shotfile",usage="ID ROW on|off [--rev N] [--dry-run] [--key K] [--shot OUT.png]",help="turn a realm's board row ROW (its key, as realm world lists the rows table) on or off: a cell edit, one undo step",label="Turn row {row} {on}",many="Turn rows on or off"},
+  CliCommand.{verb="revise",effect="spend",approval="owner",method="POST",route="/revise",arguments="slug|words",flags="--rev:id",usage="SLUG \"WORDS\" [--rev N]",help="ask the planner to revise the board",label="Revise {slug}'s board",many="Revise boards"},
+  CliCommand.{verb="ask",effect="spend",approval="owner",method="POST",route="/asks",arguments="slug|words",flags="--rev:id|--doc:file",usage="SLUG \"WORDS\" | SLUG --doc FILE [--rev N]",help="add words, or a design document, to the feature list",label="Add an ask to {slug}",many="Add asks"},
+  CliCommand.{verb="ask-delete",effect="destructive",approval="confirm",method="POST",route="/asks/:id/delete",arguments="slug|id",flags="--rev:id|--yes:bool",usage="SLUG ID [--rev N] [--yes]",help="delete an ask",label="Delete ask {id}",many="Delete asks"},
+  CliCommand.{verb="ask-done",effect="spend",approval="owner",method="POST",route="/asks/:id/done",arguments="slug|id",flags="--rev:id|--commit:commit",usage="SLUG ID --commit HASH [--rev N]",help="an admin marks pushed code done",label="Mark ask {id} done",many="Mark asks done"},
+  CliCommand.{verb="row-delete",effect="destructive",approval="confirm",method="POST",route="/rows/:row/delete",arguments="slug|row",flags="--rev:id|--yes:bool",usage="SLUG ROW [--rev N] [--yes]",help="delete a board row",label="Delete row {row}",many="Delete rows"},
+  CliCommand.{verb="move",effect="write",approval="owner",method="POST",route="/save",arguments="slug|entity|metres|metres",flags="--rev:id",usage="SLUG ENTITY X Z [--rev N]",help="move a thing (FEATURE:N, such as trees:3) to X Z metres; one save",label="Move {entity} to {x}, {z}",many="Move things"},
+  CliCommand.{verb="rotate",effect="write",approval="owner",method="POST",route="/save",arguments="slug|entity|yaw",flags="--rev:id",usage="SLUG ENTITY DEGREES [--rev N]",help="turn a thing DEGREES from its laid-out way (0 puts it back); one save",label="Turn {entity} {yaw} degrees",many="Turn things"},
+  CliCommand.{verb="resize",effect="write",approval="owner",method="POST",route="/save",arguments="slug|entity|percent",flags="--rev:id",usage="SLUG ENTITY PERCENT [--rev N]",help="size a thing to PERCENT (25 to 400) of its laid-out size; one save",label="Size {entity} to {percent} percent",many="Size things"},
+  CliCommand.{verb="remove",effect="write",approval="owner",method="POST",route="/save",arguments="slug|entity",flags="--rev:id",usage="SLUG ENTITY [--rev N]",help="take a thing away (undo brings it back); one save",label="Remove {entity}",many="Remove things"},
+  CliCommand.{verb="world-tools",effect="write",approval="owner",method="LOCAL",route="world",arguments="slug",flags="--rev:id|--tools:tools|--shot:shotfile",usage="ID --tools build,fly,jump,map,talk,voice [--rev N] [--dry-run] [--key K] [--shot OUT.png]",help="the tools a realm's visitors get: those named are on, the rest of its tools table off; cell edits, one undo step",label="Set {slug}'s visitor tools",many="Set visitor tools"},
+  CliCommand.{verb="lore",effect="write",approval="owner",method="POST",route="/lore",arguments="slug|who|lore",flags="--rev:id",usage="SLUG WHO \"TEXT\" [--rev N]",help="set WHO's lore; \"\" forgets it",label="Set {who}'s lore",many="Set lore"},
+  CliCommand.{verb="quest",effect="write",approval="owner",method="POST",route="/quest",arguments="slug|who",flags="--rev:id|--ask:ask|--step:step|--reward:step",usage="SLUG GIVER --ask \"TEXT\" [--step \"TEXT\"]... [--reward \"TEXT\"] [--rev N]",help="set a giver's quest, up to three steps",label="Set {who}'s quest",many="Set quests"},
+  CliCommand.{verb="accept",effect="write",approval="owner",method="POST",route="/proposals/:id/accept",arguments="slug|id",flags="--rev:id",usage="SLUG ID [--rev N]",help="accept a visitor's proposal",label="Accept proposal {id}",many="Accept proposals"},
+  CliCommand.{verb="decline",effect="write",approval="owner",method="POST",route="/proposals/:id/decline",arguments="slug|id",flags="--rev:id",usage="SLUG ID [--rev N]",help="decline a visitor's proposal",label="Decline proposal {id}",many="Decline proposals"},
+  CliCommand.{verb="undo",effect="write",approval="owner",method="POST",route="/undo",arguments="slug",flags="--rev:id",usage="SLUG [--rev N]",help="take back the newest step (its own edits only) as a new revision",label="Undo the last step in {slug}",many="Undo steps"},
+  CliCommand.{verb="redo",effect="write",approval="owner",method="POST",route="/redo",arguments="slug",flags="--rev:id",usage="SLUG [--rev N]",help="apply the step last undone again, as a new revision",label="Redo a step in {slug}",many="Redo steps"},
+  CliCommand.{verb="apply",effect="write",approval="owner",method="LOCAL",route="batch",arguments="slug|file",flags="--rev:id",usage="SLUG FILE.jsonl [--rev N]",help="run JSON-line edits in order (below); consecutive moves share one save",label="Apply the edits in {file}",many="Apply edit files"},
+  CliCommand.{verb="play",effect="player-facing",approval="owner",method="LOCAL",route="seat",arguments="slug",flags="--phone:bool|--hosted:bool",usage="SLUG [--phone] [--hosted]",help="sit in the realm as your account (headless Chrome here, or the server's with --hosted) and say what you see; others see an agent; the seat stays open for look, go, say, use and bye, and closes after 10 idle minutes",label="Sit in {slug}",many="Sit in realms"},
+  CliCommand.{verb="look",effect="read",approval="none",method="LOCAL",route="seat",arguments="slug",flags="--turn:turn|--pitch:pitch|--shot:shotfile",usage="SLUG [--turn DEG] [--pitch DEG] [--shot OUT.png]",help="turn right (negative: left) up to 180 degrees; --pitch looks up or down in first person; --shot keeps a picture of the view",label="Look around in {slug}",many="Look around"},
+  CliCommand.{verb="go",effect="player-facing",approval="owner",method="LOCAL",route="seat",arguments="slug|target",flags="--x:metres|--z:metres|--max:seconds",usage="SLUG TARGET | SLUG --x X --z Z [--max S]",help="walk to a character's name, a kind (house, centre, ...), character:N, entity:N, or X Z metres, until 2 m away, blocked, or --max seconds (10; at most 30)",label="Walk[ to {target}]",many="Walk"},
+  CliCommand.{verb="say",effect="player-facing",approval="owner",method="LOCAL",route="seat",arguments="slug|line",usage="SLUG \"WORDS\"",help="talk to the character within 3.5 m and wait for the answer",label="Say \"{words}\"",many="Talk"},
+  CliCommand.{verb="use",effect="player-facing",approval="owner",method="LOCAL",route="seat",arguments="slug|tool|thing",optional=1,usage="SLUG jump|map|build [THING]",help="use a tool the realm has on; build THING (crate, barrel, tree, rock, plant, lantern, fence, chest) asks the owner to place it in front of you",label="Use {tool}[ to make {thing}]",many="Use tools"},
+  CliCommand.{verb="bye",effect="player-facing",approval="owner",method="LOCAL",route="seat",arguments="slug",usage="SLUG",help="end the talk",label="End the talk",many="End talks"},
+  CliCommand.{verb="leave",effect="player-facing",approval="owner",method="LOCAL",route="seat",arguments="slug",usage="SLUG",help="close the seat and its browser",label="Leave {slug}",many="Leave realms"},
+  CliCommand.{verb="world",effect="read",approval="none",method="LOCAL",route="world",arguments="slug",flags="--lane:lane",usage="ID [--lane dev|live]",help="a world with an ID, as you need it to aim an edit: its revision and build, its placed things by number, its content tables (pieces, landmarks, kept-clear zones) and its reference page",label="Read the world {slug}",many="Read worlds"},
+  CliCommand.{verb="world-place",effect="write",approval="owner",method="LOCAL",route="world",arguments="slug|kind|cm|cm",flags="--yaw:yaw|--rev:id|--shot:shotfile",usage="ID KIND X Z [--yaw DEG] [--rev N] [--dry-run] [--key K] [--shot OUT.png]",help="place a thing of content ID KIND at X Z centimetres; the answer has its number, the new revision, and any refusal in words",label="Place a thing of kind {kind} at {x}, {z}",many="Place things"},
+  CliCommand.{verb="world-move",effect="write",approval="owner",method="LOCAL",route="world",arguments="slug|id|cm|cm",flags="--rev:id|--shot:shotfile",usage="ID N X Z [--rev N] [--dry-run] [--key K] [--shot OUT.png]",help="move placed thing N to X Z centimetres",label="Move thing {id} to {x}, {z}",many="Move things"},
+  CliCommand.{verb="world-turn",effect="write",approval="owner",method="LOCAL",route="world",arguments="slug|id|yaw",flags="--rev:id|--shot:shotfile",usage="ID N DEGREES [--rev N] [--dry-run] [--key K] [--shot OUT.png]",help="turn placed thing N to DEGREES",label="Turn thing {id} to {yaw} degrees",many="Turn things"},
+  CliCommand.{verb="world-set",effect="write",approval="owner",method="LOCAL",route="world",arguments="slug|id|column|value",flags="--rev:id|--shot:shotfile",usage="ID N COLUMN VALUE [--rev N] [--dry-run] [--key K] [--shot OUT.png]",help="set a column of thing N: x, y, z in centimetres, yaw in degrees, or another column the world takes",label="Set thing {id}'s {column} to {value}",many="Set things' columns"},
+  CliCommand.{verb="world-remove",effect="write",approval="owner",method="LOCAL",route="world",arguments="slug|id",flags="--rev:id|--shot:shotfile",usage="ID N [--rev N] [--dry-run] [--key K] [--shot OUT.png]",help="remove placed thing N (world-undo brings it back)",label="Remove thing {id}",many="Remove things"},
+  CliCommand.{verb="world-undo",effect="write",approval="owner",method="LOCAL",route="world",arguments="slug",flags="--rev:id|--shot:shotfile",usage="ID [--rev N] [--dry-run] [--key K] [--shot OUT.png]",help="take back the newest step that stands, whoever made it",label="Undo the last step",many="Undo steps"},
+  CliCommand.{verb="world-redo",effect="write",approval="owner",method="LOCAL",route="world",arguments="slug",flags="--rev:id|--shot:shotfile",usage="ID [--rev N] [--dry-run] [--key K] [--shot OUT.png]",help="take the step last undone again",label="Redo a step",many="Redo steps"},
+  CliCommand.{verb="world-original",effect="write",approval="owner",method="LOCAL",route="world",arguments="slug",flags="--rev:id|--shot:shotfile",usage="ID [--rev N] [--dry-run] [--key K] [--shot OUT.png]",help="remove every placed thing: the designed world again (world-undo brings them back)",label="Put the designed world back",many="Put worlds back"},
+  CliCommand.{verb="world-apply",effect="write",approval="owner",method="LOCAL",route="world",arguments="slug|file",flags="--rev:id|--shot:shotfile",usage="ID FILE.jsonl [--rev N] [--dry-run] [--key K] [--shot OUT.png]",help="apply world.edit.v1 edits, a JSON object a line, as one batch: all are saved or none",label="Apply the edits in {file}",many="Apply edit files"},
+  CliCommand.{verb="world-publish",effect="publish",approval="confirm",method="LOCAL",route="world",arguments="slug|when",flags="--rev:id|--confirm:hashes|--yes:bool",usage="ID now|next [--rev N] [--confirm HASH[,HASH]] [--key K] [--yes]",help="make the dev revision live: for open sessions now, or from each person's next session; a script that is new or does more than the live one needs its hash in --confirm, and a publish without it answers what each adds and the command that confirms them",label="Publish {slug}[ {when}]",many="Publish worlds"},
+  CliCommand.{verb="world-why",effect="read",approval="none",method="LOCAL",route="world",arguments="slug|target",usage="ID THING",help="why a thing (you, piece-N, ...) is not seen, reached or working: the first link that failed, from the world's page",label="Ask why {target} is not working",many="Ask why"},
+  CliCommand.{verb="world-open",effect="read",approval="none",method="LOCAL",route="world",arguments="slug",usage="ID",help="the address of the page that edits the world",label="Find the editor for {slug}",many="Find editors"},
+  CliCommand.{verb="world-foes",effect="read",approval="none",method="LOCAL",route="world",arguments="slug",flags="--lane:lane",usage="ID [--lane dev|live]",help="the world's actors by number and name, each one's plan at dawn, day, dusk and night (what it does, its route, speed, notice range and what it does on noticing), the editor's time of day, and the places a route may name",label="Read the foes in {slug}",many="Read foes"},
+  CliCommand.{verb="world-plan",effect="write",approval="owner",method="LOCAL",route="world",arguments="slug|foe|daytime|act",flags="--route:route|--speed:speed|--notice:notice|--on:onnotice|--rev:id|--shot:shotfile",usage="ID FOE WHEN DO [--route \"X Z, X Z\"] [--speed CM/S] [--notice CM] [--on chase|call|flee|ignore] [--rev N] [--dry-run] [--key K] [--shot OUT.png]",help="set what actor FOE does at WHEN (dawn, day, dusk, night): stand, dance, sleep, guard, patrol, wander or follow; without --route its route is cut or grown to fit; one edit, one undo step",label="Set foe {foe}'s {daytime} plan: {act}",many="Set foe plans"},
+  CliCommand.{verb="world-route",effect="write",approval="owner",method="LOCAL",route="world",arguments="slug|foe|daytime|route",flags="--rev:id|--shot:shotfile",usage="ID FOE WHEN \"X Z, X Z\" [--rev N] [--dry-run] [--key K] [--shot OUT.png]",help="set actor FOE's route at WHEN: X Z points in centimetres joined by commas (patrol 2 to 8, a loop ends where it starts; guard the post then where it looks; wander \"X Z R\"; follow \"foe N\")",label="Set foe {foe}'s {daytime} route",many="Set foe routes"},
+  CliCommand.{verb="world-time",effect="write",approval="owner",method="LOCAL",route="world",arguments="slug|clock",flags="--rev:id|--shot:shotfile",usage="ID story|dawn|day|dusk|night [--rev N] [--dry-run] [--key K] [--shot OUT.png]",help="the editor's time of day: the actors keep it and the light is it (story: the run's own clock); play is not changed",label="Set the time of day to {clock}",many="Set the time of day"},
+  CliCommand.{verb="world-board",effect="write",approval="owner",method="LOCAL",route="world",arguments="slug|onoff",flags="--casual:boardspeed|--fast:boardspeed|--rev:id|--shot:shotfile",usage="ID on|off [--casual CM/S] [--fast CM/S] [--rev N] [--dry-run] [--key K] [--shot OUT.png]",help="give the player a hoverboard or take it away, with its casual and very fast speeds in centimetres a second (100 to 6000; the fast one faster); what you leave out stays; one edit, one undo step",label="Turn the hoverboard {on}",many="Set the hoverboard"},
+  // a world's realm scripts (realm-world.coax, docs/protocol/world-scripts-v1.md, #13467): stored by hash, run by a row of its scripts table
+  CliCommand.{verb="world-scripts",effect="read",approval="none",method="LOCAL",route="world",arguments="slug",usage="ID",help="the world's stored realm scripts, one a line: name, hash, bytes, handlers, what it may do and call, whether it is switched off and whether its source is kept; then the limits",label="List {slug}'s scripts",many="List scripts"},
+  CliCommand.{verb="world-script-compile",effect="write",approval="owner",method="LOCAL",route="world",arguments="slug|file",flags="--name:sname",usage="ID FILE.coax --name NAME [--dry-run] [--key K]",help="send a realm script's Coax source to be compiled, checked and stored; the answer is the stored script's hash and what it may do, or the compiler's words",label="Compile {file} as script {name}",many="Compile scripts"},
+  CliCommand.{verb="world-script-put",effect="write",approval="owner",method="LOCAL",route="world",arguments="slug|file",flags="--name:sname|--fields:file",usage="ID FILE.wasm --name NAME [--fields NAME.json] [--dry-run] [--key K]",help="store a built script module (coax/web/script.sh writes NAME.wasm and NAME.json; --fields NAME.json keeps its state across a swap); the answer is its hash and what it may do",label="Store {file} as script {name}",many="Store scripts"},
+  CliCommand.{verb="world-script-run",effect="write",approval="owner",method="LOCAL",route="world",arguments="slug",flags="--script:hash|--name:sname|--for:sfor|--place:place|--rev:id|--shot:shotfile",usage="ID --script HASH --name NAME --for \"kind K\"|\"who N\" [--place N] [--rev N] [--dry-run] [--key K] [--shot OUT.png]",help="run a stored script: a row of the world's scripts table names its hash and what it drives, every thing of kind K or actor N; --place is the row, 1 to 8 (by default the row of that name, else the first free one); one edit, one undo step",label="Run script {name} for {for}",many="Run scripts"},
+  CliCommand.{verb="world-script-report",effect="write",approval="confirm",method="LOCAL",route="world",arguments="slug|hash",flags="--why:reason|--yes:bool",usage="ID HASH --why \"WORDS\" [--yes]",help="report a stored script to the site's admins with a short reason; they keep it or switch it off everywhere",label="Report script {hash}",many="Report scripts"},
+  // a world's attachments and its project's (realm-files.coax, #13468): reference files, never in a pack
+  CliCommand.{verb="files",effect="read",approval="none",method="LOCAL",route="files",arguments="slug",usage="ID",help="the world's attachments, then its project's: each one's FID, scope, kind, name, size, note and tags, and the limits (25 MB a file, 200 files and 1 GB a project)",label="List {slug}'s attachments",many="List attachments"},
+  CliCommand.{verb="file-read",effect="read",approval="none",method="LOCAL",route="files",arguments="slug|fileid|file",optional=1,usage="ID FID [OUT]",help="an attachment: a Markdown or text document is printed; an image or PDF is saved to OUT (default: its name) for you to open",label="Read attachment {fileid}",many="Read attachments"},
+  CliCommand.{verb="attach",effect="write",approval="owner",method="LOCAL",route="files",arguments="slug|file",flags="--scope:scope|--name:fname|--note:note|--tags:tags",usage="ID FILE|URL [--scope world|project] [--name NAME] [--note \"WORDS\"] [--tags a,b]",help="attach a PNG, JPEG, WebP or GIF image, a Markdown, text or PDF document, or a link, to the world (default) or its project, with a note and tags the agent reads first",label="Attach {file}",many="Attach files"},
+  CliCommand.{verb="file-note",effect="write",approval="owner",method="LOCAL",route="files",arguments="slug|fileid",flags="--scope:scope|--name:fname|--note:note|--tags:tags",usage="ID FID [--note \"WORDS\"] [--tags a,b] [--name NAME] [--scope world|project]",help="change an attachment's note, tags, name (a file keeps its extension) or scope; what you leave out stays",label="Change attachment {fileid}",many="Change attachments"},
+  CliCommand.{verb="detach",effect="destructive",approval="confirm",method="LOCAL",route="files",arguments="slug|fileid",flags="--yes:bool",usage="ID FID [--yes]",help="remove an attachment and its stored file",label="Remove attachment {fileid}",many="Remove attachments"}
+];
+
+rc_find :: (verb: string) -> int #effects(all) { for i: 0..<REALM_COMMANDS.count { if REALM_COMMANDS[i].verb == verb { return i; } } return -1; }
+// A row's MCP tool (mcp.coax): its name is realm_VERB with each '-' a '_'; a positional argument's property is
+// named for its kind (metres and centimetres are x then z), and a flag's for the flag (--as-me is as_me).
+mcp_tool_name :: (verb: string, out: [] u8) -> string #effects(all) {
+  n := editor_put(out, 0, "realm_");
+  for c: verb { if n >= 0 && n < out.count { out[n] = ifx c == '-' then '_' else c; n += 1; } else { n = -1; } }  // mutant: equivalent (n is -1 or at least 6, after realm_)
+  return ifx n < 0 then "" else cast(string) out[0..<n];  // mutant: equivalent (n is -1 or at least 6, after realm_)
+}
+mcp_arg_name :: (kind: string, index_of_kind: int) -> string #effects(all) {
+  if kind == "newwords" || kind == "words" || kind == "line" { return "words"; }
+  if kind == "metres" || kind == "cm" { return ifx index_of_kind == 0 then "x" else "z"; }
+  if kind == "onoff" { return "on"; }
+  if kind == "lore" { return "text"; }
+  if kind == "shotfile" { return "out"; }
+  return kind;
+}
+// How many earlier positionals of the row share this kind (the second metres is z).
+mcp_kind_index :: (c: CliCommand, at: int) -> int #effects(all) {
+  kind := cli_field(c.arguments, at); k := 0;
+  for j: 0..<at { if cli_field(c.arguments, j) == kind { k += 1; } }
+  return k;
+}
+mcp_flag_name :: (flag: string, out: [] u8) -> string #effects(all) {
+  n := 0;
+  for i: 2..<flag.count { if n < out.count { out[n] = ifx flag[i] == '-' then '_' else flag[i]; n += 1; } }
+  return cast(string) out[0..<n];
+}
+// Whether the row's tool has a property of this name: a positional's or a flag's.
+rc_has_prop :: (c: CliCommand, name: string) -> bool #effects(all) {
+  i := 0;
+  while cli_field(c.arguments, i) != "" { if mcp_arg_name(cli_field(c.arguments, i), mcp_kind_index(c, i)) == name { return true; } i += 1; }
+  fb: [48] u8; j := 0;
+  while cli_field(c.flags, j) != "" {
+    f := cli_field(c.flags, j); colon := 0;  // mutant: equivalent (a flag starts --, so the colon is never at 0)
+    while colon < f.count && f[colon] != ':' { colon += 1; }
+    if mcp_flag_name(f[0..<colon], fb[..]) == name { return true; }
+    j += 1;
+  }
+  return false;
+}
+// Whether a row's label and many are whole: both said, many with no {PROP}, and each {PROP} of the label a
+// property of the row's tool, each [part] closed and none inside another.
+rc_label_ok :: (c: CliCommand) -> bool #effects(all) {
+  if c.label.count == 0 || c.many.count == 0 { return false; }
+  for ch: c.many { if ch == '{' || ch == '}' || ch == '[' || ch == ']' { return false; } }
+  part := false; i := 0;
+  while i < c.label.count {
+    ch := c.label[i];
+    if ch == '[' { if part { return false; } part = true; }
+    else if ch == ']' { if !part { return false; } part = false; }
+    else if ch == '}' { return false; }
+    else if ch == '{' {
+      e := i + 1;  // mutant: equivalent (label[i + 1] is '}' when the name is empty, and a name with '}' is no property)
+      while e < c.label.count && c.label[e] != '}' { e += 1; }
+      if e >= c.label.count || !rc_has_prop(c, c.label[i + 1..<e]) { return false; }
+      i = e;
+    }
+    i += 1;
+  }
+  return !part;
+}
+// The page's copy of the table's tool words, apps/metaverse-web/realm/realm-tools.coax, as its text: each row's tool
+// name, effect, label and many (the chat reads a tool call through it, #13481), and its help, method, route and
+// required properties (the hosted agent on /chat declares the rows it can run from them). Bytes written, or -1
+// when it doesn't fit. apps/cli/tool-labels.coax writes it; a check below holds it to the table.
+RC_TOOLS_FILE :: "apps/metaverse-web/realm/realm-tools.coax";
+rc_tools_text :: (out: [] u8) -> int #effects(all) {
+  nb: [64] u8; pb: [200] u8;
+  n := editor_put(out, 0, "// Generated from REALM_COMMANDS (apps/cli/commands.coax) by\n//   coax/web/tool.sh apps/cli/tool-labels.coax --write\n// Do not edit: each realm_* MCP tool's name, effect, label and many, for the chat's tool rows (#13481), and its\n// help, method, route and required properties, for the hosted agent's tools on /chat.\n");
+  n = editor_put(out, n, "RealmTool :: struct { name: string; effect: string; label: string; many: string; help: string; method: string; route: string; props: string; }\nREALM_TOOLS :: [");
+  n = editor_put_int(out, n, REALM_COMMANDS.count);
+  n = editor_put(out, n, "] RealmTool.[\n");
+  for c, i: REALM_COMMANDS {
+    n = editor_put(out, n, "  RealmTool.{name=\""); n = editor_put(out, n, mcp_tool_name(c.verb, nb[..]));
+    n = editor_put(out, n, "\",effect=\""); n = rc_lit(out, n, c.effect);
+    n = editor_put(out, n, "\",label=\""); n = rc_lit(out, n, c.label);
+    n = editor_put(out, n, "\",many=\""); n = rc_lit(out, n, c.many);
+    n = editor_put(out, n, "\",help=\""); n = rc_lit(out, n, c.help);
+    n = editor_put(out, n, "\",method=\""); n = rc_lit(out, n, c.method);
+    n = editor_put(out, n, "\",route=\""); n = rc_lit(out, n, c.route);
+    n = editor_put(out, n, "\",props=\""); n = rc_lit(out, n, rc_required_props(c, pb[..]));
+    n = editor_put(out, n, ifx i + 1 < REALM_COMMANDS.count then "\"},\n" else "\"}\n");
+  }
+  return editor_put(out, n, "];\n");
+}
+// The MCP properties a row's tool requires, '|' between them: its positionals' names (mcp_arg_name), the last left
+// out when the row says it is optional. "" when there are none or they don't fit.
+rc_required_props :: (c: CliCommand, out: [] u8) -> string #effects(all) {
+  count := 0; while cli_field(c.arguments, count) != "" { count += 1; }  // mutant: equivalent (with no arguments, field 0 is empty either way)
+  if c.optional == 1 && count > 0 { count -= 1; }  // mutant: equivalent (a count of -1 writes nothing, as 0 does)
+  n := 0;
+  for i: 0..<count {
+    if i > 0 { n = editor_put(out, n, "|"); }
+    n = editor_put(out, n, mcp_arg_name(cli_field(c.arguments, i), mcp_kind_index(c, i)));
+  }
+  return ifx n < 0 then "" else cast(string) out[0..<n];  // mutant: equivalent (n is 0 only with no properties, and out[0..<0] is "" too)
+}
+// Text into a Coax string literal: a quote and a backslash escaped.
+rc_lit :: (out: [] u8, at: int, text: string) -> int #effects(all) {
+  n := at;
+  for ch: text {
+    if ch == '"' || ch == '\\' { n = editor_put(out, n, "\\"); }
+    if n < 0 || n >= out.count { return -1; }
+    out[n] = ch; n += 1;
+  }
+  return n;
+}
+#test "a row's tool and property names, and its words for the chat: each {PROP} a property, each [part] closed" {
+  nb: [64] u8; fb: [32] u8;
+  #assert mcp_tool_name("world-plan", nb[..]) == "realm_world_plan" && mcp_tool_name("list", nb[..]) == "realm_list" && mcp_tool_name("world-plan", nb[0..<10]) == "";
+  #assert mcp_arg_name("newwords", 0) == "words" && mcp_arg_name("words", 0) == "words" && mcp_arg_name("line", 0) == "words" && mcp_arg_name("metres", 0) == "x" && mcp_arg_name("metres", 1) == "z";
+  #assert mcp_arg_name("cm", 0) == "x" && mcp_arg_name("cm", 1) == "z" && mcp_arg_name("onoff", 0) == "on" && mcp_arg_name("lore", 0) == "text" && mcp_arg_name("shotfile", 0) == "out" && mcp_arg_name("foe", 0) == "foe";
+  #assert mcp_flag_name("--as-me", fb[..]) == "as_me" && mcp_flag_name("--rev", fb[..]) == "rev" && mcp_flag_name("--as-me", fb[0..<2]) == "as";
+  plan := REALM_COMMANDS[rc_find("world-plan")];
+  #assert mcp_kind_index(REALM_COMMANDS[rc_find("world-place")], 3) == 1 && mcp_kind_index(REALM_COMMANDS[rc_find("world-place")], 2) == 0;
+  #assert rc_has_prop(plan, "foe") && rc_has_prop(plan, "daytime") && rc_has_prop(plan, "route") && rc_has_prop(plan, "slug") && !rc_has_prop(plan, "x") && !rc_has_prop(plan, "");
+  #assert rc_has_prop(REALM_COMMANDS[rc_find("shot")], "as_me") && rc_has_prop(REALM_COMMANDS[rc_find("world-place")], "z") && !rc_has_prop(REALM_COMMANDS[rc_find("list")], "slug");
+  for c: REALM_COMMANDS { #assert rc_label_ok(c); }
+  bad := plan;
+  bad.label = "Set {nope}"; #assert !rc_label_ok(bad);
+  bad.label = "Set [a [b]]"; #assert !rc_label_ok(bad);
+  bad.label = "Set [a"; #assert !rc_label_ok(bad);
+  bad.label = "Set a]"; #assert !rc_label_ok(bad);
+  bad.label = "Set {foe"; #assert !rc_label_ok(bad);
+  bad.label = "Set foe}"; #assert !rc_label_ok(bad);
+  bad.label = ""; #assert !rc_label_ok(bad);
+  bad = plan; bad.many = ""; #assert !rc_label_ok(bad);
+  for m: [4] string.["{foe}", "a}", "[a", "a]"] { bad.many = m; #assert !rc_label_ok(bad); }
+  bad = plan; bad.label = "Set [foe {foe}]"; #assert rc_label_ok(bad);
+}
+#load "../metaverse-web/realm/realm-tools.coax" #test;
+#test "the page's copy of the tool words is the table's (else: coax/web/tool.sh apps/cli/tool-labels.coax --write)" {
+  nb: [64] u8;
+  #assert REALM_TOOLS.count == REALM_COMMANDS.count;
+  for c, i: REALM_COMMANDS {
+    r := REALM_TOOLS[i];
+    pb: [200] u8;
+    #assert r.name == mcp_tool_name(c.verb, nb[..]) && r.effect == c.effect && r.label == c.label && r.many == c.many;
+    #assert r.help == c.help && r.method == c.method && r.route == c.route && r.props == rc_required_props(c, pb[..]);
+  }
+  pb: [200] u8;
+  #assert rc_required_props(REALM_COMMANDS[rc_find("file-read")], pb[..]) == "slug|fileid" && rc_required_props(REALM_COMMANDS[rc_find("list")], pb[..]) == "";
+  #assert rc_required_props(REALM_COMMANDS[rc_find("move")], pb[..]) == "slug|entity|x|z";
+  out: [65536] u8; n := rc_tools_text(out[..]);
+  #assert n > 1000 && rc_tools_text(out[0..<100]) == -1 && rc_lit(out[..], 0, "a\"b\\c") == 7 && cast(string) out[0..<7] == "a\\\"b\\\\c" && rc_lit(out[0..<2], 0, "abc") == -1;
+}
+// The tool words' text, read back: each part where it belongs, each value escaped as rc_lit escapes it.
+rc_expect_test :: (t: string, at: int, s: string) -> int #effects(all) {
+  if at < 0 || at + s.count > t.count || t[at..<at + s.count] != s { return -1; }
+  return at + s.count;
+}
+rc_expect_lit_test :: (t: string, from: int, v: string) -> int #effects(all) {
+  at := from;
+  for ch: v {
+    if ch == '"' || ch == '\\' { at = rc_expect_test(t, at, "\\"); }
+    if at < 0 || at >= t.count || t[at] != ch { return -1; }
+    at += 1;
+  }
+  return at;
+}
+#test "the read-back refuses what doesn't match: before the start, past the end, a different byte, a missing escape" {
+  #assert rc_expect_test("ab", 0, "ab") == 2 && rc_expect_test("ab", -1, "a") == -1 && rc_expect_test("ab", 1, "bc") == -1 && rc_expect_test("ab", 0, "b") == -1 && rc_expect_test("ab", 2, "") == 2;
+  #assert rc_expect_lit_test("a\\\"b", 0, "a\"b") == 4 && rc_expect_lit_test("a\\\\", 0, "a\\") == 3 && rc_expect_lit_test("a\"b", 0, "a\"b") == -1;
+  #assert rc_expect_lit_test("ab", 0, "abc") == -1 && rc_expect_lit_test("ab", -1, "a") == -1 && rc_expect_lit_test("ab", 0, "ax") == -1 && rc_expect_lit_test("ab", 1, "") == 1;
+}
+#test "the tool words' text reads back as the table: its header, each row's fields in order, and the end" {
+  out: [65536] u8; nb: [64] u8; pb: [200] u8; cb: [16] u8;
+  n := rc_tools_text(out[..]); t := cast(string) out[0..<n];
+  at := rc_expect_test(t, 0, "// Generated from REALM_COMMANDS (apps/cli/commands.coax) by\n");
+  while at >= 0 && at < t.count && rc_expect_test(t, at, "RealmTool :: struct {") < 0 { at += 1; }
+  at = rc_expect_test(t, at, "RealmTool :: struct { name: string; effect: string; label: string; many: string; help: string; method: string; route: string; props: string; }\nREALM_TOOLS :: [");
+  at = rc_expect_test(t, at, cast(string) cb[0..<editor_put_int(cb[..], 0, REALM_COMMANDS.count)]);
+  at = rc_expect_test(t, at, "] RealmTool.[\n");
+  for c, i: REALM_COMMANDS {
+    at = rc_expect_test(t, at, "  RealmTool.{name=\""); at = rc_expect_test(t, at, mcp_tool_name(c.verb, nb[..]));
+    at = rc_expect_test(t, at, "\",effect=\""); at = rc_expect_lit_test(t, at, c.effect);
+    at = rc_expect_test(t, at, "\",label=\""); at = rc_expect_lit_test(t, at, c.label);
+    at = rc_expect_test(t, at, "\",many=\""); at = rc_expect_lit_test(t, at, c.many);
+    at = rc_expect_test(t, at, "\",help=\""); at = rc_expect_lit_test(t, at, c.help);
+    at = rc_expect_test(t, at, "\",method=\""); at = rc_expect_lit_test(t, at, c.method);
+    at = rc_expect_test(t, at, "\",route=\""); at = rc_expect_lit_test(t, at, c.route);
+    at = rc_expect_test(t, at, "\",props=\""); at = rc_expect_lit_test(t, at, rc_required_props(c, pb[..]));
+    at = rc_expect_test(t, at, ifx i + 1 < REALM_COMMANDS.count then "\"},\n" else "\"}\n");
+  }
+  #assert rc_expect_test(t, at, "];\n") == n;
+}
+#test "names and labels at their edges: a repeated first kind, a flag with no kind, a label that starts with a property" {
+  fb: [48] u8;
+  two := REALM_COMMANDS[rc_find("list")]; two.arguments = "metres|metres"; two.flags = "--as-me";
+  #assert mcp_kind_index(two, 1) == 1 && mcp_kind_index(two, 0) == 0 && rc_has_prop(two, "as_me") && rc_has_prop(two, "z") && !rc_has_prop(two, "metres");
+  one := two; one.arguments = "slug"; one.optional = 1; pb: [200] u8;
+  #assert rc_required_props(one, pb[..]) == "";
+  one.optional = 0; #assert rc_required_props(one, pb[..]) == "slug";
+  plan := REALM_COMMANDS[rc_find("world-plan")]; bad := plan;
+  bad.label = "{foe} goes"; #assert rc_label_ok(bad);
+  bad.label = "]x"; #assert !rc_label_ok(bad);
+  bad.label = "{"; #assert !rc_label_ok(bad);
+  bad = plan; bad.many = "{a"; #assert !rc_label_ok(bad);
+  bad.many = "a|b"; #assert rc_label_ok(bad);
+}
+#test "plan, attachment and script kinds publish their exact limits, and admit each edge" {
+  kinds := [16] string.["foe","daytime","act","onnotice","clock","route","speed","boardspeed","notice","fileid","scope","fname","note","tags","hashes","place"];
+  lows := [16] int.[1,3,5,4,3,3,0,100,0,16,5,1,0,0,64,1];
+  highs := [16] int.[99,5,6,6,5,160,800,6000,3000,16,7,100,600,400,519,8];
+  for i: 0..<kinds.count { b := rc_bound(kinds[i]); #assert b.min == lows[i] && b.max == highs[i]; }
+  #assert rc_value("notice","0") && rc_value("scope","world") && rc_value("scope","project") && !rc_value("scope","worlds");
+  #assert rc_value("fileid","0123456789abcdef") && rc_value("fileid","9999999999999999") && !rc_value("fileid","0123456789abcde") && !rc_value("fileid","0123456789abcdef0");
+  for bad: [5] string.["/", ":", "`", "g", "A"] { b: [16] u8; for k: 0..<16 { b[k] = 'a'; } b[7] = bad[0]; #assert !rc_value("fileid", cast(string) b[..]); }
+  #assert rc_value("fname","a b.png") && rc_value("fname","0") && !rc_value("fname","a/b") && !rc_value("fname","");
+  ctl: [2] u8; ctl[0] = 'a';
+  ctl[1] = 31; #assert !rc_value("fname", cast(string) ctl[..]) && !rc_value("route", cast(string) ctl[..]);
+  ctl[1] = 127; #assert !rc_value("fname", cast(string) ctl[..]);
+  rt: [5] u8; rt[0] = '0'; rt[1] = ' '; rt[2] = '0'; rt[3] = ' '; rt[4] = '1';
+  #assert rc_value("route", cast(string) rt[..]); rt[3] = 127; #assert !rc_value("route", cast(string) rt[..]); rt[3] = 31; #assert !rc_value("route", cast(string) rt[..]);
+  ctl[1] = 128; #assert rc_value("fname", cast(string) ctl[..]);
+  ctl[1] = 46; #assert rc_value("fname", cast(string) ctl[..]);
+  #assert rc_value("sname","a0") && !rc_value("sname","a/");
+}
+CliBound :: struct { min: int; max: int; }
+rc_bound :: (kind: string) -> CliBound #effects(all) {
+  if kind == "slug" { return CliBound.{min=1,max=48}; }
+  if kind == "row" { return CliBound.{min=1,max=63}; }
+  if kind == "entity" { return CliBound.{min=3,max=24}; }
+  if kind == "metres" { return CliBound.{min=-40,max=40}; }
+  if kind == "yaw" { return CliBound.{min=-360,max=360}; }
+  if kind == "percent" { return CliBound.{min=25,max=400}; }
+  if kind == "id" { return CliBound.{min=1,max=999999999}; }
+  if kind == "words" { return CliBound.{min=1,max=600}; }
+  if kind == "newwords" { return CliBound.{min=1,max=2000}; }
+  if kind == "lore" { return CliBound.{min=0,max=400}; }
+  if kind == "who" { return CliBound.{min=1,max=40}; }
+  if kind == "file" { return CliBound.{min=1,max=1024}; }
+  if kind == "ask" { return CliBound.{min=0,max=160}; }
+  if kind == "step" { return CliBound.{min=0,max=100}; }
+  if kind == "commit" { return CliBound.{min=7,max=64}; }
+  if kind == "tools" { return CliBound.{min=3,max=29}; }
+  if kind == "onoff" { return CliBound.{min=2,max=3}; }
+  if kind == "visibility" { return CliBound.{min=6,max=8}; }
+  if kind == "bool" { return CliBound.{min=0,max=1}; }
+  if kind == "shotfile" { return CliBound.{min=0,max=1024}; }
+  if kind == "size" { return CliBound.{min=0,max=19}; }
+  if kind == "waitms" { return CliBound.{min=0,max=120000}; }
+  if kind == "script" { return CliBound.{min=0,max=131072}; }
+  if kind == "style" { return CliBound.{min=4,max=9}; }
+  if kind == "time" { return CliBound.{min=3,max=5}; }
+  if kind == "camera" { return CliBound.{min=3,max=5}; }
+  if kind == "ground" { return CliBound.{min=4,max=6}; }
+  if kind == "turn" { return CliBound.{min=-180,max=180}; }
+  if kind == "pitch" { return CliBound.{min=-60,max=60}; }
+  if kind == "target" { return CliBound.{min=1,max=40}; }
+  if kind == "seconds" { return CliBound.{min=1,max=30}; }
+  if kind == "line" { return CliBound.{min=1,max=400}; }
+  if kind == "tool" { return CliBound.{min=3,max=5}; }
+  if kind == "thing" { return CliBound.{min=4,max=7}; }
+  if kind == "cm" || kind == "value" { return CliBound.{min=-10000000,max=10000000}; }
+  if kind == "kind" { return CliBound.{min=1,max=999999999}; }
+  if kind == "column" { return CliBound.{min=1,max=6}; }
+  if kind == "when" { return CliBound.{min=3,max=4}; }
+  if kind == "lane" { return CliBound.{min=3,max=4}; }
+  if kind == "key" { return CliBound.{min=1,max=64}; }
+  // an actor's plan (realm-world.coax; metaverse-engine/ai/npc-plan.coax)
+  if kind == "foe" { return CliBound.{min=1,max=99}; }
+  if kind == "daytime" { return CliBound.{min=3,max=5}; }
+  if kind == "act" { return CliBound.{min=5,max=6}; }
+  if kind == "onnotice" { return CliBound.{min=4,max=6}; }
+  if kind == "clock" { return CliBound.{min=3,max=5}; }
+  if kind == "route" { return CliBound.{min=3,max=160}; }
+  if kind == "speed" { return CliBound.{min=0,max=800}; }
+  if kind == "boardspeed" { return CliBound.{min=100,max=6000}; }   // a hoverboard's speeds (metaverse-engine/action/hoverboard.coax BOARD_SPEED_*)
+  if kind == "notice" { return CliBound.{min=0,max=3000}; }
+  // a world's attachments (realm-files.coax; metaverse-engine/editor/file-wire.coax)
+  if kind == "fileid" { return CliBound.{min=16,max=16}; }
+  if kind == "scope" { return CliBound.{min=5,max=7}; }
+  if kind == "fname" { return CliBound.{min=1,max=100}; }
+  if kind == "note" { return CliBound.{min=0,max=600}; }
+  if kind == "tags" { return CliBound.{min=0,max=400}; }
+  // a world's realm scripts (realm-world.coax; metaverse-engine/script/rows.coax, store.coax)
+  if kind == "hash" { return CliBound.{min=64,max=64}; }
+  if kind == "hashes" { return CliBound.{min=64,max=CLI_SCRIPTS * 65 - 1}; }
+  if kind == "sname" { return CliBound.{min=1,max=48}; }
+  if kind == "sfor" { return CliBound.{min=5,max=8}; }
+  if kind == "place" { return CliBound.{min=1,max=CLI_SCRIPTS}; }
+  if kind == "reason" { return CliBound.{min=1,max=160}; }
+  return CliBound.{};
+}
+rc_value :: (kind: string, value: string) -> bool #effects(all) {
+  if kind == "slug" { return cli_slug_ok(value); }
+  if kind == "row" { return cli_edit_row_ok(value); }
+  if kind == "entity" {
+    feature := 0;
+    for c: value { if c == ':' { break; } feature += 1; }
+    return editor_key_ok(value) && feature <= 20;
+  }
+  if kind == "metres" { return cli_edit_cm(value) != 4001; }
+  if kind == "id" { return cli_count(value,1,999999999) >= 1; }
+  if kind == "percent" { return cli_count(value,25,400) >= 25; }
+  if kind == "onoff" { return cli_onoff(value) >= 0; }
+  if kind == "visibility" { return cli_visibility_ok(value); }
+  if kind == "commit" { return cli_edit_commit_ok(value); }
+  if kind == "tools" { return cli_edit_tools(value); }
+  if kind == "yaw" {
+    if value.count == 0 { return false; }
+    s := ifx value[0] == '-' then value[1..<value.count] else value;
+    return cli_count(s,0,360) >= 0;
+  }
+  if kind == "size" {
+    if value == "" { return true; }
+    size := args_size(value);
+    return size.ok && size.w >= 16 && size.h >= 16 && size.w <= 7680 && size.h <= 7680;
+  }
+  if kind == "waitms" { n := args_whole(value); return n >= 0 && n <= 120000; }
+  if kind == "style" || kind == "time" || kind == "camera" || kind == "ground" { return cli_setup_ok(kind, value); }
+  if kind == "turn" || kind == "pitch" { return rc_degrees_ok(value, rc_bound(kind).max); }
+  if kind == "seconds" { return cli_count(value,1,30) >= 1; }
+  if kind == "tool" { return value == "jump" || value == "map" || value == "build"; }
+  if kind == "thing" { for t: CLI_SEAT_THINGS { if t == value { return true; } } return false; }
+  // a world's edits (realm-world.coax): whole centimetres, a content ID, a column of the World, a lane, when a publish lands, a caller's key
+  if kind == "cm" || kind == "value" {
+    neg := cli_prefix(value,"-");
+    return cli_count(ifx neg then value[1..<value.count] else value,0,10000000) >= 0;
+  }
+  if kind == "kind" { return cli_count(value,1,999999999) >= 1; }
+  if kind == "column" { for c: CLI_WORLD_COLUMNS { if c == value { return true; } } return false; }
+  if kind == "when" { return value == "now" || value == "next"; }
+  if kind == "lane" { return value == "dev" || value == "live"; }
+  if kind == "key" {
+    if value.count < 1 || value.count > 64 { return false; }
+    for c: value { if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.') { return false; } }
+    return true;
+  }
+  if kind == "target" { for c: value { if c < 32 || c == 127 { return false; } } }
+  if kind == "foe" { return cli_count(value,1,99) >= 1; }
+  if kind == "speed" { return cli_count(value,0,800) >= 0; }
+  if kind == "boardspeed" { return cli_count(value,100,6000) >= 100; }
+  if kind == "notice" { return cli_count(value,0,3000) >= 0; }
+  if kind == "daytime" { for w: CLI_DAYTIME { if w == value { return true; } } return false; }
+  if kind == "clock" { if value == "story" { return true; } for w: CLI_DAYTIME { if w == value { return true; } } return false; }
+  if kind == "act" { for w: CLI_PLAN_DO { if w == value { return true; } } return false; }
+  if kind == "onnotice" { for w: CLI_PLAN_ON { if w == value { return true; } } return false; }
+  if kind == "route" { for c: value { if c < 32 || c == 127 || c == '|' { return false; } } }
+  if kind == "fileid" { if value.count != 16 { return false; } for c: value { if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return false; } } }
+  if kind == "scope" { return value == "world" || value == "project"; }
+  if kind == "fname" { for c: value { if c < 32 || c == 127 || c == '/' { return false; } } }
+  if kind == "hash" { return cli_hash_ok(value); }
+  if kind == "hashes" {
+    if value.count < 64 || value.count > rc_bound(kind).max || (value.count + 1) % 65 != 0 { return false; }
+    for k: 0..<(value.count + 1) / 65 { if !cli_hash_ok(value[k * 65..<k * 65 + 64]) || (k * 65 + 64 < value.count && value[k * 65 + 64] != ',') { return false; } }  // mutant: equivalent (a list of hashes is 64 bytes more than a multiple of 65, so the commas sit only at k * 65 + 64)
+    return true;
+  }
+  if kind == "sname" {
+    for c, i: value { if !((c >= 'a' && c <= 'z') || (i > 0 && ((c >= '0' && c <= '9') || c == '-'))) { return false; } }
+  }
+  if kind == "sfor" {
+    if cli_prefix(value, "kind ") { return cli_script_number(value[5..<value.count], 0, 255); }
+    return cli_prefix(value, "who ") && cli_script_number(value[4..<value.count], 1, 99);
+  }
+  if kind == "place" { return cli_count(value, 1, CLI_SCRIPTS) >= 1; }
+  if kind == "reason" { for c: value { if c < 32 || c > 126 || c == '"' || c == '\\' { return false; } } }
+  b := rc_bound(kind);
+  return b.max > 0 && value.count >= b.min && value.count <= b.max;
+}
+
+// The World's columns a world-set names (metaverse-engine/editor/world-edit.coax WE_COL; realm-world.coax checks they agree).
+CLI_WORLD_COLUMNS :: [13] string.["x", "y", "z", "yaw", "vx", "vy", "vz", "radius", "height", "hp", "hp_max", "kind", "row"];
+#test "a world's argument kinds admit only what the wire carries" {
+  #assert rc_value("cm","0") && rc_value("cm","-10000000") && rc_value("cm","10000000") && !rc_value("cm","10000001") && !rc_value("cm","1.5") && !rc_value("cm","") && !rc_value("cm","-") && !rc_value("cm","+1");
+  #assert rc_value("value","-45") && !rc_value("value","x") && rc_value("kind","113") && !rc_value("kind","0") && !rc_value("kind","rover") && !rc_value("kind","1000000000");
+  #assert rc_value("column","x") && rc_value("column","hp_max") && rc_value("column","row") && !rc_value("column","mass") && !rc_value("column","") && !rc_value("column","X");
+  #assert rc_value("when","now") && rc_value("when","next") && !rc_value("when","later") && !rc_value("when","") && rc_value("lane","dev") && rc_value("lane","live") && !rc_value("lane","side") && !rc_value("lane","");
+  #assert rc_value("kind","1") && rc_value("kind","999999999") && rc_value("key","k") && rc_value("key","azAZ09") && rc_value("key","a") && rc_value("key","z") && rc_value("key","A") && rc_value("key","Z") && rc_value("key","0") && rc_value("key","9");
+  for bad: [8] string.["{","[",":","`","@","/","~"," "] { #assert !rc_value("key",bad); }
+  #assert rc_value("key","k-1") && rc_value("key","A_b.9") && !rc_value("key","") && !rc_value("key","a b") && !rc_value("key","a/b");
+  long: [65] u8; for i: 0..<65 { long[i] = 'k'; }
+  #assert rc_value("key",cast(string) long[0..<64]) && !rc_value("key",cast(string) long[..]);
+  for k: [7] string.["cm","value","kind","column","when","lane","key"] { #assert rc_bound(k).max > 0 && rc_why(k) != rc_why("") && rc_why(k).count > 10; }
+  #assert rc_bound("cm").min == -10000000 && rc_bound("cm").max == 10000000 && rc_bound("value").min == -10000000 && rc_bound("kind").min == 1 && rc_bound("kind").max == 999999999;
+  #assert rc_bound("column").min == 1 && rc_bound("column").max == 6 && rc_bound("when").min == 3 && rc_bound("when").max == 4 && rc_bound("lane").min == 3 && rc_bound("lane").max == 4 && rc_bound("key").min == 1 && rc_bound("key").max == 64;
+  for c: CLI_WORLD_COLUMNS { #assert c.count >= rc_bound("column").min && c.count <= rc_bound("column").max; }
+  // every world row is one route, and names what it does
+  for c: REALM_COMMANDS { if c.route == "world" { #assert c.method == "LOCAL" && cli_field(c.arguments,0) == "slug" && (c.verb == "world" || cli_prefix(c.verb,"world-")); } }
+}
+// An actor's plan's words (metaverse-engine/ai/npc-plan.coax NPL_WHEN, NPL_DO, NPL_ON; realm-world.coax checks they agree).
+CLI_DAYTIME :: [4] string.["dawn", "day", "dusk", "night"];
+CLI_PLAN_DO :: [7] string.["stand", "dance", "sleep", "guard", "patrol", "wander", "follow"];
+CLI_PLAN_ON :: [4] string.["chase", "call", "flee", "ignore"];
+#test "an actor's plan's argument kinds admit only what a plan takes" {
+  #assert rc_value("foe","1") && rc_value("foe","99") && !rc_value("foe","0") && !rc_value("foe","100") && !rc_value("foe","x");
+  #assert rc_value("speed","0") && rc_value("speed","800") && !rc_value("speed","801") && !rc_value("speed","-1") && rc_value("notice","3000") && !rc_value("notice","3001");
+  #assert rc_value("daytime","dawn") && rc_value("daytime","night") && !rc_value("daytime","story") && !rc_value("daytime","noon") && rc_value("clock","story") && rc_value("clock","dusk") && !rc_value("clock","noon");
+  #assert rc_value("act","patrol") && rc_value("act","follow") && !rc_value("act","fly") && rc_value("onnotice","flee") && !rc_value("onnotice","panic");
+  #assert rc_value("route","0 0") && rc_value("route","850 -4500, 850 -5700") && !rc_value("route","0 0|1") && !rc_value("route","0") && !rc_value("route","a\nb");
+  for k: [9] string.["foe","daytime","act","onnotice","clock","route","speed","notice","boardspeed"] { #assert rc_bound(k).max > 0 && rc_why(k).count > 10; }
+  #assert rc_value("boardspeed","100") && rc_value("boardspeed","6000") && !rc_value("boardspeed","99") && !rc_value("boardspeed","6001") && !rc_value("boardspeed","x");
+  for w: CLI_DAYTIME { #assert w.count >= rc_bound("daytime").min && w.count <= rc_bound("daytime").max && rc_value("clock", w); }
+  for w: CLI_PLAN_DO { #assert w.count >= rc_bound("act").min && w.count <= rc_bound("act").max; }
+  for w: CLI_PLAN_ON { #assert w.count >= rc_bound("onnotice").min && w.count <= rc_bound("onnotice").max; }
+}
+// A world's realm scripts (metaverse-engine/script/rows.coax and store.coax; realm-world.coax checks they agree):
+// how many a world runs, a module's hash, and the number in a script row's FOR.
+CLI_SCRIPTS :: 8;
+cli_hash_ok :: (s: string) -> bool #effects(all) {
+  if s.count != 64 { return false; }
+  for c: s { if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return false; } }
+  return true;
+}
+// A whole number with no sign and no leading zero, from lo to hi.
+cli_script_number :: (s: string, lo: int, hi: int) -> bool #effects(all) {
+  if s.count < 1 || s.count > 3 || (s.count > 1 && s[0] == '0') { return false; }
+  v := cli_count(s, 0, hi);
+  return v >= lo;
+}
+#test "a world's script kinds admit only what a script row and the store take" {
+  h := "528d98a6985890f0d3d78e3df31bffa680719ea61722e87d80c6e16166c437a5"; g := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+  #assert rc_value("hash", h) && rc_value("hash", g) && !rc_value("hash", h[0..<63]) && !rc_value("hash", "528D98a6985890f0d3d78e3df31bffa680719ea61722e87d80c6e16166c437a5") && !rc_value("hash", "g28d98a6985890f0d3d78e3df31bffa680719ea61722e87d80c6e16166c437a5");
+  for bad: [4] string.["/", ":", "`", "{"] { b: [64] u8; for c, i: g { b[i] = c; } b[5] = bad[0]; #assert !rc_value("hash", cast(string) b[..]); }
+  two: [129] u8; for c, i: h { two[i] = c; two[65 + i] = g[i]; } two[64] = ',';
+  #assert rc_value("hashes", h) && rc_value("hashes", cast(string) two[..]) && !rc_value("hashes", cast(string) two[0..<65]) && !rc_value("hashes", cast(string) two[0..<128]) && !rc_value("hashes", "");
+  two[64] = ';'; #assert !rc_value("hashes", cast(string) two[..]);
+  two[64] = ','; two[70] = 'X'; #assert !rc_value("hashes", cast(string) two[..]);
+  nine: [9 * 65 - 1] u8; for k: 0..<9 { for c, i: h { nine[k * 65 + i] = c; } if k < 8 { nine[k * 65 + 64] = ','; } }
+  #assert rc_value("hashes", cast(string) nine[0..<8 * 65 - 1]) && !rc_value("hashes", cast(string) nine[..]);
+  #assert rc_value("sname", "pacer") && rc_value("sname", "a") && rc_value("sname", "z9-x") && !rc_value("sname", "Pacer") && !rc_value("sname", "9a") && !rc_value("sname", "-a") && !rc_value("sname", "a_b") && !rc_value("sname", "") && !rc_value("sname", "a b");
+  #assert !rc_value("sname", "a{") && !rc_value("sname", "a`") && !rc_value("sname", "a/") && !rc_value("sname", "a:") && !rc_value("sname", "a.");
+  long: [49] u8; for i: 0..<long.count { long[i] = 'a'; }
+  #assert rc_value("sname", cast(string) long[0..<48]) && !rc_value("sname", cast(string) long[..]);
+  #assert rc_value("sfor", "kind 0") && rc_value("sfor", "kind 1") && rc_value("sfor", "kind 255") && rc_value("sfor", "who 1") && rc_value("sfor", "who 99");
+  for bad: [12] string.["kind 256", "kind 01", "kind -1", "kind ", "kind", "who 0", "who 100", "who 09", "who", "foe 1", "kind 1x", "Kind 1"] { #assert !rc_value("sfor", bad); }
+  #assert rc_value("place", "1") && rc_value("place", "8") && !rc_value("place", "0") && !rc_value("place", "9") && !rc_value("place", "x");
+  #assert rc_value("reason", "it strikes players at the gate") && rc_value("reason", "~") && rc_value("reason", " ") && !rc_value("reason", "") && !rc_value("reason", "a \"b\"") && !rc_value("reason", "a\\b") && !rc_value("reason", "a\nb");
+  del: [2] u8; del[0] = 'a'; del[1] = 127; #assert !rc_value("reason", cast(string) del[..]);
+  why: [161] u8; for i: 0..<why.count { why[i] = 'w'; }
+  #assert rc_value("reason", cast(string) why[0..<160]) && !rc_value("reason", cast(string) why[..]);
+  #assert cli_script_number("0", 0, 255) && cli_script_number("255", 0, 255) && !cli_script_number("256", 0, 255) && !cli_script_number("1000", 0, 9999) && !cli_script_number("", 0, 9) && !cli_script_number("00", 0, 9) && !cli_script_number("0", 1, 9);
+  for k: [6] string.["hash","hashes","sname","sfor","place","reason"] { #assert rc_bound(k).max > 0 && rc_why(k) != rc_why("") && rc_why(k).count > 10; }
+  #assert rc_bound("hash").min == 64 && rc_bound("hash").max == 64 && rc_bound("hashes").max == 519 && rc_bound("sname").max == 48 && rc_bound("sfor").min == 5 && rc_bound("sfor").max == 8 && rc_bound("place").max == 8 && rc_bound("reason").max == 160;
+  // the rows: each names what it needs
+  a: [1] Args;
+  for w: [5] string.["realm","world-script-compile","splice","pacer.coax","--name"] { #assert args_add(a[..],w); }
+  #assert rc_validate(a[..],"world-script-compile") == rc_why("sname");
+  #assert args_add(a[..],"pacer") && rc_validate(a[..],"world-script-compile") == "";
+  a[0].n = 4; #assert rc_validate(a[..],"world-script-compile") == "the script needs --name NAME: its name, as its source's #script says";
+  b: [1] Args;
+  for w: [6] string.["realm","world-script-put","splice","pacer.wasm","--fields","pacer.json"] { #assert args_add(b[..],w); }
+  #assert rc_validate(b[..],"world-script-put") == "the script needs --name NAME: its name, as its source's #script says";
+  #assert args_add(b[..],"--name") && args_add(b[..],"pacer") && rc_validate(b[..],"world-script-put") == "";
+  c: [1] Args;
+  for w: [9] string.["realm","world-script-run","splice","--script",h,"--name","pacer","--for","kind 1"] { #assert args_add(c[..],w); }
+  #assert rc_validate(c[..],"world-script-run") == "" && args_add(c[..],"--place") && args_add(c[..],"9") && rc_validate(c[..],"world-script-run") == rc_why("place");
+  for drop: [3] int.[4, 6, 8] {
+    d: [1] Args;
+    for w, i: [9] string.["realm","world-script-run","splice","--script",h,"--name","pacer","--for","kind 1"] { if i != drop - 1 && i != drop { #assert args_add(d[..],w); } }
+    #assert rc_validate(d[..],"world-script-run") == "world-script-run needs --script HASH, --name NAME and --for \"kind K\" or \"who N\"";
+  }
+  e: [1] Args;
+  for w: [4] string.["realm","world-script-report","splice",h] { #assert args_add(e[..],w); }
+  #assert rc_validate(e[..],"world-script-report") == "world-script-report needs --why WORDS: why the admins should look";
+  #assert args_add(e[..],"--why") && args_add(e[..],"it strikes players") && rc_validate(e[..],"world-script-report") == "";
+  f: [1] Args;
+  for w: [6] string.["realm","world-publish","splice","now","--confirm",h] { #assert args_add(f[..],w); }
+  #assert rc_validate(f[..],"world-publish") == "" && rc_needs_yes(REALM_COMMANDS[rc_find("world-script-report")]) && !rc_needs_yes(REALM_COMMANDS[rc_find("world-script-run")]);
+  f[0].v[5] = "abc"; #assert rc_validate(f[..],"world-publish") == rc_why("hashes");
+}
+// What a visitor's build pane offers (myrealm.coax THING_NAMES; realm-play.coax checks they agree).
+CLI_SEAT_THINGS :: [8] string.["crate", "barrel", "tree", "rock", "plant", "lantern", "fence", "chest"];
+// Degrees: an optional minus, up to three digits, at most two decimals, within max either way.
+rc_degrees_ok :: (value: string, max: int) -> bool #effects(all) {
+  if value.count == 0 { return false; }
+  neg := value[0] == '-'; i := ifx neg then 1 else 0;
+  whole := 0; digits := 0;
+  while i < value.count && value[i] >= '0' && value[i] <= '9' { whole = whole * 10 + cast(int) (value[i] - '0'); i += 1; digits += 1; }
+  if digits == 0 || digits > 3 { return false; }
+  part := false; places := 0;   // part: a decimal that isn't 0
+  if i < value.count && value[i] == '.' {
+    i += 1;
+    while i < value.count && value[i] >= '0' && value[i] <= '9' { if value[i] != '0' { part = true; } i += 1; places += 1; }
+    if places == 0 || places > 2 { return false; }
+  }
+  if i != value.count { return false; }
+  return whole < max || (whole == max && !part);
+}
+#test "seat inputs: degrees, targets, seconds, tools and things" {
+  #assert rc_value("turn","90") && rc_value("turn","-180") && rc_value("turn","45.5") && rc_value("turn","-0.25") && rc_value("turn","180.0");
+  #assert !rc_value("turn","181") && !rc_value("turn","180.5") && !rc_value("turn","") && !rc_value("turn","-") && !rc_value("turn","1e2") && !rc_value("turn","9.") && !rc_value("turn","1.234") && !rc_value("turn","+5");
+  #assert rc_value("pitch","-60") && !rc_value("pitch","61") && !rc_value("pitch","60.01");
+  // each bound of the digits: a ':' is past '9', four digits are too many, a 9 is a decimal, a zero decimal is none
+  #assert !rc_value("turn","1:") && !rc_value("turn","0090") && rc_value("turn","1.9") && !rc_value("turn","1.:") && !rc_value("turn","180.10") && rc_value("turn","180.00") && !rc_value("turn","180.01") && rc_value("turn","179.99");
+  del: [3] u8; del[0] = 'a'; del[1] = 127; del[2] = 'b';
+  #assert !rc_value("target",cast(string) del[..]);
+  #assert rc_value("seconds","1") && rc_value("seconds","30") && !rc_value("seconds","0") && !rc_value("seconds","31") && !rc_value("seconds","2.5");
+  #assert rc_value("tool","jump") && rc_value("tool","map") && rc_value("tool","build") && !rc_value("tool","fly") && !rc_value("tool","Jump");
+  #assert rc_value("thing","barrel") && rc_value("thing","lantern") && !rc_value("thing","boat") && !rc_value("thing","");
+  #assert rc_value("target","Old Mott") && rc_value("target","character:0") && !rc_value("target","") && !rc_value("target","a\nb");
+  long: [401] u8; for i: 0..<long.count { long[i] = 'a'; }
+  #assert rc_value("line",cast(string) long[0..<400]) && !rc_value("line",cast(string) long[..]) && !rc_value("target",cast(string) long[0..<41]);
+  a: [1] Args;
+  for w: [4] string.["realm","go","village-green","Maple"] { #assert args_add(a[..],w); }
+  #assert rc_validate(a[..],"go") == "";
+  #assert args_add(a[..],"--max") && args_add(a[..],"20") && rc_validate(a[..],"go") == "";
+  b: [1] Args;
+  for w: [7] string.["realm","go","village-green","--x","4.5","--z","-2"] { #assert args_add(b[..],w); }
+  #assert rc_validate(b[..],"go") == "";
+  #assert args_add(b[..],"Maple") && rc_validate(b[..],"go") == "go takes TARGET or --x X --z Z, not both";
+  c: [1] Args;
+  for w: [5] string.["realm","go","village-green","--x","4.5"] { #assert args_add(c[..],w); }
+  #assert rc_validate(c[..],"go") == "go takes TARGET or --x X --z Z, not both";
+  d: [1] Args;
+  for w: [4] string.["realm","use","village-green","build"] { #assert args_add(d[..],w); }
+  #assert rc_validate(d[..],"use") == "use build takes a THING: crate, barrel, tree, rock, plant, lantern, fence or chest";
+  #assert args_add(d[..],"barrel") && rc_validate(d[..],"use") == "";
+  e: [1] Args;
+  for w: [5] string.["realm","use","village-green","jump","barrel"] { #assert args_add(e[..],w); }
+  #assert rc_validate(e[..],"use") == "only build takes a THING";
+  e[0].n = 4; #assert rc_validate(e[..],"use") == "";
+  f: [1] Args;
+  for w: [6] string.["realm","look","village-green","--turn","90","--phone"] { #assert args_add(f[..],w); }
+  #assert rc_validate(f[..],"look") != "";
+  f[0].n = 5; #assert rc_validate(f[..],"look") == "";
+}
+rc_flag_kind :: (c: CliCommand, flag: string) -> string #effects(all) {
+  if flag == "--json" { return "bool"; }
+  if flag == "--profile" { return "who"; }
+  if flag == "--origin" { return "file"; }
+  // every row that is not a read takes --dry-run (nothing is sent or saved) and --key K (a repeat
+  // with the same key answers the first result): op-result.coax, #13436
+  if flag == "--dry-run" && c.effect != "read" { return "bool"; }
+  if flag == "--key" && c.effect != "read" { return "key"; }
+  i := 0;
+  while cli_field(c.flags,i) != "" {
+    f := cli_field(c.flags,i);
+    n := flag.count;
+    if f.count > n && f[0..<n] == flag && f[n] == ':' { return f[n+1..<f.count]; }
+    i += 1;
+  }
+  return "";
+}
+
+rc_is_flag :: (s: string) -> bool #effects(all) { return s.count >= 2 && s[0..<2] == "--"; }
+
+// Flag-shaped literal values belong to the flag that consumed them. Every
+// reader uses this token walk, rather than searching arbitrary argv words.
+rc_option_index :: (a: [] Args, verb: string, name: string, occurrence: int) -> int #effects(all) {
+  ci := rc_find(verb); if ci < 0 { return -1; }
+  c := REALM_COMMANDS[ci]; found := 0; skip := false;
+  for i: 0..<args_count(a) {
+    if skip { skip = false; continue; }
+    s := args_at(a,i);
+    if rc_is_flag(s) {
+      kind := rc_flag_kind(c,s);
+      if s == name { if found == occurrence { return i; } found += 1; }
+      skip = kind != "" && kind != "bool";
+    }
+  }
+  return -1;
+}
+rc_has :: (a: [] Args, verb: string, name: string) -> bool #effects(all) { return rc_option_index(a,verb,name,0) >= 0; }
+rc_option :: (a: [] Args, verb: string, name: string, fallback: string) -> string #effects(all) {
+  i := rc_option_index(a,verb,name,0);
+  if i < 0 || i + 1 >= args_count(a) { return fallback; }
+  if rc_flag_kind(REALM_COMMANDS[rc_find(verb)],name) == "bool" { return fallback; }
+  return args_at(a,i+1);
+}
+rc_option_at :: (a: [] Args, verb: string, name: string, occurrence: int) -> string #effects(all) {
+  i := rc_option_index(a,verb,name,occurrence);
+  if i < 0 { return ""; }
+  return args_at(a,i+1);
+}
+rc_pos :: (a: [] Args, verb: string, index: int) -> string #effects(all) {
+  ci := rc_find(verb); if ci < 0 { return ""; }
+  c := REALM_COMMANDS[ci]; seen := 0; skip := false;
+  for i: 0..<args_count(a) {
+    if skip { skip = false; continue; }
+    s := args_at(a,i);
+    if rc_is_flag(s) {
+      kind := rc_flag_kind(c,s);
+      skip = kind != "" && kind != "bool";
+      continue;
+    }
+    if seen == index { return s; }
+    seen += 1;
+  }
+  return "";
+}
+
+// Returns a usage error, or empty. Global flags are admitted alongside the row's
+// flags. Repetition is only meaningful for a quest's three ordered steps.
+rc_validate :: (a: [] Args, verb: string) -> string #effects(all) {
+  ci := rc_find(verb); if ci < 0 { return "unknown realm command"; }
+  if a[0].full { return "arguments were truncated"; }
+  c := REALM_COMMANDS[ci];
+  p: [8] string; pn := 0; steps := 0; i := 0;
+  while i < args_count(a) {
+    s := args_at(a,i);
+    if rc_is_flag(s) {
+      kind := rc_flag_kind(c,s);
+      if kind == "" { return "that flag is not one this realm command takes (openagents help)"; }
+      if s == "--step" { steps += 1; if steps > 3 { return "a quest has at most three steps"; } }
+      else { if rc_option_index(a,verb,s,0) != i { return "a flag was supplied twice"; } }
+      if kind != "bool" {
+        if i+1 >= args_count(a) || !rc_value(kind,args_at(a,i+1)) { return rc_why(kind); }
+        i += 1;
+      }
+    } else { if pn >= p.count { return "too many realm arguments"; } p[pn] = s; pn += 1; }
+    i += 1;
+  }
+  expected := 2;
+  fields := 0;
+  while cli_field(c.arguments,fields) != "" { expected += 1; fields += 1; }
+  if (verb == "ask" && rc_has(a,verb,"--doc")) || (verb == "new" && rc_has(a,verb,"--from")) { expected -= 1; }
+  if verb == "go" && (rc_has(a,verb,"--x") || rc_has(a,verb,"--z")) {
+    if !(rc_has(a,verb,"--x") && rc_has(a,verb,"--z")) || pn != expected - 1 { return "go takes TARGET or --x X --z Z, not both"; }
+    expected -= 1;
+  }
+  if pn < expected - c.optional || pn > expected { return "wrong number of realm arguments (openagents help)"; }
+  if p[0] != "realm" || p[1] != verb { return "realm command does not match its catalogue row"; }
+  for j: 2..<pn {
+    kind := cli_field(c.arguments,j-2);
+    if !rc_value(kind,p[j]) { return rc_why(kind); }
+  }
+  if verb == "new" && rc_has(a,verb,"--from") {
+    for f: [4] string.["--style","--time","--camera","--ground"] { if rc_has(a,verb,f) { return "--style, --time, --camera and --ground go with WORDS: a plan made earlier keeps its setup"; } }
+  }
+  if verb == "ask-done" && !rc_has(a,verb,"--commit") { return "ask-done needs --commit HASH"; }
+  if verb == "use" && pn == expected - 1 && p[3] == "build" { return "use build takes a THING: crate, barrel, tree, rock, plant, lantern, fence or chest"; }
+  if verb == "use" && pn == expected && p[3] != "build" { return "only build takes a THING"; }
+  if verb == "world-tools" && !rc_has(a,verb,"--tools") { return "world-tools needs --tools build,talk,..."; }
+  if verb == "quest" && !rc_has(a,verb,"--ask") { return "quest needs --ask TEXT (empty removes it)"; }
+  if (verb == "world-script-compile" || verb == "world-script-put") && !rc_has(a,verb,"--name") { return "the script needs --name NAME: its name, as its source's #script says"; }
+  if verb == "world-script-run" && !(rc_has(a,verb,"--script") && rc_has(a,verb,"--name") && rc_has(a,verb,"--for")) { return "world-script-run needs --script HASH, --name NAME and --for \"kind K\" or \"who N\""; }
+  if verb == "world-script-report" && !rc_has(a,verb,"--why") { return "world-script-report needs --why WORDS: why the admins should look"; }
+  if verb == "shot" {
+    sizes := 0;
+    if rc_option(a,verb,"--size","") != "" { sizes += 1; }
+    for preset: [3] string.["--phone","--square","--vertical"] { if rc_has(a,verb,preset) { sizes += 1; } }
+    if sizes > 1 { return "shot takes at most one of --size, --phone, --square or --vertical"; }
+  }
+  return "";
+}
+
+// What a bad argument or flag value should be, naming it and its bounds.
+#test "a bad argument or flag value is named with its bounds" {
+  kinds := [33] string.["slug","row","entity","metres","yaw","id","words","newwords","lore","who","file","ask","step","commit","tools","onoff","visibility","bool","shotfile","size","waitms","script","style","time","camera","ground","turn","pitch","target","seconds","line","tool","thing"];
+  names := [33] string.["SLUG ","ROW ","ENTITY ","X and Z ","--yaw ","ID, ","WORDS ","WORDS ","TEXT ","WHO ","FILE ","--ask ","--step ","--commit ","--tools ","the last word ","the visibility ","that flag ","OUT.png ","--size ","--wait ","--eval ","--style ","--time ","--camera ","--ground ","--turn ","--pitch ","TARGET ","--max ","WORDS ","the tool ","THING "];
+  for i: 0..<kinds.count {
+    w := rc_why(kinds[i]);
+    #assert cli_prefix(w, names[i]);
+    for j: 0..<i { #assert w != rc_why(kinds[j]); }
+  }
+  #assert rc_why("entity") == "ENTITY is one thing of a board row as FEATURE:N, such as enclosure:0 or trees:3 (FEATURE at most 20 characters; realm show SLUG lists the rows)";
+  #assert rc_why("metres") == "X and Z are metres from -40 to 40 with at most two decimals, such as 4.5 or -2";
+  #assert rc_why("") == "an argument is outside its bounds (openagents help)" && rc_why("unknown") == rc_why("");
+  a: [1] Args;
+  for w: [6] string.["realm","move","walled-garden","enclosure","1","1"] { #assert args_add(a[..],w); }
+  #assert rc_validate(a[..],"move") == rc_why("entity");
+  a[0].v[3] = "enclosure:0"; a[0].v[4] = "41"; #assert rc_validate(a[..],"move") == rc_why("metres");
+  a[0].v[4] = "1"; #assert rc_validate(a[..],"move") == "";
+  #assert args_add(a[..],"--rev") && rc_validate(a[..],"move") == rc_why("id");
+  #assert args_add(a[..],"x") && rc_validate(a[..],"move") == rc_why("id");
+  b: [1] Args;
+  for w: [4] string.["realm","undo","garden","--nope"] { #assert args_add(b[..],w); }
+  #assert rc_validate(b[..],"undo") == "that flag is not one this realm command takes (openagents help)";
+}
+rc_why :: (kind: string) -> string #effects(all) {
+  if kind == "slug" { return "SLUG is 1 to 48 of a-z, 0-9 and -"; }
+  if kind == "row" { return "ROW (or THING) is 1 to 63 of a-z, 0-9, : and -"; }
+  if kind == "entity" { return "ENTITY is one thing of a board row as FEATURE:N, such as enclosure:0 or trees:3 (FEATURE at most 20 characters; realm show SLUG lists the rows)"; }
+  if kind == "metres" { return "X and Z are metres from -40 to 40 with at most two decimals, such as 4.5 or -2"; }
+  if kind == "yaw" { return "--yaw and DEGREES are whole degrees from -360 to 360"; }
+  if kind == "percent" { return "PERCENT is a whole number from 25 to 400"; }
+  if kind == "id" { return "ID, --rev N and --from PLAN are whole numbers from 1 to 999999999"; }
+  if kind == "words" { return "WORDS are 1 to 600 bytes"; }
+  if kind == "newwords" { return "WORDS are 1 to 2000 bytes"; }
+  if kind == "lore" { return "TEXT is at most 400 bytes (\"\" forgets the lore)"; }
+  if kind == "who" { return "WHO (a name, --name or --profile) is 1 to 40 bytes"; }
+  if kind == "file" { return "FILE (or --origin) is 1 to 1024 bytes"; }
+  if kind == "ask" { return "--ask TEXT is at most 160 bytes"; }
+  if kind == "step" { return "--step and --reward TEXT are at most 100 bytes"; }
+  if kind == "commit" { return "--commit HASH is 7 to 64 lowercase hex digits"; }
+  if kind == "tools" { return "--tools is a comma-separated list of build, fly, jump, map, talk and voice, each at most once"; }
+  if kind == "onoff" { return "the last word is on or off"; }
+  if kind == "visibility" { return "the visibility is private, unlisted or public"; }
+  if kind == "bool" { return "that flag takes no value"; }
+  if kind == "shotfile" { return "OUT.png is a path of at most 1024 bytes"; }
+  if kind == "size" { return "--size is WxH, each from 16 to 7680"; }
+  if kind == "waitms" { return "--wait is milliseconds from 0 to 120000"; }
+  if kind == "script" { return "--eval JS is at most 128 KiB"; }
+  if kind == "style" { return "--style is lowpoly, painterly or flat"; }
+  if kind == "time" { return "--time is day, dawn, dusk or night"; }
+  if kind == "camera" { return "--camera is third, first, top or side"; }
+  if kind == "ground" { return "--ground is meadow, forest, desert, snow, stone or beach"; }
+  if kind == "turn" { return "--turn is degrees from -180 to 180, such as 90 or -45.5"; }
+  if kind == "pitch" { return "--pitch is degrees from -60 to 60 (up is positive)"; }
+  if kind == "target" { return "TARGET is 1 to 40 bytes: a character's name, a kind such as house, character:N or entity:N"; }
+  if kind == "seconds" { return "--max is whole seconds from 1 to 30"; }
+  if kind == "line" { return "WORDS to a character are 1 to 400 bytes"; }
+  if kind == "tool" { return "the tool is jump, map or build"; }
+  if kind == "thing" { return "THING is crate, barrel, tree, rock, plant, lantern, fence or chest"; }
+  if kind == "cm" { return "X and Z are whole centimetres from -10000000 to 10000000, such as 17720 or -7060"; }
+  if kind == "value" { return "VALUE is a whole number from -10000000 to 10000000: centimetres for x, y and z, degrees for yaw"; }
+  if kind == "kind" { return "KIND is a content ID, a whole number from 1 (realm world ID lists the pieces)"; }
+  if kind == "column" { return "COLUMN is one of x, y, z, yaw, vx, vy, vz, radius, height, hp, hp_max, kind and row"; }
+  if kind == "when" { return "say when the update reaches people: now or next"; }
+  if kind == "lane" { return "--lane is dev or live"; }
+  if kind == "key" { return "--key K is 1 to 64 of letters, digits, -, _ and ."; }
+  if kind == "foe" { return "FOE is an actor's number from 1 (realm world-foes ID lists them)"; }
+  if kind == "daytime" { return "WHEN is dawn, day, dusk or night"; }
+  if kind == "clock" { return "the time of day is story, dawn, day, dusk or night"; }
+  if kind == "act" { return "DO is stand, dance, sleep, guard, patrol, wander or follow"; }
+  if kind == "onnotice" { return "--on is chase, call, flee or ignore"; }
+  if kind == "route" { return "a route is 3 to 160 bytes: \"X Z\" points in whole centimetres joined by commas, \"X Z R\" for wander, \"foe N\" for follow"; }
+  if kind == "speed" { return "--speed is whole centimetres a second from 0 to 800"; }
+  if kind == "boardspeed" { return "a hoverboard's speed is whole centimetres a second from 100 to 6000"; }
+  if kind == "notice" { return "--notice is whole centimetres from 0 to 3000 (0: it never notices)"; }
+  if kind == "fileid" { return "FID is an attachment's 16 hex digits (realm files ID lists them)"; }
+  if kind == "scope" { return "--scope is world or project"; }
+  if kind == "fname" { return "--name is 1 to 100 bytes on one line, with no slash"; }
+  if kind == "note" { return "--note is at most 600 bytes; we keep the first 200, on one line"; }
+  if kind == "tags" { return "--tags is at most 400 bytes: words joined by commas; we keep 8, as a-z, 0-9 and -"; }
+  if kind == "hash" { return "HASH (or --script) is a script module's SHA-256: 64 lowercase hex digits (realm world-scripts ID lists them)"; }
+  if kind == "hashes" { return "--confirm is 1 to 8 script hashes joined by commas, each 64 lowercase hex digits"; }
+  if kind == "sname" { return "--name is a script's name: 1 to 48 lowercase letters, digits and hyphens, a letter first"; }
+  if kind == "sfor" { return "--for is \"kind K\" (K from 0 to 255: every thing of that kind) or \"who N\" (N from 1 to 99: that actor)"; }
+  if kind == "place" { return "--place is a row of the world's scripts table, 1 to 8"; }
+  if kind == "reason" { return "--why is 1 to 160 bytes of plain ASCII on one line, with no quote or backslash"; }
+  return "an argument is outside its bounds (openagents help)";
+}
+
+// A made realm's setup, as the server's builder holds it (verse.builder_setup,
+// migrations 0048, 0049 and 0062): the words each field takes. Anything else
+// the server drops silently, so the CLI refuses it first. Palette is the
+// model's pick and anime is not a realm style yet.
+#test "setup words are the server's" {
+  #assert cli_setup_ok("style","lowpoly") && cli_setup_ok("style","painterly") && cli_setup_ok("style","flat");
+  #assert !cli_setup_ok("style","anime") && !cli_setup_ok("style","Flat") && !cli_setup_ok("style","");
+  #assert cli_setup_ok("time","day") && cli_setup_ok("time","dawn") && cli_setup_ok("time","dusk") && cli_setup_ok("time","night") && !cli_setup_ok("time","noon");
+  #assert cli_setup_ok("camera","third") && cli_setup_ok("camera","first") && cli_setup_ok("camera","top") && cli_setup_ok("camera","side") && !cli_setup_ok("camera","2d");
+  for g: [6] string.["meadow","forest","desert","snow","stone","beach"] { #assert cli_setup_ok("ground",g) && !cli_setup_ok("style",g); }
+  #assert !cli_setup_ok("ground","grass") && !cli_setup_ok("palette","pastel") && !cli_setup_ok("","day") && !cli_setup_ok("time","lowpoly");
+  a: [1] Args;
+  for w: [9] string.["realm","new","a koi pond","--style","flat","--time","dusk","--camera","top"] { #assert args_add(a[..],w); }
+  #assert rc_validate(a[..],"new") == "";
+  #assert args_add(a[..],"--ground") && args_add(a[..],"beach") && rc_validate(a[..],"new") == "";
+  #assert rc_option(a[..],"new","--style","") == "flat" && rc_option(a[..],"new","--ground","") == "beach";
+  a[0].v[4] = "anime"; #assert rc_validate(a[..],"new") == rc_why("style");
+  b: [1] Args;
+  for w: [6] string.["realm","new","--from","7","--time","night"] { #assert args_add(b[..],w); }
+  #assert rc_validate(b[..],"new") == "--style, --time, --camera and --ground go with WORDS: a plan made earlier keeps its setup";
+  for f: [3] string.["--style","--camera","--ground"] {
+    c: [1] Args;
+    for w: [4] string.["realm","new","--from","7"] { #assert args_add(c[..],w); }
+    #assert rc_validate(c[..],"new") == "" && args_add(c[..],f) && args_add(c[..],ifx f == "--style" then "flat" else ifx f == "--camera" then "top" else "snow");
+    #assert rc_validate(c[..],"new") != "";
+  }
+}
+cli_setup_ok :: (field: string, v: string) -> bool #effects(all) {
+  words := ifx field == "style" then "lowpoly|painterly|flat" else ifx field == "time" then "day|dawn|dusk|night"
+           else ifx field == "camera" then "third|first|top|side" else ifx field == "ground" then "meadow|forest|desert|snow|stone|beach" else "";
+  i := 0;
+  while cli_field(words,i) != "" { if cli_field(words,i) == v { return true; } i += 1; }
+  return false;
+}
+
+// One help line: "  realm VERB USAGE", its help from column 42 (or two spaces after a longer one).
+#test "help lines read like the other domains' and show no catalogue syntax" {
+  out: [512] u8;
+  #assert rc_help_line(REALM_COMMANDS[rc_find("move")],out[..]) == "  realm move SLUG ENTITY X Z [--rev N]    move a thing (FEATURE:N, such as trees:3) to X Z metres; one save [write; the owner]";
+  #assert rc_help_line(REALM_COMMANDS[rc_find("list")],out[..]) == "  realm list                              your realms, and the worlds you may edit as the side lists them [read]";
+  #assert rc_help_line(REALM_COMMANDS[rc_find("new")],out[..]) == "  realm new \"WORDS\" [--style S] [--time T] [--camera C] [--ground G] | --from PLAN  plan words and make a private realm; --from PLAN makes an existing plan [spend; the owner]";
+  #assert rc_help_line(REALM_COMMANDS[rc_find("move")],out[0..<20]) == "";
+  long := CliCommand.{verb="a-verb-long-enough-to-pass-the-column-x",effect="read",usage="X",help="h"};
+  #assert rc_help_line(long,out[..]) == "  realm a-verb-long-enough-to-pass-the-column-x X  h [read]";
+  long.usage = ""; #assert rc_help_line(long,out[..]) == "  realm a-verb-long-enough-to-pass-the-column-x  h [read]";
+  long.verb = "a-verb-exactly-to-the-column-xxx"; #assert rc_help_line(long,out[..]) == "  realm a-verb-exactly-to-the-column-xxx  h [read]";
+  long.verb = "a-verb-exactly-to-the-column-xx"; #assert rc_help_line(long,out[..]) == "  realm a-verb-exactly-to-the-column-xx   h [read]";
+  #assert rc_contains("ab","ab") && rc_contains("ab","a") && rc_contains("ab","b") && rc_contains("ab","") && !rc_contains("a","ab") && !rc_contains("ab","ba");
+  #assert rc_word("ab cd",0) == "ab" && rc_word("ab cd",1) == "cd" && rc_word("a  b",1) == "b" && rc_word(" a",0) == "a" && rc_word("a",1) == "" && rc_word("",0) == "";
+  for c: REALM_COMMANDS {
+    line := rc_help_line(c,out[..]);
+    #assert line.count > 0;
+    #assert rc_contains(line,c.usage) && rc_contains(line,c.help);
+    for bad: [8] string.[":id",":bool",":file","slug","metres","newwords","|row","shotfile"] { #assert !rc_contains(c.usage,bad); }
+    // every flag the row takes is shown by name, and the required arguments come first
+    fi := 0;
+    while cli_field(c.flags,fi) != "" {
+      f := cli_field(c.flags,fi); colon := 0;
+      for j: 0..<f.count { if f[j] == ':' { colon = j; } }
+      #assert rc_contains(c.usage,f[0..<colon]);
+      fi += 1;
+    }
+    args := 0; while cli_field(c.arguments,args) != "" { args += 1; }
+    for k: 0..<args - c.optional {
+      t := rc_word(c.usage,k);
+      #assert t.count > 0 && t[0] != '-' && t[0] != '[';
+    }
+  }
+}
+rc_contains :: (s: string, part: string) -> bool #effects(all) {
+  if part.count > s.count { return false; }
+  for i: 0..<s.count - part.count + 1 { if s[i..<i + part.count] == part { return true; } }
+  return false;
+}
+// The k-th space-separated word of s, or "".
+rc_word :: (s: string, k: int) -> string #effects(all) {
+  at := 0; seen := 0;
+  for i: 0..<s.count + 1 {
+    if i == s.count || s[i] == ' ' {
+      if i > at { if seen == k { return s[at..<i]; } seen += 1; }
+      at = i + 1;
+    }
+  }
+  return "";
+}
+rc_help_line :: (c: CliCommand, out: [] u8) -> string #effects(all) {
+  n := editor_put(out,0,"  realm "); n = editor_put(out,n,c.verb);
+  if c.usage.count > 0 { n = editor_put(out,n," "); n = editor_put(out,n,c.usage); }
+  w := n;
+  while w < 40 { n = editor_put(out,n," "); w += 1; }
+  nb: [64] u8;
+  n = editor_put(out,n,"  "); n = editor_put(out,n,c.help); n = editor_put(out,n,rc_effect_note(c,nb[..]));
+  return ifx n == -1 then "" else cast(string) out[0..<n];
+}
+
+// A bounded JSON-line edit becomes the same copied Args the command table
+// validates for a person. No effects, implicit revisions or semantic routing.
+
+#test "batch edits map every supported operation to the exact command arguments" {
+  lines := [13] string.[
+    "{\"op\":\"move\",\"entity\":\"trees:3\",\"x\":4.5,\"z\":-2}",
+    "{\"op\":\"revise\",\"prompt\":\"add a pond\"}",
+    "{\"op\":\"ask\",\"words\":\"more trees\"}",
+    "{\"op\":\"ask-delete\",\"id\":7}",
+    "{\"op\":\"ask-done\",\"id\":8,\"commit\":\"abcdef0\"}",
+    "{\"op\":\"row-delete\",\"row\":\"trees\"}",
+    "{\"op\":\"lore\",\"who\":\"Bram\",\"text\":\"\"}",
+    "{\"op\":\"quest\",\"giver\":\"Bram\",\"ask\":\"find it\",\"steps\":[\"first\",\"--reward\",\"third\"],\"reward\":\"a hat\"}",
+    "{\"op\":\"accept\",\"id\":9}",
+    "{\"op\":\"decline\",\"id\":10}",
+    "{\"op\":\"undo\"}",
+    "{\"op\":\"publish\",\"listed\":true}",
+    "{\"op\":\"visibility\",\"visibility\":\"unlisted\"}"
+  ];
+  want := [13] string.[
+    "realm|move|garden|trees:3|4.5|-2",
+    "realm|revise|garden|add a pond", "realm|ask|garden|more trees", "realm|ask-delete|garden|7", "realm|ask-done|garden|8|--commit|abcdef0",
+    "realm|row-delete|garden|trees", "realm|lore|garden|Bram|",
+    "realm|quest|garden|Bram|--ask|find it|--step|first|--step|--reward|--step|third|--reward|a hat",
+    "realm|accept|garden|9", "realm|decline|garden|10", "realm|undo|garden", "realm|publish|garden|--listed", "realm|visibility|garden|unlisted"
+  ];
+  counts := [13] int.[6,4,4,4,6,4,5,14,4,4,3,4,4];
+  a: [1] Args;
+  for i: 0..<lines.count {
+    #assert rb_args(lines[i], "garden", a[..]) && a[0].n == counts[i] && !a[0].full;
+    for j: 0..<counts[i] { #assert args_at(a[..], j) == cli_field(want[i], j); }
+  }
+}
+#test "batch optional fields preserve false zero empty strings and decoded copies" {
+  a: [1] Args;
+  // a row switched, a thing placed and the visitors' tools are world edits (#13514): no line of a realm's apply
+  for w: [3] string.["{\"op\":\"switch\",\"row\":\"trees\",\"on\":false}", "{\"op\":\"place\",\"thing\":\"barrel\",\"x\":0,\"z\":0}", "{\"op\":\"settings\",\"tools\":\"build\"}"] {
+    #assert !rb_args(w, "garden", a[..]) && rb_read(w, "garden", a[..]).why == RB_OPS;
+  }
+  #assert rb_args("{\"op\":\"publish\",\"listed\":false}", "garden", a[..]) && a[0].n == 3;
+  #assert rb_args("{\"op\":\"publish\"}", "garden", a[..]) && a[0].n == 3;
+  #assert rb_args("{\"op\":\"ask\",\"doc\":\"scene.md\"}", "garden", a[..]) && a[0].n == 5 && args_at(a[..],3) == "--doc" && args_at(a[..],4) == "scene.md";
+  #assert rb_args("{\"op\":\"quest\",\"giver\":\"Bram\",\"ask\":\"\",\"steps\":[]}", "garden", a[..]) && a[0].n == 6 && args_at(a[..],5) == "";
+  #assert rb_args("{\"op\":\"quest\",\"giver\":\"Bram\",\"ask\":\"x\",\"steps\":[\"\"]}", "garden", a[..]) && a[0].n == 8 && args_at(a[..],7) == "";
+  bytes: [256] u8;
+  text := "{\"o\\u0070\":\"lore\",\"who\":\"Kai\\u0020Lin\",\"text\":\"line\\nnext\"}";
+  for i: 0..<text.count { bytes[i] = text[i]; }
+  #assert rb_args(cast(string)bytes[0..<text.count], "garden", a[..]);
+  for i: 0..<text.count { bytes[i] = 'x'; }
+  #assert args_at(a[..],3) == "Kai Lin" && args_at(a[..],4) == "line\nnext";
+}
+#test "batch rejects unsupported keys duplicate decoded keys revisions and read commands" {
+  bad := [24] string.[
+    "", "{}", "[]", "true", "{", "{\"op\":1}", "{\"op\":\"unknown\"}",
+    "{\"op\":\"list\"}", "{\"op\":\"show\"}", "{\"op\":\"doc\"}", "{\"op\":\"asks\"}", "{\"op\":\"proposals\"}", "{\"op\":\"panes\"}", "{\"op\":\"shot\"}",
+    "{\"op\":\"apply\"}", "{\"op\":\"new\"}", "{\"op\":\"fork\"}",
+    "{\"op\":\"undo\",\"rev\":1}", "{\"op\":\"undo\",\"extra\":true}", "{\"op\":\"undo\",\"op\":\"undo\"}", "{\"op\":\"undo\",\"o\\u0070\":\"undo\"}",
+    "{\"op\":\"switch\",\"row\":\"trees\",\"row\":\"rocks\",\"on\":true}", "{\"op\":\"switch\",\"row\":\"trees\",\"r\\u006fw\":\"trees\",\"on\":true}", "{\"op\":\"undo\",\"\":0}"
+  ];
+  a: [1] Args;
+  for s: bad {
+    #assert args_add(a[..],"previous"); a[0].full = true;
+    #assert !rb_args(s,"garden",a[..]) && a[0].n == 0 && a[0].used == 0 && !a[0].full;
+  }
+}
+#test "batch refuses missing fields wrong JSON types alternatives and catalogue bounds" {
+  bad := [35] string.[
+    "{\"op\":\"move\",\"entity\":\"trees:0\",\"x\":0}",
+    "{\"op\":\"move\",\"entity\":\"trees:0\",\"x\":\"0\",\"z\":0}",
+    "{\"op\":\"move\",\"entity\":3,\"x\":0,\"z\":0}",
+    "{\"op\":\"move\",\"entity\":\"trees:0\",\"x\":40.01,\"z\":0}",
+    "{\"op\":\"switch\",\"row\":\"trees\",\"on\":1}", "{\"op\":\"switch\",\"row\":\"trees\"}",
+    "{\"op\":\"place\",\"thing\":\"barrel\",\"x\":0,\"z\":0,\"yaw\":\"90\"}",
+    "{\"op\":\"place\",\"thing\":\"barrel\",\"x\":0,\"z\":0,\"yaw\":361}",
+    "{\"op\":\"revise\",\"prompt\":null}", "{\"op\":\"revise\",\"prompt\":\"\"}",
+    "{\"op\":\"ask\"}", "{\"op\":\"ask\",\"words\":\"x\",\"doc\":\"x.md\"}", "{\"op\":\"ask\",\"doc\":false}",
+    "{\"op\":\"ask-delete\",\"id\":\"7\"}", "{\"op\":\"ask-delete\",\"id\":0}", "{\"op\":\"ask-done\",\"id\":7}", "{\"op\":\"ask-done\",\"id\":7,\"commit\":0}",
+    "{\"op\":\"row-delete\",\"row\":\"../x\"}", "{\"op\":\"settings\",\"tools\":[\"build\"]}", "{\"op\":\"settings\",\"tools\":\"unknown\"}",
+    "{\"op\":\"lore\",\"who\":\"Bram\"}", "{\"op\":\"lore\",\"who\":false,\"text\":\"x\"}", "{\"op\":\"lore\",\"who\":\"Bram\",\"text\":0}",
+    "{\"op\":\"quest\",\"giver\":\"Bram\",\"ask\":\"x\"}", "{\"op\":\"quest\",\"giver\":\"Bram\",\"ask\":\"x\",\"steps\":{}}",
+    "{\"op\":\"quest\",\"giver\":\"Bram\",\"ask\":\"x\",\"steps\":[1]}", "{\"op\":\"quest\",\"giver\":\"Bram\",\"ask\":\"x\",\"steps\":[\"a\",\"b\",\"c\",\"d\"]}",
+    "{\"op\":\"quest\",\"giver\":\"Bram\",\"ask\":\"x\",\"steps\":[],\"reward\":true}",
+    "{\"op\":\"publish\",\"listed\":\"true\"}", "{\"op\":\"publish\",\"listed\":null}",
+    "{\"op\":\"visibility\",\"visibility\":1}", "{\"op\":\"visibility\",\"visibility\":\"listed\"}",
+    "{\"op\":\"accept\",\"id\":1.5}", "{\"op\":\"decline\",\"id\":1000000000}", "{\"op\":\"undo\",\"slug\":\"other\"}"
+  ];
+  a: [1] Args;
+  for s: bad { #assert !rb_args(s,"garden",a[..]) && a[0].n == 0; }
+  #assert !rb_args("{\"op\":\"undo\"}","../bad",a[..]) && a[0].n == 0;
+  #assert !rb_args("{\"op\":\"undo\"}","garden",a[0..<0]);
+}
+#test "batch enforces the exact line bound before parsing and clears successful arguments" {
+  a: [1] Args; bytes: [8193] u8;
+  text := "{\"op\":\"undo\"}";
+  for i: 0..<bytes.count { bytes[i] = ' '; }
+  for i: 0..<text.count { bytes[i] = text[i]; }
+  #assert rb_args(cast(string)bytes[0..<8192],"garden",a[..]) && a[0].n == 3;
+  #assert !rb_args(cast(string)bytes[..],"garden",a[..]) && a[0].n == 0;
+  #assert rb_args(text,"garden",a[..]) && a[0].n == 3 && a[0].used == 15;
+}
+#test "batch bounded field emitters refuse malformed Unicode types arrays and exhausted output" {
+  #assert rb_find("unknown") == -1 && rb_find("move") == 0 && rb_find("m\\u006fve") == 0;
+  a: [1] Args; nodes: [32] JvNode; d: [1] Jv;
+  #assert jv_parse(d[..],"[7,\"\\ud800\",\"\\u0000\",[],[\"a\",\"b\",\"c\",\"d\"],[7]]",nodes[..]);
+  #assert !rb_string(d[0],jv_at(d[0],0,0),a[..]);
+  #assert rb_string(d[0],jv_at(d[0],0,1),a[..]) && args_at(a[..],0) == "�";
+  #assert !rb_string(d[0],jv_at(d[0],0,2),a[..]);
+  step := RbField.{kind=4,flag="--step"};
+  #assert !rb_emit(d[0],jv_at(d[0],0,4),step,a[..]);
+  #assert !rb_emit(d[0],jv_at(d[0],0,5),step,a[..]);
+  rb_clear(a[..]); a[0].used = ARGS_BYTES;
+  #assert !rb_emit(d[0],jv_at(d[0],0,0),RbField.{kind=2,flag="--yaw"},a[..]);
+  #assert !rb_emit(d[0],jv_at(d[0],0,5),step,a[..]);
+  #assert rb_read("{\"op\":\"undo\"}","garden",a[..]).why == "the operation does not fit";
+  #assert !rb_args("{\"op\":\"lore\",\"who\":\"Bram\",\"text\":\"\\u0000\"}","garden",a[..]);
+  #assert rb_args("{\"op\":\"lore\",\"who\":\"Bram\",\"text\":\"\\ud800\"}","garden",a[..]);
+  #assert rb_args("{\"op\":\"lore\",\"who\":\"Bram\",\"text\":\"\\u0001\"}","garden",a[..]);
+  big: [1027] u8; big[0] = '"'; big[1026] = '"';
+  for i: 1..<1026 { big[i] = 'x'; }
+  #assert jv_parse(d[..],cast(string)big[..],nodes[..]);
+  #assert !rb_string(d[0],0,a[..]);
+}
+
+RbField :: struct { key: string; kind: int = 1; flag: string; optional: bool; }
+RbSpec :: struct { verb: string; fields: [4] RbField; }
+// kind: 1 string, 2 JSON number, 3 on/off boolean, 4 ordered string array,
+// 5 a boolean flag (false means omit it). The catalogue owns value bounds.
+RB_SPECS :: [17] RbSpec.[
+  RbSpec.{verb="move",fields=[4] RbField.[RbField.{key="entity"},RbField.{key="x",kind=2},RbField.{key="z",kind=2},RbField.{}]},
+  RbSpec.{verb="rotate",fields=[4] RbField.[RbField.{key="entity"},RbField.{key="yaw",kind=2},RbField.{},RbField.{}]},
+  RbSpec.{verb="resize",fields=[4] RbField.[RbField.{key="entity"},RbField.{key="scale",kind=2},RbField.{},RbField.{}]},
+  RbSpec.{verb="remove",fields=[4] RbField.[RbField.{key="entity"},RbField.{},RbField.{},RbField.{}]},
+  RbSpec.{verb="revise",fields=[4] RbField.[RbField.{key="prompt"},RbField.{},RbField.{},RbField.{}]},
+  RbSpec.{verb="ask",fields=[4] RbField.[RbField.{key="words",optional=true},RbField.{key="doc",flag="--doc",optional=true},RbField.{},RbField.{}]},
+  RbSpec.{verb="ask-delete",fields=[4] RbField.[RbField.{key="id",kind=2},RbField.{},RbField.{},RbField.{}]},
+  RbSpec.{verb="ask-done",fields=[4] RbField.[RbField.{key="id",kind=2},RbField.{key="commit",flag="--commit"},RbField.{},RbField.{}]},
+  RbSpec.{verb="row-delete",fields=[4] RbField.[RbField.{key="row"},RbField.{},RbField.{},RbField.{}]},
+  RbSpec.{verb="lore",fields=[4] RbField.[RbField.{key="who"},RbField.{key="text"},RbField.{},RbField.{}]},
+  RbSpec.{verb="quest",fields=[4] RbField.[RbField.{key="giver"},RbField.{key="ask",flag="--ask"},RbField.{key="steps",kind=4,flag="--step"},RbField.{key="reward",flag="--reward",optional=true}]},
+  RbSpec.{verb="accept",fields=[4] RbField.[RbField.{key="id",kind=2},RbField.{},RbField.{},RbField.{}]},
+  RbSpec.{verb="decline",fields=[4] RbField.[RbField.{key="id",kind=2},RbField.{},RbField.{},RbField.{}]},
+  RbSpec.{verb="undo"},
+  RbSpec.{verb="redo"},
+  RbSpec.{verb="publish",fields=[4] RbField.[RbField.{key="listed",kind=5,flag="--listed",optional=true},RbField.{},RbField.{},RbField.{}]},
+  RbSpec.{verb="visibility",fields=[4] RbField.[RbField.{key="visibility"},RbField.{},RbField.{},RbField.{}]}
+];
+
+rb_clear :: (a: [] Args) #effects(all) { a[0].n = 0; a[0].used = 0; a[0].full = false; }
+rb_find :: (raw: string) -> int #effects(all) { for i: 0..<RB_SPECS.count { if jv_raw_eq(raw,RB_SPECS[i].verb) { return i; } } return -1; }
+rb_string :: (d: Jv, at: int, a: [] Args) -> bool #effects(all) {
+  bytes: [1024] u8;
+  if jv_kind(d,at) != JV_STRING { return false; }
+  n := jv_str(d,at,bytes[..]); if n < 0 { return false; }
+  for i: 0..<n { if bytes[i] == 0 { return false; } }
+  return args_add(a,cast(string)bytes[0..<n]);
+}
+rb_emit :: (d: Jv, at: int, f: RbField, a: [] Args) -> bool #effects(all) {
+  if f.kind == 4 {
+    if jv_kind(d,at) != JV_ARRAY || jv_len(d,at) > 3 { return false; }
+    for i: 0..<jv_len(d,at) { if !args_add(a,f.flag) || !rb_string(d,jv_at(d,at,i),a) { return false; } }
+    return true;
+  }
+  if f.kind == 3 || f.kind == 5 {  // mutant: equivalent (kind 4 returns above)
+    kind := jv_kind(d,at); if kind != JV_TRUE && kind != JV_FALSE { return false; }
+    if f.kind == 5 { return !jv_bool(d,at) || args_add(a,f.flag); }
+    return args_add(a,ifx jv_bool(d,at) then "on" else "off");
+  }
+  if f.flag != "" && !args_add(a,f.flag) { return false; }
+  if f.kind == 1 { return rb_string(d,at,a); }
+  return jv_kind(d,at) == JV_NUMBER && args_add(a,jv_raw(d,at));
+}
+// Why a line is refused: field names the JSON field ("" for the whole line;
+// a slice of the line or of RB_SPECS), why says what it must be. why "" is admitted.
+RbWhy :: struct { field: string; why: string; }
+RB_OPS :: "is not an edit: move, rotate, resize, remove, revise, ask, ask-delete, ask-done, row-delete, lore, quest, accept, decline, undo, publish or visibility (a row switched, a thing placed and the visitors' tools are world edits: realm world-apply)";
+rb_kind_why :: (kind: int) -> string #effects(all) {
+  if kind == 2 { return "must be a JSON number"; }
+  if kind == 3 || kind == 5 { return "must be true or false"; }
+  if kind == 4 { return "must be an array of at most three strings"; }
+  return "must be a string (without NUL)";
+}
+rb_read :: (line: string, slug: string, a: [] Args) -> RbWhy #effects(all) {
+  if line.count > 8192 { return RbWhy.{why="a line is at most 8192 bytes"}; }
+  nodes: [64] JvNode; d: [1] Jv;
+  if !jv_parse(d[..],line,nodes[..]) || jv_kind(d[0],0) != JV_OBJECT { return RbWhy.{why="is not one JSON object such as {\"op\":\"undo\"}"}; }
+  op := jv_get(d[0],0,"op");
+  if jv_kind(d[0],op) != JV_STRING { return RbWhy.{field="op",why="is missing or not a string"}; }
+  index := rb_find(jv_raw(d[0],op)); if index == -1 { return RbWhy.{field="op",why=RB_OPS}; }
+  spec := RB_SPECS[index]; verb := spec.verb; fields := [4] int.[-1,-1,-1,-1];
+  c := d[0].nodes[0].first;
+  while c != -1 {
+    key := jv_key(d[0],c);
+    if jv_raw_eq(key,"op") { if c != op { return RbWhy.{field="op",why="is given twice"}; } }
+    else {
+      found := -1;
+      for i: 0..<4 { if spec.fields[i].key != "" && jv_raw_eq(key,spec.fields[i].key) { found = i; } }
+      if found == -1 { return RbWhy.{field=key,why="is not a field of this op (a revision goes in --rev, not in a line)"}; }
+      if fields[found] != -1 { return RbWhy.{field=key,why="is given twice"}; }
+      fields[found] = c;
+    }
+    c = d[0].nodes[c].next;
+  }
+  if verb == "ask" && (fields[0] != -1) == (fields[1] != -1) { return RbWhy.{field="words",why="ask takes words or doc, exactly one"}; }
+  if !args_add(a,"realm") || !args_add(a,verb) || !args_add(a,slug) { return RbWhy.{why="the operation does not fit"}; }
+  for i: 0..<4 {
+    f := spec.fields[i]; if f.key == "" { continue; }
+    if fields[i] == -1 { if !f.optional { return RbWhy.{field=f.key,why="is missing"}; } }
+    else { if !rb_emit(d[0],fields[i],f,a) { return RbWhy.{field=f.key,why=rb_kind_why(f.kind)}; } }
+  }
+  return RbWhy.{why=rc_validate(a,verb)};
+}
+// Failure leaves no partially parsed operation for a caller to execute.
+rb_args :: (line: string, slug: string, a: [] Args) -> bool #effects(all) { return rb_check(line,slug,a).why == ""; }
+rb_check :: (line: string, slug: string, a: [] Args) -> RbWhy #effects(all) {
+  if a.count < 1 { return RbWhy.{why="no room for the operation"}; }
+  rb_clear(a);
+  w := rb_read(line,slug,a);
+  if w.why != "" { rb_clear(a); }
+  return w;
+}
+
+#test "rotate, resize and remove: a thing, whole degrees, whole percent 25 to 400" {
+  a: [1] Args;
+  ok := [5] string.["{\"op\":\"rotate\",\"entity\":\"trees:3\",\"yaw\":90}", "{\"op\":\"rotate\",\"entity\":\"placed:0\",\"yaw\":-360}",
+    "{\"op\":\"resize\",\"entity\":\"rocks:1\",\"scale\":25}", "{\"op\":\"resize\",\"entity\":\"rocks:1\",\"scale\":400}", "{\"op\":\"remove\",\"entity\":\"props:2\"}"];
+  for line: ok { #assert rb_check(line,"garden",a[..]).why == ""; }
+  #assert rb_check(ok[2],"garden",a[..]).why == "" && args_at(a[..],1) == "resize" && args_at(a[..],3) == "rocks:1" && args_at(a[..],4) == "25";
+  bad := [7] string.["{\"op\":\"rotate\",\"entity\":\"trees:3\",\"yaw\":361}", "{\"op\":\"rotate\",\"entity\":\"trees:3\",\"yaw\":1.5}",
+    "{\"op\":\"resize\",\"entity\":\"rocks:1\",\"scale\":24}", "{\"op\":\"resize\",\"entity\":\"rocks:1\",\"scale\":401}", "{\"op\":\"resize\",\"entity\":\"rocks:1\",\"scale\":\"50\"}",
+    "{\"op\":\"remove\",\"entity\":\"trees\"}", "{\"op\":\"remove\",\"entity\":\"trees:1\",\"x\":1}"];
+  whys := [7] string.[rc_why("yaw"), rc_why("yaw"), rc_why("percent"), rc_why("percent"), "must be a JSON number", rc_why("entity"), "is not a field of this op (a revision goes in --rev, not in a line)"];
+  for i: 0..<bad.count { #assert rb_check(bad[i],"garden",a[..]).why == whys[i] && a[0].n == 0; }
+  #assert rc_value("percent","25") && rc_value("percent","400") && !rc_value("percent","24") && !rc_value("percent","401") && !rc_value("percent","") && !rc_value("percent","1e2");
+  #assert rc_why("percent") == "PERCENT is a whole number from 25 to 400";
+}
+
+#test "a refused batch line names its field and what it must be" {
+  a: [1] Args;
+  cases := [12] string.[
+    "[1]", "{\"x\":1}", "{\"op\":\"fly\"}", "{\"op\":\"undo\",\"op\":\"undo\"}",
+    "{\"op\":\"undo\",\"rev\":3}", "{\"op\":\"lore\",\"who\":\"a\",\"who\":\"b\",\"text\":\"\"}",
+    "{\"op\":\"ask\"}", "{\"op\":\"move\",\"entity\":\"trees:0\",\"x\":0}",
+    "{\"op\":\"move\",\"entity\":\"trees:0\",\"x\":\"0\",\"z\":0}", "{\"op\":\"publish\",\"listed\":1}",
+    "{\"op\":\"move\",\"entity\":\"enclosure\",\"x\":1,\"z\":1}", "{\"op\":\"quest\",\"giver\":\"B\",\"ask\":\"x\",\"steps\":{}}"];
+  fields := [12] string.["", "op", "op", "op", "rev", "who", "words", "z", "x", "listed", "", "steps"];
+  whys := [12] string.["is not one JSON object such as {\"op\":\"undo\"}", "is missing or not a string", RB_OPS, "is given twice",
+    "is not a field of this op (a revision goes in --rev, not in a line)", "is given twice", "ask takes words or doc, exactly one", "is missing",
+    "must be a JSON number", "must be true or false", rc_why("entity"), "must be an array of at most three strings"];
+  for i: 0..<cases.count {
+    w := rb_check(cases[i],"garden",a[..]);
+    #assert w.field == fields[i] && w.why == whys[i] && a[0].n == 0;
+  }
+  #assert rb_check("{\"op\":\"lore\",\"who\":\"B\",\"text\":0}","garden",a[..]).why == "must be a string (without NUL)";
+  #assert rb_check("{\"op\":\"publish\",\"listed\":1}","garden",a[..]).why == "must be true or false";
+  #assert rb_check("{\"op\":\"undo\"}","garden",a[0..<0]).why != "";
+  long: [8193] u8; for i: 0..<long.count { long[i] = ' '; }
+  #assert rb_check(cast(string) long[..],"garden",a[..]).why == "a line is at most 8192 bytes";
+  ok := rb_check("{\"op\":\"undo\"}","garden",a[..]);
+  #assert ok.why == "" && ok.field == "" && a[0].n == 3;
+}
+
+// realm apply's FILE, for help: each op and its fields (? optional), from RB_SPECS.
+#test "the batch format help lists every op with its fields" {
+  out: [1024] u8;
+  h := rb_help(out[..]);
+  #assert cli_prefix(h, "move entity x z; rotate entity yaw; resize entity scale; remove entity; revise prompt; ask words?|doc?; ask-delete id; ask-done id commit; ");
+  #assert rc_contains(h, "quest giver ask steps reward?; accept id; decline id; undo; redo; publish listed?; visibility visibility") && !rc_contains(h, "  ");
+  #assert rb_help(out[0..<10]) == "";
+}
+rb_help :: (out: [] u8) -> string #effects(all) {
+  n := 0;
+  for i: 0..<RB_SPECS.count {
+    sp := RB_SPECS[i];
+    if i > 0 { n = editor_put(out,n,"; "); }
+    n = editor_put(out,n,sp.verb);
+    for j: 0..<4 {
+      f := sp.fields[j]; if f.key == "" { continue; }
+      n = editor_put(out,n,ifx sp.verb == "ask" && j == 1 then "|" else " ");
+      n = editor_put(out,n,f.key);
+      if f.optional { n = editor_put(out,n,"?"); }
+    }
+  }
+  return ifx n == -1 then "" else cast(string) out[0..<n];
+}
+

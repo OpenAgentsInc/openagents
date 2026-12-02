@@ -195,11 +195,11 @@ What a call is called is a lookup, never a match on its text:
 
 - Our realm tools (`realm_*`, with or without an `mcp__SERVER__` prefix) use
   the command table's words: each `REALM_COMMANDS` row in
-  `apps/openagents-cli/commands.coax` has a `label` for one call, with
+  `apps/cli/commands.coax` has a `label` for one call, with
   `{PROP}` filled from the call's input and a `[part]` dropped when its value
   is missing, and a `many` for a run of them. The page reads a generated copy,
   `apps/metaverse-web/realm/realm-tools.coax`. After you change the table, run
-  `coax/web/tool.sh apps/openagents-cli/tool-labels.coax --write`; a check in
+  `coax/web/tool.sh apps/cli/tool-labels.coax --write`; a check in
   `commands.coax` fails while the copy is stale.
 - An engine's own tools use the session log's kind, or their exact name
   (`Bash`, `Read`, `Grep`, `ToolSearch`, the hosted agent's `tree`, `search`
@@ -217,7 +217,7 @@ unknown outcome. Any other call that fails shows the first line of its error.
 | --- | --- |
 | Rows, groups and the running line | `components/kit/work.coax`, styles `mono_work_css` in `components/skin/mono.coax`, on `/components` |
 | Calls as records, their words, a run drawn | `apps/metaverse-web/chat/chat-tools.coax` |
-| The tool words | `apps/openagents-cli/commands.coax`, copied by `tool-labels.coax` |
+| The tool words | `apps/cli/commands.coax`, copied by `tool-labels.coax` |
 
 ## Theme
 

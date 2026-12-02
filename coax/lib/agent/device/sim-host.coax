@@ -225,7 +225,7 @@ sh_contested :: (h: [] ShHost, udid: string, name: string, booted: bool, why: []
   n := sh_put(lk[..], 0, home); n = sh_put(lk[..], n, "/.openagents/ios-dev/sim-"); n = sh_put(lk[..], n, sd_slug(name, slug[..])); n = sh_put(lk[..], n, ".lock");
   lock := cast(string) lk[0..<n];
   if fs_exists(lock) {
-    if !fs_try_lock(lock) { k := sh_put(why, 0, "apps/openagents-ios/dev.sh is using it"); return cast(string) why[0..<k]; }
+    if !fs_try_lock(lock) { k := sh_put(why, 0, "apps/ios/dev.sh is using it"); return cast(string) why[0..<k]; }
     _ = fs_unlock();
   }
   argv := [3] string.["ps", "-axo", "command="];

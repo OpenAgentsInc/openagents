@@ -9,7 +9,7 @@
 1. **One Agent, Every Surface:** Start talking on Desktop while coding, lock the laptop, and seamlessly continue the exact same voice session from iOS or Android while walking — with full conversation history, active background tasks, and workspace context preserved.
 2. **Talk While Agents Work:** Like Antigravity's voice mode described in Google's announcement, the voice layer stays responsive at ~0.39s TTFA while coding/research subagents execute multi-file edits, builds, or queries in the background. Users hear live progress updates, can barge in mid-task to steer, and can verbally approve routine steps.
 3. **High-Impact Actions Require Explicit UI Confirmation:** Destructive shell commands, `git push`, external messages, or billing/credit actions are surfaced as interactive approval cards in the UI and require a deliberate click/tap — never silent voice-only execution.
-4. **Shared `@effect/ui` Surface, Thin Native Audio Bridges:** Per OpenAgents UI architecture, all voice controls, transcripts, waveforms, tool-status pills, and approval cards live once in `web/src/ui/`. Platform shells (`apps/desktop/`, `apps/openagents-ios/`, `apps/openagents-android/`) only provide reliable low-latency audio/camera capture, playback, and background audio lifecycle.
+4. **Shared `@effect/ui` Surface, Thin Native Audio Bridges:** Per OpenAgents UI architecture, all voice controls, transcripts, waveforms, tool-status pills, and approval cards live once in `web/src/ui/`. Platform shells (`apps/desktop/`, `apps/ios/`, `apps/android/`) only provide reliable low-latency audio/camera capture, playback, and background audio lifecycle.
 5. **Clear Split from Local Dictation:** Local speech-to-text dictation (`docs/protocol/dictation-stream-v1.md`, `coax/lib/dictation/`) stays local and instant for typing into text fields. Cloud Voice is the live bidirectional agent conversation and proactive multimodal assistant.
 
 ---
@@ -63,9 +63,9 @@ All visual surfaces share one `@effect/ui` voice module so Desktop, Web, iOS, an
 | --- | --- | --- |
 | **Web (`web/`)** | Persistent compact voice pill in the app shell that expands into a docked drawer or focused voice overlay; live dual transcript + task cards. | WebAudio `AudioWorklet` (16 kHz capture, 24 kHz ring-buffer playback), browser `getDisplayMedia` for opt-in Proactive Video screen share. |
 | **Desktop (`apps/desktop/`)** | Global push-to-talk / hands-free toggle shortcut (works across spaces), floating mini-HUD or docked sidebar inside Electron. | Native macOS/Windows echo cancellation, active-window/screen capture (≤ 1 FPS) for Proactive Video pair-debugging, direct local workspace tool execution. |
-| **iOS (`apps/openagents-ios/`)** | Thumb-reachable live voice button in the `WKWebView` `@effect/ui` shell; clean lock-screen/CarPlay-friendly full-screen voice mode. | Thin Swift `AVAudioEngine` / `AVAudioSession` (`.playAndRecord`, `.voiceChat` mode for hardware AEC, background audio entitlement) bridged to the web UI; optional rear/front camera stream for Proactive Video. |
-| **Android (`apps/openagents-android/`)** | Identical `@effect/ui` mobile voice surface. | Foreground service + `AudioRecord` / `AudioTrack` with `VOICE_COMMUNICATION` acoustic echo canceller for hands-free & Bluetooth headset support. |
-| **CLI / TUI (`apps/openagents-cli/`, `coder/tui/`)** | Optional `openagents voice` command attaching to the active workspace session. | Terminal status line (listening / speaking / thinking / active tasks) with keyboard barge-in and approval prompts. |
+| **iOS (`apps/ios/`)** | Thumb-reachable live voice button in the `WKWebView` `@effect/ui` shell; clean lock-screen/CarPlay-friendly full-screen voice mode. | Thin Swift `AVAudioEngine` / `AVAudioSession` (`.playAndRecord`, `.voiceChat` mode for hardware AEC, background audio entitlement) bridged to the web UI; optional rear/front camera stream for Proactive Video. |
+| **Android (`apps/android/`)** | Identical `@effect/ui` mobile voice surface. | Foreground service + `AudioRecord` / `AudioTrack` with `VOICE_COMMUNICATION` acoustic echo canceller for hands-free & Bluetooth headset support. |
+| **CLI / TUI (`apps/cli/`, `coder/tui/`)** | Optional `openagents voice` command attaching to the active workspace session. | Terminal status line (listening / speaking / thinking / active tasks) with keyboard barge-in and approval prompts. |
 
 ### Core UI States
 - **Idle / Ready:** Single mic toggle + quick voice preset indicator.
@@ -98,7 +98,7 @@ All visual surfaces share one `@effect/ui` voice module so Desktop, Web, iOS, an
 - Global toggle shortcut in `apps/desktop/`.
 
 ### Phase 2 — Live Everywhere (Mobile + Cross-Device Handoff)
-- Thin native audio bridges in `apps/openagents-ios/` (`AVAudioSession` `.voiceChat` + background audio) and `apps/openagents-android/` (`VOICE_COMMUNICATION` foreground service) feeding the shared `web/src/ui/` voice surface.
+- Thin native audio bridges in `apps/ios/` (`AVAudioSession` `.voiceChat` + background audio) and `apps/android/` (`VOICE_COMMUNICATION` foreground service) feeding the shared `web/src/ui/` voice surface.
 - Cross-device session handoff via Convex/Confect (transfer active voice stream from Desktop → iOS/Android with a single tap while keeping thread history and running background agents intact).
 - Evaluate WebRTC edge relay (LiveKit/Agora) if cellular WebSocket reconnects cause audible drops.
 

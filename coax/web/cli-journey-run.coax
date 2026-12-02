@@ -1,0 +1,35 @@
+// Impure CLI runner entrypoint for coax/web/cli-journey.coax (#effects(all) host I/O shell).
+tool_main :: () -> int #export_c #effects(all) {
+  a: [1] Args; if !args_load(a[..]) { return 2; }
+  r: [1] CjRun; r[0].end_ms = proc_now_ms() + 840000; // strict 14-minute whole-journey limit
+  r[0].cli = args_value(a[..], "--cli", "apps/cli/build/openagents");
+  r[0].profile = args_value(a[..], "--profile", ""); r[0].origin = args_value(a[..], "--origin", "");
+  fixture := args_has(a[..], "--fixture"); base: [128] u8;
+  if fixture {
+    r[0].listener = cxsock_listen(0); if r[0].listener < 0 { tool_errln("cli-journey: loopback listener unavailable"); return 1; }
+    pb: [32] u8; port := cj_rev_text(cxsock_port(r[0].listener), pb[..]);
+    n := cjf_put("http://127.0.0.1:", base[..]); n += cjf_put(port, base[n..<base.count]); r[0].origin = cast(string) base[0..<n];
+    // the fake answers in the server's shapes, read from the fixture the API is checked against (#13354)
+    shapes: [262144] u8; sn := fs_read(CJF_SHAPES_PATH, shapes[..]);
+    if sn <= 0 || !cjf_load(r[0].fixture[..], cast(string) shapes[0..<sn]) { tool_errln("cli-journey: the server's shapes did not read from proto/verse/realm-document-v1.json"); return 1; }
+  }
+  if !cj_origin_ok(r[0].origin) { tool_errln("cli-journey: --origin must be exact staging.openagents.com or http://127.0.0.1:PORT; production is refused"); return 2; }
+  if r[0].profile == "" {
+    secret: [32] u8; if cxrand_draw(secret[..], 32) != 0 { return 1; }
+    r[0].key_n = cjf_put("OPENAGENTS_NSEC=", r[0].key_env[..]); hex := "0123456789abcdef";
+    for i: 0..<32 { r[0].key_env[r[0].key_n] = hex[cast(int) (secret[i] >> 4)]; r[0].key_env[r[0].key_n + 1] = hex[cast(int) (secret[i] & 15)]; r[0].key_n += 2; secret[i] = 0; }
+  }
+  plan := args_value(a[..], "--plan", "");
+  if plan != "" && args_whole(plan) < 1 { tool_errln("cli-journey: --plan must be a positive plan ID"); return 2; }
+  ok := false;
+  if args_has(a[..], "--probe") {
+    me := [1] string.["whoami"]; access := [1] string.["access"];
+    ok = cj_check(r[..], "read-only test identity lookup", cj_call(r[..], me[..], 0));
+    ok = cj_check(r[..], "read-only access lookup", cj_call(r[..], access[..], 0)) && ok;
+    if ok { print("%\n", cj_body(r[..])); }
+  } else { ok = cj_journey(r[..], plan); }
+  for i: 0..<r[0].key_env.count { r[0].key_env[i] = 0; }
+  if r[0].listener >= 0 { closed := cxsock_close(r[0].listener); if r[0].fixture[0].bad != 0 { ok = false; } }
+  print("% journey checks passed (%).\n", r[0].passed, ifx fixture then "independent loopback fixture" else "staging/API");
+  return ifx ok then 0 else 1;
+}

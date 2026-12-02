@@ -72,7 +72,7 @@
   ],
   "adopted_by": [
     "psionic/platform/incremental-cli.c",
-    "apps/openagents-cli/dictate-stream.coax"
+    "apps/cli/dictate-stream.coax"
   ],
   "operating_profile": {
     "language": "English",

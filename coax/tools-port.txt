@@ -17,8 +17,9 @@
 # moved: coder/tui/ -> coder/tui/tests/
 # moved: tools/coax-nostr/ -> nostr/coax-nostr/
 # moved: tools/coax-unicode/ -> coax/tests/unicode-tools/
+# moved: apps/openagents-ios/ -> apps/ios/
 # base: 0c2f9f4cdaff0e9f392a334a288537c452921185
-apps/openagents-ios/tools/app_store.py
+apps/ios/tools/app_store.py
 coax/book/check-examples.sh
 coax/book/check-structure.py
 coax/book/examples/ch20_interop/run.sh

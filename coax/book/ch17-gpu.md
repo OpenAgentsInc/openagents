@@ -391,7 +391,7 @@ vectors and called generated functions:
 fragment float4 dot_fragment(DotOut in [[stage_in]]) {float c=metaverse_dot(in.uv.x,in.uv.y,in.light,in.soft,in.crisp);return float4(c,c,c,0);}
 ```
 
-`apps/openagents-ios/generate.sh` originally joined the two like this (today
+`apps/ios/generate.sh` originally joined the two like this (today
 `generate.sh` emits full Coax Metal graphics and component shaders directly):
 
 ```shell

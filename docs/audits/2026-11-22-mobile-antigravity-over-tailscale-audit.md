@@ -1,6 +1,6 @@
 # OpenAgents mobile: first-class Antigravity over Tailscale
 
-Date: 2026-11-22. Scope: the iOS app (`apps/openagents-ios`, build 1415), the shared
+Date: 2026-11-22. Scope: the iOS app (`apps/ios`, build 1415), the shared
 core it builds (`apps/shared/app`, `apps/shared/native`), the computer's phone service
 (`coder/tui/host-*.coax`), the Antigravity worker (`coder/tui/agyworker.coax`) and the
 Tailscale link (`AppTailnet*.swift`, `apps/openagents-desktop/Tailnet.swift`).
@@ -54,7 +54,7 @@ from the model ID. The phone always sends the first model the Mac offers
 Antigravity, Claude (`phone-agent-policy.coax:22`). So a phone chat runs on Antigravity
 only when Microcoder has no Gemini sign-in. The picker logic exists in the shared
 reducer (`environment-app.coax:265-268`) but nothing on iOS draws it, and a UI test
-asserts the chip is absent (`apps/openagents-ios/UITests/SidebarTests.swift:30`). The
+asserts the chip is absent (`apps/ios/UITests/SidebarTests.swift:30`). The
 picker was hidden by owner choice; first-class Antigravity needs it back, or at least a
 per-computer default agent in Settings.
 

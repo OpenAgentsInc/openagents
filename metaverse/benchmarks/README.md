@@ -91,7 +91,7 @@ controller, cast and Metal renderer. No mock rendering or benchmark screen is
 introduced. Release builds compile the capture adapter out.
 
 ```sh
-cd apps/openagents-ios
+cd apps/ios
 xcodegen generate
 xcodebuild -project OpenAgents.xcodeproj -scheme OpenAgents \
   -destination 'platform=iOS Simulator,id=YOUR_SIMULATOR_UUID' \
@@ -131,7 +131,7 @@ On a physical iPhone, run the same UI test with signing and copy the capture
 off the device:
 
 ```sh
-cd apps/openagents-ios
+cd apps/ios
 xcodebuild -project OpenAgents.xcodeproj -scheme OpenAgents \
   -destination 'platform=iOS,id=YOUR_DEVICE_UDID' -derivedDataPath build \
   -allowProvisioningUpdates -parallel-testing-enabled NO \

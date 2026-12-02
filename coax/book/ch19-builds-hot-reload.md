@@ -204,7 +204,7 @@ boundary.
 
 ## In the real world: the iOS, Desktop and web builds
 
-`apps/openagents-ios/generate.sh` compiles `apps/openagents-ios/ios-app.coax`
+`apps/ios/generate.sh` compiles `apps/ios/ios-app.coax`
 into `Generated/gallery.{c,h}`, emits the shared GPU shader
 (`components/backend/gpu-shader.coax`) to `Generated/Components/components.metal`,
 stages the pinned Breez Spark SDK package, and enforces the 512 KB iOS stack-frame
@@ -247,7 +247,7 @@ permission to send a payment; the runtime still applies the wallet's rules.
 From the command line, the iOS shell's build entry is:
 
 ```shell
-apps/openagents-ios/build.sh
+apps/ios/build.sh
 ```
 
 That command builds for the simulator. The app's README gives its targeted
@@ -321,7 +321,7 @@ build :: () {
   w.options.targets = .[.macos_arm64, .ios_arm64];
   Build.add_files(w, "src/**/*.coax");
   Build.add_c_library(w, "third_party/stb", headers = "stb_image.h");
-  Build.emit_xcode_sources(w, "apps/openagents-ios");
+  Build.emit_xcode_sources(w, "apps/ios");
 }
 ```
 

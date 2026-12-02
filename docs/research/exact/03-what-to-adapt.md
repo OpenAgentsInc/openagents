@@ -29,7 +29,7 @@ the most, and help every realm, the Mac app and the iOS app at once.
 - `globalThis.coaxial.*` probes;
 - `coaxial_a11y`;
 - `perf.ts` and `frametime.ts`;
-- the MCP server in `apps/openagents-cli/mcp.coax`.
+- the MCP server in `apps/cli/mcp.coax`.
 
 **Shape:**
 
@@ -226,7 +226,7 @@ from types. Consequence words become hints, and a tool is withdrawn while
 it is unavailable. A tool call runs as one transaction and never moves
 the person's view.
 
-**Build on:** `apps/openagents-cli/mcp.coax`, `#export_c` attributes, and
+**Build on:** `apps/cli/mcp.coax`, `#export_c` attributes, and
 the analytics contract (`analytics-contract.json`, a model of a checked
 contract between page and host).
 
@@ -363,7 +363,7 @@ Each phase lands on `main` on its own, with its checks.
 | 2 | The agent clock: `?agent` mode, the offline room stepped with the page, `clock +ms`, `settle`, `until`, a pinned seed, locale, zone and epoch | 1 | Small to medium |
 | 3 | Drive scripts as replay streams, text comparisons node by node, results in `coax.evidence.v1`, run by the after-landing check | 1, 2 | Medium |
 | 4 | Field-by-field state carry on reload | none; can run beside 1 to 3 | Small |
-| 5 | Deeds as agent tools through MCP (`apps/openagents-cli/mcp.coax`) and WebMCP, checked against the effects inventory | 1 for testing | Medium |
+| 5 | Deeds as agent tools through MCP (`apps/cli/mcp.coax`) and WebMCP, checked against the effects inventory | 1 for testing | Medium |
 | 6 | The on-ramp: `coax/start-here.md`, `coax vocab`, idiom repairs in `errors.cpp`, the pitfalls deletion rule | none | Small |
 | 7 | Mac and iOS drive hosts | 1 to 3 | Medium |
 | 8 | A retained UI tree with flex layout, checked against Chrome | 1 to prove it | Large |

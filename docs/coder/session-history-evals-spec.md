@@ -53,7 +53,7 @@ Existing ATIF carriage utilities live in `coax/lib/nostr/atif/chunks.coax`; shar
 
 Because Claude Code automatically deletes local transcripts after **30 days**, preserving raw and ATIF-v1.8 trajectories off-machine is **Phase 0** (tracked in GitHub `#13864`).
 
-- **Reuse `apps/openagents-cli/vault.coax`:** Encrypt locally to the owner's Nostr key (**NIP-44 v2**, `openagents.sealed-file.v1`) and upload **ciphertext only** to the private GCS bucket `gs://openagentsgemini-openagents-vault/` (using `CLOUDSDK_CONFIG=~/work/.secrets/gcloud-sa-config` or `OPENAGENTS_VAULT_BUCKET`).
+- **Reuse `apps/cli/vault.coax`:** Encrypt locally to the owner's Nostr key (**NIP-44 v2**, `openagents.sealed-file.v1`) and upload **ciphertext only** to the private GCS bucket `gs://openagentsgemini-openagents-vault/` (using `CLOUDSDK_CONFIG=~/work/.secrets/gcloud-sa-config` or `OPENAGENTS_VAULT_BUCKET`).
 - **CLI surface:** `openagents traces inventory`, `openagents traces backup [--source all|claude|codex|openagents|antigravity|opencode] [--raw|--atif]`, `openagents traces status`, and `openagents traces restore <id>`.
 - **Incremental ledger:** Track synced objects in `~/.openagents/evals/session-history/backup-ledger.jsonl` keyed by `(source, session_id, sha256, bytes)` so daily/recurring backups skip unchanged files and capture newly grown sessions before Claude Code prunes them.
 
@@ -199,7 +199,7 @@ Every failing candidate trajectory is tagged with a primary failure mode so impr
 
 ## 7. Phased Rollout
 
-0. **Phase 0 — Urgent Encrypted Cloud Backup & `openagents traces` CLI (`#13864`):** Immediately snapshot and encrypt current local histories (**Claude Code**, **Codex**, **OpenAgents Desktop**, **Antigravity**, **OpenCode**) into `gs://openagentsgemini-openagents-vault/` (NIP-44 v2 ciphertext only) so Claude Code's 30-day retention window causes zero further data loss, and land `openagents traces backup/status/restore` in `apps/openagents-cli/`.
+0. **Phase 0 — Urgent Encrypted Cloud Backup & `openagents traces` CLI (`#13864`):** Immediately snapshot and encrypt current local histories (**Claude Code**, **Codex**, **OpenAgents Desktop**, **Antigravity**, **OpenCode**) into `gs://openagentsgemini-openagents-vault/` (NIP-44 v2 ciphertext only) so Claude Code's 30-day retention window causes zero further data loss, and land `openagents traces backup/status/restore` in `apps/cli/`.
 1. **Phase 1 — `ATIF-v1.8` Converters & Local Index:** Build `ingest.coax` (reusing `transcripts.coax`, `claude-history.coax`, `journal.coax`, and `antigravity.coax`) to convert Claude Code, Codex, OpenAgents Desktop, Antigravity, and OpenCode sessions read-only into local `ATIF-v1.8` `.atif.jsonl` logs + `inventory.json`.
 2. **Phase 2 — Vertical Slice Proof (1 Task per Source):** Prove the complete end-to-end loop on real tasks across sources (Claude, Codex, OpenAgents Desktop, Antigravity): sanitize → verify baseline patch passes grader at `base_sha` → run via `evals/openagents-desktop` `host_driver` + `mcworker` → emit comparison scorecard.
 3. **Phase 3 — Stratified 25–30 Task Suite & Scorecard:** Scale Stage 2 mining across Buckets A–E from `work/openagents`, verify every task's grader passes on the baseline commit, commit sanitized task JSONs to `evals/session-history/tasks/`, and produce the first multi-model comparison scorecard.

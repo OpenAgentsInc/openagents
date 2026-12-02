@@ -66,8 +66,8 @@ the pinned model directory already downloaded, run from the repository root:
 ```shell
 psionic/platform/parakeet-build.sh
 psionic/build/parakeet/psionic-parakeet transcribe /path/to/model clip.wav --gpu --json
-apps/openagents-cli/build.sh
-apps/openagents-cli/build/openagents transcribe clip.wav --backend parakeet --model-dir /path/to/model --json
+apps/cli/build.sh
+apps/cli/build/openagents transcribe clip.wav --backend parakeet --model-dir /path/to/model --json
 ```
 
 The default cache is
@@ -357,9 +357,9 @@ an explicitly named compatibility path, never a retry after a Parakeet failure.
 Install the pinned data using the [engine guide](../docs/parakeet.md), then run:
 
 ```shell
-apps/openagents-cli/build/openagents transcribe talk.wav --json
-apps/openagents-cli/build/openagents transcribe talk.wav --srt > talk.srt
-apps/openagents-cli/build/openagents transcribe talk.wav --vtt > talk.vtt
+apps/cli/build/openagents transcribe talk.wav --json
+apps/cli/build/openagents transcribe talk.wav --srt > talk.srt
+apps/cli/build/openagents transcribe talk.wav --vtt > talk.vtt
 coax/bin/coax test psionic/lib/parakeet/file.coax --library --only 'Parakeet file'
 ```
 

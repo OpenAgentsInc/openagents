@@ -133,7 +133,7 @@ term within its bias. A span with a digit, or one differing from the term only
 in case, is never a candidate. The result keeps `raw_text`. The CLI links the
 same controller unchanged; its own choices (backends, devices, duration, keys,
 a stalled input, results and exit codes) are the `#authority`
-`apps/openagents-cli/dictate-rules.coax`. Its checks inject recorded audio
+`apps/cli/dictate-rules.coax`. Its checks inject recorded audio
 through a test capture backend and never open a microphone:
 `docs/verification/dictate-cli-2026-11-02/README.md`.
 
@@ -145,7 +145,7 @@ Check: `metaverse/test_voice.sh` (ASan/UBSan; every frame kind round-trips and
 decodes with protoc; turns, barge-in, decisions, jitter buffer, fixtures);
 `coax test metaverse/voice*.coax`; `coax mutate` on floor and meter (0
 survivors); `metaverse/voice-host/test.sh` (offline, and live Google);
-`apps/openagents-ios/tools/voice-sim-test.sh` (the simulator UI test, offline
+`apps/ios/tools/voice-sim-test.sh` (the simulator UI test, offline
 and live).
 
 ## The Metaverse Engine pauses the world view after its first rendered frame

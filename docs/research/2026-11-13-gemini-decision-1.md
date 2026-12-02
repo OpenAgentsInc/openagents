@@ -134,7 +134,7 @@ These callers still name another model first, on purpose:
 
 - **The Lab** (`coax/lib/agent/engine/lab.coax`, `gpu.coax`) exists to
   exercise our own Elephant on this Mac's GPU.
-- **Psionic and Pylon** (`psionic/`, `apps/openagents-cli/pylon.coax`) serve
+- **Psionic and Pylon** (`psionic/`, `apps/cli/pylon.coax`) serve
   and measure Elephant and Mammoth. They are the models, not callers of a
   decision door.
 - **The legacy captain** (`everglade/legacy/v1/captain.coax`) is frozen with

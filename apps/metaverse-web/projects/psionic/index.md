@@ -188,7 +188,7 @@ GitHub #12615. `psionic/lib/whisper/wav.coax`: RIFF/WAVE PCM 16, float 32 and ex
 ## Files
 
 - `psionic/lib/whisper/wav.coax`
-- `apps/openagents-cli/transcribe.coax`
+- `apps/cli/transcribe.coax`
 
 ### #e779 Load Whisper ggml weights: names, shapes, f16, then q8_0 and q5
 
@@ -676,13 +676,13 @@ GitHub #12623. Add --backend psionic (psionic-whisper built from the checkout, t
 ## Acceptance
 
 - openagents transcribe psionic/fixtures/whisper/jfk.wav --json prints "backend":"psionic" and the reference text.
-- grep -rn whisper-cli apps/openagents-cli finds nothing.
+- grep -rn whisper-cli apps/cli finds nothing.
 
 ## Files
 
-- `apps/openagents-cli/transcribe.coax`
-- `apps/openagents-cli/transcribe-rules.coax`
-- `apps/openagents-cli/README.md`
+- `apps/cli/transcribe.coax`
+- `apps/cli/transcribe-rules.coax`
+- `apps/cli/README.md`
 - `psionic/docs/transcribe.md`
 
 ## Done (27)

@@ -25,8 +25,8 @@ app use the same agent code.
 | `apps/metaverse-engine-desktop` | Mac, Linux | The only app with a native Linux window (Wayland and Vulkan) |
 | `apps/everglade-desktop` | Mac only | Runs the web's realms natively through the OpenAgents Metaverse Engine's Metal page host |
 | `apps/everglade-mobile` | iOS, Android | Experimental |
-| `apps/openagents-ios` | iOS | Home, wallet, voice |
-| `apps/openagents-cli` | Mac, Linux | Active |
+| `apps/ios` | iOS | Home, wallet, voice |
+| `apps/cli` | Mac, Linux | Active |
 
 Shared today, in `apps/shared/`: the Zeron chat components (`zeron/`) and
 dictation. Everything else is per app.

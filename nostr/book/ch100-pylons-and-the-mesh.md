@@ -882,7 +882,7 @@ Executor Network** across distinct physical devices:
    [Psionic chapter 234](../../psionic/book/ch234-exact-replay-as-a-verification-class.md),
    and publishes a signed `ReplayVerdict` (`kind 30211` in the one-command
    pre-mainnet rehearsal `openagents pylon verify-relay` in
-   `apps/openagents-cli/pylon-onboard.coax`, `#13963`; or NIP-32 `kind 1985`
+   `apps/cli/pylon-onboard.coax`, `#13963`; or NIP-32 `kind 1985`
    label form).
 3. `#authority` three-leg settlement policy (`#13961`,
    [Bitcoin chapter 123](../../bitcoin/book/ch123-paying-for-requests.md),

@@ -2,7 +2,7 @@
 
 **Date:** 2026-11-30
 **Status:** Active Specification & Implementation Plan
-**Scope:** All OpenAgents client & runtime surfaces — macOS Desktop, Linux Desktop, Windows Desktop, Web (`openagents.com`), iOS (`apps/openagents-ios`), and CLI / Host Daemons.
+**Scope:** All OpenAgents client & runtime surfaces — macOS Desktop, Linux Desktop, Windows Desktop, Web (`openagents.com`), iOS (`apps/ios`), and CLI / Host Daemons.
 
 ---
 
@@ -13,7 +13,7 @@ OpenAgents ships a unified coding-agent experience across macOS, Linux, Windows,
 - `apps/openagents-desktop/` (macOS) and `openagents/daemon/host-update.coax` verify Ed25519-signed SemVer feeds (`coax/lib/agent/desktop/update.coax`, schema `openagents.desktop.update.v1`), which only trigger on version bumps.
 - `apps/desktop/{macos,linux,windows}/` (the bare cross-platform Desktop app) stamps no build identity (`channel`, `version`, `commit`, `build`) and has no self-updater, forcing manual rebuilds on macOS/Linux and manual Taildrop zips on Windows.
 - `openagents.com` (Web) has no update manifest or silent stale-tab reload notification.
-- `apps/openagents-ios/` has no unified update-check bridge distinguishing Debug (`dev`) vs TestFlight/App Store (`production`) builds.
+- `apps/ios/` has no unified update-check bridge distinguishing Debug (`dev`) vs TestFlight/App Store (`production`) builds.
 
 ### Core Channel Contract (Non-Negotiable)
 
@@ -61,7 +61,7 @@ Every built app embeds an immutable build descriptor generated at build time fro
 | Desktop (`apps/desktop/{macos,linux,windows}/build.sh`) | Default (`OA_BUILD_CHANNEL=dev`) | Explicit `OA_BUILD_CHANNEL=production` / `--production` or signed release pipeline |
 | Desktop Canonical (`apps/openagents-desktop/`) | Local `install.sh` source builds | Notarized GitHub Release builds (`release.sh`) |
 | Web (`openagents.com`) | `vite dev` / Vercel Preview / `OA_BUILD_CHANNEL=dev` | Vercel Production (`VERCEL_ENV=production`) unless overridden to `dev` |
-| iOS (`apps/openagents-ios/`) | `#if DEBUG` builds | Release / TestFlight / App Store builds |
+| iOS (`apps/ios/`) | `#if DEBUG` builds | Release / TestFlight / App Store builds |
 | CLI & Host Daemons (`openagents`, `openagents-environment`) | Local source builds | Signed release binaries (`release-host-binary.sh`) |
 
 ### Storage Locations
@@ -241,7 +241,7 @@ int64_t oa_bare_check_update(
 - Uses `evaluateAppUpdate(...)`: in `dev`, triggers on a new `main` commit; in `production`, triggers on a new version/build bump.
 - Surfaces a quiet reload notice when idle; clicking **Reload** refreshes the tab to pick up the new assets.
 
-### 6.5 iOS App (`apps/openagents-ios/`)
+### 6.5 iOS App (`apps/ios/`)
 - Stamps `OABuildChannel` (`dev` in `DEBUG`, `production` in `Release`) and `OABuildCommit` at archive/build time alongside `CFBundleShortVersionString` and `CFBundleVersion`.
 - `MobileBridgeHost.swift` exposes `getUpdateState`, `checkForUpdate`, and `applyUpdate` polling `/api/updates/manifest?app=ios&channel=<ch>&platform=ios&arch=arm64`.
 - In `production`, detects newer TestFlight / App Store SemVer/build versions and opens TestFlight (`itms-beta://`) / App Store on tap (and supports signed WebUI OTA refresh where applicable). In `dev`, detects newer `main` commits for developer awareness and Xcode rebuilds.
@@ -268,6 +268,6 @@ int64_t oa_bare_check_update(
    - `apps/desktop/VERSION` + `build-info.json` stamping in `apps/desktop/{macos,linux,windows}/build.sh`
    - `#authority` Coax `oa_bare_check_update` in `apps/desktop/core.coax` + `apps/desktop/Bridge.h` (with `#test` + `coax mutate` zero survivors)
    - `web/src/shared/app-update.ts` + `web/src/server/routes/updateRoutes.ts` (`GET /api/updates/manifest`) + `web/src/tests/UpdateRoute.test.ts`
-   - Native auto-updater wiring in `apps/desktop/macos/main.swift`, `apps/desktop/linux/main.c`, `apps/desktop/windows/main.c`, `apps/openagents-ios/Sources/MobileBridgeHost.swift`, and `web/src/client/BareApp.ts`
+   - Native auto-updater wiring in `apps/desktop/macos/main.swift`, `apps/desktop/linux/main.c`, `apps/desktop/windows/main.c`, `apps/ios/Sources/MobileBridgeHost.swift`, and `web/src/client/BareApp.ts`
    - `apps/desktop/publish-dev-release.sh` for publishing Windows `dev-latest` release artifacts
 4. Verify (`coax test`, `coax mutate`, `pnpm verify`), push to `OpenAgentsInc/openagents` and `OpenAgentsInc/openagents.com`, redeploy Vercel, publish `dev-latest`, and verify live auto-update detection & apply on connected devices (macOS, Linux `coderos-4080`, Windows `rapping-pikachu`, and live `openagents.com`).

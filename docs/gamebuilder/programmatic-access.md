@@ -75,7 +75,7 @@ chat box.
 
 ### The pattern in OpenAgents
 
-**Built**, in `vendor/openagents/apps/openagents-cli/`:
+**Built**, in `vendor/openagents/apps/cli/`:
 
 - **`commands.coax`** holds `REALM_COMMANDS`, 64 rows of `CliCommand`:
   `domain`, `verb`, `effect`, `approval`, `method`, `route`, `arguments`
@@ -715,7 +715,7 @@ and `dry-run`, 1 for `refused`, 2 for `needs-approval`, 3 for `unknown`.
 
 ### The MCP server
 
-`gamebuilder mcp` speaks JSON-RPC 2.0 over stdio, as `apps/openagents-cli/mcp.coax`
+`gamebuilder mcp` speaks JSON-RPC 2.0 over stdio, as `apps/cli/mcp.coax`
 does. A person adds it to their own agent:
 
 ```text

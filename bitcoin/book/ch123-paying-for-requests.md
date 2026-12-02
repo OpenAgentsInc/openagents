@@ -19,7 +19,7 @@ effects**:
   `apps/openagents-desktop/Window+Wallet.swift`,
   `apps/openagents-desktop/Window+WalletRPC.swift`,
   `apps/openagents-desktop/page/walletpane.coax`, and
-  `apps/openagents-cli/pylon-settle.coax` talking to the Breez Spark SDK): once
+  `apps/cli/pylon-settle.coax` talking to the Breez Spark SDK): once
   policy returns `ES_RELEASE`, the host settles the Lightning invoice or Spark
   transfer and writes back the payment ID. On desktop (`--minimal` and `--full`),
   the sidebar Wallet pane displays live Spark balance and receive address
@@ -227,7 +227,7 @@ receipt real+id: true real+no_id: false dry_run: true
   fee, verified recipient mainnet balances, zero double-spend on restart, and a
   reconciled signed `NIP-PYLON` kind `30201` pool aggregate reporting
   `paid_msat.bitcoin = 250000`. `#13961` extended `pay/executor-settlement.coax`
-  and `apps/openagents-cli/pylon-settle.coax` to a third `ES_LEG_AUTHOR`
+  and `apps/cli/pylon-settle.coax` to a third `ES_LEG_AUTHOR`
   royalty leg capped at `25%` (`2500 bps`); broader agent-economy `NIP-REG` /
   `NIP-EVAL` / `NIP-PAY` live payout wiring is tracked in open issue `#14060`.
   See [the W4.3 mainnet settlement verification record](../../docs/verification/executor-w43-mainnet-settlement.md),

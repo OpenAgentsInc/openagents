@@ -123,8 +123,8 @@ all builds; this exact build was explicitly assigned and membership verified.
 The commands used were:
 
 ```sh
-python3 apps/openagents-ios/tools/app_store.py status --build 1404
-python3 apps/openagents-ios/tools/app_store.py testflight --build 1404 --group Owner --notes-file /tmp/oa-claude-chat-1404-notes.txt
+python3 apps/ios/tools/app_store.py status --build 1404
+python3 apps/ios/tools/app_store.py testflight --build 1404 --group Owner --notes-file /tmp/oa-claude-chat-1404-notes.txt
 ```
 
 Load the existing ASC credentials from the local secrets file, never into a

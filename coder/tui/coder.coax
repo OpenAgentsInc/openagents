@@ -1015,7 +1015,7 @@ cd_claude_send :: (a: [] App, msg: string) {
 }
 CD_FIRST_MAX :: 16384;       // a CLI's first message, as before the shared engine (it was kept in a buffer this long until initialize was answered)
 
-// Realms as tools: the openagents CLI's MCP server (`openagents mcp`, apps/openagents-cli/mcp.coax),
+// Realms as tools: the openagents CLI's MCP server (`openagents mcp`, apps/cli/mcp.coax),
 // so a Claude Code session in Coder makes and edits realms with the CLI's own checks and key. Its
 // binary is this checkout's build (the `openagents` shell function is not a program Claude Code
 // can start). Off with CODER_REALM_TOOLS=0, or when the CLI isn't built. CODER_REALM_ORIGIN (a dev
@@ -1025,7 +1025,7 @@ cd_claude_realm_tools :: (a: [] App) -> string {
   eb: [8] u8; if cl_getenv("CODER_REALM_TOOLS", eb[..]) == "0" { return ""; }
   rb: [1024] u8; repo := cl_getenv("CODER_REPO", rb[..]);
   if repo.count == 0 { return ""; }
-  pb: [1100] u8; pn := cd_cat(pb[..], 0, repo); pn = cd_cat(pb[..], pn, "/apps/openagents-cli/build/openagents");
+  pb: [1100] u8; pn := cd_cat(pb[..], 0, repo); pn = cd_cat(pb[..], pn, "/apps/cli/build/openagents");
   exe := cast(string) pb[0..<pn];
   if !fs_exists(exe) { return ""; }
   for c: exe { if c == '"' || c == '\\' || c < 32 { return ""; } }

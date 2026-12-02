@@ -77,11 +77,11 @@ This inventory records what is actually implemented on `main` today and the exac
 
 | Subsystem | Existing Files | How This Spec Reuses & Extends It |
 | :--- | :--- | :--- |
-| **Pylon Mesh & Nostr** | `nostr/nips/openagents/NIP-PYLON.md`, `psionic/lib/pylon/{beacon,decision,queue,run,selfcheck}.coax`, `psionic/lib/peer/{audit,link,policy,trust,pay}.coax`, `apps/openagents-cli/pylon.coax` | Add executor-trace, replay-validator, and training-window lanes on top of existing NIP-PYLON `30200` beacons, `3201` receipts, `1985` NIP-32 verdicts, and `30201` pool aggregates. |
+| **Pylon Mesh & Nostr** | `nostr/nips/openagents/NIP-PYLON.md`, `psionic/lib/pylon/{beacon,decision,queue,run,selfcheck}.coax`, `psionic/lib/peer/{audit,link,policy,trust,pay}.coax`, `apps/cli/pylon.coax` | Add executor-trace, replay-validator, and training-window lanes on top of existing NIP-PYLON `30200` beacons, `3201` receipts, `1985` NIP-32 verdicts, and `30201` pool aggregates. |
 | **Psionic Training & GPU** | `psionic/lib/{module,module-train,autodiff,tensor-ir,trainer}.coax`, `psionic/lib/checkpoint/`, `ch129` (CUDA 10.8M-param 237k tok/s BF16 / 108k FP32), `ch140` (LoRA), `ch132`–`ch135` | Reuse existing tensor IR, autodiff, AdamW/Muon, LoRA, checkpoint record, and CUDA/Metal backends for W3 hybrid interfaces and W5 Local-SGD / DiLoCo training windows. |
 | **Evaluation & Gating** | `psionic/lib/{suite,noise,verdict,training-rows}.coax` (Ch 239–241, 247), Ch 224 (`shadow`) | Reuse `#authority` three-digest suites, noise-floor bootstrap, three-way verdicts (`passed`/`failed`/`unverifiable`), exposure ledger, and shadow-then-promote rollouts. |
 | **Payments (Bitcoin/Spark)** | `pay/{wallet,wallet-policy,wallet-vault,wallet-backup}.coax`, `apps/openagents-desktop/Window+Wallet*.swift` | Reuse `#authority` Spark wallet & policy rules for Ch 238 receipt-first payouts under owner caps in `NEEDS_OWNER.md`. |
-| **Coding Agents & Evals** | `psionic/lib/harness/program.coax` (Coder Ch 8), `coax/lib/microcoder/`, `apps/openagents-desktop/` (`Window+Providers.swift`, `Window+Settings.swift`, `settings.coax`, `LocalModelStore`/`LocalModelServer`), `apps/openagents-cli/mcp.coax`, `evals/session-history/` (`ATIF-v1.8` `ingest.coax`, `mine.coax`, `compare.coax`) | Integrate promoted executor models & compiled weight modules directly into Microcoder, OpenAgents Desktop, and universal MCP/ACP tools; capture opt-in redacted `ATIF-v1.8` outcomes into W5 shards. |
+| **Coding Agents & Evals** | `psionic/lib/harness/program.coax` (Coder Ch 8), `coax/lib/microcoder/`, `apps/openagents-desktop/` (`Window+Providers.swift`, `Window+Settings.swift`, `settings.coax`, `LocalModelStore`/`LocalModelServer`), `apps/cli/mcp.coax`, `evals/session-history/` (`ATIF-v1.8` `ingest.coax`, `mine.coax`, `compare.coax`) | Integrate promoted executor models & compiled weight modules directly into Microcoder, OpenAgents Desktop, and universal MCP/ACP tools; capture opt-in redacted `ATIF-v1.8` outcomes into W5 shards. |
 
 ---
 
@@ -302,7 +302,7 @@ flowchart LR
   - **OpenAgents Desktop (`apps/openagents-desktop/`):**
     - Extend `LocalModelStore` / `LocalModelServer` (`Window+Settings.swift`, `Window+Providers.swift`, `psionic/lib/inkling-desktop.coax`) to discover, verify (SHA-256 + signature), download, delta-update, and serve **Executor Models & Weight Modules** locally on Metal GPU (or seamlessly burst to verified Pylons over `NIP-PYLON`).
     - Show explicit verification class badges (`Exact Replay [E]`, `Deterministic [D]`, `Statistical [S]`) and checkpoint lineage in the Desktop UI—never lying about installation or readiness.
-  - **Universal MCP & ACP Bridge (`apps/openagents-cli/mcp.coax`):**
+  - **Universal MCP & ACP Bridge (`apps/cli/mcp.coax`):**
     - Expose compiled weight modules and promoted hybrid executor tools via standard MCP and ACP endpoints so **Claude Code, Codex, Cursor, and Antigravity** (already wired in Desktop `Window+Providers.swift`) can immediately leverage the community-trained executor layer.
 
 #### W6.2 — Opt-In Redacted Coding-Agent Trajectory Capture (`ATIF-v1.8` → Verified Training Shards)

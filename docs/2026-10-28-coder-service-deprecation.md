@@ -355,7 +355,7 @@ imports it.
 
 ## Dependents to update
 
-- **Current iOS app (`apps/openagents-ios`)**: calls nothing on openagents.com.
+- **Current iOS app (`apps/ios`)**: calls nothing on openagents.com.
   It needs only the universal-links file if links stay.
 - **Older iOS builds ("The Metaverse")**: call `/v1/device`, `/v1/threads`,
   `/v1/home`, `/v1/zones` and `sync.openagents.com`. They break at cutover.

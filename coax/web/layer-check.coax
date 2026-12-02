@@ -1165,7 +1165,7 @@ LC_T_ALLOW :: "# seed\nengine-up metaverse-engine/net/latency.coax -> everglade/
 #test "tui-boundary: nothing outside coder/tui/ may load or build shipped binaries from coder/tui/" {
   good := "coder/tui/coder.coax:5:#load \"diff.coax\";\ncoder/tui/tests/input-checks.coax:1:#load \"../coder.coax\";\ncoax/lib/agent/desktop/store.coax:11:#load \"index.coax\";\n";
   bad_lib := "coax/lib/agent/desktop/store.coax:11:#load \"../../../../coder/tui/desktop-store.coax\";\n";
-  bad_cli := "apps/openagents-cli/mcp.coax:19:#load \"../../coder/tui/oasim-mcp.coax\";\n";
+  bad_cli := "apps/cli/mcp.coax:19:#load \"../../coder/tui/oasim-mcp.coax\";\n";
   #assert lc_tui_boundary(good, LC_T_QUIET) == 0;
   #assert lc_tui_boundary(bad_lib, LC_T_QUIET) == 1;
   #assert lc_tui_boundary(bad_cli, LC_T_QUIET) == 1;

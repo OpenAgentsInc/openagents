@@ -4,7 +4,7 @@
 // confirms the script, then confirmed), reports it, and compiles a source when SCRIPT_JOB_READY says
 // this machine has the Wasm toolchain. Each step is read back from the database the API writes.
 // The CLI signs with the throwaway admin's key (ADMIN_KEY), passed only in its environment.
-//   CLI=apps/openagents-cli/build/openagents API=... PGURL=... PSQL=... SIGN=... ADMIN_KEY=... \
+//   CLI=apps/cli/build/openagents API=... PGURL=... PSQL=... SIGN=... ADMIN_KEY=... \
 //     coax/web/tool.sh coax/web/api/tests/script_cli_checks.coax
 // tool.sh: stack-gib 1
 #load "api_harness.coax";
@@ -88,8 +88,8 @@ tool_main :: () -> int #export_c #effects(all) {
   t: [1] Ap; c := [1] Sc.[Sc.{}];
   if !ap_open(t[..]) { return 2; }
   b1: [1024] u8; c[0].cli = proc_getenv("CLI", b1[..]);
-  if c[0].cli == "" { c[0].cli = "apps/openagents-cli/build/openagents"; }
-  if t[0].admin_key == "" || fs_kind(c[0].cli) != FS_FILE { tool_errln("script cli checks: ADMIN_KEY comes from coax/web/api/test.sh, and CLI is the built CLI (apps/openagents-cli/build.sh --cli)"); return 2; }
+  if c[0].cli == "" { c[0].cli = "apps/cli/build/openagents"; }
+  if t[0].admin_key == "" || fs_kind(c[0].cli) != FS_FILE { tool_errln("script cli checks: ADMIN_KEY comes from coax/web/api/test.sh, and CLI is the built CLI (apps/cli/build.sh --cli)"); return 2; }
   kb: [128] u8; kn := fs_read(t[0].admin_key, kb[..]);
   if kn < 64 { tool_errln("script cli checks: ADMIN_KEY holds no key"); return 2; }
   pre := "OPENAGENTS_NSEC="; for ch, i: pre { c[0].key_env[i] = ch; } c[0].key_n = pre.count;

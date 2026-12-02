@@ -127,8 +127,8 @@ The disposable simulator was shut down and removed after testing.
 this exact build was explicitly assigned and membership verified with:
 
 ```sh
-python3 apps/openagents-ios/tools/app_store.py status --build 1406
-python3 apps/openagents-ios/tools/app_store.py testflight --build 1406 --group Owner --notes-file /tmp/oa-chat-gaps-1406-notes.txt
+python3 apps/ios/tools/app_store.py status --build 1406
+python3 apps/ios/tools/app_store.py testflight --build 1406 --group Owner --notes-file /tmp/oa-chat-gaps-1406-notes.txt
 ```
 
 Generated Coax C/header files are retained beside both archives under

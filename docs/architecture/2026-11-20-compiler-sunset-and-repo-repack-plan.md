@@ -20,7 +20,7 @@ Three compiler implementations currently coexist in `coax/` (**164,746 LOC** com
 `coax/src/` may be deleted only when **all five gates hold simultaneously** on `main` (Linux x86_64 + macOS arm64):
 1. **3-Stage Fixpoint:** `stage1` (built by `coax/bootstrap/` or pinned release binary) compiles `coax/lib/compiler/` → `stage2`; `stage2` compiles `coax/lib/compiler/` → `stage3`; the emitted C of `stage2` and `stage3` is **byte-for-byte identical** (`shasum -a 256` equal).
 2. **Full Coax Suite Parity:** `coax/tests/run.sh --part 1/8` through `8/8` passes 100% under `stage2` with zero skipped suites.
-3. **Product & Host Build Parity:** `apps/metaverse-web/build.sh`, `apps/openagents-cli/build.sh`, `gamebuilder/cli/build.sh`, `apps/openagents-desktop/build.sh`, `apps/openagents-ios/`, and `psionic/check.sh` all build and pass under `stage2`.
+3. **Product & Host Build Parity:** `apps/metaverse-web/build.sh`, `apps/cli/build.sh`, `gamebuilder/cli/build.sh`, `apps/openagents-desktop/build.sh`, `apps/ios/`, and `psionic/check.sh` all build and pass under `stage2`.
 4. **WGSL & Determinism Parity:** `coax/web/tool.sh wgsl-module --site --check` passes with zero diff against `coax0`-emitted shaders.
 5. **Mutation Gate Parity:** `coax mutate --changed origin/main` matches `coax0` mutant counts on `#authority` suites (`pay/`, `coax/lib/encoding/`, `coax/web/api/*-policy.coax`).
 

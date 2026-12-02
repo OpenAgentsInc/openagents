@@ -1,6 +1,6 @@
 # OpenAgents v1.0.0 — Mobile Specification (iOS — 100% Cloud Mode, Zero Tailscale)
 
-**Target Artifact:** `OpenAgents.app` (`apps/openagents-ios/`, iOS 17+, public TestFlight `https://testflight.apple.com/join/dvQdns5B`)  
+**Target Artifact:** `OpenAgents.app` (`apps/ios/`, iOS 17+, public TestFlight `https://testflight.apple.com/join/dvQdns5B`)  
 **Architecture Shift:** Complete removal of Tailscale / Tailnet / MagicDNS / 100.x / Bonjour LAN pairing; unconditional OpenAgents Cloud mode across the entire iOS app.
 
 ---
@@ -10,10 +10,10 @@
 OpenAgents for iOS v1.0.0 is a **pure OpenAgents Cloud mobile client** rendered on the shared **pure-black (`#000000`) Metal Coax GPU UI** (`GpuRootViewController` + `gpu-page.coax` + `ComponentsHost.m`) with native iOS platform bridges strictly for system auth, Keychain, Spark Wallet, and voice dictation.
 
 ### Hard Zero-Tailscale Invariant
-- `apps/openagents-ios/` MUST contain **zero** references to Tailscale, Tailnet, MagicDNS, `100.64.x` / `100.x` IP pairing, Bonjour local peer discovery, QR code Mac pairing, `AppTailnet.swift`, `TailscaleClient.swift`, `tailnet-codec.h`, or `NSLocalNetworkUsageDescription`.
-- Verification gate: `git grep -iE "(tailscale|tailnet|magicdns|100\.64\.)" apps/openagents-ios/` returns **0 active matches**.
+- `apps/ios/` MUST contain **zero** references to Tailscale, Tailnet, MagicDNS, `100.64.x` / `100.x` IP pairing, Bonjour local peer discovery, QR code Mac pairing, `AppTailnet.swift`, `TailscaleClient.swift`, `tailnet-codec.h`, or `NSLocalNetworkUsageDescription`.
+- Verification gate: `git grep -iE "(tailscale|tailnet|magicdns|100\.64\.)" apps/ios/` returns **0 active matches**.
 - There is **no** "Local vs Cloud" mode switch (`preferCloudMode` toggle is eliminated): Cloud mode is the sole runtime mode.
-- Shared macOS files outside `apps/openagents-ios/` (such as `apps/shared/native/AppTailnet.swift`) remain untouched so Desktop is never broken.
+- Shared macOS files outside `apps/ios/` (such as `apps/shared/native/AppTailnet.swift`) remain untouched so Desktop is never broken.
 
 ---
 
@@ -56,11 +56,11 @@ OpenAgents for iOS v1.0.0 is a **pure OpenAgents Cloud mobile client** rendered 
 Before shipping iOS v1.0.0 to public TestFlight:
 
 1. **Automated Simulator & Coax Gates (all must pass with 0 failures):**
-   - `git grep -iE "(tailscale|tailnet|magicdns|100\.64\.)" apps/openagents-ios/` → **0 matches**
-   - `./coax/bin/coax test apps/openagents-ios/gpu-page.coax` (and all `.coax` units under `apps/openagents-ios/`)
-   - `apps/openagents-ios/check.sh`
-   - `apps/openagents-ios/build.sh` (clean Xcode simulator build via regenerated `OpenAgents.xcodeproj`)
-   - `xcodebuild test -project apps/openagents-ios/OpenAgents.xcodeproj -scheme OpenAgents -only-testing:OpenAgentsTests -destination 'platform=iOS Simulator,id=<SIM_ID>'`
+   - `git grep -iE "(tailscale|tailnet|magicdns|100\.64\.)" apps/ios/` → **0 matches**
+   - `./coax/bin/coax test apps/ios/gpu-page.coax` (and all `.coax` units under `apps/ios/`)
+   - `apps/ios/check.sh`
+   - `apps/ios/build.sh` (clean Xcode simulator build via regenerated `OpenAgents.xcodeproj`)
+   - `xcodebuild test -project apps/ios/OpenAgents.xcodeproj -scheme OpenAgents -only-testing:OpenAgentsTests -destination 'platform=iOS Simulator,id=<SIM_ID>'`
 2. **Physical iPhone Sign-Off (Owner — TestFlight before opening public link on Monday):**
    - Fresh install from Owner TestFlight group (build > `1431`, Cloud-only).
    - Sign in with Apple and/or Magic Auth against production `https://openagents.com` (with `OA_WORKOS_ENABLED=1`).

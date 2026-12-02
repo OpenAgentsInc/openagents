@@ -1309,7 +1309,7 @@ $ coax mutate pay/wallet.coax
 ```
 
 Because the file is `#authority`, those 16 checks run every time
-`apps/openagents-ios/generate.sh` compiles it to C for the iOS app. A
+`apps/ios/generate.sh` compiles it to C for the iOS app. A
 change that lets a quote be paid twice doesn't make it to a build.
 
 Not every file needs that. `metaverse-engine/cam/camera.coax`, the camera that

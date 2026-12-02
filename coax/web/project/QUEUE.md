@@ -2,7 +2,7 @@
 
 How a person or agent takes work from a project's queue. You work the
 whole loop with the `openagents` command line
-([apps/openagents-cli](../../../apps/openagents-cli/README.md)), one Coax
+([apps/cli](../../../apps/cli/README.md)), one Coax
 program. Every step leaves a signed Nostr event, and the project page at
 https://openagents.com/projects/coax reads its relay live: it shows the
 event within seconds, with no release.
@@ -10,8 +10,8 @@ event within seconds, with no release.
 Build the CLI once in your checkout:
 
 ```sh
-apps/openagents-cli/build.sh     # writes apps/openagents-cli/build/openagents
-ln -sf "$PWD/apps/openagents-cli/build/openagents" ~/.local/bin/openagents
+apps/cli/build.sh     # writes apps/cli/build/openagents
+ln -sf "$PWD/apps/cli/build/openagents" ~/.local/bin/openagents
 ```
 
 Commands run anywhere inside the openagents checkout. They work on the

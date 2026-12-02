@@ -5,7 +5,7 @@
 - **Canonical Package Name:** `@openagentsinc/ui`
 - **Proposed Repository Path:** `web/packages/ui/`
 - **License:** Apache-2.0
-- **Target Hosts:** OpenAgents Web (`web/` SSR + SPA & `OpenAgentsInc/openagents.com`), OpenAgents Electron Desktop (`apps/desktop/` `BareApp` + IDE Workbench), OpenAgents iOS (`apps/openagents-ios/` WKWebView `build:mobile`), OpenAgents Android (`apps/openagents-android/`), and standalone external `effect/ui` consumers.
+- **Target Hosts:** OpenAgents Web (`web/` SSR + SPA & `OpenAgentsInc/openagents.com`), OpenAgents Electron Desktop (`apps/desktop/` `BareApp` + IDE Workbench), OpenAgents iOS (`apps/ios/` WKWebView `build:mobile`), OpenAgents Android (`apps/android/`), and standalone external `effect/ui` consumers.
 
 ---
 
@@ -17,7 +17,7 @@ While `web/scripts/check-ui-only.mjs` already enforces that `web/src/client/` us
 
 1. **Upward Dependency Leakage (`20` upward imports):** Today, `28` files inside `web/src/ui/` reach upward into `../shared/*.ts` (`wire.ts`, `composer.ts`, `workspace.ts`, `pty-protocol.ts`, `i18n.ts`, etc.) and `../../mcp/ext/Apps.ts`, coupling reusable UI components to app-level server/shared modules and preventing standalone typechecking or packaging.
 2. **Coarse Barrel Imports vs. Host Bundle Budgets:** `web/src/ui/index.ts` re-exports primitives, heavy workbench panes (`PullRequestReviewPane`, `PreviewPane`, `WorkflowRunsPanel`), and lazy terminal loaders from a single barrel, whereas our three ship targets have strict, distinct bundle invariants:
-   - **Mobile (`pnpm --dir web build:mobile` → `apps/openagents-ios`):** Must contain **zero `.wasm`** (`ghostty-vt.wasm` is `811.5 KiB` and strictly forbidden by `apps/openagents-ios/check.sh`) and **zero ProseMirror bytes**.
+   - **Mobile (`pnpm --dir web build:mobile` → `apps/ios`):** Must contain **zero `.wasm`** (`ghostty-vt.wasm` is `811.5 KiB` and strictly forbidden by `apps/ios/check.sh`) and **zero ProseMirror bytes**.
    - **Desktop Bare (`apps/desktop/` & `build:bare`):** Single-round-trip initial chunk (`openagents://`), minimal CSS (`bare.css` without public-marketing/countdown rules), optional on-demand IDE/terminal chunks.
    - **Full Web (`build` & `openagents.com`):** Full SSR + hydration, ProseMirror `OAComposer`, Ghostty WebGL/WASM terminal, 3D project graphs, and workbench panes.
 3. **Mixed CSS Cascade Layers & Route Stylesheets:** `web/src/styles/` mixes core token/primitive rules with route-specific stylesheets (`home-countdown.css`, `public-projects.css`, `login.css`) and previously mixed `@layer theme` blocks with unlayered `[data-theme="dark"]` selectors, causing subtle specificity collisions across the 8 workspace color themes.
@@ -73,7 +73,7 @@ flowchart LR
         end
 
         DESK["apps/desktop/\n(@openagents/desktop Electron)"]
-        IOS["apps/openagents-ios/\n(Generated/WebUI via build:mobile)"]
+        IOS["apps/ios/\n(Generated/WebUI via build:mobile)"]
 
         DESK -->|"Vite workspace resolution"| UI
         DESK -->|"BareApp entry"| WEBAPP
@@ -546,8 +546,8 @@ Just as Cursor keeps product/RPC orchestration outside `@anysphere/ui`, these `1
    - Adds `tsc --noEmit -p packages/ui/tsconfig.json` to `pnpm check` and `pnpm --dir packages/ui test` to `pnpm verify`.
 2. **`apps/desktop/` (`@openagents/desktop`):**
    - `apps/desktop/src/renderer/main.ts` and `BareApp.ts` resolve `@openagentsinc/ui` and `@openagentsinc/ui/styles/bare.css` seamlessly through Vite bundler resolution (`preserveSymlinks: false`).
-3. **`apps/openagents-ios/` (`build:mobile`):**
-   - `web/src/styles.mobile-bare.css` becomes a 3-line composition importing `@openagentsinc/ui/styles/mobile.css` + mobile safe-area overrides; `apps/openagents-ios/check.sh` continues verifying zero `.wasm` in `Generated/WebUI/`.
+3. **`apps/ios/` (`build:mobile`):**
+   - `web/src/styles.mobile-bare.css` becomes a 3-line composition importing `@openagentsinc/ui/styles/mobile.css` + mobile safe-area overrides; `apps/ios/check.sh` continues verifying zero `.wasm` in `Generated/WebUI/`.
 
 ---
 

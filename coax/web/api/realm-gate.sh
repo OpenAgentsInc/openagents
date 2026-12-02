@@ -41,7 +41,7 @@ a="$here"
 source "$a/api-sources.sh"
 api_sources "$a" "$work" "$coax"
 "${cc[@]}" -std=c11 -O1 -w -D_DEFAULT_SOURCE -I"$work" "${flags[@]}" -o "$work/api" "${API_SOURCES[@]}" "${libs[@]}"
-cli="$(COAX="$coax" "$repo/apps/openagents-cli/build.sh" | tail -1)"
+cli="$(COAX="$coax" "$repo/apps/cli/build.sh" | tail -1)"
 "$pg/initdb" -D "$work/db" -U postgres -A trust >/dev/null
 port=$((56000 + RANDOM % 1000)); api_port=$((57000 + RANDOM % 1000))
 "$pg/pg_ctl" -D "$work/db" -o "-p $port -k $work -c listen_addresses=''" -l "$work/pg.log" -w start >/dev/null

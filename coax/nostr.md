@@ -27,7 +27,7 @@ of their own source, rather than proof that every later consumer is qualified.
 | `nostr/nips/manifest.json`, `nostr/nips/upstream-lock.json`, `profiles.coax` | Pinned upstream inventory: 100 official and 20 Block NIPs. The OpenAgents folder now has 37 specs; the NIP-KEYS addition still needs review and a folder-digest re-pin | Runtime support for every specification or approval of the changed OpenAgents digest |
 | `proto/nostr/README.md`, descriptors, generated Coax codecs | 16 alpha schemas, bounded wire views, presence/oneofs/repeats, unknown retention and protoc interoperability | Signature verification, decryption, membership or executable authority |
 | `coax/lib/crypto/sha256-kernel.coax` | Checked SHA-256 shared by the compiler fingerprint and `sha256.coax` | A qualified streaming crypto API or approved signing path |
-| `apps/openagents-cli/project*.coax`, [project-tool migration](../docs/verification/2026-11-01-project-page-coax.md) | Coax project snapshots, indexes, baking, capture and publishing tools replaced the former TypeScript; existing event history is preserved | Independently authenticated workers or fenced claims; verification of every live project-page event |
+| `apps/cli/project*.coax`, [project-tool migration](../docs/verification/2026-11-01-project-page-coax.md) | Coax project snapshots, indexes, baking, capture and publishing tools replaced the former TypeScript; existing event history is preserved | Independently authenticated workers or fenced claims; verification of every live project-page event |
 | `coax/web/unlock/` | Working TypeScript NIP-44/59 encrypted-deck path | Completed Coax migration |
 | `e2f8432ea2` | Compound assignments through indexed views emit valid C | General compiler correctness |
 | `b9a5f216f0` | u32/u64 `value_barrier` and focused native/Wasm codegen tests | Constant-time or secure-erasure proof |
@@ -150,7 +150,7 @@ coax/lib/nostr/
   host/                  HOST/REACH and coordination policy
   block/                 identity, channels, artifacts and private-agent policy
 coax/web/host.js          generic effects, never Nostr policy or UI
-apps/openagents-ios/     Keychain/network/camera effects; Coax state and decisions
+apps/ios/     Keychain/network/camera effects; Coax state and decisions
 metaverse/                   the same verified projections and authority path
 nostr/coax-nostr/       native keygen, verify, fetch, publish, seal and gate
 ```
@@ -504,8 +504,8 @@ merely having shared algorithms or schemas. The current product paths are:
 
 | Surface | Current path | Coax migration and remaining boundary |
 | --- | --- | --- |
-| Live homepage and warm start (2026-10-30) | `openagents project landing` (apps/openagents-cli/project-landing.coax, since 2026-11-01) drives shared Coax verification/messages/filters/pagination/NIP-19, the existing Coax project fold and Psionic beacon/freshness checks; no TypeScript or Nostr SDK | [Migration record](../docs/verification/2026-10-30-newland-coax-nostr.md). Complete bounded captures replace atomically; expired advertisements lose live capacity. `/` and `/new-land` now independently watch verified Pylons and project changes in-browser, repair bounded histories and publish each project atomically. Git trees remain a deployment snapshot. [Launch record](../docs/verification/2026-10-30-live-network-homepage.md); owner auth and worker names grant no authority |
-| Project pages and snapshots | The page folds live relay data in Coax; `openagents project snapshot`, `index` and `bake` (apps/openagents-cli/project-page.coax) assemble the other views with the same Coax fold; the former TypeScript project tools are removed ([record](../docs/verification/2026-11-01-project-page-coax.md)) | `project-page-verify` must still verify each live project-page event before trusted admission; this relay-trusted page path is distinct from the homepage's locally verified watch |
+| Live homepage and warm start (2026-10-30) | `openagents project landing` (apps/cli/project-landing.coax, since 2026-11-01) drives shared Coax verification/messages/filters/pagination/NIP-19, the existing Coax project fold and Psionic beacon/freshness checks; no TypeScript or Nostr SDK | [Migration record](../docs/verification/2026-10-30-newland-coax-nostr.md). Complete bounded captures replace atomically; expired advertisements lose live capacity. `/` and `/new-land` now independently watch verified Pylons and project changes in-browser, repair bounded histories and publish each project atomically. Git trees remain a deployment snapshot. [Launch record](../docs/verification/2026-10-30-live-network-homepage.md); owner auth and worker names grant no authority |
+| Project pages and snapshots | The page folds live relay data in Coax; `openagents project snapshot`, `index` and `bake` (apps/cli/project-page.coax) assemble the other views with the same Coax fold; the former TypeScript project tools are removed ([record](../docs/verification/2026-11-01-project-page-coax.md)) | `project-page-verify` must still verify each live project-page event before trusted admission; this relay-trusted page path is distinct from the homepage's locally verified watch |
 | API auth, sign-in and data routes | `coax/web/api/nostr.c` already calls `nip98_check_coax` from `nip98.generated.c`; the Coax verifier replaced the C decision at `d4cdfc2e8d` | Keep the former C verifier as the differential oracle, not the active check. Route-specific replay reservation, sessions, account mapping and admission remain separate consumers; [chapter 99](../nostr/book/ch099-the-website-and-sign-in.md#the-coax-and-c-verifiers) records parity and the completed cutover |
 | Project/drop publishing | `coax/web/api/{drops,relay}.c` handle keys, event signing and relay AUTH | `web-nostr-api-publisher` uses reviewed Coax signing and relay interfaces only after the secret-source and signer-boundary gates; preserve identities and sealed-key behavior |
 | Hosted project agents | `coax/web/agent/runner.c` signs NIP-98 HTTPS requests with libsecp256k1; it does not run chapter 102's relay-carried agent exchange | `web-nostr-agent-publisher` must migrate the real runner's signing and relay publication after its review gates, preserving identities and history, with staging evidence and rehearsed rollback |
@@ -597,7 +597,7 @@ changes use the publisher's signed order record, not manually assigned numbers.
 New tasks require concrete files, acceptance evidence and an acyclic dependency
 closure. Keep the page's bounded item capacity above the combined initiatives.
 
-For plan/seed-only updates run `apps/openagents-cli/build/openagents project plan-rules`,
+For plan/seed-only updates run `apps/cli/build/openagents project plan-rules`,
 existing rank/publisher tests and a dry run against the real relay. Publish
 idempotent revisions/new tasks, read back and verify, then regenerate the project
 snapshot and release through staging/smoke if the snapshot page needs refreshing.

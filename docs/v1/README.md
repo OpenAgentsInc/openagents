@@ -39,9 +39,9 @@ A user creates **one OpenAgents account** (WorkOS Magic Auth, Google, GitHub, Ap
 flowchart TD
   subgraph Clients["v1.0.0 Client Surfaces"]
     Web["Web App (openagents.com)\nMinimalist Home + Coax Wasm Shell\n/chat /projects /settings /login /r /referrals /books"]
-    IOS["iOS App (apps/openagents-ios)\n100% Cloud Mode (Zero Tailscale)\nMetal Coax GPU + Spark Wallet"]
+    IOS["iOS App (apps/ios)\n100% Cloud Mode (Zero Tailscale)\nMetal Coax GPU + Spark Wallet"]
     Desktop["Desktop App (apps/openagents-desktop)\nUnified OpenAgents.app + oa-worker\nLocal Inkling 2 Mini + Cloud/BYOK + MCP + Subagents"]
-    CLI["CLI (apps/openagents-cli)\nlogin, chat, environments, projects, referral, wallet"]
+    CLI["CLI (apps/cli)\nlogin, chat, environments, projects, referral, wallet"]
   end
 
   subgraph Edge["Identity & API Control Plane (Cloud Run us-central1)"]
@@ -85,7 +85,7 @@ flowchart TD
 
 ## 3. Cross-Surface Capability Matrix (v1.0.0)
 
-| Capability | Web (`openagents.com`) | iOS (`apps/openagents-ios`) | Desktop (`OpenAgents.app`) | CLI (`openagents`) |
+| Capability | Web (`openagents.com`) | iOS (`apps/ios`) | Desktop (`OpenAgents.app`) | CLI (`openagents`) |
 | --- | :---: | :---: | :---: | :---: |
 | **WorkOS Auth** (Magic Auth, Google, GitHub, Apple, Email+Password, SSO) | Yes (`/login`) | Yes (`AccountView`, Apple 4.8) | Yes (`Account.swift`) | Yes (`login --workos`) |
 | **Passkey & Nostr Identity** (`L2` / `L2-fresh` step-up) | Yes | Yes | Passkey only (no Nostr in Desktop v1) | Yes (NIP-98) |
@@ -108,7 +108,7 @@ flowchart TD
 Every v1.0.0 surface enforces these repository-wide invariants before shipping:
 
 1. **Done means the real installed/deployed thing works end-to-end.** Zero fake marker files, zero stubbed responses, zero synthetic pass claims. Every gate in [launch-checklist.md](launch-checklist.md) is verified against live production/staging endpoints, real GCE VMs, real iOS Simulator / TestFlight builds, and the real signed `/Applications/OpenAgents.app`.
-2. **Zero Tailscale on Mobile & Zero Tailscale Required for Cloud.** `apps/openagents-ios/` contains zero Tailscale/Tailnet/MagicDNS/Bonjour/100.x code or permissions. Web and Mobile talk exclusively to `openagents.com` (`oa-api` / `oa-agent`).
+2. **Zero Tailscale on Mobile & Zero Tailscale Required for Cloud.** `apps/ios/` contains zero Tailscale/Tailnet/MagicDNS/Bonjour/100.x code or permissions. Web and Mobile talk exclusively to `openagents.com` (`oa-api` / `oa-agent`).
 3. **No Public Login Link on the Homepage (`/`).** Logged-out visitors to `https://openagents.com/` see the clean minimalist homepage (`Download for Mac`, `Join the TestFlight`, `Build from source for Windows and Linux`, app preview) with **no** `Sign in` / `/login` link (`964e083668`). `/login` remains directly accessible, and already-signed-in users hitting `/` automatically mount the Coax Home Dashboard.
 4. **Coax First & `#authority` Mutation Zero.** All money, auth, placement, bundle, and referral rules live in `#authority` Coax (`pay/referral-policy.coax`, `coax/lib/gateway/`, `coax/web/api/*-policy.coax`, `apps/openagents-desktop/v1-bundle-policy.coax`) with **0 surviving mutants**, zero new C→PL/pgSQL calls (`sql-rules-routes` never increases), and every wire shape registered in `proto/registry.json`.
 5. **Bitcoin-Only Money & Separate Promo Credit.** Lightning / on-chain Bitcoin / Spark sats (`inference.credit` in msat) are the sole money rail (no USDC, USDT, EVM, Solana, Tron, or Cashu). Referral/GitHub promo credits live in `inference.promo_credit` (USD micros), are strictly non-withdrawable/non-transferable service discounts, spend oldest-expiry-first on promo-eligible models up to `$5`/UTC day, and never commingle with paid sats.

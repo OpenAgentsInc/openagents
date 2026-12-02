@@ -5,7 +5,7 @@
 // grew by more than a quarter and at least half a second is a regression;
 // any regression makes the exit status 1.
 //   coax/web/tool.sh coax/perf/compile-times.coax                 (from the repo root)
-//   coax/web/tool.sh coax/perf/compile-times.coax --app apps/openagents-cli/main.coax
+//   coax/web/tool.sh coax/perf/compile-times.coax --app apps/cli/main.coax
 //   coax/web/tool.sh coax/perf/compile-times.coax --write         (record a new baseline)
 //   --coax PATH   the compiler to time (default coax/bin/coax)
 //   --warm        keep the user's check cache (default: an empty one)
@@ -22,7 +22,7 @@
 
 CT_BASELINE :: "coax/perf/baseline.json";
 CT_APP_MAX :: 8;
-CT_APPS :: [4] string.["apps/metaverse-web/everglade.coax", "apps/metaverse-web/newland.coax", "apps/metaverse-web/myrealm.coax", "apps/openagents-cli/main.coax"];
+CT_APPS :: [4] string.["apps/metaverse-web/everglade.coax", "apps/metaverse-web/newland.coax", "apps/metaverse-web/myrealm.coax", "apps/cli/main.coax"];
 // The phases in pipeline order, the parts of check after it (indented in the
 // table), and total. Names match the --timings report's seconds and detail_seconds.
 CT_N :: 17;

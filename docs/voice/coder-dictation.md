@@ -109,8 +109,8 @@ Coder's terminal UI (`coder/tui/coder.sh`) has the same final-only dictation
 (GitHub #12668). Terminals don't reliably report when a key is released, so
 it is a toggle, not a hold.
 
-1. Build the CLI: `apps/openagents-cli/build.sh`. Coder runs
-   `apps/openagents-cli/build/openagents dictate --events` as a helper
+1. Build the CLI: `apps/cli/build.sh`. Coder runs
+   `apps/cli/build/openagents dictate --events` as a helper
    (`CODER_DICTATE` names another copy). The microphone and the model live in
    that helper, never in Coder.
 2. Turn dictation on: start Coder with `--dictation`, set

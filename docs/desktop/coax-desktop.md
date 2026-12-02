@@ -364,7 +364,7 @@ What we already have in Coax:
 - `apps/metaverse-web/ui.coax` and `font.coax`: the HUD components and the
   vector font. `chat-hud.coax` draws the old HUD conversation, composer and
   model chips.
-- The iOS app's Metal host (`apps/openagents-ios/OpenAgents/Platform/`), which
+- The iOS app's Metal host (`apps/ios/OpenAgents/Platform/`), which
   draws Coax output natively.
 
 ## The app

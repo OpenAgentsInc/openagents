@@ -40,7 +40,7 @@ The inventory below is checked against the audit worktree's base
 | Engine/session/transcript and approval integration | [`coax/lib/agent/engine/engine.coax`](../../../coax/lib/agent/engine/engine.coax), Claude/Codex/Cursor engine modules and `coax/lib/agent/session/` |
 | Existing hosted runner wire and account-chat shapes | [`proto/registry.json`](../../../proto/registry.json), `proto/coder/agent-managed-v1alpha1.json`, `account-chat-v1.json`, `chat-history-v1.json`, `coax/web/agent/runner-wire.coax` |
 | Shared Markdown, edit buffer, transcript/tool components | [`components/spec.md`](../../../components/spec.md), `components/core/markdown.coax`, `components/zeron/` |
-| Native account/services and optional signed OTA | [`coax/native/README.md`](../../../coax/native/README.md), `apps/shared/native/`, `apps/openagents-ios/` |
+| Native account/services and optional signed OTA | [`coax/native/README.md`](../../../coax/native/README.md), `apps/shared/native/`, `apps/ios/` |
 
 The current native starter README describes UIKit controls plus compiler-generated
 Coax in JavaScriptCore, with no WebView/DOM; the reuse inventory still contains

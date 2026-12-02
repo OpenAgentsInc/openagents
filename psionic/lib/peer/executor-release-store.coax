@@ -2,7 +2,7 @@
 // and Truthful Local Pylon/Settlement Dashboard Reader (Executor W6.3, #13928).
 //
 // Shared by:
-// - `apps/openagents-cli/executor.coax` (`openagents executor update|shadow|promote|rollback|status`)
+// - `apps/cli/executor.coax` (`openagents executor update|shadow|promote|rollback|status`)
 // - `apps/openagents-desktop/desktop-core.coax` (Desktop Updater + Settings > Pylon & Executor Network)
 // - `psionic/tools/executor-release-e2e.coax` (End-to-End verification)
 //

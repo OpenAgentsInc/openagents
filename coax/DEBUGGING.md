@@ -45,7 +45,7 @@ An E0400 "compile-time evaluation exceeded 100000 steps" is the compile's
 shared step budget: every `#run` and constant in the program draws on it, and
 each constant is evaluated once. A program whose tables need more (the
 secp256k1 generator table alone is about 63 million steps) declares its budget
-in its entry file, `#run_steps 250000000;`, as `apps/openagents-cli/main.coax`
+in its entry file, `#run_steps 250000000;`, as `apps/cli/main.coax`
 does; `--run-steps N` overrides it for one run. A library that builds such a
 table declares it too, for when it is checked alone (`coax check --library`,
 as `coax/lib/nostr/keys.coax` does); loaded, its declaration is ignored, and

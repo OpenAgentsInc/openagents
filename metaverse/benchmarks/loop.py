@@ -5,7 +5,7 @@ Stages, each timed for a clean run (fresh outputs and derived data) and a
 warm one (unchanged inputs, then one edited Coax unit):
 
 - coax: load, lex, parse, check, compile-time evaluation and C emission per
-  unit of apps/openagents-ios/generate.sh, from `coax c --timings`, with
+  unit of apps/ios/generate.sh, from `coax c --timings`, with
   generated C bytes and the compiler's peak resident memory;
 - C compilation of the generated units for the iOS Simulator;
 - the Xcode build (its own timing summary: script phase, C, Swift, link,
@@ -22,7 +22,7 @@ import argparse, json, os, platform, re, shutil, statistics, subprocess, sys, te
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-IOS = ROOT / "apps/openagents-ios"
+IOS = ROOT / "apps/ios"
 
 
 def run(cmd, **kw):

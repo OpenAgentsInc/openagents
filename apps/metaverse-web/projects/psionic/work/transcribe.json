@@ -30,7 +30,7 @@
       "size": "M",
       "labels": ["speech", "evaluation"],
       "body": "GitHub #12621. `openagents transcribe compare FILE|DIR... --models tiny.en,base.en [--device cpu|gpu] [--diffs]` runs both backends on the same ggml files and prints one row per file and model: WER against the reference, WER between the backends, timestamp drift, wall time and peak memory. `openagents transcribe corpus DIR` writes the generated clips (macOS `say`, the Gettysburg Address clean and with noise, a names sentence) and their references; whisper.cpp's public-domain jfk.wav joins them. WER is word edit distance after lowercasing and removing punctuation (`psionic/lib/whisper/score.coax`).",
-      "files": ["apps/openagents-cli/transcribe.coax", "apps/openagents-cli/transcribe-rules.coax", "psionic/lib/whisper/score.coax", "psionic/docs/transcribe.md"],
+      "files": ["apps/cli/transcribe.coax", "apps/cli/transcribe-rules.coax", "psionic/lib/whisper/score.coax", "psionic/docs/transcribe.md"],
       "acceptance": [
         "openagents transcribe compare prints, for each file and model, the WER and the time of Psionic and of whisper.cpp, and a total row per model.",
         "Psionic's WER is no more than 0.5 points above whisper.cpp's at the same size."
@@ -45,7 +45,7 @@
       "size": "M",
       "labels": ["speech", "audio"],
       "body": "GitHub #12615. `psionic/lib/whisper/wav.coax`: RIFF/WAVE PCM 16, float 32 and extensible, 1 to 8 channels averaged to mono, a typed refusal for each malformed chunk. A band-limited resampler from 8 to 48 kHz down to 16 kHz, shared with metaverse/voice.coax's. The CLI skips ffmpeg for WAV; ffmpeg stays only for compressed containers (Firm reason 6).",
-      "files": ["psionic/lib/whisper/wav.coax", "apps/openagents-cli/transcribe.coax"],
+      "files": ["psionic/lib/whisper/wav.coax", "apps/cli/transcribe.coax"],
       "status": "resolved",
       "acceptance": [
         "coax/bin/coax test psionic/lib/whisper/wav.coax --library passes, with every format and every truncation.",
@@ -147,7 +147,7 @@
       "size": "S",
       "labels": ["speech", "cli"],
       "body": "GitHub #12623. Add --backend psionic (psionic-whisper built from the checkout, the same cached ggml file). When Psionic wins on both WER and wall time for tiny.en and base.en in the compare harness, make it the default; whisper.cpp stays as the compare harness's reference and runs in transcribe only on --backend whispercpp. Read WAV directly. Done 2026-11-01: Psionic wins on time on both devices and on WER except one word on tiny.en on the GPU (6.15% against 6.08%), which the owner accepted.",
-      "files": ["apps/openagents-cli/transcribe.coax", "apps/openagents-cli/transcribe-rules.coax", "apps/openagents-cli/README.md", "psionic/docs/transcribe.md"],
+      "files": ["apps/cli/transcribe.coax", "apps/cli/transcribe-rules.coax", "apps/cli/README.md", "psionic/docs/transcribe.md"],
       "acceptance": [
         "openagents transcribe /opt/homebrew/share/whisper-cpp/jfk.wav --json prints \"backend\":\"psionic\" and the reference text.",
         "whisper-cli runs only in openagents transcribe compare or on --backend whispercpp."

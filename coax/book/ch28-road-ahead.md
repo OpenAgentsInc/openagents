@@ -47,7 +47,7 @@ queries expose CPU layouts as ordinary values and generate tables through `#run`
 
 Coax is also in use. The `metaverse/` folder of the OpenAgents repository
 holds the product Coax sources that the iOS app compiles and calls (see
-`apps/openagents-ios/README.md`): the
+`apps/ios/README.md`): the
 home screen (`home.coax`, which also uses generated protobuf codecs), the
 Grid world, the player controller, the animated cast, the camera, the
 lighting math shared with Metal, the wallet's payment rules, and the

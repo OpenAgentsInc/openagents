@@ -678,7 +678,7 @@
         21
       ],
       "source": [
-        "apps/openagents-cli/coder.coax",
+        "apps/cli/coder.coax",
         "coder/tui/coder.coax",
         "coder/tui/session.coax",
         "coder/tui/tests/smoke.py",
@@ -688,7 +688,7 @@
         "macos-arm64"
       ],
       "adopted_by": [
-        "apps/openagents-cli/coder.coax",
+        "apps/cli/coder.coax",
         "coder/tui/coder.coax"
       ]
     },

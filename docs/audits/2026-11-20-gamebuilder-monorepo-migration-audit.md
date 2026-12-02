@@ -8,7 +8,7 @@
 > **Related docs:** Complements [docs/desktop/2026-11-20-gamebuilder-3d-worlds-audit.md](../desktop/2026-11-20-gamebuilder-3d-worlds-audit.md) (which covers embedding `gamebuilder` CLI/MCP and 3D world panes inside OpenAgents Desktop) and [2026-11-20-codebase-bloat-and-refactor-audit.md](2026-11-20-codebase-bloat-and-refactor-audit.md) (especially `#13844` and `#13846`).
 
 > [!IMPORTANT]
-> **Owner Direction (2026-11-20) — One Desktop App, One Mobile App:** For the short term, there will be **no standalone apps** for GameBuilder, Everglade, or Metaverse Engine / AethyrForge. Everything folds into **`apps/openagents-desktop/`** (desktop) and **`apps/openagents-ios/`** (mobile), plus supporting surfaces (**`apps/openagents-web/`** and **`apps/openagents-cli/`**). This dramatically simplifies the migration: we drop `~/work/gamebuilder/host/` completely (no Xcode project, no standalone Swift/Metal/Linux shells, no separate bundle IDs) and retire `apps/everglade-desktop/`, `apps/everglade-mobile/`, and `apps/metaverse-engine-desktop/`.
+> **Owner Direction (2026-11-20) — One Desktop App, One Mobile App:** For the short term, there will be **no standalone apps** for GameBuilder, Everglade, or Metaverse Engine / AethyrForge. Everything folds into **`apps/openagents-desktop/`** (desktop) and **`apps/ios/`** (mobile), plus supporting surfaces (**`apps/openagents-web/`** and **`apps/cli/`**). This dramatically simplifies the migration: we drop `~/work/gamebuilder/host/` completely (no Xcode project, no standalone Swift/Metal/Linux shells, no separate bundle IDs) and retire `apps/everglade-desktop/`, `apps/everglade-mobile/`, and `apps/metaverse-engine-desktop/`.
 
 ---
 
@@ -19,7 +19,7 @@
 With two owner decisions on 2026-11-20 — **(1) open-source GameBuilder** and **(2) no standalone GameBuilder / Everglade / Metaverse Engine apps** — folding `~/work/gamebuilder` into `openagents` becomes dramatically cleaner:
 
 - **Do NOT migrate standalone native shells:** `~/work/gamebuilder/host/` (41 files, 3.48 MB: 16 Swift files, `Shaders.metal`, `Assets.xcassets`, `project.yml`, `GameBuilder.xcodeproj`, `host/linux/`, `host/panel/`, `host/page/`, `com.openagents.gamebuilder` bundle IDs) is **dropped outright**. Only GameBuilder's Coax domain logic (`core/`, `shared/`), CLI/MCP (`cli/`), tests, tools, and web/API surfaces move into a domain package **`gamebuilder/`** (just like `everglade/`, `coder/`, `metaverse-engine/`, `pay/`, `rules/`).
-- **Collapse `apps/` from 8 app directories to 4 + `shared/`:** Retire `apps/everglade-desktop/` (47 files, 1.37 MB), `apps/everglade-mobile/` (35 files, 0.46 MB), and `apps/metaverse-engine-desktop/` (117 files, 0.92 MB). Everything lives in `apps/openagents-desktop/`, `apps/openagents-ios/`, `apps/openagents-web/`, and `apps/openagents-cli/` (plus `apps/shared/`).
+- **Collapse `apps/` from 8 app directories to 4 + `shared/`:** Retire `apps/everglade-desktop/` (47 files, 1.37 MB), `apps/everglade-mobile/` (35 files, 0.46 MB), and `apps/metaverse-engine-desktop/` (117 files, 0.92 MB). Everything lives in `apps/openagents-desktop/`, `apps/ios/`, `apps/openagents-web/`, and `apps/cli/` (plus `apps/shared/`).
 - **Direct unblock for `#13846` & `components/zeron/`:** Those three standalone desktop/mobile shells were major callers of `apps/openagents-web/old/`, `everglade/legacy/`, and legacy `components/zeron/` chat bridges (`Workshop.swift`). Retiring them eliminates a large chunk of cross-repo coupling in one stroke.
 - **Solve asset bloat in one migration (`#13844` + GameBuilder assets):** Instead of committing `village.pack` (1.84 MB) and `scrappers.gbm` (1.87 MB) into git, introduce one unified content-addressed asset pipeline (`gs://openagentsgemini-assets` + `~/.openagents/assets/sha256/` + `coax/web/tool.sh assets-sync`) covering GameBuilder assets, `openagents` realm `.pack`/`.pack.gz` bundles (358 MB), and large `psionic/fixtures/` (235 MB) — **net ~-575 MB** working-tree reduction.
 
@@ -59,27 +59,27 @@ Because there is **no standalone GameBuilder desktop/mobile app**, placing GameB
 
 - `gamebuilder/core/` — Editor state, command table (`commands.coax`), play loop, lobby, Decide, MCP server (`mcp.coax`), sync, publish, world logic.
 - `gamebuilder/shared/` — `buildings.coax`, `game-types.coax`, `kinds.coax`, `loop.coax`, `plays.coax`.
-- `gamebuilder/cli/` — `gamebuilder` CLI entrypoint (installed to `~/.openagents/bin/gamebuilder` or exposed via `apps/openagents-cli/` as `openagents gamebuilder ...`).
+- `gamebuilder/cli/` — `gamebuilder` CLI entrypoint (installed to `~/.openagents/bin/gamebuilder` or exposed via `apps/cli/` as `openagents gamebuilder ...`).
 - `gamebuilder/web/` & `gamebuilder/deploy/api/` — `gamebuilder.org` web surface and Cloud Run deploy wrapper (until converged into `apps/openagents-web/` and `coax/web/api/`).
 - `gamebuilder/tools/` & `gamebuilder/tests/` — Coax checks, command goldens, player tests.
 - `gamebuilder/INVARIANTS.md` — Distilled from `~/work/gamebuilder/AGENTS.md` and indexed in root `INVARIANTS.md` (following `#13845`).
 - `docs/gamebuilder/` — Engineering docs.
 
-**What `apps/openagents-desktop/` and `apps/openagents-ios/` consume from `gamebuilder/`:**
+**What `apps/openagents-desktop/` and `apps/ios/` consume from `gamebuilder/`:**
 - Desktop (`apps/openagents-desktop/`) runs `~/.openagents/bin/gamebuilder` (CLI + MCP) in agent chats and renders live 3D worlds/levels in the shared `components/app/pane.coax` side pane or full screen using `metaverse-engine/host/apple/PageHost.m` and `gamebuilder/core/` (per [docs/desktop/2026-11-20-gamebuilder-3d-worlds-audit.md](../desktop/2026-11-20-gamebuilder-3d-worlds-audit.md)).
-- Mobile (`apps/openagents-ios/`) links `gamebuilder/core/` + `metaverse-engine/` directly into the single `com.openagents.app` iOS app — no separate `com.openagents.gamebuilder` Xcode target or TestFlight binary to ship.
+- Mobile (`apps/ios/`) links `gamebuilder/core/` + `metaverse-engine/` directly into the single `com.openagents.app` iOS app — no separate `com.openagents.gamebuilder` Xcode target or TestFlight binary to ship.
 
 ### D3. Collapse `apps/` from 8 App Directories to 4 + `shared/`
 
 | Directory | Status | Role |
 | --- | --- | --- |
 | `apps/openagents-desktop/` | **Keep (Canonical Desktop)** | Single macOS/Linux desktop app: chat/agents, GameBuilder 3D creation/editing, Everglade / Metaverse realms, Metaverse Engine tools |
-| `apps/openagents-ios/` | **Keep (Canonical Mobile)** | Single iOS/iPadOS app (`com.openagents.app`): chat, GameBuilder 3D creation/editing, Everglade / Metaverse realms |
+| `apps/ios/` | **Keep (Canonical Mobile)** | Single iOS/iPadOS app (`com.openagents.app`): chat, GameBuilder 3D creation/editing, Everglade / Metaverse realms |
 | `apps/openagents-web/` | **Keep (Canonical Web)** | `openagents.com` (+ `/create-world` superseded by `gamebuilder/web/`, retiring `worldbuilder*` and `realms/create-world/`) |
-| `apps/openagents-cli/` | **Keep (Canonical CLI)** | `openagents` CLI (`~/.openagents/bin/openagents`) + `gamebuilder` CLI/MCP (`~/.openagents/bin/gamebuilder` or subcommand) |
+| `apps/cli/` | **Keep (Canonical CLI)** | `openagents` CLI (`~/.openagents/bin/openagents`) + `gamebuilder` CLI/MCP (`~/.openagents/bin/gamebuilder` or subcommand) |
 | `apps/shared/` | **Keep (Shared Host Glue)** | Shared Apple/Linux host bindings (`AppAuth.swift`, `ui-host.m`, `NativeChrome.swift`, Linux host) |
 | `apps/everglade-desktop/` | **Retire** (47 files, 1.37 MB) | Superseded by `apps/openagents-desktop/`; removes `Workshop.swift` coupling to legacy `zeron/` and `apps/openagents-web/old/` |
-| `apps/everglade-mobile/` | **Retire** (35 files, 0.46 MB) | Superseded by `apps/openagents-ios/`; removes `apps/openagents-web/old/` coupling |
+| `apps/everglade-mobile/` | **Retire** (35 files, 0.46 MB) | Superseded by `apps/ios/`; removes `apps/openagents-web/old/` coupling |
 | `apps/metaverse-engine-desktop/` | **Retire** (117 files, 0.92 MB) | Superseded by `apps/openagents-desktop/`; removes `everglade/legacy/v1/` and `old/v1/` coupling + 2 `layer-context` allowlist entries |
 
 **Bonus impact on existing issues:** Retiring `everglade-desktop`, `everglade-mobile`, and `metaverse-engine-desktop` removes a large portion of the external references blocking `#13846` (`apps/openagents-web/old/` and `everglade/legacy/`), removes 2 entries from `metaverse-engine/layer-allowlist.txt` (`apps/metaverse-engine-desktop/scene-policy.coax` and `chat.coax`), and removes the last desktop blocker on retiring `components/zeron/` (`#13847`).
@@ -89,7 +89,7 @@ Because there is **no standalone GameBuilder desktop/mobile app**, placing GameB
   ```text
   gamebuilder folders: gamebuilder/ may load: engine protocol coder chat nostr toolchain zeron-kit splice
   ```
-  and allow `apps/openagents-desktop/` (`coder` context) and `apps/openagents-ios/` to load `gamebuilder`, keeping `layer-check` at **0 new allowlist entries**.
+  and allow `apps/openagents-desktop/` (`coder` context) and `apps/ios/` to load `gamebuilder`, keeping `layer-check` at **0 new allowlist entries**.
 - **JSON libraries clarified (no unnecessary rewrite):** `openagents` has two intentionally distinct JSON libraries:
   - `coax/lib/encoding/json.coax` (extracted in `#13843`) — zero-alloc RFC 8259 streaming pull parser/writer for `#authority`, wire admission, and Nostr.
   - `coax/lib/json/json.coax` (`#module "coax.json"`, 740 LOC, loaded 14× by GameBuilder) — caller-array tree/DOM reader/writer for tools.
@@ -170,11 +170,11 @@ Solve **all** large binary assets across `gamebuilder/`, `apps/openagents-web/re
 - [ ] Rewrite all `vendor/openagents/` paths to repo-relative paths (`../coax/...`, `../metaverse-engine/...`, etc.).
 - [ ] Add `gamebuilder` bounded context to `contexts.txt`; verify `coax/web/tool.sh layer-check` passes with 0 new allowlist entries.
 - [ ] Tag/port remaining non-Coax scripts so `coax/web/tool.sh tools-check` passes with 0 new `tools-port.txt` entries.
-- [ ] Register `gamebuilder/` Coax suites in `coax/web/suites.coax` and build `~/.openagents/bin/gamebuilder` from `apps/openagents-cli/build.sh` (or expose `openagents gamebuilder` + symlink).
+- [ ] Register `gamebuilder/` Coax suites in `coax/web/suites.coax` and build `~/.openagents/bin/gamebuilder` from `apps/cli/build.sh` (or expose `openagents gamebuilder` + symlink).
 - [ ] Verify `gamebuilder/scripts/check.sh` (all Coax checks + command goldens), CLI/MCP (`gamebuilder mcp`), and `gamebuilder/web/` build (if kept).
 
 ### Phase 3 — Embed in OpenAgents Desktop/iOS & Retire Standalone Shells (Weeks 2–3)
-- [ ] Wire `gamebuilder` CLI/MCP + live 3D world side pane into `apps/openagents-desktop/` (per [docs/desktop/2026-11-20-gamebuilder-3d-worlds-audit.md](../desktop/2026-11-20-gamebuilder-3d-worlds-audit.md)) and 3D world creation/play into `apps/openagents-ios/`.
+- [ ] Wire `gamebuilder` CLI/MCP + live 3D world side pane into `apps/openagents-desktop/` (per [docs/desktop/2026-11-20-gamebuilder-3d-worlds-audit.md](../desktop/2026-11-20-gamebuilder-3d-worlds-audit.md)) and 3D world creation/play into `apps/ios/`.
 - [ ] Retire `apps/everglade-desktop/`, `apps/everglade-mobile/`, and `apps/metaverse-engine-desktop/` (unblocking `#13846` and `#13847`).
 - [ ] Move the 10 `tools/splicebots-*` campaign files into `metaverse/splice-bots/` (or archive), converge `gamebuilder/deploy/api/` into `coax/web/api/`, and retire `apps/openagents-web/worldbuilder*` + `realms/create-world/`.
 
@@ -192,6 +192,6 @@ Solve **all** large binary assets across `gamebuilder/`, `apps/openagents-web/re
    - **If `gamebuilder.org` redirects to `openagents.com` (or becomes a thin landing/download page):** We skip migrating `web/` entirely (**-4.57 MB, -62 files, -12.8k LOC** of duplicate web shell).
    - **If `gamebuilder.org` stays live:** Serve `coax/web/` directly without copying `web/host/` and move `ghost-data` out of base64 `.coax` into `assets/registry/collections/gamebuilder.lock.json`.
 3. **`deploy/api/` Is Just a 10-Line Wrapper Around `gamebuilder serve`:** `deploy/api/run.sh` runs `gamebuilder serve --accounts "$GB_ACCOUNTS" --origin "$GB_ORIGIN" --port 8811` behind `socat` — there is no separate Postgres schema or C backend. In the monorepo, `deploy/api/deploy.sh` no longer needs its two-repo staging dance (`gamebuilder/` + `openagents-gamebuilder/` at `openagents.lock`); it just builds the `gamebuilder` CLI from `openagents` `main` (and can be retired completely once Desktop/iOS talk directly to `coax/web/api/`).
-4. **One CLI Build/Install Path (`apps/openagents-cli/build.sh`):** Instead of maintaining a separate CLI build/install pipeline for GameBuilder, have `apps/openagents-cli/build.sh` build both `~/.openagents/bin/openagents` and `~/.openagents/bin/gamebuilder` (or expose `openagents gamebuilder` with a `gamebuilder` symlink) so developers and `apps/openagents-desktop/install.sh` keep one binary install step.
+4. **One CLI Build/Install Path (`apps/cli/build.sh`):** Instead of maintaining a separate CLI build/install pipeline for GameBuilder, have `apps/cli/build.sh` build both `~/.openagents/bin/openagents` and `~/.openagents/bin/gamebuilder` (or expose `openagents gamebuilder` with a `gamebuilder` symlink) so developers and `apps/openagents-desktop/install.sh` keep one binary install step.
 5. **Fold `tools/splicebots-*` (10 files) into `metaverse/splice-bots/`:** `openagents` already owns `metaverse/splice-bots/` (201 files, 5.84 MB) and `apps/openagents-web/realms/splice-bots/`. Keeping GameBuilder's 10 `splicebots-*` porting-campaign files inside `metaverse/splice-bots/` (or archiving them if the port is finished) avoids splitting SpliceBots across two top-level directories.
 6. **Keep Both JSON Libraries With Documented Roles:** `coax/lib/encoding/json.coax` (pull parser for `#authority` / wire) and `coax/lib/json/json.coax` (`#module "coax.json"`, tree DOM for tools) serve complementary roles — no need to churn GameBuilder's 14 callers.

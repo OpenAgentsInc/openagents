@@ -12,7 +12,7 @@ Trees read:
 PIN is 78 commits **ahead** of MAIN's checkout, not behind it. Every file this
 audit relies on (`coax/lib/agent/claude/`, `coax/lib/agent/engine/claude.coax`,
 `coax/lib/agent/world/`, `metaverse-engine/agent/`, `metaverse-engine/editor/`,
-`metaverse-engine/host/apple/page-host.h`, `apps/openagents-cli/commands.coax`)
+`metaverse-engine/host/apple/page-host.h`, `apps/cli/commands.coax`)
 is byte-identical in both (`diff -q`). Paths below without a repo prefix are in
 openagents and valid in PIN, so GameBuilder can `#load` them through
 `vendor/openagents` today.
@@ -78,7 +78,7 @@ time. Confidence: fairly high, not certain.
 
 Why not certain: by the calendar, "yesterday" (2026-11-15) also holds the
 #13620 work, which added native task activity and permission controls to the
-old iOS app (`6bc7933b1b`, 18:12, adding `apps/openagents-ios/home/native-task.coax`
+old iOS app (`6bc7933b1b`, 18:12, adding `apps/ios/home/native-task.coax`
 and `apps/shared/chat-task-app.coax`). But `269227265a` (23:42) deleted the old
 iOS system and moved `home/` to `apps/openagents-desktop/home/`, so the #13645
 code is what the iOS app runs now.
@@ -89,7 +89,7 @@ The commits:
 | --- | --- | --- |
 | `e9ce28a566` | 11-16 00:01 | Native services: `apps/shared/native/AppHTTP.swift`, `AppAccount.swift`, `AppDevice.swift`, `AppEffects.swift`, `AppWake.swift` |
 | `19c6ce7f15` | 00:09 | The shared app core: `apps/shared/app/core/{core,dispatch,effects,host,state,task-client,url-policy}.coax` |
-| `c68e4ca90d` | 00:14 | The core running in the iOS app: `apps/openagents-ios/AppCore.swift`, `core-host.c`, `core-host.h` |
+| `c68e4ca90d` | 00:14 | The core running in the iOS app: `apps/ios/AppCore.swift`, `core-host.c`, `core-host.h` |
 | `e071d30f00` | 00:19 | The chat page: `apps/shared/app/view/page.coax` |
 | `bbb7e59d0c` | 01:23 | Pairing a phone with a computer: `apps/shared/app/device/seal.coax` |
 | `d567ece12e` | 01:41 | A conversation on a paired computer: `apps/shared/app/device/lane.coax` |
@@ -263,9 +263,9 @@ record of text, thinking, tool calls and results (lines 1-25). Entry points:
   still open. How the `openagents-environment` binary gets installed I could
   not find; that it is this code is an inference from matching verbs.
 
-### 4.3 `apps/openagents-ios`
+### 4.3 `apps/ios`
 
-Section 2. Thin wrappers around `apps/shared/app/` (`apps/openagents-ios/app.coax:13-19`,
+Section 2. Thin wrappers around `apps/shared/app/` (`apps/ios/app.coax:13-19`,
 `AppCore.swift:22`). Tests: Coax checks for the core and the device lane, and
 scripted cases with fakes under `apps/shared/app/cases/`.
 
@@ -292,7 +292,7 @@ Three generations live side by side.
   `apps/shared/app/usage/*`, `apps/shared/native/AppProvider.swift`. It reads
   usage and starts Claude Code's own login flow on the chosen computer.
 
-### 4.5 `apps/openagents-cli`
+### 4.5 `apps/cli`
 
 - `coder.coax`: `openagents coder` execs Coder (lines 1-11).
 - `chat.coax`: account chat over signed HTTP; never runs a model (lines 1-2).
@@ -379,7 +379,7 @@ I found no method there that pushes an edit in; that would go through
 Apple host exposes it as `drive:` (`page-host.h:77-79`). Useful later for an
 agent that play-tests a level.
 
-**Command-line and MCP.** `apps/openagents-cli/commands.coax:740-763` lists
+**Command-line and MCP.** `apps/cli/commands.coax:740-763` lists
 `world-place`, `world-move`, `world-turn`, `world-set`, `world-remove`,
 `world-undo`, `world-redo`, `world-apply FILE.jsonl` and more, against
 `/api/worlds/ID`. `openagents mcp` exposes the same table to Claude Code
@@ -490,7 +490,7 @@ Every OpenAgents app that spawns `claude` is unsandboxed (sections 4.1, 4.4).
 **C. Claude Code drives the app: GameBuilder as an MCP server.**
 
 - The user runs `claude` in a terminal with `claude mcp add gamebuilder -- gamebuilder-mcp`.
-  The helper is a stdio MCP server, modelled on `apps/openagents-cli/mcp.coax`,
+  The helper is a stdio MCP server, modelled on `apps/cli/mcp.coax`,
   and relays tool calls to the running app over loopback, with the app
   connecting out.
 - No chat panel in the app at first: the terminal is the chat. Smallest amount

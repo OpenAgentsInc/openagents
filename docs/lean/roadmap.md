@@ -51,7 +51,7 @@ As verified on 2026-11-21, `elan`, `lean`, and `lake` are not installed on this 
 - `coax/lib/lean/tests/fake-lsp.coax` (Tier 1 scripted mock-LSP harness)
 - `coder/tui/lean-run.coax` (add `serve`, `check`, `goal`, `try`, `hover`, `def`, `search`, `status`, `evict`)
 - `coder/tui/lean-run-mcp.coax` (stdio JSON-RPC 2.0 MCP server following `coder/tui/oasim-mcp.coax`)
-- `apps/openagents-cli/mcp.coax` (add `--domains lean` alongside `realm`, `device`, `executor`)
+- `apps/cli/mcp.coax` (add `--domains lean` alongside `realm`, `device`, `executor`)
 - `coder/tui/claudeworker.coax` (expose `lean-run mcp` in `--mcp-config` when Experimental features are on and `lean` is installed)
 
 ### Done Criteria

@@ -660,7 +660,7 @@
     {
      "from": "helper",
      "to": "agent",
-     "line": "{\"id\":17,\"ok\":false,\"code\":\"contested\",\"why\":\"apps/openagents-ios/dev.sh is using it\"}"
+     "line": "{\"id\":17,\"ok\":false,\"code\":\"contested\",\"why\":\"apps/ios/dev.sh is using it\"}"
     },
     {
      "from": "app",

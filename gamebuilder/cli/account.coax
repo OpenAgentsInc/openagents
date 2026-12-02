@@ -35,7 +35,7 @@
 #load "../../coax/lib/sys/tool.coax";
 #load "../../coax/lib/sys/fs.coax";
 #load "../../coax/lib/sys/proc.coax";
-#load "../../apps/openagents-cli/account_rules.coax";
+#load "../../apps/cli/account_rules.coax";
 
 cxcli_now_s :: () -> int #foreign #effects(all);
 cxcli_mkdir_private :: (path: [] u8) -> int #foreign #effects(all);

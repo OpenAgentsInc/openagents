@@ -85,7 +85,7 @@ describe("Path-Scope Policy Evaluator (src/shared/path-scope-policy.ts)", () => 
     expect(normalizeRepoRelativePath("./")).toBeNull()
     expect(normalizeRepoRelativePath("..")).toBeNull()
     expect(normalizeRepoRelativePath("../etc/passwd")).toBeNull()
-    expect(normalizeRepoRelativePath("psionic/../apps/openagents-ios/Foo.swift")).toBeNull()
+    expect(normalizeRepoRelativePath("psionic/../apps/ios/Foo.swift")).toBeNull()
     expect(normalizeRepoRelativePath("psionic/lib/..")).toBeNull()
     expect(normalizeRepoRelativePath("/etc/passwd")).toBeNull()
     expect(normalizeRepoRelativePath(" /psionic/a.coax")).toBeNull()
@@ -139,7 +139,7 @@ describe("Path-Scope Policy Evaluator (src/shared/path-scope-policy.ts)", () => 
     const fail = evaluatePathScopePolicy(
       [
         "psionic/lib/ir/sym.coax",
-        "apps/openagents-ios/Foo.swift",
+        "apps/ios/Foo.swift",
         "README.md",
         "psionic/../apps/secret.swift"
       ],
@@ -148,7 +148,7 @@ describe("Path-Scope Policy Evaluator (src/shared/path-scope-policy.ts)", () => 
     expect(fail.ok).toBe(false)
     expect(fail.violations).toEqual([
       {
-        file: "apps/openagents-ios/Foo.swift",
+        file: "apps/ios/Foo.swift",
         reason: "forbidden_glob",
         matchedGlob: "apps/**"
       },
@@ -161,7 +161,7 @@ describe("Path-Scope Policy Evaluator (src/shared/path-scope-policy.ts)", () => 
         reason: "invalid_path"
       }
     ])
-    expect(fail.summary).toContain("apps/openagents-ios/Foo.swift")
+    expect(fail.summary).toContain("apps/ios/Foo.swift")
     expect(fail.summary).toContain("README.md")
     expect(fail.summary).toContain("psionic/../apps/secret.swift")
 
@@ -182,7 +182,7 @@ describe("Path-Scope Policy Evaluator (src/shared/path-scope-policy.ts)", () => 
     expect(hasActivePathScopePolicy({ allowedPathGlobs: ["  "], forbiddenPathGlobs: [] })).toBe(false)
     expect(hasActivePathScopePolicy(PSIONIC_POLICY)).toBe(true)
 
-    const emptyOk = evaluatePathScopePolicy(["README.md", "apps/openagents-ios/Foo.swift"], {})
+    const emptyOk = evaluatePathScopePolicy(["README.md", "apps/ios/Foo.swift"], {})
     expect(emptyOk.ok).toBe(true)
     expect(emptyOk.violations).toEqual([])
 
@@ -317,7 +317,7 @@ describe("GitHubPrService Commit Status Publisher & Pre-Merge Path-Scope Policy"
           return makeJsonResponse([
             {
               filename: "psionic/moved.coax",
-              previous_filename: "apps/openagents-ios/Old.swift",
+              previous_filename: "apps/ios/Old.swift",
               status: "renamed"
             }
           ])
@@ -336,7 +336,7 @@ describe("GitHubPrService Commit Status Publisher & Pre-Merge Path-Scope Policy"
       ])
       expect(files).toHaveLength(202)
       expect(files).toContain("psionic/moved.coax")
-      expect(files).toContain("apps/openagents-ios/Old.swift")
+      expect(files).toContain("apps/ios/Old.swift")
     })
   )
 
@@ -351,7 +351,7 @@ describe("GitHubPrService Commit Status Publisher & Pre-Merge Path-Scope Policy"
           if (url.endsWith("/pulls/77/files?per_page=100")) {
             return makeJsonResponse([
               { filename: "psionic/lib/ir/sym.coax" },
-              { filename: "apps/openagents-ios/Foo.swift" }
+              { filename: "apps/ios/Foo.swift" }
             ])
           }
           throw new Error(`Unexpected GitHub call: ${method} ${url}`)
@@ -376,7 +376,7 @@ describe("GitHubPrService Commit Status Publisher & Pre-Merge Path-Scope Policy"
           expect(err).toBeInstanceOf(GitHubPrError)
           expect(err.status).toBe(403)
           expect(err.code).toBe("forbidden")
-          expect(err.message).toContain("apps/openagents-ios/Foo.swift")
+          expect(err.message).toContain("apps/ios/Foo.swift")
         }
       }
 

@@ -1,6 +1,6 @@
 # The Spark wallet in the iOS app, with Coax
 
-`apps/openagents-ios` is a Swift and UIKit shell around Coax. Its home
+`apps/ios` is a Swift and UIKit shell around Coax. Its home
 (`metaverse/home.coax`) compiles to C11 and a header in an Xcode build
 phase. Swift calls the `#export_c` procedures, and Coax calls back through
 scalar `#foreign` hooks (`host_load`, `host_dot`, `host_output_byte`, …)
@@ -157,7 +157,7 @@ module yet. When it lands:
 
 ## Build and packaging
 
-- **Package.** Add `breez-sdk-spark-swift` to `apps/openagents-ios/project.yml`
+- **Package.** Add `breez-sdk-spark-swift` to `apps/ios/project.yml`
   under `packages`, at an exact version. Commit `Package.resolved`, which
   records the xcframework checksum. Bump it by hand, reading the release
   notes, the way Bitcoin Core treats its dependencies.

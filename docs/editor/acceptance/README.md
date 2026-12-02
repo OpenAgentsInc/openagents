@@ -35,7 +35,7 @@ not hold.
    ```
 
    The first steps use the command line, so build it too:
-   `apps/openagents-cli/build.sh`.
+   `apps/cli/build.sh`.
 
 2. Start from an empty world: stop the server and start it again. The world
    is kept in the local API's Postgres, which each start makes new, so a

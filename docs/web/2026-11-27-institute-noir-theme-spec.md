@@ -2,7 +2,7 @@
 
 **Status:** Specification (`2026-11-27`). Ready for implementation.  
 **Canonical Name:** **Institute Noir** (`institute-noir` / `UISKIN_INSTITUTE_NOIR`)  
-**Default Scope:** Site-wide default across `openagents.com` (`/`, `/login`, `/onboarding`, `/chat`, `/settings/*`, `/r/*`, `/referrals`, `/components`, `/books`), plus first-class `UiSkin` parity for OpenAgents Desktop (`apps/openagents-desktop/`) and OpenAgents iOS (`apps/openagents-ios/`).  
+**Default Scope:** Site-wide default across `openagents.com` (`/`, `/login`, `/onboarding`, `/chat`, `/settings/*`, `/r/*`, `/referrals`, `/components`, `/books`), plus first-class `UiSkin` parity for OpenAgents Desktop (`apps/openagents-desktop/`) and OpenAgents iOS (`apps/ios/`).  
 **Visual Reference:** [`kitlangton/effect-institute`](https://github.com/kitlangton/effect-institute) (MIT License; audited at commit `89878a9`).
 
 ---
@@ -249,7 +249,7 @@ Exact `Theme` (`components/skin/zeron.coax`) field mapping for `institute_noir()
 | Radii (`cmp.radius`, `app.row_radius`, `app.sheet_radius`, `set.card_radius`, `set.button_radius`, `md.block_radius`, `md.code_radius`) | `0.0f32` | Zero-radius architectural geometry |
 
 - **Desktop (`apps/openagents-desktop/page/customize.coax` & `page/skin.coax`):** Add `CP_SKIN_INSTITUTE_NOIR` (`"Institute Noir"`: *"Pure-black architectural monospace — sharp hairlines, warm ink, emerald state."*). Optionally bundle `CommitMono-Variable.ttf` alongside Geist/DM Sans in `components/fonts/`.
-- **iOS (`apps/openagents-ios/Sources/`):** Align `OATheme` constants with Institute Noir (`background/surface = #000000`, `elevated = #141414`, `border = #222222`, `textPrimary = #F1EFE8`, `textSecondary = white 50%`, `statusReady = #34D399`, `statusError = #EF4444`, `statusRunning = #3B82F6`, monospace font option via `Commit Mono`).
+- **iOS (`apps/ios/Sources/`):** Align `OATheme` constants with Institute Noir (`background/surface = #000000`, `elevated = #141414`, `border = #222222`, `textPrimary = #F1EFE8`, `textSecondary = white 50%`, `statusReady = #34D399`, `statusError = #EF4444`, `statusRunning = #3B82F6`, monospace font option via `Commit Mono`).
 
 ---
 
@@ -312,7 +312,7 @@ When harvesting any code, shaders, fonts, or patterns into `components/`:
 ### Phase 4 — Cross-Platform Parity (Desktop, iOS & `/components`)
 - Add `Institute Noir` to `/components` and `/components-gpu` skin gallery (`components/gallery/`).
 - Register `CP_SKIN_INSTITUTE_NOIR` in `apps/openagents-desktop/page/customize.coax` and `apps/openagents-desktop/page/skin.coax`.
-- Align `apps/openagents-ios/Sources/` `OATheme` tokens (`#000000`, `#222222`, `#f1efe8`, `#34d399`, `#ef4444`, `#3b82f6`) and sharp border rhythm.
+- Align `apps/ios/Sources/` `OATheme` tokens (`#000000`, `#222222`, `#f1efe8`, `#34d399`, `#ef4444`, `#3b82f6`) and sharp border rhythm.
 
 ### Phase 5 — Harvested Signature Effects
 - Port `PulsingDotGrid` (empty states on `/`, `/login`, `/onboarding`, empty `/chat`).

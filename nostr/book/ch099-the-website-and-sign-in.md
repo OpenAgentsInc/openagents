@@ -40,8 +40,8 @@ and `openagents login` joins a computer's key to an account.
 | [auth-policy.coax](../../coax/web/api/auth-policy.coax) | `ap_credentials`, `ap_admit`, `ap_limited_admit`, `ap_session` | The decisions `auth.c` asks for: one credential, a route's rule, an email session's limits, a session's clocks (`#authority`) |
 | [0146_auth_login.sql](../../coax/web/api/migrations/0146_auth_login.sql) | `auth.nostr_challenge`, `auth.nostr_spend` | The challenge row, and spending a challenge and an event ID together |
 | `login.coax`, `key.js` | `lg_key`, `lg_signed`; `sign` | The `/login` page's key login, and the page JavaScript that asks the NIP-07 extension to sign |
-| [account.coax](../../apps/openagents-cli/account.coax) | `acct_call`, `cli_login`, `cli_logout` | The CLI: every request signed with `n98s_header`, and the device login |
-| [account_rules.coax](../../apps/openagents-cli/account_rules.coax) | `ar_machine`, `ar_link`, `ar_poll`, `ar_logout` | The CLI's decisions: the machine name it sends, the link it prints, when it stops polling, what logout may forget (`#authority`) |
+| [account.coax](../../apps/cli/account.coax) | `acct_call`, `cli_login`, `cli_logout` | The CLI: every request signed with `n98s_header`, and the device login |
+| [account_rules.coax](../../apps/cli/account_rules.coax) | `ar_machine`, `ar_link`, `ar_poll`, `ar_logout` | The CLI's decisions: the machine name it sends, the link it prints, when it stops polling, what logout may forget (`#authority`) |
 | [agents.c](../../coax/web/api/agents.c) | `device` | The API's `/api/auth/device/` routes |
 | [agent-policy.coax](../../coax/web/api/agent-policy.coax) | `ag_link` | Whether a logged-in person may link a new key (`#authority`) |
 | [0098_cli_callers.sql](../../coax/web/api/migrations/0098_cli_callers.sql), [0147_auth_agents.sql](../../coax/web/api/migrations/0147_auth_agents.sql) | `auth.device_start`, `auth.device_poll`, `auth.device_look`; `auth.device_link` | The device request's table and its rules |
@@ -372,7 +372,7 @@ The client. `sign` makes a header the way the CLI's `acct_call` does:
 #load "../../coax/web/api/nip98.coax";
 #load "../../coax/web/api/auth-policy.coax";
 #load "../../coax/web/api/agent-policy.coax";
-#load "../../apps/openagents-cli/account_rules.coax";
+#load "../../apps/cli/account_rules.coax";
 #import "Basic";
 
 ORIGIN :: "https://openagents.com";

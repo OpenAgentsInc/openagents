@@ -91,7 +91,7 @@ iOS, Linux, Android and the terminal. Targets are `testId`s. `tree`,
 | `prefer` | URL flags: `?clock=`, `?variant=`, `?phone`, `?golden`, reduced motion |
 | `perf` | `perf.ts`, `frametime.ts`, `coaxial.takeFrameTrace()`, `takePassTimes()`; the strongest of the set |
 
-The MCP server in `apps/openagents-cli/mcp.coax` exposes realm commands
+The MCP server in `apps/cli/mcp.coax` exposes realm commands
 (`realm_shot`, `realm_look`) but not UI driving. Mac and iOS have no
 driver at all.
 

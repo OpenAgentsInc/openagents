@@ -13,10 +13,10 @@ the #13444 comments.
 | Issue | #13435, "Command rows carry an effect kind and an approval rule": add an effect kind and an approval rule to every `REALM_COMMANDS` row, build CLI help and MCP descriptions from them, and add a check |
 | Tree | `4fe15b46a0^`, the commit before the issue's fix, in a scratch worktree. Nothing from the runs was committed |
 | Why this issue | It is real and wide (three files, 37 rows), the RLM coder failed on it three times (#13444), and its fix on main is a reference to grade against |
-| Task text | The issue's title and body, then: "Do the issue in this checkout. The check is `coax/bin/coax test apps/openagents-cli/commands.coax`: it must pass when you finish. Do not commit." |
+| Task text | The issue's title and body, then: "Do the issue in this checkout. The check is `coax/bin/coax test apps/cli/commands.coax`: it must pass when you finish. Do not commit." |
 | Model | `gemini-4-carbon` on Vertex at low thinking, every call |
 | Driver | `coder/tui/mcworker.coax`, one message a run, no approval gate |
-| Graded by | The task's check, `coax test apps/openagents-cli/main.coax` (the CLI's whole unit, 1,593 checks before), and the issue's four requirements read against the diff |
+| Graded by | The task's check, `coax test apps/cli/main.coax` (the CLI's whole unit, 1,593 checks before), and the issue's four requirements read against the diff |
 
 ## Runs
 

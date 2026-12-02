@@ -11,7 +11,7 @@ Documentation and product/architecture specs for **OpenAgents Cloud Voice** — 
 ## Related Internal Docs
 
 - [../protocol/dictation-stream-v1.md](../protocol/dictation-stream-v1.md) — Local speech-to-text dictation stream protocol (distinct from Cloud Voice; dictation remains local/fast for text insertion).
-- [../REPO-MAP.md](../REPO-MAP.md) — Repository layout across `web/`, `apps/desktop/`, `apps/openagents-ios/`, `apps/openagents-android/`, and `apps/openagents-cli/`.
+- [../REPO-MAP.md](../REPO-MAP.md) — Repository layout across `web/`, `apps/desktop/`, `apps/ios/`, `apps/android/`, and `apps/cli/`.
 
 ## Primary External Links
 

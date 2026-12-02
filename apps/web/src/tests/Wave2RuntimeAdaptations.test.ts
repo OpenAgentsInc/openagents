@@ -606,7 +606,7 @@ describe("Wave 2 OpenCode v2 + Gemini 4 Neon runtime adaptations", () => {
       {
         name: "ios-signing",
         path: "/repo/.agents/rules/ios-signing.md",
-        description: "Apply only when touching apps/openagents-ios signing",
+        description: "Apply only when touching apps/ios signing",
         body: "Long iOS provisioning profile instructions ".repeat(80),
         alwaysApply: false
       }

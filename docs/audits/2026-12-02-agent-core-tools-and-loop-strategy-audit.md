@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-02  
 **Baseline Commit:** `9c9eea2d06` (`origin/main`)  
-**Runtime Spine:** `@opencode/sdk/effect` + `@opencode/plugin/effect` (`v2.4.3`) in `web/src/opencode/` across Desktop (`apps/desktop/`), Cloud Sandbox, and Mobile (`apps/openagents-ios/`, `apps/openagents-android/`)  
+**Runtime Spine:** `@opencode/sdk/effect` + `@opencode/plugin/effect` (`v2.4.3`) in `web/src/opencode/` across Desktop (`apps/desktop/`), Cloud Sandbox, and Mobile (`apps/ios/`, `apps/android/`)  
 **Primary Audits Synthesized:**
 - **Claude Code (`2.1.88`–`2.1.334`):** [`claude-code/book/README.md`](../../claude-code/book/README.md), [`ARCHITECTURE_MAP.md`](../../claude-code/book/ARCHITECTURE_MAP.md), Chapters `01`–`25`, [`appendix-c-mini-harness-blueprint.md`](../../claude-code/book/appendix-c-mini-harness-blueprint.md)
 - **Cursor (`3.31.15`):** [`docs/research/cursor/README.md`](../research/cursor/README.md) and deep dives `01`–`07` (storage DAG, Gemini 4 Neon specialization, dynamic tools, retrieval, caching/compaction, Wave 1 & Wave 2 `daemon.cjs` ablations)
@@ -97,7 +97,7 @@ flowchart TB
     subgraph Surfaces["OpenAgents Product Surfaces (100% Effect UI)"]
         Desktop["apps/desktop/ (Electron + Local Psionic Sidecars + Future Cowork VM)"]
         WebCloud["web/ (BareApp + Control Plane + Cloud Linux Sandbox / Workerd)"]
-        Mobile["apps/openagents-ios/ & apps/openagents-android/ (Thin WebUI Clients)"]
+        Mobile["apps/ios/ & apps/android/ (Thin WebUI Clients)"]
     end
 
     subgraph OAPlugins["OpenAgents Plugin & Control Layer (web/src/opencode/)"]

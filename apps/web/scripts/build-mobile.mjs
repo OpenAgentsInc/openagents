@@ -33,7 +33,7 @@ const manifestFiles = {}
 let totalBytes = 0
 let emittedCount = 0
 for (const file of files) {
-  // iOS apps/openagents-ios/check.sh forbids .wasm assets inside the app bundle.
+  // iOS apps/ios/check.sh forbids .wasm assets inside the app bundle.
   if (file.endsWith(".wasm")) {
     await fs.unlink(file)
     continue

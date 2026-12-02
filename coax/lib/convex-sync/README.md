@@ -1,6 +1,6 @@
 # `coax/lib/convex-sync/` — Pure `#authority` Coax/C Convex WebSocket Sync Client
 
-Zero-heap, allocation-bounded Convex Sync Protocol v1 client written in pure `#authority` Coax (modeled on `convex-esp32` and `convex-js/src/browser/sync/protocol.ts`) for OpenAgents Phase 5B (#14160). Compiles to a self-contained `< 100 KiB` C11 object for macOS, Linux, Windows, iOS, `apps/openagents-cli`, and `oa-worker`.
+Zero-heap, allocation-bounded Convex Sync Protocol v1 client written in pure `#authority` Coax (modeled on `convex-esp32` and `convex-js/src/browser/sync/protocol.ts`) for OpenAgents Phase 5B (#14160). Compiles to a self-contained `< 100 KiB` C11 object for macOS, Linux, Windows, iOS, `apps/cli`, and `oa-worker`.
 
 ## Architecture & Modules
 
@@ -37,7 +37,7 @@ Or run Coax checks directly:
   --native
 ```
 
-## CLI Integration (`apps/openagents-cli/`)
+## CLI Integration (`apps/cli/`)
 
 ```bash
 openagents sync token [--origin URL] [--json]

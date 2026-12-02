@@ -8,8 +8,8 @@ the Zeron iOS app, surface by surface, and what to bring over.
 | | Ours | Zeron |
 |---|---|---|
 | Code | `openagents` `origin/main` at `bdd1a6a4bc`. iOS build 1412 (`5deba5a4f4`); Experimental flag `42b0b0b799` | `projects/repos/zeron` at `e393c4a84` (2026-11-19). The other clone, `/Users/christopherdavid/work/zeron`, stops at `a7947b72` (2026-11-02) |
-| App | `apps/openagents-ios/` (`chat.coax`, `App.swift`, `host.c`), `apps/shared/app/*`, `components/app/*`, `components/kit/*`, `components/skin/noir-phone.coax` | `apps/ios/Zeron/*` (UIKit), `crates/mobile` (UniFFI facade and transcript layout), `crates/client`, `crates/text`, `crates/markdown` |
-| Docs | `apps/openagents-ios/README.md`, `apps/shared/app/README.md` | `apps/ios/README.md`, `docs/mobile-rewrite.md`, `docs/mobile-polish.md`, `docs/design/relay-mobile.md` |
+| App | `apps/ios/` (`chat.coax`, `App.swift`, `host.c`), `apps/shared/app/*`, `components/app/*`, `components/kit/*`, `components/skin/noir-phone.coax` | `apps/ios/Zeron/*` (UIKit), `crates/mobile` (UniFFI facade and transcript layout), `crates/client`, `crates/text`, `crates/markdown` |
+| Docs | `apps/ios/README.md`, `apps/shared/app/README.md` | `apps/ios/README.md`, `docs/mobile-rewrite.md`, `docs/mobile-polish.md`, `docs/design/relay-mobile.md` |
 
 Zeron paths below are relative to `projects/repos/zeron/`. Ours are relative to
 the `openagents` repo root.
@@ -54,7 +54,7 @@ The sections below note where each bug's code sits.
 
 | Aspect | Zeron | Ours |
 |---|---|---|
-| Shell | UIKit view controllers: `UINavigationController` stack, `UISplitViewController` on iPad and unfolded Duo (`Shell/SplitRootController.swift:12-18`), sheets, `UIMenu`, `UICollectionView` lists | One Metal view running compiled Coax. `ChatScreen` is the root VC (`apps/openagents-ios/App.swift:18-22`). Coax draws all chrome, including navigation and pickers (`App.swift:85-87`, `oc_native(owner,0)`) |
+| Shell | UIKit view controllers: `UINavigationController` stack, `UISplitViewController` on iPad and unfolded Duo (`Shell/SplitRootController.swift:12-18`), sheets, `UIMenu`, `UICollectionView` lists | One Metal view running compiled Coax. `ChatScreen` is the root VC (`apps/ios/App.swift:18-22`). Coax draws all chrome, including navigation and pickers (`App.swift:85-87`, `oc_native(owner,0)`) |
 | Logic core | Rust `zeron-mobile` over UniFFI (`crates/mobile/src/client_ffi/*`, generated `Core/Generated/zeron_core.swift`). The same library is planned for Android (`docs/mobile-rewrite.md`) | Coax compiled to C (`generate.sh`), plus `host.c` / `host.h` as the `oc_*` ABI. The app logic is shared with desktop through `apps/shared/app/*` |
 | Text | `zeron-text` measures with rustybuzz on the bundled Geist bytes, and CoreText paints runs at the positions Rust computed. "Measurement and rendering can't disagree" (`apps/ios/README.md`, Transcript pipeline) | Coax lays out text (`components/layout/text.coax`). CoreText only rasterizes glyphs into an atlas (`apps/shared/host/apple/ct-atlas.m`), and the GPU draws them |
 | Native controls | Everywhere: `UITextView` composer, `UIMenu` chips, system search field in the toolbar, swipe actions, context menus, drag-and-drop, `UIDatePicker`, `ASWebAuthenticationSession` | `UITextView`/`UITextField` editors only (`apps/shared/native/KitEditor.swift`). `UIScrollView` only drives scroll physics (`App.swift:215-230`). There is no SwiftUI and no `UIMenu` |
@@ -111,7 +111,7 @@ field, sheets.
 |---|---|---|---|---|
 | Shape | One glass surface, two states that morph on a spring. At rest: a one-line capsule, `[+] Message… [↑]`. Active (focused, or holding a draft or photos): a card with photos, full-width text, and a toolbar row inside (`Composer/ComposerBar.swift:32-40, 308-309`; `tool-group-expanded.png` vs `streaming-keyboard.png`) | Always a two-row pill. **One line is 94pt** (test at `components/kit/composer.coax:205-210`, `row_y = 46`). Grows to a 4-line cap on a spring (`composer.coax:26, 124-128`). The action row's left side is empty because `AppComposer.model` is never set on iOS (`page.coax:422`) | **Known bug: gap above composer.** Contributors: the 94pt box with its empty left row, the chip slot plus gap (`chat.coax:364`; `page.coax:428-432`), and the bottom maths (`chat.coax:270-271`). Design gap: no resting capsule, so the composer takes about 50pt more than Zeron at rest **Done** (2c55b9843e): a 52pt one-line capsule at rest that springs into the card when focused or holding a draft; the gap above the composer is gone. | P0 (bug) / High |
 | Chips | Inline in the card toolbar: model (harness mark), effort, branch, PR. Native glass `UIMenu`s that load lazily (`ComposerBar.swift:22-31, 75`) | Environment and Folder chips in a separate row above the composer, 36 units high (`components/app/chat.coax:67-73`; `chat.coax:368-372`; `conversation.coax:15`) | Ours spends a full row on chips. There are no model, effort, branch or PR chips **Done** (2c55b9843e): Environment and Folder chips sit inside the card's action row; no separate row. | High |
-| Model picker | Glass sheet sized to its list. Provider switcher with swipeable pages. Search once the list is long. A notice for what switching does. Breathing loading bars (`Session/ModelPickerViewController.swift:3-37, 259-261, 524-568, 624-630`) | Hidden by owner choice (`apps/openagents-ios/README.md:92`) | Product decision; noted only | — |
+| Model picker | Glass sheet sized to its list. Provider switcher with swipeable pages. Search once the list is long. A notice for what switching does. Breathing loading bars (`Session/ModelPickerViewController.swift:3-37, 259-261, 524-568, 624-630`) | Hidden by owner choice (`apps/ios/README.md:92`) | Product decision; noted only | — |
 | Attachments | Photos / Camera / Files / Paste menu. HEIC→JPEG, long side ≤ 2560px, ≤ 24MB (`Composer/AttachmentPicker.swift:5-6`). Upload rings on thumbnails (`TranscriptListView.swift:111`). Image chips open full size (`:130`) | Hidden by owner choice (README:92). There is no PHPicker code. Desktop and Microcoder just gained images (`2528158a6c`) | The protocol supports images now, so the phone is the gap | Med |
 | Voice | Toolbar voice button: tap to call, long-press to pick host and style (`MainTabController.swift:53-60`). Live Activity in the Dynamic Island (`ZeronLiveActivity/VoiceLiveActivity.swift`). Orb (`Voice/OrbView.swift`) | Hidden. No mic or dictation code. The system keyboard mic still works in the `UITextView` | Product decision | — |
 | Steer / queue / stop | One action button: Send, a labelled Queue/Steer pill while an agent works, or Stop. `DeliveryMode` is queue (default), steer (inject mid-turn), or interrupt (`ComposerBar.swift:12-20, 39-40`). A queue panel stacks waiting messages above the composer; queued items are editable (`QuestionPanel.swift:258`; `SessionViewController.swift:687-695`) | Send becomes Stop while running (`page.coax:403-408, 503`; `composer.coax:107-118`). You cannot send while a turn runs (`page.coax:404`) | The phone user must stop or wait to add context mid-turn **Done** (350d3fd861, faf3d581f8): a labelled Steer (Coder Desktop chats) or Queue (others) pill while a turn runs; a queue panel over the composer holds the queued message with × to take it back, and it sends once the turn ends. One message queues at a time; it is not editable in place. | High |
@@ -154,7 +154,7 @@ field, sheets.
 
 | Surface | Zeron | Ours | Sev |
 |---|---|---|---|
-| Push | The edge pushes via APNs when a run finishes, waits for input, or fails. Permission is asked on the first phone-started session. The app stays quiet while open, and a tap opens the session (`apps/ios/README.md`, Session notifications; `App/PushNotifications.swift`; `edge/src/push-notify.ts`) | None. No `UNUserNotificationCenter`, no APNs entitlement (`apps/openagents-ios/OpenAgents/OpenAgents.entitlements` holds webcredentials only) | **High.** A phone that can't tell you a run finished or needs you misses the main reason to carry it |
+| Push | The edge pushes via APNs when a run finishes, waits for input, or fails. Permission is asked on the first phone-started session. The app stays quiet while open, and a tap opens the session (`apps/ios/README.md`, Session notifications; `App/PushNotifications.swift`; `edge/src/push-notify.ts`) | None. No `UNUserNotificationCenter`, no APNs entitlement (`apps/ios/OpenAgents/OpenAgents.entitlements` holds webcredentials only) | **High.** A phone that can't tell you a run finished or needs you misses the main reason to carry it |
 | Live Activity | Voice call in the Dynamic Island and Lock Screen, with mute and end App Intents (`ZeronLiveActivity/`, `ZeronShared/`) | None. No WidgetKit or ActivityKit target in `project.yml` | Med: a "run in progress" Live Activity fits us even without voice |
 | Toasts / undo | Glass toast with an action, for example "Archived · Undo" (`Design/Toast.swift:3-11`) | None | Med |
 | Deep links | `-route chat:<id>`, push taps open sessions | `openagents://pair` only | Low |
@@ -168,7 +168,7 @@ field, sheets.
 | Spacing / shape | 44pt targets. 22pt continuous-corner bubbles. Glass capsules for chips, back and jump | 44 controls, radius 22, bubble radius 24, chip 36, inset 14 (`conversation.coax:10-15`; `arcade.coax:30-41`) | Parity | — |
 | Material | Liquid Glass everywhere: bottom toolbar, back button, chips, composer, pills, menus, sheets (`Design/Glass*`). Wallpaper behind home and new chat, fading as the list scrolls (`Design/Wallpaper.swift`; `SessionListController.swift:600-601`) | Flat GPU fills. `UIGlassEffect` exists only in `apps/shared/native/NativeChrome.swift:224-269`, which is not in the iOS target | Ours looks flat next to iOS 26 system apps | Med |
 | Motion | Desktop curves ported: 140ms ease-out folds, 360ms expo row reveal, 480ms quint connector (`ToolViews.swift:3-16`). Send glide 15%/frame (`TranscriptListView.swift:151-152`). Composer capsule↔card spring. Draft handoff. Respects Reduce Motion (`TranscriptListView.swift:452`) | Sidebar ease (`sidebar.coax:45-58`), composer spring and Send→Stop morph (`composer.coax:107-131`), message rise (`components/app/chat.coax:441`), fold ease, typing dots. Respects Reduce Motion and Reduce Transparency (`App.swift:198-199`). Idle frames sleep (`App.swift:177-184, 212`) | Fewer transitions: no push or pop, no tool connector, no runway glide | Low |
-| Haptics | Selection, impact and notification generators on chips, sends, refusals, folds, drags and question picks (`ComposerBar.swift:373, 644, 655`; `RowView.swift:300-333`; `SessionListController.swift:228, 541`; `QuestionPanel.swift:189, 245`) | **None** in `apps/openagents-ios`, `apps/shared` or `components`. The only hit is the icon name `IC_HAPTIC_FEEDBACK` | No tactile confirmation of send, stop or toggles | Med |
+| Haptics | Selection, impact and notification generators on chips, sends, refusals, folds, drags and question picks (`ComposerBar.swift:373, 644, 655`; `RowView.swift:300-333`; `SessionListController.swift:228, 541`; `QuestionPanel.swift:189, 245`) | **None** in `apps/ios`, `apps/shared` or `components`. The only hit is the icon name `IC_HAPTIC_FEEDBACK` | No tactile confirmation of send, stop or toggles | Med |
 | Safe areas | Native layout guides. Composer rest gap measured against the toolbar per device (`SessionViewController.swift:958-963`). Landscape and Duo camera-edge insets (`TranscriptListView.swift:300-302`) | `chat_env` feeds the insets (`App.swift:197-198`), `top = safe_top/u` (`chat.coax:268`) | Ours has no landscape-specific layout. Zeron uses a horizontal composer in compact landscape (`docs/mobile-polish.md`) | Low |
 | Overflow fades | Text that doesn't fit fades at its edge instead of clipping. Multi-line slots fade the last line (`Design/EdgeFade.swift`; `rows.rs:1119-1122`) | `sheet_single_line` truncation (`nav.coax:126`) | Low |
 
@@ -216,27 +216,27 @@ The first three items are the bugs another session is fixing now. They are liste
 so their follow-up design work is clear.
 
 1. **Composer capsule ↔ card, chips inside** (gap 2). Rest as a one-line capsule; morph to a card with the chips in its toolbar row when focused or holding a draft. Retire the separate chip row.
-   - Files: `components/kit/composer.coax` (`composer_box`, `nc_layout` use, the 94pt test at `:205-210`), `components/layout/native-composer.coax`, `components/app/chat.coax` (`app_composer`, `app_composer_chips`), `apps/shared/app/view/page.coax:420-436`, `apps/openagents-ios/chat.coax:362-372`, `components/skin/conversation.coax:15`.
+   - Files: `components/kit/composer.coax` (`composer_box`, `nc_layout` use, the 94pt test at `:205-210`), `components/layout/native-composer.coax`, `components/app/chat.coax` (`app_composer`, `app_composer_chips`), `apps/shared/app/view/page.coax:420-436`, `apps/ios/chat.coax:362-372`, `components/skin/conversation.coax:15`.
 2. **Projects picker** (gap 3). Top-level projects (name, colour tile, "@ computer", offline mark) plus "Add new" with a host folder browser.
    - Files: `apps/shared/app/environment/view.coax:113-119`, `apps/shared/app/environment/select.coax:271-288`, `apps/shared/environment-app.coax:59-64, 189, 220-231`, `coax/lib/agent/environment/wire.coax:64, 263-268` (raise `EA_FOLDERS`; mark projects vs subfolders).
 3. **Exact-height, block-per-row transcript with incremental parse.** Split agent replies into one row per top-level block, cache parses, and re-parse only the streaming tail. This also removes estimate jumps behind the scroll bug.
    - Files: `apps/shared/app/view/page.coax:117-121, 344-399`, `apps/shared/app/view/model.coax:39, 103-118`, `apps/shared/app/view/list.coax`, `components/kit/markdown.coax`.
 4. **Push notifications** (gap 4). Notify on run finished, needs input or failed. Add a Settings toggle per kind. A tap opens the chat. The host or relay has to send them; the phone registers a token over the pairing link.
-   - Files: `apps/openagents-ios/App.swift`, `apps/openagents-ios/AppCore.swift`, `apps/openagents-ios/OpenAgents/OpenAgents.entitlements` (aps-environment), `apps/openagents-ios/project.yml`, `apps/shared/native/AppDeviceLink.swift`, `apps/openagents-ios/chat.coax:306-334` (Settings rows), and the host side under `apps/shared/app/device/`.
+   - Files: `apps/ios/App.swift`, `apps/ios/AppCore.swift`, `apps/ios/OpenAgents/OpenAgents.entitlements` (aps-environment), `apps/ios/project.yml`, `apps/shared/native/AppDeviceLink.swift`, `apps/ios/chat.coax:306-334` (Settings rows), and the host side under `apps/shared/app/device/`.
 5. **Steer / queue while running** (gap 5). The action button becomes a Queue/Steer pill while a turn runs, with a queue stack above the composer.
    - Files: `apps/shared/app/view/page.coax:403-408, 503`, `components/kit/composer.coax:107-118`, `components/app/chat.coax`, `apps/shared/app/core/dispatch.coax`.
 6. **Two-line chat list rows** (gap 6). Status word (Working, Needs you, Done, Failed) or time; second line with folder, branch, computer and PR.
-   - Files: `components/app/nav.coax:40-54, 99, 119-128` (draw `detail`), `apps/openagents-ios/chat.coax:159-210` (`ch_history` fills detail and state), `apps/shared/app/history/index.coax` (chat library flags) for the unseen-done flag.
+   - Files: `components/app/nav.coax:40-54, 99, 119-128` (draw `detail`), `apps/ios/chat.coax:159-210` (`ch_history` fills detail and state), `apps/shared/app/history/index.coax` (chat library flags) for the unseen-done flag.
 7. **List row actions** (gap 7). Swipe to pin or archive; long-press for rename, archive, delete; toast with Undo.
-   - Files: `components/app/nav.coax`, `components/app/sidebar.coax`, `apps/openagents-ios/chat.coax:414-433, 720-740` (move the ⋯ actions onto rows and the gesture handling), plus a new toast in `components/app/`.
+   - Files: `components/app/nav.coax`, `components/app/sidebar.coax`, `apps/ios/chat.coax:414-433, 720-740` (move the ⋯ actions onto rows and the gesture handling), plus a new toast in `components/app/`.
 8. **Wire the user-message fold** (gap 8). Call the folding variant (5 lines / 400 chars, Show more / Show less, keep the expansion per chat).
    - Files: `apps/shared/app/view/page.coax:359`, `components/app/chat.coax:89-128`.
 9. **Pairing and Computers screen** (gap 9). In-app QR scan of the pair link. A Settings → Computers list with an online dot, rename and unpair. Online dots in the drawer.
-   - Files: `apps/shared/native/AppDeviceLink.swift:145-176`, `apps/openagents-ios/App.swift` (AVCapture scanner), `apps/openagents-ios/project.yml` (camera usage string), `apps/shared/app/environment/view.coax:68-111`, `apps/openagents-ios/chat.coax:306-334, 450-480`.
+   - Files: `apps/shared/native/AppDeviceLink.swift:145-176`, `apps/ios/App.swift` (AVCapture scanner), `apps/ios/project.yml` (camera usage string), `apps/shared/app/environment/view.coax:68-111`, `apps/ios/chat.coax:306-334, 450-480`.
 10. **Haptics** (gap 10). Selection on chips and toggles, medium impact on send and stop, warning on a refused send.
-    - Files: `apps/openagents-ios/host.c` / `host.h` (an `oc_haptic(kind)` call), `apps/openagents-ios/App.swift`, the dispatch points in `apps/openagents-ios/chat.coax` and `apps/shared/app/view/page.coax:503-575`.
+    - Files: `apps/ios/host.c` / `host.h` (an `oc_haptic(kind)` call), `apps/ios/App.swift`, the dispatch points in `apps/ios/chat.coax` and `apps/shared/app/view/page.coax:503-575`.
 11. **Send runway and momentum-aware follow.** Reserve a viewport under a fresh prompt. Re-latch follow only on momentum into the last 70pt. Status-bar tap to top.
-    - Files: `apps/shared/app/view/list.coax:117-196`, `apps/openagents-ios/App.swift:215-230` (`scrollViewShouldScrollToTop`, drag and decelerate callbacks), `apps/openagents-ios/chat.coax:853-888`.
+    - Files: `apps/shared/app/view/list.coax:117-196`, `apps/ios/App.swift:215-230` (`scrollViewShouldScrollToTop`, drag and decelerate callbacks), `apps/ios/chat.coax:853-888`.
 12. **Tool rail polish.** Per-tool icons, red failure label on the failing row only, 140ms fold, connector draw-in, live-title shimmer. Lift the 16-row cap behind "Show N more".
     - Files: `components/app/activity.coax:318-478`, `apps/shared/app/view/page.coax:210-319`.
 13. **To-do checklist.** Render Todo tool items as a checklist row, and optionally a pinned plan strip above the composer.
@@ -244,18 +244,18 @@ so their follow-up design work is clear.
 14. **Question panel.** A structured multi-question answer card that replaces the composer.
     - Files: `apps/shared/app/view/page.coax:368-372`, `components/app/chat.coax`.
 15. **Per-chat drafts.** Key the UserDefaults draft by chat id.
-    - Files: `apps/openagents-ios/App.swift:317-324`, `apps/openagents-ios/chat.coax`.
+    - Files: `apps/ios/App.swift:317-324`, `apps/ios/chat.coax`.
 16. **Durable send outbox.** Queue sends made offline and deliver them on reconnect. Don't mark a send failed while it only waits on a host.
     - Files: `apps/shared/app/device/lane.coax`, `apps/shared/native/AppDeviceLink.swift:57-92`, `apps/shared/app/view/page.coax:377-381`.
 17. **Liquid Glass chrome.** Bring `NativeChrome.swift`'s `UIGlassEffect` into the iOS target, or add a glass material to the GPU skin, for the composer, chips, header pill and jump button.
-    - Files: `apps/shared/native/NativeChrome.swift:224-269`, `apps/openagents-ios/project.yml`, `components/skin/noir-phone.coax`.
+    - Files: `apps/shared/native/NativeChrome.swift:224-269`, `apps/ios/project.yml`, `components/skin/noir-phone.coax`.
 18. **iOS hitch benchmark.** A `dev.sh` lab mode that flings a 600-turn fixture and reports the hitch ratio, plus a UI test.
-    - Files: `apps/openagents-ios/dev.sh`, `apps/shared/app/preview/loop.coax`, `apps/openagents-ios/UITests/`.
+    - Files: `apps/ios/dev.sh`, `apps/shared/app/preview/loop.coax`, `apps/ios/UITests/`.
 19. **Run Live Activity.** Show a running turn's state and elapsed time in the Dynamic Island.
-    - Files: new widget target in `apps/openagents-ios/project.yml`, `apps/openagents-ios/App.swift`.
+    - Files: new widget target in `apps/ios/project.yml`, `apps/ios/App.swift`.
 20. **Windowed pickers.** When pickers grow (branches, many folders), build only the rows in view, following Zeron's `e393c4a84`.
     - Files: `apps/shared/app/environment/view.coax`, `components/app/nav.coax` (reuse its windowing).
 
-Out of scope by owner choice (`apps/openagents-ios/README.md:92`): model/effort
+Out of scope by owner choice (`apps/ios/README.md:92`): model/effort
 picker, attachments, microphone. Reconsider attachments now that desktop and
 Microcoder send images (`2528158a6c`).

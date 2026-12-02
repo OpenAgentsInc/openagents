@@ -349,7 +349,7 @@
         "cuda"
       ],
       "adopted_by": [
-        "apps/openagents-ios/generate.sh",
+        "apps/ios/generate.sh",
         "psionic/platform/inkling-metal.c"
       ]
     },
@@ -389,7 +389,7 @@
         "cpu"
       ],
       "adopted_by": [
-        "apps/openagents-ios/generate.sh",
+        "apps/ios/generate.sh",
         "apps/metaverse-web/build.sh",
         "gamebuilder/web/build.sh"
       ]

@@ -277,7 +277,7 @@ project with LINK A PHONE or by opening an invite link on the phone. See
 - Work file: `apps/metaverse-web/projects/coax/work/nostr.json` (schema in
   that directory's `README.md`). The Coax roadmap (R0–R28) is a separate
   initiative in `coax.json` and stays with the `codex-coax` worker.
-- Tools: `openagents project` (apps/openagents-cli) for the queue; `coax/web/project/` (`snapshot.ts`, `details.ts`) for the page build.
+- Tools: `openagents project` (apps/cli) for the queue; `coax/web/project/` (`snapshot.ts`, `details.ts`) for the page build.
   `QUEUE.md` there is the worker loop. Every verb takes a slug or alias.
 - Project key: `~/work/.secrets/openagents-project-coax.key`. Never print or
   commit it.

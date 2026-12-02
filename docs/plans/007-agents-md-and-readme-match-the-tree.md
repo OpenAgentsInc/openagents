@@ -36,8 +36,8 @@ the archive ends at episode 290, and episodes 291 to 293 are in the tree.
 ### AGENTS.md
 
 The table is under `## What is here`, `AGENTS.md:12-25`. Its rows are:
-`coax/`, `metaverse-engine/`, `metaverse/`, `psionic/`, `apps/openagents-ios/`,
-`apps/metaverse-web/`, `apps/openagents-cli/`, `os/`, `proto/`,
+`coax/`, `metaverse-engine/`, `metaverse/`, `psionic/`, `apps/ios/`,
+`apps/metaverse-web/`, `apps/cli/`, `os/`, `proto/`,
 `docs/protocol/`, a combined docs row, and `nostr/`.
 
 Tracked areas with no row, and what each is (verified against the tree):
@@ -153,7 +153,7 @@ Nothing here needs a compiler or the network.
 In the table under `## What is here`, add one row for each of the eight
 paths in "Current state", using the description given there. Put
 `apps/openagents-desktop/`, `apps/metaverse-engine-desktop/` and `apps/shared/`
-directly after the `apps/openagents-cli/` row. Put `bitcoin/` directly after
+directly after the `apps/cli/` row. Put `bitcoin/` directly after
 `nostr/`. Put `coder/`, `everglade/`, `tools/` and `bench/` at the end.
 Match the existing rows' format: the path in backticks, then one cell of
 prose.

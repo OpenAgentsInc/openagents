@@ -46,7 +46,7 @@ AR_DIAGNOSTICS :: "proto/verse/engine-diagnostics-v1.json";
 AR_CLAIMS :: "coax/book/capability-claims.json";
 AR_STATUS :: "coax/release-status.json";
 AR_SITE :: "apps/metaverse-web/llms.txt";
-AR_COMMANDS :: "apps/openagents-cli/commands.coax";   // the realm command table: its world rows are listed
+AR_COMMANDS :: "apps/cli/commands.coax";   // the realm command table: its world rows are listed
 AR_PAGES :: [2] string.["splice-bots", "everglade2"];
 
 ar_limit :: (r: [] ArRealm, file: string, name: string, what: string) { r[0].limits[r[0].limit_n] = ArLimit.{file = file, name = name, what = what}; r[0].limit_n += 1; }

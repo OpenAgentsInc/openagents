@@ -442,7 +442,7 @@ The reporters are built for the iPhone, the Mac and Android. No real device has 
   6. `curl -s https://staging.openagents.com/api/playtest/crashes` must show a bucket with `"source": "app"` whose report has `app android`, `kind SIGSEGV`, a `build` line of 40 hex digits equal to the build ID from step 2, and `f libeverglade.so +0x...` frames.
   7. `coax/web/symbols.sh android-frame BUILD OFFSET` with that build line and the first `libeverglade.so` frame's offset must print `oa_crash_force at .../crash-reports.c:LINE`. That is the symbolicated stack.
   If step 6 shows a report with no `f` lines, the tombstone's field numbers in `apps/shared/host/android/crash-dump.coax` are wrong for that Android version: `adb shell dumpsys activity exit-info com.openagents.everglade` shows the record, and the file's header lists the fields it reads.
-- **iPhone: a forced crash in a TestFlight build.** Unchanged from the workspace `NEEDS_OWNER.md` entry (ee5bc7f8c1): install a TestFlight build made by `apps/openagents-ios/release.sh`, crash it, open it again within a day, press Send, and resolve a frame with `coax/web/symbols.sh app-frame UUID OFFSET`. MetricKit delivers only on a real device, up to a day later.
+- **iPhone: a forced crash in a TestFlight build.** Unchanged from the workspace `NEEDS_OWNER.md` entry (ee5bc7f8c1): install a TestFlight build made by `apps/ios/release.sh`, crash it, open it again within a day, press Send, and resolve a frame with `coax/web/symbols.sh app-frame UUID OFFSET`. MetricKit delivers only on a real device, up to a day later.
 - **Production opens one issue for a new bucket.** `pl_crash_issues` is checked with stand-ins (`coax/remote/test-after.sh` case 13). It has not run against a real production bucket, because production has had none.
 
 ## Episode 295: Nostr Lab's 42 stations (#13366, 2026-11-12)
@@ -465,7 +465,7 @@ The reporters are built for the iPhone, the Mac and Android. No real device has 
 - **What #13153 could not do from the Linux machine is #13156**: the Mac, iOS and Android hosts, who may use `/chat`, and trying an input method, a real keyboard and a real microphone in the Linux window.
 
 - **Use the Linux app and say what is wrong.** `~/.openagents/bin/openagents-desktop` opens it (reinstall with `apps/openagents-desktop/linux/build.sh --install`). Nobody has typed into the window with a real keyboard, used an input method, or chosen a file in the paperclip's dialog: those three need a person. A window opened before 22:10 on 2026-11-10 is an older build with no saved sessions; close it and open the installed one.
-- **Try dictation in the Linux app.** Nobody has spoken into it: no check opens the microphone, so `pw-record` itself and a held Ctrl+D on a real keyboard are untried. On `coderos-4080` the Parakeet model is still in the old cache folder (`~/.cache/openagents/models/parakeet/`), where the app does not look: `apps/openagents-cli/build/openagents models ls` says it is missing from `~/.openagents/models/`. Move it once with `apps/openagents-cli/build/openagents models migrate` (it leaves a link behind), or start the app with `OPENAGENTS_MODEL_CACHE=$HOME/.cache/openagents/models`. Then reinstall, run `~/.openagents/bin/openagents-desktop --dictation on` (or press Ctrl+Shift+D in the window), hold Ctrl+D or the microphone under the composer, speak and let go. While dictation is on and the window has the keyboard, `pw-record` holds the microphone open, as the Mac app does. The Mac app got one new call (`zr_dictation_chord`, for the Ctrl+D label) that no Mac has built.
+- **Try dictation in the Linux app.** Nobody has spoken into it: no check opens the microphone, so `pw-record` itself and a held Ctrl+D on a real keyboard are untried. On `coderos-4080` the Parakeet model is still in the old cache folder (`~/.cache/openagents/models/parakeet/`), where the app does not look: `apps/cli/build/openagents models ls` says it is missing from `~/.openagents/models/`. Move it once with `apps/cli/build/openagents models migrate` (it leaves a link behind), or start the app with `OPENAGENTS_MODEL_CACHE=$HOME/.cache/openagents/models`. Then reinstall, run `~/.openagents/bin/openagents-desktop --dictation on` (or press Ctrl+Shift+D in the window), hold Ctrl+D or the microphone under the composer, speak and let go. While dictation is on and the window has the keyboard, `pw-record` holds the microphone open, as the Mac app does. The Mac app got one new call (`zr_dictation_chord`, for the Ctrl+D label) that no Mac has built.
 - **Build the Mac apps once.** Done 2026-11-11 on the owner's Mac (#13156): all three build, and `apps/openagents-desktop/check.sh` passes.
 - **Chrome replaced the Coder Browser on `coderos-4080`** (`~/coder`, commits `0e526e98f` and `4ea216ccc`). Its GPU process runs without the sandbox, which is what gives WebGPU the Nvidia adapter; the warning bar is turned off by policy. Coder's `browser` tool has no browser to steer on this machine now. Say if either should be undone.
 - **Decide who may use openagents.com/chat.** Now in the workspace NEEDS_OWNER.md with the choices (#13156), beside the production deploy of /chat's engines.
@@ -571,7 +571,7 @@ for real when you can. It takes about five minutes:
    THIS COMPUTER, or run `coder host forget ID`.
 
 Say whether each step did what it says. If one didn't, say which and what
-you saw. The job needs the openagents CLI built (`apps/openagents-cli/build.sh`)
+you saw. The job needs the openagents CLI built (`apps/cli/build.sh`)
 for the realm tools, and your CLI login (`openagents login`) for the realm.
 
 ## Coax relay cutover: parity, the checkpoint's home, the export and the rehearsals (#12631, 2026-11-03)
@@ -646,7 +646,7 @@ including real Parakeet on the GPU
 (`docs/verification/coder-terminal-dictation-2026-11-03/README.md`). No
 microphone was opened. To accept it:
 
-- [ ] Build both: `apps/openagents-cli/build.sh`, then start
+- [ ] Build both: `apps/cli/build.sh`, then start
       `coder/tui/coder.sh --dictation` in your own terminal.
 - [ ] Type a few words, press **Ctrl+Space**, speak, press **Ctrl+Space**
       again. The words appear after the draft and nothing is sent. Press
@@ -755,7 +755,7 @@ staging. If not, say what to tune: distance, spring or ease.
 
 ## iOS Metal host onto the render admission ledger (#12628, 2026-11-02)
 
-Move the iOS Metal host (`apps/openagents-ios` `HomeRenderer.swift`) onto
+Move the iOS Metal host (`apps/ios` `HomeRenderer.swift`) onto
 the shared render admission ledger (`metaverse-engine/render/registry.coax`). This
 needs an agent on the Mac with Xcode; coderos-4080 can't build the app
 (no `xcodegen`, `xcodebuild` or iOS simulator SDK). It is the last open item
@@ -765,7 +765,7 @@ What the Mac agent does, following the native Vulkan host
 (`metaverse/native/render-host.c`, 491fbeb7e4), which uses the same exports:
 
 1. Add the ledger's C exports (`metaverse-engine/render/host/host.coax`, over
-   `registry.coax`) to `apps/openagents-ios/generate.sh`; they aren't
+   `registry.coax`) to `apps/ios/generate.sh`; they aren't
    compiled into the app today. Swift then calls
    `engine_render_registry_storage`, `_open`, `_acquire`, `_release`,
    `_live` and `_advance`.
@@ -778,8 +778,8 @@ What the Mac agent does, following the native Vulkan host
    the ledger refuses. Release the handle when the object is freed.
 3. Each frame: advance the epoch, then refuse the frame before encoding
    anything if a buffer or texture it uses isn't live.
-4. Check with `apps/openagents-ios/build.sh` and the simulator tests in
-   `apps/openagents-ios/README.md`, then record in #12628 the counts of live
+4. Check with `apps/ios/build.sh` and the simulator tests in
+   `apps/ios/README.md`, then record in #12628 the counts of live
    handles while drawing and after close, as the Vulkan record does.
 
 ## Realm seats: release oa-api, the site and the runner (2026-11-02, #12655)
@@ -1090,7 +1090,7 @@ Details: `docs/verification/2026-11-01-nostr-book-chapters-11-104.md`.
      the same browser-storage decision.
 8. **iOS profile run (#12630).** The `ios-app` consumer (Keychain storage,
    libsecp256k1 signing in `NostrKey.swift`) needs a run on the Mac: build
-   with `apps/openagents-ios/build.sh`, sign in with a phone key on the
+   with `apps/ios/build.sh`, sign in with a phone key on the
    simulator against a local relay or staging, and keep the log. This
    machine is Linux and can't run it.
 9. **The unlock opener's Coax signer (#12630).** The hidden-presentation
@@ -1470,12 +1470,12 @@ using another input. [Software record](docs/verification/coder-dictation-devices
 
 The command was built and checked on coderos-4080 with recorded audio only:
 a test capture backend, and a stand-in `pw-record` that writes zeros. No
-microphone was opened. The macOS capture file (`apps/openagents-cli/dictate-mac.m`,
+microphone was opened. The macOS capture file (`apps/cli/dictate-mac.m`,
 CoreAudio and AVFoundation) could not be compiled on Linux.
 
-- [ ] On the Mac: `apps/openagents-cli/build.sh`. Confirm it compiles
+- [ ] On the Mac: `apps/cli/build.sh`. Confirm it compiles
       `dictate-mac.m` and links `build/openagents-dictate` with Metal.
-- [ ] Run `apps/openagents-cli/build/openagents dictate` in Terminal. macOS
+- [ ] Run `apps/cli/build/openagents dictate` in Terminal. macOS
       asks for microphone access for Terminal once; allow it, say a sentence,
       press Enter. Confirm the text prints, and that the microphone indicator
       goes off as soon as recognition starts.
@@ -1484,7 +1484,7 @@ CoreAudio and AVFoundation) could not be compiled on Linux.
 - [ ] `openagents dictate --input NOT-A-UID`: confirm exit 6, and that no
       other microphone is used. Unplug the selected input while listening:
       confirm a capture error and no text.
-- [ ] Run `coax/web/tool.sh apps/openagents-cli/tests/dictate-check.coax
+- [ ] Run `coax/web/tool.sh apps/cli/tests/dictate-check.coax
       ~/.cache/openagents/models/parakeet/parakeet-tdt-0.6b-v3-541d1f99` and
       add its lines (Metal) to [the record](docs/verification/dictate-cli-2026-11-02/README.md).
 - [ ] On a Linux desktop with PipeWire: `openagents dictate --seconds 10`,
@@ -1501,9 +1501,9 @@ The Linux CUDA profile was measured on coderos-4080 with recorded public audio
 harness builds on macOS (Metal) but was not run there, and the Coder composer
 path (key release to text in the composer) needs the app:
 
-- [ ] On the Mac, after `apps/openagents-cli/build.sh`, fetch the corpus as the
+- [ ] On the Mac, after `apps/cli/build.sh`, fetch the corpus as the
       record's "Reproduce" section says, then run
-      `coax/web/tool.sh apps/openagents-cli/tests/dictate-score.coax run DIR gen release press noise seam snr startup`
+      `coax/web/tool.sh apps/cli/tests/dictate-score.coax run DIR gen release press noise seam snr startup`
       and `... score DIR`. Add the Metal tables and gate lines to the record.
       The runner's build line uses `-DPSIONIC_PARAKEET_CUDA`, `-ldl` and
       `-Wl,--wrap`; on macOS it needs the Metal define, `-framework Metal

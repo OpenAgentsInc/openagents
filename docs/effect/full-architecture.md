@@ -47,7 +47,7 @@ flowchart TB
 | **Local `$0` GPU inference** | **Coax + Psionic (`psionic-inkling-serve`)** | Native Metal/CUDA inference on Desktop; stays untouched. |
 | **Web UI (chat, approvals, diffs, files, settings, billing)** | **Effect v4 + `@effect/ui` + `@effect/ui-kit` + Tailwind v4** | Pure TS/Vite, zero React, zero third-party UI runtime deps, built-in `Query.StreamService`, chat-grade `VirtualList`, `Markdown`, `Story.explore`, and MCP DevTools. |
 | **Cloud Control Plane (auth, sessions, Postgres event log, SSE/WS fan-out, sandbox orchestration)** | **Effect v4 (`HttpApi`, `Stream`, `PubSub`, `Scope`, SQL)** | Structured concurrency, typed errors, fiber interruption, and end-to-end `Schema` sharing with `@effect/ui`. |
-| **Native Desktop & Mobile UX** | **Existing `apps/openagents-desktop/` & `apps/openagents-ios/`** | Already shipped; syncs with the same cloud Postgres event stream (`openagents.chat.event.v2` / `openagents.chat.sync.v2`). |
+| **Native Desktop & Mobile UX** | **Existing `apps/openagents-desktop/` & `apps/ios/`** | Already shipped; syncs with the same cloud Postgres event stream (`openagents.chat.event.v2` / `openagents.chat.sync.v2`). |
 
 ---
 
@@ -168,7 +168,7 @@ Execute [`half-day-sprint.md`](half-day-sprint.md). Pass all Hard Gates before c
 ### Phase 1 — Production Web Chat & Live Multi-Turn Cloud Sandboxes (2–3 weeks)
 - Stand up the Effect v4 workspace (`packages/protocol`, `packages/server`, `packages/web`) with pinned `Effect-TS/ui` SHA (upgrading to npm semver once published).
 - Ship the long-lived Sandbox Bridge around Linux `oa-worker` (`mcworker-wire` over authenticated WebSocket/stdio) alongside existing `oa-boat` infrastructure, keeping `oa-worker --json` working for batch/legacy callers.
-- Persist canonical `openagents.chat.event.v2` events in Postgres so Desktop (`apps/openagents-desktop/`), iOS (`apps/openagents-ios/`), and the new `@effect/ui` Web app view and control the exact same cloud conversations in real time.
+- Persist canonical `openagents.chat.event.v2` events in Postgres so Desktop (`apps/openagents-desktop/`), iOS (`apps/ios/`), and the new `@effect/ui` Web app view and control the exact same cloud conversations in real time.
 
 ### Phase 2 — Web IDE Parity & Workspace Controls (3–5 weeks)
 - Add lazy-loaded (`Component.lazy`) right-hand panes: `DiffTab`, `FileViewerTab`, `SubagentsTab`, `Todos`/`Checkpoints`, and optional `TerminalTab` (xterm.js attached to the sandbox PTY).

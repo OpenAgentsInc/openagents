@@ -3102,7 +3102,7 @@ fww_active_packs :: (cwd: string, include_coax_intel: bool) -> int {
     cb: [FS_PATH_MAX] u8;
     p1: [FS_PATH_MAX] u8;
     has_cli = fww_trim(cl_getenv("OA_CLI_BIN", cb[..])).count > 0 ||
-              (cwd.count > 0 && fs_exists(fs_join(cwd, "apps/openagents-cli/main.coax", p1[..])));
+              (cwd.count > 0 && fs_exists(fs_join(cwd, "apps/cli/main.coax", p1[..])));
   }
 
   m_env := fww_trim(cl_getenv("OA_METAVERSE_TOOLS", eb[..]));
@@ -7518,7 +7518,7 @@ fww_tool_cli :: (cwd: string, args_json: string, out_res: [] u8, is_err: [] bool
   use_tool_sh := false;
   if cli_bin.count == 0 {
     ts := fs_join(cwd, "coax/web/tool.sh", tool_pb[..]);
-    mc := fs_join(cwd, "apps/openagents-cli/main.coax", main_pb[..]);
+    mc := fs_join(cwd, "apps/cli/main.coax", main_pb[..]);
     if fs_exists(ts) && fs_exists(mc) {
       use_tool_sh = true;
     } else {
@@ -7534,7 +7534,7 @@ fww_tool_cli :: (cwd: string, args_json: string, out_res: [] u8, is_err: [] bool
   }
   ok := ifx use_tool_sh
         then proc_arg(h, cast(string) tool_pb[0..<fs_join(cwd, "coax/web/tool.sh", tool_pb[..]).count]) &&
-             proc_arg(h, cast(string) main_pb[0..<fs_join(cwd, "apps/openagents-cli/main.coax", main_pb[..]).count])
+             proc_arg(h, cast(string) main_pb[0..<fs_join(cwd, "apps/cli/main.coax", main_pb[..]).count])
         else proc_arg(h, cli_bin);
   ok = ok && proc_arg(h, sub) && proc_cwd(h, cwd);
 
@@ -14024,7 +14024,7 @@ tool_main :: () -> int #export_c #effects(all) {
   #assert p[0].ok && p[0].capability_packs[0] == "coder" && p[0].compute_tier == "cloud_fast";
 }
 
-#test "flawedworker: Coax intel tools, auto-router continuation, member packs, and OpenAgents Cloud pricing (#14054-#14070)" {
+#test "flawedworker: Coax intel tools, auto-router continuation, member packs, and OpenAgents Cloud pricing (#14054-#14070)" #steps 200000000 {
   cfg: [1] FwConfig;
   cfg[0].bare_mode = true;
   cfg[0].permission_mode = FLAWED_PMODE_BYPASS;

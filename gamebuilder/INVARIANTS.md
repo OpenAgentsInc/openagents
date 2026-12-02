@@ -6,7 +6,7 @@
 The CLI (`gamebuilder/cli/main.coax`), MCP server (`gamebuilder/core/mcp.coax`), hosted HTTP API (`gamebuilder serve --accounts`), and embedded Desktop/iOS views all dispatch through the same typed command table (`gamebuilder/core/commands.coax`) with typed JSON responses. Never add a surface-only command outside the table.
 
 ## Coax owns editing, physics, play, sync and publish state
-All level mutation, snapping, undo/redo, play-loop stepping, lobby/party rules, and publish admission live in Coax under `gamebuilder/core/` and `gamebuilder/shared/`. Host surfaces (`apps/openagents-desktop/`, `apps/openagents-ios/`, `gamebuilder/web/`) provide rendering, input, audio, and persistence effects only.
+All level mutation, snapping, undo/redo, play-loop stepping, lobby/party rules, and publish admission live in Coax under `gamebuilder/core/` and `gamebuilder/shared/`. Host surfaces (`apps/openagents-desktop/`, `apps/ios/`, `gamebuilder/web/`) provide rendering, input, audio, and persistence effects only.
 
 ## GameBuilder consumes OpenAgents directly from the monorepo
 GameBuilder has no `openagents.lock`, `vendor/openagents`, or standalone native desktop/mobile app shell (`host/`). All engine, component, and toolchain imports use direct repo-relative `#load` paths checked by `coax/web/tool.sh layer-check` against the `gamebuilder` context in `contexts.txt`.

@@ -2,7 +2,7 @@
 
 **Primary Ship Artifact:** `OpenAgents.app` (`com.openagents.desktop`, macOS 14+ Apple Silicon, signed + notarized DMG at `https://openagents.com/downloads/OpenAgents.dmg`, signed auto-updates)  
 **Secondary / Source Builds:** Linux (`apps/openagents-desktop/linux/build.sh`, x86_64 Wayland/Vulkan) & Windows (`apps/openagents-desktop/windows/build.sh`, x86_64 Win32/Vulkan)  
-**CLI:** `openagents` (`apps/openagents-cli/`)
+**CLI:** `openagents` (`apps/cli/`)
 
 ---
 
@@ -59,7 +59,7 @@ Desktop v1.0.0 ships a single slim, audited native build across macOS, Linux, an
 
 ---
 
-## 3. OpenAgents CLI (`apps/openagents-cli/`)
+## 3. OpenAgents CLI (`apps/cli/`)
 
 The `openagents` CLI ships alongside Desktop and covers headless workflows, Linux servers, and admin operations:
 

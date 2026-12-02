@@ -50,14 +50,14 @@ chain() { trap 'stop_all $BASHPID' EXIT; trap 'exit 143' TERM; }
 # (coax/web/tool.sh wasm-size sources): build that tool once here, before the
 # CLI's build and the modules below start side by side, so they don't each build it.
 timed wasm-size-tool in_repo coax/web/tool.sh wasm-size sources apps/metaverse-web/fixture.coax > /dev/null
-# The openagents CLI (apps/openagents-cli, Coax) and what it reads from Nostr: the homepage's
+# The openagents CLI (apps/cli, Coax) and what it reads from Nostr: the homepage's
 # capture and the project pages' tables. The capture verifies every event (about 30 s) and the
 # homepage's modules compile after it, so this chain is the longest thing a build waits for; it
-# starts first, beside everything else (#13154). apps/openagents-cli/build.sh keeps the built CLI
+# starts first, beside everything else (#13154). apps/cli/build.sh keeps the built CLI
 # under its inputs, so a tree whose CLI sources were built before takes it in a second.
 # Its modules load tables the steps below write (realms.coax, realms/list.coax), so each waits
 # for those steps (after_generated) before it compiles.
-oa="$here/../openagents-cli/build/openagents"
+oa="$here/../cli/build/openagents"
 # The project verbs find the checkout from the working folder, so run them from
 # this one: release.sh builds a separate tree and may start anywhere.
 oa_here() { (cd "$here" && "$oa" "$@"); }
@@ -66,7 +66,7 @@ generated="$here/build/.generated"; rm -f "$generated"
 after_generated() { while [[ ! -e "$generated" ]]; do kill -0 $$ 2> /dev/null || exit 1; sleep 0.2; done; }
 (
   chain
-  timed cli "$here/../openagents-cli/build.sh" --cli > /dev/null
+  timed cli "$here/../cli/build.sh" --cli > /dev/null
   (
     chain
     # /status's snapshot is the commit a release ships (docs/metaverse/status-page.md).
@@ -447,7 +447,7 @@ timed characters "$here/../../coax/web/wasm.sh" "$here/characters.coax" "$here/c
 characters=$!
 # The public homepage and /new-land alias, and /worlds/the-grid: the same module walked (data-page 1, newland-walk.coax). Warm start is real Coax-verified
 # public data; open pages independently watch and refresh Nostr in Coax.
-# The capture is `openagents project landing` (apps/openagents-cli, Coax, built here in seconds).
+# The capture is `openagents project landing` (apps/cli, Coax, built here in seconds).
 # /coax/changelog: the compiler's complete release history, drawn in Coax.
 timed changelog "$here/../../coax/web/wasm.sh" "$here/changelog.coax" "$here/changelog-face.c" "$here/build/changelog.wasm" &
 changelog=$!

@@ -26,7 +26,7 @@ temporary SDK directory, never the owner's seed or money. This is not book
 functionality. The following payment notes describe the excluded earlier
 wallet implementation.
 
-`apps/openagents-ios/OpenAgents/Wallet/` opens the person's existing Spark
+`apps/ios/OpenAgents/Wallet/` opens the person's existing Spark
 wallet from the Keychain item the earlier apps wrote (generic password,
 service `com.openagents.app.spark`, account `seed-v1`, 16 or 32 bytes of
 BIP-39 entropy, default access group). The app has no code that adds,
@@ -89,7 +89,7 @@ provider page on screen instead of opening it, count the pages kept, and hold
 each SDK answer for two seconds so a second tap lands while a page is being
 asked for; Release builds compile it out.
 
-Check: `apps/openagents-ios/tools/test-bip39.sh` (published BIP-39 vectors);
+Check: `apps/ios/tools/test-bip39.sh` (published BIP-39 vectors);
 `coax test` and `coax mutate pay/wallet.coax` (0 survivors); the iOS UI
 tests (a phone with no wallet shows that and changes nothing, and
 `WalletUITests` against mainnet with a throwaway wallet: every kind of

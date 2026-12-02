@@ -356,7 +356,7 @@ What changed:
   `metaverse-engine/render/build.coax` takes a package a host made when every source it
   names and every product has the SHA-256 its manifest names, whatever compiler
   made it.
-- **The CLI is kept.** `apps/openagents-cli/build.sh --cli` keeps the built CLI
+- **The CLI is kept.** `apps/cli/build.sh --cli` keeps the built CLI
   in `~/.cache/coax-tools` under the compiler's bytes, every file `main.coax`
   loads, the native C and the C compiler with its flags. A Linux CLI can't run
   on the Mac, so this cache is per machine.
@@ -498,8 +498,8 @@ included, which is also `lockf`'s busy status), and that load past the limit
 or held slots send it to a host with the reason.
 
 Measured on 2026-11-16 on the owner's Mac (18 cores, load 4 to 7 from other
-agents), `apps/openagents-ios/generate.sh` after a comment appended to
-`apps/openagents-ios/chat.coax` (the compile is warm in the resident compiler,
+agents), `apps/ios/generate.sh` after a comment appended to
+`apps/ios/chat.coax` (the compile is warm in the resident compiler,
 `coax serve`):
 
 | | Edit to generated C and Metal |
@@ -1083,15 +1083,15 @@ at a time; a second one says which is running and stops.
 
 1. `suites --list --authority-units` puts each `#authority` file under one
    suite: the one whose `#load` closure reaching it is smallest, so its
-   baseline is the cheapest. A file no suite reaches (`apps/openagents-cli/`,
+   baseline is the cheapest. A file no suite reaches (`apps/cli/`,
    `os/`, `nostr/relay/`, `nostr/coax-nostr/` and the like) goes under the
    smallest file with checks that reaches it, usually itself. Such a file is
    tested with its own `coax test` line's flags, or, without one, with the
    compile-time budget of its `// tool.sh: run-steps N` line
    (`bitcoin/lab/stress-record.coax`). A fragment that compiles only inside
    the program that loads it gives way to that program, built as its own
-   build does: `apps/openagents-cli/labs.coax` uses `out.coax`'s names, so
-   `apps/openagents-cli/main.coax --library` is the root (`su_fragment_root`).
+   build does: `apps/cli/labs.coax` uses `out.coax`'s names, so
+   `apps/cli/main.coax --library` is the root (`su_fragment_root`).
    A part that does not run under `nostr/coax-nostr/` or `coax/lib/nostr/`
    says it is the Nostr agent's. It leaves out
    `docs/` (verification records: frozen copies of old inputs),

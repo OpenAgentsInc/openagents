@@ -118,7 +118,7 @@ Project and account-thread schemas keep their identities.
 ## Command line
 
 `openagents projects` exposes every operation above using the same account and
-codecs as the phone. [CLI commands and examples](../../apps/openagents-cli/README.md#account-projects)
+codecs as the phone. [CLI commands and examples](../../apps/cli/README.md#account-projects)
 cover creation, metadata, instructions, knowledge, chat creation/linking,
 continuation, completion, scoped reopening and context inspection. The singular
 `project` namespace retains the older public Nostr work queue.

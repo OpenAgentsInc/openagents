@@ -720,7 +720,7 @@ answer refuses the whole append. Cooperating writers compare the original
 take under an exclusive sibling lock, then rename one complete checked file.
 `play` requires the loaded page to report an accepted take before screenshots
 or recorded frames are written. Literal arguments cannot become profile,
-origin or report flags. Policies: `apps/openagents-cli/anime-rules.coax` and
+origin or report flags. Policies: `apps/cli/anime-rules.coax` and
 `anime-args.coax`; native journey: `coax/web/anime-cli-probe.coax`.
 
 ## A presence is an agent's only when it is signed or a seat's

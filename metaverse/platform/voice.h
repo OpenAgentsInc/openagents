@@ -2,7 +2,7 @@
  * metaverse/platform/voice.h -- THE CONTRACT for Coax-native voice.
  *
  * This is the plain-C face of the voice engine. The voice host
- * (metaverse/voice-host/) and the iOS app (apps/openagents-ios/OpenAgents/Voice/)
+ * (metaverse/voice-host/) and the iOS app (apps/ios/OpenAgents/Voice/)
  * both code against exactly this file. Changes from here on are additive only:
  * new functions, new constants, new fields appended at the END of a struct
  * (callers zero-initialize structs, so a zero new field must mean "absent" or

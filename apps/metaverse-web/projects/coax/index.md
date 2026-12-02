@@ -179,7 +179,7 @@ Milestones, in order:
 
 ## Initiative: The openagents command line, in Coax
 
-One native `openagents` binary (apps/openagents-cli) that people and agents use for their account, the project queue, Pylons, Nostr and realms. The first slice shipped 2026-11-01 (57442f33be): a NIP-06 identity in the Keychain, event signing, NIP-98 headers, and pylon start/stop/status/logs. These tasks finish v1.0.0: the project queue from the CLI, Pylon links and listing, account login, and the agent surfaces (skill, MCP). Realm editing is the Verse project's `realm-cli` initiative.
+One native `openagents` binary (apps/cli) that people and agents use for their account, the project queue, Pylons, Nostr and realms. The first slice shipped 2026-11-01 (57442f33be): a NIP-06 identity in the Keychain, event signing, NIP-98 headers, and pylon start/stop/status/logs. These tasks finish v1.0.0: the project queue from the CLI, Pylon links and listing, account login, and the agent surfaces (skill, MCP). Realm editing is the Verse project's `realm-cli` initiative.
 
 Specification: `docs/cli/2026-11-01-openagents-cli-v1.md` in the openagents repository.
 
@@ -1002,7 +1002,7 @@ Standard ncryptsec framing and device/browser/native adapters; never substitute 
 ## Files
 
 - `coax/lib/nostr/keys.coax`
-- `apps/openagents-ios/`
+- `apps/ios/`
 - `coax/tests/nostr/`
 
 ### #0318 A PDF writer in Coax
@@ -1576,13 +1576,13 @@ coax/lib/net/http.coax: HTTP/1.1 GET and POST over socket-native.c and tls-nativ
 ## Acceptance
 
 - coax/bin/coax test coax/lib/net/http.coax --library passes, including chunked and malformed-response vectors
-- apps/openagents-cli/build/openagents with a hidden `http GET https://openagents.com/api/playtest/access` prints the status and body
+- apps/cli/build/openagents with a hidden `http GET https://openagents.com/api/playtest/access` prints the status and body
 
 ## Files
 
 - `coax/lib/net/http.coax`
 - `coax/lib/net/README.md`
-- `apps/openagents-cli/`
+- `apps/cli/`
 
 ### #488e Link a Pylon to your identity with NIP-XP key links
 
@@ -1603,7 +1603,7 @@ Per docs/web-log-in.md 'Linking a Pylon to its person' and NIP-XP: scripts/join-
 
 - `scripts/join-pylon.sh`
 - `psionic/lib/pylon/run.coax`
-- `apps/openagents-cli/pylon.coax`
+- `apps/cli/pylon.coax`
 
 ### #af01 List the network's Pylons from their beacons
 
@@ -1621,7 +1621,7 @@ Event: `nevent1qqs27qwp7045qs2fepatc8p4dfhxp3r34967tm6q48cf5tsvlwjkx4gprfmhxue69
 
 ## Files
 
-- `apps/openagents-cli/pylon.coax`
+- `apps/cli/pylon.coax`
 
 ### #6513 A command table, a generated skill and an MCP server
 
@@ -1631,18 +1631,18 @@ Waits on: #03aa Work the queue from the CLI: claim, plan, notes, done (resolved)
 
 Event: `nevent1qqsx2yerzwkx6hnukfcvpkpw2z8769kgsgun59j2a372692fkkzdedsprfmhxue69uhhyetvv9ujummsv4hxzem9de68xtnrdaksygy7lyhrgx6ra0zkz7n4ealv5l3wxrawg8sg5ps55dzds5wesuc4w5psgqqqqe2slhu9m3` (id `65132313ac6d5e7cb270c0d82e508fed16c882393a164aec7cad1549b584dcb6`)
 
-apps/openagents-cli/commands.coax: one row per command (domain, verb, args with bounds, flags, help). The parser and help read it; `openagents skill DOMAIN [--install]` writes a SKILL.md; `openagents mcp [--domains ...] [--read-only]` serves the rows as MCP tools over stdio (JSON-RPC 2.0: initialize, tools/list, tools/call), results are the --json output. A #test checks every row.
+apps/cli/commands.coax: one row per command (domain, verb, args with bounds, flags, help). The parser and help read it; `openagents skill DOMAIN [--install]` writes a SKILL.md; `openagents mcp [--domains ...] [--read-only]` serves the rows as MCP tools over stdio (JSON-RPC 2.0: initialize, tools/list, tools/call), results are the --json output. A #test checks every row.
 
 ## Acceptance
 
-- `claude mcp add openagents -- apps/openagents-cli/build/openagents mcp` then Claude Code lists the tools and runs project list and nostr show through them
+- `claude mcp add openagents -- apps/cli/build/openagents mcp` then Claude Code lists the tools and runs project list and nostr show through them
 - openagents skill project --install writes .claude/skills/openagents-project/SKILL.md
 
 ## Files
 
-- `apps/openagents-cli/commands.coax`
-- `apps/openagents-cli/mcp.coax`
-- `apps/openagents-cli/skill.coax`
+- `apps/cli/commands.coax`
+- `apps/cli/mcp.coax`
+- `apps/cli/skill.coax`
 
 ## Waiting (63)
 
@@ -1848,8 +1848,8 @@ Build the Coax Nostr modules (hashes, secp256k1, Schnorr, ECDH, NIP-44, events, 
 
 ## Files
 
-- `apps/openagents-ios/project.yml`
-- `apps/openagents-ios/Tests/`
+- `apps/ios/project.yml`
+- `apps/ios/Tests/`
 
 ### #bde1 NIP-46 remote signer (bunker side) in Coax
 
@@ -1909,8 +1909,8 @@ The app's QR scanner recognises nostrconnect:// codes, shows the site and what i
 
 ## Files
 
-- `apps/openagents-ios/OpenAgents/`
-- `apps/openagents-ios/Tests/`
+- `apps/ios/OpenAgents/`
+- `apps/ios/Tests/`
 
 ### #c8dd openagents.com/signin: the QR and the signed-in state
 
@@ -1950,7 +1950,7 @@ The deliverable test: the iOS simulator scans the QR shown by the page (fixture 
 
 ## Files
 
-- `apps/openagents-ios/Tests/`
+- `apps/ios/Tests/`
 - `coax/tests/nostr/`
 - `docs/verification/`
 
@@ -2006,7 +2006,7 @@ Execute the same pinned full-vector corpus and malformed-input cases through act
 
 - `nostr/coax-nostr/vectors.sh`
 - `coax/tests/nostr/`
-- `apps/openagents-ios/Tests/`
+- `apps/ios/Tests/`
 - `docs/verification/`
 
 ### #8d2f Inspect secret-path lowering on real targets
@@ -2067,7 +2067,7 @@ Bound semantic method/kind/target/scope permissions, replay/correlation, one-use
 ## Files
 
 - `coax/lib/nostr/nip46.coax`
-- `apps/openagents-ios/Tests/`
+- `apps/ios/Tests/`
 - `coax/tests/nostr/`
 
 ### #0653 Reviewed production-secret rollout and recoverable retirement
@@ -2257,7 +2257,7 @@ Bind WORK/CTX inputs, CAP/POL grants and RUN/SESS journal to one admitted attemp
 ## Files
 
 - `coax/lib/nostr/host/`
-- `apps/openagents-ios/`
+- `apps/ios/`
 - `proto/openagents/`
 
 ### #e43a Real Linux Codex task through admitted phone-to-host flow
@@ -2278,7 +2278,7 @@ Throwaway scoped identity/grant in app -> HOST/REACH over Tailscale -> real Linu
 
 ## Files
 
-- `apps/openagents-ios/`
+- `apps/ios/`
 - `coax/lib/nostr/host/`
 - `docs/verification/`
 
@@ -2510,7 +2510,7 @@ Define actual app private messaging over NIP-44/59 with recipient binding, repla
 ## Files
 
 - `coax/lib/nostr/`
-- `apps/openagents-ios/`
+- `apps/ios/`
 - `coax/tests/nostr/`
 
 ### #72ed Advertised Nostr profiles match executable conformance
@@ -3062,7 +3062,7 @@ Event: `nevent1qqsz097wfhs4mrz7qg3ygeydeta4d72d3meln3q492hjxx3akjpdlasprfmhxue69
 
 ## Files
 
-- `apps/openagents-cli/account.coax`
+- `apps/cli/account.coax`
 
 ## Done (162)
 

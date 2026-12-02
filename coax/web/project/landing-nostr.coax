@@ -75,7 +75,7 @@ LrQuery :: struct {
   filter:[8192]u8;filter_n:int;serial:int;pages:int;until:int=-1;
   count:int;oldest:int=-1;peak:int;state:int;seen:int;ids:[LR_EVENTS*32]u8;
 }
-// Where the next page starts, as apps/openagents-cli/project-rules.coax's pr_page reads a relay:
+// Where the next page starts, as apps/cli/project-rules.coax's pr_page reads a relay:
 // -1 the end (an empty page or the relay's NIP-67 "finish"), -2 refused. until is inclusive, so a
 // page that ends at the same second again moves one second back when it held that second's one
 // event, and is refused when it held more (a cohort the relay may have cut). A relay with no

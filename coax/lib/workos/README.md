@@ -9,9 +9,9 @@ inputs, so the exact same code compiles into:
 
 - `coax/web/api` (C11 via `coax lib`, `adapters/c_unit.coax`),
 - `apps/metaverse-web` (Wasm via `wasm32-wasip1`, `adapters/app_unit.coax`),
-- `apps/openagents-ios` & `apps/openagents-desktop` (Apple Swift hosts via C ABI, `adapters/app_unit.coax`),
+- `apps/ios` & `apps/openagents-desktop` (Apple Swift hosts via C ABI, `adapters/app_unit.coax`),
 - `apps/shared/host/android` (Android JNI host via C ABI, `adapters/app_unit.coax`), and
-- `apps/openagents-cli` (native binary via `adapters/http_native.coax`).
+- `apps/cli` (native binary via `adapters/http_native.coax`).
 
 ## Phase 1 modules (`#14098`)
 

@@ -26,8 +26,8 @@ There is currently **no** shared `coax/lib/mcp/` library, but **5** ad-hoc stdio
 
 | File | Current role | Protocol version | Migration target |
 | --- | --- | --- | --- |
-| `apps/openagents-cli/mcp.coax` (719 LOC) | `openagents mcp` (Realm CLI + device/lean dispatch) | `2025-06-18` | Migrate onto `coax/lib/mcp/` stdio server + `McpToolRegistry` |
-| `apps/openagents-cli/executor-mcp.coax` (286 LOC) | `openagents mcp --domains executor` (5 tools) | `2025-06-18` | Migrate onto `coax/lib/mcp/` tool provider |
+| `apps/cli/mcp.coax` (719 LOC) | `openagents mcp` (Realm CLI + device/lean dispatch) | `2025-06-18` | Migrate onto `coax/lib/mcp/` stdio server + `McpToolRegistry` |
+| `apps/cli/executor-mcp.coax` (286 LOC) | `openagents mcp --domains executor` (5 tools) | `2025-06-18` | Migrate onto `coax/lib/mcp/` tool provider |
 | `coder/tui/oasim-mcp.coax` (267 LOC) | `oasim mcp` (21 iOS Simulator tools) | `2025-06-18` | Migrate onto `coax/lib/mcp/` tool provider |
 | `coder/tui/lean-run-mcp.coax` | Lean verification tools over stdio | `2025-06-18` | Migrate onto `coax/lib/mcp/` tool provider |
 | `coax/lib/agent/claude/mcp.coax` (165 LOC) | In-process SDK MCP shim for Claude Code CLI | `2025-11-25` | Migrate onto `coax/lib/mcp/` `InMemoryTransport` / dispatcher |
@@ -173,7 +173,7 @@ We combine **four independent verification layers**:
 
 ### Phase 2 — Stdio & Child-Process Transports + Repo Migration (Part 1)
 - **Deliverables:** `stdio_server.coax`, `stdio_client.coax` (built on `coax/lib/sys/proc.coax`), `server/discover` → `initialize` backward-compat probe, `notifications/cancelled` over stdio, and `coax/lib/mcp/conformance/` skeleton.
-- **Gate:** Coax stdio client interoperates cleanly with official `@modelcontextprotocol/server-everything` (from `~/work/projects/repos/mcp/servers`) and Coax stdio server passes `@modelcontextprotocol/inspector --cli` checks; `coax/lib/agent/claude/mcp.coax` and `apps/openagents-cli/mcp.coax` ready for cutover.
+- **Gate:** Coax stdio client interoperates cleanly with official `@modelcontextprotocol/server-everything` (from `~/work/projects/repos/mcp/servers`) and Coax stdio server passes `@modelcontextprotocol/inspector --cli` checks; `coax/lib/agent/claude/mcp.coax` and `apps/cli/mcp.coax` ready for cutover.
 
 ### Phase 3 — Streaming HTTP/1.1 Server & Streamable HTTP Server Conformance
 - **Deliverables:** `http_wire.coax`, `http_server.coax` (on `socket-server-native.c`), `coax/lib/mcp/conformance/everything-server.coax` implementing all 2025 & 2026 server conformance fixtures (tools, image/audio/embedded/mixed content, errors, progress, resources, binary resources, URI templates, prompts, completions, MRTR 14 scenarios, caching, multi-stream SSE, SEP-1699 polling, DNS rebinding `403`, stateless header validation).
@@ -192,7 +192,7 @@ We combine **four independent verification layers**:
 - **Gate:** Passing conformance extension scenarios (`tasks-*`, `sep-2640-*`, `auth/client-credentials-*`, `auth/dpop*`, `auth/enterprise-managed-authorization`).
 
 ### Phase 7 — Product Integration & Repo Cleanup
-- **Deliverables:** Migrate all 5 existing ad-hoc MCP implementations (`apps/openagents-cli/{mcp,executor-mcp}.coax`, `coder/tui/{oasim,lean-run}-mcp.coax`, `coax/lib/agent/claude/mcp.coax`) onto `coax/lib/mcp/`; expose MCP client manager + IDE config importer for OpenAgents Desktop / Coder / CLI hosts; register `coax/lib/mcp/` in `coax/LIBRARIES.md`; wire `coax/lib/mcp/conformance/run.sh` into CI.
+- **Deliverables:** Migrate all 5 existing ad-hoc MCP implementations (`apps/cli/{mcp,executor-mcp}.coax`, `coder/tui/{oasim,lean-run}-mcp.coax`, `coax/lib/agent/claude/mcp.coax`) onto `coax/lib/mcp/`; expose MCP client manager + IDE config importer for OpenAgents Desktop / Coder / CLI hosts; register `coax/lib/mcp/` in `coax/LIBRARIES.md`; wire `coax/lib/mcp/conformance/run.sh` into CI.
 - **Gate:** Zero ad-hoc JSON-RPC MCP framing left in the repository; green CI conformance gate on both `2025-11-25` and `2026-07-28`.
 
 ### Phase 8 — Unified MCP Tool Gateway (`coax/lib/mcp/gateway/`)

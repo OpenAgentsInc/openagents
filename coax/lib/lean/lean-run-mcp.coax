@@ -1,7 +1,7 @@
 // lean-run mcp: Lean 4 & Riemann Hypothesis Gym MCP server over stdio JSON-RPC 2.0
 // (Epic #13943, #13947; docs/lean/spec.md §6, mirroring coder/tui/oasim-mcp.coax).
 //
-// Loaded by coder/tui/lean-run.coax (`lean-run mcp`) and apps/openagents-cli/mcp.coax
+// Loaded by coder/tui/lean-run.coax (`lean-run mcp`) and apps/cli/mcp.coax
 // (`openagents mcp --domains lean`), built on coax/lib/mcp/ (dual-era 2026-07-28 + 2025-11-25)
 // so desktop Chat agents can query live tactic goals, verify proofs, and inspect all
 // 175,182 modules of the Nov 2026 Riemann Hypothesis proof natively.

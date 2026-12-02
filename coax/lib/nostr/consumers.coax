@@ -52,14 +52,14 @@ CP_NAMES :: [CP_CONSUMERS] string.["cli", "pylon", "api-nip98", "homepage", "pro
 CP_TARGET :: [CP_CONSUMERS] int.[0, 0, 0, 1, 1, 0, 3, 2, 0];
 // How it is built for its target: the script, and the compiler path it runs.
 CP_BUILD :: [CP_CONSUMERS] string.[
-  "apps/openagents-cli/build.sh",
+  "apps/cli/build.sh",
   "psionic/platform/pylon-build.sh",
   "coax/web/api/nip98.sh",
   "coax/web/project/build-home.sh",
   "apps/metaverse-web/build.sh",
   "coax/web/agent/Dockerfile",
   "coax/web/unlock/package.json",
-  "apps/openagents-ios/build.sh",
+  "apps/ios/build.sh",
   "coder/tui/coder.sh"];
 CP_COMPILER :: [CP_CONSUMERS] string.[
   "coax c (C11) then gcc -O2, OpenSSL 3 TLS (tls-env.sh)",
@@ -85,15 +85,15 @@ CP_STATE :: [CP_CONSUMERS * CP_AXES] u8.[
   3, 0, 2, 2,    // ios-app: libsecp256k1 signs; Keychain; URLSession
   1, 1, 4, 1];   // coder-host: Coax; the host key is a mode 600 file
 CP_SOURCE :: [CP_CONSUMERS * CP_AXES] string.[
-  "apps/openagents-cli/nostr.coax", "apps/openagents-cli/relay.coax", "apps/openagents-cli/nostr.coax", "coax/lib/net/relay_conn.coax",
+  "apps/cli/nostr.coax", "apps/cli/relay.coax", "apps/cli/nostr.coax", "coax/lib/net/relay_conn.coax",
   "psionic/lib/pylon/run.coax", "psionic/lib/pylon/run.coax", "psionic/lib/pylon/run.coax", "psionic/lib/pylon/run.coax",
   "", "coax/web/api/nostr.c", "", "coax/web/api/lb.sh",
   "", "coax/web/project/landing-nostr.coax", "", "coax/web/host.js",
   "", "apps/metaverse-web/project-live.coax", "", "coax/web/host.js",
   "coax/web/agent/runner-sign.coax", "", "coax/web/agent/runner.c", "coax/web/agent/runner.c",
   "coax/web/unlock/lib.ts", "coax/web/unlock/lib.ts", "coax/web/unlock/page.ts", "coax/web/unlock/lib.ts",
-  "apps/openagents-ios/OpenAgents/SignIn/NostrKey.swift", "", "apps/openagents-ios/OpenAgents/SignIn/NostrKey.swift", "apps/openagents-ios/OpenAgents/SignIn/PhoneSignIn.swift",
-  "openagents/daemon/host.coax", "apps/openagents-cli/relay.coax", "openagents/daemon/host.coax", "coax/lib/net/relay_conn.coax"];
+  "apps/ios/OpenAgents/SignIn/NostrKey.swift", "", "apps/ios/OpenAgents/SignIn/NostrKey.swift", "apps/ios/OpenAgents/SignIn/PhoneSignIn.swift",
+  "openagents/daemon/host.coax", "apps/cli/relay.coax", "openagents/daemon/host.coax", "coax/lib/net/relay_conn.coax"];
 CP_SYMBOL :: [CP_CONSUMERS * CP_AXES] string.[
   "nostr_event_sign_step", "rl_read(", "cxcli_write_private", "relay_conn_open",
   "nostr_event_sign_step", "rl_read(", "--key-file", "nip44_encrypt_checked",

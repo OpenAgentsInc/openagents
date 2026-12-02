@@ -22,7 +22,7 @@ However, rapid product consolidation over the last 10 days (retiring standalone 
 | **Metaverse Engine** (`metaverse-engine/book`) | 103 | 14 impl, 57 partly, 32 draft | **Mixed** (ch01–06 impl, but 3/6 lack expected transcripts) | Still called `aethyr` in `book.py` & `routes.json`; 57 `partly implemented` |
 | **Coder** (`coder/book`) | 43 | 11 impl, 18 partly, 12 `written`, 2 draft | **Drifted** (ch03 & ch006 partly; ch005 lacks transcript) | Undocumented status `written`; `PLAN.md` disagrees with `chapters.json`; misses Antigravity, local Metal, `/goal`, Desktop daemon |
 | **Everglade** (`everglade/book`) | **No `chapters.json`** (20 in SUMMARY) | Unregistered | **Weak** (essays: 5/6 lack transcripts, 2/6 lack broken cases) | Completely outside `book.py` & `chapters.json`; no `PLAN.md` |
-| **OpenAgents** (`openagents/book`) | 78 | **0 impl**, 3 partly, 72 draft, 3 planned | **Stale & broken links** (0–2 code blocks; dead paths) | Cites deleted paths (`apps/openagents-desktop/chat_screen.coax`, `apps/openagents-ios/OpenAgents/Wallet`); caught mid-pivot between iOS-first and Desktop-first |
+| **OpenAgents** (`openagents/book`) | 78 | **0 impl**, 3 partly, 72 draft, 3 planned | **Stale & broken links** (0–2 code blocks; dead paths) | Cites deleted paths (`apps/openagents-desktop/chat_screen.coax`, `apps/ios/OpenAgents/Wallet`); caught mid-pivot between iOS-first and Desktop-first |
 
 ---
 
@@ -64,10 +64,10 @@ Running `python3 psionic/tests/book.py --book <ANY_BOOK>` currently crashes at l
 - **Broken references to delete/fix immediately:**
   - `openagents/book/ch001-a-text-input-on-the-gpu.md:5` cites `apps/openagents-desktop/chat_screen.coax` (**deleted** during Desktop consolidation).
   - `openagents/book/ch001-a-text-input-on-the-gpu.md:70-77` still describes `UITextField` and `UIAccessibilityElement` (iOS-only) inside a chapter whose top paragraph was patched to say *"grounded in the primary desktop app"*.
-  - `openagents/book/PLAN.md:37` cites `apps/openagents-ios/OpenAgents/Wallet` (**deleted** in `269227265a`), whereas the real Spark wallet now lives in `apps/shared/host/apple/{SparkWallet,WalletKeychain,BIP39,BreezKey}.swift`, `apps/openagents-desktop/Window+Wallet{,RPC}.swift`, and `pay/wallet{,-backup,-rpc}.coax` (`#13899`–`#13901`).
+  - `openagents/book/PLAN.md:37` cites `apps/ios/OpenAgents/Wallet` (**deleted** in `269227265a`), whereas the real Spark wallet now lives in `apps/shared/host/apple/{SparkWallet,WalletKeychain,BIP39,BreezKey}.swift`, `apps/openagents-desktop/Window+Wallet{,RPC}.swift`, and `pay/wallet{,-backup,-rpc}.coax` (`#13899`–`#13901`).
   - `docs/books/README.md:16` still describes `openagents/book` as *"The iPhone app on compiled Coax... then desktop"*, contradicting `ch001`'s Desktop-first statement.
 - **Streamlining opportunity:** Collapse the 72 prose design drafts in `openagents/book` into a tighter, real-code spine anchored on what actually ships today:
-  - **Part I (Chapters 1–6):** The shared GPU app (`apps/openagents-desktop` + `apps/openagents-ios` over `components/`), resident `coder-host` daemon, and `Window+Wallet` / `pay/wallet*.coax`.
+  - **Part I (Chapters 1–6):** The shared GPU app (`apps/openagents-desktop` + `apps/ios` over `components/`), resident `coder-host` daemon, and `Window+Wallet` / `pay/wallet*.coax`.
   - **Part II (Chapters 7–14):** The Episode 289 composable general agent (`Agents` page `#13894`, Thread Proof/ATIF `#13895`, Capability Authoring & Two-Arm Eval Loop `#13896`, Nostr Identity & Lightning Spend Approvals `#13897`).
 
 ### Priority 2 — Fix `nostr/book`'s jarring "starts at Chapter 14" opening
@@ -101,7 +101,7 @@ Because chapters 1–13, 15, and 18 moved to `bitcoin/book`, `nostr/book/SUMMARY
 ## 4. Recommended Order of Work
 
 1. **Unblock the checker first:** Repair the 3 externalized `#13840` evidence paths + 9 drifted test hashes so `scripts/check-books.sh --check` and `book.py` pass across all books, and register `coax` + `everglade` in `book.py`.
-2. **Fix broken links & drift in `openagents/book` and `coder/book`:** Remove dead paths (`chat_screen.coax`, `apps/openagents-ios/OpenAgents/Wallet`), align Desktop-first + Spark Wallet + Antigravity + ATIF reality, and eliminate the undocumented `written` status.
+2. **Fix broken links & drift in `openagents/book` and `coder/book`:** Remove dead paths (`chat_screen.coax`, `apps/ios/OpenAgents/Wallet`), align Desktop-first + Spark Wallet + Antigravity + ATIF reality, and eliminate the undocumented `written` status.
 3. **Fix `nostr/book`'s opening** (add Part 0 / renumber cleanly so readers don't start at Chapter 14).
 4. **Upgrade `everglade/book` + `metaverse-engine/book` first 6 chapters** to 100% four-rule compliance (runnable code + exact expected transcripts + broken cases + `everglade/book/chapters.json`).
 5. **Split `coax/book/ch03`** (1,440 lines) and separate `psionic/book`'s Model Targets Appendix from the core ML spine.

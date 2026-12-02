@@ -1,6 +1,6 @@
 ---
 trigger: glob
-globs: "apps/desktop/**, apps/openagents-ios/**, apps/openagents-android/**, web/**"
+globs: "apps/desktop/**, apps/ios/**, apps/android/**, web/**"
 description: OpenAgents Desktop (Electron + @effect/ui + @opencode/sdk/effect) build, verification, and mobile/web UI rules.
 ---
 
@@ -11,7 +11,7 @@ description: OpenAgents Desktop (Electron + @effect/ui + @opencode/sdk/effect) b
 - **Canonical verification commands:**
   - Desktop: `pnpm --dir apps/desktop typecheck`, `pnpm --dir apps/desktop test`, and `apps/desktop/build.sh [--open|--installer]`.
   - Web & shared UI/packages: `pnpm --dir web verify` (covers typecheck, UI/arch/boundary/native-bridge checks, `effect-acp`, `effect-3d`, unit/play tests, web build, and mobile WebUI build).
-  - iOS: `apps/openagents-ios/generate.sh`, `apps/openagents-ios/build.sh`, and `apps/openagents-ios/check.sh` (verifies zero `.wasm` / Metal / legacy symbols).
+  - iOS: `apps/ios/generate.sh`, `apps/ios/build.sh`, and `apps/ios/check.sh` (verifies zero `.wasm` / Metal / legacy symbols).
 - **Mandatory live E2E verification before claiming done:**
   - UI/input/focus/layout changes: verify real clicks, keyboard navigation, and rendering in Electron / browser (not just unit tests or static PNGs).
   - Agent/streaming/auth/sync changes: verify real WorkOS session handling, live streaming turns, and Convex hydration with explicit hard timeouts.

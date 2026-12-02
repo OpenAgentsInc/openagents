@@ -4,7 +4,7 @@
  "initiative": {
   "slug": "openagents-cli",
   "title": "The openagents command line, in Coax",
-  "body": "One native `openagents` binary (apps/openagents-cli) that people and agents use for their account, the project queue, Pylons, Nostr and realms. The first slice shipped 2026-11-01 (57442f33be): a NIP-06 identity in the Keychain, event signing, NIP-98 headers, and pylon start/stop/status/logs. These tasks finish v1.0.0: the project queue from the CLI, Pylon links and listing, account login, and the agent surfaces (skill, MCP). Realm editing is the Metaverse project's `realm-cli` initiative.",
+  "body": "One native `openagents` binary (apps/cli) that people and agents use for their account, the project queue, Pylons, Nostr and realms. The first slice shipped 2026-11-01 (57442f33be): a NIP-06 identity in the Keychain, event signing, NIP-98 headers, and pylon start/stop/status/logs. These tasks finish v1.0.0: the project queue from the CLI, Pylon links and listing, account login, and the agent surfaces (skill, MCP). Realm editing is the Metaverse project's `realm-cli` initiative.",
   "spec": "docs/cli/2026-11-01-openagents-cli-v1.md",
   "labels": [
    "cli"
@@ -52,14 +52,14 @@
     "cli",
     "nostr"
    ],
-   "body": "Split apps/openagents-cli/main.coax into per-domain files (nostr.coax, pylon.coax, shared report/args in out.coax) so domains can be worked on apart. Link coax/platform/socket-native.c and tls-native.c (coax/platform/tls-env.sh, as psionic/platform/pylon-build.sh does). Add apps/openagents-cli/relay.coax over coax/lib/net/relay_conn.coax and coax/lib/nostr/relay.coax: connect ws:// or wss://, answer NIP-42 AUTH with the profile's key, REQ a filter and collect verified events until EOSE (bounded count and time), and publish an EVENT and wait for its OK. Add `openagents nostr publish --content TEXT [--kind N] [--relay URL]` and `openagents nostr req FILTER-JSON [--relay URL] [--limit N]` on it.",
+   "body": "Split apps/cli/main.coax into per-domain files (nostr.coax, pylon.coax, shared report/args in out.coax) so domains can be worked on apart. Link coax/platform/socket-native.c and tls-native.c (coax/platform/tls-env.sh, as psionic/platform/pylon-build.sh does). Add apps/cli/relay.coax over coax/lib/net/relay_conn.coax and coax/lib/nostr/relay.coax: connect ws:// or wss://, answer NIP-42 AUTH with the profile's key, REQ a filter and collect verified events until EOSE (bounded count and time), and publish an EVENT and wait for its OK. Add `openagents nostr publish --content TEXT [--kind N] [--relay URL]` and `openagents nostr req FILTER-JSON [--relay URL] [--limit N]` on it.",
    "files": [
-    "apps/openagents-cli/"
+    "apps/cli/"
    ],
    "acceptance": [
-    "apps/openagents-cli/build.sh && apps/openagents-cli/build/openagents nostr publish --content test --kind 1 --relay wss://relay.openagents.com prints ok 1 and the event id",
-    "apps/openagents-cli/build/openagents nostr req '{\"ids\":[\"<that id>\"]}' prints that event, verified",
-    "coax/bin/coax test apps/openagents-cli/rules.coax --library passes and coax/bin/coax mutate on it has 0 survivors"
+    "apps/cli/build.sh && apps/cli/build/openagents nostr publish --content test --kind 1 --relay wss://relay.openagents.com prints ok 1 and the event id",
+    "apps/cli/build/openagents nostr req '{\"ids\":[\"<that id>\"]}' prints that event, verified",
+    "coax/bin/coax test apps/cli/rules.coax --library passes and coax/bin/coax mutate on it has 0 survivors"
    ],
    "blocked_by": [],
    "blocks": []
@@ -77,11 +77,11 @@
    "files": [
     "coax/lib/net/http.coax",
     "coax/lib/net/README.md",
-    "apps/openagents-cli/"
+    "apps/cli/"
    ],
    "acceptance": [
     "coax/bin/coax test coax/lib/net/http.coax --library passes, including chunked and malformed-response vectors",
-    "apps/openagents-cli/build/openagents with a hidden `http GET https://openagents.com/api/playtest/access` prints the status and body"
+    "apps/cli/build/openagents with a hidden `http GET https://openagents.com/api/playtest/access` prints the status and body"
    ],
    "blocked_by": [
     "cli-relay"
@@ -99,7 +99,7 @@
    ],
    "body": "`openagents project list [--project SLUG]`, `project show SLUG|#alias`, `project plan SLUG`: REQ the project's events from its relay (project.json), verify them, fold them with apps/metaverse-web/project-fold.coax (the page's fold) and print the queue as `bun publish.ts list` does: in progress (on:NAME), ready by rank, waiting, done with commit. `--json` for agents.",
    "files": [
-    "apps/openagents-cli/project.coax"
+    "apps/cli/project.coax"
    ],
    "acceptance": [
     "openagents project list --project coax prints the same tasks, in the same order and states, as the /projects/coax page shows for the same relay state",
@@ -121,7 +121,7 @@
    ],
    "body": "claim --by NAME, release, note TEXT [--by NAME], plan set|add|start|check|uncheck|drop|file, done --commit HASH (refused unless HASH is a full hash that `git merge-base --is-ancestor HASH origin/main` accepts), status open|resolved|closed|draft, move --before|--after: each signed with the project key (default ~/work/.secrets/openagents-project-SLUG.key, `--key FILE`) exactly as publish.ts signs them (model.ts tags), published with the relay client. Update coax/web/project/QUEUE.md to the CLI commands.",
    "files": [
-    "apps/openagents-cli/project.coax",
+    "apps/cli/project.coax",
     "coax/web/project/QUEUE.md"
    ],
    "acceptance": [
@@ -144,7 +144,7 @@
    ],
    "body": "`openagents project publish [--project SLUG] [--dry-run]`: read projects/SLUG/work/*.json (seed and work schemas), fold the relay, and publish only what changed: new issues, kind-1111 revisions, statuses and the 30623 order, with rank.ts's rules (respread, rebalance, tag limit). Same events as publish.ts on the same inputs; then delete publish.ts and its tests in the commit that moves callers (tools-in-coax.md).",
    "files": [
-    "apps/openagents-cli/project.coax",
+    "apps/cli/project.coax",
     "coax/web/project/",
     "coax/tools-port.txt"
    ],
@@ -171,7 +171,7 @@
    "files": [
     "scripts/join-pylon.sh",
     "psionic/lib/pylon/run.coax",
-    "apps/openagents-cli/pylon.coax"
+    "apps/cli/pylon.coax"
    ],
    "acceptance": [
     "coax/bin/coax test psionic/lib/pylon/run.coax --run-steps 250000000 passes with a check of the 13195 body",
@@ -193,7 +193,7 @@
    ],
    "body": "`openagents pylon list [--relay URL]`: REQ NIP-PYLON beacons, verify signatures and freshness as the homepage reader does (coax/web/project/landing-nostr.coax), and print slug, label, model identity, free slots, age and npub, newest first. `--mine` keeps Pylons linked to your profile.",
    "files": [
-    "apps/openagents-cli/pylon.coax"
+    "apps/cli/pylon.coax"
    ],
    "acceptance": [
     "with a toy Pylon started by the CLI, openagents pylon list shows it with its slug and model psionic-toy"
@@ -264,7 +264,7 @@
    ],
    "body": "`openagents login` (device approval: prints the link and a terminal QR from coax/lib/qr, polls), `login --words|--key-stdin` reuse the nostr identity, `logout` (unlink + forget), `whoami` adds the server's account and identities, `account keys`, `access`, `access redeem CODE`, `access request TEXT`. Profiles keep their origin (`--origin`, staging).",
    "files": [
-    "apps/openagents-cli/account.coax"
+    "apps/cli/account.coax"
    ],
    "acceptance": [
     "a fresh profile runs openagents login, the owner approves in the browser, and openagents whoami prints the account",
@@ -284,14 +284,14 @@
     "cli",
     "agents"
    ],
-   "body": "apps/openagents-cli/commands.coax: one row per command (domain, verb, args with bounds, flags, help). The parser and help read it; `openagents skill DOMAIN [--install]` writes a SKILL.md; `openagents mcp [--domains ...] [--read-only]` serves the rows as MCP tools over stdio (JSON-RPC 2.0: initialize, tools/list, tools/call), results are the --json output. A #test checks every row.",
+   "body": "apps/cli/commands.coax: one row per command (domain, verb, args with bounds, flags, help). The parser and help read it; `openagents skill DOMAIN [--install]` writes a SKILL.md; `openagents mcp [--domains ...] [--read-only]` serves the rows as MCP tools over stdio (JSON-RPC 2.0: initialize, tools/list, tools/call), results are the --json output. A #test checks every row.",
    "files": [
-    "apps/openagents-cli/commands.coax",
-    "apps/openagents-cli/mcp.coax",
-    "apps/openagents-cli/skill.coax"
+    "apps/cli/commands.coax",
+    "apps/cli/mcp.coax",
+    "apps/cli/skill.coax"
    ],
    "acceptance": [
-    "`claude mcp add openagents -- apps/openagents-cli/build/openagents mcp` then Claude Code lists the tools and runs project list and nostr show through them",
+    "`claude mcp add openagents -- apps/cli/build/openagents mcp` then Claude Code lists the tools and runs project list and nostr show through them",
     "openagents skill project --install writes .claude/skills/openagents-project/SKILL.md"
    ],
    "blocked_by": [

@@ -73,4 +73,4 @@ its owner's linked phone key; its key setup is unchanged for now.
 | Routes | `coax/web/api/private.c` (`auth_route`, `claim`, `link`) |
 | Checks | `coax/web/api/test_private_phone.py` (run by `coax/web/api/test.sh`) |
 | Page | removed (#13207): it was `apps/metaverse-web/private.coax` page 2 (`/signin`) and LINK A PHONE on page 0 |
-| Phone | `apps/openagents-ios` (Keychain key, scanner, approval sheet) |
+| Phone | `apps/ios` (Keychain key, scanner, approval sheet) |

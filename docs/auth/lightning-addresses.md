@@ -224,7 +224,7 @@ new claim.
   COPY, SHARE (where the browser has a share sheet), TURN OFF / TURN ON,
   where its money goes said plainly (a Spark address says it isn't receiving
   yet), a waiting change with CANCEL, and ADD TO MY NOSTR PROFILE.
-- **The app card:** the iOS wallet screen (`apps/openagents-ios/OpenAgents/Wallet/LightningAddressCard.swift`)
+- **The app card:** the iOS wallet screen (`apps/ios/OpenAgents/Wallet/LightningAddressCard.swift`)
   signs the Spark proof with the wallet's identity key.
 - **Offered, never assigned:** the wallet's first open, the maker claim flow
   (`/worlds/<world>/claim`: USE name@openagents.com, or GET

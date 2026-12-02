@@ -297,7 +297,7 @@ job.
   and `validator_device_ref != worker_device_ref`), and `cj-training` (bounded
   DiLoCo training windows)—gated by digest self-test admission
   (`psionic/lib/pylon/selfcheck.coax`). In live relay verification
-  (`openagents pylon verify-relay` in `apps/openagents-cli/pylon-onboard.coax`,
+  (`openagents pylon verify-relay` in `apps/cli/pylon-onboard.coax`,
   `#13963`), workers publish signed kind `30210` `ExecutionTraceReceipt` events
   and distinct validators publish signed kind `30211` `ReplayVerdict` events
   (alongside the general NIP-32 kind `1985` label form and kind `30212`

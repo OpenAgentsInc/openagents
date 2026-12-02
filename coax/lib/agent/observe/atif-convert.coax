@@ -2,7 +2,7 @@
 // #authority secret/PII redaction library (GitHub #13830, #14184).
 //
 // Used by both `evals/session-history/tools/ingest.coax` and
-// `apps/openagents-cli/traces.coax` (`openagents traces upload`).
+// `apps/cli/traces.coax` (`openagents traces upload`).
 // Converts local agent histories from Claude Code, Codex, OpenAgents Desktop
 // (AJR1 & UI chat JSON), Antigravity (all 5 brain roots), and OpenCode into
 // canonical Harbor ATIF-v1.8 `.atif.jsonl` logs while hashing exact artifact

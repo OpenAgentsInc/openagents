@@ -161,7 +161,7 @@ Resolve a frame in the app's own binary on a Mac with Xcode:
 coax/web/symbols.sh app-frame 70b89f2716343580a69557cdb41d7743 285b8
 ```
 
-`apps/openagents-ios/release.sh` keeps each TestFlight build's dSYMs
+`apps/ios/release.sh` keeps each TestFlight build's dSYMs
 (`coax/web/symbols.sh app ARCHIVE`). The Mac app's development build has no
 dSYM, so its frames stay offsets.
 

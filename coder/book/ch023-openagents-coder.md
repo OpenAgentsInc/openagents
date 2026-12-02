@@ -52,7 +52,7 @@ Every chapter in this book ends in a verb. This chapter puts them into the
 ## What runs
 
 The `coder` domain is
-[apps/openagents-cli/coder.coax](../../apps/openagents-cli/coder.coax). It
+[apps/cli/coder.coax](../../apps/cli/coder.coax). It
 finds the checkout (`OPENAGENTS_SOURCE`, or the one the binary was built
 in) and replaces itself with `coder/tui/coder.sh`, which rebuilds
 `coder/tui/coder.coax` when it is stale. So the terminal UI gets the
@@ -258,12 +258,12 @@ the Executor Network flywheel:
 
 - `openagents module` ([Psionic chapter 237](../../psionic/book/ch237-composable-weight-modules.md)):
   inspect, verify, and link compiled weight modules in `~/.openagents/modules/`.
-- `openagents mcp --domains executor` ([`apps/openagents-cli/executor-mcp.coax`](../../apps/openagents-cli/executor-mcp.coax)):
+- `openagents mcp --domains executor` ([`apps/cli/executor-mcp.coax`](../../apps/cli/executor-mcp.coax)):
   serve compiled weight modules to external MCP coding agents.
-- `openagents contribute` ([`apps/openagents-cli/contribute.coax`](../../apps/openagents-cli/contribute.coax)):
+- `openagents contribute` ([`apps/cli/contribute.coax`](../../apps/cli/contribute.coax)):
   preview and submit opt-in, secret/BIP-39-redacted `ATIF-v1.8` trajectories as
   W5.1 dataset shards.
-- `openagents executor` ([`apps/openagents-cli/executor.coax`](../../apps/openagents-cli/executor.coax))
+- `openagents executor` ([`apps/cli/executor.coax`](../../apps/cli/executor.coax))
   and `openagents pylon` (`executor`, `validate`, `train`, `settle`): run
   shadow-to-promote rollouts, multi-device replay validation, DiLoCo training
   windows, and live Spark settlement.
@@ -271,4 +271,4 @@ the Executor Network flywheel:
 ## Sources
 
 - [The openagents CLI, v1.0.0](../../docs/cli/2026-11-01-openagents-cli-v1.md).
-- `apps/openagents-cli/coder.coax`, `coder/tui/coder.coax` (`tool_main` and the verbs), `coder/tui/session.coax`, `coder/tui/remote.coax`.
+- `apps/cli/coder.coax`, `coder/tui/coder.coax` (`tool_main` and the verbs), `coder/tui/session.coax`, `coder/tui/remote.coax`.

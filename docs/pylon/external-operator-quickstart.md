@@ -10,8 +10,8 @@ Every gate below is enforced in `#authority` Coax (`psionic/lib/pylon/onboard.co
 
 ```sh
 coax/build.sh
-apps/openagents-cli/build.sh
-apps/openagents-cli/build/openagents nostr new
+apps/cli/build.sh
+apps/cli/build/openagents nostr new
 ```
 
 Your NIP-06 identity key is stored at `0600` under `~/.openagents/` (never printed or uploaded).
@@ -19,8 +19,8 @@ Your NIP-06 identity key is stored at `0600` under `~/.openagents/` (never print
 ## 2. Install the 8 Class-E Compiled Weight Modules
 
 ```sh
-apps/openagents-cli/build/openagents module install-builtins
-apps/openagents-cli/build/openagents module selftest
+apps/cli/build/openagents module install-builtins
+apps/cli/build/openagents module selftest
 ```
 
 This compiles, conformance-checks (`24/24` cases each), and installs all 8 Class-E coding-agent cores plus 2 zero-recompilation linked composites under `~/.openagents/modules/<sha256>/`, proving 1-byte tamper refusal on disk.
@@ -28,7 +28,7 @@ This compiles, conformance-checks (`24/24` cases each), and installs all 8 Class
 ## 3. Run the Truthful Onboarding Audit (`openagents pylon onboard`)
 
 ```sh
-apps/openagents-cli/build/openagents pylon onboard --json
+apps/cli/build/openagents pylon onboard --json
 ```
 
 `pylon onboard` compiles and loads the real `wasm-exec-v1` dense `binary64` safetensors core, runs the `#authority` digest self-test (`pe_run_selfcheck`) and a 1-byte tamper falsifier, checks your NIP-06 identity key, counts verified installed modules, reads real `real_bitcoin_moved == true` settled satoshis from your ledger, and reports exact per-lane eligibility:
@@ -43,7 +43,7 @@ apps/openagents-cli/build/openagents pylon onboard --json
 Before arming real Bitcoin mainnet settlement, rehearse the complete relay round-trip end-to-end with zero real satoshis moved:
 
 ```sh
-apps/openagents-cli/build/openagents pylon verify-relay \
+apps/cli/build/openagents pylon verify-relay \
   --relay wss://relay.openagents.com \
   --worker-device my-worker-box \
   --validator-device my-validator-box \
@@ -56,14 +56,14 @@ apps/openagents-cli/build/openagents pylon verify-relay \
 
 On **Device A** (e.g. Apple Silicon Mac):
 ```sh
-apps/openagents-cli/build/openagents pylon executor start \
+apps/cli/build/openagents pylon executor start \
   --relay wss://relay.openagents.com \
   --device mac-m5-worker
 ```
 
 On **Device B** (distinct physical machine and distinct key, e.g. Linux RTX 4080):
 ```sh
-apps/openagents-cli/build/openagents pylon validate --auto \
+apps/cli/build/openagents pylon validate --auto \
   --relay wss://relay.openagents.com \
   --device linux-rtx-validator
 ```
@@ -73,8 +73,8 @@ Same-key or same-device self-validation is refused automatically by `#authority`
 ## 5. Check Live Status & Reconciled Pool Feed
 
 ```sh
-apps/openagents-cli/build/openagents pylon status --json
-apps/openagents-cli/build/openagents pylon pool-feed
+apps/cli/build/openagents pylon status --json
+apps/cli/build/openagents pylon pool-feed
 ```
 
 For owner-armed Bitcoin mainnet settlement (`200 sats` worker + `50 sats` validator, `0` sat Spark fee, rolling 24h UTC caps, zero double-spend on restart), see [the W4.3 mainnet verification record](../verification/executor-w43-mainnet-settlement.md) and [Bitcoin Chapter 123](../../bitcoin/book/ch123-paying-for-requests.md).

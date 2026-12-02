@@ -106,7 +106,7 @@ acyclic across all nine books.
 #### 1. The OpenAgents Book (33 unimplemented: 32 design drafts, 1 planned; 45 partly implemented)
 
 Product shipping in `apps/openagents-desktop/` (macOS Metal 4, Linux Vulkan,
-Windows Win32/Vulkan `#14046`), `apps/openagents-ios/`, `openagents/core/` and
+Windows Win32/Vulkan `#14046`), `apps/ios/`, `openagents/core/` and
 `openagents/runtime/oa-worker.coax`, Coax Web SSR (`components/ui/`), WorkOS
 hybrid `acct_` auth, Breez Spark wallet, and the capability economy (`#14060`)
 has moved ahead of the book's 4-rule chapter proofs:

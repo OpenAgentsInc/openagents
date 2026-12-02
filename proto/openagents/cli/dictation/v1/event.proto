@@ -2,7 +2,7 @@ syntax = "proto3";
 package openagents.cli.dictation.v1;
 
 // `openagents dictate --events` and `--json`: one JSON object a line,
-// schema openagents.dictation.v1 (apps/openagents-cli/README.md, "dictate").
+// schema openagents.dictation.v1 (apps/cli/README.md, "dictate").
 // Coder's terminal dictation reads it. One codec,
 // coax/lib/local/dictation-wire.coax (profile cli-local); json_name is the key
 // on the wire. A line carries only the members its type has, in this order:

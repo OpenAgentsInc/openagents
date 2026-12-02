@@ -1,5 +1,5 @@
-// Generated from REALM_COMMANDS (apps/openagents-cli/commands.coax) by
-//   coax/web/tool.sh apps/openagents-cli/tool-labels.coax --write
+// Generated from REALM_COMMANDS (apps/cli/commands.coax) by
+//   coax/web/tool.sh apps/cli/tool-labels.coax --write
 // Do not edit: each realm_* MCP tool's name, effect, label and many, for the chat's tool rows (#13481), and its
 // help, method, route and required properties, for the hosted agent's tools on /chat.
 RealmTool :: struct { name: string; effect: string; label: string; many: string; help: string; method: string; route: string; props: string; }

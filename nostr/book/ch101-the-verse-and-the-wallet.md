@@ -58,7 +58,7 @@ times, and it answers with verdicts.
 
 In production today:
 
-- **The Spark wallet.** The iOS app (`apps/openagents-ios`) and macOS desktop
+- **The Spark wallet.** The iOS app (`apps/ios`) and macOS desktop
   app (`apps/openagents-desktop`, including the sidebar Wallet pane in
   `page/walletpane.coax` and `Window+Wallet.swift`) send and receive on Breez's
   Spark SDK on mainnet through `apps/shared/host/apple/SparkWallet.swift`, and

@@ -211,7 +211,7 @@ openagents transcribe fetch MODEL
   the language, the whole text and every segment's start, end and text in
   seconds. stdout carries only the transcript; a status line goes to
   stderr.
-- Code: `apps/openagents-cli/transcribe.coax` (effects) and
+- Code: `apps/cli/transcribe.coax` (effects) and
   `transcribe-rules.coax` (pure, checked).
 
 **Backends.** Both read the same cached ggml file.
@@ -526,7 +526,7 @@ coax/bin/coax test psionic/lib/whisper/score.coax --library
 coax/bin/coax test psionic/lib/whisper/search.coax --library
 coax/bin/coax test psionic/lib/whisper/wav.coax --library
 coax/bin/coax test psionic/lib/whisper/device.coax --library
-coax/bin/coax test apps/openagents-cli/transcribe-rules.coax --library
+coax/bin/coax test apps/cli/transcribe-rules.coax --library
 psionic/platform/whisper-build.sh            # psionic/build/whisper/psionic-whisper
 psionic/build/whisper/psionic-whisper filters ~/.cache/openagents/models/whisper/ggml-base.en.bin
 psionic/build/whisper/psionic-whisper transcribe ~/.cache/openagents/models/whisper/ggml-base.en.bin \

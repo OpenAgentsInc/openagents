@@ -255,13 +255,13 @@ equal-sized fields of different types. These checks describe the emitted C
 ABI, not logical module identity. Regenerate related headers together; source
 namespaces and visibility remain planned.
 
-The [native iOS home](../apps/openagents-ios/README.md) runs its scene, HUD and
+The [native iOS home](../apps/ios/README.md) runs its scene, HUD and
 resource admission in Coax and its shader math through the Metal emitter:
 
 ```sh
 coax/bin/coax c metaverse/home.coax --library --header /tmp/Home.h > /tmp/Home.c
 coax/bin/coax metal metaverse/light.coax > /tmp/Light.metal
-apps/openagents-ios/build.sh
+apps/ios/build.sh
 ```
 
 - `name :: (h: int) -> f64 #foreign;` imports a host C symbol by its exact

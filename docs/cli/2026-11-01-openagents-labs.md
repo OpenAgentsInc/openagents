@@ -463,7 +463,7 @@ compare, commit the lab file.
 | Piece | Where | Needed by |
 | --- | --- | --- |
 | `shot` and `record` as loadable functions, apart from each tool's `tool_main` | `coax/lib/media/shot.coax`, `clip.coax` (**new**, moved out of `coax/web/`) | every command |
-| The CLI linking `cdp.coax` and its WebSocket client | `apps/openagents-cli/build.sh` | `shot`, `clip`, `deck`, `board` |
+| The CLI linking `cdp.coax` and its WebSocket client | `apps/cli/build.sh` | `shot`, `clip`, `deck`, `board` |
 | Finding Chrome and ffmpeg, and exit 8 with the install command | `labs-rules.coax` (**new**, `#authority`) | every command |
 | The output label and its `input` digest | `labs-rules.coax` | every command |
 | Signing a headless page in as the profile | a NIP-98 login for `cdp.coax` (**new**) | `shot --as-me` |
@@ -502,7 +502,7 @@ Each phase ships on its own and leaves `coax/web/tool.sh` working.
 
 ## What shipped
 
-Phases 1 to 3, on 2026-11-01. The code is `apps/openagents-cli/labs.coax`
+Phases 1 to 3, on 2026-11-01. The code is `apps/cli/labs.coax`
 (the commands) and `labs-rules.coax` (formats, checks and the summary, with
 tests) and `coax/lib/media/media.coax` (shot, clip and deck as loadable
 code). `coax/web/tool.sh shot|clip|deck` call the same

@@ -65,8 +65,8 @@ since=(); [[ -n "$previous" ]] && since=(--since "$previous")
 put "$work/suites" SUITES
 
 if [[ -n "$previous" ]] && git -C "$repo" merge-base --is-ancestor "$previous" "$full" 2>/dev/null; then
-  [[ -x "$tree/apps/openagents-cli/build/openagents" ]] || "$tree/apps/openagents-cli/build.sh" > /dev/null 2>&1 || true
-  ( cd "$tree" && limit 180 apps/openagents-cli/build/openagents project review report --from "$previous" --to "$full" --notes ) > "$work/review" 2>&1 ||
+  [[ -x "$tree/apps/cli/build/openagents" ]] || "$tree/apps/cli/build.sh" > /dev/null 2>&1 || true
+  ( cd "$tree" && limit 180 apps/cli/build/openagents project review report --from "$previous" --to "$full" --notes ) > "$work/review" 2>&1 ||
     echo "review: the report did not finish" >> "$work/review"
   put "$work/review" REVIEW
 fi

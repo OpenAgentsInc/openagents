@@ -1,5 +1,5 @@
 // The script API as a table (GitHub #13467, docs/research/2026-11-13-realm-scripts.md): every call a
-// realm script may make, one row each, in the style of REALM_COMMANDS (apps/openagents-cli/commands.coax).
+// realm script may make, one row each, in the style of REALM_COMMANDS (apps/cli/commands.coax).
 // This table is the one source: api.coax (what a script loads) is generated from it
 // (coax/web/tool.sh metaverse-engine/tools/script-api.coax --write), the module check
 // (metaverse-engine/script/wasm.coax) admits an import only when its name and signature are a row's, the

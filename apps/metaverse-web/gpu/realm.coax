@@ -12,7 +12,7 @@
 // object's place and colour from metaverse/haunt.coax and player.coax
 // (through realm-face.c), the HUD's strokes and panels from realm.coax.
 //
-// The house is the iOS stage's (apps/openagents-ios/OpenAgents/Platform/
+// The house is the iOS stage's (apps/ios/OpenAgents/Platform/
 // Stages.metal haunt_vertex, haunt_fragment and haunt_sky_fragment), ported
 // by hand; its light, fog and the tone curve are the Metaverse Engine's own functions
 // (haunt-light.coax, light.coax) written as WGSL by coax wgsl at build time

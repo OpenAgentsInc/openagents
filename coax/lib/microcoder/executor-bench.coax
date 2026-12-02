@@ -40,7 +40,7 @@ tool_main :: () -> int #export_c #effects(all) {
     "psionic/lib/module-v2-policy.coax",
     "coax/lib/microcoder/executor-guard.coax",
     "coax/lib/microcoder/tools.coax",
-    "apps/openagents-cli/executor-mcp.coax",
+    "apps/cli/executor-mcp.coax",
   ];
   names := [6] string.[
     "executor-desktop.coax",

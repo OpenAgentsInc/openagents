@@ -75,7 +75,7 @@ excluded).
 | Editor viewport: picking, fly camera, snapped move, turn and size drags | `metaverse-engine/editor/viewport.coax` | `#load "../../openagents/..."` in `coax/editor.coax` |
 | System One request and answer codec | `coax/lib/systemone/answers.coax` | `#load` in `coax/decide.coax` |
 | NIP-98 signer | `coax/lib/nostr/nip98_sign.coax` | `#load` in `coax/decide.coax` |
-| App Store Connect tool | `apps/openagents-ios/tools/app_store.py` | `scripts/release.sh` |
+| App Store Connect tool | `apps/ios/tools/app_store.py` | `scripts/release.sh` |
 | Release script pattern | `apps/everglade-mobile/ios/release.sh` | copied by hand |
 | The decision service | `POST https://openagents.com/api/v1/systemone` | at run time |
 
@@ -378,9 +378,9 @@ is designed in [engine-upgrades.md](engine-upgrades.md).
 3. **A world kind for GameBuilder games** on `/api/worlds`.
 4. **A consumable Apple host**: a folder or package boundary around
    `apps/shared/host/apple` and `apps/shared/native` that an outside app can
-   compile without reaching into `apps/openagents-ios`.
+   compile without reaching into `apps/ios`.
 5. **A `consumers.txt` line** for GameBuilder.
-6. **The App Store Connect tool** (`apps/openagents-ios/tools/app_store.py`)
+6. **The App Store Connect tool** (`apps/ios/tools/app_store.py`)
    somewhere app-neutral. `release.sh` currently has to rewrite "OpenAgents"
    to "GameBuilder" in its output.
 7. **A decision "next edit" library.** If WorldBuilder wants Decide, the

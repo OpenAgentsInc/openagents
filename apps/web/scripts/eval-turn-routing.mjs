@@ -177,7 +177,7 @@ const EVAL_CASES = [
   {
     id: "07-ios-xcode-mac",
     input: {
-      message: "Fix the iOS keyboard dismiss bug in apps/openagents-ios, build the archive with Xcode, and upload to TestFlight.",
+      message: "Fix the iOS keyboard dismiss bug in apps/ios, build the archive with Xcode, and upload to TestFlight.",
       environmentRepos: FULLSTACK_REPOS,
       connectedHosts: [makeMacHost(), makeLinuxGpuHost()],
       activeRuns: { totalActive: 0, cloudSandboxActive: 0, cloudSandboxLimit: 8, delegatedByHost: {} }

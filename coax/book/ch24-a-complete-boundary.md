@@ -204,7 +204,7 @@ The current iOS app uses this shape with richer native adapters:
   do not imply that the retired public-world services are available.
 
 The actual app's verification entry points are documented in
-[apps/openagents-ios/README.md](https://github.com/OpenAgentsInc/openagents/blob/main/apps/openagents-ios/README.md)
+[apps/ios/README.md](https://github.com/OpenAgentsInc/openagents/blob/main/apps/ios/README.md)
 and
 [metaverse/haunt/verification.md](https://github.com/OpenAgentsInc/openagents/blob/main/metaverse/haunt/verification.md).
 The capstone does not run those device or simulator tests for you.

@@ -57,10 +57,10 @@ OA_SERVE_STATE="$state" OA_SERVE_PROFILE="${me_profile:-${OA_SERVE_PROFILE:-}}" 
 if [[ -z "${OA_SERVE_NO_CODER:-}" ]]; then
   echo "serve: starting Coder's local side for the agents on this machine"
   # Its realm tools are this checkout's CLI (coder.coax cd_claude_realm_tools): built here when a source is newer.
-  cli_bin="$here/../../apps/openagents-cli/build/openagents"
-  if [[ ! -x "$cli_bin" || -n "$(find "$here/../../apps/openagents-cli" "$here/../../coax/lib" -name '*.coax' -newer "$cli_bin" -print -quit 2>/dev/null)" ]]; then
+  cli_bin="$here/../../apps/cli/build/openagents"
+  if [[ ! -x "$cli_bin" || -n "$(find "$here/../../apps/cli" "$here/../../coax/lib" -name '*.coax' -newer "$cli_bin" -print -quit 2>/dev/null)" ]]; then
     echo "serve: building the openagents CLI for Claude's realm tools"
-    (cd "$here/../.." && apps/openagents-cli/build.sh --cli > /dev/null) || echo "serve: the CLI didn't build; Claude has no realm tools this run" >&2
+    (cd "$here/../.." && apps/cli/build.sh --cli > /dev/null) || echo "serve: the CLI didn't build; Claude has no realm tools this run" >&2
   fi
   # its realm tools (openagents mcp) edit this server's worlds, the ones the open editor shows (#13466), signed by
   # the same login the page is (OPENAGENTS_PROFILE), so `realm list` and the side list the same worlds

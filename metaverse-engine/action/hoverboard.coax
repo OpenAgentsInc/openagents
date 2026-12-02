@@ -16,7 +16,7 @@
 //   board keeps the speed along the wall and loses the speed into it, so it slides;
 //   the world's setting (the board table, BOARD_TABLE): whether a world gives the player a board and
 //   its two speeds, as a row of the world's content tables. `openagents realm world-board` sets it
-//   (apps/openagents-cli/realm-world.coax), and so does the editor's agent with realm_world_board.
+//   (apps/cli/realm-world.coax), and so does the editor's agent with realm_world_board.
 //
 // Nothing here draws: the board's mesh is metaverse-engine/kit/machines.coax kit_hoverboard.
 // Splice Bots (metaverse/splice-bots/splice-game.coax) rides it.

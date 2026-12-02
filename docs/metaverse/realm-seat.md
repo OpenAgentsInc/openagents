@@ -165,9 +165,9 @@ panel) comes after, on the same runner as the project agents.
    actions, one a line, and prints an observation after each.
 3. **`openagents realm play SLUG`** (**built**): the verbs `play`, `look`,
    `go`, `say`, `use`, `bye` and `leave` are rows of the CLI's command table
-   (`apps/openagents-cli/commands.coax`), so each is an MCP tool
+   (`apps/cli/commands.coax`), so each is an MCP tool
    (`realm_play`, ...) and a line of the skill. `play` starts a detached
-   holder (`apps/openagents-cli/realm-play.coax`) that keeps the page open
+   holder (`apps/cli/realm-play.coax`) that keeps the page open
    between commands; see [the CLI spec](../cli/2026-11-01-openagents-cli-v1.md),
    "Play a realm". `openagents mcp --read-only` offers the verbs that change
    nothing on the server: all but `say` and `use`.

@@ -123,7 +123,7 @@ Two measured facts from Hex matter most for us:
 | Speed in the voice host: 184–240 ms per recognition of up to 4.3 s on `base.en` with the GPU encoder; re-recognizing every second makes the final ready when the turn ends | Measured | transcribe.md, "Engine API for in-game voice" |
 | Voice engine: resample to 16 kHz, levels, noise floor, VAD, end of turn, barge-in | Shipped | `metaverse/voice.coax`, `metaverse/platform/voice.h` |
 | Voice host on Cloud Run with Google and Psionic providers | Shipped | `metaverse/voice-host/`, [dev.md](dev.md) |
-| Web voice in realms, iOS voice toggle | Web shipped; iOS simulator only | `coax/web/voice.js`, `apps/openagents-ios/OpenAgents/Voice/` |
+| Web voice in realms, iOS voice toggle | Web shipped; iOS simulator only | `coax/web/voice.js`, `apps/ios/OpenAgents/Voice/` |
 | Psionic Parakeet TDT 0.6B v3 in Coax | Resident native API and explicit CLI backend; Metal encoder, CPU decoder; all 29 frozen recordings match actual NeMo tokens/text and intermediate tensors meet tolerance, with 25-language smoke scores | [Engine guide](../../psionic/docs/parakeet.md), [chapter 153](../../psionic/book/ch153-transcribe-with-parakeet.md) |
 | Psionic text to speech | Rule-based teaching version only | `psionic/lib/speak.coax`, ch. 155 |
 | Zeron's dictation in Coder Desktop (Rust): Parakeet v3 INT8 on ONNX, hold Cmd+D, at most 60 s, transcribes into the draft and never sends | Shipped in the sibling repo; not ported to the Coax Mac app | `~/work/coder-desktop/crates/voice`, `crates/ui/src/dictation.rs` |

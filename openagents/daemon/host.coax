@@ -40,7 +40,7 @@
 #load "../../coax/lib/nostr/host/browser.coax";
 #load "../../coax/lib/nostr/host/tailnet.coax";
 #load "host_grants.coax";
-#load "../../apps/openagents-cli/relay.coax";
+#load "../../apps/cli/relay.coax";
 #load "../../coax/lib/nostr/nip19-core.coax";
 #load "../../coax/lib/agent/session/log.coax";   // the session log's reader
 #load "../../coax/lib/agent/cli/json-output.coax";   // what --json prints (cj_*)
@@ -82,7 +82,7 @@ HS_STEPS_BYTES :: 40000;       // step text in one thread_steps reply
 
 // ---------------------------------------------------------------- the relay client's needs
 
-// relay.coax (apps/openagents-cli) is the CLI's client; these are what it takes from the CLI.
+// relay.coax (apps/cli) is the CLI's client; these are what it takes from the CLI.
 cxcli_now_s :: () -> int { return cxproc_wall_us() / 1000000; }
 wipe :: (b: [] u8) { for i: 0..<b.count { b[i] = 0; } }
 sign_event_at :: (secret: [] u8, at: int, kind: int, tags: string, content: string, out: [] u8) -> int {

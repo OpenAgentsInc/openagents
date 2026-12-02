@@ -80,7 +80,7 @@ can't: talk to audio hardware, open sockets, and make HTTPS calls.
 | The C face | `metaverse/platform/voice.h`, `voice.c` | A stable C API over the four libraries |
 | The voice host | `metaverse/voice-host/` | WebSocket server, sessions, Google calls, a dev client |
 | The reply path | `metaverse/voice-host/voice-reply.coax` | When a partial may stand as the final transcript, and where a reply splits into sentences (`#authority`, newest and still changing) |
-| The phone | `apps/openagents-ios/OpenAgents/Voice/` | Capture, playback, the socket, the UI |
+| The phone | `apps/ios/OpenAgents/Voice/` | Capture, playback, the socket, the UI |
 
 ## Start with the protocol
 
@@ -1448,7 +1448,7 @@ Filename: metaverse/platform/voice.h
 
 ```c
  * This is the plain-C face of the voice engine. The voice host
- * (metaverse/voice-host/) and the iOS app (apps/openagents-ios/OpenAgents/Voice/)
+ * (metaverse/voice-host/) and the iOS app (apps/ios/OpenAgents/Voice/)
  * both code against exactly this file. Changes from here on are additive only:
  * new functions, new constants, new fields appended at the END of a struct
  * (callers zero-initialize structs, so a zero new field must mean "absent" or
@@ -1616,7 +1616,7 @@ still counting its own minimum run in these first frames.
 
 ## The phone: a thin Swift host
 
-The iOS side lives in `apps/openagents-ios/OpenAgents/Voice/`, and it is
+The iOS side lives in `apps/ios/OpenAgents/Voice/`, and it is
 the piece still being finished as this chapter is written. Here's what
 exists. `VoiceSession.swift` sets up the audio session and captures with
 `AVAudioEngine`, turning on Apple's voice processing for echo
@@ -1632,7 +1632,7 @@ five-bar level indicator, and a caption.
 The heart of it is how little the Swift code decides. Every branch on what
 to do is a test of an event bit the engine returned:
 
-Filename: apps/openagents-ios/OpenAgents/Voice/VoiceSession.swift
+Filename: apps/ios/OpenAgents/Voice/VoiceSession.swift
 
 ```swift
     private func uplink() {

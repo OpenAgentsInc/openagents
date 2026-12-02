@@ -36,7 +36,7 @@ afplay /tmp/reply.wav
 ```
 
 `build.sh` uses only what's on the Mac: it builds `coax/bin/coax` if it is
-missing or stale (the same way `apps/openagents-ios/generate.sh` does),
+missing or stale (the same way `apps/ios/generate.sh` does),
 compiles each `metaverse/voice*.coax` and `metaverse/voice-host/*.coax` to a C library with
 `coax c FILE --library --header` (`voice.coax` becomes `VoiceEngine.c/.h`,
 because `Voice.h` would match `voice.h` on a case-insensitive disk; the others

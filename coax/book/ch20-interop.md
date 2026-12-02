@@ -891,12 +891,12 @@ times as long as every declaration agrees, and `host.c` defines it once.
 
 ## In the real world: the iOS app
 
-Now we can read the app's build. `apps/openagents-ios/generate.sh` runs as
+Now we can read the app's build. `apps/ios/generate.sh` runs as
 an Xcode build phase before anything is compiled. After making sure the
 compiler is built, its core is this loop:
 
 ```shell
-out=apps/openagents-ios/Generated
+out=apps/ios/Generated
 for name in home player grid cast camera wallet haunt hud; do
   # Home, Player, Grid, Cast, Camera, Wallet: one C library and header each. Wallet
   # is #authority, so its checks run in this compile and a failure stops it.

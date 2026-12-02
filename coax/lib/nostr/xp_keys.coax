@@ -5,7 +5,7 @@
 // only both ways: the trainer's newest profile lists the key, and the key's
 // newest link names the trainer. A Pylon signs the link with its own key
 // (psionic/lib/pylon/run.coax --trainer); the person's CLI signs the profile
-// (apps/openagents-cli/pylon.coax: pylon claim and unclaim).
+// (apps/cli/pylon.coax: pylon claim and unclaim).
 //
 // Writers produce the body and the tags; the caller signs. Readers take an
 // event's kind, signer (hex), raw tags JSON and decoded content, and refuse

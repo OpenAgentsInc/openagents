@@ -6,7 +6,7 @@
 // `oasim VERB WORDS...`, so a tool does exactly what the command does, with the same grants (the
 // child's hello carries OA_SIM_CHAT and OA_SIM_ENGINE from this server's environment). A
 // screenshot also answers with the PNG as an image. `openagents mcp --domains device` serves the same
-// tools (apps/openagents-cli/mcp.coax loads this file and runs om_main with oasim's path).
+// tools (apps/cli/mcp.coax loads this file and runs om_main with oasim's path).
 #load "../../mcp/primitives.coax";
 #load "../../mcp/stdio_frame.coax";
 

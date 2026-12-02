@@ -3,7 +3,7 @@
 // microphone, the socket to the voice host and the speaker. The voice engine
 // (metaverse/voice*.coax through coax/web/voice/voice-web.c, voice.wasm) decides
 // turns, barge-in and gain and writes and reads every frame, as on the phone
-// (apps/openagents-ios/OpenAgents/Voice/VoiceSession.swift); this file only
+// (apps/ios/OpenAgents/Voice/VoiceSession.swift); this file only
 // moves samples and bytes.
 //
 // The app turns voice on and off with action 7 ("on" or "off"); message 50

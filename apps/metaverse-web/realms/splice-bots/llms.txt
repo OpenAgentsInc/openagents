@@ -121,7 +121,7 @@ Every limit is shown here and none is hidden. Past one, the engine refuses or dr
 
 ## Editing the world
 
-`openagents realm VERB splice-bots ...` edits the world on its dev lane (docs/protocol/world-edit-v1.md). Each write is one step that `world-undo` takes back, and the server checks it and answers a refusal in words. `--origin http://127.0.0.1:PORT` sends it to `coax serve` on this computer. The same rows are the `realm_*` MCP tools (`realm_world_plan` is `world-plan`). From `apps/openagents-cli/commands.coax`:
+`openagents realm VERB splice-bots ...` edits the world on its dev lane (docs/protocol/world-edit-v1.md). Each write is one step that `world-undo` takes back, and the server checks it and answers a refusal in words. `--origin http://127.0.0.1:PORT` sends it to `coax serve` on this computer. The same rows are the `realm_*` MCP tools (`realm_world_plan` is `world-plan`). From `apps/cli/commands.coax`:
 
 | Command | What it does |
 | --- | --- |
@@ -207,4 +207,4 @@ table actors id name:text
 1|Raider 1
 ```
 
-reference sha256: f235fbd9843164f1d920f02bd5cc54433a44b538b050b9a804950d22c1be0d07
+reference sha256: ebad157ad45bcbaf248b3a565937d62cab6b024f0a459074e8fe0c9c5990ff0e

@@ -3,7 +3,7 @@
  * Single-repo native bridge parity verifier (`pnpm --dir web check:native-bridges`, CONSOL-3 #69, #14260).
  *
  * Verifies that `web/src/client/services/MobileBridge.ts` and the native iOS Swift host
- * (`apps/openagents-ios/Sources/{MobileWebViewController,MobileBridgeHost}.swift`)
+ * (`apps/ios/Sources/{MobileWebViewController,MobileBridgeHost}.swift`)
  * share identical WKWebView globals/handlers and handle every required RPC invoked from TypeScript.
  * (Legacy `apps/openagents-desktop` Swift WKWebView host was removed in #14260; Desktop now uses Electron in `apps/desktop/`.)
  */
@@ -13,8 +13,8 @@ import path from "node:path"
 const WEB_ROOT = process.cwd()
 const REPO_ROOT = path.resolve(WEB_ROOT, "../..")
 
-const MOBILE_SWIFT = path.join(REPO_ROOT, "apps/openagents-ios/Sources/MobileBridgeHost.swift")
-const MOBILE_VC = path.join(REPO_ROOT, "apps/openagents-ios/Sources/MobileWebViewController.swift")
+const MOBILE_SWIFT = path.join(REPO_ROOT, "apps/ios/Sources/MobileBridgeHost.swift")
+const MOBILE_VC = path.join(REPO_ROOT, "apps/ios/Sources/MobileWebViewController.swift")
 const CLIENT_DIR = path.join(WEB_ROOT, "src/client")
 
 if (!fs.existsSync(MOBILE_SWIFT) || !fs.existsSync(MOBILE_VC)) {

@@ -109,7 +109,7 @@ bound to its URL, so its caller passes 0 redirects.
 `relay_conn.coax` load into one program.
 
     coax/bin/coax test coax/lib/net/http.coax --library
-    apps/openagents-cli/build/openagents http GET https://openagents.com/api/playtest/access
+    apps/cli/build/openagents http GET https://openagents.com/api/playtest/access
 
 # Headless CDP ownership
 

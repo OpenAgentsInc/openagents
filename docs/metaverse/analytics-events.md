@@ -37,7 +37,7 @@ session.
 - **hecates-cemetery** (villa-face.c): the villa-* steps, villa-flight, visit (20 m square), walk.
 - **realm-builder** (builder.coax): builder-prompt, setup, board, toggle, describe, make, realm-made, `fail builder-plan|builder-make`.
 - **realm-made** (myrealm.coax): world-enter, edits, walk.
-- **app** (apps/openagents-ios, AppAnalytics.swift): app-launch, app-foreground, app-background (seconds), grid-fallback, login-open, login-approved, wallet-open, voice-on, gyro (once a foreground), world-enter, fail. The app's web pages carry `OpenAgentsApp/<build>` in the User-Agent and count as app traffic.
+- **app** (apps/ios, AppAnalytics.swift): app-launch, app-foreground, app-background (seconds), grid-fallback, login-open, login-approved, wallet-open, voice-on, gyro (once a foreground), world-enter, fail. The app's web pages carry `OpenAgentsApp/<build>` in the User-Agent and count as app traffic.
 
 `/admin/analytics` draws a REALMS table and a card per page (how far visits
 got, then the most done, tallies summed), with the team and automation left

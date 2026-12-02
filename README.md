@@ -8,8 +8,8 @@ earn from, on open protocols and Bitcoin.
 Cross-platform **macOS, Linux, Windows, iOS, and Android** apps built on a single `@effect/ui` frontend (`web/`):
 
 - **Desktop (`apps/desktop/`):** Electron + `@effect/ui` + embedded `@opencode/sdk/effect` coding agent ([`apps/desktop/README.md`](apps/desktop/README.md)) · [Download for Mac at openagents.com](https://openagents.com/)
-- **iOS (`apps/openagents-ios/`):** Thin SwiftUI + `web/` WKWebView client · [Join the TestFlight](https://testflight.apple.com/join/dvQdns5B) ([`apps/openagents-ios/README.md`](apps/openagents-ios/README.md))
-- **Android (`apps/openagents-android/`):** Native Android client wrapping `web/`
+- **iOS (`apps/ios/`):** Thin SwiftUI + `web/` WKWebView client · [Join the TestFlight](https://testflight.apple.com/join/dvQdns5B) ([`apps/ios/README.md`](apps/ios/README.md))
+- **Android (`apps/android/`):** Native Android client wrapping `web/`
 - **Web & Control Plane (`web/`):** Unified `@effect/ui` ADE frontend, `@openagentsinc/effect-acp`, `effect-3d`, Effect MCP 2026, and Confect/Convex backend ([`web/README.md`](web/README.md))
 
 ### Build & Run from Source
@@ -37,14 +37,14 @@ pnpm --dir web verify
 **iOS (Xcode Simulator):**
 
 ```sh
-apps/openagents-ios/build.sh
+apps/ios/build.sh
 ```
 
 **Coax Compiler, CLI & Game Engine (`metaverse-engine/`, `everglade/`, `gamebuilder/`, `apps/metaverse-web/`):**
 
 ```sh
 coax/build.sh
-apps/openagents-cli/build.sh
+apps/cli/build.sh
 ```
 
 ---
@@ -203,7 +203,7 @@ small model or sign and verify a Nostr event), see
     to staging, is smoked and walked, promoted to production and checked
     again (briefly by default, the full walk with `--thorough`),
     with automatic rollback.
-- **The iOS app** ([`apps/openagents-ios/`](apps/openagents-ios/README.md))
+- **The iOS app** ([`apps/ios/`](apps/ios/README.md))
   is a native SwiftUI client backed by the shared Coax C core
   ([`apps/shared/antigravity/`](apps/shared/antigravity/)), pairing directly
   with your Mac over Tailscale (`com.openagents.app` on
@@ -247,7 +247,7 @@ coax/build.sh test                              # build coax0 and run its tests
 coax/bin/coax run coax/examples/mandelbrot.coax
 coax/bin/coax test coax/examples/money.coax     # checks written before the code
 coax/bin/coax mutate coax/examples/money.coax   # every mutant must fail a check
-apps/openagents-ios/build.sh                    # the iOS app, for the simulator
+apps/ios/build.sh                    # the iOS app, for the simulator
 coax/web/serve.sh apps/metaverse-web          # openagents.com locally, with hot reload
 ```
 

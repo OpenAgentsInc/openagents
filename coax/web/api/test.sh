@@ -327,7 +327,7 @@ local_model=()
 if [[ $serve == 1 ]]; then
   common="$(git -C "$repo_root" rev-parse --path-format=absolute --git-common-dir)"
   cli="${OA_SERVE_CLI:-$HOME/.openagents/bin/openagents}"
-  [[ -x "$cli" ]] || cli="$(dirname "$common")/apps/openagents-cli/build/openagents"
+  [[ -x "$cli" ]] || cli="$(dirname "$common")/apps/cli/build/openagents"
   # Who you are here: your `openagents` login's key (dev-identity.sh), the same key a CLI or Claude's realm tools
   # on this computer sign with, so they and the page are one account. With no login, a key of this server's own,
   # kept in OA_SERVE_STATE so you stay one account across restarts.
@@ -536,12 +536,12 @@ if [[ -x "$cli_coax" ]]; then
   # API_BIN: the region check starts a second API on a promoted replica of this database.
   coax_failed=0
   # tests/script_cli_checks.coax drives the built CLI (#13467): built here when that check runs.
-  realm_cli="$repo_root/apps/openagents-cli/build/openagents"
+  realm_cli="$repo_root/apps/cli/build/openagents"
   for f in room_checks checkpoint2_checks verse_packs auth_checks account_settings_checks chat_library_checks nostr_messaging_checks history_checks task_checks projects_checks projects_cli_checks durable_chat_checks durable_store_checks stream_checks cloud_chat_sync_checks auth_recover_checks agent_checks auth_life_checks passkey_checks lnaddr_checks auth_device_checks wallet_checks realm_doc_checks realm_record_checks world_checks worldbuilder_checks script_checks script_cli_checks workers_checks; do
     [[ -z "${API_TESTS_ONLY:-}" || ",$API_TESTS_ONLY," == *",$f.coax,"* ]] || continue
     runs "$f" || continue
     if [[ $f == script_cli_checks || $f == projects_cli_checks || $f == durable_chat_checks || $f == task_checks ]]; then
-      (cd "$repo_root" && COAX="$cli_coax" apps/openagents-cli/build.sh --cli > "$work/cli-build.log" 2>&1) || { cat "$work/cli-build.log"; coax_failed=1; continue; }
+      (cd "$repo_root" && COAX="$cli_coax" apps/cli/build.sh --cli > "$work/cli-build.log" 2>&1) || { cat "$work/cli-build.log"; coax_failed=1; continue; }
     fi
     (cd "$repo_root" && API="http://127.0.0.1:$api_port" PGURL="$OA_API_DATABASE" PSQL="$pgbin/psql" COAX="$cli_coax" API_BIN="$work/api" RESEND_PORT="$RESEND_PORT" CLI="$realm_cli" \
       OA_AUTH_SEAL_KEY="$k_seal" OA_AUTH_LOOKUP_PEPPER="$k_pepper" OA_INFERENCE_URL="$infer_url" OA_INFERENCE_TOKEN="$infer_token" OA_INFERENCE_DAILY_REQUESTS="$infer_daily" OA_CHAT_DAILY_USD=1 OA_ENV_TASK_FIXTURE_AUDIT="$work/environment-task-audit" \

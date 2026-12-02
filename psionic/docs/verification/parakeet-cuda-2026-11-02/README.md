@@ -175,7 +175,7 @@ only spawns the program, reads the pipe and kills it. coderos-4080 has
 `pw-record` (PipeWire) and neither `parec` nor `arecord`. Every decision is
 shared Coax:
 
-- `apps/openagents-cli/dictate-rules.coax` (`#authority`): which backend and
+- `apps/cli/dictate-rules.coax` (`#authority`): which backend and
   its exact argv, input names, stalled input, endings and exit codes.
 - `apps/shared/dictation.coax` (Coder for Mac's controller, unchanged): the
   timeline, admission, resampling to 16 kHz, segmentation and text join.
@@ -258,9 +258,9 @@ python3 -I psionic/tests/parakeet_reference_native.py "$PARAKEET_MODEL" /tmp/pk/
 and the 25 FLEURS clips in `psionic/fixtures/parakeet-reference/`, in the
 reference record's order.
 
-End to end, after `apps/openagents-cli/build.sh` and `metaverse/voice-host/build.sh`:
+End to end, after `apps/cli/build.sh` and `metaverse/voice-host/build.sh`:
 
 ```shell
-coax/web/tool.sh apps/openagents-cli/tests/dictate-check.coax "$PARAKEET_MODEL"
+coax/web/tool.sh apps/cli/tests/dictate-check.coax "$PARAKEET_MODEL"
 coax/web/tool.sh metaverse/voice-host/parakeet-check.coax "$PARAKEET_MODEL"
 ```

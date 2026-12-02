@@ -23,7 +23,7 @@
         "cpu"
       ],
       "adopted_by": [
-        "apps/openagents-cli/main.coax",
+        "apps/cli/main.coax",
         "apps/metaverse-web/project-names.coax"
       ]
     },
@@ -2711,7 +2711,7 @@
         "cpu"
       ],
       "adopted_by": [
-        "apps/openagents-cli/pylon-settle.coax",
+        "apps/cli/pylon-settle.coax",
         "openagents/core/members.coax"
       ]
     },

@@ -1344,7 +1344,7 @@
       "body": "Define explicit entropy/auxiliary inputs, errors and test injection. OS/browser adapters fail closed, chunk browser requests and never substitute clock/PRNG bytes. Low-level Coax algorithms remain host-independent.",
       "files": [
         "coax/lib/crypto/",
-        "apps/openagents-ios/",
+        "apps/ios/",
         "coax/web/host.js"
       ],
       "acceptance": [
@@ -1729,8 +1729,8 @@
         "crypto"
       ],
       "files": [
-        "apps/openagents-ios/project.yml",
-        "apps/openagents-ios/Tests/"
+        "apps/ios/project.yml",
+        "apps/ios/Tests/"
       ],
       "blocks": [
         "crypto-target-conformance",
@@ -1765,7 +1765,7 @@
       "files": [
         "nostr/coax-nostr/vectors.sh",
         "coax/tests/nostr/",
-        "apps/openagents-ios/Tests/",
+        "apps/ios/Tests/",
         "docs/verification/"
       ],
       "acceptance": [
@@ -1884,7 +1884,7 @@
         "keys"
       ],
       "files": [
-        "apps/openagents-ios/OpenAgents/"
+        "apps/ios/OpenAgents/"
       ],
       "blocks": [
         "ios-scan-to-sign-in"
@@ -1940,7 +1940,7 @@
       "body": "Bound semantic method/kind/target/scope permissions, replay/correlation, one-use connect, switch_relays/logout, denial/expiry, foreground approval and suspended-phone timeout. Client/signer/user identities remain distinct.",
       "files": [
         "coax/lib/nostr/nip46.coax",
-        "apps/openagents-ios/Tests/",
+        "apps/ios/Tests/",
         "coax/tests/nostr/"
       ],
       "acceptance": [
@@ -1963,8 +1963,8 @@
         "nip46"
       ],
       "files": [
-        "apps/openagents-ios/OpenAgents/",
-        "apps/openagents-ios/Tests/"
+        "apps/ios/OpenAgents/",
+        "apps/ios/Tests/"
       ],
       "blocks": [
         "phone-sign-in-e2e"
@@ -2102,7 +2102,7 @@
         "auth"
       ],
       "files": [
-        "apps/openagents-ios/Tests/",
+        "apps/ios/Tests/",
         "coax/tests/nostr/",
         "docs/verification/"
       ],
@@ -2685,7 +2685,7 @@
       "body": "Bind WORK/CTX inputs, CAP/POL grants and RUN/SESS journal to one admitted attempt with stable errors/correlation. Preserve original evidence and distinguish running/unknown/failed/completed under reconnect and duplicate delivery.",
       "files": [
         "coax/lib/nostr/host/",
-        "apps/openagents-ios/",
+        "apps/ios/",
         "proto/openagents/"
       ],
       "acceptance": [
@@ -2712,7 +2712,7 @@
       ],
       "body": "Throwaway scoped identity/grant in app -> HOST/REACH over Tailscale -> real Linux Codex task -> streamed progress/result/PR -> fenced completion. Production rollout remains a separate cutover gate.",
       "files": [
-        "apps/openagents-ios/",
+        "apps/ios/",
         "coax/lib/nostr/host/",
         "docs/verification/"
       ],
@@ -3110,7 +3110,7 @@
       "body": "Standard ncryptsec framing and device/browser/native adapters; never substitute a homemade key-wrap format. Explicit approval and resource limits, no public key-backup publication or default plaintext IndexedDB.",
       "files": [
         "coax/lib/nostr/keys.coax",
-        "apps/openagents-ios/",
+        "apps/ios/",
         "coax/tests/nostr/"
       ],
       "acceptance": [
@@ -3163,7 +3163,7 @@
       "body": "Define actual app private messaging over NIP-44/59 with recipient binding, replay/duplicate handling, bounded private history, relay selection and privacy limits; no claim of forward secrecy.",
       "files": [
         "coax/lib/nostr/",
-        "apps/openagents-ios/",
+        "apps/ios/",
         "coax/tests/nostr/"
       ],
       "acceptance": [
@@ -3739,7 +3739,7 @@
       "size": "L",
       "labels": ["nostr", "coax", "protocol"],
       "body": "The event and FI adapters exercise real descriptor-generated protobuf validators, but full reachable mutation exposes untested generated per-message branches. Some existing validator guards couple foreign-view metadata to large field-count limits that cannot be independently exercised by current bounded Coax checks. Make the importer emit validators and meaningful checks whose actual consumer closures meet the existing authority gate; preserve exact protobuf compatibility, trusted-host premises, public limits and the default check budget. Do not bypass generated validators, waive mutants, or substitute hand-written codecs.",
-      "files": ["coax/lib/proto/", "coax/lib/compiler/", "coax/bootstrap/", "coax/tests/proto/", "coax/tests/nostr/", "proto/", "apps/openagents-ios/"],
+      "files": ["coax/lib/proto/", "coax/lib/compiler/", "coax/bootstrap/", "coax/tests/proto/", "coax/tests/nostr/", "proto/", "apps/ios/"],
       "acceptance": [
         "The actual generated event and FI validator closures execute positive, malformed, canonical/noncanonical, presence, unknown-field, limit and budget cases in Coax checks and full mutation with zero survivors and no equivalence waivers, without raising existing compiler or checker limits",
         "Protoc interoperability, checked/release native and Wasm, malformed foreign-view and alias cases, compiler bootstrap and affected iOS paths pass on exact recorded source and tool identities; Python remains unnecessary to build the compiler",

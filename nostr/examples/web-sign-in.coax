@@ -3,7 +3,7 @@
 // the server's NIP-98 check is the API's own (coax/web/api/nip98.coax), and
 // every decision about who may do what is the API's own policy
 // (coax/web/api/auth-policy.coax, agent-policy.coax) or the CLI's own rules
-// (apps/openagents-cli/account_rules.coax). What auth.c and agents.c keep in
+// (apps/cli/account_rules.coax). What auth.c and agents.c keep in
 // Postgres (challenges, used event IDs, keys, sessions, device requests) is
 // written here in memory, with a fixed clock and fixed tokens.
 // book:begin client
@@ -12,7 +12,7 @@
 #load "../../coax/web/api/nip98.coax";
 #load "../../coax/web/api/auth-policy.coax";
 #load "../../coax/web/api/agent-policy.coax";
-#load "../../apps/openagents-cli/account_rules.coax";
+#load "../../apps/cli/account_rules.coax";
 #import "Basic";
 
 ORIGIN :: "https://openagents.com";

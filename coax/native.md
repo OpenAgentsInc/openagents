@@ -171,14 +171,14 @@ starter presents UIKit controls from the Coax Native semantic program,
 executed through generated code in JavaScriptCore; 1068–1069's WebKit profile
 is historical. Build 1075 adds installed Metal world producers and signed,
 streamed asset inventories through the shared Apple PageHost; see the
-[iOS consumer's scope](../apps/openagents-ios/README.md#streamed-worlds-build-1075).
+[iOS consumer's scope](../apps/ios/README.md#streamed-worlds-build-1075).
 This does not qualify the canonical renderer's other passes or backends.
 Account, chat and wallet platform adapters still
 have their own installed capability boundaries. This is an initial native
 consumer, not evidence that every proposed framework service is implemented.
 
 The shared Apple UI host has iOS support, driver code and accessibility work;
-that does not mean `apps/openagents-ios` uses it. Adoption must be established
+that does not mean `apps/ios` uses it. Adoption must be established
 in the app's actual target and launch path. The older research audit's open
 items are historical: its November 11 addendum records desktop driver, clock
 and element-table progress, and current web code also has field carry and
@@ -716,7 +716,7 @@ platform effects and one agent interface over every qualified presentation.
   [DOM backend](../components/backend/dom.coax),
   [native driver](../apps/shared/host/drive.c) and
   [Apple UI host](../apps/shared/host/apple/ui-host.m).
-- Existing product and tooling: [iOS app](../apps/openagents-ios/README.md),
+- Existing product and tooling: [iOS app](../apps/ios/README.md),
   [agent clock](../docs/metaverse/agent-clock.md),
   [start here](start-here.md), [effects](EFFECTS.md),
   [protocol registration](../proto/README.md),

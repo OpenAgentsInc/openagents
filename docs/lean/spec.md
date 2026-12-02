@@ -2,7 +2,7 @@
 
 **Date:** 2026-11-21
 **Status:** Specification, ready to build
-**Scope:** `coax/lib/lean/` (new shared Coax library), `coder/tui/lean-run.coax` & `lean-run-mcp.coax` (new CLI, helper daemon, and MCP server), `apps/openagents-desktop/` (lifted Coax Gym mode bar, `page/gym-lean.coax`, `page/filepane.coax` goal strip, `GymWorkbenchView.swift`, `GymBenchmarkView.swift`, `Window+Gym.swift`, `ForemanOperator.swift`, `Window+ForemanAPI.swift`, `build.sh`), `coax/lib/agent/desktop/worker.coax`, `apps/openagents-cli/mcp.coax`, `proto/`, `evals/openagents-desktop/`.
+**Scope:** `coax/lib/lean/` (new shared Coax library), `coder/tui/lean-run.coax` & `lean-run-mcp.coax` (new CLI, helper daemon, and MCP server), `apps/openagents-desktop/` (lifted Coax Gym mode bar, `page/gym-lean.coax`, `page/filepane.coax` goal strip, `GymWorkbenchView.swift`, `GymBenchmarkView.swift`, `Window+Gym.swift`, `ForemanOperator.swift`, `Window+ForemanAPI.swift`, `build.sh`), `coax/lib/agent/desktop/worker.coax`, `apps/cli/mcp.coax`, `proto/`, `evals/openagents-desktop/`.
 
 Companion documents: [README.md](README.md) · [evaluation.md](evaluation.md) · [wire-and-artifacts.md](wire-and-artifacts.md) · [verification-and-security.md](verification-and-security.md) · [roadmap.md](roadmap.md).
 
@@ -284,7 +284,7 @@ Built by `apps/openagents-desktop/build.sh` into `OpenAgents.app/Contents/Resour
 | `lean-run bench status NAME\|DIR` / `lean-run bench stop NAME\|DIR` | Checks progress / results or stops detached benchmark |
 | `lean-run gym [RUN\|latest] [--line N] [--step N\|last] [--tab obligations\|diagnostics\|tree\|diff] [--live on\|off] [--no-open]` | Steers the Desktop Lean Gym via `~/.openagents/lean/gym-request.json` -> `gym-state.json` |
 | `lean-run export-atif RUN_DIR --out OUT.atif.jsonl` | Exports a kernel-verified Lean run to canonical ATIF-v1.8 (`coax/lib/nostr/atif/`) |
-| `lean-run mcp` | Stdio JSON-RPC 2.0 MCP server exposing typed Lean tools (same table-driven `OmTool` architecture as `coder/tui/oasim-mcp.coax`); also wired into `openagents mcp --domains lean` (`apps/openagents-cli/mcp.coax`) |
+| `lean-run mcp` | Stdio JSON-RPC 2.0 MCP server exposing typed Lean tools (same table-driven `OmTool` architecture as `coder/tui/oasim-mcp.coax`); also wired into `openagents mcp --domains lean` (`apps/cli/mcp.coax`) |
 
 ### 6.2 Telling Chats About `lean-run` (`dc_tools_note`)
 

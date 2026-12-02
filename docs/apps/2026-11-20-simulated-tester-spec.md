@@ -2,7 +2,7 @@
 
 **Date:** 2026-11-20 (updated 2026-11-20: proto-first custom agents, Agents sidebar page, composable & multiplayer testers)  
 **Status:** Proposed specification (ready for Phase 0/1 implementation)  
-**Scope:** `proto/openagents/agent/v1alpha1/`, `proto/openagents/tester/v1alpha1/`, `apps/openagents-desktop/`, `apps/openagents-ios/`, `apps/metaverse-web/` (Phase 3), `apps/shared/tester/`, `coax/lib/agent/device/`  
+**Scope:** `proto/openagents/agent/v1alpha1/`, `proto/openagents/tester/v1alpha1/`, `apps/openagents-desktop/`, `apps/ios/`, `apps/metaverse-web/` (Phase 3), `apps/shared/tester/`, `coax/lib/agent/device/`  
 **Related docs:**
 - [`../audits/2026-11-20-gamebuilder-monorepo-migration-audit.md`](../audits/2026-11-20-gamebuilder-monorepo-migration-audit.md) (one Desktop app, one Mobile app, one Web app)
 - [`../desktop/2026-11-20-gamebuilder-3d-worlds-audit.md`](../desktop/2026-11-20-gamebuilder-3d-worlds-audit.md) (GameBuilder CLI/MCP and 3D views in OpenAgents Desktop)
@@ -15,13 +15,13 @@
 
 ## 1. Purpose and Lineage
 
-Following the 2026-11-20 monorepo consolidation, OpenAgents ships **one Desktop app** (`apps/openagents-desktop/`), **one Mobile app** (`apps/openagents-ios/`), and **one Web app** (`apps/metaverse-web/`), with GameBuilder, Everglade, and Metaverse Engine capabilities folded into those canonical surfaces.
+Following the 2026-11-20 monorepo consolidation, OpenAgents ships **one Desktop app** (`apps/openagents-desktop/`), **one Mobile app** (`apps/ios/`), and **one Web app** (`apps/metaverse-web/`), with GameBuilder, Everglade, and Metaverse Engine capabilities folded into those canonical surfaces.
 
 In the GameBuilder repository, we built two complementary simulated-user systems:
 - **The automated player** (`gamebuilder/docs/player-testing.md`, `gamebuilder/tests/player/`, `gamebuilder/tools/player-test.coax`): a Coax coordinator driving the real shipped product through real input, separating *tester perception* from *read-only diagnostics*, enforcing input leases and a release watchdog, running both deterministic journeys and a bounded vision-exploration policy, and publishing machine verdicts with video/screenshot/JSONL evidence against a maintained surface register.
 - **The automated user** (`gamebuilder/docs/user-testing.md`, `gamebuilder/tests/user/`): end-to-end product-loop journeys with both a hermetic `--local` lane and a `--live` production lane, verified against product source tables so coverage cannot drift.
 
-This specification generalizes and adapts that architecture into **one unified Simulated App Tester** for the OpenAgents apps — starting with **Desktop (`apps/openagents-desktop/`)** and **Mobile (`apps/openagents-ios/`)**, including **paired Desktop ↔ Mobile scenarios**, and extending cleanly to **Web (`apps/metaverse-web/`)** in Phase 3.
+This specification generalizes and adapts that architecture into **one unified Simulated App Tester** for the OpenAgents apps — starting with **Desktop (`apps/openagents-desktop/`)** and **Mobile (`apps/ios/`)**, including **paired Desktop ↔ Mobile scenarios**, and extending cleanly to **Web (`apps/metaverse-web/`)** in Phase 3.
 
 ### 1.1 The Result We Want
 
@@ -63,7 +63,7 @@ Per `docs/reuse.md`, the simulated tester builds on existing OpenAgents and migr
 | **GameBuilder Player & User Harness** | `gamebuilder/tests/player/`, `gamebuilder/tests/user/`, `gamebuilder/tools/player-test.coax` | Coordinator patterns, `mail.coax` paced test-inbox reader, `matrix.coax` merger, `provenance.coax`, `artifacts.coax`, `policy.coax` bounded vision exploration, `report.html`/`report.json`/JUnit writers | Extract generic runner, evidence, mail-lease, matrix, and vision-policy modules into `apps/shared/tester/` so Desktop, iOS, Web, and GameBuilder share one implementation |
 | **Shared App Cases & Fakes** | `apps/shared/app/cases/` (`drive.coax`, `fakes.coax`, `run.coax`) | Typed case runner and deterministic local fakes for `apps/shared/app/` | Keep for fast Tier 0/1 local regression; never allow fakes in `--mode live` |
 | **Desktop Evals Spec** | `docs/coder/desktop-evals-spec.md` | Tier 1 scripted `mcworker-wire` mock worker (`MWW_READY`, `MWW_REPLY`, `MWW_THOUGHT`, `MWW_COMMAND`, `MWW_DELEGATE`, `MWW_ATTEMPT`, `MWW_ENDED`) | Reuse the scripted mock worker as the backend for Desktop `--mode local` scenarios so UI flows run deterministically in seconds with zero LLM spend |
-| **iOS UI Tests** | `apps/openagents-ios/UITests/SidebarTests.swift`, `apps/openagents-ios/dev.sh` | Reference accessibility identifiers and isolated-bundle launch flags (`OA_IOS_BUNDLE_ID`) | Keep `SidebarTests.swift` as fast Xcode smoke; route full scenario suites and cross-device journeys through `oasim` / WDA |
+| **iOS UI Tests** | `apps/ios/UITests/SidebarTests.swift`, `apps/ios/dev.sh` | Reference accessibility identifiers and isolated-bundle launch flags (`OA_IOS_BUNDLE_ID`) | Keep `SidebarTests.swift` as fast Xcode smoke; route full scenario suites and cross-device journeys through `oasim` / WDA |
 
 ---
 
@@ -313,7 +313,7 @@ flowchart TD
 | `apps/shared/tester/adapter-web.coax` | Phase 3 Web adapter over `coax/web/player-browser.coax` |
 | `apps/shared/tester/cli.coax` | CLI entrypoint (`coax/web/tool.sh apps/shared/tester/cli.coax ...`) |
 | `apps/openagents-desktop/tests/tester/` | Desktop `catalog.coax`, `journeys/*.coax`, local scripted-worker fixtures |
-| `apps/openagents-ios/tests/tester/` | iOS `catalog.coax`, `journeys/*.coax`, paired Desktop↔iOS & multiplayer journeys |
+| `apps/ios/tests/tester/` | iOS `catalog.coax`, `journeys/*.coax`, paired Desktop↔iOS & multiplayer journeys |
 | `apps/metaverse-web/tests/tester/` | Phase 3 Web `catalog.coax`, `journeys/*.coax` |
 
 `contexts.txt` permits `apps/shared/tester/` to load `coax/lib/`, `coax/lib/agent/registry/`, `coax/lib/agent/device/`, `coax/web/` (browser/webdriver), and `proto/`; it never loads app-private mutation internals.
@@ -394,16 +394,16 @@ Builds directly on [`docs/desktop/macos-drive-and-screenshots.md`](../desktop/ma
   4. killing the controller mid-drag releases the drag within `300 ms`;
   5. Tier 1 capture produces non-blank pixels for both Metal and native sibling views.
 
-### 7.2 Phase 2 — Mobile Adapter (`apps/openagents-ios/`, `com.openagents.app`)
+### 7.2 Phase 2 — Mobile Adapter (`apps/ios/`, `com.openagents.app`)
 
 Mobile has two explicit sub-lanes with distinct qualification roles:
 
 #### A. iOS Simulator Lane (`ios-sim`, fast & unattended)
 - **Transport:** Connects to `oa-simhost` via `coax/lib/agent/device/` (`simhost-lines-v1`, `oasim`). Never opens `Simulator.app`.
-- **Isolation:** Creates or leases a dedicated tester simulator UDID (respecting `sim-devices.coax` contested-device rules so it never fights `apps/openagents-ios/dev.sh` or the owner's active simulator), installs `OpenAgents.app` built with an isolated `OA_IOS_BUNDLE_ID` (e.g. `com.openagents.app.tester`), and passes clean launch arguments/defaults (`-experimentalFeatures NO|YES`).
+- **Isolation:** Creates or leases a dedicated tester simulator UDID (respecting `sim-devices.coax` contested-device rules so it never fights `apps/ios/dev.sh` or the owner's active simulator), installs `OpenAgents.app` built with an isolated `OA_IOS_BUNDLE_ID` (e.g. `com.openagents.app.tester`), and passes clean launch arguments/defaults (`-experimentalFeatures NO|YES`).
 - **Perception & Input:**
   - Screenshots & continuous video frames from `oa-simhost` (`IOSurface` / `simctl io` recording).
-  - Accessibility tree from `oasim describe` (`AccessibilityPlatformTranslation`), exposing both UIKit controls (active text editor, keyboard, system sheets) and the compiled GPU page's VoiceOver elements (`apps/openagents-ios/App.swift`).
+  - Accessibility tree from `oasim describe` (`AccessibilityPlatformTranslation`), exposing both UIKit controls (active text editor, keyboard, system sheets) and the compiled GPU page's VoiceOver elements (`apps/ios/App.swift`).
   - Real HID input via `oasim` (`tap`, `swipe`, `touch_path`, `two_finger_path`, `text`, `press_key`, `button`, `rotate`, `set_appearance`, `open_url`, background/foreground/relaunch).
   - Diagnostics via `oasim logs` (filtered to the isolated bundle ID).
 - **Qualification boundary:** Simulator proves layout, navigation, GPU component rendering, keyboard/safe-area handling, paired-computer flows, and state persistence, and runs on every PR/nightly. Simulator alone **cannot** qualify TestFlight or physical-device Metal/touch performance.
@@ -444,7 +444,7 @@ Every app maintains a `catalog.coax` surface register enumerating its screens, p
 | **Experimental features & recovery** | `desktop.experimental.and-crash` | Toggles `experimentalFeatures` off (verifies zero login/Foreman/Gym surfaces) vs on (verifies Foreman `Cmd+\`` and account flow); simulates worker EOF/crash and verifies graceful UI error + retry without app crash |
 | **Agents page & composable delegation** | `desktop.agents.page-and-delegate` | Opens the **Agents** page from the top-left sidebar; inspects deterministic, hybrid, and model-backed agent definitions; launches a tester agent (and a multi-seat coordinator) from the page; verifies live delegation tree, barrier status, evidence links, and cascading Stop (marked `planned` until the Agents page lands) |
 
-### 8.2 Mobile Surface Register & Required Scenarios (`apps/openagents-ios/`)
+### 8.2 Mobile Surface Register & Required Scenarios (`apps/ios/`)
 
 | Area | Scenario ID(s) | What the Simulated Tester Does & Verifies |
 | --- | --- | --- |
@@ -530,7 +530,7 @@ Every run writes a self-contained private directory (`build/tester-runs/<run-id>
 
 ## 11. CLI Surface
 
-One Coax CLI drives all targets and registered tester agents (`coax/web/tool.sh apps/shared/tester/cli.coax ...`, later exposed as `openagents tester ...` and `openagents agent run <agent-id> ...` in `apps/openagents-cli/`):
+One Coax CLI drives all targets and registered tester agents (`coax/web/tool.sh apps/shared/tester/cli.coax ...`, later exposed as `openagents tester ...` and `openagents agent run <agent-id> ...` in `apps/cli/`):
 
 ```sh
 # 1. Static checks: proto/codec round-trips, surface-register drift, #authority delegation & lease policy
@@ -569,7 +569,7 @@ Build in small vertical slices, starting **proto-first** and landing Coax `#test
 | **Phase 0: Proto-First Core & Agent Registry** | `proto/openagents/agent/v1alpha1/`, `proto/openagents/tester/v1alpha1/`, `coax/lib/agent/registry/`, `apps/shared/tester/` | `AgentDefinition`, `AgentInvocation`, `TargetBinding`, `AgentBarrier`, and `tester.*.v1` protos registered in `proto/registry.json`; single Coax codecs; `#authority` delegation/budget/lease policy; coordinator, bounded controller, lease watchdog, judge, evidence writer; `wire-check` & `tools-check` clean | `--checks` passes; zero mutation survivors in `coax/lib/agent/registry/policy.coax`; watchdog unit test proves cascading held-input release within `300 ms` across a parent→child invocation tree |
 | **Phase 1A: Desktop Foundation** | `apps/openagents-desktop/`, `adapter-desktop.coax` | Wire `--drive SOCKET`, `--real-time`, Tier 1 composite capture, and `tree`+`ax` fusion in `apps/openagents-desktop/`; Desktop `catalog.coax`; built-in `desktop-journey-tester` `AgentDefinition`; first journey `desktop.chat.edit-and-verify` in `--mode local` and `--mode live` | `--selftest --target desktop` passes with zero focus stealing; `desktop.chat.edit-and-verify` produces a valid `report.html`, `tester.mp4`, and `pass` verdict in both local and live modes |
 | **Phase 1B: Full Desktop Matrix & Agents Page Integration** | `apps/openagents-desktop/tests/tester/`, Desktop **Agents** sidebar page | All required Desktop scenarios (streaming, steer/queue/stop, background chats, worktrees, sub-agents, file pane, `/goal`/budget, local Inkling model, embedded iOS Simulator pane, zoom/resize, relaunch recall, crash recovery); expose built-in & custom Tester agents on the top-left **Agents** page and allow chat/Microcoder delegation to them | Full local suite passes in `< 3 min`; 3 consecutive clean live critical runs pass on a dedicated Mac; invoking `desktop-journey-tester` from the Agents page or chat displays live status & verdict |
-| **Phase 2A: iOS Simulator, Paired & Multi-Seat** | `coax/lib/agent/device/`, `apps/openagents-ios/`, `adapter-ios-sim.coax` | Dedicated tester simulator lease over `oasim`; `describe` AX tree + `IOSurface` capture + video; iOS `catalog.coax`; `AgentBarrier`-coordinated paired Desktop↔iOS and multi-seat concurrent tester scenarios | `--selftest --target ios-sim` passes without opening `Simulator.app`; `ios.paired.send-and-observe` and `paired.desktop-ios.live-chat` pass end-to-end with recordings |
+| **Phase 2A: iOS Simulator, Paired & Multi-Seat** | `coax/lib/agent/device/`, `apps/ios/`, `adapter-ios-sim.coax` | Dedicated tester simulator lease over `oasim`; `describe` AX tree + `IOSurface` capture + video; iOS `catalog.coax`; `AgentBarrier`-coordinated paired Desktop↔iOS and multi-seat concurrent tester scenarios | `--selftest --target ios-sim` passes without opening `Simulator.app`; `ios.paired.send-and-observe` and `paired.desktop-ios.live-chat` pass end-to-end with recordings |
 | **Phase 2B: Physical iOS Devices** | `adapter-ios-device.coax` | WDA / XCUITest HTTP adapter reusing `coax/web/player-webdriver.coax`; tethered iPhone/iPad preflight, signed TestFlight provenance, real keyboard/safe-area/Metal/Tailscale pairing scenarios | Physical iPhone completes the critical & paired journeys against a signed build with non-blank capture and verified provenance |
 | **Phase 3: Web, Multiplayer & Exploration** | `apps/metaverse-web/`, `gamebuilder/tests/`, `explore.coax` | Unify `coax/web/player-browser.coax` and GameBuilder's `tests/player/` + `tests/user/` under `apps/shared/tester/`; multi-seat multiplayer simulation coordinators (2–4 concurrent mixed deterministic/hybrid testers across Desktop, iOS, and Web); bounded vision exploration; optional Android emulator adapter | One `openagents tester` / Agents-page runtime drives Desktop, Mobile, Web, and multiplayer simulations into one merged qualification matrix |
 
@@ -578,7 +578,7 @@ Build in small vertical slices, starting **proto-first** and landing Coax `#test
 ## 13. Open Risks and Dependencies
 
 - **Desktop Tier 1 composite capture with Metal overlays:** `apps/openagents-desktop/` composites a Coax Metal page with native AppKit editors, `SimulatorPaneView`, and `PleScenePanelView`. Phase 1A must verify that `CAMetalLayer.framebufferOnly = NO` plus `IOSurface` readback captures all layers without Screen Recording TCC and without dropping frames.
-- **iOS `oasim describe` latency & GPU element coverage:** `apps/openagents-ios/` renders its main UI via GPU components with VoiceOver bindings in `App.swift`. Any interactive GPU control missing a stable accessibility identifier must be fixed in `apps/openagents-ios/` rather than worked around with hardcoded coordinates.
+- **iOS `oasim describe` latency & GPU element coverage:** `apps/ios/` renders its main UI via GPU components with VoiceOver bindings in `App.swift`. Any interactive GPU control missing a stable accessibility identifier must be fixed in `apps/ios/` rather than worked around with hardcoded coordinates.
 - **Resource contention in concurrent multi-tester runs:** Running multiple testers simultaneously (e.g., 2–4 multiplayer seats or parallel Desktop + iOS Simulator testers) requires strict non-overlapping `TargetBinding` leases (unique simulator UDIDs, temp `HOME`/worktree dirs, isolated ports, separate test accounts) and host CPU/GPU slot awareness so parallel seats do not starve each other's frame rates.
 - **Physical iOS device provisioning:** Phase 2B requires a dedicated tethered test iPhone/iPad with WebDriverAgent signing (tracked in `NEEDS_OWNER.md` when Phase 2B starts). Until provisioned, `ios-device` cells report `blocked` honestly.
 - **Model cost & flakiness in live runs:** Live and hybrid runs enforce strict per-invocation wall-time, turn, and USD caps, with monotonic child-budget enforcement. A failed live run allows at most one diagnostic rerun while preserving the first failure as a flake — never overwriting a failure into a clean pass.
@@ -610,7 +610,7 @@ coax/web/tool.sh apps/shared/tester/cli.coax --checks
 coax/web/tool.sh apps/shared/tester/cli.coax \
   --target sync --mode local \
   --desktop-app /Applications/OpenAgents.app \
-  --ios-app apps/openagents-ios/build/Build/Products/Debug-iphonesimulator/OpenAgents.app \
+  --ios-app apps/ios/build/Build/Products/Debug-iphonesimulator/OpenAgents.app \
   --device "Coax Native Starter" \
   --out build/tester-runs/sync-local-001
 ```

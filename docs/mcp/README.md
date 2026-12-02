@@ -47,14 +47,14 @@ OpenAgents already has a strong foundation in `coax/lib/` that maps directly ont
   3. **Bounded JSON Schema Draft 2020-12 validator & `x-mcp-header` analyzer** (for tool `inputSchema`/`outputSchema`, elicitation schemas, and rejecting invalid `x-mcp-header` tools per `2026-07-28`).
   4. **General URI parser + RFC 6570 URI Template engine** (`coax/lib/net/uri.coax` only handles DNS `http`/`https`/`wss`; MCP resources use arbitrary schemes like `file://`, `memo://`, `ui://`, and RFC 6570 `{var}` templates).
   5. **MCP OAuth 2.1 client & resource-server layer** (RFC 9728 Protected Resource Metadata discovery order, RFC 8414 & OIDC Discovery order + exact `issuer` check, PKCE `code_challenge_methods_supported` gate, RFC 9207 `iss` check, RFC 8707 `resource` indicator & audience check, CIMD, legacy DCR fallback, `WWW-Authenticate` `401`/`403` step-up scope union + retry cap).
-  6. **Unified `coax/lib/mcp/` Sans-I/O protocol library + conformance harnesses** replacing the 5 ad-hoc stdio tools-only MCP servers already scattered across `apps/openagents-cli/`, `coder/tui/`, and `coax/lib/agent/claude/`.
+  6. **Unified `coax/lib/mcp/` Sans-I/O protocol library + conformance harnesses** replacing the 5 ad-hoc stdio tools-only MCP servers already scattered across `apps/cli/`, `coder/tui/`, and `coax/lib/agent/claude/`.
 
 ### 3. Locked design principles
 
 1. **Sans-I/O `#authority` core, thin `#effects(...)` adapters:** Following `coax/lib/workos/` and `coax/lib/net/`, every wire codec, protocol state machine, header validator, MRTR `requestState` sealer, OAuth policy engine, URI template matcher, and JSON Schema validator lives in pure, effect-free `#authority` Coax with zero heap allocation, compile-time `#test`/`#forall`, and **0 surviving mutants** under `./coax/bin/coax mutate`.
 2. **Dual-era architecture without leaky abstractions:** Separate `MCP_LATEST` (`2026-07-28`) from `MCP_LATEST_WITH_INITIALIZE` (`2025-11-25`) so `initialize` never echoes a stateless version and stateless transports never advertise stateful-only versions (lesson directly from `rust-sdk` and `go-sdk`).
 3. **Conformance-first development:** Stand up `coax/lib/mcp/conformance/` (Coax "everything server" + "everything client" binaries driven by `@modelcontextprotocol/conformance`) in Phase 2 and burn the pass rate up to **100% on both `requirements/2025-11-25.yaml` and `requirements/2026-07-28.yaml`** with zero `expected-failures`.
-4. **Consolidate existing repo MCP code:** Migrate `apps/openagents-cli/mcp.coax`, `apps/openagents-cli/executor-mcp.coax`, `coder/tui/oasim-mcp.coax`, `coder/tui/lean-run-mcp.coax`, and `coax/lib/agent/claude/mcp.coax` onto `coax/lib/mcp/` once the stdio server API stabilizes.
+4. **Consolidate existing repo MCP code:** Migrate `apps/cli/mcp.coax`, `apps/cli/executor-mcp.coax`, `coder/tui/oasim-mcp.coax`, `coder/tui/lean-run-mcp.coax`, and `coax/lib/agent/claude/mcp.coax` onto `coax/lib/mcp/` once the stdio server API stabilizes.
 5. **Extensions as clean opt-in modules:** Implement core spec first, then ship official extensions (`io.modelcontextprotocol/tasks`, `io.modelcontextprotocol/skills`, `ext-auth` client credentials & enterprise auth, `ext-server-card`, `ext-apps`) as layered modules under `coax/lib/mcp/ext/`.
 
 ---

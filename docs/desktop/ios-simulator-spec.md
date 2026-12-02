@@ -2,7 +2,7 @@
 
 Status: Spec, ready to build (2026-11-20; GitHub #13811)
 Scope: `apps/openagents-desktop/` (Swift host and Coax page), a new helper `apps/openagents-desktop/simhost/`,
-a new library `coax/lib/agent/device/`, a new tool `coder/tui/oasim.coax`, `apps/openagents-cli/`,
+a new library `coax/lib/agent/device/`, a new tool `coder/tui/oasim.coax`, `apps/cli/`,
 `coax/lib/microcoder/`, `coder/tui/claudeworker.coax`, `proto/`.
 Android follows the same design: [android-emulator-vision.md](android-emulator-vision.md).
 
@@ -34,7 +34,7 @@ Coax page draws the pane, the Swift host does platform effects only, the rules a
 5. The person stays in charge: agent control of a device needs the person's yes once per device and
    chat, the pane always says when an agent is driving, and one press stops it.
 6. Never disturb what the person already has: no focus stealing, no `Simulator.app` window, no
-   shutting down a device the person booted, no fighting `apps/openagents-ios/dev.sh` for a device.
+   shutting down a device the person booted, no fighting `apps/ios/dev.sh` for a device.
 
 ### Non-goals
 
@@ -84,7 +84,7 @@ What exists that this builds on (read before changing anything):
 - **The worker wire.** Every worker line goes through `coax/lib/agent/engine/mcworker-wire.coax`
   (registry row `microcoder-worker-lines-v1`). The `delegate` / `results` ticket pair is the model
   for a request the worker makes of its owner and waits on.
-- **MCP.** `apps/openagents-cli/mcp.coax` (`openagents mcp`) already serves tools over stdio and
+- **MCP.** `apps/cli/mcp.coax` (`openagents mcp`) already serves tools over stdio and
   answers with PNG images; it accepts only `--domains realm` today. Claude sub-agents get options
   through `coax/lib/agent/claude/options.coax` (`--mcp-config`, `--settings`), and
   `claudeworker.coax` already finds a tool beside itself (`gitguard`).
@@ -497,8 +497,8 @@ Claude's `build` tool, run by `oasim` (no private API; xcodebuild and simctl onl
 `ID.state`. No device booted: `-destination 'generic/platform=iOS Simulator'`. **We do not pass
 `-skipMacroValidation`** by default: a build that stops on untrusted Swift macros fails with that
 reason, and the person can allow macros per project in the permission card ("Trust this project's
-Swift macros"), which adds the flag for that project from then on. An `apps/openagents-ios` build
-goes through `apps/openagents-ios/dev.sh` when the working folder is this repository, so its lock and
+Swift macros"), which adds the flag for that project from then on. An `apps/ios` build
+goes through `apps/ios/dev.sh` when the working folder is this repository, so its lock and
 its incremental generation are kept.
 
 Build-and-run is then `build`, poll `build_status`, `launch` with `app_path` (the helper runs
@@ -712,7 +712,7 @@ Changed:
 | `coder/tui/claudeworker.coax`, `coax/lib/agent/claude/options.coax` | `--mcp-config` with `oasim mcp` found beside the worker, only when a grant can be asked for (Xcode present) |
 | `coax/lib/microcoder/action.coax`, `run.coax`, `loop.coax` (Phase 2) | The `device` member, its results and its image |
 | `coax/lib/agent/engine/mcworker-wire.coax`, `coder/tui/mcworker.coax` (Phase 2) | `"device":true` in, the `device` line out |
-| `apps/openagents-cli/mcp.coax`, `commands.coax` | `--domains device` serves the same tools (through `oasim`'s library); `openagents sim ...` as an alias of `oasim` |
+| `apps/cli/mcp.coax`, `commands.coax` | `--domains device` serves the same tools (through `oasim`'s library); `openagents sim ...` as an alias of `oasim` |
 | `apps/shared/app/preview/loop.coax` | Load `sim-devices.coax` instead of its own `simctl list` parsing |
 | `apps/shared/host/drive.c` / desktop drive | `shot` composites the simulator view's current still into the window picture (11). *As built:* nothing to composite. The Swift app's drive (the Tier 3 probe, `evals/openagents-desktop/tier3/probe/probe.m`) takes its pictures with WindowServer capture of the window (`screencapture -l WINDOW`), which already holds the native simulator view over the page; checked in the Phase 1 test launch, whose shots show the device screen. The offscreen `coax drive` host (`host-main.c`) draws no native views at all, so it shows the pane's frame and notices only, as it does for the 3D scene view |
 | `docs/reuse.md` | The device library as the one place for simulator control |
@@ -764,7 +764,7 @@ App (with the mock worker, `evals/openagents-desktop/mock_worker`, which issues 
   1% with a booted, idle device.
 
 Manual, once per phase, on the owner's Mac only with their go-ahead: build-and-run
-`apps/openagents-ios` from a chat ("build the iOS app and show me the login screen"), watch it boot,
+`apps/ios` from a chat ("build the iOS app and show me the login screen"), watch it boot,
 build, install, launch and tap through.
 
 ## 12. Phases

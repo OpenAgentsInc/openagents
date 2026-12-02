@@ -2,7 +2,7 @@
 // headless Chrome, driven only through the controls a visitor has, and read through the page's
 // probe (apps/metaverse-web/myrealm.coax realm_probe) and the realm's spec route, never from pixels.
 // coax/web/realm-seat.coax (a tool that runs an action file) and the CLI's `openagents realm play`
-// (apps/openagents-cli/realm-play.coax, one seat kept open between commands) both drive this file.
+// (apps/cli/realm-play.coax, one seat kept open between commands) both drive this file.
 //
 // One action is a JSON object, one a line:
 //   {"op":"see"}                                 nothing; just the observation

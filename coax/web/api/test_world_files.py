@@ -190,8 +190,8 @@ check("files: a detach removes it and its stored file", status == 200 and body.d
 check("files: the link stays", lid in wf_call("GET", L, keyfile=admin)[1].decode())
 
 # The realm command, on the API: the first part is told to go by direct upload, so it names the file,
-# PUTs it in parts of 256 KiB and says it is done. Run when the CLI is built (apps/openagents-cli/build.sh --cli).
-cli = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "apps", "openagents-cli", "build", "openagents")
+# PUTs it in parts of 256 KiB and says it is done. Run when the CLI is built (apps/cli/build.sh --cli).
+cli = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "apps", "cli", "build", "openagents")
 if os.path.exists(cli):
     doc = tempfile.NamedTemporaryFile(delete=False, suffix=".md")
     doc.write(b"# Garage notes\n" + b"The raiders keep their rovers under one roof.\n" * 14000)

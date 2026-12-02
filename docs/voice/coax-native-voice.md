@@ -80,7 +80,7 @@ die with one app.
 - The dev voice host: `metaverse/voice-host/` (C), running on this Mac only.
   It calls Google Chirp 3, Chirp 3 HD and Vertex Gemini. How to run it:
   [dev.md](dev.md).
-- The phone: `apps/openagents-ios/OpenAgents/Voice/`, with the voice toggle
+- The phone: `apps/ios/OpenAgents/Voice/`, with the voice toggle
   on the home. `tools/voice-sim-test.sh` passes in the simulator against the
   Mac's host, offline and live. It has not run on a physical iPhone yet.
 - [INVARIANTS.md](../../INVARIANTS.md) now allows the microphone through the
@@ -594,4 +594,4 @@ git ls-tree -r --name-only 0b401561a0^ | grep -i voice
 
 The aethyr-cpp iOS voice path (SpeechAnalyzer, WebRTC VAD, spoken
 summaries) is in that repository at `69848ca`, under
-`apps/openagents-ios/OpenAgents/Audio/` and `Chat/`.
+`apps/ios/OpenAgents/Audio/` and `Chat/`.

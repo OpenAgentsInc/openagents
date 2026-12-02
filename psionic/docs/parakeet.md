@@ -52,8 +52,8 @@ From the repository root, with a built Coax compiler and the host C compiler:
 ```shell
 psionic/platform/parakeet-build.sh
 psionic/build/parakeet/psionic-parakeet transcribe "$PARAKEET_MODEL" clip.wav --gpu --json
-apps/openagents-cli/build.sh
-apps/openagents-cli/build/openagents transcribe clip.wav --model-dir "$PARAKEET_MODEL" --json
+apps/cli/build.sh
+apps/cli/build/openagents transcribe clip.wav --model-dir "$PARAKEET_MODEL" --json
 ```
 
 The Coax build tool accepts an output directory and optional source root;

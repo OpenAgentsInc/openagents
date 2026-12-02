@@ -44,7 +44,7 @@ commit="$(git -C "$repo" rev-parse HEAD)"
 stage="$(mktemp -d)"; trap 'rm -rf "$stage"' EXIT
 # Only what the CLI's build loads (its compiler, libraries, gamebuilder and the engine), not the whole
 # tree. coax/tests stays (a library loads from it), and scripts/coax-release.sh is one of the compiler's checked inputs.
-git -C "$repo" archive "$commit" -- gamebuilder coax apps/openagents-cli components metaverse-engine metaverse/splice-bots psionic/lib \
+git -C "$repo" archive "$commit" -- gamebuilder coax apps/cli components metaverse-engine metaverse/splice-bots psionic/lib \
   scripts/coax-release.sh | tar -x -C "$stage"
 # the commit it is, for the version it reports where there is no git
 printf '%s\n' "$commit" > "$stage/gamebuilder/.commit"

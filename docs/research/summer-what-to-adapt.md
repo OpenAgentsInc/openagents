@@ -21,8 +21,8 @@ separately.
 We already have more of this than Summer's public code does:
 
 - **One command table.** `REALM_COMMANDS` (37 rows in
-  `apps/openagents-cli/commands.coax`) drives both the CLI and the `realm_*`
-  MCP tools (`apps/openagents-cli/mcp.coax`).
+  `apps/cli/commands.coax`) drives both the CLI and the `realm_*`
+  MCP tools (`apps/cli/mcp.coax`).
 - **Revision checks on edits.** An edit carries the `rev` it read, and a stale
   edit fails with a conflict.
 - **Pictures.** `realm_shot` returns an image.

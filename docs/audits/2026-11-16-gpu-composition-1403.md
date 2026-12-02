@@ -110,8 +110,8 @@ Once the build is listed as `VALID`, use the existing release tool with ASC
 credentials loaded from the local secrets file:
 
 ```sh
-python3 apps/openagents-ios/tools/app_store.py status --build 1403
-python3 apps/openagents-ios/tools/app_store.py testflight --build 1403 --group Owner --notes-file /tmp/oa-gpu-composition-1403-notes.txt
+python3 apps/ios/tools/app_store.py status --build 1403
+python3 apps/ios/tools/app_store.py testflight --build 1403 --group Owner --notes-file /tmp/oa-gpu-composition-1403-notes.txt
 ```
 
 The notes file is retained locally. The tool verifies exact membership in

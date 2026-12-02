@@ -231,10 +231,10 @@ su_tool_run_steps :: (text: string) -> string {
 }
 // A file with checks that compiles only inside the program that loads it (it uses that program's
 // names), the program, and whether that program is built as a library, as its own build does
-// (#13586). labs.coax uses out.coax's Rep; apps/openagents-cli/build.sh runs `coax c main.coax --library`.
+// (#13586). labs.coax uses out.coax's Rep; apps/cli/build.sh runs `coax c main.coax --library`.
 SuFragment :: struct { root: string; library: bool; }
 su_fragment_root :: (path: string) -> SuFragment {
-  if path == "apps/openagents-cli/labs.coax" { return SuFragment.{root = "apps/openagents-cli/main.coax", library = true}; }
+  if path == "apps/cli/labs.coax" { return SuFragment.{root = "apps/cli/main.coax", library = true}; }
   return SuFragment.{};
 }
 #test "a tool's compile-time budget comes from its tool.sh line, and a fragment's root is its program" {
@@ -243,9 +243,9 @@ su_fragment_root :: (path: string) -> SuFragment {
   #assert su_tool_run_steps("// tool.sh: run-steps \n") == "" && su_tool_run_steps("// tool.sh: run-steps 12x\n") == "" && su_tool_run_steps("") == "";
   #assert su_tool_run_steps("x // tool.sh: run-steps 5\n") == "" && su_tool_run_steps("// tool.sh: run-steps 9\n// tool.sh: run-steps 8\n") == "9";
   #assert su_tool_run_steps("// tool.sh: run-steps 1/\n") == "" && su_tool_run_steps("// tool.sh: run-steps 1:\n") == "" && su_tool_run_steps("x\n\n// tool.sh: run-steps 3") == "3";
-  fr := su_fragment_root("apps/openagents-cli/labs.coax");
-  #assert fr.root == "apps/openagents-cli/main.coax" && fr.library;
-  #assert su_fragment_root("apps/openagents-cli/main.coax").root == "" && !su_fragment_root("x.coax").library;
+  fr := su_fragment_root("apps/cli/labs.coax");
+  #assert fr.root == "apps/cli/main.coax" && fr.library;
+  #assert su_fragment_root("apps/cli/main.coax").root == "" && !su_fragment_root("x.coax").library;
 }
 su_head :: (text: string, base: string) -> SuHead {
   h: SuHead;
@@ -333,7 +333,7 @@ su_loads :: (text: string, path: string, a: [] SuArena, loads: [] string, tests:
 #test "suite roots include pay and game engine but exclude CLI" {
   #assert su_in("pay/wallet-balance-policy.coax") && su_in("metaverse-engine/core/loop.coax");
   #assert !su_in("metaverse-engine/.scratch/app.coax");
-  #assert !su_in("apps/openagents-cli/main.coax");
+  #assert !su_in("apps/cli/main.coax");
 }
 su_in :: (path: string) -> bool {
   roots := [8] string.["apps/metaverse-web/", "metaverse/", "metaverse-engine/", "everglade/", "rules/", "coax/web/", "coax/lib/", "pay/"];
@@ -341,7 +341,7 @@ su_in :: (path: string) -> bool {
   return false;
 }
 // The nightly mutation sweep (--authority-units, #13586) also takes the #authority files no suite
-// above reaches: apps/openagents-cli/, os/, nostr/relay/, nostr/coax-nostr/ and the like. It leaves
+// above reaches: apps/cli/, os/, nostr/relay/, nostr/coax-nostr/ and the like. It leaves
 // out docs/ (verification records: frozen copies of old inputs), coax/tests/ (the compiler's own
 // fixtures, some red or weak on purpose), coax/book/ and coax/examples/ (listings whose survivors
 // the book shows), psionic/ (psionic/check.sh mutates each of its units to zero survivors) and
@@ -356,7 +356,7 @@ su_sweep_owner :: (path: string) -> bool {
   return !su_starts(path, 0, "docs/") && !su_starts(path, 0, "projects/") && !su_contains(path, "/.") && !su_starts(path, 0, ".");
 }
 #test "the sweep takes #authority files outside the suites' folders, and not records, fixtures, listings or Psionic" {
-  #assert su_sweep_scope("apps/openagents-cli/rules.coax") && su_sweep_scope("os/battlenet-policy.coax") && su_sweep_scope("nostr/relay/store_file.coax");
+  #assert su_sweep_scope("apps/cli/rules.coax") && su_sweep_scope("os/battlenet-policy.coax") && su_sweep_scope("nostr/relay/store_file.coax");
   #assert !su_sweep_scope("docs/verification/x/combined.coax") && !su_sweep_scope("coax/tests/fail/authority_red.coax");
   #assert !su_sweep_scope("coax/book/examples/ch22_spend1.coax") && !su_sweep_scope("coax/examples/money.coax") && !su_sweep_scope("psionic/lib/text.coax");
   #assert !su_sweep_scope("projects/repos/x/a.coax") && !su_sweep_scope("apps/.scratch/a.coax") && !su_sweep_scope(".dev/a.coax");

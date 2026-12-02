@@ -13,12 +13,12 @@
 // While a request is open the terminal is asked for focus reports (CSI ? 1004 h),
 // so focus loss cancels it where the terminal reports focus.
 // CODER_DICTATE names the openagents CLI (default: the repository's
-// apps/openagents-cli/build/openagents). CODER_DICTATION_TRACE=FILE appends
+// apps/cli/build/openagents). CODER_DICTATION_TRACE=FILE appends
 // one JSON line per request ending with Coder's send counters, for checks; it
 // never holds words.
 #load "../../coax/lib/local/dictation-wire.coax";
 
-CD_DCT_CLI :: "/apps/openagents-cli/build/openagents";     // under CODER_REPO
+CD_DCT_CLI :: "/apps/cli/build/openagents";     // under CODER_REPO
 
 cd_dct_note :: (a: [] App, s: string) { a[0].ndct_note = cd_cat(a[0].dct_note[..], 0, s); }
 
@@ -74,7 +74,7 @@ cd_dct_end :: (a: [] App, note: string, event: string) {
 
 cd_dct_start :: (a: [] App) {
   cb: [2200] u8; cli := cd_dct_cli(a, cb[..]);
-  if cli.count == 0 { cd_dct_note(a, "Dictation needs the openagents CLI: build it with apps/openagents-cli/build.sh (or set CODER_DICTATE)."); return; }
+  if cli.count == 0 { cd_dct_note(a, "Dictation needs the openagents CLI: build it with apps/cli/build.sh (or set CODER_DICTATE)."); return; }
   a[0].dct_ticket += 1;
   if !cdd_begin(a[0].dct_guard[..], a[0].ed[..], a[0].dct_ticket, a[0].submits, a[0].nav, a[0].dct_focused, a[0].dct_consent) {
     cd_dct_note(a, "Dictation can't start here."); return;

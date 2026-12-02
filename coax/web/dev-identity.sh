@@ -10,7 +10,7 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 cli="${OA_SERVE_CLI:-$HOME/.openagents/bin/openagents}"
-[[ -x "$cli" ]] || cli="$here/../../apps/openagents-cli/build/openagents"
+[[ -x "$cli" ]] || cli="$here/../../apps/cli/build/openagents"
 [[ -x "$cli" ]] || exit 1
 for p in "${OA_SERVE_PROFILE:-}" "${OPENAGENTS_PROFILE:-}" default admin; do
   [[ "$p" =~ ^[a-z0-9_-]{1,32}$ ]] || continue

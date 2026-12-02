@@ -1,0 +1,34 @@
+// Impure CLI runner entrypoint for coax/web/cli-edit-boundaries.coax (#effects(all) host I/O shell).
+tool_main :: () -> int #export_c #effects(all) {
+  a: [1] Args; if !args_load(a[..]) { return 2; }
+  cli := args_value(a[..],"--cli","apps/cli/build/openagents"); profiles := args_has(a[..],"--publish-profiles");
+  hash_buf: [64] u8; hash := cb_file_sha(cli,hash_buf[..]); if hash == "" { tool_errln("cli-edit-boundaries: could not hash the CLI"); return 1; }
+  receipt: [16384] u8; jo: [1] Jo; jo_start(jo[..],receipt[..]); jo_obj(jo[..]);
+  jo_key(jo[..],"schema"); jo_str(jo[..],CB_SCHEMA); jo_key(jo[..],"cli_sha256"); jo_str(jo[..],hash);
+  jo_key(jo[..],"scope"); jo_str(jo[..],ifx profiles then "publish-profiles" else "transport-and-output"); jo_key(jo[..],"cases"); jo_arr(jo[..]);
+  key: [32] u8; key_env: [96] u8; kn := cjf_put("OPENAGENTS_NSEC=",key_env[..]);
+  if cxrand_draw(key[..],32) != 0 { return 1; }
+  digits := "0123456789abcdef";
+  for i: 0..<32 { key_env[kn] = digits[cast(int)(key[i]>>4)]; key_env[kn+1] = digits[cast(int)(key[i]&15)]; kn += 2; key[i] = 0; }
+  deadline := proc_now_ms()+600000; passed := true; count := 0;
+  first := ifx profiles then 7 else 0; last := ifx profiles then 12 else 7;
+  for mode: first..<last {
+    f: [1] CbFault; f[0].mode = mode; listener := cxsock_listen(0);
+    if listener < 0 { passed = false; break; }
+    base: [128] u8; port_buf: [24] u8; num: [1] Jo; jo_start(num[..],port_buf[..]); jo_int(num[..],cxsock_port(listener));
+    bn := cjf_put("http://127.0.0.1:",base[..]); bn += cjf_put(jo_text(num[..]),base[bn..<base.count]);
+    r := cb_child(cli,cast(string)base[0..<bn],mode,listener,f[..],cast(string)key_env[0..<kn],deadline);
+    closed := cxsock_close(listener); ok := cb_pass(mode,f[0],r) && closed == 0; passed = passed && ok; count += 1;
+    print("% % (exit %, GET %, doc %, POST %)\n",ifx ok then "ok  " else "FAIL",cb_name(mode),r.code,f[0].gets,f[0].docs,f[0].posts);
+    jo_obj(jo[..]); jo_key(jo[..],"name"); jo_str(jo[..],cb_name(mode)); jo_key(jo[..],"passed"); jo_bool(jo[..],ok);
+    jo_key(jo[..],"exit"); jo_int(jo[..],r.code); jo_key(jo[..],"gets"); jo_int(jo[..],f[0].gets); jo_key(jo[..],"doc_gets"); jo_int(jo[..],f[0].docs); jo_key(jo[..],"posts"); jo_int(jo[..],f[0].posts);
+    jo_key(jo[..],"complete_json"); jo_bool(jo[..],r.json); jo_key(jo[..],"completed"); jo_bool(jo[..],r.completed); jo_end(jo[..]);
+  }
+  for i: 0..<key_env.count { key_env[i] = 0; }
+  after_buf: [64] u8; after := cb_file_sha(cli,after_buf[..]); same := hash == after; passed = passed && same && count == last-first;
+  jo_end(jo[..]); jo_key(jo[..],"cli_unchanged_during_run"); jo_bool(jo[..],same); jo_key(jo[..],"passed"); jo_bool(jo[..],passed); jo_end(jo[..]);
+  path := args_value(a[..],"--receipt","");
+  if jo[0].bad || (path != "" && !fs_write(path,jo_text(jo[..]))) { tool_errln("cli-edit-boundaries: receipt did not fit or write"); return 1; }
+  print("% boundary cases, passed %\n",count,passed);
+  return ifx passed then 0 else 1;
+}

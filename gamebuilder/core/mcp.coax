@@ -1,6 +1,6 @@
 // gamebuilder mcp: the command table as MCP tools (docs/programmatic-access.md,
 // stage C2), JSON-RPC 2.0 with one request a line, as the openagents CLI's
-// apps/openagents-cli/mcp.coax does.
+// apps/cli/mcp.coax does.
 //   claude mcp add gamebuilder -- gamebuilder mcp
 // Each tool is one row with GB_MCP: its name is gb_VERB with "-" as "_", its
 // input schema comes from the row's argument and flag kinds and their bounds.

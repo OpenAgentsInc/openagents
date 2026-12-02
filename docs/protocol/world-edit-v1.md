@@ -352,7 +352,7 @@ requires the other tab to show each inside a second with its run as it was.
 
 ## From the command line, MCP and `coax drive`
 
-The verbs are rows of `REALM_COMMANDS` (`apps/openagents-cli/commands.coax`),
+The verbs are rows of `REALM_COMMANDS` (`apps/cli/commands.coax`),
 the table the other realm commands come from. The CLI command, the `realm_*`
 MCP tool and the `coax drive` verb of each row are that one row. There is no
 second `world_*` family.

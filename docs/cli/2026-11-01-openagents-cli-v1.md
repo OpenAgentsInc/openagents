@@ -1,7 +1,7 @@
 # The openagents CLI, v1.0.0
 
 Status: spec, 2026-11-01. The first slice is built in
-[apps/openagents-cli](../../apps/openagents-cli/README.md): the binary, the
+[apps/cli](../../apps/cli/README.md): the binary, the
 `nostr` domain (a NIP-06 identity in a 0600 key file, event signing and
 NIP-98 headers) and the `pylon` domain (start, stop, status and logs). The
 `account` and `realm` domains below are not built yet. The routes they call
@@ -126,7 +126,7 @@ The default flow approves the CLI from a browser where you're already logged
 in, the reverse of the phone QR flow at `/login`:
 
 1. The CLI uses the profile's key, or generates a fresh one and stores it
-   (below). Built in `apps/openagents-cli/account.coax`; its decisions
+   (below). Built in `apps/cli/account.coax`; its decisions
    (origin, machine name, poll states, logout, the QR text) are in
    `account_rules.coax`, `#authority`, every mutant killed.
 2. It signs `POST /api/auth/v2/device/start` (**new**) and gets a short code
@@ -519,7 +519,7 @@ realm publish SLUG --yes   → published 8
 
 ## One command table
 
-Each command is one row in `apps/openagents-cli/commands.coax`: domain,
+Each command is one row in `apps/cli/commands.coax`: domain,
 verb, arguments (name, kind, bounds), flags, method, route, and one line of
 help. From that table:
 
@@ -535,7 +535,7 @@ answers, every argument has bounds, and no two rows share a verb.
 ## Where it lives and how it builds
 
 ```text
-apps/openagents-cli/
+apps/cli/
   main.coax          tool_main: global flags, profile, dispatch by the table
   commands.coax      the command table
   account.coax       login, logout, whoami, keys, access
@@ -568,7 +568,7 @@ Install, once there's a release: `curl -fsSL https://openagents.com/cli/install.
 a signed release note). Until then, from a clone:
 
 ```sh
-coax/build.sh && apps/openagents-cli/build.sh && ln -sf "$PWD/apps/openagents-cli/build/openagents" ~/.local/bin/openagents
+coax/build.sh && apps/cli/build.sh && ln -sf "$PWD/apps/cli/build/openagents" ~/.local/bin/openagents
 ```
 
 The old Rust CLI used the same name. Version 1.0.0 replaces it; on first run
@@ -598,7 +598,7 @@ Coder is the Worker that takes one repository task to a pull request
 Shipped 2026-11-02: `run` (with `--detach`), `ls`, `status`, `log`, `stop`,
 `fork`, `route`, `attach`, `replay`, `bench`, `trigger`, `router`, `watch`
 and `policy`
-(`apps/openagents-cli/coder.coax` runs `coder/tui/coder.sh`, which owns the
+(`apps/cli/coder.coax` runs `coder/tui/coder.sh`, which owns the
 verbs). Sessions are JSON-lines files in `~/.openagents/coder/sessions`. `run`
 exits 0 when the task finished, 1 when it failed and 130 when it was stopped;
 `status`, `log`, `stop` and `fork` exit 6 for an unknown ID. Without
@@ -634,7 +634,7 @@ Every verb is in the one command table, so each is also an MCP tool.
 2. The shared NIP-98 signer, and the server accepting NIP-98 as the caller on realm
    routes, with API tests: an owner's signed save works, another key's is
    403, a replayed event is refused.
-3. `apps/openagents-cli` with `login --key-stdin`, `whoami`, and the read
+3. `apps/cli` with `login --key-stdin`, `whoami`, and the read
    verbs (`realm list|show|doc|shot`).
 4. The edit verbs and `realm apply`; a `cli-journey` check like
    `editor-journey` that runs make, move, save, a stale save (exit 5), undo,
