@@ -881,8 +881,7 @@ const LOCAL_DISCOVERY_DEFAULT_MODELS = {
   ],
   google: [
     { id: "gemini-4-neon", label: "Gemini 4 Neon", supportsEffort: true, supportsPlan: true, supportsVision: true, contextWindow: 1_000_000 },
-    { id: "gemini-4-carbon", label: "Gemini 4 Carbon", supportsEffort: true, supportsPlan: true, supportsVision: true, contextWindow: 1_000_000 },
-    { id: "gemini-4-argon", label: "Gemini 4 Argon", supportsEffort: true, supportsPlan: true, supportsVision: true, contextWindow: 1_000_000 }
+    { id: "gemini-4-carbon", label: "Gemini 4 Carbon", supportsEffort: true, supportsPlan: true, supportsVision: true, contextWindow: 1_000_000 }
   ]
 }
 

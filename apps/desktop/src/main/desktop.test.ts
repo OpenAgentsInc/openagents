@@ -2402,6 +2402,8 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       expect(okStatus.model).toBe("subq-savant-latest")
 
       const models = buildDesktopModelsList(null, null, okStatus)
+      expect(models.some((m) => m.id === "google/gemini-4-argon")).toBe(false)
+      expect(models.some((m) => m.id === "google/gemini-3.8-flash")).toBe(false)
       const subqOpt = models.find((m) => m.id === SUBQ_MODEL_OPTION_ID)
       expect(subqOpt).toBeDefined()
       expect(subqOpt?.ready).toBe(true)

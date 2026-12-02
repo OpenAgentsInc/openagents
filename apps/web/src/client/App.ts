@@ -3885,22 +3885,6 @@ export const App = Html.component({
             harness: "oa-worker",
             announcerPolite: "Switched model to Gemini 4 Hydrogen."
           })
-        case "model-argon":
-          return $.evolve({
-            paletteOpen: false,
-            model: "google/gemini-4-argon",
-            providerAccountId: MANAGED_PROVIDER_ACCOUNT_ID,
-            harness: "oa-worker",
-            announcerPolite: "Switched model to Gemini 4 Argon."
-          })
-        case "model-flash":
-          return $.evolve({
-            paletteOpen: false,
-            model: "google/gemini-3.8-flash",
-            providerAccountId: MANAGED_PROVIDER_ACCOUNT_ID,
-            harness: "oa-worker",
-            announcerPolite: "Switched model to Gemini 3.8 Flash."
-          })
         case "toggle-dictation":
           return $.evolve({ paletteOpen: false }).run(ToggleDictationCommand.make())
         case "toggle-live-voice":

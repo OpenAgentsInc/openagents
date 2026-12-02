@@ -65,8 +65,6 @@ export const PaletteActionId = Schema.Literals([
   "model-neon",
   "model-carbon",
   "model-hydrogen",
-  "model-argon",
-  "model-flash",
   "toggle-dictation",
   "toggle-live-voice",
   "toggle-theme"
@@ -257,8 +255,6 @@ const buildItems = (props: CommandPaletteProps): ReadonlyArray<PaletteActionItem
     { kind: "action", id: "model-neon", label: "Use Model: Gemini 4 Neon", group: "Models", icon: "sparkles" },
     { kind: "action", id: "model-carbon", label: "Use Model: Gemini 4 Carbon", group: "Models", icon: "sparkles" },
     { kind: "action", id: "model-hydrogen", label: "Use Model: Gemini 4 Hydrogen", group: "Models", icon: "sparkles" },
-    { kind: "action", id: "model-argon", label: "Use Model: Gemini 4 Argon", group: "Models", icon: "sparkles" },
-    { kind: "action", id: "model-flash", label: "Use Model: Gemini 3.8 Flash", group: "Models", icon: "sparkles" },
     { kind: "action", id: "open-credits", label: "Credits & Billing", group: "Account", icon: "credit-card" },
     { kind: "action", id: "manage-teams", label: "Teams, Members & Invitations", group: "Workspace", icon: "users" },
     { kind: "action", id: "manage-projects", label: "Projects, Repos & Instructions", group: "Workspace", icon: "briefcase" },

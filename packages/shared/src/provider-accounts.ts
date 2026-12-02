@@ -188,22 +188,6 @@ export const DEFAULT_PROVIDER_MODELS: Readonly<
       contextWindow: 1_000_000
     },
     {
-      id: "google/gemini-4-argon",
-      label: "Gemini 4 Argon",
-      supportsEffort: true,
-      supportsPlan: true,
-      supportsVision: true,
-      contextWindow: 1_000_000
-    },
-    {
-      id: "google/gemini-3.8-flash",
-      label: "Gemini 3.8 Flash",
-      supportsEffort: false,
-      supportsPlan: true,
-      supportsVision: true,
-      contextWindow: 1_000_000
-    },
-    {
       id: "anthropic/claude-opus-5-5",
       label: "Claude Opus 5.5",
       supportsEffort: true,
@@ -309,22 +293,6 @@ export const DEFAULT_PROVIDER_MODELS: Readonly<
       id: "gemini-4-hydrogen",
       label: "Gemini 4 Hydrogen",
       supportsEffort: true,
-      supportsPlan: true,
-      supportsVision: true,
-      contextWindow: 1_000_000
-    },
-    {
-      id: "gemini-4-argon",
-      label: "Gemini 4 Argon",
-      supportsEffort: true,
-      supportsPlan: true,
-      supportsVision: true,
-      contextWindow: 1_000_000
-    },
-    {
-      id: "gemini-3.8-flash",
-      label: "Gemini 3.8 Flash",
-      supportsEffort: false,
       supportsPlan: true,
       supportsVision: true,
       contextWindow: 1_000_000

@@ -431,12 +431,19 @@ export async function probeSubqEndpoint(
   }
 }
 
+const HIDDEN_DESKTOP_PICKER_MODEL_IDS = new Set([
+  "google/gemini-4-argon",
+  "google/gemini-3.8-flash"
+])
+
 export function buildDesktopModelsList(
   localSnapshot: LocalModelSnapshot | null,
   ergoStatus?: ErgoEndpointStatus | null,
   subqStatus?: SubqEndpointStatus | null
 ): ReadonlyArray<DesktopModelOption> {
-  const cloud: Array<DesktopModelOption> = OPENAGENTS_NEON_MODELS.map((m) => ({
+  const cloud: Array<DesktopModelOption> = OPENAGENTS_NEON_MODELS.filter(
+    (m) => !HIDDEN_DESKTOP_PICKER_MODEL_IDS.has(m.id)
+  ).map((m) => ({
     id: m.id,
     name: m.name,
     contextLimit: m.contextLimit,

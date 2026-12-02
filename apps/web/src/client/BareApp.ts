@@ -2472,9 +2472,7 @@ type BareModelOption = typeof BareModelOption.Type
 const DEFAULT_BARE_MODELS: ReadonlyArray<BareModelOption> = [
   { id: "google/gemini-4-neon", name: "Gemini 4 Neon", contextLimit: 1_000_000, outputLimit: 65_536 },
   { id: "google/gemini-4-carbon", name: "Gemini 4 Carbon", contextLimit: 1_000_000, outputLimit: 65_536 },
-  { id: "google/gemini-4-hydrogen", name: "Gemini 4 Hydrogen", contextLimit: 1_000_000, outputLimit: 65_536 },
-  { id: "google/gemini-4-argon", name: "Gemini 4 Argon", contextLimit: 1_000_000, outputLimit: 65_536 },
-  { id: "google/gemini-3.8-flash", name: "Gemini 3.8 Flash", contextLimit: 1_000_000, outputLimit: 65_536 }
+  { id: "google/gemini-4-hydrogen", name: "Gemini 4 Hydrogen", contextLimit: 1_000_000, outputLimit: 65_536 }
 ]
 
 const syncAvailableModelsWithLocalSnapshot = (

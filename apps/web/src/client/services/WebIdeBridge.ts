@@ -124,18 +124,6 @@ export const WEB_NEON_MODELS = [
     name: "Gemini 4 Hydrogen",
     contextLimit: 1_000_000,
     outputLimit: 65_536
-  },
-  {
-    id: "google/gemini-4-argon",
-    name: "Gemini 4 Argon",
-    contextLimit: 1_000_000,
-    outputLimit: 65_536
-  },
-  {
-    id: "google/gemini-3.8-flash",
-    name: "Gemini 3.8 Flash",
-    contextLimit: 1_000_000,
-    outputLimit: 65_536
   }
 ] as const
 
