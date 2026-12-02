@@ -65,6 +65,8 @@ enum {
     EK_DS_MARKOV_ARGMAX_S1,
     EK_ARGMAX_S1,
     EK_ARGMAX_S2,
+    EK_MOE_PREFILL_PLAN,
+    EK_MM_MOE_GROUPED,
     EK_COUNT
 };
 
@@ -100,7 +102,9 @@ static const char *const G_EK_NAMES[EK_COUNT] = {
     "er_dspark_markov_prep",
     "er_dspark_markov_argmax_s1",
     "er_argmax_s1",
-    "er_argmax_s2"
+    "er_argmax_s2",
+    "er_moe_prefill_plan",
+    "er_mm_moe_grouped"
 };
 
 typedef struct {
@@ -244,9 +248,13 @@ struct ErgoMetalEngine {
     PmBuffer          buf_u_cnt;      /* 8 u32: [0]=nu, [1..3]=up indirect, [4..6]=dn indirect */
     PmBuffer          buf_sh_mid;     /* max_b * shared_inter f32 */
     PmBuffer          buf_sh_out;     /* max_b * hidden f32 */
-    PmBuffer          buf_moe_mid;    /* B_VERIFY_MAX * top_k * moe_inter f32 */
-    PmBuffer          buf_moe_slot;   /* B_VERIFY_MAX * top_k * hidden f32 */
+    PmBuffer          buf_moe_mid;    /* max_b * top_k * moe_inter f32 */
+    PmBuffer          buf_moe_slot;   /* max_b * top_k * hidden f32 */
     PmBuffer          buf_slot_inv;   /* max_b * (top_k + 1) f32 scalar inv_rms */
+    PmBuffer          buf_pf_off;     /* 256 u32 grouped prefill expert offsets */
+    PmBuffer          buf_pf_cnt;     /* 256 u32 grouped prefill expert counts */
+    PmBuffer          buf_pf_gtok;    /* max_b * top_k u32 grouped prefill gather token indices */
+    PmBuffer          buf_pf_sslot;   /* max_b * top_k u32 grouped prefill scatter slot indices */
     PmBuffer          buf_logits;     /* B_VERIFY_MAX * vocab f32 */
 
     /* DSpark scratch */
@@ -418,7 +426,7 @@ void ergo_metal_default_config(ErgoMetalConfig *cfg) {
     cfg->recipe_id        = (int)COAX_ErQuantRecipe_maya_s;
     cfg->max_seq          = 32768;
     cfg->local_ring_slots = 2048;
-    cfg->prefill_chunk    = 64;
+    cfg->prefill_chunk    = 256;
     cfg->spec_k           = 7;
     cfg->dynamic_dl_gate  = true;
     cfg->bound_kl         = 0.20;
@@ -466,6 +474,8 @@ void ergo_metal_close(ErgoMetalEngine *eng) {
     FREE_B(eng->buf_u_mask);     FREE_B(eng->buf_u_slot);     FREE_B(eng->buf_u_cnt);
     FREE_B(eng->buf_sh_mid);     FREE_B(eng->buf_sh_out);     FREE_B(eng->buf_moe_mid);
     FREE_B(eng->buf_moe_slot);   FREE_B(eng->buf_slot_inv);   FREE_B(eng->buf_logits);
+    FREE_B(eng->buf_pf_off);     FREE_B(eng->buf_pf_cnt);     FREE_B(eng->buf_pf_gtok);
+    FREE_B(eng->buf_pf_sslot);
     FREE_B(eng->buf_ctx_raw);    FREE_B(eng->buf_ctx_norm);   FREE_B(eng->buf_dk_ctx);
     FREE_B(eng->buf_dv_ctx);     FREE_B(eng->buf_dx);         FREE_B(eng->buf_dnorm);
     FREE_B(eng->buf_dq);         FREE_B(eng->buf_dk);         FREE_B(eng->buf_dv);
@@ -540,7 +550,7 @@ int ergo_metal_open(const ErgoMetalConfig *cfg, ErgoMetalEngine **out_eng, char 
     eng->local_win        = 512;
     eng->local_ring_slots = (cfg->local_ring_slots >= 1024) ? cfg->local_ring_slots : 2048;
     eng->max_seq          = (cfg->max_seq >= 64) ? cfg->max_seq : 32768;
-    eng->prefill_chunk    = (cfg->prefill_chunk >= 8 && cfg->prefill_chunk <= 64) ? cfg->prefill_chunk : 64;
+    eng->prefill_chunk    = (cfg->prefill_chunk >= 8 && cfg->prefill_chunk <= 256) ? cfg->prefill_chunk : 256;
     eng->spec_k           = (cfg->spec_k >= 0 && cfg->spec_k <= 7) ? cfg->spec_k : 7;
     eng->dynamic_dl_gate  = cfg->dynamic_dl_gate;
 
@@ -759,9 +769,13 @@ int ergo_metal_open(const ErgoMetalConfig *cfg, ErgoMetalEngine **out_eng, char 
     SALLOC(buf_u_cnt,       8 * sizeof(uint32_t));
     SALLOC(buf_sh_mid,      max_b * (size_t)eng->shared_inter * sizeof(float));
     SALLOC(buf_sh_out,      max_b * (size_t)eng->hidden * sizeof(float));
-    SALLOC(buf_moe_mid,     B_VERIFY_MAX * (size_t)eng->top_k * (size_t)eng->moe_inter * sizeof(float));
-    SALLOC(buf_moe_slot,    B_VERIFY_MAX * (size_t)eng->top_k * (size_t)eng->hidden * sizeof(float));
+    SALLOC(buf_moe_mid,     max_b * (size_t)eng->top_k * (size_t)eng->moe_inter * sizeof(float));
+    SALLOC(buf_moe_slot,    max_b * (size_t)eng->top_k * (size_t)eng->hidden * sizeof(float));
     SALLOC(buf_slot_inv,    max_b * (size_t)(eng->top_k + 1) * sizeof(float));
+    SALLOC(buf_pf_off,      256 * sizeof(uint32_t));
+    SALLOC(buf_pf_cnt,      256 * sizeof(uint32_t));
+    SALLOC(buf_pf_gtok,     max_b * (size_t)eng->top_k * sizeof(uint32_t));
+    SALLOC(buf_pf_sslot,    max_b * (size_t)eng->top_k * sizeof(uint32_t));
     SALLOC(buf_logits,      B_VERIFY_MAX * (size_t)eng->vocab * sizeof(float));
 
     if (eng->has_dspark) {
@@ -1210,7 +1224,7 @@ static PmStatus encode_target_forward(ErgoMetalEngine *eng, PmBatch batch, PmBuf
                 pm_barrier(batch);
             }
         } else {
-            /* Prefill (B > 8): shared expert MMA across all B tokens + micro-batched (mb <= 8) routed MoE */
+            /* Prefill (B > 8): shared expert MMA + single-pass Grouped 64x32x32 MMA across all active experts! */
             CHK(encode_q8_proj_mode(eng, batch, lb->shared_up, eng->buf_normed, 0, eng->buf_sh_mid, 0, eng->shared_inter, H, B, 2));
             pm_barrier(batch);
             CHK(encode_q8_proj_mode(eng, batch, lb->shared_down, eng->buf_sh_mid, 0, eng->buf_sh_out, 0, H, eng->shared_inter, B, 0));
@@ -1225,12 +1239,8 @@ static PmStatus encode_target_forward(ErgoMetalEngine *eng, PmBatch batch, PmBuf
 
             for (int b0 = 0; b0 < B; b0 += 8) {
                 int mb = (b0 + 8 <= B) ? 8 : (B - b0);
-                int max_u = mb * eng->top_k;
-                if (max_u > eng->num_experts) max_u = eng->num_experts;
                 int64_t x_boff  = (int64_t)b0 * H * 4;
-                int64_t sh_boff = (int64_t)b0 * H * 4;
-
-                /* Router logits (overlaps concurrently with shared_down when b0 == 0!) */
+                int64_t id_boff = (int64_t)b0 * eng->top_k * 4;
                 {
                     PmArg a[6] = {
                         pma_i(eng->num_experts), pma_i(H), pma_i(mb),
@@ -1245,47 +1255,77 @@ static PmStatus encode_target_forward(ErgoMetalEngine *eng, PmBatch batch, PmBuf
                         pma_i(eng->num_experts), pma_i(eng->top_k), pma_i(mb), pma_i(up_gpe), pma_i(dn_gpe), pma_f(ER_ROUTED_SCALE_F),
                         pma_v(eng->buf_r_logits, 0, (int64_t)mb * eng->num_experts),
                         pma_ev_f32(lb->router_bias),
-                        pma_v(eng->buf_r_ids, 0, (int64_t)mb * eng->top_k),
-                        pma_v(eng->buf_r_wts, 0, (int64_t)mb * eng->top_k),
+                        pma_v(eng->buf_r_ids, id_boff, (int64_t)mb * eng->top_k),
+                        pma_v(eng->buf_r_wts, id_boff, (int64_t)mb * eng->top_k),
                         pma_v(eng->buf_u_eids, 0, 256), pma_v(eng->buf_u_mask, 0, 256),
                         pma_v(eng->buf_u_slot, 0, 256 * 16), pma_v(eng->buf_u_cnt, 0, 8)
                     };
                     CHK(pm_launch(batch, eng->kerns[EK_MOE_ROUTE_PLAN], 1, 256, 256, a, 14));
                     pm_barrier(batch);
                 }
-                CHK(encode_moe_proj(eng, batch, lb->up_proj, up_sc, up_so, up_sn,
-                                    eng->buf_normed, x_boff, (int64_t)mb * H,
-                                    eng->buf_moe_mid, (int64_t)mb * eng->top_k * eng->moe_inter,
-                                    eng->moe_inter, H, mb, max_u, 1));
+            }
+
+            int64_t total_slots = (int64_t)B * eng->top_k;
+            int64_t max_t_tiles = (B + 63) / 64;
+            int64_t up_r_tiles  = (eng->moe_inter + 31) / 32;
+            int64_t dn_r_tiles  = (H + 31) / 32;
+
+            {
+                PmArg a[8] = {
+                    pma_i(eng->num_experts), pma_i(eng->top_k), pma_i(total_slots),
+                    pma_v(eng->buf_r_ids, 0, total_slots),
+                    pma_v(eng->buf_pf_off, 0, 256), pma_v(eng->buf_pf_cnt, 0, 256),
+                    pma_v(eng->buf_pf_gtok, 0, total_slots), pma_v(eng->buf_pf_sslot, 0, total_slots)
+                };
+                CHK(pm_launch(batch, eng->kerns[EK_MOE_PREFILL_PLAN], 1, 256, 256, a, 8));
                 pm_barrier(batch);
-                CHK(encode_moe_proj(eng, batch, lb->down_proj, dn_sc, dn_so, dn_sn,
-                                    eng->buf_moe_mid, 0, (int64_t)mb * eng->top_k * eng->moe_inter,
-                                    eng->buf_moe_slot, (int64_t)mb * eng->top_k * H,
-                                    H, eng->moe_inter, mb, max_u, 0));
+            }
+            {
+                PmArg a[15] = {
+                    pma_i(eng->moe_inter), pma_i(H), pma_i(eng->num_experts), pma_i(max_t_tiles), pma_i((int64_t)lb->up_proj.qtype), pma_i(1),
+                    pma_ev_u16(lb->up_proj), pma_v(up_sc, up_so, up_sn), pma_v(eng->buf_grids, 0, 4384),
+                    pma_v(eng->buf_normed, 0, (int64_t)B * H),
+                    pma_v(eng->buf_pf_off, 0, 256), pma_v(eng->buf_pf_cnt, 0, 256),
+                    pma_v(eng->buf_pf_gtok, 0, total_slots), pma_v(eng->buf_pf_sslot, 0, total_slots),
+                    pma_v(eng->buf_moe_mid, 0, total_slots * eng->moe_inter)
+                };
+                CHK(pm_launch(batch, eng->kerns[EK_MM_MOE_GROUPED], (int64_t)eng->num_experts * max_t_tiles * up_r_tiles, 128, 128, a, 15));
                 pm_barrier(batch);
-                {
-                    PmArg a[6] = {
-                        pma_i(H), pma_i(eng->top_k), pma_f(ER_RMS_EPS_F),
-                        pma_v(eng->buf_sh_out, sh_boff, (int64_t)mb * H),
-                        pma_v(eng->buf_moe_slot, 0, (int64_t)mb * eng->top_k * H),
-                        pma_v(eng->buf_slot_inv, 0, (int64_t)mb * (eng->top_k + 1))
-                    };
-                    CHK(pm_launch(batch, eng->kerns[EK_MOE_SLOT_RMS_INV], (int64_t)mb * (eng->top_k + 1), 256, 256, a, 6));
-                    pm_barrier(batch);
-                }
-                {
-                    PmArg a[10] = {
-                        pma_i(H), pma_i(eng->top_k),
-                        pma_v(eng->buf_sh_out, sh_boff, (int64_t)mb * H), pma_ev_f32(lb->shared_out_norm),
-                        pma_v(eng->buf_moe_slot, 0, (int64_t)mb * eng->top_k * H), pma_ev_f32(lb->expert_out_norm),
-                        pma_v(eng->buf_r_ids, 0, (int64_t)mb * eng->top_k),
-                        pma_v(eng->buf_r_wts, 0, (int64_t)mb * eng->top_k),
-                        pma_v(eng->buf_slot_inv, 0, (int64_t)mb * (eng->top_k + 1)),
-                        pma_v(eng->buf_proj, sh_boff, (int64_t)mb * H)
-                    };
-                    CHK(pm_launch(batch, eng->kerns[EK_MOE_COMBINE_SCALED], (int64_t)mb * ((H + 255) / 256), 256, 256, a, 10));
-                    pm_barrier(batch);
-                }
+            }
+            {
+                PmArg a[15] = {
+                    pma_i(H), pma_i(eng->moe_inter), pma_i(eng->num_experts), pma_i(max_t_tiles), pma_i((int64_t)lb->down_proj.qtype), pma_i(0),
+                    pma_ev_u16(lb->down_proj), pma_v(dn_sc, dn_so, dn_sn), pma_v(eng->buf_grids, 0, 4384),
+                    pma_v(eng->buf_moe_mid, 0, total_slots * eng->moe_inter),
+                    pma_v(eng->buf_pf_off, 0, 256), pma_v(eng->buf_pf_cnt, 0, 256),
+                    pma_v(eng->buf_pf_gtok, 0, total_slots), pma_v(eng->buf_pf_sslot, 0, total_slots),
+                    pma_v(eng->buf_moe_slot, 0, total_slots * H)
+                };
+                CHK(pm_launch(batch, eng->kerns[EK_MM_MOE_GROUPED], (int64_t)eng->num_experts * max_t_tiles * dn_r_tiles, 128, 128, a, 15));
+                pm_barrier(batch);
+            }
+            {
+                PmArg a[6] = {
+                    pma_i(H), pma_i(eng->top_k), pma_f(ER_RMS_EPS_F),
+                    pma_v(eng->buf_sh_out, 0, (int64_t)B * H),
+                    pma_v(eng->buf_moe_slot, 0, total_slots * H),
+                    pma_v(eng->buf_slot_inv, 0, (int64_t)B * (eng->top_k + 1))
+                };
+                CHK(pm_launch(batch, eng->kerns[EK_MOE_SLOT_RMS_INV], (int64_t)B * (eng->top_k + 1), 256, 256, a, 6));
+                pm_barrier(batch);
+            }
+            {
+                PmArg a[10] = {
+                    pma_i(H), pma_i(eng->top_k),
+                    pma_v(eng->buf_sh_out, 0, (int64_t)B * H), pma_ev_f32(lb->shared_out_norm),
+                    pma_v(eng->buf_moe_slot, 0, total_slots * H), pma_ev_f32(lb->expert_out_norm),
+                    pma_v(eng->buf_r_ids, 0, total_slots),
+                    pma_v(eng->buf_r_wts, 0, total_slots),
+                    pma_v(eng->buf_slot_inv, 0, (int64_t)B * (eng->top_k + 1)),
+                    pma_v(eng->buf_proj, 0, (int64_t)B * H)
+                };
+                CHK(pm_launch(batch, eng->kerns[EK_MOE_COMBINE_SCALED], (int64_t)B * ((H + 255) / 256), 256, 256, a, 10));
+                pm_barrier(batch);
             }
         }
 

@@ -3197,3 +3197,222 @@ er_argmax_s2 :: (
         }
     }
 }
+
+// ---- 18. Grouped MMA Sub-MoE Prefill Planner & 64x32x32 Hardware MMA Kernel (B <= 256)
+er_moe_prefill_plan :: (
+    item:int, num_experts:int, top_k:int, total_slots:int,
+    r_ids:[]u32, exp_off:[]u32, exp_cnt:[]u32, gather_tok:[]u32, scatter_slot:[]u32
+) #export_c #effects(all) {
+    tg_cnt:[256]u32;
+    if item == 0 {
+        for thread:0..<ER_NT256 {
+            c:u32 = 0;
+            if thread < num_experts {
+                eid := cast(u32)thread;
+                for s:0..<total_slots {
+                    if r_ids[s] == eid { c += 1; }
+                }
+                exp_cnt[thread] = c;
+            }
+            tg_cnt[thread] = c;
+        }
+        for thread:0..<ER_NT256 {
+            if thread == 0 {
+                acc:u32 = 0;
+                for e:0..<num_experts {
+                    exp_off[e] = acc;
+                    acc += tg_cnt[e];
+                }
+            }
+        }
+        for thread:0..<ER_NT256 {
+            if thread < num_experts {
+                wr := cast(int)exp_off[thread];
+                eid := cast(u32)thread;
+                for s:0..<total_slots {
+                    if r_ids[s] == eid {
+                        gather_tok[wr]   = cast(u32)(s / top_k);
+                        scatter_slot[wr] = cast(u32)s;
+                        wr += 1;
+                    }
+                }
+            }
+        }
+    }
+}
+
+er_mm_moe_grouped :: (
+    item:int, rows:int, cols:int, num_experts:int, max_t_tiles:int, qtype:int, is_up:int,
+    w:[]u16, scales:[]u16, grids:[]u32, x:[]f32,
+    exp_off:[]u32, exp_cnt:[]u32, gather_tok:[]u32, scatter_slot:[]u32, out:[]f32
+) #export_c #effects(all) {
+    a:[2048]f32;
+    b:[1024]f32;
+    acc:[2048]f32;
+    r_tiles := (rows + 31) >> 5;
+    er_tiles := max_t_tiles * r_tiles;
+    exp_id := item / er_tiles;
+    rem := item % er_tiles;
+    t0 := (rem / r_tiles) * 64;
+    r0 := (rem % r_tiles) * 32;
+
+    if exp_id < num_experts {
+        n_e := cast(int)exp_cnt[exp_id];
+        if t0 < n_e {
+            off_e := cast(int)exp_off[exp_id];
+            rb := er_row_bytes(qtype, cols);
+            sb := cols >> 5;
+            eb_rbo := exp_id * rows * rb;
+            eb_sbo := exp_id * rows * sb;
+
+            am_sg_zero_64x32(acc[..]);
+            blocks := cols >> 5;
+            for blk:0..<blocks {
+                xb := blk * 32;
+                ib32 := blk & 7;
+                blk256 := blk >> 3;
+                for thread:0..<ER_NT128 {
+                    col := thread & 31;
+                    t_off := thread >> 5;
+                    for i:0..<16 {
+                        t := t0 + t_off + 4 * i;
+                        if t < n_e {
+                            src_t := ifx is_up != 0 then cast(int)gather_tok[off_e + t] else (off_e + t);
+                            a[thread + 128 * i] = x[src_t * cols + xb + col];
+                        } else {
+                            a[thread + 128 * i] = 0.0f32;
+                        }
+                    }
+                    row := r0 + (thread >> 2);
+                    l := thread & 3;
+                    v0:f32 = 0.0f32; v1:f32 = 0.0f32; v2:f32 = 0.0f32; v3:f32 = 0.0f32;
+                    v4:f32 = 0.0f32; v5:f32 = 0.0f32; v6:f32 = 0.0f32; v7:f32 = 0.0f32;
+                    if row < rows {
+                        rbo := eb_rbo + row * rb;
+                        if qtype == 8 {
+                            hw := (rbo >> 1) + blk * 17;
+                            sc := am_f16(cast(u32)w[hw]);
+                            qoff := 1 + l * 4;
+                            q0 := cast(u32)w[hw + qoff] ^ 0x8080;     q1 := cast(u32)w[hw + qoff + 1] ^ 0x8080;
+                            q2 := cast(u32)w[hw + qoff + 2] ^ 0x8080; q3 := cast(u32)w[hw + qoff + 3] ^ 0x8080;
+                            v0 = sc * (f32(q0 & 255) - 128.0f32); v1 = sc * (f32(q0 >> 8) - 128.0f32);
+                            v2 = sc * (f32(q1 & 255) - 128.0f32); v3 = sc * (f32(q1 >> 8) - 128.0f32);
+                            v4 = sc * (f32(q2 & 255) - 128.0f32); v5 = sc * (f32(q2 >> 8) - 128.0f32);
+                            v6 = sc * (f32(q3 & 255) - 128.0f32); v7 = sc * (f32(q3 >> 8) - 128.0f32);
+                        } else if qtype == 16 {
+                            hw := (rbo >> 1) + blk256 * 33;
+                            wg := cast(u32)w[hw + 1 + ib32 * 4 + (l >> 1)];
+                            gidx := cast(int)(ifx (l & 1) == 0 then wg & 255 else wg >> 8);
+                            ahi := cast(u32)w[hw + 3 + ib32 * 4] | (cast(u32)w[hw + 4 + ib32 * 4] << 16);
+                            db := am_f16(cast(u32)w[hw]) * (0.5f32 + f32(ahi >> 28)) * 0.25f32;
+                            sidx := ifx l == 0 then ahi & 127 else ifx l == 1 then (ahi >> 7) & 127 else ifx l == 2 then (ahi >> 14) & 127 else (ahi >> 21) & 127;
+                            sw := grids[4352 + cast(int)(sidx >> 2)];
+                            signs := ifx (sidx & 3) == 0 then sw & 255 else ifx (sidx & 3) == 1 then (sw >> 8) & 255 else ifx (sidx & 3) == 2 then (sw >> 16) & 255 else sw >> 24;
+                            lo := grids[gidx * 2]; hi := grids[gidx * 2 + 1];
+                            v0 = db * (ifx (signs & 1) != 0 then -f32(lo & 255) else f32(lo & 255));
+                            v1 = db * (ifx (signs & 2) != 0 then -f32((lo >> 8) & 255) else f32((lo >> 8) & 255));
+                            v2 = db * (ifx (signs & 4) != 0 then -f32((lo >> 16) & 255) else f32((lo >> 16) & 255));
+                            v3 = db * (ifx (signs & 8) != 0 then -f32(lo >> 24) else f32(lo >> 24));
+                            v4 = db * (ifx (signs & 16) != 0 then -f32(hi & 255) else f32(hi & 255));
+                            v5 = db * (ifx (signs & 32) != 0 then -f32((hi >> 8) & 255) else f32((hi >> 8) & 255));
+                            v6 = db * (ifx (signs & 64) != 0 then -f32((hi >> 16) & 255) else f32((hi >> 16) & 255));
+                            v7 = db * (ifx (signs & 128) != 0 then -f32(hi >> 24) else f32(hi >> 24));
+                        } else if qtype == 22 {
+                            hw := (rbo >> 1) + blk256 * 41;
+                            wsc := cast(u32)w[hw + 37 + (ib32 >> 1)];
+                            scb := ifx (ib32 & 1) == 0 then wsc & 255 else wsc >> 8;
+                            sn := ifx l < 2 then scb & 15 else scb >> 4;
+                            db := am_f16(cast(u32)w[hw]) * (0.5f32 + f32(sn)) * 0.25f32;
+                            wql := cast(u32)w[hw + 1 + ib32 * 2 + (l >> 1)];
+                            ql := ifx (l & 1) == 0 then wql & 255 else wql >> 8;
+                            wqh := cast(u32)w[hw + 33 + (ib32 >> 1)];
+                            qhb := ifx (ib32 & 1) == 0 then wqh & 255 else wqh >> 8;
+                            qh_hi := ifx l == 0 then (qhb << 8) & 0x300 else ifx l == 1 then (qhb << 6) & 0x300 else ifx l == 2 then (qhb << 4) & 0x300 else (qhb << 2) & 0x300;
+                            gidx := cast(int)(ql | qh_hi);
+                            wsg := cast(u32)w[hw + 17 + ib32 * 2 + (l >> 1)];
+                            signs := ifx (l & 1) == 0 then wsg & 255 else wsg >> 8;
+                            lo := grids[1536 + gidx * 2]; hi := grids[1536 + gidx * 2 + 1];
+                            v0 = db * (ifx (signs & 1) != 0 then -f32(lo & 255) else f32(lo & 255));
+                            v1 = db * (ifx (signs & 2) != 0 then -f32((lo >> 8) & 255) else f32((lo >> 8) & 255));
+                            v2 = db * (ifx (signs & 4) != 0 then -f32((lo >> 16) & 255) else f32((lo >> 16) & 255));
+                            v3 = db * (ifx (signs & 8) != 0 then -f32(lo >> 24) else f32(lo >> 24));
+                            v4 = db * (ifx (signs & 16) != 0 then -f32(hi & 255) else f32(hi & 255));
+                            v5 = db * (ifx (signs & 32) != 0 then -f32((hi >> 8) & 255) else f32((hi >> 8) & 255));
+                            v6 = db * (ifx (signs & 64) != 0 then -f32((hi >> 16) & 255) else f32((hi >> 16) & 255));
+                            v7 = db * (ifx (signs & 128) != 0 then -f32(hi >> 24) else f32(hi >> 24));
+                        } else if qtype == 18 {
+                            hw := (rbo >> 1) + blk256 * 49;
+                            aux32 := cast(u32)w[hw + 33 + ib32 * 2] | (cast(u32)w[hw + 34 + ib32 * 2] << 16);
+                            db := am_f16(cast(u32)w[hw]) * (0.5f32 + f32(aux32 >> 28)) * 0.5f32;
+                            sidx := ifx l == 0 then aux32 & 127 else ifx l == 1 then (aux32 >> 7) & 127 else ifx l == 2 then (aux32 >> 14) & 127 else (aux32 >> 21) & 127;
+                            sw := grids[4352 + cast(int)(sidx >> 2)];
+                            signs := ifx (sidx & 3) == 0 then sw & 255 else ifx (sidx & 3) == 1 then (sw >> 8) & 255 else ifx (sidx & 3) == 2 then (sw >> 16) & 255 else sw >> 24;
+                            qp := cast(u32)w[hw + 1 + ib32 * 4 + l];
+                            lo := grids[3584 + cast(int)(qp & 255)]; hi := grids[3584 + cast(int)(qp >> 8)];
+                            v0 = db * (ifx (signs & 1) != 0 then -f32(lo & 255) else f32(lo & 255));
+                            v1 = db * (ifx (signs & 2) != 0 then -f32((lo >> 8) & 255) else f32((lo >> 8) & 255));
+                            v2 = db * (ifx (signs & 4) != 0 then -f32((lo >> 16) & 255) else f32((lo >> 16) & 255));
+                            v3 = db * (ifx (signs & 8) != 0 then -f32(lo >> 24) else f32(lo >> 24));
+                            v4 = db * (ifx (signs & 16) != 0 then -f32(hi & 255) else f32(hi & 255));
+                            v5 = db * (ifx (signs & 32) != 0 then -f32((hi >> 8) & 255) else f32((hi >> 8) & 255));
+                            v6 = db * (ifx (signs & 64) != 0 then -f32((hi >> 16) & 255) else f32((hi >> 16) & 255));
+                            v7 = db * (ifx (signs & 128) != 0 then -f32(hi >> 24) else f32(hi >> 24));
+                        } else if qtype == 21 {
+                            hw := (rbo >> 1) + blk256 * 55;
+                            wsc := cast(u32)w[hw + 53 + (ib32 >> 2)];
+                            scb := ifx (ib32 & 2) == 0 then wsc & 255 else wsc >> 8;
+                            sn := ifx (ib32 & 1) != 0 then scb >> 4 else scb & 15;
+                            db := am_f16(cast(u32)w[hw]) * f32(1 + 2 * cast(int)sn);
+                            wqh := cast(u32)w[hw + 33 + (ib32 >> 1)];
+                            qhb := ifx (ib32 & 1) == 0 then wqh & 255 else wqh >> 8;
+                            qp := cast(u32)w[hw + 1 + ib32 * 4 + l];
+                            hb0 := ifx l == 0 then (qhb << 8) & 256 else ifx l == 1 then (qhb << 6) & 256 else ifx l == 2 then (qhb << 4) & 256 else (qhb << 2) & 256;
+                            hb1 := ifx l == 0 then (qhb << 7) & 256 else ifx l == 1 then (qhb << 5) & 256 else ifx l == 2 then (qhb << 3) & 256 else (qhb << 1) & 256;
+                            wsg := cast(u32)w[hw + 37 + ib32 * 2 + (l >> 1)];
+                            signs := ifx (l & 1) == 0 then wsg & 255 else wsg >> 8;
+                            lo := grids[3840 + cast(int)((qp & 255) | hb0)]; hi := grids[3840 + cast(int)((qp >> 8) | hb1)];
+                            v0 = db * (ifx (signs & 1) != 0 then -f32(lo & 255) else f32(lo & 255));
+                            v1 = db * (ifx (signs & 2) != 0 then -f32((lo >> 8) & 255) else f32((lo >> 8) & 255));
+                            v2 = db * (ifx (signs & 4) != 0 then -f32((lo >> 16) & 255) else f32((lo >> 16) & 255));
+                            v3 = db * (ifx (signs & 8) != 0 then -f32(lo >> 24) else f32(lo >> 24));
+                            v4 = db * (ifx (signs & 16) != 0 then -f32(hi & 255) else f32(hi & 255));
+                            v5 = db * (ifx (signs & 32) != 0 then -f32((hi >> 8) & 255) else f32((hi >> 8) & 255));
+                            v6 = db * (ifx (signs & 64) != 0 then -f32((hi >> 16) & 255) else f32((hi >> 16) & 255));
+                            v7 = db * (ifx (signs & 128) != 0 then -f32(hi >> 24) else f32(hi >> 24));
+                        } else {
+                            sbo := eb_sbo + row * sb;
+                            c8 := xb + l * 8;
+                            sc := er_ue8m0_scale(er_u8(scales, sbo + blk));
+                            pw := er_u32(w, rbo + (c8 >> 1));
+                            v0 = sc * er_e2m1_val(pw & 15);         v1 = sc * er_e2m1_val((pw >> 4) & 15);
+                            v2 = sc * er_e2m1_val((pw >> 8) & 15);  v3 = sc * er_e2m1_val((pw >> 12) & 15);
+                            v4 = sc * er_e2m1_val((pw >> 16) & 15); v5 = sc * er_e2m1_val((pw >> 20) & 15);
+                            v6 = sc * er_e2m1_val((pw >> 24) & 15); v7 = sc * er_e2m1_val((pw >> 28) & 15);
+                        }
+                    }
+                    b[thread*8+0] = v0; b[thread*8+1] = v1; b[thread*8+2] = v2; b[thread*8+3] = v3;
+                    b[thread*8+4] = v4; b[thread*8+5] = v5; b[thread*8+6] = v6; b[thread*8+7] = v7;
+                }
+                am_sg_mma_64x32x32(acc[..], a[..], b[..]);
+            }
+            am_sg_spill_64x32(acc[..], a[..]);
+            for thread:0..<ER_NT128 {
+                for i:0..<16 {
+                    e := thread + 128 * i;
+                    t := t0 + (e >> 5);
+                    row := r0 + (e & 31);
+                    if t < n_e && row < rows {
+                        dst_t := ifx is_up != 0 then (off_e + t) else cast(int)scatter_slot[off_e + t];
+                        val := a[e];
+                        if is_up != 0 {
+                            pv := ifx val > 0.0f32 then val else 0.0f32;
+                            out[dst_t * rows + row] = pv * pv;
+                        } else {
+                            out[dst_t * rows + row] = val;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
