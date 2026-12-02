@@ -4,7 +4,7 @@
 
 cm :: (m: f32) -> int { return cast(int) (m * 100 + ifx m < 0 then -0.5f32 else 0.5f32); }
 
-// Everglade's way (apps/openagents-web/everglade.coax next_seed): one stream stepped in turn.
+// Everglade's way (apps/metaverse-web/everglade.coax next_seed): one stream stepped in turn.
 lcg :: (seed: int) -> int { return (seed * 1103515245 + 12345) % 2147483648; }
 
 // The site of metaverse-engine/tests/scatter-hosts.coax: a forest over a built ground, with a pond, a

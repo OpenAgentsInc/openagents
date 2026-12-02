@@ -9,7 +9,7 @@
 #                                          REALM everglade (the default), stair, belt, waterlab, orbitleague, newland, verse (the galaxy)
 #                                          or a scene realm's module (deadgears, icecream, fairy, villa), haunted-house,
 #                                          sandbox (the realm module, its assets packed), fixture, drop or built (the fixture pack)
-# Everglade needs its pack at apps/openagents-web/realms/everglade/assets/everglade.pack
+# Everglade needs its pack at apps/metaverse-web/realms/everglade/assets/everglade.pack
 # (built by metaverse/tools/pack_realm.py); both need the wasm toolchain (coax/web/toolchain.sh).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd -P)"
@@ -20,7 +20,7 @@ work="$(mktemp -d "${TMPDIR:-/tmp}/verse-native.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 m="$root/metaverse"
 a="$root/metaverse-engine"   # the engine modules (#12609)
-web="$root/apps/openagents-web"
+web="$root/apps/metaverse-web"
 module="$realm"   # the module a realm runs (the haunted house and the sandbox: realm)
 case "$realm" in
   everglade)

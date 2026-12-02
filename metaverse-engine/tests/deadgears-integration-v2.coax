@@ -2,7 +2,7 @@
 // V2 changes only the backing type name Store to DgStore; all original
 // assertions and runtime operations are unchanged. Finite bindings become
 // Coax for loops. Run check_native_gameplay.py; no compiler/authority bypass.
-#load "../../apps/openagents-web/deadgears.coax";
+#load "../../apps/metaverse-web/deadgears.coax";
 
 // ?hour= holds the hour; otherwise each wave is later in the day
 engine_native_deadgears_0 :: () #export_c #effects(all) {

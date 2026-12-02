@@ -1,5 +1,5 @@
 // Verification-only carrier for the actual production box vertex path.
-#load "../../apps/openagents-web/gpu/deadgears.coax";
+#load "../../apps/metaverse-web/gpu/deadgears.coax";
 
 box36_sample :: (id:u32,model:u32)->DeadgearsS #export_c #effects(all) {
  box36_u:[24]f32;box36_u[8]=1;box36_u[13]=1;box36_u[18]=1;box36_u[23]=1;

@@ -1,6 +1,6 @@
 // Made realms own x/y/z. Exercise their actual actors→pawn→person_figure
 // path; compare the first emitted bone with the same pose at the origin.
-#load "../../apps/openagents-web/myrealm.coax";
+#load "../../apps/metaverse-web/myrealm.coax";
 
 drawn_feet_probe :: (fx: f32, fy: f32, fz: f32, result: [] f32) #export_c #effects(all) {
   s: [1] MyRealm;

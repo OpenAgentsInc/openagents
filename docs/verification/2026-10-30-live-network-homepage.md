@@ -65,7 +65,7 @@ budget. It never counts an already retained event a second time.
 
 Checks were written with the changes. Focused results:
 
-- `coax test apps/openagents-web/newland.coax --steps 400000000`: 60/60 after the counter-transition fix (59/59 after the realm merge).
+- `coax test apps/metaverse-web/newland.coax --steps 400000000`: 60/60 after the counter-transition fix (59/59 after the realm merge).
 - `coax test coax/web/project/landing-browser.coax --library --steps 250000000`:
   293/293, including the shared crypto and protocol suites.
 - `bun test coax/web/tests/newland_reader.test.ts`: 7 tests, 578 assertions.

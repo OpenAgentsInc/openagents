@@ -3,7 +3,7 @@
   "status": "source and independent native primitive pass; full actual-frame strict numerical comparisons fail",
   "scope": "Correct outward winding of the four X/Y box faces while preserving all36 positions, face planes, normals and packet extents. Culling remains disabled. This repairs geometry consistency and does not claim to resolve near-depth intersections.",
   "source_sha256": {
-    "apps/openagents-web/gpu/deadgears.coax": "fc2c77948ba78e4ab380c8f398e5f235c86b97a1f3a2f74c95e1a2195a39ca38",
+    "apps/metaverse-web/gpu/deadgears.coax": "fc2c77948ba78e4ab380c8f398e5f235c86b97a1f3a2f74c95e1a2195a39ca38",
     "metaverse-engine/tests/render-box36-native.coax": "49d3e203af18d6eb995da00f242a83a3583291bc6309e7ef0bd1d8141b0ae6a3",
     "metaverse-engine/render/tests/box36-native.c": "1fc9807d72b43b1e98f491e7bdd288b11263bcdd26f2ea2fd79c28042d9449e6",
     "metaverse-engine/render/tests/check_box36_native.py": "b1bfdc178c013de55d1d5906289b1a4930e57233ab796e82dd8c4a5621352f47"

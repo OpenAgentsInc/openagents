@@ -51,8 +51,8 @@ pack. It preserves the original character payloads byte for byte.
 ```sh
 SOURCE="$(coax/web/tool.sh metaverse/tools/assets/registry.coax source nature "$HOME/.openagents/assets")"
 coax/web/tool.sh metaverse/tools/assets/character_glade_pack.coax \
-  "$SOURCE" apps/openagents-web/realms/character-creator/assets/fantasy.pack \
-  apps/openagents-web/realms/character-creator/assets/glade.pack
+  "$SOURCE" apps/metaverse-web/realms/character-creator/assets/fantasy.pack \
+  apps/metaverse-web/realms/character-creator/assets/glade.pack
 ```
 
 The combined pack stays within the existing 32 MiB budget. Its environment

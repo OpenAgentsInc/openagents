@@ -348,7 +348,7 @@ Other-target Vex remains pending. The existing battle lifecycle retires timed
 records; the roll policy does not invent a second expiry clock.
 
 Checks: `rules/srd/effect-roll-checks.coax`, the hotbar regression in
-`apps/openagents-web/old/v1/fivebar-test.coax`, and the scoped zero-survivor authority
+`apps/metaverse-web/old/v1/fivebar-test.coax`, and the scoped zero-survivor authority
 gate. Exact native/evaluator scope and remaining #13039 requirements are in
 `docs/verification/srd-effect-rolls-2026-11-08/README.md`.
 

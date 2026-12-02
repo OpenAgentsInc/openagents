@@ -1,6 +1,6 @@
 // Checks for YOUR AGENT's state (agent.coax): the verbs typed become the seat's actions, each request
 // it sends, and what each answer shows. The pane itself is Settings' This machine
-// (apps/openagents-web/machine-web.coax), whose checks draw it.
+// (apps/metaverse-web/machine-web.coax), whose checks draw it.
 //   coax/bin/coax test metaverse/edit/agent_test.coax
 
 #load "agent.coax";

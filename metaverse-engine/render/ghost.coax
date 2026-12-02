@@ -10,7 +10,7 @@
 //   light  = 0.5 + 0.7 rim                 (how bright, times the colour)
 //   colour = mix(body, edge colour, rim)   (channel by channel: engine_ghost_channel)
 // An Everglade zone turns it on for your figure with EgZone.ghost (everglade/zone.coax
-// zone_figure_blend); WorldBuilder's walk is the first (apps/openagents-web/worldbuilder-walk.coax).
+// zone_figure_blend); WorldBuilder's walk is the first (apps/metaverse-web/worldbuilder-walk.coax).
 //   coax/bin/coax test metaverse-engine/render/ghost.coax
 
 #module "metaverse.engine.render.ghost";

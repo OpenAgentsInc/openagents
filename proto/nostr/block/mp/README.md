@@ -7,7 +7,7 @@ It is not a replacement for Nostr event JSON and does not sign, verify or
 admit an event. No live page uses this profile yet.
 
 The project page's existing consumers are `coax/web/project/model.ts`,
-`coax/web/project/list.ts` and `apps/openagents-web/project-live.coax`. The
+`coax/web/project/list.ts` and `apps/metaverse-web/project-live.coax`. The
 separate `block-project` descriptor profile is for later migration of those
 consumers; published `nostr.pb` and previous profile descriptors stay frozen.
 

@@ -1,11 +1,11 @@
 // Splice Bots' sound: the sound table, the moments that play each sound, and the lines the page
 // plays. A sound is an event with a name; the table gives each name its file, which the page
-// plays by that name (apps/openagents-web/realms.json lists each as a `sound:NAME=URL` asset), and
+// plays by that name (apps/metaverse-web/realms.json lists each as a `sound:NAME=URL` asset), and
 // the same name reaches a native host: each sound is also an event (g_event, SND_EVENT_BASE + id),
 // listed by name in the Unreal bundle's manifest (splice-export.coax), so an `event.NAME` row of
 // the overrides table plays its own sound there.
 //
-// The files in apps/openagents-web/realms/splice-bots/assets/sounds/ are placeholders: each one
+// The files in apps/metaverse-web/realms/splice-bots/assets/sounds/ are placeholders: each one
 // is a recipe below rendered by the Metaverse Engine's synthesizer (metaverse-engine/audio/sfx.coax)
 // with tools/sounds.coax. A real sound replaces a file by its name; nothing else changes.
 //
@@ -39,7 +39,7 @@ SND_META_TITLE_NAME :: "ms-mus-title";
 SND_EVENT_BASE :: 200;               // a sound's event for a native host: SND_EVENT_BASE + id (below 100 a message, 100 on the game's own)
 
 // The sound table: the event's name (the page plays it by this name; a native host's overrides row is
-// event.NAME), its file under apps/openagents-web/realms/splice-bots/assets/sounds/, and its level in
+// event.NAME), its file under apps/metaverse-web/realms/splice-bots/assets/sounds/, and its level in
 // thousandths.
 // A row: its name, its placeholder file (none for a sound only the jam world plays), its level, and the name of
 // the jam's own sound that plays for it in the jam world (private:splice-bots-jam-sounds@catalog,

@@ -42,8 +42,8 @@ All commands finished locally below fifteen minutes:
 
 - `coax/bin/coax test aethyr/rules/srd/condition-permission-checks.coax --library`: 205 checks pass.
 - `coax/bin/coax mutate aethyr/rules/srd/condition-permission-checks.coax --library --unit aethyr/rules/srd/condition-permissions.coax --jobs 4`: 17 killed, zero survivors. Positive-count equivalences in the initial edge adapter were removed by expressing the boolean cancellation directly; no mutants were exempted. The later seeded fixture leaves those procedures unchanged; the passing receipt is reused.
-- `coax/bin/coax test apps/openagents-web/fivebar-test.coax --library`: 209 checks pass. The new saved-seat case stands and walks while hotbar actions refuse, preserving another actor's budget.
-- `coax/bin/coax test apps/openagents-web/fivelab.coax --library --only 'experimental combat'`: 21 selected checks pass; no filtered authority coverage claim.
+- `coax/bin/coax test apps/metaverse-web/fivebar-test.coax --library`: 209 checks pass. The new saved-seat case stands and walks while hotbar actions refuse, preserving another actor's budget.
+- `coax/bin/coax test apps/metaverse-web/fivelab.coax --library --only 'experimental combat'`: 21 selected checks pass; no filtered authority coverage claim.
 - `coax/web/tool.sh aethyr/rules/srd/condition-permission-native.coax`: actual native `PASS CONDITION-PERMISSIONS`, exit 0. The native golden scenario is shared with evaluator checks, not a second independent oracle. It precedes the additive seeded initiative fixture; executable procedures are unchanged.
 - `coax/web/tool.sh tools-check`: zero new tools without a reason.
 

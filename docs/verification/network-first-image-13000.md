@@ -53,7 +53,7 @@ for the total, rather than treating the last delivered event as the latest.
 From this checkout's root, with the recorded world binaries/assets present:
 
 ```sh
-coax/web/serve.sh apps/openagents-web --static --listen 127.0.0.1:9364 --throttle-mbps 50 --latency-ms 30
+coax/web/serve.sh apps/metaverse-web --static --listen 127.0.0.1:9364 --throttle-mbps 50 --latency-ms 30
 # In another terminal, one realm at a time:
 coax/web/tool.sh first-image http://127.0.0.1:9364/worlds/everglade
 coax/web/tool.sh first-image http://127.0.0.1:9364/worlds/5e-lab
@@ -105,13 +105,13 @@ every build file was freshly rebuilt from the source commit):
 | --- | --- |
 | `coax/bin/coax` | `52402aa1520ff7f267ce7c44b3d3dfa8e9dacc868bf7d84d95cdf95a0586d7f1` |
 | `coax/web/host.js` | `451a3b475fdf03c049c93ac1ba33e2df99ab01364f50a5517cac7cdb4d1b12e1` |
-| `apps/openagents-web/build/everglade5e.wasm` | `a613933622fd781d4c6a97deab5c857abd8f3e7a627bbd97119f9702648072b2` |
-| `apps/openagents-web/build/fivelab.wasm` | `5ce387d67eac4696e876382e40dc2648dbf1cf2a581d88e3a9b8a70d0419b9dc` |
-| `apps/openagents-web/everglade.wgsl` | `e32829c5909b2ba5d7f8d333178b5a8c57fe730b804c1d8fd66038df1367e3eb` |
-| `apps/openagents-web/fivelab.wgsl` | `6ef020a1c43f2577ccc95d987d327c3f5b6389ea69296d7f3d162b8b53833226` |
-| `apps/openagents-web/charactercreator.wgsl` | `2cdc0f9ec115bd6f3f3799189fc2bd077616db70fafe9f1f96130e7e5bb0fe82` |
-| `apps/openagents-web/realms/everglade/assets/everglade.pack` | `1c3fcbd6af5bac6b05639cab360725b798c3eb2ff16df0f71512ea68cf7433bc` |
-| `apps/openagents-web/realms/everglade/assets/everglade-avatar.pack` | `65a9d471559f6b6189c72f5e033dab6e047da58720961b51aaa8a0efd8179ea1` |
-| `apps/openagents-web/realms/character-creator/assets/glade.pack` | `1a5074593e311d54a45c59d723a3bb00ba1fcad6535cb5baf361e77fd5167064` |
+| `apps/metaverse-web/build/everglade5e.wasm` | `a613933622fd781d4c6a97deab5c857abd8f3e7a627bbd97119f9702648072b2` |
+| `apps/metaverse-web/build/fivelab.wasm` | `5ce387d67eac4696e876382e40dc2648dbf1cf2a581d88e3a9b8a70d0419b9dc` |
+| `apps/metaverse-web/everglade.wgsl` | `e32829c5909b2ba5d7f8d333178b5a8c57fe730b804c1d8fd66038df1367e3eb` |
+| `apps/metaverse-web/fivelab.wgsl` | `6ef020a1c43f2577ccc95d987d327c3f5b6389ea69296d7f3d162b8b53833226` |
+| `apps/metaverse-web/charactercreator.wgsl` | `2cdc0f9ec115bd6f3f3799189fc2bd077616db70fafe9f1f96130e7e5bb0fe82` |
+| `apps/metaverse-web/realms/everglade/assets/everglade.pack` | `1c3fcbd6af5bac6b05639cab360725b798c3eb2ff16df0f71512ea68cf7433bc` |
+| `apps/metaverse-web/realms/everglade/assets/everglade-avatar.pack` | `65a9d471559f6b6189c72f5e033dab6e047da58720961b51aaa8a0efd8179ea1` |
+| `apps/metaverse-web/realms/character-creator/assets/glade.pack` | `1a5074593e311d54a45c59d723a3bb00ba1fcad6535cb5baf361e77fd5167064` |
 
 No asset payloads or screenshots were added by this change.

@@ -13,9 +13,9 @@ wires it in.
 
 | Zone | Its files | Entry units the check follows |
 | --- | --- | --- |
-| Everglade II (`everglade-ii`) | `apps/openagents-web/everglade2*.coax`, the room's `everglade/server/*.coax` and `room-everglade.coax` | `everglade/client/client.coax`, `room-everglade.coax` |
-| Experimental (`experimental`) | `apps/openagents-web/fivelab*.coax`, `charactercreator*.coax`, `experimental-*.coax`, and `metaverse/experimental-*.coax` | `fivelab.coax` (the module for both `/worlds/everglade-experimental` and the 5E Lab) |
-| Everglade v1 (`everglade-v1`) | `apps/openagents-web/everglade.coax` and `everglade-*.coax` | `everglade.coax` |
+| Everglade II (`everglade-ii`) | `apps/metaverse-web/everglade2*.coax`, the room's `everglade/server/*.coax` and `room-everglade.coax` | `everglade/client/client.coax`, `room-everglade.coax` |
+| Experimental (`experimental`) | `apps/metaverse-web/fivelab*.coax`, `charactercreator*.coax`, `experimental-*.coax`, and `metaverse/experimental-*.coax` | `fivelab.coax` (the module for both `/worlds/everglade-experimental` and the 5E Lab) |
+| Everglade v1 (`everglade-v1`) | `apps/metaverse-web/everglade.coax` and `everglade-*.coax` | `everglade.coax` |
 
 Some files sit under one zone's paths but serve more than one zone:
 
@@ -25,7 +25,7 @@ Some files sit under one zone's paths but serve more than one zone:
   and Experimental's movement runs on v1's `everglade-step.coax`.
 
 The game layer that the zones already share still lives in
-`apps/openagents-web/`, outside every zone's paths: `class-kit.coax` (the class
+`apps/metaverse-web/`, outside every zone's paths: `class-kit.coax` (the class
 kits and how each ability aims), `class-look.coax` (looks, colours and the
 bar's boxes), `cast-pose.coax` (the cast clip),
 `class-menu.coax` (the CLASSES column) and `fivebar.coax` (the hotbar on the
@@ -38,7 +38,7 @@ describes.
 Each row says where a zone gets the feature. **Shared** means the zone wires a
 module outside its own paths. **Local** means the zone carries its own code;
 the burn-down section below lists every such definition. **Absent** means the
-zone doesn't have the feature. Paths are under `apps/openagents-web/` unless
+zone doesn't have the feature. Paths are under `apps/metaverse-web/` unless
 they start with `metaverse-engine/`, `metaverse/`, `coax/` or `everglade/`.
 
 ### Bow carry and draw

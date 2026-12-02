@@ -3,7 +3,7 @@
 // turns each lamp with arch_lamp_turn as the record turns the part, and gives it to its renderer:
 // in the photoreal style a work light is a pool (pr_light_add) and a glow, and an obstacle or a
 // navigation light only a glow (a PR_LAMP or PR_BEACON record) (docs/metaverse/photoreal.md, "Lamps").
-// Nothing here draws. SLAB's night set is the first user (apps/openagents-web/slab-content-night.coax).
+// Nothing here draws. SLAB's night set is the first user (apps/metaverse-web/slab-content-night.coax).
 //
 //   arch_lamps_site_light  a floodlight mast's bank (site.coax arch_site_light)
 //   arch_lamps_site_plant  a batching plant (site.coax arch_site_plant): a work light on its mixing tower

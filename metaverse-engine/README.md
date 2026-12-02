@@ -61,7 +61,7 @@ code calls out of the checks file into a module. Then delete the line and run
 Rooms and pages build separately, so room rules never ship to players
 (#13440). `layer-check`'s `page-room` gate keeps that true and has no
 allowlist. It follows the loads of every page: each module
-`apps/openagents-web/build.sh` hands to `wasm.sh`, Everglade's client and
+`apps/metaverse-web/build.sh` hands to `wasm.sh`, Everglade's client and
 the Mac app's scene. None may reach a file under `coax/web/room/` or
 `everglade/server/`. The one exception is a wire codec that both ends speak,
 a file named `X-wire.coax`. Check loads are not followed, because a page

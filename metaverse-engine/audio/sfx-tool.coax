@@ -46,7 +46,7 @@ ST_SCORES :: "metaverse-engine/audio/everglade-sfx.scores";
 ST_PICKS :: "metaverse-engine/audio/everglade-sfx.picks";
 ST_BANK :: "metaverse-engine/audio/everglade-bank.coax";
 ST_BANK_LAB :: "metaverse-engine/audio/everglade-bank-lab.coax";
-ST_OUT :: "apps/openagents-web/realms/everglade/sfx";
+ST_OUT :: "apps/metaverse-web/realms/everglade/sfx";
 ST_TARGET :: -16.0;          // LUFS: each effect's loudest 400 ms (the game's levels set them against each other)
 ST_TARGET_BED :: -24.0;      // the town's bed, integrated
 ST_CEILING :: -1.0;          // dBFS

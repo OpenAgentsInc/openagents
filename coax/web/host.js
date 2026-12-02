@@ -69,9 +69,9 @@
 //                             localStorage verse.player, which the landing's join writes too), 11 keeps it as the
 //                             player's place in this realm (localStorage coaxial.<slot>.place, synchronous, so a page
 //                             being left keeps it; given back as message 11 after the page facts; never in golden
-//                             mode: apps/openagents-web/place.coax), 12 keeps it as the player's spell bar
+//                             mode: apps/metaverse-web/place.coax), 12 keeps it as the player's spell bar
 //                             (localStorage coaxial.<slot>.bar, given back as message 12 after the place;
-//                             never in golden mode: apps/openagents-web/old/v1/everglade-arrange.coax); others go to the page's
+//                             never in golden mode: apps/metaverse-web/old/v1/everglade-arrange.coax); others go to the page's
 //                             scripts as a "coaxial" event (0 when an engine loads), which
 //                             answer with coaxial.send(kind, text)
 // and, optionally, sockets: a WebSocket byte pipe, text frames and binary ones (#13278), at most 4 open. The app (its C face)
@@ -1137,7 +1137,6 @@ function makeBuffers() {
   gpu.layout = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: {} }] });
   gpu.bindGroup = device.createBindGroup({ layout: gpu.layout, entries: [{ binding: 0, resource: { buffer: gpu.uniformBuffer } }] });
   if (gpu.sans) useSans();
-  if (gpu.gpuiOn) useGpui();
   if (gpu.meshOn) useMesh();
   if (gpu.frameOn) useFrame();
 }
@@ -1262,46 +1261,11 @@ function useSans() {
     { binding: 2, resource: device.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear" }) }] });
 }
 
-// GPUI's atlas (coax/web/gpui.js): a page whose shader declares gpui_atlas
-// (binding 1, r8 glyphs and icons), gpui_color (2, color glyphs) and
-// gpui_sampler (3) draws the shared Zeron components (components/zeron/,
-// /chat); its vertices blend source-over, as GPUI's do. The atlas is built
-// for the device pixel ratio once the app's engine and the GPU are up, and
-// again when the ratio changes; the glyph cache is served after each frame.
 // Optional generic FX transport: the producer supplies textured canvas vertices;
 // the host binds the already-uploaded scene atlas and selects straight alpha.
-function fxSceneOptions(x, scene, gpui) {
+function fxSceneOptions(x, scene) {
   return { scene: !!scene && x?.coaxial_fx_scene_v1?.() === 1,
-    alpha: !!gpui || x?.coaxial_fx_alpha_v1?.() === 1 };
-}
-
-async function useGpui() {
-  const { device } = gpu;
-  gpu.gpuiOn = true;
-  if (!gpu.gpui) { const { startGpui } = await import("./gpui.js"); gpu.gpui ||= startGpui({ device, memory, assets, say }); }
-  const both = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, f = GPUShaderStage.FRAGMENT;
-  gpu.layout = device.createBindGroupLayout({ entries: [
-    { binding: 0, visibility: both, buffer: {} },
-    { binding: 1, visibility: f, texture: {} }, { binding: 2, visibility: f, texture: {} }, { binding: 3, visibility: f, sampler: {} }] });
-  gpu.bindGroup = device.createBindGroup({ layout: gpu.layout, entries: [
-    { binding: 0, resource: { buffer: gpu.uniformBuffer } },
-    { binding: 1, resource: gpu.gpui.g.mono.createView() }, { binding: 2, resource: gpu.gpui.g.color.createView() },
-    { binding: 3, resource: device.createSampler({ magFilter: "linear", minFilter: "linear" }) }] });
-}
-function gpuiFrame(dpr) {
-  const x = engine?.exports, k = gpu?.gpui;
-  if (!x?.coaxial_gpui_set_atlas || !k) return;
-  if (k.engine !== engine || k.dpr !== dpr) {
-    if (k.building) return;
-    k.building = true; k.engine = engine; k.dpr = dpr;
-    const at = engine;
-    k.build(x, arena.state, dpr)
-      .then(() => { if (engine === at) useGpui(); else k.engine = null; })
-      .catch((e) => { say(`${app}: atlas: ${e.message}`, true); })
-      .finally(() => { k.building = false; });
-    return;
-  }
-  if (!k.building) k.serve(x, arena.state);
+    alpha: x?.coaxial_fx_alpha_v1?.() === 1 };
 }
 
 async function loadShaders() {
@@ -1349,7 +1313,6 @@ async function loadShadersOnce() {
   if (code === null) code = await (await fetch(wgslUrl, { cache: dev ? "no-store" : "default" })).text();
   const wgslReceipt = rememberAsset(wgslUrl, code);
   if (/var\s+sans_atlas\b/.test(code)) { if (fontReadyPromise) await fontReadyPromise; useSans(); }
-  if (/var\s+gpui_atlas\b/.test(code)) await useGpui();
   if (/var<storage,\s*read>\s+mesh\b/.test(code)) useMesh();
   if (/var<storage,\s*read>\s+frame\b/.test(code)) useFrame();
   const module = device.createShaderModule({ code });
@@ -1368,7 +1331,7 @@ async function loadShadersOnce() {
   const casters = scene && /fn\s+caster_vs\b/.test(code);
   const post = scene && /fn\s+post_fs\b/.test(code);
   const lit = post ? [{ format: "rgba16float" }, { format: "rgba16float" }] : [{ format }];
-  const fxOptions = fxSceneOptions(engine?.exports, scene, gpu.gpuiOn);
+  const fxOptions = fxSceneOptions(engine?.exports, scene);
   gpu.fxScene = fxOptions.scene;
   const fxLayout = fxOptions.scene ? device.createPipelineLayout({ bindGroupLayouts: [gpu.layout, sceneLayout()] }) : layout;
   const sceneGroups = scene ? [gpu.layout, sceneLayout(), ...(shadows ? [shadowLayout()] : [])] : [];
@@ -3175,7 +3138,6 @@ function draw(now) {
     if (traceRow) {traceRow[1] = performance.now() - engineStart;for(let i=0;i<3;i++)traceRow[11+i]=engine.exports.coaxial_frame_parts?.(arena.state,i)||0;}
     if (!editorAsked && editWanted) editorOpen();   // a page that says only later that its world is the viewer's (a realm's owner, #13496)
     editorStep(); paneStep(); scriptStep();
-    if (gpu.gpuiOn) gpuiFrame(dpr);
   } catch (e) { trapped(e); return; }
   if (gpu.renderer) {
     try {
@@ -3733,7 +3695,7 @@ function editorStatus(shell) {
 }
 // A realm's scripts (#13467; docs/protocol/realm-script-v1.md). A realm that exports coaxial_script_wants
 // runs realm scripts: small modules its world's tables name by hash. They are not run by the browser's own
-// WebAssembly engine: the page's script module (apps/openagents-web/script-host.coax) interprets them with an
+// WebAssembly engine: the page's script module (apps/metaverse-web/script-host.coax) interprets them with an
 // instruction budget and a rollback, as a room does. This host only carries bytes, once a frame after the
 // realm's step: the realm's frame (script.frame.v1) to the script module, the result (script.result.v1)
 // back; and when the realm's wants change, the fetches the script module asks for (the world's script list
@@ -4004,7 +3966,7 @@ document.addEventListener("fullscreenchange", () => {
   }
   editorRoomTold = ""; editorRoom();
 });
-// A plain play page's bar (/worlds/ID with no ?edit; apps/openagents-web/play-bar.coax): the kit's Fullscreen button
+// A plain play page's bar (/worlds/ID with no ?edit; apps/metaverse-web/play-bar.coax): the kit's Fullscreen button
 // over the canvas, for every engine page under /worlds/, whatever world it runs. A page with a pane of its own (Crew)
 // or the editor's shell has the window, and a page opening out of sight under another (a zone) has none.
 const PLAY_BAR = "play-bar";
@@ -4080,7 +4042,7 @@ function send(kind, text = "") {
   after(false);
 }
 // Optional Coax inspection recipe (docs/protocol/view-menu-v1.md; the Microduck viewer's View, Pose, Joints, Parts,
-// servo and saved-runs controls). The menu is a module of its own (apps/openagents-web/view-menu.coax), drawn by
+// servo and saved-runs controls). The menu is a module of its own (apps/metaverse-web/view-menu.coax), drawn by
 // dom-host.js from the kit's menu button and rows: this host only reads the page's recipe, tells the module its
 // values as lines, and presses the key a row names. The producer owns every choice; the host holds no model state.
 const VIEW_MENU = "view-menu";

@@ -9,7 +9,7 @@
 ### OpenAgents, Coax, and Psionic
 - **Coax** (`coax/`) is OpenAgents' systems and shader language. It compiles both host code (to C11 / WebAssembly) and GPU compute kernels (to Apple Metal 4, WGSL, and CUDA) from a single typed source language, including direct access to **Apple Metal 4 Neural Accelerators** (`am_matmul_bf16` → `MetalPerformancePrimitives::matmul2d`).
 - **Psionic** (`psionic/`) is OpenAgents' native machine-learning library written in Coax. Instead of wrapping external inference engines (`llama.cpp`, MLX, PyTorch, or vendor GEMM libraries), Psionic compiles every quantized dequantization, attention, MoE routing, matrix multiplication, and normalization kernel directly from Coax source.
-- **OpenAgents Desktop & WebGPU Chat** (`components/`, `apps/openagents-desktop/`, `apps/openagents-web/`): OpenAgents' native WebGPU chat UI and desktop application previously launched `llama-server` (`llama.cpp`) as a local inference subprocess. Replacing it with `psionic-inkling-serve` puts the entire inference stack — tokenizer, chat template, tool calling, KV cache, GPU kernels, and HTTP/SSE server — under our own Coax codebase.
+- **OpenAgents Desktop & WebGPU Chat** (`components/`, `apps/openagents-desktop/`, `apps/metaverse-web/`): OpenAgents' native WebGPU chat UI and desktop application previously launched `llama-server` (`llama.cpp`) as a local inference subprocess. Replacing it with `psionic-inkling-serve` puts the entire inference stack — tokenizer, chat template, tool calling, KV cache, GPU kernels, and HTTP/SSE server — under our own Coax codebase.
 
 ### Target Model: Inkling 2 Mini (`inkling2_loop`)
 - **Checkpoint:** `Inkling-2-Mini-IQ4_NL.gguf` (16.4 GB on disk)

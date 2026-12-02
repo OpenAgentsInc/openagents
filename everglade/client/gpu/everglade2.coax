@@ -222,7 +222,7 @@ everglade2_scene_vs :: (id:u32,instance:u32,u:[]E2U,vertices:[]u32,objects:[]Fiv
 // a ring further out, each snapped to its own texels in the light's space and drawn again only once
 // the eye walks past its step. The header says how many and which is drawn this frame; each tile has
 // its rect in the atlas, its rows across, up and in depth, its filter and its edge. As Everglade's
-// (apps/openagents-web/gpu/everglade-v1/gpu.coax eg_casc_*).
+// (apps/metaverse-web/gpu/everglade-v1/gpu.coax eg_casc_*).
 // A point's place in tile k: across and up -1 to 1, its depth 0 toward the light to 1.
 e2_casc_place :: (w:V3,u:[]E2U,k:int)->V3 {
  p:=v4(w.x,w.y,w.z,1);

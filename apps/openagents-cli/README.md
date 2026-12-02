@@ -492,14 +492,14 @@ openagents project review keygen FILE          # a reviewer key (mode 600); prin
 How to work the queue is [coax/web/project/QUEUE.md](../../coax/web/project/QUEUE.md);
 the events are [docs/protocol/2026-10-28-projects.md](../../docs/protocol/2026-10-28-projects.md).
 
-- The project is `apps/openagents-web/projects/SLUG/` in the checkout the
+- The project is `apps/metaverse-web/projects/SLUG/` in the checkout the
   command runs in (`--project`, default `coax`; `--dir DIR` for another
   folder). Reading needs no key. Writing signs with the project key,
   `~/work/.secrets/openagents-project-SLUG.key` or `--key FILE`, whose
   public key must be `project.json`'s.
 - A read pages through the relay (200 events a page, retried with
   reconnects) and folds the events with
-  [project-fold.coax](../openagents-web/project-fold.coax), the page's own
+  [project-fold.coax](../metaverse-web/project-fold.coax), the page's own
   fold, so `list` shows what the page shows. It keeps the ids it has seen in
   `~/.openagents/cli/projects/SLUG.ids` and reads again when the relay loses
   one (`--forget` drops the file).
@@ -508,7 +508,7 @@ the events are [docs/protocol/2026-10-28-projects.md](../../docs/protocol/2026-1
 - `review` signs with the reviewer's own key and refuses an author key
   (`coax/reviews/authors.json`). It writes the file and publishes nothing.
 - `snapshot`, `index` and `bake` write what the site's build bakes into the
-  page (`apps/openagents-web/build.sh`). They read public events only and
+  page (`apps/metaverse-web/build.sh`). They read public events only and
   never load a key. They write a file only when its bytes change, ignoring
   the snapshot time.
 

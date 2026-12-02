@@ -1,6 +1,6 @@
 // The edit layer's small text helpers (a realm's names stay its own): bounded copies into byte
 // buffers, numbers as text, a line's words. The layer (edit.coax), YOUR COMPUTER's state (computer.coax)
-// and YOUR AGENT's (agent.coax) load them; Settings' This machine (apps/openagents-web/machine-web.coax)
+// and YOUR AGENT's (agent.coax) load them; Settings' This machine (apps/metaverse-web/machine-web.coax)
 // gets them through those two.
 
 redit_lo :: (a: f32, b: f32) -> f32 { if a < b { return a; } return b; }

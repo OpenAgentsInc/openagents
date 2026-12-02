@@ -3,7 +3,7 @@
 > **Status: unimplemented — design draft.** Dead Gears runs today on its own
 > private code at `/realms/dead-gears`: the rules in
 > [metaverse/deadgears/](../../metaverse/deadgears/rules.coax) and the page
-> [deadgears.coax](../../apps/openagents-web/deadgears.coax). This chapter
+> [deadgears.coax](../../apps/metaverse-web/deadgears.coax). This chapter
 > plans rebuilding it only from the OpenAgents Metaverse Engine's earlier chapters. Nothing here runs
 > yet.
 
@@ -64,7 +64,7 @@ deadgears_step :: (w: *DeadGears, a: Actions) {
   sliding walks, walking grid, flow fields) and
   [rules.coax](../../metaverse/deadgears/rules.coax) (every system and every
   check of the demo's `dead-gears-test.cpp`).
-- [deadgears.coax](../../apps/openagents-web/deadgears.coax): the hull, the
+- [deadgears.coax](../../apps/metaverse-web/deadgears.coax): the hull, the
   cover, the reactor, the cargo, the cutter's beams, the camera at your
   shoulder, the HUD, the deck's hour, lamps and alarms, the save; drawn by
   `deadgears.wgsl`.

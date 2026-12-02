@@ -66,7 +66,7 @@ coax/bin/coax test coax/lib/crypto/entropy.coax
 coax/bin/coax mutate coax/lib/crypto/entropy.coax
 coax/bin/coax test coax/tests/entropy_import.coax
 python3 coax/tests/entropy_import.py
-coax/web/check-visuals.sh apps/openagents-web
+coax/web/check-visuals.sh apps/metaverse-web
 ```
 
 - The new request-limit and output-preflight checks failed before adding their

@@ -2,7 +2,7 @@
 // whose module draws a scene (coaxial_draws: Dead Gears, Ice Cream Man, Hecate's Cemetery), drawn
 // as host.js draws one. Its frame comes from the browser's wasm (metaverse/native/wasm-run.coax: golden,
 // clock 0, the 90th frame at 320x180), built with the libraries the site's build links it with
-// (metaverse/native/build.sh --libraries); its entries from apps/openagents-web/gpu/REALM.coax as
+// (metaverse/native/build.sh --libraries); its entries from apps/metaverse-web/gpu/REALM.coax as
 // `coax spirv` lowers them, and the browser draws REALM.wgsl, the module `coax wgsl` writes from
 // the same Coax. metaverse/gpu/pass-check.coax draws the spec in headless Chrome and on HOST's GPU and
 // compares, both from the Coax with its sin hashes one integer hash (metaverse/gpu/int-hash.coax
@@ -75,8 +75,8 @@ sc_run :: (host: string, name: string, work: string, allow: string, keep: string
   if !fs_mkdir(dir) { tool_errln("scene-pass: cannot make a directory"); return 1; }
   // the realm's module and assets, as realms.json gives them for its slug (else for the module)
   rj: [1048576] u8;
-  rn := fs_read("apps/openagents-web/realms.json", rj[..]);
-  if rn <= 0 { tool_errln("scene-pass: run it from the repository's root (no apps/openagents-web/realms.json)"); return 2; }
+  rn := fs_read("apps/metaverse-web/realms.json", rj[..]);
+  if rn <= 0 { tool_errln("scene-pass: run it from the repository's root (no apps/metaverse-web/realms.json)"); return 2; }
   json := cast(string) rj[0..<rn];
   realm := sc_field(json, "slug", name, "module");
   assets := ifx realm.count > 0 then sc_field(json, "slug", name, "assets") else sc_field(json, "module", name, "assets");
@@ -85,7 +85,7 @@ sc_run :: (host: string, name: string, work: string, allow: string, keep: string
   particles := sc_asset(assets, "particles");
   pb: [1024] u8; pk: [1024] u8;
   pack := sc_asset(assets, "pack");
-  if pack.count > 0 { pack = cat("apps/openagents-web", pack, pb[..]); }
+  if pack.count > 0 { pack = cat("apps/metaverse-web", pack, pb[..]); }
   else if sc_asset(assets, "data").count > 0 {
     // separate files, made one pack
     pack = fs_join(work, "assets.pack", pb[..]);
@@ -99,8 +99,8 @@ sc_run :: (host: string, name: string, work: string, allow: string, keep: string
   if ln < 0 { return 1; }
   wasm := fs_join(work, cat(realm, ".wasm", b[1][..]), b[2][..]);
   build: [24] string; bn := 0;
-  build[0] = "coax/web/wasm.sh"; build[1] = cat(cat("apps/openagents-web/", realm, b[3][..]), ".coax", b[4][..]);
-  build[2] = cat(cat("apps/openagents-web/", realm, b[5][..]), "-face.c", b[6][..]); build[3] = wasm; bn = 4;
+  build[0] = "coax/web/wasm.sh"; build[1] = cat(cat("apps/metaverse-web/", realm, b[3][..]), ".coax", b[4][..]);
+  build[2] = cat(cat("apps/metaverse-web/", realm, b[5][..]), "-face.c", b[6][..]); build[3] = wasm; bn = 4;
   libs := cast(string) lo[0..<ln];
   for k: 0..<sc_lines(libs) { l := sc_line(libs, k); if l.count > 0 && bn < 24 { build[bn] = l; bn += 1; } }
   if fp_step_into("the wasm", build[0..<bn], o[..]) < 0 { return 1; }
@@ -113,9 +113,9 @@ sc_run :: (host: string, name: string, work: string, allow: string, keep: string
   if fp_step_into("the frame", frame[0..<fc], o[..]) < 0 { return 1; }
   // the modules the browser draws, the entries lowered
   gb: [1024] u8; wb: [1024] u8; pg: [1024] u8; pw: [1024] u8;
-  gpu := cat(cat("apps/openagents-web/gpu/", realm, b[3][..]), ".coax", gb[..]);
-  wgsl := cat(cat("apps/openagents-web/", realm, b[4][..]), ".wgsl", wb[..]);
-  pgpu := "apps/openagents-web/gpu/particles.coax"; pwgsl := "apps/openagents-web/particles.wgsl";
+  gpu := cat(cat("apps/metaverse-web/gpu/", realm, b[3][..]), ".coax", gb[..]);
+  wgsl := cat(cat("apps/metaverse-web/", realm, b[4][..]), ".wgsl", wb[..]);
+  pgpu := "apps/metaverse-web/gpu/particles.coax"; pwgsl := "apps/metaverse-web/particles.wgsl";
   if int_hash {
     ih := fs_join(work, "int", b[5][..]);
     cmd := [5] string.["coax/web/tool.sh", "metaverse/gpu/int-hash.coax", ih, "--page", realm];
@@ -162,7 +162,7 @@ sc_run :: (host: string, name: string, work: string, allow: string, keep: string
   if floats < 1 || floats > 32 { tool_errln("scene-pass: the frame does not say its vertices' floats"); return 1; }
   // no draws (/realms/built before a built realm arrives): bg and the HUD, as host.js draws them
   // the index: the pack's (wasm-run wrote it), the index asset, else none
-  if pack.count == 0 && index.count > 0 && !sc_copy(cat("apps/openagents-web", index, b[10][..]), fs_join(dir, "index.bin", b[9][..])) { return 1; }
+  if pack.count == 0 && index.count > 0 && !sc_copy(cat("apps/metaverse-web", index, b[10][..]), fs_join(dir, "index.bin", b[9][..])) { return 1; }
   if fs_kind(fs_join(dir, "index.bin", b[9][..])) <= 0 && !fs_write(fs_join(dir, "index.bin", b[9][..]), "\0\0\0\0") { return 1; }
   // the layers, decoded and mipmapped in Coax, at the first one's side
   lt: [8192] u8;

@@ -54,7 +54,7 @@ Two consequences follow from the first row:
    shared Apple host (`apps/shared/host/apple/ui-host.m`). The hand-written
    Metal shader should become Coax, emitted with `coax metal`. Everglade's
    Mac Workshop already works this way and is the model to copy.
-4. **The closest existing product is WorldBuilder** (`apps/openagents-web/worldbuilder.coax`),
+4. **The closest existing product is WorldBuilder** (`apps/metaverse-web/worldbuilder.coax`),
    a local-only world editor on the same viewport, with undo, a terrain
    brush, chat-driven placement and "walk into it". GameBuilder should be
    the native sibling of WorldBuilder and share its Coax, not a parallel
@@ -118,7 +118,7 @@ output, so it can be older than the sources beside it. `AGENTS.md` already
 warns about this.
 
 **The checkout is shared and often dirty.** While writing this, the main
-`openagents` checkout had 54 uncommitted files under `apps/openagents-web`
+`openagents` checkout had 54 uncommitted files under `apps/metaverse-web`
 from another agent. None are in GameBuilder's closure today. Once GameBuilder
 loads more of the engine, a release built from that checkout could ship
 someone's half-finished work.
@@ -217,7 +217,7 @@ Today a viewport drag ends as a `WorldEdit` that `ed_apply` writes into the
 `Actor` array. The change is to apply it with `we_scene_apply` instead.
 Undo, redo and a save file then come from the engine. Decide's edits go
 through the same door, so a suggested edit becomes undoable for free.
-WorldBuilder (`apps/openagents-web/worldbuilder/worldbuilder-world.coax`)
+WorldBuilder (`apps/metaverse-web/worldbuilder/worldbuilder-world.coax`)
 does exactly this and should be read first.
 
 ### Play: press Play and walk around

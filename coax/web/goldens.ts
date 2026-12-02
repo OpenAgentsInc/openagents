@@ -191,7 +191,7 @@ async function compareInputs(name: string, at: string): Promise<string> {
     return (await p.exited) === 0 ? out : null
   }
   const file = async (rel: string) => at ? await git("show", `${at}:${rel}`) : existsSync(join(import.meta.dir, "../..", rel)) ? new Uint8Array(readFileSync(join(import.meta.dir, "../..", rel))) : null
-  const golden = await file(`${GOLDEN_DIR}/${name}.png`), self = await file("coax/web/goldens.ts"), table = await file("apps/openagents-web/realms.json")
+  const golden = await file(`${GOLDEN_DIR}/${name}.png`), self = await file("coax/web/goldens.ts"), table = await file("apps/metaverse-web/realms.json")
   let page: unknown = BY_ADDRESS[name] ?? (name === "landing" ? PAGES[name] : null), listed: unknown = null
   if (table && !page) {
     const w = (JSON.parse(new TextDecoder().decode(table)).worlds as World[]).find((w) => w.kind === "open" && w.realm?.slug === name)

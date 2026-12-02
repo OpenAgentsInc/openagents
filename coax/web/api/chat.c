@@ -322,7 +322,7 @@ bool chat_route(const request *q) {
     free(joined);
     return done;
   }
-  // The rebuilt /chat page (apps/openagents-web/chat-web.coax): a Chat Completions request, answered by
+  // The rebuilt /chat page (apps/metaverse-web/chat-web.coax): a Chat Completions request, answered by
   // our inference route's own ask (inference.c: Vertex, its caps and its metering) as it comes.
   if (!strcmp(op, "complete")) return inference_ask(q, pubkey, true);
   if (!strcmp(op, "account")) { chat_json(q, db, "SELECT jsonb_build_object('claude', (SELECT jsonb_build_object('kind', kind, 'last4', last4, 'expired', expired) "

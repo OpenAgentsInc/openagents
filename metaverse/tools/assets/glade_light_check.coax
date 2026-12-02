@@ -1,6 +1,6 @@
 // Independent GPU readback: standard sRGB grey, preserved HDR and separated light terms.
 //   coax/web/tool.sh metaverse/tools/assets/glade_light_check.coax [BASE]   (BASE default http://127.0.0.1:8854,
-//   a static server of apps/openagents-web: coax/web/serve.sh apps/openagents-web --static --listen ...)
+//   a static server of apps/metaverse-web: coax/web/serve.sh apps/metaverse-web --static --listen ...)
 // Since #13066 the glade's light functions read the frame's resolved environment from the module's
 // uniform block (metaverse-engine/render/shade/painterly.coax PAINT_ENV_U), so the probe binds a block holding the
 // glade's noon record (metaverse-engine/render/shade/environment-frame.coax env_frame_glade_words) at its words

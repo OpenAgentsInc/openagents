@@ -50,7 +50,7 @@ This layer reports eligibility, not automatic healing or optional choices.
 - Full checked Lab Wasm composition passes in41.2s, 2,540,042 bytes:
 
 ```
-coax/web/wasm.sh apps/openagents-web/fivelab.coax apps/openagents-web/fivelab-face.c /tmp/srd-long-rest-owned.wasm apps/openagents-web/everglade-step.coax aethyr/sticks.coax
+coax/web/wasm.sh apps/metaverse-web/fivelab.coax apps/metaverse-web/fivelab-face.c /tmp/srd-long-rest-owned.wasm apps/metaverse-web/everglade-step.coax aethyr/sticks.coax
 ```
 
 Wasm SHA256:

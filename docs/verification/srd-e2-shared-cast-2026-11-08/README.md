@@ -48,10 +48,10 @@ level selector or automatically legalize every choice on those bars.
 - Tools-check and diff check pass; source/compiler hashes retained.
 
 ```
-coax/bin/coax test apps/openagents-web/everglade2-rules-checks.coax --library
-coax/bin/coax mutate apps/openagents-web/everglade2-rules-checks.coax --library --unit apps/openagents-web/everglade2-rules.coax --jobs 4
+coax/bin/coax test apps/metaverse-web/everglade2-rules-checks.coax --library
+coax/bin/coax mutate apps/metaverse-web/everglade2-rules-checks.coax --library --unit apps/metaverse-web/everglade2-rules.coax --jobs 4
 coax/bin/coax test coax/web/room/room.coax --library --only 'everglade II room'
-coax/web/tool.sh apps/openagents-web/everglade2-rules-native.coax
+coax/web/tool.sh apps/metaverse-web/everglade2-rules-native.coax
 ```
 
 ## Still open

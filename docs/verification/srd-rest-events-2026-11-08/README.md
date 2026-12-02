@@ -56,14 +56,14 @@ active-phase assertion. Final verification:
 ```sh
 coax/bin/coax test aethyr/rules/srd/long-rest-resources-checks.coax --library
 coax/bin/coax test aethyr/rules/srd/exhaustion-checks.coax --library
-coax/bin/coax test apps/openagents-web/fivebar-test.coax --library
+coax/bin/coax test apps/metaverse-web/fivebar-test.coax --library
 coax/bin/coax mutate aethyr/rules/srd/long-rest-resources-checks.coax --library --unit aethyr/rules/srd/rest-events.coax --jobs 2
 coax/bin/coax mutate aethyr/rules/srd/long-rest-resources-checks.coax --library --unit aethyr/rules/srd/rest-damage.coax --jobs 2
 coax/bin/coax mutate aethyr/rules/srd/exhaustion-checks.coax --library --unit aethyr/rules/srd/exhaustion-lifecycle.coax --jobs 2
 coax/bin/coax mutate aethyr/rules/srd/stabilization-checks.coax --library --unit aethyr/rules/srd/death-save-roll.coax --jobs 2
 coax/web/tool.sh aethyr/rules/srd/rest-events-native.coax
 coax/web/tool.sh tools-check
-coax/web/wasm.sh apps/openagents-web/fivelab.coax apps/openagents-web/fivelab-face.c /tmp/srd-rest-events.wasm apps/openagents-web/everglade-step.coax aethyr/sticks.coax
+coax/web/wasm.sh apps/metaverse-web/fivelab.coax apps/metaverse-web/fivelab-face.c /tmp/srd-rest-events.wasm apps/metaverse-web/everglade-step.coax aethyr/sticks.coax
 ```
 
 ## Remaining acceptance

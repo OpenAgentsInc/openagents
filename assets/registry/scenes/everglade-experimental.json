@@ -2293,11 +2293,11 @@
     "profile": "--experimental"
   },
   "wardrobe_base": {
-    "path": "apps/openagents-web/realms/character-creator/assets/fantasy.pack",
+    "path": "apps/metaverse-web/realms/character-creator/assets/fantasy.pack",
     "sha256": "7e4d70674892266fde6895b16e757f2de0bf6e0ec399e05a175151ab7de02740"
   },
   "runtime": {
-    "path": "apps/openagents-web/realms/everglade-experimental/assets/glade.pack.gz",
+    "path": "apps/metaverse-web/realms/everglade-experimental/assets/glade.pack.gz",
     "sha256": "8722a5ad0ed212a19b17344a6450c80839e2996265a08174d5a946f59ea4c8f8",
     "garment_skin": "#13577: people-kind.coax --like on the inflated pack, then gzip -n -6 (the Fantasy Source garments' bare arms and hands take the skin tone); before it e7e989601073195852315bdaf8cb7653db45624224dadba77f2a6fcbb3802272, decoded 0beca370f80376d0f9fa2d05ffacb807ee2faa6c11195e8e7eb180c2930c4f5f",
     "budget_bytes": 536870912,
@@ -2538,9 +2538,9 @@
     }
   },
   "shader": {
-    "path": "apps/openagents-web/gpu/character-glade.coax",
+    "path": "apps/metaverse-web/gpu/character-glade.coax",
     "sha256": "fdb49bb93d72f85cc61991ab9bd5f268fe8866d4d59477842ba97ad74dce0003",
-    "artifact": "apps/openagents-web/charactercreator.wgsl",
+    "artifact": "apps/metaverse-web/charactercreator.wgsl",
     "artifact_sha256": "a8fd1e7895043cf92743e3df2e8ae3c20303aa8ca336cb94b6e4ae1dfbbc0e8a"
   },
   "props": {

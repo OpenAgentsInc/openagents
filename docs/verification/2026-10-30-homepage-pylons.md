@@ -52,12 +52,12 @@ qualified release compiler was installed from its matching provenance cache.
 identify the scope. Test commands:
 
 ```sh
-coax/bin/coax test apps/openagents-web/newland.coax --steps 400000000
-coax/web/project/build-home.sh apps/openagents-web/build/newland.wasm
+coax/bin/coax test apps/metaverse-web/newland.coax --steps 400000000
+coax/web/project/build-home.sh apps/metaverse-web/build/newland.wasm
 bun test coax/web/tests/home_pylon_ui.test.ts
 bun test coax/web/tests/home_pylon_ui.test.ts -t 'Pylon scroll regression'
 bun coax/web/tests/home_pylon_browser.ts http://127.0.0.1:18843
-node coax/web/tests/newland_wasm.cjs apps/openagents-web/build/newland.wasm
+node coax/web/tests/newland_wasm.cjs apps/metaverse-web/build/newland.wasm
 ```
 
 The first UI run and the later regression run are distinct records, not a

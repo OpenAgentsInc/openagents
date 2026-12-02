@@ -59,7 +59,7 @@ an event, an inverse, and undo and redo walk it.
 
 ### WorldBuilder's world
 
-Code: `apps/openagents-web/worldbuilder/worldbuilder-world.coax` (#13422, the browser
+Code: `apps/metaverse-web/worldbuilder/worldbuilder-world.coax` (#13422, the browser
 editor's E13).
 
 A WorldBuilder world (`/create-world`) is kept in the visitor's browser and
@@ -335,7 +335,7 @@ document and each event out).
 CLI and `coax drive` share one world before anything is deployed. The request
 goes to `metaverse/splice-bots/tools/world-local.coax`: the API's rules
 (`world-policy.coax`) and Splice Bots' own check, with files under
-`apps/openagents-web/build/.worlds/` for rows. Everyone on this computer is
+`apps/metaverse-web/build/.worlds/` for rows. Everyone on this computer is
 the admin. A saved write is told to every tab over the live channel
 (`{"kind":"world","id":"splice"}`, inbox kind 614), and each tab asks for the
 new events in its next frame.
@@ -343,7 +343,7 @@ new events in its next frame.
 Check it with two headless tabs:
 
 ```sh
-coax/web/serve.sh apps/openagents-web --listen 127.0.0.1:9538
+coax/web/serve.sh apps/metaverse-web --listen 127.0.0.1:9538
 coax/web/tool.sh world-tabs http://127.0.0.1:9538
 ```
 
@@ -391,8 +391,8 @@ WorldBuilder's worlds are kept in the browser and have no ID on the server
 ### An agent edits and checks in one session
 
 ```sh
-coax/web/serve.sh apps/openagents-web --listen 127.0.0.1:9538 --build true
-coax/web/tool.sh drive web apps/openagents-web /worlds/splice-bots --query edit --live http://127.0.0.1:9538 \
+coax/web/serve.sh apps/metaverse-web --listen 127.0.0.1:9538 --build true
+coax/web/tool.sh drive web apps/metaverse-web /worlds/splice-bots --query edit --live http://127.0.0.1:9538 \
   "world" "place 113 17720 -7060" "where" "why piece-0" "screenshot out.png"
 ```
 

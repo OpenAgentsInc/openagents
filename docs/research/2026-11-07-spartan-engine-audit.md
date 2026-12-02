@@ -185,11 +185,11 @@ This is the part that matters most for Everglade II.
 | Area | Metaverse Engine/Verse | Where |
 | --- | --- | --- |
 | Shaders | Coax lowered to WGSL (`coax wgsl`) for the browser, and to SPIR-V and Metal for native hosts. Shared functions run on the CPU in `#test` blocks. | `coax/web/wgsl-module.coax`, `metaverse-engine/gpu/wgsl.coax`, `metaverse/gpu/spirv.coax`, `metaverse/gpu/metal-pass.coax` |
-| Draws | The CPU picks visible pieces and sorts them into one instanced draw per kit piece and LOD: about 75 draws per frame. No compute pass and no indirect draws in the web pages. | `apps/openagents-web/everglade2.coax:626-670` |
-| Grass | Placed by the vertex shader from the cell hash, in four nested tiers fixed to the land (0.5/1/2/4 m cells out to 28/40/52/140 m). Each coarser tuft is one of the four finer tufts it covers. Past 16 m, tufts drop out by rank and the survivors widen. | `everglade/world/field.coax`, `apps/openagents-web/gpu/everglade2.coax:52-74` |
-| Trees | Three LODs at hard distances: whole to 36 m, crown cards to 70 m. Past 70 m only items with `q % 3 == 0` remain, scaled 1.3x. Past 160 m only `q % 6 == 0`, scaled 1.5x. | `everglade/world/plant.coax:21-23`, `apps/openagents-web/everglade2.coax:648-663` |
+| Draws | The CPU picks visible pieces and sorts them into one instanced draw per kit piece and LOD: about 75 draws per frame. No compute pass and no indirect draws in the web pages. | `apps/metaverse-web/everglade2.coax:626-670` |
+| Grass | Placed by the vertex shader from the cell hash, in four nested tiers fixed to the land (0.5/1/2/4 m cells out to 28/40/52/140 m). Each coarser tuft is one of the four finer tufts it covers. Past 16 m, tufts drop out by rank and the survivors widen. | `everglade/world/field.coax`, `apps/metaverse-web/gpu/everglade2.coax:52-74` |
+| Trees | Three LODs at hard distances: whole to 36 m, crown cards to 70 m. Past 70 m only items with `q % 3 == 0` remain, scaled 1.3x. Past 160 m only `q % 6 == 0`, scaled 1.5x. | `everglade/world/plant.coax:21-23`, `apps/metaverse-web/everglade2.coax:648-663` |
 | Understory | Each kit has a hard cutoff distance: pebbles and mushrooms 26 m, flowers 45 m, ferns 80 m, bushes 95 m. | `everglade/world/plant.coax:21-22` |
-| Shadows | One map 68 m across, centred on the player and snapped in world xz to 2 m steps. Its y follows the terrain height. Only pieces within 40 m cast, all at LOD 1. The OpenAgents Metaverse Engine has light-space texel-snapped cascades (`metaverse-engine/render/graph/cascades.coax`), but Everglade II doesn't use them. | `apps/openagents-web/everglade2.coax:28,562-564,648-652`, `apps/openagents-web/gpu/everglade2.coax:90-116` |
+| Shadows | One map 68 m across, centred on the player and snapped in world xz to 2 m steps. Its y follows the terrain height. Only pieces within 40 m cast, all at LOD 1. The OpenAgents Metaverse Engine has light-space texel-snapped cascades (`metaverse-engine/render/graph/cascades.coax`), but Everglade II doesn't use them. | `apps/metaverse-web/everglade2.coax:28,562-564,648-652`, `apps/metaverse-web/gpu/everglade2.coax:90-116` |
 | AA | No temporal AA. DPR 2. | |
 | Quality | A governor steps the resolution and costs down and up with hysteresis. | `metaverse-engine/core/quality.coax` |
 | Measurement | `frametime.ts`: per-pass GPU timestamps in headless Chrome. `perf.ts`: p95 must stay at or under 17.5 ms and no frame may exceed 33 ms, at four Everglade v1 places. Everglade II: about 16 ms at the glade and 17 ms at the clearing, at 2400x1400. | `coax/web/frametime.ts`, `coax/web/perf.ts`, `docs/metaverse/everglade2.md` |
@@ -212,7 +212,7 @@ runs on our browser host as it stands.
 - **Why.** Our `q % 3` and `q % 6` cuts remove two thirds of the trees at exactly 70 m, and then
   half of the rest at 160 m. The survivors jump from 1.0x to 1.3x to 1.5x. This is the distant-tree
   swap the owner disliked.
-- **Map.** In `e2_pieces` (`apps/openagents-web/everglade2.coax:656-663`), replace the modulo test
+- **Map.** In `e2_pieces` (`apps/metaverse-web/everglade2.coax:656-663`), replace the modulo test
   and the step `grow` with:
   - `f` as a continuous function of projected height (`dd / (focal * tree height)`);
   - keep the tree when `e2_unit(hash(x, z)) * f² <= 1`;
@@ -236,7 +236,7 @@ runs on our browser host as it stands.
 - **Map.** In `e2_pieces`, compute coverage from the instance's height and `s[0].focal`. Keep each
   piece's last LOD in a small per-item byte array next to `items`. Pass a 0-to-1 fade in the
   instance's spare float, and discard by `fade` against an interleaved-gradient value in the kit
-  fragment shader in `apps/openagents-web/gpu/everglade2.coax`. Give the shadow pass the same LOD
+  fragment shader in `apps/metaverse-web/gpu/everglade2.coax`. Give the shadow pass the same LOD
   as the view (lesson 5).
 - **Effort.** M. **WebGPU.** Yes. Discard works in WGSL. Keep it out of the depth-only pass's hot
   path where possible.
@@ -249,7 +249,7 @@ runs on our browser host as it stands.
 - **Why.** Our grass ends at 140 m (`everglade/world/field.coax:22`) on ground that is shaded
   separately (gold, litter, noise). In the clearing and along the open path, the grass edge reads as
   a line where the colour and texture change.
-- **Map.** In the `ground` branch of `e2_environment_fs` (`apps/openagents-web/gpu/everglade2.coax:125`),
+- **Map.** In the `ground` branch of `e2_environment_fs` (`apps/metaverse-web/gpu/everglade2.coax:125`),
   mix towards the tuft colour that `e2_field_vs` computes. Use the same `e2_field_cover`, `e2_gold`
   and `e2_forest`, weighted by `smoothstep(E2_FIELD_NEAR, E2_FIELD_FAR, d)` up to 1. Move the tuft
   colour into a shared function in `field.coax` so the vertex and ground shaders can't drift apart,
@@ -276,7 +276,7 @@ runs on our browser host as it stands.
   over 0.8 to 0.95 of the near map, with an edge fade on the far map
   (`data/shaders/shadow_mapping.hlsl:290-325`).
 - **Why.** We snap the map's centre in world xz to 2 m steps and set its y from the terrain
-  (`apps/openagents-web/everglade2.coax:562-564`). Neither is a whole number of texels in light
+  (`apps/metaverse-web/everglade2.coax:562-564`). Neither is a whole number of texels in light
   space, so every step shifts the shadow texels by a fraction and the edges crawl. Only pieces
   within 40 m cast, so the woods past about 34 m have no shadows at all. Distant forest looks flat,
   and shadows pop on at the edge of the map.
@@ -309,7 +309,7 @@ runs on our browser host as it stands.
   pale.
 - **Map.** In `metaverse/tools/assets/everglade2_pack.coax`, bake each card's normals as a sphere-ish
   crown normal and its AO from the whole tree, not from the flat card. In
-  `apps/openagents-web/gpu/everglade2.coax`, run cards through the same `leaves` branch with that
+  `apps/metaverse-web/gpu/everglade2.coax`, run cards through the same `leaves` branch with that
   normal and AO. Compare whole and card at the handover distance in a golden pair.
 - **Effort.** M. Full hemi-octahedral impostors would be L. **WebGPU.** Yes.
 
@@ -390,7 +390,7 @@ runs on our browser host as it stands.
 ## Suggested order for Everglade II
 
 1. Lessons 1, 3 and 4 in one change, all in `plant.coax`, `field.coax`,
-   `apps/openagents-web/everglade2.coax` and `gpu/everglade2.coax`, with `#test` blocks and
+   `apps/metaverse-web/everglade2.coax` and `gpu/everglade2.coax`, with `#test` blocks and
    before-and-after captures at the lesson 6 viewpoints.
 2. Lesson 5 (cascades), then lesson 2 (coverage LOD and dithered handover).
 3. Lessons 7 and 9 for looks. Lessons 10 to 12 when grass reach or density grows past the current

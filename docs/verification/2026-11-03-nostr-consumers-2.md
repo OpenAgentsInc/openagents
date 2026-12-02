@@ -8,7 +8,7 @@ deployment changed. Compiler: the checked release build `727901f6a2be…`
 
 ## The project page verifies what it renders
 
-`apps/openagents-web/project-verify.coax` (new, `#authority`) is the page's
+`apps/metaverse-web/project-verify.coax` (new, `#authority`) is the page's
 separately compiled unit. It carries the capacity kernel
 (`project-capacity.coax`) and the NIP-19 names (`project-names.coax`), and
 adds `project_frame_verified`. That function reads one relay frame with
@@ -23,7 +23,7 @@ the page never sets it.
 
 | Check | Result |
 | --- | --- |
-| `coax test apps/openagents-web/project-verify.coax` | 256 of 256: a real captured comment verifies; one changed content, id or signature byte is refused; a frame with anything after the event is refused; non-EVENT frames are refused |
+| `coax test apps/metaverse-web/project-verify.coax` | 256 of 256: a real captured comment verifies; one changed content, id or signature byte is refused; a frame with anything after the event is refused; non-EVENT frames are refused |
 | `coax mutate … --root-only` | 15 of 15 killed |
 | `project-live-checks.coax` (native, linked with the unit) | 5 of 5. A real comment held back from the transcript and sent with one content byte changed is refused (`forged` 3, the page not dirty). Sent as captured, it is kept. Two unsigned events are refused. The transcript's 237 signed events are all kept (`forged` 0). |
 | `project-frames.coax` (native) | 10 of 10 |

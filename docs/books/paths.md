@@ -175,7 +175,7 @@ general rigid-body solver, live audio or Forge artifact. Existing native/Wasm
 replay parity has a separate harness and retained evidence, including the
 [chapter 9 record](../../metaverse-engine/tests/book-chapter9-qualification.json).
 Follow the [playable-engine milestones](completion.md#the-metaverse-engine-a-complete-playable-engine-route)
-and the [web app guide](../../apps/openagents-web/README.md) for those distinct
+and the [web app guide](../../apps/metaverse-web/README.md) for those distinct
 integrations; a CPU replay pass does not promote them.
 
 ## Run an original model

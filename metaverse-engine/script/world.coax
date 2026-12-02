@@ -1,5 +1,5 @@
 // A world's scripts as one value with a byte face (GitHub #13467, docs/protocol/realm-script-v1.md):
-// what a page's script module (apps/openagents-web/script-host.coax) and a room
+// what a page's script module (apps/metaverse-web/script-host.coax) and a room
 // (coax/web/room/room-scripts.coax) both hold. Everything crosses as bytes, so the two run the same
 // frames: a module and its state fields in, a frame in and a result out, and a status out for whoever
 // shows the budgets.

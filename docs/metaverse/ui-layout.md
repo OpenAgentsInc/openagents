@@ -153,7 +153,7 @@ When a part moves, the known entries for that part in the harness's
   that siblings never overlap, that children are always inside their parents,
   that touch buttons are always at least 44 CSS px, and that a refusal happens
   only when the minimums really don't fit.
-- The phase 1 harnesses (`apps/openagents-web/hud-overlap-*.coax`) keep running
+- The phase 1 harnesses (`apps/metaverse-web/hud-overlap-*.coax`) keep running
   every realm's HUD on the four screens. Any new finding fails them.
 
 ## Open questions

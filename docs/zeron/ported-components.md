@@ -11,7 +11,7 @@ For documentation of the upstream `zeronsh/zeron` Rust/Luau repository itself, s
 OpenAgents ports Zeron's visual design system (**Zeron Dark**), chat UI primitives, and multi-session desktop workspace into pure **Coax** modules rendered onto a shared GPU primitive/atlas pipeline (Metal/CoreText on Apple, Vulkan/Wayland on Linux, WebGPU in the browser). Rather than embedding Zeron's Rust `zeron-engine` or Luau UI runtime, OpenAgents re-implements the UI components in Coax so that the same compiled layout, text editing, Markdown, and vertex-generation code runs across:
 
 - **`apps/openagents-desktop`** — macOS and Linux native multi-session AI agent desk (Claude Code, Psionic, Lab/Elephant router, Codex).
-- **`apps/openagents-web`** — `openagents.com/chat` and `agents` pages rendered via WebGPU (`chat.wgsl` + `coax/web/gpui.js`).
+- **`apps/metaverse-web`** — `openagents.com/chat` and `agents` pages rendered via WebGPU (`chat.wgsl` + `coax/web/gpui.js`).
 - **`apps/openagents-ios`** — canvas-only text editor adapter reusing `components/zeron/editor.coax`.
 - **`apps/metaverse-engine-desktop`** & **`apps/shared/app`** — shared GPUI primitives and tool-chip rendering.
 - **`components/skin/`** — `zeron_skin()` serves as the canonical base `UiSkin` from which every other OpenAgents skin (`arcade`, `everglade`, `metaverse`, `terminal-pixels`) derives.
@@ -53,7 +53,7 @@ All reusable Zeron-styled UI components live in `components/zeron/`. They are pu
 | [`markdown.coax`](../../components/zeron/markdown.coax) | 37 | 1 | Thin compatibility shim re-exporting `components/kit/markdown.coax` for Zeron transcript Markdown layout & styling. |
 | [`chrome.coax`](../../components/zeron/chrome.coax) | 127 | 1 | Shared page chrome primitives: buttons, text inputs, notices, and section headers used by web chat and desktop surfaces. |
 | [`tools.coax`](../../components/zeron/tools.coax) | 214 | 3 | Tool-call chip and collapsible tool-group rendering (tool name, status badge, summary/detail expansion) shared with `apps/shared/app/view/page.coax`. |
-| [`chat-lines.coax`](../../components/zeron/chat-lines.coax) | 223 | 4 | Unified chat state line-protocol reader (`Z`, `C`, `S`, `U`, `T` record lines) shared between `apps/openagents-web/chat.coax` and `chat/chat-hud.coax`. |
+| [`chat-lines.coax`](../../components/zeron/chat-lines.coax) | 223 | 4 | Unified chat state line-protocol reader (`Z`, `C`, `S`, `U`, `T` record lines) shared between `apps/metaverse-web/chat.coax` and `chat/chat-hud.coax`. |
 | [`chat-lines-profile.coax`](../../components/zeron/chat-lines-profile.coax) | 259 | 0 | Profiling and throughput harness for `chat-lines.coax` parsing. |
 | [`editor.coax`](../../components/zeron/editor.coax) | 224 | 13 | **`UiEditor`** — reusable single-line (`no_wrap`) and multi-line canvas text editor with caret/anchor selection, undo/redo history stacks, word-boundary navigation, placeholder text, and IME marked/provisional composition support. |
 | [`attachments.coax`](../../components/zeron/attachments.coax) | 273 | 3 | **`AtFile`**, **`Attachments`** — staged file attachment list and inline removable chips (paperclip picker, drag-and-drop, clipboard paste). |
@@ -156,10 +156,10 @@ Beyond `apps/openagents-desktop`, Zeron components and skins are reused across w
 
 | Consumer | Imports / Symbols Used | Purpose |
 | --- | --- | --- |
-| [`apps/openagents-web/chat.coax`](../../apps/openagents-web/chat.coax) | `components/zeron/picker.coax`, `chrome.coax`, `chat-lines.coax`, `components/skin/all.coax` | `openagents.com/chat` web app rendered on WebGPU (`chat.wgsl` + `coax/web/gpui.js`) with Zeron's bubbles, Markdown, tool groups, composer, model picker, tabs/sidebar, and `#demo` mode. |
-| [`apps/openagents-web/chat/chat-frames.coax`](../../apps/openagents-web/chat/chat-frames.coax) | Loads `../chat.coax` | Vertex-buffer hash pinning for web `/chat` demo frames across component refactors. |
-| [`apps/openagents-web/chat/chat-hud.coax`](../../apps/openagents-web/chat/chat-hud.coax) | `components/zeron/chat-lines.coax` | Legacy HUD chat backend sharing the same `Z`/`C`/`S`/`U`/`T` line reader. |
-| [`apps/openagents-web/agents.coax`](../../apps/openagents-web/agents.coax) | `components/skin/zeron.coax` (`zeron_skin()`) | Web agent-approval and credential management UI styled with Zeron Dark tokens. |
+| [`apps/metaverse-web/chat.coax`](../../apps/metaverse-web/chat.coax) | `components/zeron/picker.coax`, `chrome.coax`, `chat-lines.coax`, `components/skin/all.coax` | `openagents.com/chat` web app rendered on WebGPU (`chat.wgsl` + `coax/web/gpui.js`) with Zeron's bubbles, Markdown, tool groups, composer, model picker, tabs/sidebar, and `#demo` mode. |
+| [`apps/metaverse-web/chat/chat-frames.coax`](../../apps/metaverse-web/chat/chat-frames.coax) | Loads `../chat.coax` | Vertex-buffer hash pinning for web `/chat` demo frames across component refactors. |
+| [`apps/metaverse-web/chat/chat-hud.coax`](../../apps/metaverse-web/chat/chat-hud.coax) | `components/zeron/chat-lines.coax` | Legacy HUD chat backend sharing the same `Z`/`C`/`S`/`U`/`T` line reader. |
+| [`apps/metaverse-web/agents.coax`](../../apps/metaverse-web/agents.coax) | `components/skin/zeron.coax` (`zeron_skin()`) | Web agent-approval and credential management UI styled with Zeron Dark tokens. |
 | [`apps/openagents-ios/editor.coax`](../../apps/openagents-ios/editor.coax) & `host.c` | `components/zeron/editor.coax` (`UiEditor`, `ue_close`) | Canvas-only active text editor adapter (`ChEditor`) for single-line/multiline fields and IME transactions on compiled pages / Wayland hosts. |
 | [`apps/shared/app/view/page.coax`](../../apps/shared/app/view/page.coax) | `components/zeron/tools.coax` | Shared app view rendering Zeron tool chips. |
 | [`apps/metaverse-engine-desktop/chrome.coax`](../../apps/metaverse-engine-desktop/chrome.coax) | `components/zeron/gpui.coax` | Setup and status chrome (`EditorChrome`) for the Metaverse Engine desktop app. |
@@ -201,5 +201,5 @@ coax/bin/coax test apps/openagents-desktop/zeron/dictation-linux.coax --library
 python3 apps/openagents-desktop/tests/check_zeron_defaults.py
 
 # Web chat frame-hash regression checks
-coax/bin/coax test apps/openagents-web/chat/chat-frames.coax --only frames
+coax/bin/coax test apps/metaverse-web/chat/chat-frames.coax --only frames
 ```

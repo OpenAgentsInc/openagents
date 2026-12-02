@@ -38,13 +38,13 @@ Tools-check/diff check pass.
 
 ```
 coax/bin/coax test aethyr/rules/srd/shield-turn-checks.coax --library
-coax/bin/coax test apps/openagents-web/shield-turn-checks.coax --library
+coax/bin/coax test apps/metaverse-web/shield-turn-checks.coax --library
 coax/bin/coax mutate aethyr/rules/srd/shield-turn-checks.coax --library --unit aethyr/rules/srd/shield-lifetime.coax --jobs 4
 coax/bin/coax test aethyr/rules/srd/opportunity-attack-checks.coax --library
-coax/web/tool.sh apps/openagents-web/shield-turn-native.coax
+coax/web/tool.sh apps/metaverse-web/shield-turn-native.coax
 coax/web/tool.sh aethyr/rules/srd/opportunity-attack-native.coax
 coax/web/tool.sh aethyr/rules/srd/stat-opportunity-native.coax
-coax/web/wasm.sh apps/openagents-web/fivelab.coax apps/openagents-web/fivelab-face.c /tmp/srd-shield-turn-fivelab.wasm apps/openagents-web/everglade-step.coax aethyr/sticks.coax
+coax/web/wasm.sh apps/metaverse-web/fivelab.coax apps/metaverse-web/fivelab-face.c /tmp/srd-shield-turn-fivelab.wasm apps/metaverse-web/everglade-step.coax aethyr/sticks.coax
 coax/web/tool.sh tools-check
 ```
 

@@ -13,7 +13,7 @@ runs around, and everyone else in that room sees them move, animate and cast.
 spells spawn, spell zones, broken buildings and their rebuild, admin edits,
 the weather and the time of day. If you spawn a creature, everybody sees it.
 
-Everglade 5E (`/worlds/everglade-5e`, `apps/openagents-web/everglade5e.coax`)
+Everglade 5E (`/worlds/everglade-5e`, `apps/metaverse-web/everglade5e.coax`)
 becomes the real Everglade at `/worlds/everglade`. The previous Everglade
 module is deprecated (section 12).
 
@@ -71,15 +71,15 @@ Non-goals for now: trading, an economy, PvP by default, and voice chat.
 - **Transport: HTTP polling, once a second.** The face posts
   `{x, y, z, yaw, after}` to `POST /api/playtest/presence/everglade`
   every `ROOM_EVERY_S` = 1.0 s
-  (`apps/openagents-web/everglade-face.c:423`, `room_out` at line 430). The
-  body is built by `room_presence_body` (`apps/openagents-web/room.coax:79`).
+  (`apps/metaverse-web/everglade-face.c:423`, `room_out` at line 430). The
+  body is built by `room_presence_body` (`apps/metaverse-web/room.coax:79`).
   `y` is sent only when you are airborne.
 - **Server: SQL.** `coax/web/api/room.c` hands the request to `verse.room()`
   (`coax/web/api/migrations/0014_verse_rooms.sql`, later replaced by 0069,
   0074 and 0108). A room holds 16 (`verse.room_max()`), and anyone seen in
   the last 6 s is present (`verse.room_present_ms()`). The answer carries the
   others and the chat lines since `after`.
-- **Drawing: the "cone".** `room_draw` (`apps/openagents-web/old/v1/everglade-room.coax:62`)
+- **Drawing: the "cone".** `room_draw` (`apps/metaverse-web/old/v1/everglade-room.coax:62`)
   draws each of the nearest 8 others (`ROOM_DRAWN`) within 80 m (`ROOM_NEAR`)
   as four engine shapes: a box (legs), a green cylinder (cloak), a sphere
   (head) and a green **cone** (hood). This is the simple figure the owner saw.
@@ -95,8 +95,8 @@ Non-goals for now: trading, an economy, PvP by default, and voice chat.
 ### 2.2 What Everglade 5E syncs
 
 - Its room is its own, `everglade-5e` (`E5_ROOM`,
-  `apps/openagents-web/everglade5e.coax:28`), polled the same way
-  (`apps/openagents-web/everglade5e-face.c:487`, 518 to 523).
+  `apps/metaverse-web/everglade5e.coax:28`), polled the same way
+  (`apps/metaverse-web/everglade5e-face.c:487`, 518 to 523).
 - It sends each player's HP, maximum HP, condition bits and the last cast's
   name as **hidden chat lines** that start with `[5E] ` (`E5_SYNC`, line 38)
   at most every 2.5 s (`E5_SYNC_EVERY`, line 39; `e5_sync_take`, line 478).
@@ -147,20 +147,20 @@ Non-goals for now: trading, an economy, PvP by default, and voice chat.
 
 ### 2.4 One-Shot and the lockstep games
 
-- One-Shot (`apps/openagents-web/oneshot.coax:14-16`, 267 to 400) runs over
+- One-Shot (`apps/metaverse-web/oneshot.coax:14-16`, 267 to 400) runs over
   the relay at `/api/room/relay/one-shot/CODE`. The **GM's page is the
   authority**: it holds the table and sends the view; players send asks. With
   no relay, everyone plays on the GM's page. `?relay=ws://localhost:PORT`
   points it at a local room server (line 269).
 - Belt 2200 and Hold the Stair run in **lockstep** over the relay
-  (`apps/openagents-web/lockroom.coax`): orders, commits and state hashes,
+  (`apps/metaverse-web/lockroom.coax`): orders, commits and state hashes,
   snapshots in base64 chunks under the 4,096-byte frame.
 - So the repo already has the three models: server authority (Orbit League),
   one client as authority (One-Shot), and lockstep (Belt 2200).
 
 ### 2.5 The Grid
 
-- The Grid (`/worlds/the-grid`, `apps/openagents-web/newland-walk.coax`)
+- The Grid (`/worlds/the-grid`, `apps/metaverse-web/newland-walk.coax`)
   posts to the playtest room `the-grid` every 0.2 s (`WK_POST_EVERY`,
   line 21) over the same HTTP presence, and the homepage draws those walkers
   (`newland-walkers.coax`).
@@ -995,7 +995,7 @@ not used.
 
 ## 12. Deprecating the old Everglade
 
-1. **The swap.** In `apps/openagents-web/realms.json`, the `everglade`
+1. **The swap.** In `apps/metaverse-web/realms.json`, the `everglade`
    realm's `module` becomes `everglade5e`; its slug, slot (`everglade`),
    style, voice, assets and edit rights stay. The page is built from
    `everglade5e.coax` with the realm slug `everglade`.

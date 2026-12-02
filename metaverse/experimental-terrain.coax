@@ -131,7 +131,7 @@ exp_showcase_site :: (tier:int,stage:int)->int {
  return EXP_SHOWCASE_SITE+1;
 }
 // Every house has a sign in front of it, right of its doorway and reaching 0.4 m past its side: a squared post and a board that the
-// showcase sets the house's label on (apps/openagents-web/old/experimental/fivelab.coax lab_showcase_labels).
+// showcase sets the house's label on (apps/metaverse-web/old/experimental/fivelab.coax lab_showcase_labels).
 // exp_sign is the board's middle in the house's frame (x, height, z); exp_sign_part is the post
 // (k 0) and the board (k 1), engine build-site parts that every stage shows.
 EXP_SIGN_W :: 2.0;     // the board's width
@@ -186,10 +186,10 @@ exp_height :: (x:f32,z:f32)->f32 {
 // while the grass is placed from exp_height as it is today: when a site moves, the grass floats over the
 // old ground until the ground is baked again (#13129). This holds exp_height to the packed heights at
 // the sampled points (experimental-meadow-baked.coax, written from the pack). When it fails, bake again:
-//   gzip -dc apps/openagents-web/realms/everglade-experimental/assets/glade.pack.gz > /tmp/glade.pack
+//   gzip -dc apps/metaverse-web/realms/everglade-experimental/assets/glade.pack.gz > /tmp/glade.pack
 //   coax/web/tool.sh metaverse/tools/assets/character_glade_pack.coax --replace-meadow /tmp/glade.pack /tmp/glade-new.pack
 //   coax/web/tool.sh metaverse/tools/assets/character_glade_pack.coax --check-meadow /tmp/glade-new.pack metaverse/experimental-meadow-baked.coax
-//   gzip -n -6 -c /tmp/glade-new.pack > apps/openagents-web/realms/everglade-experimental/assets/glade.pack.gz
+//   gzip -n -6 -c /tmp/glade-new.pack > apps/metaverse-web/realms/everglade-experimental/assets/glade.pack.gz
 #test "the packed meadow ground is exp_height's at every sampled point" {
  for i:0..<baked.EXP_MEADOW_BAKED_N {
   x:=f32(baked.EXP_MEADOW_BAKED[i*3])/1000;z:=f32(baked.EXP_MEADOW_BAKED[i*3+1])/1000;y:=f32(baked.EXP_MEADOW_BAKED[i*3+2]+baked.EXP_MEADOW_BAKED_DROP_MM)/1000;

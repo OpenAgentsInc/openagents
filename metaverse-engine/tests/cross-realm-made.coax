@@ -1,4 +1,4 @@
-// Cross-realm checks for made realms (GitHub #12721): apps/openagents-web/myrealm.coax, the page
+// Cross-realm checks for made realms (GitHub #12721): apps/metaverse-web/myrealm.coax, the page
 // every realm made at /worlds/new opens in, and the Metaverse Engine's canvas. It keeps its own controls
 // (W and S walk, A and D turn) but walks on the Metaverse Engine's clock (metaverse-engine/core/loop.coax) and is pushed out of
 // what stands by the shared walker (metaverse-engine/move/walk.coax move_across), so it is checked here as the
@@ -12,7 +12,7 @@
 //
 //   coax/bin/coax test metaverse-engine/tests/cross-realm-made.coax
 
-#load "../../apps/openagents-web/myrealm.coax";
+#load "../../apps/metaverse-web/myrealm.coax";
 
 CM_FRAMES :: 300;
 CM_FRAME :: 1.0 / 60.0;

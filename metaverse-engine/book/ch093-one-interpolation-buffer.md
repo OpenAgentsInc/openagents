@@ -124,7 +124,7 @@ buffer for townsfolk.
 The page's network checks run with Everglade's:
 
 ```shell
-coax/bin/coax test apps/openagents-web/everglade5e.coax --only "net:"
+coax/bin/coax test apps/metaverse-web/everglade5e.coax --only "net:"
 ```
 
 ## What is left

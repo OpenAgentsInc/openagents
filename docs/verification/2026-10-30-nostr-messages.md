@@ -51,6 +51,6 @@ authority.
 
 - **Wasm and iOS runs.**
 - **Consumers:** the project page still reads frames in
-  `apps/openagents-web/project-fold.coax`. `relay_read.coax` (relay.coax's
+  `apps/metaverse-web/project-fold.coax`. `relay_read.coax` (relay.coax's
   input) and the Coax relay's `message_server.coax` constants are the next
   consumers.

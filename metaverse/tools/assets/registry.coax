@@ -489,7 +489,7 @@ ar_install :: (store:string,executable:string)->bool {
  if !fs_exists(link) {ln:=[4]string.["/bin/ln","-s",catalog,link];if !ar_run(ln[..]) {return false;}}
  else {real:[4096]u8;if fs_realpath(link,real[..])!=catalog {return false;}}
  sdkb:[4096]u8;sdk:=fs_join(authoring,"metaverse/tools/assets",sdkb[..]);if !fs_mkdir(sdk) {return false;}bp:[4096]u8;bridge:=fs_join(sdk,"blender_bridge.py",bp[..]);cp:=[3]string.["/bin/cp","metaverse/tools/assets/blender_bridge.py",bridge];if !ar_run(cp[..]) {return false;}
- gp:[4096]u8;generated:=fs_join(authoring,"apps/openagents-web",gp[..]);if !fs_mkdir(generated) {return false;}
+ gp:[4096]u8;generated:=fs_join(authoring,"apps/metaverse-web",gp[..]);if !fs_mkdir(generated) {return false;}
  homeb:[4096]u8;home:=proc_getenv("HOME",homeb[..]);binb:[4096]u8;bin:=fs_join(home,".openagents/bin",binb[..]);if !fs_mkdir(bin) {return false;}ep:[4096]u8;dest:=fs_join(bin,"asset-registry",ep[..]);a:=[3]string.["/bin/cp",executable,dest];if !ar_run(a[..]) {return false;}
  print("Installed %; shared catalog %\n",dest,catalog);return true;
 }

@@ -169,8 +169,8 @@ ep_resolve :: (dir: string, rel: string, out: [] u8) -> string {
 }
 #test "load paths resolve against the loading file's directory" {
   o: [256] u8;
-  #assert ep_resolve("apps/openagents-web", "../../metaverse-engine/action/bow.coax", o[..]) == "metaverse-engine/action/bow.coax";
-  #assert ep_resolve("apps/openagents-web", "fivebar.coax", o[..]) == "apps/openagents-web/fivebar.coax";
+  #assert ep_resolve("apps/metaverse-web", "../../metaverse-engine/action/bow.coax", o[..]) == "metaverse-engine/action/bow.coax";
+  #assert ep_resolve("apps/metaverse-web", "fivebar.coax", o[..]) == "apps/metaverse-web/fivebar.coax";
   #assert ep_resolve("metaverse", "./a/../b.coax", o[..]) == "metaverse/b.coax" && ep_resolve("", "a.coax", o[..]) == "a.coax";
   #assert ep_resolve("a", "../../b.coax", o[..]) == "" && ep_resolve("a/b", "../c/../d.coax", o[..]) == "a/d.coax";
 }
@@ -254,7 +254,7 @@ EP_KNOWN_MAX :: 1024;   // burn-down rows the run keeps track of
 #test "zones and owners by path" {
   z := EfZone.{name = "t", paths = "everglade/client/ everglade/server/", entries = "everglade/client/client.coax", uses = ""};
   #assert ep_in_zone(z, "everglade/client/cast.coax") && ep_in_zone(z, "everglade/server/aid.coax");
-  #assert !ep_in_zone(z, "apps/openagents-web/everglade2.wgsl") && !ep_in_zone(z, "apps/openagents-web/old/v1/everglade-hotbar.coax");
+  #assert !ep_in_zone(z, "apps/metaverse-web/everglade2.wgsl") && !ep_in_zone(z, "apps/metaverse-web/old/v1/everglade-hotbar.coax");
   f := EfFeature.{name = "bow", title = "Bow", required = true, issue = 1, owners = "metaverse-engine/action/bow.coax everglade/hud/", marks = "", files = ""};
   #assert ep_owner(f, "metaverse-engine/action/bow.coax") && ep_owner(f, "everglade/hud/bar.coax") && !ep_owner(f, "metaverse-engine/action/bow-pose.coax") && !ep_owner(f, "everglade/hudx.coax");
 }
@@ -311,7 +311,7 @@ ep_copy :: (z: EfZone, f: EfFeature, path: string, line: int, symbol: string, m:
 }
 
 tool_main :: () -> int #export_c #effects(all) {
-  argv := [6] string.["git", "ls-files", "apps/openagents-web", "metaverse", "coax/web/room", "everglade"];
+  argv := [6] string.["git", "ls-files", "apps/metaverse-web", "metaverse", "coax/web/room", "everglade"];
   listing: [4194304] u8; err: [4096] u8;
   r := proc_run(argv[..], 60000, listing[..], err[..]);
   if r.started != 0 || r.status != 0 || r.cut { tool_errln("everglade-parity: git ls-files failed (run from the repository root)"); return 2; }

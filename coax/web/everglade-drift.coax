@@ -1620,7 +1620,7 @@ tool_main :: () -> int #export_c #effects(all) {
   if !fs_exists("coax/web/room/bin/room") { tool_errln("everglade-drift: no coax/web/room/bin/room (coax/web/room/build.sh)"); return 2; }
   // A fresh worktree has no built pages: without them the page never draws a frame, and the
   // run would end, minutes later, with "the pages didn't come up" (#13117).
-  for need: [3]string.["apps/openagents-web/build/everglade5e.wasm", "apps/openagents-web/build/everglade-room.wasm", "apps/openagents-web/build/render/everglade/render.json"] {
+  for need: [3]string.["apps/metaverse-web/build/everglade5e.wasm", "apps/metaverse-web/build/everglade-room.wasm", "apps/metaverse-web/build/render/everglade/render.json"] {
     if !fs_exists(need) {
       mq: [1] Buf; bput(mq[..], "everglade-drift: no "); bput(mq[..], need);
       bput(mq[..], ": this checkout has no built pages. Run coax/remote/pages.sh origin/main (main's build, about 10 seconds), then coax/web/wasm.sh for the module you changed");
@@ -1640,7 +1640,7 @@ tool_main :: () -> int #export_c #effects(all) {
   dir := args_value(a[..], "--out", btext(db[..]));
   _ := fs_mkdir("coax/web/build/everglade-drift"); _ = fs_mkdir(dir);
   inputs:[1]RtqInputs;
-  for file:[16]string.["everglade/world/drift-placement.coax","everglade/world/town-points.coax","metaverse-engine/world/points.coax","coax/web/map-points.coax","coax/web/room/worker.coax","coax/web/drift-snapshot.coax","coax/web/room/drift-bots.coax","coax/web/room/net-proxy.coax","coax/web/room/bin/room","apps/openagents-web/build/everglade5e.wasm","apps/openagents-web/build/everglade-room.wasm","coax/web/host.js","coax/web/room-worker.js","coax/web/everglade-drift.js","coax/web/everglade-drift.coax","coax/web/drift-hold.coax"] {
+  for file:[16]string.["everglade/world/drift-placement.coax","everglade/world/town-points.coax","metaverse-engine/world/points.coax","coax/web/map-points.coax","coax/web/room/worker.coax","coax/web/drift-snapshot.coax","coax/web/room/drift-bots.coax","coax/web/room/net-proxy.coax","coax/web/room/bin/room","apps/metaverse-web/build/everglade5e.wasm","apps/metaverse-web/build/everglade-room.wasm","coax/web/host.js","coax/web/room-worker.js","coax/web/everglade-drift.js","coax/web/everglade-drift.coax","coax/web/drift-hold.coax"] {
     if !rtq_input_add(inputs[..],file) {tool_errln("Cannot fence the actual drift inputs.");return 1;}
   }
   self:[4096]u8;self_n:=cxproc_self_path(self[..]);
@@ -1675,7 +1675,7 @@ tool_main :: () -> int #export_c #effects(all) {
     bput(q[..], "exec coax/web/room/bin/room --port "); bint(q[..], port); bput(q[..], " --dev "); bput(q[..], dir); bput(q[..], " > "); bput(q[..], dir); bput(q[..], "/room.log 2>&1");
     hr = dr_spawn(btext(q[..]));
     q[0].n = 0;
-    bput(q[..], "exec coax/web/serve.sh apps/openagents-web --listen 127.0.0.1:"); bint(q[..], port + 1); bput(q[..], " --api "); bint(q[..], port); bput(q[..], " --static --cache 0 > "); bput(q[..], dir); bput(q[..], "/serve.log 2>&1");
+    bput(q[..], "exec coax/web/serve.sh apps/metaverse-web --listen 127.0.0.1:"); bint(q[..], port + 1); bput(q[..], " --api "); bint(q[..], port); bput(q[..], " --static --cache 0 > "); bput(q[..], dir); bput(q[..], "/serve.log 2>&1");
     hs = dr_spawn(btext(q[..]));
     // The offline page has its own API/server. The native host runs its local
     // room there, so its tick measurement does not include the paired server's
@@ -1684,7 +1684,7 @@ tool_main :: () -> int #export_c #effects(all) {
     bput(q[..], "exec coax/web/room/bin/room --port "); bint(q[..], port + 4); bput(q[..], " --dev "); bput(q[..], dir); bput(q[..],ifx native then " --listen 127.0.0.1 --native-local > " else " --no-rooms > "); bput(q[..], dir); bput(q[..], "/room-offline.log 2>&1");
     hn = dr_spawn(btext(q[..]));
     q[0].n = 0;
-    bput(q[..], "exec coax/web/serve.sh apps/openagents-web --listen 127.0.0.1:"); bint(q[..], port + 3); bput(q[..], " --api "); bint(q[..],port+4); bput(q[..], " --static --cache 0 > "); bput(q[..], dir); bput(q[..], "/serve-offline.log 2>&1");
+    bput(q[..], "exec coax/web/serve.sh apps/metaverse-web --listen 127.0.0.1:"); bint(q[..], port + 3); bput(q[..], " --api "); bint(q[..],port+4); bput(q[..], " --static --cache 0 > "); bput(q[..], dir); bput(q[..], "/serve-offline.log 2>&1");
     ho = dr_spawn(btext(q[..]));
     proc_sleep(2000);
     up = dr_running(hr) && dr_running(hs) && dr_running(hn) && dr_running(ho);

@@ -189,7 +189,7 @@ local_serve=(); [[ $serve == 0 ]] || local_serve=(-DOA_LOCAL_SERVE)
 if runs checks; then
 # The gate's table (auth.c): an unknown route has no rule, and /docs/limits is the API's own limits table.
 [[ "$("$work/api" --rule GET /api/no-such-route || true)" == none && "$("$work/api" --rule POST /api/auth/logout-everywhere)" == L2 ]] || { echo "api --rule: the gate's table is wrong" >&2; exit 1; }
-"$work/api" --limits | diff - "$repo_root/apps/openagents-web/docs/limits/index.md" > /dev/null || { echo "apps/openagents-web/docs/limits/index.md is stale: run api --limits > it" >&2; exit 1; }
+"$work/api" --limits | diff - "$repo_root/apps/metaverse-web/docs/limits/index.md" > /dev/null || { echo "apps/metaverse-web/docs/limits/index.md is stale: run api --limits > it" >&2; exit 1; }
 # The Coax NIP-98 check against the former C check, on the corpus and seeded mutations.
 "$cc" -std=c11 -O1 -g -Wall -Wextra -Werror -Wno-error=unused-but-set-variable -D_DEFAULT_SOURCE -fsanitize=address,undefined \
   -I"$work" ${secp_inc[@]+"${secp_inc[@]}"} ${ssl_inc[@]+"${ssl_inc[@]}"} -o "$work/nip98_diff" \

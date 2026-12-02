@@ -36,7 +36,7 @@ t=$(now)
 if [[ "${COAX_VISUALS:-}" == report ]]; then "$here/check-visuals.sh" "$app" || echo "deploy: check-visuals fails (a report here)" >&2
 else "$here/check-visuals.sh" "$app"; fi
 lap visuals "$t"
-# COAXIAL_PAGES=all: a release ships every page, the old set too (apps/openagents-web/build.sh, #13269).
+# COAXIAL_PAGES=all: a release ships every page, the old set too (apps/metaverse-web/build.sh, #13269).
 t=$(now)
 # Keep browser checks on the Mac's GPU while page compilation uses the shared
 # build hosts. remote.sh maps this checkout's absolute app path on the host.
@@ -212,7 +212,7 @@ for f in pages:
     named = re.findall(r'src="/coaxial/dom-host\.js" data-app="([^"]+)"', text) + re.findall(r'/coaxial/dom-host\.js\?app=([A-Za-z0-9_-]+)', text)
     for name in named:
         if name not in dom_mods: sys.exit(f"deploy: {f} draws with the module {name}, which the build did not make for dom-host.js")
-# Settings, About (apps/openagents-web/settings-web.coax) reads /build/about.txt: the commit this build is
+# Settings, About (apps/metaverse-web/settings-web.coax) reads /build/about.txt: the commit this build is
 # of and the day it was built. A tree that isn't a git checkout writes none, and the page says so.
 import time
 rev = subprocess.run(["git", "-C", app, "log", "-1", "--format=%h", "--abbrev=10"], capture_output=True, text=True).stdout.strip()
@@ -288,7 +288,7 @@ while host_todo:
 for f in sorted(os.listdir(os.path.join(app, "well-known"))) if os.path.isdir(os.path.join(app, "well-known")) else []:
     os.makedirs(os.path.join(site, ".well-known"), exist_ok=True)
     shutil.copy(os.path.join(app, "well-known", f), os.path.join(site, ".well-known", f[:-5] + ".wellknown" if f == "apple-app-site-association.json" else f))
-# Static SSR books (apps/openagents-web/books-build.coax -> build/books/): stage /books, /books/mono.css,
+# Static SSR books (apps/metaverse-web/books-build.coax -> build/books/): stage /books, /books/mono.css,
 # and the 9 book roots before og.ts so og.ts validates them while /og stays within its row/byte cap;
 # chapter subdirectories stage right after og.ts below so they still pass strip.ts and private-guard.
 books_src = os.path.join(app, "build", "books")

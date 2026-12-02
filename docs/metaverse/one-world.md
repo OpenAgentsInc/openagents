@@ -77,7 +77,7 @@ set of terrain tiles, and no hand-over between them.
 Everglade II's pack in the browser carries the world by cell, and the page fetches a cell when
 its controller asks for it.
 
-- **The pack.** `apps/openagents-web/build.sh` runs `everglade/model/tools/cell-pack.coax` on the
+- **The pack.** `apps/metaverse-web/build.sh` runs `everglade/model/tools/cell-pack.coax` on the
   tracked pack (after `rig-pack --into`, before `page-pack`). It moves this tree's planting and
   the ground's record out of the catalog into one more entry, kind 8 (`PACK_CELLS`, "cells"),
   which `page-pack` never makes a root. The entry is a run of blobs

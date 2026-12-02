@@ -9,12 +9,12 @@ the order to deploy the change in. The pattern is the Metaverse rename's
 
 | Before | After | Where |
 | --- | --- | --- |
-| Splice | Splice Bots | Every name a person sees: the page's title and link preview (`apps/openagents-web/realms.json`), the galaxy's name (`SPLICE BOTS`), the world's name on its card and in the Worlds list (`splice_world_name`), the agent reference's title, `llms.txt`, the world's refusals, docs and books |
+| Splice | Splice Bots | Every name a person sees: the page's title and link preview (`apps/metaverse-web/realms.json`), the galaxy's name (`SPLICE BOTS`), the world's name on its card and in the Worlds list (`splice_world_name`), the agent reference's title, `llms.txt`, the world's refusals, docs and books |
 | `/worlds/splice` | `/worlds/splice-bots` | The page's address, and the realm's slug |
 | World ID and kind `splice` | `splice-bots` | `verse.world_docs`, its undo log, outbox, packs, files, scripts and attachments (migration `0188_splice_bots_world.sql`); the authority table (`metaverse-engine/editor/authority.coax`); `/api/worlds/splice-bots/...` |
 | `metaverse/splice/` | `metaverse/splice-bots/` | The game's folder |
 | Page module `splice` (`splice.coax`, `gpu/splice.coax`, `splice.wgsl`, `build/splice.wasm`, `data-app="splice"`) | `splice-bots` | The code route reads `metaverse/PAGE/PAGE.coax` and `metaverse/PAGE/gpu/PAGE.coax`, so the module follows its folder (`metaverse-engine/editor/code-wire.coax`). Its budget line in `wasm-budgets.txt` moved with it |
-| `apps/openagents-web/realms/splice/` | `apps/openagents-web/realms/splice-bots/` | The page, its Markdown, its `llms.txt` and its fonts |
+| `apps/metaverse-web/realms/splice/` | `apps/metaverse-web/realms/splice-bots/` | The page, its Markdown, its `llms.txt` and its fonts |
 | Editor bar `splice · revision N` | `splice bots · revision N` | The bar shows the world's ID with each hyphen read as a space, for every world |
 
 The title screen and the credits already said Splice Bots (#13482).

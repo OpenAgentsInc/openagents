@@ -164,7 +164,7 @@ small model or sign and verify a Nostr event), see
   cryptography Nostr also uses to transactions, Taproot, wallets and channels.
 - **Coder** ([`coder/`](coder/)) is our coding agent; its
   [book](coder/book/README.md) builds the harness in Coax.
-- **openagents.com** ([`apps/openagents-web/`](apps/openagents-web/README.md))
+- **openagents.com** ([`apps/metaverse-web/`](apps/metaverse-web/README.md))
   runs on **Coax Native Web** (formerly Coaxial), the browser target of
   [Coax Native](coax/native.md) ([design](coax/web.md),
   tools in [`coax/web/`](coax/web/)). Coax compiles to WebAssembly, a small
@@ -251,7 +251,7 @@ coax/bin/coax run coax/examples/mandelbrot.coax
 coax/bin/coax test coax/examples/money.coax     # checks written before the code
 coax/bin/coax mutate coax/examples/money.coax   # every mutant must fail a check
 apps/openagents-ios/build.sh                    # the iOS app, for the simulator
-coax/web/serve.sh apps/openagents-web          # openagents.com locally, with hot reload
+coax/web/serve.sh apps/metaverse-web          # openagents.com locally, with hot reload
 ```
 
 Agents working here start with [AGENTS.md](AGENTS.md) and

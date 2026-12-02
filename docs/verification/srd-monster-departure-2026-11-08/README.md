@@ -50,11 +50,11 @@ at `34aa86f15d`/`1f20120688`; no blanket mutation gate is added to this world
 adapter. Final combined native/Wasm receipts are retained separately.
 
 ```
-coax/bin/coax test apps/openagents-web/fivelab.coax --library --only 'experimental monster departure'
-coax/bin/coax test apps/openagents-web/fivelab.coax --library --only 'experimental staged monster'
-coax/bin/coax test apps/openagents-web/fivelab.coax --library --only 'experimental combat'
-coax/web/tool.sh apps/openagents-web/experimental-opportunity-native.coax
-coax/web/wasm.sh apps/openagents-web/fivelab.coax apps/openagents-web/fivelab-face.c /tmp/srd-monster-departure-fivelab.wasm apps/openagents-web/everglade-step.coax aethyr/sticks.coax
+coax/bin/coax test apps/metaverse-web/fivelab.coax --library --only 'experimental monster departure'
+coax/bin/coax test apps/metaverse-web/fivelab.coax --library --only 'experimental staged monster'
+coax/bin/coax test apps/metaverse-web/fivelab.coax --library --only 'experimental combat'
+coax/web/tool.sh apps/metaverse-web/experimental-opportunity-native.coax
+coax/web/wasm.sh apps/metaverse-web/fivelab.coax apps/metaverse-web/fivelab-face.c /tmp/srd-monster-departure-fivelab.wasm apps/metaverse-web/everglade-step.coax aethyr/sticks.coax
 coax/web/tool.sh tools-check
 ```
 

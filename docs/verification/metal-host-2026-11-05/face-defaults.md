@@ -45,7 +45,7 @@ wrong-directory failure; `window-initial-shown/` is the separate temporary
 workaround diagnostic. Neither is the corrected verdict.
 
 Frozen corrected 17a face:
-`defaults-consumer/apps/openagents-web/everglade5e-face.c`, SHA-256
+`defaults-consumer/apps/metaverse-web/everglade5e-face.c`, SHA-256
 `cea7d0533dd6c1cb6ffbfa80e56cd112f73d52a1a06108ee3cb372ef68846883`.
 The six Coax C/header/object inputs remain unchanged.
 `defaults-sdk/libeverglade.dylib` SHA-256 is

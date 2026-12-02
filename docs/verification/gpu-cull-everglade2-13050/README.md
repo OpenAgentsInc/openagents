@@ -23,8 +23,8 @@
 To rerun:
 
 ```sh
-coax/web/wasm.sh apps/openagents-web/everglade2.coax apps/openagents-web/everglade2-face.c \
-  apps/openagents-web/build/everglade2.wasm apps/openagents-web/everglade-step.coax aethyr/sticks.coax
-coax/web/serve.sh apps/openagents-web --static --listen 127.0.0.1:PORT
+coax/web/wasm.sh apps/metaverse-web/everglade2.coax apps/metaverse-web/everglade2-face.c \
+  apps/metaverse-web/build/everglade2.wasm apps/metaverse-web/everglade-step.coax aethyr/sticks.coax
+coax/web/serve.sh apps/metaverse-web --static --listen 127.0.0.1:PORT
 coax/web/tool.sh coax/web/everglade2-cull-check.coax http://127.0.0.1:PORT OUT.tsv
 ```

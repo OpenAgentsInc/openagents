@@ -1,7 +1,7 @@
 # Supported Linux Everglade worker — #12980
 
 Source base: `fed5b35f95`. The ordinary supported Linux builder produces the
-canonical `apps/openagents-web/build/everglade-room.wasm` at **1,052,572 bytes**,
+canonical `apps/metaverse-web/build/everglade-room.wasm` at **1,052,572 bytes**,
 SHA256 `b11eeba4157d922a57536942627477b9fb693e578b486e240b7492a5e34d6a57`.
 The additional check against this issue's original **1,060,000-byte** limit
 exits 0. No byte budget changes in this follow-up. The existing product limit
@@ -94,7 +94,7 @@ on the Mac. No source asset or executable binary is committed.
 ```sh
 # Linux, ordinary supported builder; no qualification filename bypass
 COAX_ROOM_KEEP_C=../candidate-generated-c coax/web/tool.sh coax/web/room/worker.coax
-coax/web/tool.sh wasm-size budget ../original-budget.txt everglade-room apps/openagents-web/build/everglade-room.wasm
+coax/web/tool.sh wasm-size budget ../original-budget.txt everglade-room apps/metaverse-web/build/everglade-room.wasm
 
 # Mac, build the qualifier first, then run its prebuilt image at nice 0
 coax/web/build/tools/everglade-drift-23dfc150fa0d21dd199b2da382b9c2dd0762e8183e3f576657fe1341d327117e --profiles local,100,250 --bots 2 --port 9350 --no-raid --tick-us 600 --out /tmp/issue12980-open-road

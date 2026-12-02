@@ -264,7 +264,7 @@ with the document, it did, in 22 minutes.
 
 ### 6. Text against binary assets
 
-The Metaverse Engine game is one file, `apps/openagents-web/splice-game.coax`, 1,457
+The Metaverse Engine game is one file, `apps/metaverse-web/splice-game.coax`, 1,457
 lines. Layout, rules and drawing share constants. A design change is an edit
 and an 8-second compile, and git shows exactly what changed.
 

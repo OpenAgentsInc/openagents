@@ -71,7 +71,7 @@ GPU queue completion, not GPU timestamps or a route performance qualification.
 Reproduce:
 
 ```shell
-coax/bin/coax test apps/openagents-web/valleylab.coax --library
+coax/bin/coax test apps/metaverse-web/valleylab.coax --library
 coax/bin/coax mutate aethyr/render/geometry/clusters.coax --library --root-only
 coax/web/tool.sh aethyr/tools/valley-clusters.coax
 coax/web/tool.sh valley-lab-check http://127.0.0.1:PORT

@@ -9,7 +9,7 @@ What's new:
 - **Pages come from VPK3 range fetches.** `aethyr/tools/cull-fixture.coax` writes each scene's
   geometry as a VPK3 file (`build/cull-0.vpk3`, 30 pages, 149,531 bytes; `build/cull-1.vpk3`,
   38 pages), one VPK3 page per DAG page. The page reads its manifest and then each page
-  with HTTP Range. `apps/openagents-web/cullstream.coax` inflates each page in Coax, admits it
+  with HTTP Range. `apps/metaverse-web/cullstream.coax` inflates each page in Coax, admits it
   by its SHA-256 (`ppk_admit`) and checks its layout before the residency hears it arrived.
   The run made 72 range fetches for the all-resident scenes, and refused 0 pages.
 - **Installs copy bytes into GPU slots.** On install, Coax places the page for its slot. Its
@@ -36,8 +36,8 @@ To rerun:
 
 ```sh
 coax/web/tool.sh coax/web/wgsl-module.coax --site
-coax/web/tool.sh aethyr/tools/cull-fixture.coax apps/openagents-web/build
-coax/web/wasm.sh apps/openagents-web/cullstream.coax apps/openagents-web/cullstream-face.c apps/openagents-web/build/cullstream.wasm
-coax/web/serve.sh apps/openagents-web --static --listen 127.0.0.1:PORT
+coax/web/tool.sh aethyr/tools/cull-fixture.coax apps/metaverse-web/build
+coax/web/wasm.sh apps/metaverse-web/cullstream.coax apps/metaverse-web/cullstream-face.c apps/metaverse-web/build/cullstream.wasm
+coax/web/serve.sh apps/metaverse-web --static --listen 127.0.0.1:PORT
 coax/web/tool.sh coax/web/cull-check.coax http://127.0.0.1:PORT/worlds/valley-lab/cull OUT.json
 ```

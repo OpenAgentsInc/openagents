@@ -6,7 +6,7 @@
 // glade's geometry stays in its own local frame in the pack
 // (metaverse/tools/assets/character_glade_pack.coax, zone mode); this file is the one
 // place that says where that frame lies in the world. The page, the room server's
-// world, the shaders (apps/openagents-web/gpu/everglade-v1/gpu-glade.coax) and the pack tool read it.
+// world, the shaders (apps/metaverse-web/gpu/everglade-v1/gpu-glade.coax) and the pack tool read it.
 //
 // Glade local (x, z) lies at world (EZ_GX - x, EZ_GZ - z), its heights EZ_OY lower:
 // the glade's -z (the road toward its old gate) is Everglade's +z (north, to the gate).

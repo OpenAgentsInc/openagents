@@ -16,7 +16,7 @@
 #load "gemini.coax";
 #load "../sys/fs.coax";
 
-GS_IMAGE :: "apps/openagents-web/realms/everglade/hotbar/ray-of-frost-card-1x.jpg";
+GS_IMAGE :: "apps/metaverse-web/realms/everglade/hotbar/ray-of-frost-card-1x.jpg";
 
 gs_url :: (base: string, path: string, out: [] u8) -> string {
   n := json_raw(out, 0, base); n = json_raw(out, n, path);

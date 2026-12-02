@@ -1,7 +1,7 @@
 # Blog drafts
 
 Posts written for openagents.com before the site has a blog. Drafts live here,
-outside `apps/openagents-web/`, because everything in the web app is served
+outside `apps/metaverse-web/`, because everything in the web app is served
 and released with the site; a draft there would go public on the next
 release.
 
@@ -30,9 +30,9 @@ post goes out.
    numbers (for the first post, `psionic/tests/check_trace.sh`) and confirm
    that its links resolve on `main`.
 3. **Place the page.** When the site has a blog route, copy the post to
-   `apps/openagents-web/blog/<slug>/index.md`, keeping the Markdown twin
+   `apps/metaverse-web/blog/<slug>/index.md`, keeping the Markdown twin
    convention of `llms.txt`. Then:
-   - add a line to `apps/openagents-web/llms.txt`;
+   - add a line to `apps/metaverse-web/llms.txt`;
    - drop `status` and set `date` to the publication date;
    - draw the visible page in Coax, since nothing visible on the site is HTML
      (`INVARIANTS.md`).

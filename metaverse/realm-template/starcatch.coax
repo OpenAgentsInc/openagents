@@ -1,5 +1,5 @@
 // The realm template (metaverse/SKILL.md): copy this file and starcatch-face.c into
-// apps/openagents-web/, and gpu/starcatch.coax, .module and .bindings into its gpu/,
+// apps/metaverse-web/, and gpu/starcatch.coax, .module and .bindings into its gpu/,
 // under your module's name. Star
 // Catcher itself is not on the site; a fresh agent made it from the skill.
 //
@@ -10,7 +10,7 @@
 // Everything is drawn flat: gpu/starcatch.coax's bg_fs draws the sky and the
 // hill from the uniforms; the stars, the basket and the HUD text are fx
 // strokes (font.coax).
-//   coax/bin/coax test apps/openagents-web/starcatch.coax --steps 2000000000
+//   coax/bin/coax test apps/metaverse-web/starcatch.coax --steps 2000000000
 
 #load "font.coax";
 #load "../../metaverse-engine/core/loop.coax";   // the fixed steps: the Metaverse Engine's one clock (metaverse-engine/book ch001)

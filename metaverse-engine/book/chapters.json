@@ -27,15 +27,15 @@
         "metaverse/gridwalk.coax",
         "metaverse/deadgears/ecs.coax",
         "metaverse/demolish.coax",
-        "apps/openagents-web/orbitleague.coax",
-        "apps/openagents-web/stair.coax",
+        "apps/metaverse-web/orbitleague.coax",
+        "apps/metaverse-web/stair.coax",
         "metaverse/realm-template/starcatch.coax",
-        "apps/openagents-web/watchtower.coax",
+        "apps/metaverse-web/watchtower.coax",
         "metaverse/icecream/play.coax",
-        "apps/openagents-web/verse.coax",
+        "apps/metaverse-web/verse.coax",
         "everglade/world/river.coax",
         "metaverse/fairy-forest/stream.coax",
-        "apps/openagents-web/belt.coax"
+        "apps/metaverse-web/belt.coax"
       ]
     },
     {
@@ -62,10 +62,10 @@
         "cpu"
       ],
       "adopted_by": [
-        "apps/openagents-web/newland.coax",
-        "apps/openagents-web/garden.coax",
-        "apps/openagents-web/fairy.coax",
-        "apps/openagents-web/villa.coax"
+        "apps/metaverse-web/newland.coax",
+        "apps/metaverse-web/garden.coax",
+        "apps/metaverse-web/fairy.coax",
+        "apps/metaverse-web/villa.coax"
       ]
     },
     {
@@ -98,8 +98,8 @@
         "coax/web/host.js",
         "coax/web/state-defaults.coax",
         "metaverse/realm-template/starcatch-face.c",
-        "apps/openagents-web/watchtower-face.c",
-        "apps/openagents-web/verse-face.c"
+        "apps/metaverse-web/watchtower-face.c",
+        "apps/metaverse-web/verse-face.c"
       ]
     },
     {
@@ -125,11 +125,11 @@
       "adopted_by": [
         "metaverse-engine/move/player.coax",
         "metaverse/gridwalk.coax",
-        "apps/openagents-web/garden-face.c",
-        "apps/openagents-web/villa-face.c",
-        "apps/openagents-web/realm-face.c",
-        "apps/openagents-web/fairy-face.c",
-        "apps/openagents-web/deadgears.coax"
+        "apps/metaverse-web/garden-face.c",
+        "apps/metaverse-web/villa-face.c",
+        "apps/metaverse-web/realm-face.c",
+        "apps/metaverse-web/fairy-face.c",
+        "apps/metaverse-web/deadgears.coax"
       ]
     },
     {
@@ -250,11 +250,11 @@
         "metaverse-engine/physics/ground-point.coax",
         "metaverse-engine/move/player.coax",
         "metaverse/gridwalk.coax",
-        "apps/openagents-web/deadgears.coax",
-        "apps/openagents-web/garden-face.c",
-        "apps/openagents-web/fairy-face.c",
-        "apps/openagents-web/villa-face.c",
-        "apps/openagents-web/realm-face.c"
+        "apps/metaverse-web/deadgears.coax",
+        "apps/metaverse-web/garden-face.c",
+        "apps/metaverse-web/fairy-face.c",
+        "apps/metaverse-web/villa-face.c",
+        "apps/metaverse-web/realm-face.c"
       ]
     },
     {
@@ -292,11 +292,11 @@
       "adopted_by": [
         "metaverse-engine/move/player.coax",
         "metaverse/gridwalk.coax",
-        "apps/openagents-web/deadgears.coax",
-        "apps/openagents-web/garden.coax",
-        "apps/openagents-web/garden-face.c",
-        "apps/openagents-web/villa.coax",
-        "apps/openagents-web/villa-face.c"
+        "apps/metaverse-web/deadgears.coax",
+        "apps/metaverse-web/garden.coax",
+        "apps/metaverse-web/garden-face.c",
+        "apps/metaverse-web/villa.coax",
+        "apps/metaverse-web/villa-face.c"
       ]
     },
     {
@@ -397,7 +397,7 @@
       ],
       "adopted_by": [
         "metaverse/style.coax",
-        "apps/openagents-web/gpu/fixture.coax",
+        "apps/metaverse-web/gpu/fixture.coax",
         "metaverse/valley/rock.coax"
       ]
     },
@@ -426,7 +426,7 @@
       ],
       "adopted_by": [
         "metaverse/style.coax",
-        "apps/openagents-web/gpu/fixture.coax"
+        "apps/metaverse-web/gpu/fixture.coax"
       ]
     },
     {
@@ -481,23 +481,23 @@
         "metaverse-engine/world/stream-walk-presentation.coax",
         "metaverse-engine/examples/focus-a-menu.coax",
         "metaverse/hud.coax",
-        "apps/openagents-web/demos/hud/projects.coax",
-        "apps/openagents-web/demos/hud/arwes-demo.coax",
-        "apps/openagents-web/demos/hud/gpu.coax",
-        "apps/openagents-web/demos/hud/check.coax"
+        "apps/metaverse-web/demos/hud/projects.coax",
+        "apps/metaverse-web/demos/hud/arwes-demo.coax",
+        "apps/metaverse-web/demos/hud/gpu.coax",
+        "apps/metaverse-web/demos/hud/check.coax"
       ],
       "qualified_targets": [
         "cpu",
         "wasm"
       ],
       "adopted_by": [
-        "apps/openagents-web/importworld.coax",
-        "apps/openagents-web/labs/bitcoin-lab.coax",
-        "apps/openagents-web/labs/valleylab.coax",
-        "apps/openagents-web/microduck-bay.coax",
-        "apps/openagents-web/microduck.coax",
-        "apps/openagents-web/nip01.coax",
-        "apps/openagents-web/speedrunhud.coax"
+        "apps/metaverse-web/importworld.coax",
+        "apps/metaverse-web/labs/bitcoin-lab.coax",
+        "apps/metaverse-web/labs/valleylab.coax",
+        "apps/metaverse-web/microduck-bay.coax",
+        "apps/metaverse-web/microduck.coax",
+        "apps/metaverse-web/nip01.coax",
+        "apps/metaverse-web/speedrunhud.coax"
       ]
     },
     {
@@ -519,7 +519,7 @@
         "metaverse-engine/core/budget.coax",
         "metaverse-engine/core/assets.coax",
         "metaverse-engine/examples/budget-a-frame.coax",
-        "apps/openagents-web/garden.coax",
+        "apps/metaverse-web/garden.coax",
         "metaverse-engine/world/resource-cost.coax",
         "metaverse-engine/world/resource-manifest.coax",
         "metaverse-engine/world/resource-admission.coax",
@@ -581,22 +581,22 @@
         "wasm"
       ],
       "adopted_by": [
-        "apps/openagents-web/belt.coax",
-        "apps/openagents-web/builder.coax",
-        "apps/openagents-web/characters.coax",
-        "apps/openagents-web/deadgears.coax",
-        "apps/openagents-web/droprealm.coax",
-        "apps/openagents-web/fairy.coax",
-        "apps/openagents-web/fixture.coax",
-        "apps/openagents-web/garden.coax",
-        "apps/openagents-web/icecream.coax",
-        "apps/openagents-web/myrealm.coax",
-        "apps/openagents-web/newland.coax",
-        "apps/openagents-web/orbitleague.coax",
-        "apps/openagents-web/realm.coax",
-        "apps/openagents-web/stair.coax",
-        "apps/openagents-web/villa.coax",
-        "apps/openagents-web/waterlab.coax"
+        "apps/metaverse-web/belt.coax",
+        "apps/metaverse-web/builder.coax",
+        "apps/metaverse-web/characters.coax",
+        "apps/metaverse-web/deadgears.coax",
+        "apps/metaverse-web/droprealm.coax",
+        "apps/metaverse-web/fairy.coax",
+        "apps/metaverse-web/fixture.coax",
+        "apps/metaverse-web/garden.coax",
+        "apps/metaverse-web/icecream.coax",
+        "apps/metaverse-web/myrealm.coax",
+        "apps/metaverse-web/newland.coax",
+        "apps/metaverse-web/orbitleague.coax",
+        "apps/metaverse-web/realm.coax",
+        "apps/metaverse-web/stair.coax",
+        "apps/metaverse-web/villa.coax",
+        "apps/metaverse-web/waterlab.coax"
       ]
     },
     {
@@ -1210,7 +1210,7 @@
         "coax:16"
       ],
       "source": [
-        "apps/openagents-web/lockroom.coax",
+        "apps/metaverse-web/lockroom.coax",
         "metaverse-engine/net/profile.coax"
       ],
       "qualified_targets": [
@@ -1218,8 +1218,8 @@
         "wasm"
       ],
       "adopted_by": [
-        "apps/openagents-web/belt.coax",
-        "apps/openagents-web/stair.coax"
+        "apps/metaverse-web/belt.coax",
+        "apps/metaverse-web/stair.coax"
       ]
     },
     {
@@ -1246,7 +1246,7 @@
         "cpu"
       ],
       "adopted_by": [
-        "apps/openagents-web/myrealm.coax"
+        "apps/metaverse-web/myrealm.coax"
       ]
     },
     {
@@ -1273,7 +1273,7 @@
         "cpu"
       ],
       "adopted_by": [
-        "apps/openagents-web/myrealm.coax"
+        "apps/metaverse-web/myrealm.coax"
       ]
     },
     {
@@ -1321,7 +1321,7 @@
         53
       ],
       "source": [
-        "apps/openagents-web/myrealm.coax",
+        "apps/metaverse-web/myrealm.coax",
         "metaverse-engine/editor/publish.coax",
         "metaverse-engine/examples/publish-a-realm.coax"
       ],
@@ -1329,7 +1329,7 @@
         "cpu"
       ],
       "adopted_by": [
-        "apps/openagents-web/myrealm.coax"
+        "apps/metaverse-web/myrealm.coax"
       ]
     },
     {
@@ -1352,7 +1352,7 @@
         "cpu"
       ],
       "adopted_by": [
-        "apps/openagents-web/myrealm.coax"
+        "apps/metaverse-web/myrealm.coax"
       ]
     },
     {
@@ -1386,7 +1386,7 @@
         "wasm"
       ],
       "adopted_by": [
-        "apps/openagents-web/newland-face.c"
+        "apps/metaverse-web/newland-face.c"
       ]
     },
     {
@@ -1843,7 +1843,7 @@
         "wasm"
       ],
       "adopted_by": [
-        "apps/openagents-web/gpu/fivelab-fx.coax",
+        "apps/metaverse-web/gpu/fivelab-fx.coax",
         "everglade/client/class-look.coax",
         "everglade/client/gpu/everglade2-fx.coax",
         "everglade/mounts.coax",
@@ -1923,7 +1923,7 @@
         "cpu"
       ],
       "adopted_by": [
-        "apps/openagents-web/villa.coax"
+        "apps/metaverse-web/villa.coax"
       ]
     },
     {
@@ -1977,8 +1977,8 @@
         "cpu"
       ],
       "adopted_by": [
-        "apps/openagents-web/myrealm.coax",
-        "apps/openagents-web/realm.coax",
+        "apps/metaverse-web/myrealm.coax",
+        "apps/metaverse-web/realm.coax",
         "everglade/world/people.coax",
         "metaverse/fairy-forest/talk.coax"
       ]
@@ -2013,8 +2013,8 @@
         "wasm"
       ],
       "adopted_by": [
-        "apps/openagents-web/villa.coax",
-        "apps/openagents-web/garden.coax"
+        "apps/metaverse-web/villa.coax",
+        "apps/metaverse-web/garden.coax"
       ]
     },
     {
@@ -2099,8 +2099,8 @@
         "cpu"
       ],
       "adopted_by": [
-        "apps/openagents-web/garden.coax",
-        "apps/openagents-web/realm.coax"
+        "apps/metaverse-web/garden.coax",
+        "apps/metaverse-web/realm.coax"
       ]
     },
     {
@@ -2266,10 +2266,10 @@
         "wasm"
       ],
       "adopted_by": [
-        "apps/openagents-web/carriers/everglade.coax",
-        "apps/openagents-web/carriers/everglade5e.coax",
-        "apps/openagents-web/experimental-motion-native.coax",
-        "apps/openagents-web/experimental-rest-activity-native.coax",
+        "apps/metaverse-web/carriers/everglade.coax",
+        "apps/metaverse-web/carriers/everglade5e.coax",
+        "apps/metaverse-web/experimental-motion-native.coax",
+        "apps/metaverse-web/experimental-rest-activity-native.coax",
         "coax/web/room/build.sh",
         "coax/web/room/room.coax",
         "everglade/client/everglade-step.coax"

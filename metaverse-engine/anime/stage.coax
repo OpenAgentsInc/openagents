@@ -3,7 +3,7 @@
 // events and t it says who is on the stage, where, in which pose and with
 // which feeling, which effects are running and how old they are, and where
 // the camera is (its shots flown with metaverse-engine/cam/cinematic.coax). The realm
-// (apps/openagents-web/animelab.coax) draws what this says; the live voice
+// (apps/metaverse-web/animelab.coax) draws what this says; the live voice
 // path will drive the same function. The same events and t always give the
 // same stage, so a take renders the same frames every time.
 //

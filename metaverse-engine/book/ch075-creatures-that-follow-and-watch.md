@@ -441,7 +441,7 @@ would change Everglade's companion, so it is left as it is (see below).
   and memory, used by this chapter's example.
 - [metaverse-engine/move/follower.coax](../move/follower.coax): the follower and the
   fetching dog on the realm's clock, used by Hecate's Cemetery
-  ([apps/openagents-web/villa.coax](../../apps/openagents-web/villa.coax)).
+  ([apps/metaverse-web/villa.coax](../../apps/metaverse-web/villa.coax)).
 - [metaverse-engine/anim/flock.coax](../anim/flock.coax): the following flock, used by
   Everglade's bird companion (`eg-companion`) and the made-realm `flock`
   feature.

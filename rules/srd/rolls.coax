@@ -1,7 +1,7 @@
 // The SRD 5.2.1 rules' dice and damage types (docs/dnd/README.md), apart from the battle so a
 // page with no battle can roll them: the engine (engine.coax) loads this, and so do a world's
 // own hostiles (metaverse/experimental-hostiles.coax) and Hold the Stair
-// (apps/openagents-web/stair.coax). Also here: a stat block's one line (its Armor Class, Hit
+// (apps/metaverse-web/stair.coax). Also here: a stat block's one line (its Armor Class, Hit
 // Points, Dexterity save and one attack) rolled with no battle around it, which is all those
 // two need. Deterministic: the same seed and the same calls roll the same.
 //   coax/bin/coax test --library rules/srd/rolls.coax

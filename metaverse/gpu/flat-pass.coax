@@ -2,9 +2,9 @@
 // with no scene (no pack, no scene_fs), drawn as host.js draws one: bg_fs over the screen, then
 // the frame's own vertices (the strokes) through fx_vs and fx_fs, the larger of each colour
 // kept (blend max). Its frame comes from the browser's wasm (metaverse/native/wasm-run.coax: golden,
-// clock 0, the 90th frame at 320x180), its entries from apps/openagents-web/gpu/REALM.coax as
+// clock 0, the 90th frame at 320x180), its entries from apps/metaverse-web/gpu/REALM.coax as
 // `coax spirv` lowers them, and the browser draws REALM.wgsl, the module `coax wgsl` writes
-// from the same Coax (apps/openagents-web/build.sh). metaverse/gpu/pass-check.coax draws the spec
+// from the same Coax (apps/metaverse-web/build.sh). metaverse/gpu/pass-check.coax draws the spec
 // in headless Chrome and on HOST's GPU and compares, both from the Coax with its sin hashes one
 // integer hash (metaverse/gpu/int-hash.coax --page: sin of a large argument is each GPU's own); with
 // --live, from the live Coax, reported only.
@@ -28,7 +28,7 @@ FP_REALMS :: [6] string.["stair", "belt", "waterlab", "orbitleague", "verse", "n
 // The page an app draws (host.js's data-page): the galaxy is the verse app's page 1.
 fp_page :: (realm: string) -> string { return ifx realm == "verse" || realm == "newland" then "1" else "0"; }
 // A realm's traced mesh (host.js's mesh:URL, a storage buffer named mesh), "" for none.
-fp_mesh :: (realm: string) -> string { return ifx realm == "orbitleague" then "apps/openagents-web/realms/orbit-league/assets/roadster.bin" else ""; }
+fp_mesh :: (realm: string) -> string { return ifx realm == "orbitleague" then "apps/metaverse-web/realms/orbit-league/assets/roadster.bin" else ""; }
 FP_SIZE :: "320 180";
 
 tool_main :: () -> int #export_c #effects(all) {
@@ -57,8 +57,8 @@ fp_run :: (host: string, realm: string, work: string, allow: string, keep: strin
   if !fs_mkdir(dir) { tool_errln("flat-pass: cannot make a directory"); return 1; }
   // the browser's wasm, and its frame
   wasm := fs_join(work, cat(realm, ".wasm", b[7][..]), b[1][..]);
-  app := cat(cat("apps/openagents-web/", realm, b[2][..]), ".coax", b[3][..]);
-  face := cat(cat("apps/openagents-web/", realm, b[4][..]), "-face.c", b[5][..]);
+  app := cat(cat("apps/metaverse-web/", realm, b[2][..]), ".coax", b[3][..]);
+  face := cat(cat("apps/metaverse-web/", realm, b[4][..]), "-face.c", b[5][..]);
   build := [4] string.["coax/web/wasm.sh", app, face, wasm];
   home := [2] string.["coax/web/project/build-home.sh", wasm];
   if fp_step("the wasm", ifx realm == "newland" then home[..] else build[..], o[..]) < 0 { return 1; }
@@ -66,8 +66,8 @@ fp_run :: (host: string, realm: string, work: string, allow: string, keep: strin
   if fp_step("the frame", frame[..], o[..]) < 0 { return 1; }
   // the module the browser draws, and the entries lowered
   gb: [1024] u8; wb: [1024] u8;
-  gpu := cat(cat("apps/openagents-web/gpu/", realm, b[2][..]), ".coax", gb[..]);
-  wgsl := cat(cat("apps/openagents-web/", realm, b[3][..]), ".wgsl", wb[..]);
+  gpu := cat(cat("apps/metaverse-web/gpu/", realm, b[2][..]), ".coax", gb[..]);
+  wgsl := cat(cat("apps/metaverse-web/", realm, b[3][..]), ".wgsl", wb[..]);
   if int_hash {
     ih := fs_join(work, "int", b[5][..]);
     cmd := [5] string.["coax/web/tool.sh", "metaverse/gpu/int-hash.coax", ih, "--page", realm];

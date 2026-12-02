@@ -6,7 +6,7 @@
 // real one is up the road), in the VPK2 table its entries need (docs/protocol/asset-pack-v2.md).
 //   SRC=$(coax/web/tool.sh metaverse/tools/assets/registry.coax source nature "$HOME/.openagents/assets" | tail -1)
 //   coax/web/tool.sh metaverse/tools/assets/character_glade_pack.coax "$SRC" \
-//     apps/openagents-web/realms/everglade/assets/everglade-avatar.pack apps/openagents-web/realms/everglade/assets/everglade-zone.pack zone
+//     apps/metaverse-web/realms/everglade/assets/everglade-avatar.pack apps/metaverse-web/realms/everglade/assets/everglade-zone.pack zone
 // tool.sh: release
 // tool.sh: stack-gib 8
 #import "Basic";

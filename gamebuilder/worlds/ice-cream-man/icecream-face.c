@@ -1,6 +1,6 @@
 /* Firm reason: 1 (scalar browser ABI; Ice Cream Man is Coax). */
 // Ice Cream Man's standalone gamebuilder.org C face for coax/web/host.js:
-// scalar Wasm exports over apps/openagents-web/icecream.coax (the HUD) and
+// scalar Wasm exports over apps/metaverse-web/icecream.coax (the HUD) and
 // metaverse/icecream/scene.coax (the seeded house, rules, AI, and meshes).
 // Omits openagents.com-only analytics/realm-edit HTTP calls so gamebuilder.org
 // runs cleanly with zero external API errors, and maps the menu's "/worlds"

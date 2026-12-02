@@ -18,8 +18,8 @@ policy changed, so prior mutation receipts are reused instead of introducing
 a blanket integration mutation gate.
 
 ```
-coax/bin/coax test apps/openagents-web/everglade5e-room-rules.coax --library --only 'the horde acts apart'
-coax/bin/coax test apps/openagents-web/everglade5e-room-rules.coax --library
+coax/bin/coax test apps/metaverse-web/everglade5e-room-rules.coax --library --only 'the horde acts apart'
+coax/bin/coax test apps/metaverse-web/everglade5e-room-rules.coax --library
 ```
 
 Passing this suite does not prove all SRD rules or complete #13046 world

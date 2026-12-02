@@ -22,8 +22,8 @@ tool_main :: () -> int #export_c #effects(all) {
   a: [1] Args;
   if !args_load(a[..]) || args_count(a[..]) != 2 { tool_errln("usage: pack-files SLUG OUT"); return 2; }
   rj: [1048576] u8;
-  rn := fs_read("apps/openagents-web/realms.json", rj[..]);
-  if rn <= 0 { tool_errln("pack-files: run it from the repository's root (no apps/openagents-web/realms.json)"); return 2; }
+  rn := fs_read("apps/metaverse-web/realms.json", rj[..]);
+  if rn <= 0 { tool_errln("pack-files: run it from the repository's root (no apps/metaverse-web/realms.json)"); return 2; }
   list := pf_assets(cast(string) rj[0..<rn], args_at(a[..], 0));
   if list.count == 0 { tool_err("pack-files: realms.json lists no assets for "); tool_errln(args_at(a[..], 0)); return 2; }
   // the files, in the pack's order
@@ -51,13 +51,13 @@ tool_main :: () -> int #export_c #effects(all) {
   return 0;
 }
 
-// The pack of these files (URLs under apps/openagents-web) in out: its bytes, or -1.
+// The pack of these files (URLs under apps/metaverse-web) in out: its bytes, or -1.
 pf_pack :: (urls: [] string, kinds: [] int, out: [] u8) -> int {
   table := 32; data := table + 48 * urls.count;
   at := data;
   for e: 0..<urls.count {
     pb: [1024] u8;
-    path := pf_cat("apps/openagents-web", urls[e], pb[..]);
+    path := pf_cat("apps/metaverse-web", urls[e], pb[..]);
     at = (at + 3) / 4 * 4;
     got := ifx at < out.count then fs_read(path, out[at..<out.count]) else -1;
     if got < 0 { tool_err("pack-files: cannot read "); tool_errln(path); return -1; }

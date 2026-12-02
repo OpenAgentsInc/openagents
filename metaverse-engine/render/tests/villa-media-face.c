@@ -1,6 +1,6 @@
 // Test-only seed bridge. Every lifecycle/input/frame/media export above it
 // is the actual production Villa face, included without modification.
-#include "../../../apps/openagents-web/villa-face.c"
+#include "../../../apps/metaverse-web/villa-face.c"
 EXPORT("coaxial_render_fixture") void coaxial_render_fixture(uint32_t state) {
   start(state);render_fixture_seed(at(state));
 }

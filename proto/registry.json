@@ -265,10 +265,10 @@
         "metaverse/microduck/microduck-files.coax",
         "coax/web/host.js",
         "metaverse-engine/host/apple/PageHost.m",
-        "apps/openagents-web/microduck-face.c"
+        "apps/metaverse-web/microduck-face.c"
       ],
       "tests": [
-        "apps/openagents-web/microduck-checks.coax"
+        "apps/metaverse-web/microduck-checks.coax"
       ],
       "note": "Consented bounded opaque document open/share over existing action/inbox; no account or hardware authority."
     },
@@ -298,8 +298,8 @@
       "step": "new",
       "files": [
         "metaverse/microduck/microduck-lab.coax",
-        "apps/openagents-web/microduck.coax",
-        "apps/openagents-web/microduck-face.c"
+        "apps/metaverse-web/microduck.coax",
+        "apps/metaverse-web/microduck-face.c"
       ],
       "tests": [
         "psionic/tests/servo_run_oracle.py",
@@ -347,8 +347,8 @@
       "step": "new",
       "files": [
         "metaverse/microduck/microduck-lab.coax",
-        "apps/openagents-web/microduck.coax",
-        "apps/openagents-web/microduck-face.c",
+        "apps/metaverse-web/microduck.coax",
+        "apps/metaverse-web/microduck-face.c",
         "metaverse-engine/host/apple/PageHost.m",
         "coax/web/host.js"
       ],
@@ -410,10 +410,10 @@
       "files": [
         "coax/web/host.js",
         "metaverse-engine/host/apple/PageHost.m",
-        "apps/openagents-web/microduck-face.c",
+        "apps/metaverse-web/microduck-face.c",
         "metaverse-engine/host/apple/PageHost.m",
         "coax/web/host.js",
-        "apps/openagents-web/view-menu.coax"
+        "apps/metaverse-web/view-menu.coax"
       ],
       "tests": [
         "metaverse-engine/ui/menu-wire.coax"
@@ -1337,7 +1337,7 @@
         "everglade/server/tick.coax",
         "coax/web/room/room-blocks.coax"
       ],
-      "check": "coax/web/tool.sh apps/openagents-web/everglade-wire-profile.coax proto/verse/everglade-session-v7.json",
+      "check": "coax/web/tool.sh apps/metaverse-web/everglade-wire-profile.coax proto/verse/everglade-session-v7.json",
       "step": "S1",
       "note": "Everglade's session text frames, hand-packed (30 Hz). Page and room load the same codec file; since E3b (#13364) that holds e xp, e level, e rc, e wm, e mend, e pburn, e pgone, g, v, w, L, V, X and the K reader too."
     },
@@ -1360,7 +1360,7 @@
       "owner": "room-session",
       "schema": "proto/verse/everglade-link-input-v1.json",
       "codec": "everglade/shared/everglade-link-wire.coax",
-      "check": "coax/web/tool.sh apps/openagents-web/everglade-link-profile.coax proto/verse/everglade-link-input-v1.json",
+      "check": "coax/web/tool.sh apps/metaverse-web/everglade-link-profile.coax proto/verse/everglade-link-input-v1.json",
       "step": "E1",
       "note": "Everglade's additive J1 mounted-joust input frame (#13244). Page and room load the same codec file."
     },
@@ -1518,7 +1518,7 @@
       "files": [
         "everglade/server/arrows.coax",
         "everglade/client/range.coax",
-        "apps/openagents-web/range-pane.coax",
+        "apps/metaverse-web/range-pane.coax",
         "coax/web/room/room-items.coax"
       ],
       "check": "coax/web/tool.sh coax/web/room/range-profile.coax proto/verse/everglade2-range-v1.json",
@@ -1537,7 +1537,7 @@
       "files": [
         "metaverse/tools/assets/dragon_frames.coax",
         "everglade/client/ride-view.coax",
-        "apps/openagents-web/everglade2-face.c"
+        "apps/metaverse-web/everglade2-face.c"
       ],
       "check": "coax/web/tool.sh metaverse/tools/assets/dragon_frames.coax --profile proto/verse/everglade2-dragon-frames-v1.json",
       "step": "E2",
@@ -1558,7 +1558,7 @@
       "tests": [
         "coax/web/room/relay-profile.coax"
       ],
-      "note": "The relay room's own frames (#13245): y SEAT N T [G], j SEAT, l SEAT, m SEAT TEXT, the clock ping t MS and its pong t MS T. The room (coax/web/room/room-relay.coax) writes them with this file and every page in a relay room reads them with it: everglade/client/net.coax, apps/openagents-web/old/v1/everglade-net.coax, lockroom.coax and oneshot.coax; docs/protocol/room-relay-v2.md. The rooms list JSON (rm_rooms) is not in it."
+      "note": "The relay room's own frames (#13245): y SEAT N T [G], j SEAT, l SEAT, m SEAT TEXT, the clock ping t MS and its pong t MS T. The room (coax/web/room/room-relay.coax) writes them with this file and every page in a relay room reads them with it: everglade/client/net.coax, apps/metaverse-web/old/v1/everglade-net.coax, lockroom.coax and oneshot.coax; docs/protocol/room-relay-v2.md. The rooms list JSON (rm_rooms) is not in it."
     },
     {
       "id": "everglade2-combat-v2",
@@ -1651,7 +1651,7 @@
       "owner": "room-session",
       "schema": "proto/verse/orbit-session-v2.json",
       "codec": "metaverse-engine/net/orbit-session.coax",
-      "check": "coax/web/tool.sh apps/openagents-web/orbitleague/orbit-wire-profile.coax proto/verse/orbit-session-v2.json",
+      "check": "coax/web/tool.sh apps/metaverse-web/orbitleague/orbit-wire-profile.coax proto/verse/orbit-session-v2.json",
       "step": "S1",
       "note": "Orbit League's session frames."
     },
@@ -2956,9 +2956,9 @@
       "check": "coax/web/tool.sh metaverse-engine/tools/crew-character-profile.coax proto/aethyr/crew-character-v1.json",
       "step": "new",
       "files": [
-        "apps/openagents-web/crew.coax",
-        "apps/openagents-web/crew-pane.coax",
-        "apps/openagents-web/crew/crew-show.coax"
+        "apps/metaverse-web/crew.coax",
+        "apps/metaverse-web/crew-pane.coax",
+        "apps/metaverse-web/crew/crew-show.coax"
       ],
       "tests": [
         "proto/aethyr/crew-character-v1.json",
@@ -3268,7 +3268,7 @@
       "sql": [
         "coax/web/api/migrations/0157_npc_ask_keyed.sql"
       ],
-      "note": "The NPC ask, POST /api/playtest/npc/ask, and its answer (#13261). wire.coax writes and reads both; Everglade (everglade/world/people.coax), Fairy Forest (metaverse/fairy-forest/talk.coax), the Haunted House (apps/openagents-web/realm.coax) and made realms (apps/openagents-web/myrealm.coax) call it. A hand codec: history is written even when empty and a control byte is written as a space. test_npc.py posts every fixture to the API and gets its status."
+      "note": "The NPC ask, POST /api/playtest/npc/ask, and its answer (#13261). wire.coax writes and reads both; Everglade (everglade/world/people.coax), Fairy Forest (metaverse/fairy-forest/talk.coax), the Haunted House (apps/metaverse-web/realm.coax) and made realms (apps/metaverse-web/myrealm.coax) call it. A hand codec: history is written even when empty and a control byte is written as a space. test_npc.py posts every fixture to the API and gets its status."
     },
     {
       "id": "npc-ask-v1",
@@ -3310,10 +3310,10 @@
       "owner": "engine",
       "schema": "proto/verse/realm-save-aesv-v1.json",
       "codec": "metaverse-engine/state/save.coax",
-      "check": "coax/web/tool.sh apps/openagents-web/save-profile.coax proto/verse/realm-save-aesv-v1.json",
+      "check": "coax/web/tool.sh apps/metaverse-web/save-profile.coax proto/verse/realm-save-aesv-v1.json",
       "step": "E10",
       "tests": [
-        "apps/openagents-web/save-profile.coax",
+        "apps/metaverse-web/save-profile.coax",
         "coax/web/api/test_player.py"
       ],
       "note": "A realm's save (docs/protocol/realm-save-aesv-v1.md): the AESV container with its CRC-32, kept in IndexedDB and in verse.progress; the browser's record of two saves (verse-save 1); and the body that posts a save. save.coax packs and opens it for every realm page. The API checks a posted container in C (player.c container_ok: magic, version, layer, CRC-32); test_player.py posts every golden and malformed container to /api/playtest/progress and gets what the profile's \"server\" says."
@@ -3341,7 +3341,7 @@
       "step": "E6",
       "files": [
         "proto/verse/realm-document-v1.json",
-        "apps/openagents-web/myrealm.coax",
+        "apps/metaverse-web/myrealm.coax",
         "apps/openagents-cli/realm.coax"
       ],
       "tests": [
@@ -3369,7 +3369,7 @@
       "files": [
         "proto/verse/realm-document-v1.json",
         "metaverse-engine/editor/doc.coax",
-        "apps/openagents-web/myrealm.coax",
+        "apps/metaverse-web/myrealm.coax",
         "apps/openagents-cli/realm.coax"
       ],
       "tests": [
@@ -3394,7 +3394,7 @@
       "files": [
         "proto/verse/realm-record-v1.json",
         "apps/openagents-cli/realm.coax",
-        "apps/openagents-web/myrealm.coax"
+        "apps/metaverse-web/myrealm.coax"
       ],
       "tests": [
         "proto/verse/realm-record-v1.json",
@@ -3437,8 +3437,8 @@
       "step": "E11",
       "files": [
         "proto/verse/realm-made-v1.json",
-        "apps/openagents-web/builder.coax",
-        "apps/openagents-web/myrealm.coax",
+        "apps/metaverse-web/builder.coax",
+        "apps/metaverse-web/myrealm.coax",
         "apps/openagents-cli/realm.coax"
       ],
       "tests": [
@@ -3446,7 +3446,7 @@
         "metaverse-engine/editor/made-goldens.coax",
         "coax/web/api/tests/realm_record_checks.coax"
       ],
-      "note": "A realm made or forked (#13250, E11 part 3; profile verse-doc): the answer of POST /api/playtest/realms and POST .../<slug>/fork as JSON (MadeReply: SQL's object and the page realms.c adds) and as ?as=lines text (written by coax/web/api/realm-wire.coax), and a fork's body (ForkRequest). made.coax reads both answers and writes the body; the builder (MAKE IT), My Realm (FORK) and the CLI (realm new, realm fork) call it. The fixture is a made realm's forks, held through the codec by made-goldens.coax, which also reads realm-wire.coax's lines goldens, and through the routes by realm_record_checks.coax. Since part 4 it also holds a built-in realm's fork pane: fork info's lines (GET .../<slug>/fork), a fork's publish (ForkPublishRequest, ForkPublishReply) and a built-in fork with its rules; Everglade's pane (apps/openagents-web/old/v1/everglade-fork.coax) builds and reads all of them through made.coax."
+      "note": "A realm made or forked (#13250, E11 part 3; profile verse-doc): the answer of POST /api/playtest/realms and POST .../<slug>/fork as JSON (MadeReply: SQL's object and the page realms.c adds) and as ?as=lines text (written by coax/web/api/realm-wire.coax), and a fork's body (ForkRequest). made.coax reads both answers and writes the body; the builder (MAKE IT), My Realm (FORK) and the CLI (realm new, realm fork) call it. The fixture is a made realm's forks, held through the codec by made-goldens.coax, which also reads realm-wire.coax's lines goldens, and through the routes by realm_record_checks.coax. Since part 4 it also holds a built-in realm's fork pane: fork info's lines (GET .../<slug>/fork), a fork's publish (ForkPublishRequest, ForkPublishReply) and a built-in fork with its rules; Everglade's pane (apps/metaverse-web/old/v1/everglade-fork.coax) builds and reads all of them through made.coax."
     },
     {
       "id": "realm-spec-v1",
@@ -3457,8 +3457,8 @@
       "check": "coax/web/tool.sh metaverse-engine/editor/spec-goldens.coax proto/verse/realm-spec-v1.json",
       "step": "E11",
       "files": [
-        "apps/openagents-web/myrealm.coax",
-        "apps/openagents-web/myrealm/myrealm-site.coax",
+        "apps/metaverse-web/myrealm.coax",
+        "apps/metaverse-web/myrealm/myrealm-site.coax",
         "metaverse/edit/edit.coax",
         "apps/openagents-cli/commands.coax",
         "apps/openagents-cli/realm.coax",
@@ -3482,7 +3482,7 @@
       "step": "E11",
       "files": [
         "proto/openagents/verse/doc/v1alpha1/builder.proto",
-        "apps/openagents-web/builder.coax",
+        "apps/metaverse-web/builder.coax",
         "apps/openagents-cli/commands.coax",
         "apps/openagents-cli/realm.coax"
       ],
@@ -3504,7 +3504,7 @@
       "files": [
         "proto/verse/realm-edits-v1.json",
         "metaverse/edit/edit.coax",
-        "apps/openagents-web/myrealm.coax",
+        "apps/metaverse-web/myrealm.coax",
         "apps/openagents-cli/realm.coax"
       ],
       "tests": [
@@ -3525,7 +3525,7 @@
       "files": [
         "metaverse-engine/editor/listed.coax",
         "metaverse/edit/edit.coax",
-        "apps/openagents-web/og.coax",
+        "apps/metaverse-web/og.coax",
         "metaverse/edit/realm-page.coax"
       ],
       "tests": [
@@ -3534,7 +3534,7 @@
         "coax/web/api/tests/realm_record_checks.coax",
         "coax/web/api/test_realm_builder.py"
       ],
-      "note": "A realm's other text answers (#13250, E11 part 8), written in SQL: the feature list (GET .../asks), what an ask, a revision and a dropped document answer, the edit panes (lore, quests), the proposals, the listed realms (GET /realms/listed), the made realms' rows for /og (GET /realms/made) and the card's want. lists.coax reads the asks, the panes and the proposals for the realm edit layer (which read them itself before); listed.coax (moved from apps/openagents-web/realms-listed.coax, its rules unchanged) reads the listed answer for the list page, and its listed_field reads a row's fields for the /og page's made rows; a board's rows are spec.coax's. The CLI prints these lists as they come and reads nothing from them. The fixture holds each as the server answers it; the ask's and the revision's answers need the planner's model and are made by test_realm_builder.py. Not on a codec: the card's want (\"want\" or \"no\") is read by coax/web/card.js, browser glue that then takes the picture and posts a JPEG. coax/web/card.js compares the card's want with the one word \"want\" in the browser: host glue, not a second parser; the word is pinned here."
+      "note": "A realm's other text answers (#13250, E11 part 8), written in SQL: the feature list (GET .../asks), what an ask, a revision and a dropped document answer, the edit panes (lore, quests), the proposals, the listed realms (GET /realms/listed), the made realms' rows for /og (GET /realms/made) and the card's want. lists.coax reads the asks, the panes and the proposals for the realm edit layer (which read them itself before); listed.coax (moved from apps/metaverse-web/realms-listed.coax, its rules unchanged) reads the listed answer for the list page, and its listed_field reads a row's fields for the /og page's made rows; a board's rows are spec.coax's. The CLI prints these lists as they come and reads nothing from them. The fixture holds each as the server answers it; the ask's and the revision's answers need the planner's model and are made by test_realm_builder.py. Not on a codec: the card's want (\"want\" or \"no\") is read by coax/web/card.js, browser glue that then takes the picture and posts a JPEG. coax/web/card.js compares the card's want with the one word \"want\" in the browser: host glue, not a second parser; the word is pinned here."
     },
     {
       "id": "engine-pin-manifest-v1",
@@ -3747,7 +3747,7 @@
       "files": [
         "coax/web/room/room-relay.coax"
       ],
-      "note": "GET /api/playtest/rooms/SLUG's answer. A room server writes it through the codec (rm_rooms) and the page reads join and with_full through it (apps/openagents-web/old/v1/everglade-join.coax); the API builds the same members in SQL (verse.room_list). The fixture holds a --dev room's answers and the API's: the profile writes the room's again for the same bytes and reads both, and routes-goldens.coax holds both to RoomsList (#13250)."
+      "note": "GET /api/playtest/rooms/SLUG's answer. A room server writes it through the codec (rm_rooms) and the page reads join and with_full through it (apps/metaverse-web/old/v1/everglade-join.coax); the API builds the same members in SQL (verse.room_list). The fixture holds a --dev room's answers and the API's: the profile writes the room's again for the same bytes and reads both, and routes-goldens.coax holds both to RoomsList (#13250)."
     },
     {
       "id": "dev-api-stand-in-v1",
@@ -4073,7 +4073,7 @@
         "metaverse-engine/anim/direction.coax",
         "apps/openagents-cli/labs-anim-direct.coax",
         "metaverse/animlab/direct.coax",
-        "apps/openagents-web/labs/animationlab-face.c"
+        "apps/metaverse-web/labs/animationlab-face.c"
       ],
       "tests": [
         "coax/web/api/anime-director-profile.coax",
@@ -5581,7 +5581,7 @@
       "step": "unaudited",
       "tests": [
         "apps/openagents-cli/project-review.coax",
-        "apps/openagents-web/.dev/nostr/test.py",
+        "apps/metaverse-web/.dev/nostr/test.py",
         "tools/coax-nostr/ecdh-owned-guards/",
         "tools/coax-nostr/ecdh-owned/build.py",
         "tools/coax-nostr/ecdh-public-guards/",
@@ -6358,7 +6358,7 @@
       "files": [
         "metaverse-engine/host/apple/PageHost.m",
         "metaverse/microduck/microduck-files.coax",
-        "apps/openagents-web/microduck.coax"
+        "apps/metaverse-web/microduck.coax"
       ],
       "tests": [],
       "note": "Native-width calls with the browser byte storage exact 16-byte little-endian reply envelope."

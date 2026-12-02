@@ -13,7 +13,7 @@ OpenAgents now has private/team **Teams** and **Projects** wired into `web/` (Co
 
 1. **An `OpenAgents` Public Team (`slug: "openagents"`, `visibility: "public"`)** where OpenAgents' open-source initiatives live, readable by anyone on the internet without signing in, while keeping write/execution controls restricted to team members.
 2. **A Public Follow-Along Project for Psionic Ergo 1.1T Support (`psionic-ergo`)** under that team, so anyone can follow along as we integrate Amazon Ergo (1.1T total / 55B active MoE, 1M context) into Psionic — seeing the milestone tree, open GitHub issues, live code/PRs, parity benchmarks, and **curated agent runs** as work happens.
-3. **A Modernized Project Tree & 3D Graph Explorer** inspired by our earlier Coax website (`apps/openagents-web/projects.coax` and `graph.coax`), giving visitors a spatial overview of all public projects, sub-projects, milestones, and cross-project dependencies, alongside a clean list view and agent-readable `index.md` mirrors.
+3. **A Modernized Project Tree & 3D Graph Explorer** inspired by our earlier Coax website (`apps/metaverse-web/projects.coax` and `graph.coax`), giving visitors a spatial overview of all public projects, sub-projects, milestones, and cross-project dependencies, alongside a clean list view and agent-readable `index.md` mirrors.
 4. **Safe External Contribution Paths** so visitors can follow progress and contribute (via GitHub issues/PRs, and optionally signed-in read-only comments/proposals) without ever gaining team workspace mutation, secret access, or compute spend permissions.
 
 ---
@@ -33,7 +33,7 @@ OpenAgents now has private/team **Teams** and **Projects** wired into `web/` (Co
 
 ### 2.2 What to Bring Forward from the Previous Coax Website
 
-Our previous Coax public projects system (`apps/openagents-web/projects.coax`, `graph.coax`, `project-intro.coax`, `projects/index.md`, `projects/psionic/`, `docs/projects/new-project.md`) nailed several things we should preserve and adapt:
+Our previous Coax public projects system (`apps/metaverse-web/projects.coax`, `graph.coax`, `project-intro.coax`, `projects/index.md`, `projects/psionic/`, `docs/projects/new-project.md`) nailed several things we should preserve and adapt:
 
 1. **Interactive 3D Project Graph (`graph.coax`):** A WebGL/GPU node-and-edge graph (up to 1,024 nodes) showing projects, milestones, and cross-project links with live pulsing activity along edges whenever commits, issues, or agent runs fire.
 2. **Structured Work Tree (`work/*.json`):** Initiatives -> Milestones -> Tasks with explicit acceptance checks, affected files, sizes, `blocked_by`, and cross-project `needs: ["pylon:..."]` links so visitors see both *what is next* and *what is waiting on another project*.
@@ -143,7 +143,7 @@ Update `web/src/server/chatAuthGuard.ts` and the client router so the following 
 
 ### 5.2 The 3D Project Tree & Graph View (Modernized from `graph.coax`)
 
-Inspired by `apps/openagents-web/graph.coax` and `projects.coax`:
+Inspired by `apps/metaverse-web/graph.coax` and `projects.coax`:
 
 - **Canvas / WebGL 3D Graph:**
   - **Root node:** `OpenAgents` team.
@@ -224,7 +224,7 @@ Once the public team/project plumbing is in place, seed the flagship project wit
 - Publish the initial Psionic Ergo Milestone A & B design, Coax kernel, pipeline transport, and parity runs as the first live entries.
 
 ### Phase 3: 3D Project Tree Graph & Contributor Loop
-- Build the interactive 3D Project Tree & Dependency Graph at `/projects` and `/openagents` (adapting the visual language and pulse mechanics of `apps/openagents-web/graph.coax`) with 2D tree fallback.
+- Build the interactive 3D Project Tree & Dependency Graph at `/projects` and `/openagents` (adapting the visual language and pulse mechanics of `apps/metaverse-web/graph.coax`) with 2D tree fallback.
 - Add RSS / JSON Feed (`/openagents/psionic-ergo/feed.xml`) and optional email/Nostr follow notifications.
 - Add signed-in external contributor flows (bookmark/follow project, link external GitHub PRs, submit read-only proposals/comments moderated by team members).
 

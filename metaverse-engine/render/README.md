@@ -61,7 +61,7 @@ shader emission and actual host observations.
 in soft bands, soft shadows, aerial haze, painterly grass and a sky of big
 clouds, over materials painted from each surface's own metres. Any world built
 from [the architecture kit](../arch/README.md) can draw with it.
-[Painted Village](../../apps/openagents-web/painted.coax) is the first.
+[Painted Village](../../apps/metaverse-web/painted.coax) is the first.
 
 To use it in a world:
 
@@ -137,7 +137,7 @@ all source inputs before and after emission. It reuses a package only when its
 compiler, sources, catalog admission and every product hash match. It replaces
 the manifest atomically after all products succeed.
 
-The app build writes packages to `apps/openagents-web/build/render/<profile>/`.
+The app build writes packages to `apps/metaverse-web/build/render/<profile>/`.
 Realm pages name them with `data-render` and the compiled catalog index in
 `data-render-profile`. The generator transports `page-render.coax`'s Coax-owned
 adoption decision; `build.coax --profile-table` still exposes the compiled
@@ -329,8 +329,8 @@ does not qualify the other target or the complete playable route.
 
 | Grid subsystem | Current implementation and public boundary | Still to migrate |
 | --- | --- | --- |
-| Browser frame and passes | `apps/openagents-web/newland.coax` → `newland-face.c` exports `coaxial_frame`, vertex/uniform extents. `coax/web/host.js` uploads and draws background/strokes; `metaverse/gpu/flat-pass.coax` describes its recorded Vulkan/browser comparison. | Shared `Render*` plans and browser adapter exist in this continuation; the complete current-source playable route remains to be qualified. |
-| Browser material/light | `apps/openagents-web/gpu/newland.coax`, `.bindings`, `.module`: group0 uniform28vec4s, sans atlas and sampler, generated WGSL. | Shared binding, atlas, sampler and shader-layout admission exist in `Render*`; retain their exact profile and source qualification boundaries. |
+| Browser frame and passes | `apps/metaverse-web/newland.coax` → `newland-face.c` exports `coaxial_frame`, vertex/uniform extents. `coax/web/host.js` uploads and draws background/strokes; `metaverse/gpu/flat-pass.coax` describes its recorded Vulkan/browser comparison. | Shared `Render*` plans and browser adapter exist in this continuation; the complete current-source playable route remains to be qualified. |
+| Browser material/light | `apps/metaverse-web/gpu/newland.coax`, `.bindings`, `.module`: group0 uniform28vec4s, sans atlas and sampler, generated WGSL. | Shared binding, atlas, sampler and shader-layout admission exist in `Render*`; retain their exact profile and source qualification boundaries. |
 | Native line/material/light | `metaverse/grid.coax`, `metaverse/home.coax`, `metaverse/light.coax`; `metaverse/platform/host.c` receives line/dot/slot packets; `HomeRenderer.swift` owns Metal scene/bloom/composite passes. | Shared GPU resource registry and pass submission, including refusal/cleanup after real allocation failures. |
 | Figures | Native `metaverse/cast.coax` admits `Cast.bin`, poses and collision palettes; `HomeRenderer.swift` allocates buffers/textures. Browser `metaverse-engine/anim/figure.coax` supplies checked rounded-bone figures through `newland.coax`. | One admitted figure/material/binding interface; preserve interpolated feet and existing cast/figure data. |
 | HUD | `metaverse/hud.coax`, `metaverse-engine/ui/hud-frame.coax`; reusable `metaverse-engine/ui/{hud,draw}.coax` and the recorded HUD laboratory already exist. | Integrate those components; do not replace them with a second HUD implementation. |

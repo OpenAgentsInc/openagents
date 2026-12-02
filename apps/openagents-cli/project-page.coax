@@ -3,23 +3,23 @@
 // Markdown, the /projects list, and the table of every project with a page.
 //
 //   openagents project snapshot [--project SLUG] [--relay URL] [--if-older MINUTES]
-//       apps/openagents-web/projects/SLUG/work.coax   the tables project.coax draws
-//       apps/openagents-web/projects/SLUG/index.md    the same, for agents
-//       apps/openagents-web/projects/SLUG/index.html  its hidden <main>, between the snapshot markers
+//       apps/metaverse-web/projects/SLUG/work.coax   the tables project.coax draws
+//       apps/metaverse-web/projects/SLUG/index.md    the same, for agents
+//       apps/metaverse-web/projects/SLUG/index.html  its hidden <main>, between the snapshot markers
 //   openagents project index [--relay URL] [--if-older MINUTES]
-//       apps/openagents-web/projects/list.coax and projects/index.md: every
+//       apps/metaverse-web/projects/list.coax and projects/index.md: every
 //       project on the relay (kind 30621), public and unlisted
 //   openagents project bake [--list]
-//       apps/openagents-web/projects/baked.coax and each SLUG/commits.coax
+//       apps/metaverse-web/projects/baked.coax and each SLUG/commits.coax
 //
 // Nothing here signs or uses a key: it reads public events only, and every
 // event the relay client hands back is verified (relay.coax). The tables come
-// from the page's own fold (apps/openagents-web/project-fold.coax
+// from the page's own fold (apps/metaverse-web/project-fold.coax
 // write_tables) and links (project-links.coax write_links), so the baked first
 // paint and the live page are one fold. A relay that can't be read keeps the
 // last snapshot. These replace coax/web/project/snapshot.ts, list.ts and
 // baked.ts, byte for byte (docs/verification/2026-11-01-project-page-coax.md).
-#load "../openagents-web/project-links.coax";
+#load "../metaverse-web/project-links.coax";
 
 // ---- a big text being written ---------------------------------------------------
 
@@ -468,7 +468,7 @@ pg_snapshot :: (p: [] Proj, a: [] Args, r: [] Rep) -> int {
   // the editorial intro lives with its Coax renderer, outside the signed relay data
   ib: [2048] u8; isrc: [65536] u8; iv: [8192] u8; bk: [2048] u8; chl: [2048] u8; ik: [256] u8;
   intro := ""; book := ""; changelog := "";
-  isn := fs_read(fs_join(pj_root(p), "apps/openagents-web/project-intro.coax", ib[..]), isrc[..]);
+  isn := fs_read(fs_join(pj_root(p), "apps/metaverse-web/project-intro.coax", ib[..]), isrc[..]);
   if isn > 0 && slug == "coax" {
     src := cast(string) isrc[0..<isn];
     if pg_constant(src, "COAX_PROJECT_KEY", ik[..]) == pk {
@@ -728,7 +728,7 @@ project_index :: (a: [] Args, r: [] Rep) -> int {
   if url == "" { return fail(r, EXIT_USAGE, "--relay is a ws:// or wss:// URL"); }
   p[0].relay_n = copy(url, p[0].relay[..]);
   sb: [2048] u8; ob: [2048] u8;
-  site := fs_join(pj_root(p[..]), "apps/openagents-web/projects", sb[..]);
+  site := fs_join(pj_root(p[..]), "apps/metaverse-web/projects", sb[..]);
   out := fs_join(site, "list.coax", ob[..]);
   if pg_fresh(out, pg_minutes(a)) { return EXIT_OK; }
   l_: [1] PgList; l := l_[..];
@@ -1023,7 +1023,7 @@ project_bake :: (a: [] Args, r: [] Rep) -> int {
   p: [1] Proj;
   if !pj_find_root(p[..]) { return fail(r, EXIT_USAGE, "run this inside the openagents checkout"); }
   sb: [2048] u8;
-  site := fs_join(pj_root(p[..]), "apps/openagents-web/projects", sb[..]);
+  site := fs_join(pj_root(p[..]), "apps/metaverse-web/projects", sb[..]);
   list: [1] PgSite;
   if !pg_site(site, list[..]) { return fail(r, EXIT_FAIL, "bake: can't read the project folders"); }
   if args_has(a, "--list") {

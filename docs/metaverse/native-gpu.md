@@ -48,7 +48,7 @@ so they never disturb a session someone is using.
 | **G3** | The realm contract on Vulkan: the WebGPU half of `host.js` in C (vertex and uniform buffers, textures, asset packs, frame pacing, input, audio) | Star Catcher runs native with its light (`metaverse/kms/starcatch-light.coax`) on the GPU |
 | **G4** | What shaders need from the language: vector types or a checked vector library, texture sampling, and declared GPU resources (spec section 15 already plans "shared GPU resource declarations") | Spec and checker updated; each new form has `#test` checks and a refusal for what it doesn't accept |
 | **G5** | Everglade: `everglade.wgsl` and `everglade-fx.wgsl` rewritten as Coax procedures, pass by pass | Each pass matches headless-Chrome golden frames of the web build within a stated tolerance; Everglade runs native at 60 fps on the 4080 |
-| **G6** | One shader source: Coax also emits WGSL (retiring `coax/web/wgsl.py`), so the web build draws from the same Coax; then the other realms move | No hand-written WGSL left in `apps/openagents-web/` |
+| **G6** | One shader source: Coax also emits WGSL (retiring `coax/web/wgsl.py`), so the web build draws from the same Coax; then the other realms move | No hand-written WGSL left in `apps/metaverse-web/` |
 
 The Mac desktop app follows the same host contract over Metal; `coax metal`
 already emits the shading for the iPhone. Windows comes after, over Vulkan.
@@ -115,7 +115,7 @@ the checker) and grows the lowering:
   frame of the web build: the same pack, page facts, clock and golden mode,
   and the same frame through `metaverse/native` (realm-host), so both draw the
   same scene. `coax/web/wgsl-coax.coax` translates the WGSL to Coax
-  (`apps/openagents-web/gpu/everglade-v1/gpu.coax`, `gpu-fx.coax`; `metaverse-engine/gpu/wgsl.coax` is
+  (`apps/metaverse-web/gpu/everglade-v1/gpu.coax`, `gpu-fx.coax`; `metaverse-engine/gpu/wgsl.coax` is
   WGSL's vocabulary). Since G6 both are the source, and the web build's
   `everglade.wgsl` and `everglade-fx.wgsl` are written from them. `metaverse/gpu/everglade-pass.coax
   HOST PASS` checks a pass. The live shaders hash with
@@ -148,7 +148,7 @@ the checker) and grows the lowering:
 
 Every phase and native feature is a task in the Metaverse project
 (https://openagents.com/projects/verse), seeded from
-`apps/openagents-web/projects/verse/work/native-gpu.json`.
+`apps/metaverse-web/projects/verse/work/native-gpu.json`.
 
 ## Status
 
@@ -156,7 +156,7 @@ Every phase and native feature is a task in the Metaverse project
 each passed their exit check: all 16 realms in realms.json, and the
 fixture's painterly style, run natively on the 4080 with every 90th frame
 identical to vk-passes. Travel works from the galaxy. Every .wgsl in
-apps/openagents-web is `coax wgsl` output. The release's after-check passed
+apps/metaverse-web is `coax wgsl` output. The release's after-check passed
 every golden and Everglade at 60 FPS. What remains is the owner's
 play-through on the 4080's screen (NEEDS_OWNER.md), after which the
 Chromium kiosk can be retired. The Mac app over Metal and the later GPU
@@ -391,10 +391,10 @@ tasks (native-gpu.json) come after the port.
   with no binding, a layout WGSL does not keep, a value an i32 cannot
   hold). `lib/compiler/wgsl.coax` stays `#authority` and gated: 22 checks,
   1,982 mutants, 0 survived, 35 marked equivalent with their reasons.
-  Everglade is the first page drawn from it: `apps/openagents-web/gpu/everglade-v1/gpu.coax`
+  Everglade is the first page drawn from it: `apps/metaverse-web/gpu/everglade-v1/gpu.coax`
   (with `#flat` marks) and `gpu.bindings` are the source, build.sh writes
   `everglade.wgsl` with `coax/web/wgsl-module.coax` (options in
-  `apps/openagents-web/gpu/everglade-v1/gpu.module`), and the hand-written WGSL is gone. The
+  `apps/metaverse-web/gpu/everglade-v1/gpu.module`), and the hand-written WGSL is gone. The
   pass check lowers the same Coax to SPIR-V (`int-hash` now swaps the hash
   in the Coax and writes the module from it), so the browser and the 4080
   draw from one file. The particles follow: `everglade/client/gpu/gpu-fx.coax`
@@ -409,7 +409,7 @@ tasks (native-gpu.json) come after the port.
   written from Coax: verse, newland (connect-pylon.wgsl stays its copy,
   connect-pylon-page.ts), builder, deadgears, icecream, garden and belt.
   Each page's hand-written WGSL, translated by `coax/web/wgsl-coax.coax`,
-  is now `apps/openagents-web/gpu/NAME.coax` with `NAME.bindings` (host.js's
+  is now `apps/metaverse-web/gpu/NAME.coax` with `NAME.bindings` (host.js's
   layout; a uniform block's size in vec4fs) and `NAME.module`; a page with
   generated blocks (belt's stars) loads their Coax instead and calls it by
   name. build.sh writes each `NAME.wgsl`, and golden-pages counts the
@@ -514,9 +514,9 @@ tasks (native-gpu.json) come after the port.
     so the check is the shader's; vk-realm draws with host.js's linear
     sampler.
   - The scene realms' game runs natively: deadgears, icecream, fairy, villa
-    and realm (the haunted house's module) build from apps/openagents-web
+    and realm (the haunted house's module) build from apps/metaverse-web
     with the libraries the site's build links them with (`build.sh
-    --libraries REALM` reads them from apps/openagents-web/build.sh), and
+    --libraries REALM` reads them from apps/metaverse-web/build.sh), and
     check.sh steps them (Enter, a click, space, the arrows, W held). A
     native realm now links musl's transcendental math
     (metaverse/native/musl-math.sh) ahead of glibc's: wasi-libc's libm is
@@ -598,7 +598,7 @@ tasks (native-gpu.json) come after the port.
     every realm's golden matches (the fixture's five painterly frames
     among them) once Orbit League's was approved with the Tesla Roadster
     (fc8ac8c419); its golden predated the car. All 31 .wgsl files in
-    apps/openagents-web are `coax wgsl` output, and the site's build writes
+    apps/metaverse-web are `coax wgsl` output, and the site's build writes
     them byte for byte: none is written by hand.
   - og, project, projects, realmlist, admin, private, memorial, chat,
     splash and the rest translate but have no golden to hold them; they move

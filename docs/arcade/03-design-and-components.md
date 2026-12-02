@@ -1032,7 +1032,7 @@ the current app are not grayscale: the send disc `#346bf1`
 (`NativeComposer.swift` line 91), the link colour `#8cb4ff`, and the
 refresh control's system green and orange (`NativeControls.swift` line 70).
 
-**Web `/chat`** (`apps/openagents-web/chat-web.coax`). Built from the same
+**Web `/chat`** (`apps/metaverse-web/chat-web.coax`). Built from the same
 kit on the mono skin: `k_side` for the 300-px side, `k_row` and `k_fold`
 for the list, `k_user` for the person's message (dim frame, right, at most
 72% wide), `k_agent_text` for unframed prose, `k_composer_begin/end` at the
@@ -1348,7 +1348,7 @@ OpenAgents:
 - `apps/shared/native/NativeControls.swift`, `NativeProgram.swift`,
   `NativeTypes.swift`, `NativeMessage.swift`, `NativeComposer.swift`,
   `NativeTool.swift`
-- `apps/openagents-web/chat-web.coax` (header and builders used),
+- `apps/metaverse-web/chat-web.coax` (header and builders used),
   `nostr-chat.coax` (header and builders used)
 
 ## Open questions

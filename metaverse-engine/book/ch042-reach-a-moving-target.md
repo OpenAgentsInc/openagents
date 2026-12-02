@@ -68,7 +68,7 @@ or the quickest under a delta-v budget), and `orbit_departure`,
 reach a world. Its checks recover a known arc's velocities to a millimetre a
 second and give Earth to Mars by Hohmann as 2.94 + 2.65 km/s in 259 days,
 with the planner within 60 m/s. Belt 2200
-([`apps/openagents-web/belt.coax`](../../apps/openagents-web/belt.coax))
+([`apps/metaverse-web/belt.coax`](../../apps/metaverse-web/belt.coax))
 flies these impulsive plans. There is no finite-thrust solver, no path
 constraint and no flyby model.
 

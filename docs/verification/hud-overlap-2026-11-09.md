@@ -43,8 +43,8 @@ with one open) are counted apart and don't gate.
 Run the check:
 
 ```sh
-coax/remote/remote.sh run -- coax/web/tool.sh apps/openagents-web/hud-overlap-everglade2.coax
-coax/remote/remote.sh run -- coax/web/tool.sh apps/openagents-web/hud-overlap-experimental.coax
+coax/remote/remote.sh run -- coax/web/tool.sh apps/metaverse-web/hud-overlap-everglade2.coax
+coax/remote/remote.sh run -- coax/web/tool.sh apps/metaverse-web/hud-overlap-experimental.coax
 ```
 
 Each finding prints as `NEW`, `known` or `debug`. A NEW finding in the player's

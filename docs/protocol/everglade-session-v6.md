@@ -68,7 +68,7 @@ spreads tree fire or advances tree damage locally.
 ## Check
 
 ```sh
-coax/web/tool.sh apps/openagents-web/everglade-wire-profile.coax proto/verse/everglade-session-v7.json
+coax/web/tool.sh apps/metaverse-web/everglade-wire-profile.coax proto/verse/everglade-session-v7.json
 ```
 
 The independently written tree fixture checks every forest field through

@@ -47,7 +47,7 @@ The configuration schema is `aethyr.render-test-origin.v1`:
     ]},
     {"prefix": "/package/", "directory": "/owned/package"},
     {"prefix": "/coaxial/", "directory": "/repo/coax/web"},
-    {"prefix": "/", "directory": "/repo/apps/openagents-web"}
+    {"prefix": "/", "directory": "/repo/apps/metaverse-web"}
   ],
   "variants": [{
     "name": "keep-cache", "url": "/coaxial/render.js", "kind": "replace",

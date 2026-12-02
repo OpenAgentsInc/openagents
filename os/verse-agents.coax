@@ -5,7 +5,7 @@
 // (~/.gemini/antigravity-cli/brain/ID/.system_generated/logs/transcript.jsonl) — and a transcript written in the last two minutes is an
 // agent at work; in the last half hour, one waiting. It writes them, newest first, as
 // `agent=KIND|PROJECT|STATE|MINUTES` lines, which vk-realm sends the Grid when they change
-// (--agents; apps/openagents-web/newland-local.coax draws them). Only names and times: nothing of
+// (--agents; apps/metaverse-web/newland-local.coax draws them). Only names and times: nothing of
 // what a transcript says leaves its file. Loaded by os/verse-session.coax.
 
 #load "../coax/lib/agent/observe/transcripts.coax";

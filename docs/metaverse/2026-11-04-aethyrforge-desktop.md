@@ -407,7 +407,7 @@ panes, PUBLISH and REVERT. No mode switches.
 | Part | What it does | Where it lives |
 |---|---|---|
 | App shell | An AppKit window, the menu, the mic and Space key, and the processes below. | `apps/metaverse-engine-desktop/` (Swift host, Coax logic, like `apps/openagents-desktop/`) |
-| World view | The same Everglade build as the site, drawn with WebGPU in a WKWebView. | The page from `apps/openagents-web/build.sh`, loaded from the local server |
+| World view | The same Everglade build as the site, drawn with WebGPU in a WKWebView. | The page from `apps/metaverse-web/build.sh`, loaded from the local server |
 | Local room | The room server in `--dev` mode: the local player is the admin, it saves the world document, and every page reloads it. | `coax/web/room/bin/room --dev DIR` (a38754d290) |
 | Local page server | It serves the built page and passes `/api/` to the room. | `coax/web/serve.sh --static --api PORT` |
 | Recognition | Resident Parakeet TDT v3, hold to talk, final transcripts only. | The voice host's `--recognizer parakeet` and `openagents dictate` path |

@@ -4,7 +4,7 @@
 // animal), a shape (its build, set by an agent or a slider) and a pose
 // (each joint's turn); metaverse_figure_place turns the three into bones in the
 // world, each a round cone between two joints, which a realm's shader
-// blends into one smooth body (apps/openagents-web/characters.wgsl).
+// blends into one smooth body (apps/metaverse-web/characters.wgsl).
 //
 // Axes: a figure stands on y = 0 facing +z, its left along +x. A joint's
 // turn is three angles in radians applied as yaw (about y), then pitch

@@ -390,7 +390,7 @@
       ],
       "adopted_by": [
         "apps/openagents-ios/generate.sh",
-        "apps/openagents-web/build.sh",
+        "apps/metaverse-web/build.sh",
         "gamebuilder/web/build.sh"
       ]
     },
@@ -796,7 +796,7 @@
         "wasm"
       ],
       "adopted_by": [
-        "apps/openagents-web/build.sh",
+        "apps/metaverse-web/build.sh",
         "gamebuilder/web/build.sh",
         "metaverse/gpu/everglade-pass.coax"
       ]

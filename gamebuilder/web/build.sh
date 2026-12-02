@@ -55,9 +55,9 @@ fi
 sb_src="$gb/worlds/splicebots"
 cp "$sb_src/index.html" "$here/splicebots/index.html"
 for f in IBMPlexMono-Medium.ttf IBMPlexMono-OFL.txt Michroma-Regular.ttf Michroma-OFL.txt; do
-  cp "$repo/apps/openagents-web/realms/splice-bots/assets/fonts/$f" "$here/splicebots/fonts/$f"
+  cp "$repo/apps/metaverse-web/realms/splice-bots/assets/fonts/$f" "$here/splicebots/fonts/$f"
 done
-"$repo/coax/web/wasm.sh" "$repo/metaverse/splice-bots/splice-jam.coax" "$repo/metaverse/splice-bots/splice-jam-face.c" "$here/splicebots/build/splice-jam.wasm" "$repo/apps/openagents-web/animelab-style.coax"
+"$repo/coax/web/wasm.sh" "$repo/metaverse/splice-bots/splice-jam.coax" "$repo/metaverse/splice-bots/splice-jam-face.c" "$here/splicebots/build/splice-jam.wasm" "$repo/apps/metaverse-web/animelab-style.coax"
 (cd "$repo" && COAX="$COAX" COAXIAL_MODE="${COAXIAL_MODE:-release}" "$repo/coax/web/tool.sh" "$repo/coax/web/wgsl-module.coax" metaverse/splice-bots/gpu/splice-jam.coax "$here/splicebots/splice-jam.wgsl" metaverse/splice-bots/gpu/splice-jam.module)
 
 # World 3: The Whispering Spring (/whispering-spring)
@@ -78,9 +78,9 @@ fi
 # World 4: Ice Cream Man (/ice-cream-man)
 icm_src="$gb/worlds/ice-cream-man"
 cp "$icm_src/index.html" "$here/ice-cream-man/index.html"
-cp "$repo/apps/openagents-web/realms/ice-cream-man/assets/IceCream.indices" "$here/ice-cream-man/assets/IceCream.indices"
-COAXIAL_RENDER=0 "$repo/coax/web/wasm.sh" "$repo/apps/openagents-web/icecream.coax" "$icm_src/icecream-face.c" "$here/ice-cream-man/build/icecream.wasm" "$repo/metaverse/icecream/scene.coax"
-(cd "$repo" && COAX="$COAX" COAXIAL_MODE="${COAXIAL_MODE:-release}" "$repo/coax/web/tool.sh" "$repo/coax/web/wgsl-module.coax" apps/openagents-web/gpu/icecream.coax "$here/ice-cream-man/icecream.wgsl" apps/openagents-web/gpu/icecream.module)
+cp "$repo/apps/metaverse-web/realms/ice-cream-man/assets/IceCream.indices" "$here/ice-cream-man/assets/IceCream.indices"
+COAXIAL_RENDER=0 "$repo/coax/web/wasm.sh" "$repo/apps/metaverse-web/icecream.coax" "$icm_src/icecream-face.c" "$here/ice-cream-man/build/icecream.wasm" "$repo/metaverse/icecream/scene.coax"
+(cd "$repo" && COAX="$COAX" COAXIAL_MODE="${COAXIAL_MODE:-release}" "$repo/coax/web/tool.sh" "$repo/coax/web/wgsl-module.coax" apps/metaverse-web/gpu/icecream.coax "$here/ice-cream-man/icecream.wgsl" apps/metaverse-web/gpu/icecream.module)
 
 # World 5: Scrappers Arena (/scrappers-arena)
 sa_src="$gb/worlds/scrappers-arena"

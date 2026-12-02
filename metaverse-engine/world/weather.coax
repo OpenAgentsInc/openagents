@@ -2,7 +2,7 @@
 // docs/metaverse/lighting/README.md). It is not a second weather: it reads metaverse-engine/world/water-weather.coax, the
 // schedule every Everglade client, late joiner and replay already shares (weather_sample,
 // weather_sample_at, weather_ground), into a versioned WeatherCondition, and applies Everglade's
-// existing weather light (apps/openagents-web/everglade.coax weather_frame: the key dims and the
+// existing weather light (apps/metaverse-web/everglade.coax weather_frame: the key dims and the
 // ambient, sky and haze go grey under cloud; fog and rain thicken the haze) to a ResolvedEnvironment.
 //
 //   - Global weather is the zone's schedule at a tick (weather_cond_global): the same everywhere.

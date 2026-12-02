@@ -252,7 +252,7 @@ deploy_laps() { sed -n 's/^  \([a-z-]*\) *\([0-9.]* s\)$/    \1 \2/p' "$1" | awk
 export COAXIAL_DRIVE=0
 if $build_only; then
   staged="$(mktemp -d)"
-  t=$(now); COAX_VISUALS=report COAXIAL_STAGE_TO="$staged" bounded 3600 "$tree/coax/web/deploy.sh" "$tree/apps/openagents-web" openagents-web-staging > "$staged/deploy.log"; lap build "$t"
+  t=$(now); COAX_VISUALS=report COAXIAL_STAGE_TO="$staged" bounded 3600 "$tree/coax/web/deploy.sh" "$tree/apps/metaverse-web" openagents-web-staging > "$staged/deploy.log"; lap build "$t"
   deploy_laps "$staged/deploy.log"; rm -f "$staged/deploy.log"
   echo "release $commit: built and staged in $staged (build only) in $(secs $(( $(now) - start ))) s"
   exit 0
@@ -277,7 +277,7 @@ compiler_env COAX_RELEASE_COMPILER="$tree/coax/bin/coax" "$tree/scripts/coax-rel
 # Before deploy.sh's build rewrites them: are the committed shaders what their Coax writes?
 (cd "$tree" && bounded 300 coax/web/tool.sh coax/web/wgsl-module.coax --site --check) > "$reports/wgsl" 2>&1 ||
   echo "  report     committed .wgsl drift from their Coax (not stopping): $(tail -1 "$reports/wgsl")"
-"$tree/coax/web/check-visuals.sh" "$tree/apps/openagents-web" > "$reports/visuals" 2>&1 ||
+"$tree/coax/web/check-visuals.sh" "$tree/apps/metaverse-web" > "$reports/visuals" 2>&1 ||
   echo "  report     check-visuals fails (not stopping): $(head -1 "$reports/visuals")"
 
 t=$(now); wire_gate || exit 1; lap wire "$t"
@@ -288,7 +288,7 @@ base="$(mktemp -d)"
   starts "$production" > "$base/starts" ) &
 baseline_job=$!
 
-t=$(now); COAX_VISUALS=report bounded 3600 "$tree/coax/web/deploy.sh" "$tree/apps/openagents-web" openagents-web-staging > "$reports/deploy.log"; lap staging "$t"
+t=$(now); COAX_VISUALS=report bounded 3600 "$tree/coax/web/deploy.sh" "$tree/apps/metaverse-web" openagents-web-staging > "$reports/deploy.log"; lap staging "$t"
 deploy_laps "$reports/deploy.log"
 wait "$baseline_job" || true
 base_smoke="$(fails_of < "$base/smoke")"; base_starts="$(starts_fails < "$base/starts")"

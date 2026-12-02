@@ -112,7 +112,7 @@ coax/bin/coax mutate aethyr/actors/model.coax --root-only
 coax/bin/coax mutate aethyr/actors/checks.coax --unit aethyr/actors/runtime.coax --shard I/32 --jobs 1
 # Merge those unchanged-source records using the same --unit scope.
 coax/bin/coax mutate aethyr/actors/signals.coax --root-only
-COAXIAL_RUN_STEPS=250000000 coax/web/wasm.sh aethyr/actors/lab.coax apps/openagents-web/actor-lab-face.c apps/openagents-web/build/actor-lab.wasm
+COAXIAL_RUN_STEPS=250000000 coax/web/wasm.sh aethyr/actors/lab.coax apps/metaverse-web/actor-lab-face.c apps/metaverse-web/build/actor-lab.wasm
 coax/web/tool.sh aethyr/actors/tests/actor-run.coax 60
 coax/web/tool.sh aethyr/actors/tests/actor-browser.coax http://127.0.0.1:9379/worlds/actor-lab /tmp/actor-browser
 python3 aethyr/actors/tests/oracle.py /tmp/actor-browser /tmp/actor-native

@@ -50,7 +50,7 @@ Warlock have no Attack to shoot with yet.
 ## The pane (#13519)
 
 On `/worlds/archery-range` the range's panel is a pane the browser draws beside
-the canvas (`apps/openagents-web/range-pane.coax`, the kit's dock in the mono
+the canvas (`apps/metaverse-web/range-pane.coax`, the kit's dock in the mono
 skin; `coax/web/host.js` "A page's own pane"). The page tells it three lines
 (`egr_pane_put`): `pane HERE MODE RUN`, your last arrow as `e range`, and your
 tally as `e tally`. A press comes back as message 740 with one word: `reset`,

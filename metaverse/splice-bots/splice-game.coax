@@ -8,7 +8,7 @@
 // ink on cream paper, orange for danger, blue for banned tech, Michroma and IBM Plex Mono). The
 // engine draws it: the cel kits (metaverse-engine/kit/), the cel mesh writers and Anime Lab's uniform
 // layout, style and shader.
-#load "../../apps/openagents-web/animelab.coax";
+#load "../../apps/metaverse-web/animelab.coax";
 #load "../../metaverse-engine/kit/land.coax";
 #load "../../metaverse-engine/move/jump.coax";   // the engine's jump: the press, gravity and where you land
 #load "content.coax";

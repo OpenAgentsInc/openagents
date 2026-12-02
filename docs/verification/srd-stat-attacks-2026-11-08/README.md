@@ -50,8 +50,8 @@ Local commands, all below fifteen minutes:
 - `coax/bin/coax mutate aethyr/rules/srd/stat-attack-checks.coax --library --unit aethyr/rules/srd/stat-attack.coax --jobs 4`: 80 killed, zero survivors.
 - Same entry with `--unit aethyr/rules/srd/strike-policy.coax`: 8 killed, zero survivors. Initial survivors prompted representation cleanup and boundary/naming fixtures; no exemptions.
 - `coax/bin/coax test aethyr/rules/srd/stat-attack-checks.coax --library`: final combined 210 checks pass.
-- `coax/bin/coax test apps/openagents-web/fivebar-test.coax --library`: 214 checks pass.
-- `coax/bin/coax test apps/openagents-web/fivelab.coax --library --only 'experimental combat'`: all 22 selected checks pass; no filtered authority coverage claim.
+- `coax/bin/coax test apps/metaverse-web/fivebar-test.coax --library`: 214 checks pass.
+- `coax/bin/coax test apps/metaverse-web/fivelab.coax --library --only 'experimental combat'`: all 22 selected checks pass; no filtered authority coverage claim.
 - `coax/web/tool.sh aethyr/rules/srd/stat-attack-native.coax`: actual native `PASS STAT-ATTACK`, exit 0. Native and evaluator share a golden scenario, not an independent oracle.
 - `coax/web/tool.sh tools-check`: zero new tools without a reason.
 

@@ -87,7 +87,7 @@ Rerun in an isolated worktree, with each command bounded separately:
 ```sh
 nice -n 15 env COAX_JOBS=1 coax/bin/coax mutate aethyr/session/effect-reservation.coax --jobs 1
 nice -n 15 env COAX_JOBS=1 COAX_CHECK_JOBS=1 coax/bin/coax test coax/web/room/room.coax
-nice -n 15 env COAX_JOBS=1 COAX_CHECK_JOBS=1 coax/bin/coax test apps/openagents-web/everglade.coax --only 'room abilities:'
+nice -n 15 env COAX_JOBS=1 COAX_CHECK_JOBS=1 coax/bin/coax test apps/metaverse-web/everglade.coax --only 'room abilities:'
 nice -n 15 env COAX_JOBS=1 COAX_CHECK_JOBS=1 COAX_ROOM_KEEP_C=/tmp/room-effects-c coax/web/tool.sh coax/web/room/worker.coax /tmp/everglade-room.wasm
 nice -n 15 env COAX_JOBS=1 COAX_CHECK_JOBS=1 coax/web/tool.sh coax/web/room/background-check.coax stress /tmp/oa-room 75
 ```

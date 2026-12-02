@@ -22,7 +22,7 @@ tool_main :: ()->int #export_c #effects(all) {
   modules:=[2]string.["everglade/shared/everglade-wire.coax","metaverse-engine/session/character-checkpoint.coax"];
   // Where a module was before it moved ("" when it never did): production's tree may still have it
   // there. f3fe9a3a2d (#13346) moved the wire module, and production (582fe6415f) is older than that.
-  former:=[2]string.["apps/openagents-web/everglade-wire.coax","aethyr/session/character-checkpoint.coax"];
+  former:=[2]string.["apps/metaverse-web/everglade-wire.coax","aethyr/session/character-checkpoint.coax"];
   facades:=[2]string.["coax/web/compat/everglade-wire.coax","coax/web/compat/character-checkpoint.coax"];
   names:=[2]string.["everglade-wire.surface","character-checkpoint.surface"];
   for module,i:modules {

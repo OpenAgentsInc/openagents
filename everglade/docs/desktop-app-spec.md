@@ -113,7 +113,7 @@ panel's code is `next.coax`, loaded into the scene's unit.
 web realm uses (`everglade/hud/fonts.coax`): Cinzel at weight 600 for titles
 and Spectral Medium for reading. Both are SIL Open Font License 1.1, and the
 font files and their licences are copied into the app from
-`apps/openagents-web/realms/everglade2/assets/fonts/`.
+`apps/metaverse-web/realms/everglade2/assets/fonts/`.
 
 - `text.coax` lays text out by each face's advance widths and emits one
   textured quad a glyph.

@@ -128,9 +128,9 @@ coax/bin/coax mutate aethyr/rules/srd/ability-check-tests.coax --library --unit 
 python3 coax/tools/native_checks.py aethyr/rules/srd/ability-check-tests.coax --out /tmp/oa-ability-native-final.json
 python3 coax/tools/native_check_execution.py aethyr/rules/srd/ability-check-tests.coax --verification-abi 2 --only 'skill training bonus ranks' --cc 'cc -fsanitize=address,undefined -fno-omit-frame-pointer -fno-pie -no-pie' --keep /tmp/oa-ability-abi2-final --out /tmp/oa-ability-abi2-final.json
 coax/bin/coax test aethyr/rules/srd/exhaustion-checks.coax --library
-coax/bin/coax test apps/openagents-web/fivebar-test.coax --library
-coax/bin/coax test apps/openagents-web/fivelab.coax --library --only 'experimental combat:'
-coax/bin/coax test apps/openagents-web/fivemmo-battle.coax --library --only '5E MMO: trained Monk AI'
+coax/bin/coax test apps/metaverse-web/fivebar-test.coax --library
+coax/bin/coax test apps/metaverse-web/fivelab.coax --library --only 'experimental combat:'
+coax/bin/coax test apps/metaverse-web/fivemmo-battle.coax --library --only '5E MMO: trained Monk AI'
 coax/web/tool.sh tools-check
 ```
 

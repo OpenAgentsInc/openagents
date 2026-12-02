@@ -1,6 +1,6 @@
 // Fairy Forest's day and night (ff-night, metaverse/fairy-forest/README.md "Day
 // and night"): the forest's clock, how dark it is, and the places that only
-// show in the dark. The page (apps/openagents-web/fairy/fairynight.coax) draws them
+// show in the dark. The page (apps/metaverse-web/fairy/fairynight.coax) draws them
 // and fairy.wgsl lights the valley by them.
 //
 // The clock is the realm's (realms.json "clock", the page facts clock=, now=,
@@ -8,7 +8,7 @@
 // `fixed:T` always T (0 midnight, 0.5 noon; ?clock=T pins a shot). Resting
 // by the lantern flower moves this visit's clock on to the night or the
 // morning. Goldens are always noon.
-//   coax/bin/coax test apps/openagents-web/fairy.coax --steps 400000000   (these checks run with the page's)
+//   coax/bin/coax test apps/metaverse-web/fairy.coax --steps 400000000   (these checks run with the page's)
 
 FFN_FIXED :: 0; FFN_CYCLE :: 1; FFN_REAL :: 2;
 FFN_CYCLE_SECONDS :: 2880.0;

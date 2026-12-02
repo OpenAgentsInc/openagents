@@ -16,9 +16,9 @@ moved onto `aethyr/follow.coax`.
   --enable-unsafe-swiftshader --use-vulkan=swiftshader --enable-features=Vulkan`.
   No window opened.
 - **Builds:** `COAXIAL_RENDER=auto coax/web/wasm.sh
-  apps/openagents-web/icecream.coax apps/openagents-web/icecream-face.c
-  apps/openagents-web/build/icecream.wasm verse/icecream/scene.coax`, served
-  by `coax/web/serve.sh apps/openagents-web --build true` with the
+  apps/metaverse-web/icecream.coax apps/metaverse-web/icecream-face.c
+  apps/metaverse-web/build/icecream.wasm verse/icecream/scene.coax`, served
+  by `coax/web/serve.sh apps/metaverse-web --build true` with the
   ice-cream-man render profile from `aethyr/render/build.coax`. Before:
   e45c8bd588 (sha256 of the wasm d8a586fe...). After: this change
   (2eef7b5c...).

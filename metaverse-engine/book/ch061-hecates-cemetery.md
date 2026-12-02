@@ -2,7 +2,7 @@
 
 > **Status: unimplemented — design draft.** Hecate's Cemetery runs today on
 > its own private code at `/realms/hecates-cemetery`:
-> [villa.coax](../../apps/openagents-web/villa.coax) with `villa.wgsl`,
+> [villa.coax](../../apps/metaverse-web/villa.coax) with `villa.wgsl`,
 > `villa-face.c` and the pet memorials served by `coax/web/api/villa.c`.
 > This chapter plans rebuilding it only from the OpenAgents Metaverse Engine's earlier chapters.
 > Nothing here runs yet.
@@ -45,7 +45,7 @@ memorial, with its photos, its story and notes from those who knew it.
 
 ## What exists today
 
-- [villa.coax](../../apps/openagents-web/villa.coax): the layout, the
+- [villa.coax](../../apps/metaverse-web/villa.coax): the layout, the
   controls, the flight
   ([metaverse-engine/cam/cinematic.coax](../cam/cinematic.coax)), the HUD; it walks
   with [metaverse-engine/move/player.coax](../move/player.coax), sees through
@@ -58,9 +58,9 @@ memorial, with its photos, its story and notes from those who knew it.
 - Pets: uploads through [coax/web/uploads.js](../../coax/web/uploads.js)
   (action 30, messages 52 and 53) to `/api/villa/pets/<id>/files`; each
   memorial's own page in
-  [memorial.coax](../../apps/openagents-web/memorial.coax).
+  [memorial.coax](../../apps/metaverse-web/memorial.coax).
 - The design: [metaverse/planetary-villa/README.md](../../metaverse/planetary-villa/README.md).
-- Checks: `coax test apps/openagents-web/villa.coax --steps 200000000`.
+- Checks: `coax test apps/metaverse-web/villa.coax --steps 200000000`.
 
 ## What it builds
 

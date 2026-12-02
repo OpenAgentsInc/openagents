@@ -24,7 +24,7 @@
       ],
       "adopted_by": [
         "apps/openagents-cli/main.coax",
-        "apps/openagents-web/project-names.coax"
+        "apps/metaverse-web/project-names.coax"
       ]
     },
     {
@@ -549,7 +549,7 @@
         "wasm"
       ],
       "adopted_by": [
-        "apps/openagents-web/nip/nip01-verify.coax",
+        "apps/metaverse-web/nip/nip01-verify.coax",
         "coax/web/api/nip98.coax",
         "coax/web/project/landing-nostr.coax"
       ]
@@ -639,7 +639,7 @@
         "cpu"
       ],
       "adopted_by": [
-        "apps/openagents-web/project-names.coax",
+        "apps/metaverse-web/project-names.coax",
         "psionic/lib/pylon/run.coax"
       ]
     },

@@ -445,17 +445,17 @@ the same bytes. `metaverse-engine/tools/pack-check.coax` reads each pack, writes
 again, compares the bytes and admits the pack under its own budget:
 
 ```shell
-coax/web/tool.sh metaverse-engine/tools/pack-check.coax apps/openagents-web/realms/fixture/assets/fixture.pack apps/openagents-web/realms/everglade/assets/everglade.pack
+coax/web/tool.sh metaverse-engine/tools/pack-check.coax apps/metaverse-web/realms/fixture/assets/fixture.pack apps/metaverse-web/realms/everglade/assets/everglade.pack
 ```
 
 ```text
-apps/openagents-web/realms/fixture/assets/fixture.pack: 1267160 bytes of a 1500000-byte budget, 11 entries, 4 sources
+apps/metaverse-web/realms/fixture/assets/fixture.pack: 1267160 bytes of a 1500000-byte budget, 11 entries, 4 sources
   ...
   10 sound chime licence 3, 10100 bytes at 1257060
   sha256 df9c027378c87383f5be40d61c764b9fb615148524388d4b310229e9b0e39ad9
   written again from what was read: the same bytes
   admitted under its budget: true, 11 assets, 1266591 bytes
-apps/openagents-web/realms/everglade/assets/everglade.pack: 9039012 bytes of a 9050000-byte budget, 39 entries, 6 sources
+apps/metaverse-web/realms/everglade/assets/everglade.pack: 9039012 bytes of a 9050000-byte budget, 39 entries, 6 sources
   ...
   38 layer layer35 licence 4, 6157 bytes at 9032852
   sha256 5595e2a3839bb38bd2cd839c688bb9a13a64ed23958fda84907e03c0dc90f8d8
@@ -501,7 +501,7 @@ each pack's last lines are shown; the tool prints every entry.)
   [pack_sandbox.py](../../metaverse/tools/pack_sandbox.py) for their realms.
 - [coax/web/uploads.js](../../coax/web/uploads.js): action 30 and messages
   52 and 53, used for Hecate's Cemetery's pets (`coax/web/api/villa.c`).
-- [apps/openagents-web/droprealm.coax](../../apps/openagents-web/droprealm.coax):
+- [apps/metaverse-web/droprealm.coax](../../apps/metaverse-web/droprealm.coax):
   a project's dropped models packed by `coax/web/api/drops.c` into a `VPK1`
   pack, stood in a ring, scaled into `MIN_SIZE`–`MAX_SIZE` metres.
 

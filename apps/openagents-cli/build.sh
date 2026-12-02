@@ -4,7 +4,7 @@
 # dictation host `openagents dictate` runs beside it (build/openagents-dictate).
 #   apps/openagents-cli/build.sh            then: apps/openagents-cli/build/openagents help
 #   apps/openagents-cli/build.sh --cli      only build/openagents, not the dictation host (the web build,
-#                                           apps/openagents-web/build.sh, runs only its project verbs)
+#                                           apps/metaverse-web/build.sh, runs only its project verbs)
 #   apps/openagents-cli/build.sh --emit-c   portable C into build/generated (on a build host)
 #   apps/openagents-cli/build.sh --link-c   link that C with this platform's SDK
 # --cli keeps the built CLI in the tools' cache (COAX_TOOL_CACHE, default ~/.cache/coax-tools;

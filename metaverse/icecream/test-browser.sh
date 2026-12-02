@@ -4,7 +4,7 @@
 # headless Chrome (the bot, then real key and mouse events), takes the trace
 # the page hands out, and replays it natively step for step (replay.c).
 #   metaverse/icecream/test-browser.sh [BASE_URL]
-# BASE_URL defaults to http://127.0.0.1:8724 (coax/web/serve.sh apps/openagents-web --listen 127.0.0.1:8724).
+# BASE_URL defaults to http://127.0.0.1:8724 (coax/web/serve.sh apps/metaverse-web --listen 127.0.0.1:8724).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 base="${1:-http://127.0.0.1:8724}"

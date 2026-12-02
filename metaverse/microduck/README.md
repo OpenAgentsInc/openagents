@@ -155,10 +155,10 @@ reported by `coax/remote/pages.sh nearest origin/main`. Build only this viewer:
 
 ```sh
 coax/remote/pages.sh origin/main
-coax/remote/remote.sh run -- coax/web/tool.sh metaverse/tools/assets/microduck-pack.coax --fetch apps/openagents-web/build/microduck.pack
-coax/remote/remote.sh run -- coax/web/wasm.sh apps/openagents-web/microduck.coax apps/openagents-web/microduck-face.c apps/openagents-web/build/microduck.wasm
-coax/remote/remote.sh run -- coax/web/tool.sh coax/web/wgsl-module.coax apps/openagents-web/gpu/microduck.coax apps/openagents-web/microduck.wgsl apps/openagents-web/gpu/microduck.module
-OA_SERVE_NO_API=1 OA_SERVE_NO_CODER=1 BROWSER=/usr/bin/true coax/web/serve.sh apps/openagents-web --listen 127.0.0.1:9123 --build /usr/bin/true
+coax/remote/remote.sh run -- coax/web/tool.sh metaverse/tools/assets/microduck-pack.coax --fetch apps/metaverse-web/build/microduck.pack
+coax/remote/remote.sh run -- coax/web/wasm.sh apps/metaverse-web/microduck.coax apps/metaverse-web/microduck-face.c apps/metaverse-web/build/microduck.wasm
+coax/remote/remote.sh run -- coax/web/tool.sh coax/web/wgsl-module.coax apps/metaverse-web/gpu/microduck.coax apps/metaverse-web/microduck.wgsl apps/metaverse-web/gpu/microduck.module
+OA_SERVE_NO_API=1 OA_SERVE_NO_CODER=1 BROWSER=/usr/bin/true coax/web/serve.sh apps/metaverse-web --listen 127.0.0.1:9123 --build /usr/bin/true
 ```
 
 `--build /usr/bin/true` keeps this inspection server from starting the whole

@@ -56,7 +56,7 @@ tool_main :: ()->int #export_c #effects(all) {
   if expected.count==0 || !jv_parse(expected_doc[..],expected,expected_nodes[..]) {tool_errln("invalid frozen catalog expectations");return 1;}
   binding_uses:=0;all_passes:=jv_get(snapshot[0],0,"passes");for i:0..<jv_len(snapshot[0],all_passes) {pass:=jv_at(snapshot[0],all_passes,i);binding_uses+=jv_len(snapshot[0],jv_get(snapshot[0],pass,"uses"));}
   if !fs_write(fs_join(work,"expected.json",paths[1][..]),expected) {return 1;}
-  manifest_path:="apps/openagents-web/realms.json";manifest_bytes:[1048576]u8;manifest_nodes:[16384]JvNode;manifest:[1]Jv;
+  manifest_path:="apps/metaverse-web/realms.json";manifest_bytes:[1048576]u8;manifest_nodes:[16384]JvNode;manifest:[1]Jv;
   if !rtq_json_file(manifest_path,manifest_bytes[..],manifest_nodes[..],manifest[..]) {return 1;}
   consumer_bytes:[1048576]u8;consumers:=rtc_consumers(snapshot[0],manifest[0],consumer_bytes[..]);if !consumers.ok {tool_errln("current realm consumer inventory differs or has an untracked renderer");return 1;}
   if !fs_write(fs_join(work,"consumers.json",paths[2][..]),cast(string)consumer_bytes[0..<consumers.bytes]) {return 1;}

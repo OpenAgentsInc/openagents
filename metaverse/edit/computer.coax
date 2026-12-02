@@ -1,7 +1,7 @@
 // Your computer, in Settings, This machine (openagents#12642, #13529; docs/metaverse/realm-edit.md "Your computer";
-// apps/openagents-web/machine-web.coax draws it): the person's own Coder, on their own computer, builds the
+// apps/metaverse-web/machine-web.coax draws it): the person's own Coder, on their own computer, builds the
 // world open in the editor. This is the pane's state and nothing else: no key, no crypto, no socket. The
-// module's face owns the wire (metaverse/edit/computer-wire and apps/openagents-web/machine-web-face.c): it
+// module's face owns the wire (metaverse/edit/computer-wire and apps/metaverse-web/machine-web-face.c): it
 // asks rc_next_op what to send, sends it to the computer
 // over the relay as NIP-HOST "Browser device grants" requests, and hands back what the computer
 // answered as plain lines (rc_reply).

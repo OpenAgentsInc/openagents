@@ -41,8 +41,8 @@ PASS OPPORTUNITY-TRIGGER. Tools-check/diff check pass. Logs/hashes retained.
 ```
 coax/bin/coax test aethyr/rules/srd/opportunity-checks.coax --library
 coax/bin/coax mutate aethyr/rules/srd/opportunity-checks.coax --library --unit aethyr/rules/srd/opportunity-trigger.coax --jobs 4
-coax/bin/coax test apps/openagents-web/fivebar-test.coax --library
-coax/bin/coax test apps/openagents-web/fivelab.coax --library --only 'experimental combat'
+coax/bin/coax test apps/metaverse-web/fivebar-test.coax --library
+coax/bin/coax test apps/metaverse-web/fivelab.coax --library --only 'experimental combat'
 coax/web/tool.sh aethyr/rules/srd/opportunity-native.coax
 ```
 

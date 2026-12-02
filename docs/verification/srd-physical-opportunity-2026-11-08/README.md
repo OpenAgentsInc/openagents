@@ -48,11 +48,11 @@ advisories remain. Tools-check/diff check pass.
 ```
 coax/bin/coax test aethyr/rules/srd/measured-opportunity-checks.coax --library
 coax/bin/coax mutate aethyr/rules/srd/measured-opportunity-checks.coax --library --unit aethyr/rules/srd/opportunity-trigger.coax --jobs 4
-coax/bin/coax test apps/openagents-web/fivelab.coax --library --only 'experimental physical opportunity'
-coax/bin/coax test apps/openagents-web/fivelab.coax --library --only 'experimental teleport'
-coax/bin/coax test apps/openagents-web/fivelab.coax --library --only 'experimental combat'
-coax/web/wasm.sh apps/openagents-web/fivelab.coax apps/openagents-web/fivelab-face.c /tmp/srd-physical-opportunity-fivelab.wasm apps/openagents-web/everglade-step.coax aethyr/sticks.coax
-coax/web/tool.sh apps/openagents-web/experimental-opportunity-native.coax
+coax/bin/coax test apps/metaverse-web/fivelab.coax --library --only 'experimental physical opportunity'
+coax/bin/coax test apps/metaverse-web/fivelab.coax --library --only 'experimental teleport'
+coax/bin/coax test apps/metaverse-web/fivelab.coax --library --only 'experimental combat'
+coax/web/wasm.sh apps/metaverse-web/fivelab.coax apps/metaverse-web/fivelab-face.c /tmp/srd-physical-opportunity-fivelab.wasm apps/metaverse-web/everglade-step.coax aethyr/sticks.coax
+coax/web/tool.sh apps/metaverse-web/experimental-opportunity-native.coax
 coax/web/tool.sh tools-check
 ```
 

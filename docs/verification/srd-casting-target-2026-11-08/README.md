@@ -30,7 +30,7 @@ The outcome helper itself preserves unrelated concentration and target state.
 | Command | Result | Evidence |
 | --- | --- | --- |
 | `coax/bin/coax test --library aethyr/rules/srd/battle.coax` | 92 passed, zero failed | [Shared battle checks](battle-tests.txt) |
-| `coax/bin/coax test --library apps/openagents-web/fivebar-test.coax` | 107 passed, zero failed | [Existing hotbar/seat integration](fivebar-tests.txt) |
+| `coax/bin/coax test --library apps/metaverse-web/fivebar-test.coax` | 107 passed, zero failed | [Existing hotbar/seat integration](fivebar-tests.txt) |
 | `coax/bin/coax mutate --library aethyr/rules/srd/cast-target-checks.coax --unit aethyr/rules/srd/cast-target.coax` | 7 killed, zero survivors; exit 0 | [Core target decision](target-policy-mutate.txt) |
 | `coax/bin/coax mutate --library aethyr/rules/srd/cast-target-checks.coax --unit aethyr/rules/srd/cast-target-outcome.coax` | 24 killed, zero survivors; exit 0 | [Core unaffected-cast outcome](target-outcome-mutate.txt) |
 | `coax/web/tool.sh aethyr/rules/srd/compliance-check.coax` | Exit 1: five PASS, four FAIL | [Focused witnesses](focused-witnesses.txt) |

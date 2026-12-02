@@ -49,7 +49,7 @@ keeps its state.
 | In-world editors | **Three in the shell, one separate.** Splice's layer and WorldBuilder run in the editor shell (E13, #13422). Every realm with a board does too (#13478, #13506): its switches, its visitors' tools and its placed things are edits of the realm's world, with one undo log; a placed thing's ID is its place in the realm's list, which only grows ([world-edit-v1.md](../protocol/world-edit-v1.md), "Placed things"). The realm edit layer keeps only what has no world edit (asks, proposals, lore, quests, voice, YOUR COMPUTER, YOUR AGENT). Everglade admin EDIT is still its own | `metaverse/splice-bots/world.coax`, `worldbuilder-world.coax`, `everglade-edit.coax`, `metaverse/edit/` |
 | Programmatic building | **Exists for worlds with an ID (E6, #13415).** The edit verbs are rows of `REALM_COMMANDS`: `realm world`, `world-place`, `world-move` and the rest, each also a `realm_*` MCP tool and a `coax drive` verb. There is no second `world_*` family. Every row has an effect and an approval rule, and answers one result shape | `apps/openagents-cli/commands.coax`, `realm-world.coax`, `metaverse-engine/editor/op-result.coax`, `coax/web/drive.coax` |
 | Code changes from a browser | **Exists on the dev server** (E12, #13421): the editor's Code pane opens and saves the realm's own sources, and the dev server checks and rebuilds them. A deployed page has no such path | `coax/web/serve.c`, `metaverse-engine/editor/code-wire.coax` |
-| Agents in `/chat` | **Exists.** Claude Code, Codex, Antigravity and Microcoder through the local Coder | `apps/openagents-web/chat-web.coax`, `coder/tui/mcp_http.coax` |
+| Agents in `/chat` | **Exists.** Claude Code, Codex, Antigravity and Microcoder through the local Coder | `apps/metaverse-web/chat-web.coax`, `coder/tui/mcp_http.coax` |
 | UI components | **Exist.** The frames set (frame, text, button, field, select, card, row, header, menu, notice, composer, tool call, code block), skinned by `mono.coax`, drawn by the browser through `dom.coax`: real text, Find, selection and screen readers | `components/kit/frames.coax`, `components/skin/mono.coax`, `components/backend/dom.coax` |
 | Retained rendering | **Splice's layer only.** Shared retained rendering is P6.1 (#13303) | `metaverse/splice-bots/layer-draw.coax` |
 
@@ -154,7 +154,7 @@ not a flat folder scan.
   host, so it is the same conversation, components and agents as `/chat`.
   `?edit=agent` opens the editor with the foot open. A local agent's edits
   through the realm commands show in the open editor as any outside edit does.
-  On a dev server the one command (`coax/web/serve.sh apps/openagents-web`)
+  On a dev server the one command (`coax/web/serve.sh apps/metaverse-web`)
   starts the local API and Coder's local side, so the foot answers with
   Gemini and, when Claude Code is ready on the machine, lists it beside
   Gemini with no setup (#13463, #13465). Settings, This machine, turns the
@@ -249,7 +249,7 @@ not a flat folder scan.
   - **The dev route.** `GET` and `POST /api/worlds/ID/assets` and
     `GET .../assets/pack` on `coax serve` (`world.assets.v1`,
     `world.asset.import.v1`). The pack and each dropped file are kept by
-    content hash under `apps/openagents-web/build/.worlds/`. A saved import
+    content hash under `apps/metaverse-web/build/.worlds/`. A saved import
     is told to every tab as the live channel's `asset` message, and each tab
     fetches the pack again by that hash (E1).
   - **The pane.** The shell's Assets button opens a right pane: the pack
@@ -404,7 +404,7 @@ not a flat folder scan.
   world is the visitor's own, kept in their browser.
   - **Its world is behind `world.edit.v1`.** Every edit of a thing and every
     dab of a brush is a typed edit, checked by the page's own Coax
-    (`apps/openagents-web/worldbuilder/worldbuilder-world.coax`) and carried out on the
+    (`apps/metaverse-web/worldbuilder/worldbuilder-world.coax`) and carried out on the
     engine's edit log. No server holds the world, so there is no route: the
     same codec, the same batch and the same fence by revision, on the page
     ([the rules](../protocol/world-edit-v1.md#worldbuilders-world)). The
@@ -592,7 +592,7 @@ one lane, so **Run it** reaches everyone in the realm at once. The first run
 of a script, or a new version that may do more, asks first: the pane says
 what it adds, and **Run with these** runs it with your yes. A script drives
 your characters only; with none placed, the pane says so. The realm's page
-runs the script itself (`apps/openagents-web/myrealm.coax`, with
+runs the script itself (`apps/metaverse-web/myrealm.coax`, with
 `metaverse/edit/realm-page.coax` following the world).
 
 1. **Start from plans.** The pane's first line says so and links to the

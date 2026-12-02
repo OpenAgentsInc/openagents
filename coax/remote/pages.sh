@@ -4,7 +4,7 @@
 # coax/remote/remote.sh.
 #
 #   coax/remote/pages.sh COMMIT [DIR]   COMMIT's built pages into DIR (default this checkout's
-#                                       root): apps/openagents-web/build/ (every module, the
+#                                       root): apps/metaverse-web/build/ (every module, the
 #                                       render packages) and the build's other untracked files.
 #                                       From the shared store, or built once on a host and
 #                                       stored, then fetched. Tracked files never change.
@@ -12,7 +12,7 @@
 #                                       only from the store (release.sh): exit 1 when COMMIT
 #                                       has none
 #   coax/remote/pages.sh fetch COMMIT DIR built
-#                                       only apps/openagents-web/build/ (the modules, their
+#                                       only apps/metaverse-web/build/ (the modules, their
 #                                       records, the render packages), for a tree of a later
 #                                       commit: the build there checks each against its inputs
 #   coax/remote/pages.sh nearest COMMIT prints the nearest of COMMIT and its last 200 ancestors
@@ -22,7 +22,7 @@
 #
 # The store: gs://$COAX_SHARED_CACHE/pages/COMMIT/ (pages.tar.gz and MANIFEST,
 # which names the commit, its tree and the archive's SHA-256; a fetch checks
-# both). A build runs apps/openagents-web/build.sh in release mode on a build
+# both). A build runs apps/metaverse-web/build.sh in release mode on a build
 # host, whose wasm.sh takes every unit another host built from the shared
 # cache. While one caller builds a commit (pages/COMMIT/BUILDING), the others
 # wait for its MANIFEST instead of building it again.
@@ -71,7 +71,7 @@ nearest() {   # commit: one listing of the store, then Git
 fetch() {   # commit dir [built]: 0 fetched and checked, 1 none (or it doesn't check)
   local commit="$1" dir="$2" only=() tmp started=$SECONDS
   # The homepage's seed is this build's own capture, never an earlier commit's.
-  [[ "${3:-}" != built ]] || only=(--exclude 'apps/openagents-web/build/home-seed' apps/openagents-web/build)
+  [[ "${3:-}" != built ]] || only=(--exclude 'apps/metaverse-web/build/home-seed' apps/metaverse-web/build)
   tmp="$(mktemp -d)"
   get "pages/$commit/MANIFEST" "$tmp/MANIFEST" || { rm -rf "$tmp"; say "none stored for ${commit:0:10}"; return 1; }
   local tree want sum
@@ -110,7 +110,7 @@ build() {   # commit: stored when this returns 0
   local status
   # COAX_PAGES_TRY keeps the host from replaying an earlier run of this job.
   COAX_PAGES_TRY="$(date +%s)" "$here/remote.sh" run --commit "$commit" --no-fallback -- \
-    bash -c 'COAXIAL_MODE=release COAXIAL_PAGES=all apps/openagents-web/build.sh && "$COAX_SHARED_CACHE_TOOL" publish-pages "$1" "$COAX_JOB_MARKER"' pages "$commit" >&2
+    bash -c 'COAXIAL_MODE=release COAXIAL_PAGES=all apps/metaverse-web/build.sh && "$COAX_SHARED_CACHE_TOOL" publish-pages "$1" "$COAX_JOB_MARKER"' pages "$commit" >&2
   status=$?
   gcloud storage rm "$lock" --quiet > /dev/null 2>&1
   (( status == 0 )) || { say "the build of ${commit:0:10} failed (status $status)"; return 1; }

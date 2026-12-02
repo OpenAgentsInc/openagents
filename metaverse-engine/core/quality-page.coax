@@ -9,7 +9,7 @@
 //   - sends what qp_tell asks (host action 6: the tier to keep in verse.quality; 33: the rung AUTO
 //     settled at, kept in verse.quality.settled) when it has no other action to send;
 //   - shows qp_label beside its frame rate, and calls qp_pick(quality_next(mode)) on a tap.
-// Two opt-ins, for a realm that wants them (SLAB, apps/openagents-web/slab-quality.coax):
+// Two opt-ins, for a realm that wants them (SLAB, apps/metaverse-web/slab-quality.coax):
 //   - qp_floor(p, rung): AUTO starts no lower than this rung on a device with no rung kept from an
 //     earlier visit (a light scene need not start a phone at LOW); the measured start still steps
 //     it down as far as its frames say;

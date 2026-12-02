@@ -62,13 +62,13 @@ recording directory. `SAME` is the equal-height fixture directory.
 ```sh
 coax/web/tool.sh bitcoin/lab/build.coax
 coax/web/tool.sh bitcoin/lab/build.coax --sanitize
-coax/web/wasm.sh apps/openagents-web/bitcoin-lab.coax apps/openagents-web/bitcoin-lab-face.c apps/openagents-web/build/bitcoin-lab.wasm
+coax/web/wasm.sh apps/metaverse-web/bitcoin-lab.coax apps/metaverse-web/bitcoin-lab-face.c apps/metaverse-web/build/bitcoin-lab.wasm
 coax/web/tool.sh bitcoin/lab/record.coax SAME --same-height
 ulimit -s 65536
 coax/web/tool.sh bitcoin/lab/check.coax "$PWD/bitcoin/lab/build/sanitize/bitcoin-lab" RECORDED/state.kv SAME/same-b.kv NEW_DIRECTORY
 bitcoin/lab/build/sanitize/bitcoin-lab --port 18835 --state RECORDED/state.kv --blocks "$PWD/bitcoin/fixtures/explorer-core-reorg/blk00000.dat" --chain regtest
 python3 bitcoin/lab/http-oracle.py http://127.0.0.1:18835
-coax/web/serve.sh apps/openagents-web --listen 127.0.0.1:18836 --api 18835 --build true
+coax/web/serve.sh apps/metaverse-web --listen 127.0.0.1:18836 --api 18835 --build true
 CDP_WEBGPU=swiftshader coax/web/tool.sh coax/web/bitcoin-source-check.coax http://127.0.0.1:18836/worlds/bitcoin-lab
 apps/aethyrforge-desktop/build.sh
 BITCOIN_LAB_STATE=RECORDED/state.kv BITCOIN_LAB_BLOCKS="$PWD/bitcoin/fixtures/explorer-core-reorg/blk00000.dat" coax/web/tool.sh apps/aethyrforge-desktop/linux-lab-check.coax

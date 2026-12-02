@@ -34,17 +34,17 @@ coax/build.sh
 - slug: lowercase words with dashes, e.g. `lantern-maze` (the URL and the
   save slot).
 - module: one short lowercase word, e.g. `lanternmaze` (the file names).
-- Read `apps/openagents-web/realms.json` and pick a slug, module, world `id`
+- Read `apps/metaverse-web/realms.json` and pick a slug, module, world `id`
   and orbit nobody uses.
 
-## 3. Write the module (three files in `apps/openagents-web/`)
+## 3. Write the module (three files in `apps/metaverse-web/`)
 
 Start from the template: `metaverse/realm-template/` is a whole small realm
 (Star Catcher, about 500 lines of Coax with five `#test` checks that play
 it, no assets) that a fresh agent made from this skill. Copy its files
-to `apps/openagents-web/<module>.coax` and `<module>-face.c`, and its
+to `apps/metaverse-web/<module>.coax` and `<module>-face.c`, and its
 `gpu/starcatch.coax`, `.module` and `.bindings` to
-`apps/openagents-web/gpu/<module>.coax`, `.module` and `.bindings`; rename
+`apps/metaverse-web/gpu/<module>.coax`, `.module` and `.bindings`; rename
 `starcatch`/`Starcatch` to your module throughout (in the `.module` too),
 then make your own game in it. `metaverse/realm-template/row.json` is its
 `realms.json` row and `index.md` its page text. For bigger ideas, read Hold
@@ -93,7 +93,7 @@ realm can leave out.
   glyphs, never interpreted. Orange is for Bitcoin only. Write "Log in",
   never "Sign in".
 
-Add one build line to `apps/openagents-web/build.sh` next to the other
+Add one build line to `apps/metaverse-web/build.sh` next to the other
 realms (and its `wait`):
 
 ```sh
@@ -108,7 +108,7 @@ needs nothing.
 
 ## 4. Add the table row and the page text
 
-In `apps/openagents-web/realms.json`, add a world at the end of `worlds`
+In `apps/metaverse-web/realms.json`, add a world at the end of `worlds`
 (copy Hold the Stair's row):
 
 ```json
@@ -123,7 +123,7 @@ Keep `"listed": false`: the team lists it at launch (then it needs `added`
 and `line`). `style` is `lowpoly`, `painterly`, `photoreal` or `flat`;
 `clock` is `cycle`, `real` or `fixed:T`.
 
-Write `apps/openagents-web/realms/<slug>/index.md` by hand (the generator
+Write `apps/metaverse-web/realms/<slug>/index.md` by hand (the generator
 refuses a realm without it): the realm as text
 (what it is, how to play with keys and on a phone, how it is made). Copy
 `realms/hold-the-stair/index.md`'s headings. Then write the page and the
@@ -140,24 +140,24 @@ Never edit `realms.coax` or `realms/<slug>/index.html` by hand.
 All of these pass before a pull request:
 
 ```sh
-coax/bin/coax check apps/openagents-web/<module>.coax
-coax/bin/coax test apps/openagents-web/<module>.coax --steps 2000000000
+coax/bin/coax check apps/metaverse-web/<module>.coax
+coax/bin/coax test apps/metaverse-web/<module>.coax --steps 2000000000
 bun coax/web/realms.ts --check
 bun test coax/web/realms.test.ts
-coax/web/wasm.sh apps/openagents-web/<module>.coax apps/openagents-web/<module>-face.c apps/openagents-web/build/<module>.wasm
+coax/web/wasm.sh apps/metaverse-web/<module>.coax apps/metaverse-web/<module>-face.c apps/metaverse-web/build/<module>.wasm
 ```
 
 If `realms.test.ts` lists realms by name (styles, rulesets) and yours is
 not lowpoly or has a ruleset, add yours to that test, nothing else.
 
-`coax/web/check-visuals.sh apps/openagents-web` must pass too (no DOM UI).
+`coax/web/check-visuals.sh apps/metaverse-web` must pass too (no DOM UI).
 
 Play it locally. Serve without the whole site's build (`build.sh` builds
 every realm and rewrites tracked project files, and the server would rebuild
 forever); rebuild your wasm with `wasm.sh` after each change:
 
 ```sh
-coax/web/serve.sh apps/openagents-web --build true     # http://127.0.0.1:8800/realms/<slug>
+coax/web/serve.sh apps/metaverse-web --build true     # http://127.0.0.1:8800/realms/<slug>
 coax/web/tool.sh shot http://127.0.0.1:8800/realms/<slug> <slug>.png 1440x900 4000
 coax/web/tool.sh shot http://127.0.0.1:8800/realms/<slug> <slug>-phone.png 390x844 4000
 ```
@@ -168,10 +168,10 @@ The first `tool.sh shot` builds the shot tool (about a minute). Look at both sho
 
 ```sh
 git checkout -b realm-<slug>
-git add apps/openagents-web/<module>.coax apps/openagents-web/<module>-face.c apps/openagents-web/<module>.wgsl \
-  apps/openagents-web/gpu/<module>.coax apps/openagents-web/gpu/<module>.module apps/openagents-web/gpu/<module>.bindings \
-  apps/openagents-web/build.sh apps/openagents-web/realms.json apps/openagents-web/realms.coax \
-  apps/openagents-web/realms/<slug>/
+git add apps/metaverse-web/<module>.coax apps/metaverse-web/<module>-face.c apps/metaverse-web/<module>.wgsl \
+  apps/metaverse-web/gpu/<module>.coax apps/metaverse-web/gpu/<module>.module apps/metaverse-web/gpu/<module>.bindings \
+  apps/metaverse-web/build.sh apps/metaverse-web/realms.json apps/metaverse-web/realms.coax \
+  apps/metaverse-web/realms/<slug>/
 git commit -m "Verse: <Title>, a new realm at /realms/<slug>"
 gh repo fork --remote && git push -u origin realm-<slug>
 gh pr create --title "Verse: <Title>" --body "What it is, how to play, the checks you ran and the two shots."
@@ -179,9 +179,9 @@ gh pr create --title "Verse: <Title>" --body "What it is, how to play, the check
 
 Stage only your realm's files (and a test line, if you added one); `git
 status` should show nothing else. If you ran `build.sh`, put back what it
-rewrote (`git checkout -- apps/openagents-web/projects
-apps/openagents-web/newland-data.coax`). Don't commit
-`apps/openagents-web/build/`. The team builds it,
+rewrote (`git checkout -- apps/metaverse-web/projects
+apps/metaverse-web/newland-data.coax`). Don't commit
+`apps/metaverse-web/build/`. The team builds it,
 makes its golden (the release walk opens every realm and compares a shot)
 and lists it on [/realms](https://openagents.com/realms).
 

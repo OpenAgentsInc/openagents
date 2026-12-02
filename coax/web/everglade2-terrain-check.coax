@@ -10,7 +10,7 @@
 //     tiles, sets published, refusals, the first refusal, KiB resident, the set's and the glade
 //     tile's revision words, and queries off the tiles.
 //   coax/web/tool.sh coax/web/everglade2-terrain-check.coax http://127.0.0.1:PORT [OUT.tsv] [--size WxH] [--dpr N] [--seconds S]
-// Serve the app first: coax/web/serve.sh apps/openagents-web --static --listen 127.0.0.1:PORT.
+// Serve the app first: coax/web/serve.sh apps/metaverse-web --static --listen 127.0.0.1:PORT.
 // --size defaults to 2400x1400 and --dpr to 2. OUT.tsv keeps one line a walk:
 //   WALK LOAD_MS FRAMES P50_US P95_US P99_US MAX_US FPS10 GPU50_US GPU95_US MEM_BEFORE MEM_AFTER ROUTE TILES PUBLISHED REFUSED FIRST KIB SET GLADE OFF
 // Exit 0 when every walk loaded its ground from the pack's record with no refusal and no memory grew

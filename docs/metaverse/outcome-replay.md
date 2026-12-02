@@ -50,7 +50,7 @@ replay broken on purpose, and must fail it, alone:
 
 ```sh
 coax/bin/coax test metaverse/splice-bots/splice-game.coax --only "outcome replay"   # the recorded run and its broken variants
-coax/web/tool.sh metaverse/splice-bots/tools/replay.coax apps/openagents-web/build/.worlds/splice-bots   # a run coax serve kept
+coax/web/tool.sh metaverse/splice-bots/tools/replay.coax apps/metaverse-web/build/.worlds/splice-bots   # a run coax serve kept
 ```
 
 The second command replays the steps the dev server kept for the world (each

@@ -22,7 +22,7 @@
 
 CT_BASELINE :: "coax/perf/baseline.json";
 CT_APP_MAX :: 8;
-CT_APPS :: [4] string.["apps/openagents-web/everglade.coax", "apps/openagents-web/newland.coax", "apps/openagents-web/myrealm.coax", "apps/openagents-cli/main.coax"];
+CT_APPS :: [4] string.["apps/metaverse-web/everglade.coax", "apps/metaverse-web/newland.coax", "apps/metaverse-web/myrealm.coax", "apps/openagents-cli/main.coax"];
 // The phases in pipeline order, the parts of check after it (indented in the
 // table), and total. Names match the --timings report's seconds and detail_seconds.
 CT_N :: 17;
@@ -35,7 +35,7 @@ CT_FLOOR_MS :: 500;
 // The warm edit (#12647): after Everglade's run fills the cache, this one
 // small edit to a realm file, checked again with that cache. The file is put
 // back straight after.
-CT_EDIT_APP :: "apps/openagents-web/everglade.coax";
+CT_EDIT_APP :: "apps/metaverse-web/everglade.coax";
 CT_EDIT_FILE :: "everglade/world/people.coax";
 CT_EDIT_FROM :: "FOLK_LOOK :: 7.0;";
 CT_EDIT_TO :: "FOLK_LOOK :: 7.5;";

@@ -3,7 +3,7 @@
 Status: superseded by [v5](everglade-session-v5.md) (`WIRE_MIN` is 5; `proto/verse/everglade-session-v4.json` removed in #13244). Kept as history from GitHub #12844.
 
 The profile was the text wire between an Everglade page and its room server.
-The codec that implemented it is `apps/openagents-web/everglade-wire.coax`,
+The codec that implemented it is `apps/metaverse-web/everglade-wire.coax`,
 which both the page and the room server load.
 
 ## Identity

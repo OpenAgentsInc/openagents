@@ -4,7 +4,7 @@
     python3 metaverse/tools/humans/pack_checks.py [PACK] [--url http://127.0.0.1:8802] [--source IMAGE]
 
 PACK is a pack name under ~/.openagents/verse/private-build/web (default human; standin is the CC0
-stand-in). The lab must be served locally (coax/web/serve.sh apps/openagents-web --listen
+stand-in). The lab must be served locally (coax/web/serve.sh apps/metaverse-web --listen
 127.0.0.1:8802). Frames are shot headless into ~/.openagents/verse/private-build/renders (private:
 never committed, never read by an agent or used to train AI models) in the lab's probe views (its
 unlisted V key) and only reduced to numbers here:

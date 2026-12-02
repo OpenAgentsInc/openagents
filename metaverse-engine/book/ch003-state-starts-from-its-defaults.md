@@ -187,7 +187,7 @@ a 3 s stall on the zeroed clock: steps 8, overlong 1
 ## The check
 
 `coax/web/state-defaults.coax` starts every engine that
-`apps/openagents-web/build.sh` builds, plus the Grid, in headless Chrome,
+`apps/metaverse-web/build.sh` builds, plus the Grid, in headless Chrome,
 the same way the browser does. It allocates a zeroed state and calls `coaxial_state_init`.
 Then, for each defaulted state, it compares the bytes with the output of the
 native `coax_init` for that type, compiled as a separate C program. If the
@@ -207,7 +207,7 @@ state passes the comparison". Every defaulted type must have a non-zero
 default, so a realm or a global that skips its defaults fails.
 
 ```shell
-apps/openagents-web/build.sh
+apps/metaverse-web/build.sh
 coax/web/tool.sh state-defaults
 ```
 

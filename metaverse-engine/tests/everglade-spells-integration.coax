@@ -1,7 +1,7 @@
 // Ordinary native integration programs, not #test/native-check ABI entries.
 // Original bodies and #assert statements are unchanged; finite bindings become
 // Coax for loops. Run check_native_gameplay.py; no compiler/authority bypass.
-#load "../../apps/openagents-web/everglade.coax";
+#load "../../apps/metaverse-web/everglade.coax";
 
 // spells: 1 picks Meteor Swarm, a click casts it at the inn, and the inn breaks; R stands it again
 engine_native_everglade_0 :: () #export_c #effects(all) {

@@ -1,5 +1,5 @@
 // The realm builder on the wire (compliance plan step E11, GitHub #13250): what the builder page
-// (apps/openagents-web/builder.coax) and the CLI (realm new) send to plan, pick and make a realm,
+// (apps/metaverse-web/builder.coax) and the CLI (realm new) send to plan, pick and make a realm,
 // and the board they read back. One codec for both.
 //   POST /api/playtest/realms/plan   {"prompt":P[,"plan":N,"on":[..]][,"setup":{..}]}   editor_plan_body
 //   POST /api/playtest/realms/pick   {"field":"F","words":W}                             editor_pick_body

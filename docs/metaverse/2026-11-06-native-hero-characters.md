@@ -40,13 +40,13 @@ describe the delivered implementation and its measured limits.
 | Piece | Where it lives | State |
 | --- | --- | --- |
 | Rig, body pose, face playback | `metaverse-engine/character/` (on `metaverse-engine/anim/pose.coax` and `face.coax`); Echo's declarations in `metaverse/valley/echo.coax` | Moved out of Valley Lab in R2 (#12986): a `Character` record over a world's pack table, sizes under declared maximums, an idle face. Valley Lab runs on it with its TF0290 frames unchanged |
-| Skinning, morphs, groom, materials (GPU) | `apps/openagents-web/gpu/valleycanyon.coax` with `metaverse-engine/render/shade/hair-fiber.coax`, `metaverse-engine/anim/morph-gpu.coax`, `metaverse-engine/render/shade/pbr-env.coax` | Works in the Valley page only. Character shading is branches inside that page's `scene_fs` |
+| Skinning, morphs, groom, materials (GPU) | `apps/metaverse-web/gpu/valleycanyon.coax` with `metaverse-engine/render/shade/hair-fiber.coax`, `metaverse-engine/anim/morph-gpu.coax`, `metaverse-engine/render/shade/pbr-env.coax` | Works in the Valley page only. Character shading is branches inside that page's `scene_fs` |
 | Lights | `metaverse-engine/render/shade/slay-lights.coax` | The TF0290 studio rig, in the Valley page's own uniform slots |
 | Post pass (depth of field, skin blur) | `vc_post_fs`, run by `coax/web/host.js` | Generic host feature; any page with a `post_fs` gets it |
 | Pack | `~/.openagents/verse/private-build/web/valley-slay.pack`, pinned by `metaverse/valley/canyon-pack-policy.coax` | 1,023,634,576 bytes, owner-local. Its 35 mipmapped 4K RGBA8 layers reserve about 3.13 GB of GPU memory |
 | Groom | Valley pack | 118,339 curves, drawn as strands at a share set by the head's size on screen |
-| Everglade's characters | `apps/openagents-web/gpu/everglade-v1/gpu.coax` (3,597 lines), `metaverse-engine/anim/skin.coax` | CC0 Quaternius people, skinned from a storage buffer with four joints each, painterly shading |
-| Everglade's budgets | `apps/openagents-web/wasm-budgets.txt` | 2,000,446 of 2,150,000 wasm bytes used; 60 FPS rule from `metaverse-engine/core/frame-report.coax` |
+| Everglade's characters | `apps/metaverse-web/gpu/everglade-v1/gpu.coax` (3,597 lines), `metaverse-engine/anim/skin.coax` | CC0 Quaternius people, skinned from a storage buffer with four joints each, painterly shading |
+| Everglade's budgets | `apps/metaverse-web/wasm-budgets.txt` | 2,000,446 of 2,150,000 wasm bytes used; 60 FPS rule from `metaverse-engine/core/frame-report.coax` |
 
 Three constraints shaped the original plan:
 
@@ -235,18 +235,18 @@ the town's own depth buffer, light and aux targets and shadow map. The parts:
 
 - **Shading.** `metaverse-engine/render/shade/character.coax` holds Echo's shading (her
   materials, skinning, morphs, strands and the skin and fibre light), moved
-  out of `apps/openagents-web/gpu/valleycanyon.coax`, which now loads it.
+  out of `apps/metaverse-web/gpu/valleycanyon.coax`, which now loads it.
   Its pass entries are `ch_character_vs/fs` (body and strands) and
-  `ch_caster_vs/fs`. `apps/openagents-web/character.wgsl` is written from it
+  `ch_caster_vs/fs`. `apps/metaverse-web/character.wgsl` is written from it
   (`gpu/character.module`, `gpu/character.bindings`).
 - **SceneLights.** `metaverse-engine/render/shade/scene-lights.coax` lays out the block: the
   world's clip rows and camera, the shadow map's rows, the key light, sky and
   ground ambient, the haze, up to 8 point lights (the 8 nearest her that
   reach her), wetness and the aux distance scale. Everglade fills it each
-  frame in `apps/openagents-web/old/v1/everglade-character.coax`, from the same
+  frame in `apps/metaverse-web/old/v1/everglade-character.coax`, from the same
   uniforms its own shaders read. The pass writes linear light, and the
   town's post pass tones it as it tones the town.
-- **Runtime.** `apps/openagents-web/character-host.coax` (`build/character-host.wasm`,
+- **Runtime.** `apps/metaverse-web/character-host.coax` (`build/character-host.wasm`,
   41,715 bytes) runs Echo on `metaverse-engine/character/` beside the world: pack
   admission (SHA-256, catalog, part sizes), standing on the locomotion graph,
   her idle face cycle, the hair's share by her head's size on screen, her

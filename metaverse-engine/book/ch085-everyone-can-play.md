@@ -24,7 +24,7 @@ mirrors them into buttons and checkboxes, preserves keyboard focus and
 reports status through a live region. MAP, SETTINGS, SOUND, INVITE,
 CHARACTER, PARTY and the hotbar use the same actions as their canvas
 controls. The made-realm editor has its own
-[accessible layer](../../apps/openagents-web/myrealm/myrealm-a11y.coax).
+[accessible layer](../../apps/metaverse-web/myrealm/myrealm-a11y.coax).
 
 ## Sessions and remaining scope
 

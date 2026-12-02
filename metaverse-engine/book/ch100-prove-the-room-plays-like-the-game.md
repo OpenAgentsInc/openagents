@@ -82,7 +82,7 @@ most 15% more of their frames than offline.
 
 ```shell
 coax/web/room/build.sh
-apps/openagents-web/build.sh
+apps/metaverse-web/build.sh
 coax/web/tool.sh everglade-drift --no-raid
 ```
 

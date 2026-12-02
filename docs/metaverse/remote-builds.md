@@ -11,10 +11,10 @@ build host in Google Cloud only when the Mac is under heavy load (owner,
 and for `--commit` jobs, it always uses a host.
 
 ```sh
-coax/remote/remote.sh run -- coax/web/wasm.sh apps/openagents-web/old/experimental/fivelab.coax \
-  apps/openagents-web/old/experimental/fivelab-face.c apps/openagents-web/build/fivelab.wasm \
-  apps/openagents-web/everglade-step.coax metaverse-engine/core/sticks.coax
-coax/remote/remote.sh run -- coax/bin/coax test apps/openagents-web/old/experimental/fivelab.coax
+coax/remote/remote.sh run -- coax/web/wasm.sh apps/metaverse-web/old/experimental/fivelab.coax \
+  apps/metaverse-web/old/experimental/fivelab-face.c apps/metaverse-web/build/fivelab.wasm \
+  apps/metaverse-web/everglade-step.coax metaverse-engine/core/sticks.coax
+coax/remote/remote.sh run -- coax/bin/coax test apps/metaverse-web/old/experimental/fivelab.coax
 coax/remote/remote.sh status        # hosts, free slots, spend, and whether the pool is on
 coax/remote/remote.sh run --local -- CMD   # on this computer's slots, on purpose (waits for a slot)
 OA_REMOTE=1 coax/remote/remote.sh run -- CMD   # on a host, whatever the Mac's load
@@ -202,7 +202,7 @@ than 24 minutes on a host that had not compiled it (oa-build-2, 2026-11-10),
 which every host used to repeat after each change to the room's sources.
 
 Measured on 2026-11-10 (`shared-cache.sh report`, and the report line of a
-full `apps/openagents-web/build.sh` job):
+full `apps/metaverse-web/build.sh` job):
 
 | | Before | After |
 | --- | --- | --- |
@@ -218,7 +218,7 @@ saved; the report line of each job does.
 
 ### The default build and the old set
 
-`apps/openagents-web/build.sh` makes the pages of what is live. Nineteen
+`apps/metaverse-web/build.sh` makes the pages of what is live. Nineteen
 modules are the old set (#13269): v1 Everglade (`everglade`, `fivemmo`,
 `everglade5e`), Experimental and the 5E Lab (`fivelab`), the lab pages
 (`animationlab`, `animelab`, `audiolab`, `bitcoin-lab`, `bitcoin-lab-walk`,
@@ -229,9 +229,9 @@ with `old`, and they build only under `COAXIAL_PAGES=all`. The actor fixture
 (`actor-lab`) is still in the default build until #13427 decides whether the
 actor runtime stays.
 
-Their sources are under `apps/openagents-web/old/`: `old/v1/`,
+Their sources are under `apps/metaverse-web/old/`: `old/v1/`,
 `old/experimental/` and `old/labs/`
-([apps/openagents-web/old/README.md](../../apps/openagents-web/old/README.md),
+([apps/metaverse-web/old/README.md](../../apps/metaverse-web/old/README.md),
 which also lists the files only v1 loads). Three entries stay flat with their
 faces because a renderer carrier or a native build finds them by name:
 `everglade.coax`, `everglade5e.coax` and `waterlab.coax`. The Nostr Lab's and
@@ -264,12 +264,12 @@ client (#13268).
 ### One page build per commit
 
 `coax/remote/pages.sh COMMIT` puts COMMIT's built pages into this checkout:
-`apps/openagents-web/build/` (every module, the render packages) and the
+`apps/metaverse-web/build/` (every module, the render packages) and the
 build's other untracked files (`nip-guide.wgsl`, `pylon/join.sh`). It never
 changes a tracked file. When the bucket has them
 (`pages/COMMIT/pages.tar.gz` and its `MANIFEST`), it fetches them and checks
 the MANIFEST's tree against the commit's and the archive's SHA-256. When it
-doesn't, it builds them once on a host (`apps/openagents-web/build.sh` in
+doesn't, it builds them once on a host (`apps/metaverse-web/build.sh` in
 release mode, from the commit's own files), stores them, and fetches them.
 While one caller builds a commit, every other caller waits for it instead of
 building it again. A fetch downloads over the storage JSON API with curl and
@@ -280,12 +280,12 @@ To drive pages headless, fetch main's pages and rebuild only what you changed:
 
 ```sh
 coax/remote/pages.sh origin/main
-coax/remote/remote.sh run -- coax/web/wasm.sh apps/openagents-web/old/experimental/fivelab.coax \
-  apps/openagents-web/old/experimental/fivelab-face.c apps/openagents-web/build/fivelab.wasm \
-  apps/openagents-web/everglade-step.coax metaverse-engine/core/sticks.coax
+coax/remote/remote.sh run -- coax/web/wasm.sh apps/metaverse-web/old/experimental/fivelab.coax \
+  apps/metaverse-web/old/experimental/fivelab-face.c apps/metaverse-web/build/fivelab.wasm \
+  apps/metaverse-web/everglade-step.coax metaverse-engine/core/sticks.coax
 ```
 
-Don't run a full `apps/openagents-web/build.sh` for this.
+Don't run a full `apps/metaverse-web/build.sh` for this.
 
 `after.sh` (the green-main pipeline) runs `pages.sh build` on each new
 main-green in the background, so the release finds its commit's pages built.
@@ -635,7 +635,7 @@ bounds the worst case at $450 a month for compute.
 ## Measured
 
 2026-11-09, `oa-build-1` (`c3d-highcpu-30` spot) against the Mac's own
-reports (`apps/openagents-web/build/.c/fivelab.timings.json` in agents'
+reports (`apps/metaverse-web/build/.c/fivelab.timings.json` in agents'
 worktrees the same morning, at loads of 13 to 76). Remote times are the
 caller's wall time, snapshot and transfer included; cost is that time at
 $0.275 an hour.
@@ -646,7 +646,7 @@ $0.275 an hour.
 | fivelab wasm.sh after a one-line edit to fivelab.coax | 265 to 583 s (no check reused) | 223 s: 1,033 checks reused, 17 run | $0.017 |
 | fivelab wasm.sh, same sources, another slot's checkout | 1 to 12 s (wasm.sh's cache) | 29 s (10 s of it the link and wasm-opt) | $0.002 |
 | fivelab wasm.sh, the same job again | 1 to 12 s | 11 s (the result replayed) | $0.001 |
-| `coax test apps/openagents-web/old/experimental/fivelab.coax` (1,313 checks) | not measured (it would load the Mac) | 995 s | $0.076 |
+| `coax test apps/metaverse-web/old/experimental/fivelab.coax` (1,313 checks) | not measured (it would load the Mac) | 995 s | $0.076 |
 | `tests/run.sh --only check_reuse` | not measured | 187 s | $0.014 |
 | Installing a published compiler in a slot | | 12 s | |
 | Bootstrapping an unpublished compiler (`COAX_MUTATION=0`) | | 15 to 21 minutes | $0.07 to $0.10 |
@@ -679,11 +679,11 @@ found nothing: fivelab's reports said `"check_reuse": {"reused": 0, "run":
 
 1. **Keys named absolute paths.** The whole-pass key, the per-check record's
    file name and every declaration's identity used each unit's canonical
-   path, `/Users/.../oa-TOPIC/apps/openagents-web/old/experimental/fivelab.coax`. Each agent
+   path, `/Users/.../oa-TOPIC/apps/metaverse-web/old/experimental/fivelab.coax`. Each agent
    works in its own worktree and release.sh builds in a temporary one, so a
    record from one checkout was never found by another. Now a unit is named
    by its path inside its Git checkout (below the directory holding `.git`):
-   `apps/openagents-web/old/experimental/fivelab.coax`. `coax/tests/check-reuse.coax` checks
+   `apps/metaverse-web/old/experimental/fivelab.coax`. `coax/tests/check-reuse.coax` checks
    that a second checkout of the same sources reuses the first's pass, and
    that after the same edit in both, one runs only the edited check and the
    other reuses its pass.
@@ -862,7 +862,7 @@ header:
 
 ```sh
 coax/remote/remote.sh run -- bash -c 'cd coax && web/tool.sh tests/serve.coax "$PWD/bin/coax" "$PWD/.." \
-  apps/openagents-web/old/experimental/fivelab.coax:metaverse/experimental-dungeon.coax \
+  apps/metaverse-web/old/experimental/fivelab.coax:metaverse/experimental-dungeon.coax \
   everglade/client/client.coax:everglade/shared/move.coax \
   everglade/scene/charactercreator.coax:metaverse/character-glade.coax'
 ```
@@ -1012,7 +1012,7 @@ retain analysis (2.2 of 6.3 billion on fivelab).
 
 ## The Linux toolchain
 
-The size budgets in `apps/openagents-web/wasm-budgets.txt` were measured
+The size budgets in `apps/metaverse-web/wasm-budgets.txt` were measured
 with the Mac's Homebrew clang 23. With nixpkgs' clang 21, fivelab built on
 the host was 2,732,416 bytes, over its 2,725,000 budget, and the build
 failed. `coax/web/toolchain.sh` now links clang 23 on Linux (23.1.3): fivelab

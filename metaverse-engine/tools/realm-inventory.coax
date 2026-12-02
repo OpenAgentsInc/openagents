@@ -1,6 +1,6 @@
 // Which of the Metaverse Engine's shared modules each realm runs on (Metaverse Engine book chapter 64, ec-migrate): for
 // every realm below, its engine's units (the module and the libraries beside it, as
-// apps/openagents-web/build.sh builds them), each unit's #load closure from `coax deps`, and the
+// apps/metaverse-web/build.sh builds them), each unit's #load closure from `coax deps`, and the
 // shared modules in it. Each realm has the modules it is recorded to run on (INV_REALMS); a realm that no longer
 // loads one of them has gone back to a private copy, or lost the shared one, and fails. A realm
 // that loads more than its record says so, so the record can be raised.
@@ -25,40 +25,40 @@ INV_PATHS :: [13] string.["core/loop", "core/input", "core/replay", "core/rand",
 
 // book:begin record
 // Each realm: its page, the units its engine is built from (the module and the libraries beside
-// it, as apps/openagents-web/build.sh builds them; the Grid's as coax/web/project/build-home.sh
+// it, as apps/metaverse-web/build.sh builds them; the Grid's as coax/web/project/build-home.sh
 // does), and the shared modules it is recorded to run on.
 InvRealm :: struct { slug: string; want: string; units: string; }
 INV_REALMS :: [15] InvRealm.[
   InvRealm.{slug = "the-grid", want = "loop input replay rand query ground walk follow flight",
-    units = "apps/openagents-web/newland.coax metaverse/gridwalk.coax"},
+    units = "apps/metaverse-web/newland.coax metaverse/gridwalk.coax"},
   InvRealm.{slug = "made realms", want = "loop input query ground walk follow flight",
-    units = "apps/openagents-web/myrealm.coax metaverse/edit/computer-wire.coax coax/lib/crypto/entropy.coax"},
+    units = "apps/metaverse-web/myrealm.coax metaverse/edit/computer-wire.coax coax/lib/crypto/entropy.coax"},
   InvRealm.{slug = "haunted-house", want = "loop input query ground walk player follow flight",
-    units = "apps/openagents-web/realm.coax metaverse/haunt.coax metaverse/haunt-buffer.coax metaverse-engine/move/player.coax metaverse/grid.coax metaverse-engine/render/particles.coax metaverse-engine/cam/cinematic.coax metaverse/setpiece.coax"},
+    units = "apps/metaverse-web/realm.coax metaverse/haunt.coax metaverse/haunt-buffer.coax metaverse-engine/move/player.coax metaverse/grid.coax metaverse-engine/render/particles.coax metaverse-engine/cam/cinematic.coax metaverse/setpiece.coax"},
   InvRealm.{slug = "garden", want = "loop input query ground walk player follow camera flight",
-    units = "apps/openagents-web/garden.coax metaverse-engine/move/player.coax metaverse/grid.coax"},
+    units = "apps/metaverse-web/garden.coax metaverse-engine/move/player.coax metaverse/grid.coax"},
   InvRealm.{slug = "everglade", want = "loop input query ground walk player follow camera flight quality",
-    units = "apps/openagents-web/everglade5e.coax everglade/shared/everglade-step.coax metaverse/grid.coax everglade/world/river.coax everglade/npc/guard-guide-policy.coax apps/openagents-web/old/v1/everglade5e-rules.coax"},
+    units = "apps/metaverse-web/everglade5e.coax everglade/shared/everglade-step.coax metaverse/grid.coax everglade/world/river.coax everglade/npc/guard-guide-policy.coax apps/metaverse-web/old/v1/everglade5e-rules.coax"},
   InvRealm.{slug = "everglade-classic", want = "loop input query ground walk player follow camera flight quality",
-    units = "apps/openagents-web/everglade.coax everglade/shared/everglade-step.coax metaverse/grid.coax everglade/world/river.coax everglade/npc/guard-guide-policy.coax"},
+    units = "apps/metaverse-web/everglade.coax everglade/shared/everglade-step.coax metaverse/grid.coax everglade/world/river.coax everglade/npc/guard-guide-policy.coax"},
   InvRealm.{slug = "dead-gears", want = "loop input entity query ground walk follow flight",
-    units = "apps/openagents-web/deadgears.coax"},
+    units = "apps/metaverse-web/deadgears.coax"},
   InvRealm.{slug = "ice-cream-man", want = "loop input query ground follow",
-    units = "apps/openagents-web/icecream.coax metaverse/icecream/scene.coax"},
+    units = "apps/metaverse-web/icecream.coax metaverse/icecream/scene.coax"},
   InvRealm.{slug = "hecates-cemetery", want = "loop input query ground walk player follow camera flight",
-    units = "apps/openagents-web/villa.coax metaverse-engine/move/player.coax metaverse/grid.coax apps/openagents-web/villa/villafig.coax"},
+    units = "apps/metaverse-web/villa.coax metaverse-engine/move/player.coax metaverse/grid.coax apps/metaverse-web/villa/villafig.coax"},
   InvRealm.{slug = "fairy-forest", want = "loop input query ground walk player follow camera flight",
-    units = "apps/openagents-web/fairy.coax metaverse-engine/move/player.coax metaverse/grid.coax metaverse/fairy-forest/stream.coax coax/lib/qr/qr-memory.coax"},
+    units = "apps/metaverse-web/fairy.coax metaverse-engine/move/player.coax metaverse/grid.coax metaverse/fairy-forest/stream.coax coax/lib/qr/qr-memory.coax"},
   InvRealm.{slug = "orbit-league", want = "loop",
-    units = "apps/openagents-web/orbitleague.coax"},
+    units = "apps/metaverse-web/orbitleague.coax"},
   InvRealm.{slug = "belt-2200", want = "loop",
-    units = "apps/openagents-web/belt.coax"},
+    units = "apps/metaverse-web/belt.coax"},
   InvRealm.{slug = "hold-the-stair", want = "loop",
-    units = "apps/openagents-web/stair.coax"},
+    units = "apps/metaverse-web/stair.coax"},
   InvRealm.{slug = "watchtower", want = "loop",
-    units = "apps/openagents-web/watchtower.coax"},
+    units = "apps/metaverse-web/watchtower.coax"},
   InvRealm.{slug = "drop", want = "",
-    units = "apps/openagents-web/droprealm.coax"}
+    units = "apps/metaverse-web/droprealm.coax"}
 ];
 // book:end record
 

@@ -27,8 +27,8 @@ one damage roll. Existing chosen-ray checks remain in the full composition.
 ## Verification
 
 - `coax/bin/coax mutate aethyr/rules/srd/shared-damage-checks.coax --library --unit aethyr/rules/srd/spell-damage-rolls.coax --jobs 4`: all baseline checks passed; 20 mutants killed, zero survivors. An initial d8-to-d9 survivor prompted a varying-seed independent d8 fixture; no exemptions.
-- `coax/bin/coax test apps/openagents-web/fivebar-test.coax --library`: 193 checks passed.
-- `coax/bin/coax test apps/openagents-web/fivelab.coax --library --only 'experimental combat'`: 21 selected checks passed.
+- `coax/bin/coax test apps/metaverse-web/fivebar-test.coax --library`: 193 checks passed.
+- `coax/bin/coax test apps/metaverse-web/fivelab.coax --library --only 'experimental combat'`: 21 selected checks passed.
 - `coax/web/tool.sh aethyr/rules/srd/compliance-check.coax`: 18 native witnesses pass, one deferred Polymorph witness fails; exit 1 retained. This existing suite does not independently witness the new shared-damage behavior.
 - `coax/web/tool.sh tools-check`: zero new tool files without a reason.
 

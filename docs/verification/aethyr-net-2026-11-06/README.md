@@ -161,7 +161,7 @@ room-stats format is unchanged.
 
 ### Existing offline bot-balance failure
 
-`coax run apps/openagents-web/orbitleague-sim.coax` prints `FAILS` even though
+`coax run apps/metaverse-web/orbitleague-sim.coax` prints `FAILS` even though
 the command exits 0. The box novice balance exceeds its existing bound:
 novices score 23, bots 42 and one bot match reaches 6 goals. The unchanged
 `origin/main` baseline, `f255037e9c`, produces identical output for every

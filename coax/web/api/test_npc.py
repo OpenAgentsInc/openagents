@@ -111,7 +111,7 @@ check("a Fairy Forest creature is the page's own persona, from us, with its keep
 check("its progress is the player's turn's scene", "0 of 3" in seen[-1]["body"]["contents"][-1]["parts"][0]["text"] and "0 of 3" not in system)
 sql("delete from verse.realm_lore where slug = 'fairy-forest' and who = 'bramble' and text = 'Hoards acorns.'")
 
-# The Haunted House (apps/openagents-web/realm.coax realm_npc_body): the character's id in the house, what
+# The Haunted House (apps/metaverse-web/realm.coax realm_npc_body): the character's id in the house, what
 # players taught them as the scene. Our table is metaverse/haunt/house.json's npcs: fail when the two differ.
 house = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "metaverse", "haunt", "house.json")))
 for person in house["npcs"]:
@@ -125,7 +125,7 @@ for person in house["npcs"]:
 check("and what they were taught is the player's turn, not the system's", "under the rug" in seen[-1]["body"]["contents"][-1]["parts"][0]["text"] and "under the rug" not in system)
 check("a character the house doesn't have (a Sandbox guest) is a 404, so the page says its own lines",
       ask({"npc": "guest-1", "world": "haunted-house", "question": "hi"}, wren["key"], wren_addr)[0] == 404)
-# A made realm's (apps/openagents-web/myrealm.coax talk_body: npc and realm) is test_realms.py's talk_checks.
+# A made realm's (apps/metaverse-web/myrealm.coax talk_body: npc and realm) is test_realms.py's talk_checks.
 
 # ---- refused before anything is asked or counted
 npc_reset()

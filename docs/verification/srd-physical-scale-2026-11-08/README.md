@@ -66,10 +66,10 @@ coax/bin/coax mutate aethyr/tests/walk-scaled-checks.coax --library --unit aethy
 coax/bin/coax mutate aethyr/tests/walk-scaled-checks.coax --library --unit aethyr/walk-scaled.coax --jobs 4
 coax/bin/coax test aethyr/rules/srd/locomotion-scale-checks.coax --library
 coax/bin/coax mutate aethyr/rules/srd/locomotion-scale-checks.coax --library --unit aethyr/rules/srd/locomotion-scale.coax --jobs 4
-coax/bin/coax test apps/openagents-web/everglade-step.coax --library --only 'combat walking rate'
-coax/bin/coax test apps/openagents-web/fivelab.coax --library --only 'experimental walking scale'
-coax/web/tool.sh apps/openagents-web/experimental-motion-native.coax
-coax/web/wasm.sh apps/openagents-web/fivelab.coax apps/openagents-web/fivelab-face.c /tmp/srd-physical-scale-fivelab.wasm apps/openagents-web/everglade-step.coax aethyr/sticks.coax
+coax/bin/coax test apps/metaverse-web/everglade-step.coax --library --only 'combat walking rate'
+coax/bin/coax test apps/metaverse-web/fivelab.coax --library --only 'experimental walking scale'
+coax/web/tool.sh apps/metaverse-web/experimental-motion-native.coax
+coax/web/wasm.sh apps/metaverse-web/fivelab.coax apps/metaverse-web/fivelab-face.c /tmp/srd-physical-scale-fivelab.wasm apps/metaverse-web/everglade-step.coax aethyr/sticks.coax
 coax/web/tool.sh tools-check
 ```
 

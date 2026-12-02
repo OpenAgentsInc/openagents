@@ -27,7 +27,7 @@
 // Visitors' proposals (#13527): the realm's server keeps a visitor's spawns on its world as cards for the owner
 // (GET /api/playtest/realms/SLUG/proposals, "" for anyone else). The page reads them after the tables, after any
 // event and every RP_CARDS_POLL seconds, and tells the shell each as a `card` line with its `from`; the shell tells
-// the conversation in its foot, whose turn takes ACCEPT and DECLINE (apps/openagents-web/chat/chat-ideas.coax).
+// the conversation in its foot, whose turn takes ACCEPT and DECLINE (apps/metaverse-web/chat/chat-ideas.coax).
 // This file decides what to ask and what an answer is; the page's face sends it (rp_wants, rp_url, rp_body,
 // rp_flags, rp_sent, rp_answer). It reads nothing of the realm's own spec.
 //   coax/bin/coax test metaverse/edit/realm-page.coax

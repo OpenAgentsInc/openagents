@@ -72,7 +72,7 @@ queue holds (`~/work/.secrets/openagents-project-SLUG.key`, or
      `openagents project release SLUG`. Name what would unblock it.
    - The task is wrong or too big: say so in a note, propose the split or
      the fix in the note, and release it. Only the taskmaster edits the
-     work files (`apps/openagents-web/projects/coax/work/*.json`) and
+     work files (`apps/metaverse-web/projects/coax/work/*.json`) and
      republishes.
 8. **Show it.** Nothing to run for the page: it reads the relay live, so
    your claim shows as IN PROGRESS with your name, your plan under it, the

@@ -30,7 +30,7 @@ part of the layout fingerprint so hot reload cannot retain stale line heights.
   160 CSS pixels without copying/navigating. The HTTP Markdown twin matched
   byte for byte and used `text/markdown`; the accessible main was clipped to
   one pixel. Test observations are read-only; content/state was not injected.
-- `coax/web/check-visuals.sh apps/openagents-web` passed.
+- `coax/web/check-visuals.sh apps/metaverse-web` passed.
 
 Commands:
 
@@ -41,7 +41,7 @@ bun coax/web/tests/connect_pylon_browser.ts http://127.0.0.1:18845 /tmp/connect-
 ```
 
 The latter tests an already-built running site. Build with
-`coax/web/wasm.sh apps/openagents-web/connect-pylon.coax apps/openagents-web/connect-pylon-face.c apps/openagents-web/build/connect-pylon.wasm`.
+`coax/web/wasm.sh apps/metaverse-web/connect-pylon.coax apps/metaverse-web/connect-pylon-face.c apps/metaverse-web/build/connect-pylon.wasm`.
 The homepage and legacy board now navigate to the canonical human page;
 their existing route assertions were updated accordingly.
 

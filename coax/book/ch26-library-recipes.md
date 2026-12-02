@@ -226,7 +226,7 @@ full application frameworks and third-party API SDKs:
   backends (`components/backend/{dom,html}.coax`), and a zero-browser
   Story/Scene/Play test harness (`components/ui/test_harness.coax`), driving
   0-KB-Wasm SSR prerendering for all 8 repository books in
-  `apps/openagents-web/demos/docs-starter/`.
+  `apps/metaverse-web/demos/docs-starter/`.
 - **Sans-I/O `#authority` WorkOS SDK (`coax/lib/workos/` + `tools/oagen-coax/`):**
   pure effect-free Coax helpers (`pkce.coax`, `jwt.coax`, `flow.coax`,
   `seal.coax`, `webhook.coax`, `retry.coax`, `url.coax`) paired with checked-in

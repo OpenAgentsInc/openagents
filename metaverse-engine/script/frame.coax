@@ -5,7 +5,7 @@
 // and the realm reads back a ScriptRun: the commands to apply and the diagnostics to show.
 //
 // A realm loads this file alone. It holds no interpreter: a page keeps the host in its own module
-// beside the engine (apps/openagents-web/script-host.coax) and passes these as bytes (`script.frame.v1`
+// beside the engine (apps/metaverse-web/script-host.coax) and passes these as bytes (`script.frame.v1`
 // and `script.result.v1`, proto/world/script-frame-v1.json), and a room links the host and passes the
 // same bytes, so both run the same frames.
 //   coax/bin/coax test metaverse-engine/script/frame.coax --library

@@ -67,8 +67,8 @@ Commands (each bounded to 180 seconds for checks or 600 seconds for mutation/nat
 ```sh
 coax/bin/coax test aethyr/rules/srd/effect-roll-checks.coax --library
 coax/bin/coax mutate aethyr/rules/srd/effect-roll-checks.coax --library --unit aethyr/rules/srd/effect-rolls.coax --jobs 4
-coax/bin/coax test apps/openagents-web/fivebar-test.coax --library
-coax/bin/coax test apps/openagents-web/fivelab.coax --library --only 'experimental combat:'
+coax/bin/coax test apps/metaverse-web/fivebar-test.coax --library
+coax/bin/coax test apps/metaverse-web/fivelab.coax --library --only 'experimental combat:'
 python3 coax/tools/native_checks.py aethyr/rules/srd/effect-roll-checks.coax --out /tmp/effect-roll-native.json
 coax/web/tool.sh tools-check
 ```

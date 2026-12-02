@@ -194,7 +194,7 @@ Preparation, in those separate frozen-source worktrees:
 
    ```sh
    coax/web/tool.sh verse/gpu/everglade-pass.coax coderos-4080 live \
-     --wasm apps/openagents-web/build/everglade5e.wasm \
+     --wasm apps/metaverse-web/build/everglade5e.wasm \
      --emit PREPARED/spec
    ```
 

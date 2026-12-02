@@ -50,7 +50,7 @@ The current city:
   the fountain at the origin (`plan.coax:7-9`).
 - `docs/metaverse/everglade.md`: the plan in words; `docs/metaverse/everglade-map.svg`
   is drawn from `plan.coax` by `everglade/legacy/v1/map.py`.
-- `apps/openagents-web/realms/everglade/index.md`: the player-facing page.
+- `apps/metaverse-web/realms/everglade/index.md`: the player-facing page.
 - `everglade/legacy/v1/river.coax`, `people.coax`, `quests.coax`.
 - Headless screenshots of the live city (`#above`, `#commons`), taken
   November 3, 2026 and not kept in git.
@@ -127,7 +127,7 @@ inside the Commons Ring, eight nodes 12 m from the fountain
 (`plan.coax:97`), the town crier and the errand cat (`EG_SPOT`,
 `plan.coax:165`). The live screenshot also shows benches, a brazier, a
 signpost and bunting across the square (`street_dress`,
-`apps/openagents-web/everglade.coax:3766`).
+`apps/metaverse-web/everglade.coax:3766`).
 
 All four ponds exist but none is on the commons. Lantern Pond is at
 (−77, −11), 13 m outside the east wall; Reed Pond at (14, −90) south of
@@ -333,7 +333,7 @@ streets.
 `plan.coax:518`), everything is woods but the trails (3 m either side,
 `EG_TRAIL_FREE`, `plan.coax:519`) and six clearings. You walk among the
 trunks; a thicket at 101.3 m (`EG_THICKET`, `plan.coax:27`;
-`plant_thicket`, `apps/openagents-web/everglade.coax:786`) ends the world.
+`plant_thicket`, `apps/metaverse-web/everglade.coax:786`) ends the world.
 No trees stand inside the walls; the live screenshot shows open grass
 between the buildings.
 
@@ -424,7 +424,7 @@ ends with `coax/bin/coax test --library everglade/legacy/v1/plan.coax` and
    budgets of the checks (`plan.coax:627-893`); move the river's
    `EG_RIVER_X` and `EG_RIVER_COL` (`plan.coax:314-320`) and the quest
    places, clearings and spots out with the edge. Touches `plan.coax`,
-   `apps/openagents-web/everglade.coax` (forest planting and
+   `apps/metaverse-web/everglade.coax` (forest planting and
    `plant_thicket`), `everglade/legacy/v1/river.coax`, `map.py`,
    `docs/metaverse/everglade.md` (Scale, Walking times). Check the frame rate on
    a phone before going on.
@@ -434,14 +434,14 @@ ends with `coax/bin/coax test --library everglade/legacy/v1/plan.coax` and
    radial that leaves town. Touches `EG_PALISADE`, `EG_GATE`,
    `EG_NODE_XZ`, `EG_LINK_AB`, `EG_LINK_NAME` (`plan.coax:40-140`) and the
    gate names; `EG_PLACE*` (`plan.coax:144-158`); the hashes in
-   `apps/openagents-web/realms/everglade/index.md`.
+   `apps/metaverse-web/realms/everglade/index.md`.
 3. **Make the Commons a park (L).** Keep a paved Fountain Plaza on its
    north edge; lay lawn, footpaths and park trees inside the loop; move
    Lantern Pond and Reed Pond into it at the map's sizes; add the
    bandshell, the boathouse on Lantern Pond, the Sculpture Walk and the
    community gardens. Touches `EG_SQUARE`, `EG_POND`, `EG_POND_OPEN`,
    `EG_PROP` (`plan.coax:94-111`, `206-252`); the tree planting in
-   `apps/openagents-web/everglade.coax` (trees inside the walls for the
+   `apps/metaverse-web/everglade.coax` (trees inside the walls for the
    first time); the boat moorings in `everglade/legacy/v1/river.coax`.
 4. **Bring Glade Run through town (L).** Replace or add to the straight
    river with a stream from the Commons, under the loop and a footbridge
@@ -452,7 +452,7 @@ ends with `coax/bin/coax test --library everglade/legacy/v1/plan.coax` and
 5. **Place the district landmarks (L).** One building each, as walk-in
    boxes: Market Hall (Main Street), the Music Hall (Lantern Quarter, the
    round footprint needs a round-wall builder in `building()`,
-   `apps/openagents-web/everglade.coax:1955`), The Stacks and the Old
+   `apps/metaverse-web/everglade.coax:1955`), The Stacks and the Old
    College (Knowledge District), the Server Barn (the Foundry; in the
    medieval kits a forge or workshop hall), Makers' Hall and the Boardwalk
    Cafés (Creative District). Move the existing buildings into their
@@ -471,7 +471,7 @@ ends with `coax/bin/coax test --library everglade/legacy/v1/plan.coax` and
    split into units) rather than hand-entered boxes, and instanced
    drawing; most houses stay shut (`EG_INTERIOR` false). Touches
    `plan.coax` (a generated block table and the overlap and reach checks),
-   `apps/openagents-web/everglade.coax` (`building()`, house paint),
+   `apps/metaverse-web/everglade.coax` (`building()`, house paint),
    `metaverse/packs/everglade.json` if new kit pieces are needed.
 8. **Furnish the woods (M).** Walden Woods with the Writing Cabin, Quiet
    Cabin and Prototype Shed round Thinking Pond; Fernhollow with the Code

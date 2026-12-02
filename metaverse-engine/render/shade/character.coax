@@ -1,14 +1,14 @@
 // A detailed character's shading and the character pass (coax/web/host.js, the "character pass"
 // section; docs/metaverse/2026-11-06-native-hero-characters.md, Design 3). Two users:
-//  - Valley Lab's page shader (apps/openagents-web/gpu/valleycanyon.coax) loads it and shades Echo
+//  - Valley Lab's page shader (apps/metaverse-web/gpu/valleycanyon.coax) loads it and shades Echo
 //    with the TF0290 rig, as before;
 //  - the character pass draws Echo in any world through ch_character_vs/fs (strands included) and
 //    casts her into the world's shadow map through ch_caster_vs/fs. A world fills a SceneLights
 //    block (scene-lights.coax) each frame, the pass's uniform block, so she is lit by the world's
 //    key light, sky, lamps, haze and weather, and goes through the world's tone.
-// The pass's module is apps/openagents-web/character.wgsl, written from this file by
-// coax/web/wgsl-module.coax (apps/openagents-web/gpu/character.module and character.bindings):
-//   coax/web/tool.sh coax/web/wgsl-module.coax apps/openagents-web/gpu/character.coax apps/openagents-web/character.wgsl apps/openagents-web/gpu/character.module
+// The pass's module is apps/metaverse-web/character.wgsl, written from this file by
+// coax/web/wgsl-module.coax (apps/metaverse-web/gpu/character.module and character.bindings):
+//   coax/web/tool.sh coax/web/wgsl-module.coax apps/metaverse-web/gpu/character.coax apps/metaverse-web/character.wgsl apps/metaverse-web/gpu/character.module
 // Echo's word offsets and material slots are her pack's (metaverse/valley/); they move into the
 // character pack's own data with Character pack v1 (H3).
 //   coax/bin/coax test metaverse-engine/render/shade/character.coax
@@ -381,7 +381,7 @@ ch_haze :: (u:[]f32,c:V3,world:V3,v:V3)->V3 {
 // blend; aux.g her distance over the aux scale, so the post pass's far softening leaves her sharp.
 ChLit :: struct {light:V4;aux:V4;}
 // The world's colour look (metaverse-engine/render/shade/scene-lights.coax 194..195). A painterly world's people keep
-// their albedo's saturation through its grey ambient (apps/openagents-web/gpu/everglade-v1/gpu.coax: 0.7 of it); she keeps
+// their albedo's saturation through its grey ambient (apps/metaverse-web/gpu/everglade-v1/gpu.coax: 0.7 of it); she keeps
 // the same share, and her photographed albedo takes the world's gain. Zeros leave her as authored.
 ch_saturation :: (c:V3)->f32 {hi:=fmax(c.x,fmax(c.y,c.z));return (hi-fmin(c.x,fmin(c.y,c.z)))/fmax(hi,0.0001f32);}
 ch_saturate :: (c:V3,gain:f32)->V3 {

@@ -286,7 +286,7 @@ the step you are on show under the title with how far it is, and a QUEST
 mark with the distance stands over where it sends you. Several can be under
 way at once; the HUD follows the one you last moved on.
 
-**The first goal** (`apps/openagents-web/old/v1/everglade-guide.coax` `eg_first_*`): until
+**The first goal** (`apps/metaverse-web/old/v1/everglade-guide.coax` `eg_first_*`): until
 a quest is taken, the same place under the title shows the first thing to do:
 TALK TO BRAM AT THE SOUTH GATE (a BRAM mark with the distance over him), then
 CALL DOWN A METEOR SWARM, then READ THE QUEST BOARD ON THE COMMONS (marked over
@@ -341,7 +341,7 @@ as grey boxes at full size, built on the realm host
 ([realm-host.md](realm-host.md)):
 
 - `everglade/legacy/v1/plan.coax`: the layout and its checks.
-- `apps/openagents-web/everglade.coax`, `everglade-face.c`, `everglade.wgsl`:
+- `apps/metaverse-web/everglade.coax`, `everglade-face.c`, `everglade.wgsl`:
   the realm. It draws the ground and streets (`metaverse-engine/world/path-graph.coax`), the
   palisade, every building as a box with a gable roof, the props, the
   forest (below), you as the Ranger (below), the people (Quaternius
@@ -627,7 +627,7 @@ stone and iron half from fire, poison and psychic do nothing). A realm
 without a ruleset gets none of this: no bar, nothing breaks. `realms.ts`
 refuses a ruleset it doesn't know.
 
-**The bar** (`apps/openagents-web/old/v1/everglade-spells.coax`) is the previous
+**The bar** (`apps/metaverse-web/old/v1/everglade-spells.coax`) is the previous
 Rust engine's Everglade destruction bar (hotbar.rs DEV_ORDER; meteor.rs's
 numbers), along the bottom over the hint, five slots at most:
 
@@ -843,7 +843,7 @@ turns.
 
 An admin gets EDIT beside MAP at the top right (B on a keyboard); nobody
 else does. Edit mode is the Haunted House's (`realm.coax` draw_edit), in
-`apps/openagents-web/old/v1/everglade-edit.coax`: EDITING over the middle with what
+`apps/metaverse-web/old/v1/everglade-edit.coax`: EDITING over the middle with what
 just happened, and along the bottom the hotbar CRATE, BARREL, BENCH, FENCE,
 STALL (1 to 5 place one in front of you), UNDO (Z), REDO (Y), ORIGINAL and
 DONE (B or Esc). Click or tap a placed thing to pick it; its row moves it
@@ -893,7 +893,7 @@ WAITING"). The planner is `gemini-2.5-flash` with its thinking off
 `verse.voice_edits.ms_taken` keeps the time both took. One at a time
 means one with the model, so the next sentence goes the moment the last
 is answered. The page does the edit
-(`everglade/world/edits.coax`, `apps/openagents-web/old/v1/everglade-voice.coax`):
+(`everglade/world/edits.coax`, `apps/metaverse-web/old/v1/everglade-voice.coax`):
 a row starts clear of you (your radius, a margin and half the thing) and
 goes further out where it doesn't fit, saying how many didn't; it refuses
 a place in a building, the woods or another thing; and publishes the edits as
@@ -904,7 +904,7 @@ shot (goldens.ts, host.js golden mode) reads the published world as
 nobody's edits (it is still fetched, so the page settles as it always
 does): it is the designed city, so edits made while testing can't hold a
 release back. The
-switch is per realm: `"voice": "everglade"` in `apps/openagents-web/realms.json`.
+switch is per realm: `"voice": "everglade"` in `apps/metaverse-web/realms.json`.
 
 ### The verbs and the catalogue (eg-voice-verbs, eg-voice-catalogue, eg-voice-fallback)
 
@@ -939,7 +939,7 @@ sack, apple crate, carrots, pot, bucket, lantern, cart, vase, table, chair,
 stool, anvil, cauldron, training dummy, weapon rack, banner, coins, sign,
 bush, flowers, rock, rock pile, hay pile, stone wall, crops, house, shed
 and tower, each with its size for the model. Most are the kits' pieces
-(`apps/openagents-web/old/v1/everglade-items.coax`); the pack gained 12 of them
+(`apps/metaverse-web/old/v1/everglade-items.coax`); the pack gained 12 of them
 (the textures they use were already in it; the budget rose by their
 596,364 bytes to 8,700,000): the heavier props (the chest, the iron fence, the wall lantern, the
 apple barrel) were left out to keep that rise small. Where the kits have
@@ -993,7 +993,7 @@ tile is drawn only when its view changes:
 - At most one tile is drawn a frame. A tile waits out its period between draws: 1, 3, 6 and 12
   frames on a desktop, 1 and 6 on a phone. Everglade has movers (people, the Ranger), so its
   nearest tile is drawn every frame, with a quarter of the old map's texels.
-- The shader (`apps/openagents-web/gpu/everglade-v1/gpu.coax` `eg_casc_lit`) reads the finest drawn tile that holds
+- The shader (`apps/metaverse-web/gpu/everglade-v1/gpu.coax` `eg_casc_lit`) reads the finest drawn tile that holds
   the point with its filter. The filter keeps the old map's penumbra in metres, and the bias and
   normal offset grow with a tile's texel. The ink-and-band look is unchanged.
 - Character Create is Everglade's own page started at the glade (#13018), so it uses these
@@ -1026,7 +1026,7 @@ of every frame and takes a picture each second. A walk never reaches the city's 
 still camera hides what moving costs, so use the flyover to compare two builds:
 
 ```
-coax/web/serve.sh apps/openagents-web --listen 127.0.0.1:8870 --build true &
+coax/web/serve.sh apps/metaverse-web --listen 127.0.0.1:8870 --build true &
 coax/web/tool.sh flyover http://127.0.0.1:8870 --out coax/web/build/flyover-before
 # change the renderer, rebuild build/everglade5e.wasm, then:
 coax/web/tool.sh flyover http://127.0.0.1:8870 --out coax/web/build/flyover-after --previous coax/web/build/flyover-before/summary.tsv
@@ -1083,7 +1083,7 @@ the Commons with your own keys, and nothing loads on the way.
   glade). The glade is the shapes' first four object slots (`everglade-glade.coax`):
   its static mesh, drawn within 300 m, and three grass kinds instanced by seed, all
   of them nearer than 55 m from the seeds' middle and none past 85 m (a phone a
-  third). `apps/openagents-web/gpu/everglade-v1/gpu-glade.coax` decodes the glade's vertices and lights
+  third). `apps/metaverse-web/gpu/everglade-v1/gpu-glade.coax` decodes the glade's vertices and lights
   them with Everglade's `eg_paint` (sun, clock, haze) and the glade's foliage
   back-scatter. The glade casts shadows; its grass does not (the host's shadow list,
   `coaxial_shadow_draws_v1`).

@@ -217,17 +217,17 @@ save, and a schema newer than the build, which a newer build opens.
 
 ## Where it is used
 
-- [apps/openagents-web/garden.coax](../../apps/openagents-web/garden.coax):
+- [apps/metaverse-web/garden.coax](../../apps/metaverse-web/garden.coax):
   the vase's save (at most every `KEEP_EVERY`, 1.0 s, while you arrange), its
   restore, and a test that refuses another world's save.
-- [apps/openagents-web/world.coax](../../apps/openagents-web/world.coax): the
+- [apps/metaverse-web/world.coax](../../apps/metaverse-web/world.coax): the
   Haunted House, whose old bare-hex save opens as schema 0. Its slot is
   `haunted-house`, and `realms.json`'s `slot_was` (`realm`) names the slot it
   read before, read once when the new one is empty.
-- [apps/openagents-web/place.coax](../../apps/openagents-web/place.coax):
+- [apps/metaverse-web/place.coax](../../apps/metaverse-web/place.coax):
   where you are in every walkable realm, so a reload puts you back
   (`coax/web/place-reload.ts`).
-- apps/openagents-web/old/v1/everglade-arrange.coax:
+- apps/metaverse-web/old/v1/everglade-arrange.coax:
   what you arranged in Everglade's close-up view.
 - [coax/web/api/player.c](../../coax/web/api/player.c): the progress routes
   and `container_ok`, the same container checked on the server (at most
@@ -284,7 +284,7 @@ depends on what the slot holds:
 - **Progress** (the Haunted House, Fairy Forest) takes the server's save and
   its revision: it is newer by revision. The change made on this device since
   is dropped, and the page says so.
-- **Where you are and the spell bar** ([place.coax](../../apps/openagents-web/place.coax),
+- **Where you are and the spell bar** ([place.coax](../../apps/metaverse-web/place.coax),
   Everglade's arranging view) send this device's copy again from the server's
   revision, because what you just did on the device you play is what you
   meant last.

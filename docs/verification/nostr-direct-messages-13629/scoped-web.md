@@ -19,7 +19,7 @@ remains in the canonical Coax module. To reproduce, copy the desired source
 HTML to `demos/arcade-NAME/index.html` and invoke the existing publisher:
 
 ```sh
-CLOUDSDK_CONFIG="$HOME/work/.secrets/gcloud-sa-config" coax/web/tool.sh coax/web/publish-page.coax apps/openagents-web demos/arcade-messages/index.html messages arcade-messages
+CLOUDSDK_CONFIG="$HOME/work/.secrets/gcloud-sa-config" coax/web/tool.sh coax/web/publish-page.coax apps/metaverse-web demos/arcade-messages/index.html messages arcade-messages
 ```
 
 After headless browser qualification, the canonical front doors were backed up

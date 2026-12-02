@@ -240,7 +240,7 @@
       ],
       "source": [
         "coax/web/realms.ts",
-        "apps/openagents-web/realms.json",
+        "apps/metaverse-web/realms.json",
         "everglade/shared/class-kit.coax"
       ],
       "qualified_targets": [

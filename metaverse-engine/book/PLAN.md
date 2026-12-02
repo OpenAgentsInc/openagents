@@ -201,7 +201,7 @@ once they settle.
 These parts cover the systems in the
 [game-engine systems inventory](../../docs/research/game-engine-systems.md)
 that the realms already use but that no earlier chapter owns. Each one has a
-private copy in `metaverse/`, `coax/web/` or `apps/openagents-web/` today; each
+private copy in `metaverse/`, `coax/web/` or `apps/metaverse-web/` today; each
 chapter plans one Metaverse Engine module that replaces it.
 
 - Part IX moves world systems into the Metaverse Engine: water, sky and weather, particle

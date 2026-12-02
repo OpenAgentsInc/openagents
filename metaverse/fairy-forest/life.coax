@@ -1,12 +1,12 @@
 // Fairy Forest's life after the story (metaverse/fairy-forest/README.md, milestone
 // ff-life): what a player makes their own, kept with what they restored. This
-// file is the data and its save; the page (apps/openagents-web/fairy.coax and
+// file is the data and its save; the page (apps/metaverse-web/fairy.coax and
 // fairymaker.coax) draws it and takes the taps.
 //
 // The save: ff_progress's bytes (forest.coax) and after them a tail, 'L' then
 // sections of [tag, length, bytes]. A save from before has no tail and still
 // opens; a section this page doesn't know is skipped.
-//   coax/bin/coax test apps/openagents-web/fairy.coax --steps 400000000   (these checks run with the page's)
+//   coax/bin/coax test apps/metaverse-web/fairy.coax --steps 400000000   (these checks run with the page's)
 
 FFL_MAGIC :: 76;           // 'L'
 FFL_TAG_LOOK :: 1; FFL_TAG_HOME :: 2; FFL_TAG_GARDEN :: 3; FFL_TAG_VILLAGE :: 4; FFL_TAG_COURSE :: 5; FFL_TAG_SKILLS :: 6; FFL_TAG_DEEDS :: 7;

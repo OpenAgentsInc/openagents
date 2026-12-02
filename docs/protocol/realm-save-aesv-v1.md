@@ -59,7 +59,7 @@ knows no revision leaves `rev` out.
 ## Check
 
 ```sh
-coax/web/tool.sh apps/openagents-web/save-profile.coax proto/verse/realm-save-aesv-v1.json
+coax/web/tool.sh apps/metaverse-web/save-profile.coax proto/verse/realm-save-aesv-v1.json
 ```
 
 The golden containers were made with zlib's CRC-32, not with the codec. The

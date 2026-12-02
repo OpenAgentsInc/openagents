@@ -1,7 +1,7 @@
 // An explicit static projection, never an arbitrary filesystem path.
 #authority;
-EX_HOST_FILES :: [12] string.["host.js","entropy-import.js","entropy.js","drop.js","uploads.js","docs.js","card.js","voice.js","gpui.js","loader.js","http-requests.js","render.js"];
-EX_HOST_ROUTES :: [12] string.["/coaxial/host.js","/coaxial/entropy-import.js","/coaxial/entropy.js","/coaxial/drop.js","/coaxial/uploads.js","/coaxial/docs.js","/coaxial/card.js","/coaxial/voice.js","/coaxial/gpui.js","/coaxial/loader.js","/coaxial/http-requests.js","/coaxial/render.js"];
+EX_HOST_FILES :: [11] string.["host.js","entropy-import.js","entropy.js","drop.js","uploads.js","docs.js","card.js","voice.js","loader.js","http-requests.js","render.js"];
+EX_HOST_ROUTES :: [11] string.["/coaxial/host.js","/coaxial/entropy-import.js","/coaxial/entropy.js","/coaxial/drop.js","/coaxial/uploads.js","/coaxial/docs.js","/coaxial/card.js","/coaxial/voice.js","/coaxial/loader.js","/coaxial/http-requests.js","/coaxial/render.js"];
 ExAsset :: struct { path: string; mime: string; host: bool; }
 #test "explorer assets: exact allowlist, no filesystem traversal" {
   a := ex_asset("/"); #assert a.path == "index.html" && a.mime == "text/html; charset=utf-8" && !a.host;

@@ -481,7 +481,7 @@ Before this module, each realm kept its own accumulator:
   ([metaverse/icecream/play.coax](../../metaverse/icecream/play.coax)): f32, 1/30 s,
   0.1 s, at most four steps, and the whole backlog thrown away at the cap.
 - The OpenAgents Metaverse landing's orbs
-  ([apps/openagents-web/verse.coax](../../apps/openagents-web/verse.coax)):
+  ([apps/metaverse-web/verse.coax](../../apps/metaverse-web/verse.coax)):
   f32, 1/60 s, at most 0.1 s owed.
 - The floats on Everglade's river
   ([everglade/world/river.coax](../../everglade/world/river.coax)) and Fairy

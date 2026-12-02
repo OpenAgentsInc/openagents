@@ -35,8 +35,8 @@ restraints.
 | `coax/bin/coax test --library aethyr/rules/srd/cast-target-checks.coax` | 123 passed, zero failed | [Core checks](core-tests.txt) |
 | `coax/bin/coax mutate --library aethyr/rules/srd/cast-target-checks.coax --unit aethyr/rules/srd/zone-admission.coax` | 19 killed, zero survivors, exit 0 | [Slot admission](admission-mutate.txt) |
 | `coax/bin/coax mutate --library aethyr/rules/srd/cast-target-checks.coax --unit aethyr/rules/srd/zone-lifetime.coax` | 57 killed, zero survivors, exit 0 | [Release/expiry](lifetime-mutate.txt) |
-| `coax/bin/coax test --library apps/openagents-web/fivebar-test.coax` | 128 passed, zero failed | [Hotbar/seat checks](fivebar-tests.txt) |
-| `coax/bin/coax test --library apps/openagents-web/fivelab.coax --only 'experimental combat'` | 17 selected checks passed, zero failed | [Experimental checks](experimental-tests.txt) |
+| `coax/bin/coax test --library apps/metaverse-web/fivebar-test.coax` | 128 passed, zero failed | [Hotbar/seat checks](fivebar-tests.txt) |
+| `coax/bin/coax test --library apps/metaverse-web/fivelab.coax --only 'experimental combat'` | 17 selected checks passed, zero failed | [Experimental checks](experimental-tests.txt) |
 | `coax/web/tool.sh aethyr/rules/srd/compliance-check.coax` | Nine PASS, two FAIL, exit 1 | [Native focused witnesses](focused-witnesses.txt) |
 | `coax/web/tool.sh tools-check` | Passed | [Tools check](tools-check.txt) |
 | `git diff --check` | Passed | Whitespace review |

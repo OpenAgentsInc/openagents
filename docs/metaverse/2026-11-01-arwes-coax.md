@@ -304,9 +304,9 @@ openagents.com/components draws the same list with the component shader
 the laboratory's records unchanged, bit for bit, across 225 frames of every
 group, control and inspector.
 The demo integration is
-[arwes-demo.coax](../../apps/openagents-web/demos/hud/arwes-demo.coax),
+[arwes-demo.coax](../../apps/metaverse-web/demos/hud/arwes-demo.coax),
 with a sixth ARWES tab alongside the five existing compositions. The standalone
-build and review commands remain in the [demo README](../../apps/openagents-web/demos/hud/README.md).
+build and review commands remain in the [demo README](../../apps/metaverse-web/demos/hud/README.md).
 
 The sixth tab adds 25 specimens, grouped once each as follows. Together with
 the original eighteen HUD components, the laboratory now exposes 43.
@@ -333,7 +333,7 @@ resolved geometry/samples as display-list primitives; `aw_hud` in
 `arwes-draw.coax` converts them to the HUD's existing twelve-float records.
 `aw_stroke` clips segments to their logical box and vertical viewport strip.
 `aw_disc`/`aw_quad` add filled primitive records. The Coax-authored
-[demo GPU wrapper](../../apps/openagents-web/demos/hud/gpu.coax) loads the
+[demo GPU wrapper](../../apps/metaverse-web/demos/hud/gpu.coax) loads the
 existing projects passes and handles only the added fragment modes:
 
 | Mode | Primitive | Meaning |

@@ -32,17 +32,17 @@ the page and serve it:
 ```sh
 coax/web/tool.sh metaverse/tools/assets/microduck-pack.coax --fetch /tmp/microduck.pack
 coax/web/tool.sh metaverse/tools/assets/microduck-bay-pack.coax /tmp/microduck.pack ~/.openagents/unreal/splice-bots-jam/editor.aimport ~/games/SPLICEBOTS ~/.openagents/verse/private-build/web/microduck-bay.pack
-coax/web/tool.sh coax/web/wgsl-module.coax apps/openagents-web/gpu/microduck-bay.coax apps/openagents-web/microduck-bay.wgsl apps/openagents-web/gpu/microduck-bay.module
-OA_SERVE_NO_API=1 OA_SERVE_NO_CODER=1 BROWSER=/usr/bin/true coax/web/serve.sh apps/openagents-web --listen 127.0.0.1:9147 --build /usr/bin/true &
-# after serve.sh starts (it clears apps/openagents-web/build/): the page and the host's pack and image readers
-coax/web/wasm.sh apps/openagents-web/microduck-bay.coax apps/openagents-web/microduck-bay-face.c apps/openagents-web/build/microduck-bay.wasm
-coax/web/tool.sh coax/web/build-packs.coax . apps/openagents-web/build/host-packs.wasm
-coax/web/tool.sh coax/web/build-layers.coax . apps/openagents-web/build/host-layers.wasm
-coax/web/tool.sh coax/web/build-services.coax . apps/openagents-web/build/host-services.wasm
-coax/web/wasm.sh metaverse-engine/host/frame-plan-carrier.coax coax/web/frame-plan-face.c apps/openagents-web/build/frame-plan.wasm
+coax/web/tool.sh coax/web/wgsl-module.coax apps/metaverse-web/gpu/microduck-bay.coax apps/metaverse-web/microduck-bay.wgsl apps/metaverse-web/gpu/microduck-bay.module
+OA_SERVE_NO_API=1 OA_SERVE_NO_CODER=1 BROWSER=/usr/bin/true coax/web/serve.sh apps/metaverse-web --listen 127.0.0.1:9147 --build /usr/bin/true &
+# after serve.sh starts (it clears apps/metaverse-web/build/): the page and the host's pack and image readers
+coax/web/wasm.sh apps/metaverse-web/microduck-bay.coax apps/metaverse-web/microduck-bay-face.c apps/metaverse-web/build/microduck-bay.wasm
+coax/web/tool.sh coax/web/build-packs.coax . apps/metaverse-web/build/host-packs.wasm
+coax/web/tool.sh coax/web/build-layers.coax . apps/metaverse-web/build/host-layers.wasm
+coax/web/tool.sh coax/web/build-services.coax . apps/metaverse-web/build/host-services.wasm
+coax/web/wasm.sh metaverse-engine/host/frame-plan-carrier.coax coax/web/frame-plan-face.c apps/metaverse-web/build/frame-plan.wasm
 ```
 
-`apps/openagents-web/build.sh` builds all of these too (and every other page).
+`apps/metaverse-web/build.sh` builds all of these too (and every other page).
 
 Then open `http://127.0.0.1:9147/demos/microduck-bay/?pack=microduck-bay`.
 The page loads its pack as `private:microduck-bay`, which a local address
@@ -84,8 +84,8 @@ coax/web/tool.sh shot "http://127.0.0.1:9147/demos/microduck-bay/?pack=microduck
 Files: [`crowd.coax`](crowd.coax) (the crowd, the bench and the catalog's
 lines),
 [`../tools/assets/microduck-bay-pack.coax`](../tools/assets/microduck-bay-pack.coax),
-`apps/openagents-web/microduck-bay.coax` (page, panel and input),
-`apps/openagents-web/gpu/microduck-bay.coax` (shaders).
+`apps/metaverse-web/microduck-bay.coax` (page, panel and input),
+`apps/metaverse-web/gpu/microduck-bay.coax` (shaders).
 
 ## Limits of this first demo
 

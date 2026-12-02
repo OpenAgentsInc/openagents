@@ -23,7 +23,7 @@ bounded codecs. What didn't come back is its use:
   where either one's shapes are defined.
 - **The product mostly bypasses it.** 41 Coax files import protos, almost all
   in the Nostr library, the compiler and its book. Chat
-  (`coax/web/api/chat.c`, `apps/openagents-web/chat.coax`), WorldBuilder, the
+  (`coax/web/api/chat.c`, `apps/metaverse-web/chat.coax`), WorldBuilder, the
   room servers and most of the API invent their own JSON. One API file uses
   a generated codec.
 - **The spec still describes the old world** in places: Loro rooms, CTRL and

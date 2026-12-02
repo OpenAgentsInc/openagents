@@ -19,7 +19,7 @@ machine `cc` is not a C compiler, so `gcc` linked it.
 
 **Cause.** `80eb4249bd` (2026-11-02, "keep the newest activity rows that fit
 instead of failing the snapshot") changed `write_log` in
-`apps/openagents-web/project-fold.coax`: a row that doesn't fit the 16 KB log
+`apps/metaverse-web/project-fold.coax`: a row that doesn't fit the 16 KB log
 is left out instead of marking the tables incomplete. The check "table output
 exhaustion and a catch-up timeout keep the previous complete view" had sent
 a 20 KB note on issue 4, a task nobody works on. That note only ever reached
@@ -50,12 +50,12 @@ for a relay that tampers: the Coax relay verifies everything it stores and
 can't serve a forged event. The page's own code, `host.js` and
 `project.wasm` (with `project-verify.coax`, `project_frame_verified`) are as
 served. The page's facts come from a new read-only export,
-`coaxial_field_probe` in `apps/openagents-web/project-face.c`, read through
+`coaxial_field_probe` in `apps/metaverse-web/project-face.c`, read through
 `coaxial.fieldProbe` in `coax/web/host.js`: the line's state, `forged`, the
 events kept, frames heard, why a sync is incomplete, and the catch-up's
 place.
 
-- **The relay's events.** `apps/openagents-web/project-live.coax` asks for
+- **The relay's events.** `apps/metaverse-web/project-live.coax` asks for
   five filters (the project, its issues, and the key's comments, statuses
   and repository). Those filters were paged back through
   relay.openagents.com, read-only with `openagents nostr req` under a
@@ -83,7 +83,7 @@ record for the project page's verify axis.
 ## Web sign-in in the browser: signing and transport
 
 The same tool opens `/login`
-(`apps/openagents-web/private.coax`, `private.wasm` 474,588 bytes, with
+(`apps/metaverse-web/private.coax`, `private.wasm` 474,588 bytes, with
 `coax/lib/nostr/weblogin.coax`). It holds every `/api/` request at the
 network layer (CDP `Fetch`) and answers it itself, so nothing leaves the
 machine. `/api/auth/viewer` gets 200 with nothing (no one is signed in), the

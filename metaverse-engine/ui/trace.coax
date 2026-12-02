@@ -16,7 +16,7 @@
 // A part marked with uit_debug (the animation list, the admin panel) is a developer's tool; its
 // findings are kept apart from the player's HUD (uit_debug_finding).
 // Rectangles are device px, y down, as the HUD draws them; the view's k turns them into CSS px.
-// The harnesses that lay out every realm's screens are apps/openagents-web/hud-overlap-*.coax.
+// The harnesses that lay out every realm's screens are apps/metaverse-web/hud-overlap-*.coax.
 //   coax/bin/coax test metaverse-engine/ui/trace.coax --library
 
 UIT_PANEL :: 1;     // a backing that holds other widgets

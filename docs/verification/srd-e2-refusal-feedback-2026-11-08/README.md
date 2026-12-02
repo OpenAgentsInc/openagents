@@ -27,9 +27,9 @@ fixture. Tools-check and diff check pass. This is presentation handling, with
 no core rule/admission change; no new mutation gate is imposed.
 
 ```
-coax/bin/coax test apps/openagents-web/everglade2.coax --library --only 'cast refusal feedback'
-coax/bin/coax test apps/openagents-web/everglade2.coax --library --only 'shows a matching cast refusal'
-coax/bin/coax test apps/openagents-web/everglade2.coax --library --only 'your class goes with the hello'
+coax/bin/coax test apps/metaverse-web/everglade2.coax --library --only 'cast refusal feedback'
+coax/bin/coax test apps/metaverse-web/everglade2.coax --library --only 'shows a matching cast refusal'
+coax/bin/coax test apps/metaverse-web/everglade2.coax --library --only 'your class goes with the hello'
 ```
 
 No headless browser screenshot, actual socket play or rendered-page visual
@@ -42,5 +42,5 @@ compiler or check-budget override is used. The temporary artifact name has no
 shipping size-budget entry, as reported in the log.
 
 ```
-coax/web/wasm.sh apps/openagents-web/everglade2.coax apps/openagents-web/everglade2-face.c /tmp/srd-e2-refusal.wasm apps/openagents-web/everglade-step.coax aethyr/sticks.coax
+coax/web/wasm.sh apps/metaverse-web/everglade2.coax apps/metaverse-web/everglade2-face.c /tmp/srd-e2-refusal.wasm apps/metaverse-web/everglade-step.coax aethyr/sticks.coax
 ```

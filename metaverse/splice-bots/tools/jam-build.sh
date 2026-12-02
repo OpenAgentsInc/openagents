@@ -7,7 +7,7 @@
 #   metaverse/splice-bots/tools/jam-build.sh OUT_DIR [WORLD_DIR]
 # With no WORLD_DIR the export is the shipped world (content.coax: a new world, the farm opening). WORLD_DIR
 # holds a saved world's live lane as a dev server keeps it (splice-bots.live, splice-bots.live.tables, in its
-# checkout's apps/openagents-web/build/.worlds) to bake that world instead. OUT_DIR must not exist.
+# checkout's apps/metaverse-web/build/.worlds) to bake that world instead. OUT_DIR must not exist.
 # SPLICE_UE_PROJECT (default ~/UnrealProjects/SpliceSlice1/AethyrHost.uproject) and SPLICE_UE_ENGINE
 # (default ~/UnrealEngine-5.9/src) name the project and the engine. Run from the repository root.
 set -euo pipefail
@@ -36,7 +36,7 @@ if ! coax/web/tool.sh metaverse-engine/tools/unreal-import.coax "$bundle" "$proj
 fi
 
 echo "jam-build: 2b the sounds (realms/splice-bots/assets/sounds) into the project and its overrides rows"
-SPLICE_SOUNDS="$repo/apps/openagents-web/realms/splice-bots/assets/sounds" "$engine/Engine/Binaries/Mac/UnrealEditor-Cmd" "$project" "-ExecutePythonScript=$repo/metaverse/splice-bots/tools/ue-sounds.py" -unattended -nosplash -RenderOffscreen \
+SPLICE_SOUNDS="$repo/apps/metaverse-web/realms/splice-bots/assets/sounds" "$engine/Engine/Binaries/Mac/UnrealEditor-Cmd" "$project" "-ExecutePythonScript=$repo/metaverse/splice-bots/tools/ue-sounds.py" -unattended -nosplash -RenderOffscreen \
   "-abslog=$out/sounds.log" > /dev/null 2>&1 < /dev/null || true
 grep -q 'UE_SOUNDS' "$out/sounds.log" || { tail -20 "$out/sounds.log"; echo "jam-build: the sounds did not go in" >&2; exit 1; }
 grep -o 'UE_SOUNDS.*' "$out/sounds.log"

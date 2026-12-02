@@ -34,8 +34,8 @@ specific checks; none were exempted.
 
 - `coax/bin/coax mutate aethyr/rules/srd/dash-checks.coax --library --unit aethyr/rules/srd/dash.coax --jobs 4`: every baseline check passes; 78 killed, zero survivors.
 - `coax/web/tool.sh aethyr/rules/srd/dash-native.coax`: actual native `PASS DASH-MOVEMENT`, exit 0. Tests and native use the same source-derived scenario through real wrappers; this is not a second independent oracle.
-- `coax/bin/coax test apps/openagents-web/fivebar-test.coax --library`: 198 checks pass, including saved-seat exact credit and preservation of another actor's turn.
-- `coax/bin/coax test apps/openagents-web/fivelab.coax --library --only 'experimental combat'`: all 21 selected checks pass; no authority coverage claim for the filtered run.
+- `coax/bin/coax test apps/metaverse-web/fivebar-test.coax --library`: 198 checks pass, including saved-seat exact credit and preservation of another actor's turn.
+- `coax/bin/coax test apps/metaverse-web/fivelab.coax --library --only 'experimental combat'`: all 21 selected checks pass; no authority coverage claim for the filtered run.
 - `coax/web/tool.sh tools-check`: zero new tool files without a reason.
 
 Every command finished below fifteen minutes. Source/compiler hashes are retained.

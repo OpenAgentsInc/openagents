@@ -39,7 +39,7 @@ describes the SETTINGS pane, remapping and captions.
 ## Check the realm
 
 ```shell
-coax/bin/coax test apps/openagents-web/everglade5e.coax
+coax/bin/coax test apps/metaverse-web/everglade5e.coax
 coax/web/tool.sh everglade-drift
 ```
 

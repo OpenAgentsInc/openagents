@@ -92,9 +92,9 @@ coax/bin/coax mutate aethyr/rules/srd/dodge-checks.coax --library --unit aethyr/
 coax/bin/coax mutate aethyr/rules/srd/dodge-checks.coax --library --unit aethyr/rules/srd/effect-lifecycle.coax --jobs 4
 python3 coax/tools/native_checks.py aethyr/rules/srd/dodge-checks.coax --out /tmp/oa-dodge-native-final.json
 python3 coax/tools/native_check_execution.py aethyr/rules/srd/dodge-checks.coax --verification-abi 2 --only 'Dodge retirement supports' --cc 'cc -fsanitize=address,undefined -fno-omit-frame-pointer -fno-pie -no-pie' --keep /tmp/oa-dodge-abi2 --out /tmp/oa-dodge-abi2.json
-coax/bin/coax test apps/openagents-web/fivebar-test.coax --library
+coax/bin/coax test apps/metaverse-web/fivebar-test.coax --library
 coax/bin/coax test aethyr/rules/srd/component-checks.coax --library
-coax/bin/coax test apps/openagents-web/fivelab.coax --library --only 'experimental combat:'
+coax/bin/coax test apps/metaverse-web/fivelab.coax --library --only 'experimental combat:'
 coax/web/tool.sh tools-check
 ```
 

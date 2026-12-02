@@ -24,7 +24,7 @@ discovery_hidden :: (d:Jv,w:int,out:[]u8)->string {
 }
 tool_main :: ()->int #export_c #effects(all) {
   args:[1]Args;if !args_load(args[..]) || args_count(args[..])>1 {return 2;}
-  path:=ifx args_count(args[..])==1 then args_at(args[..],0) else "apps/openagents-web/realms.json";
+  path:=ifx args_count(args[..])==1 then args_at(args[..],0) else "apps/metaverse-web/realms.json";
   bytes:[262144]u8;n:=fs_read(path,bytes[..]);nodes:[16384]JvNode;d:[1]Jv;
   if n<0 || !jv_parse(d[..],cast(string)bytes[0..<n],nodes[..]) {return 2;}
   worlds:=jv_get(d[0],0,"worlds");if jv_kind(d[0],worlds)!=JV_ARRAY {return 2;}

@@ -52,7 +52,7 @@ async function homepage(viewport:Viewport) {
     coaxial_socket_close:(id:number) => pending.push({id, kind:2, text:''}),
   }
   const wasi = {fd_fdstat_get:() => 52, fd_seek:() => 52, fd_write:() => {throw Error('unexpected Wasm diagnostic')}}
-  const {instance} = await WebAssembly.instantiate(readFileSync(join(root, 'apps/openagents-web/build/newland.wasm')), {env, wasi_snapshot_preview1:wasi})
+  const {instance} = await WebAssembly.instantiate(readFileSync(join(root, 'apps/metaverse-web/build/newland.wasm')), {env, wasi_snapshot_preview1:wasi})
   x = instance.exports
   x._initialize()
   const align = (n:number) => (n + 15) & ~15

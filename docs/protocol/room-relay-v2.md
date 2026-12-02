@@ -6,9 +6,9 @@ others. These are the relay's own frames. Profile:
 [`room-relay-v2.json`](../../proto/verse/room-relay-v2.json). Codec:
 `metaverse-engine/net/relay-wire.coax`. The room writes the frames with it, and every
 page that sits in a relay room reads them with it: Everglade II
-(`everglade/client/net.coax`), Everglade (`apps/openagents-web/old/v1/everglade-net.coax`),
-the lockstep games (`apps/openagents-web/lockroom.coax`: Belt 2200 and Hold
-the Stair) and One Shot (`apps/openagents-web/oneshot.coax`).
+(`everglade/client/net.coax`), Everglade (`apps/metaverse-web/old/v1/everglade-net.coax`),
+the lockstep games (`apps/metaverse-web/lockroom.coax`: Belt 2200 and Hold
+the Stair) and One Shot (`apps/metaverse-web/oneshot.coax`).
 
 Text frames. Fields are one space apart, and numbers are whole and decimal.
 

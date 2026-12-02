@@ -3,7 +3,7 @@
 // world that places a detailed character exports coaxial_character_v1(state), the address of its
 // SceneLights block (metaverse-engine/render/shade/scene-lights.coax) or 0, and the name of the character's pack.
 // Only then does the host load the character runtime (build/character-host.wasm, from
-// apps/openagents-web/character-host.coax) and the pack, admitted by the runtime's Coax (its SHA-256,
+// apps/metaverse-web/character-host.coax) and the pack, admitted by the runtime's Coax (its SHA-256,
 // catalog and parts). Each frame the world's block goes through the runtime, which steps her idle
 // body and face and fills her slots; her pipelines (character.wgsl, from metaverse-engine/render/shade/character.coax)
 // then draw her into the world's own light, aux and depth targets after its opaque geometry, and her

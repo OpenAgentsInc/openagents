@@ -83,7 +83,7 @@ triangle collision, Nanite parity, streaming world cells or full valley completi
 Licensed source archives, decoded source and derived mesh bytes stay under
 `~/.openagents/aethyrforge/valley-lab/source/{uk4cdch,ubhvccfda}/`.
 `download-manifest.json` commits only identities, provenance and hashes.
-The ignored `apps/openagents-web/assets/valley/scans/` directory exposes the
+The ignored `apps/metaverse-web/assets/valley/scans/` directory exposes the
 private hex transport files to the local preview. No raw/derived licensed
 asset bytes or signed download links are committed. A clean checkout without
 this private cache still runs every original station and shows the scan
@@ -102,7 +102,7 @@ Extract only the archive's named glTF, bin and `Textures/T_ID_1K_B.jpg` data
 members (not scripts). Then, for each source:
 
 ```sh
-coax/web/tool.sh aethyr/tools/valley-scan-import.coax SOURCE.gltf SOURCE.bin BASECOLOR.jpg PRIVATE_DIR/mesh.vsm apps/openagents-web/assets/valley/scans/ID.vsm.hex
+coax/web/tool.sh aethyr/tools/valley-scan-import.coax SOURCE.gltf SOURCE.bin BASECOLOR.jpg PRIVATE_DIR/mesh.vsm apps/metaverse-web/assets/valley/scans/ID.vsm.hex
 python3 aethyr/tools/valley_scan_oracle.py PRIVATE_SOURCE_ROOT
 ```
 

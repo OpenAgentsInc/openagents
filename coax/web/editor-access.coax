@@ -16,7 +16,7 @@
 // Every step is checked from the page's state (coaxial.guardProbe: myrealm.coax realm_probe), the
 // DOM the host mirrors, and the server's database, not from pictures.
 //
-// The page is served by `coax/web/serve.sh apps/openagents-web --static` with build/myrealm.wasm
+// The page is served by `coax/web/serve.sh apps/metaverse-web --static` with build/myrealm.wasm
 // built from this checkout; its /api requests are sent on to the local API by DevTools
 // interception, and /worlds/built (the site's address for realms/built since 0110) is answered with its own HTML on the legacy shader path (no
 // render package: it needs a release build). The realm is made in SQL, owned by a fresh key.
@@ -321,7 +321,7 @@ tool_main :: () -> int #export_c #effects(all) {
     return 2;
   }
   av: [1] Args; hard := args_load(av[..]) && args_has(av[..], "--require-hardware");
-  raw: [FA_HTML] u8; rn := fs_read("apps/openagents-web/realms/built/index.html", raw[..]);
+  raw: [FA_HTML] u8; rn := fs_read("apps/metaverse-web/realms/built/index.html", raw[..]);
   f[0].html_n = ifx rn > 0 then fa_legacy(cast(string) raw[0..<rn], f[0].html[..]) else -1;
   if f[0].html_n <= 0 { tool_errln("editor-access: run it from the repository's root"); return 2; }
 

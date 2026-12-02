@@ -1,11 +1,11 @@
-// The realm host's one table (apps/openagents-web/realms.json) into what
+// The realm host's one table (apps/metaverse-web/realms.json) into what
 // the site builds from it (docs/metaverse/realm-host.md):
 //
-//   apps/openagents-web/realms.coax           the galaxy's worlds (verse.coax loads it)
-//   apps/openagents-web/realms/<slug>/index.html  each realm's page: its module, assets and save slot
-//   apps/openagents-web/realms/list.coax      /worlds' rows (worlds-web.coax): every open realm, listed or not
-//   apps/openagents-web/realms/index.md       /worlds as text
-//   apps/openagents-web/realms/index.html     /worlds: the page, its links for agents and readers without a GPU
+//   apps/metaverse-web/realms.coax           the galaxy's worlds (verse.coax loads it)
+//   apps/metaverse-web/realms/<slug>/index.html  each realm's page: its module, assets and save slot
+//   apps/metaverse-web/realms/list.coax      /worlds' rows (worlds-web.coax): every open realm, listed or not
+//   apps/metaverse-web/realms/index.md       /worlds as text
+//   apps/metaverse-web/realms/index.html     /worlds: the page, its links for agents and readers without a GPU
 //
 // Adding a realm is data: a world with a realm in realms.json, its module
 // (<module>.coax, <module>-face.c, <module>.wgsl, built by build.sh) and
@@ -20,7 +20,7 @@ import { execFileSync } from "node:child_process"
 import { LOADER_CSS, loaderMarkup } from "./loader.js"
 import { brief, renderedCard, DEFAULT_IMAGE } from "./og"
 
-const SITE = join(import.meta.dir, "../../apps/openagents-web")
+const SITE = join(import.meta.dir, "../../apps/metaverse-web")
 let renderProfiles: Map<string, number> | undefined
 // Renderer identity comes from the compiled Coax catalog. A fork keeps this
 // base profile even when its own realm/save-slot slug changes.

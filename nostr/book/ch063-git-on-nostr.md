@@ -52,7 +52,7 @@ and a pull request's status are not built yet; see
 | [nipc0.coax](../../coax/lib/nostr/nipc0.coax) | `nc0_snippet(e)`, `nc0_tags(t, out)` | A code snippet's tags, read and written |
 
 `nip34.coax` existed before this chapter. OpenAgents' project pages
-([project-fold.coax](../../apps/openagents-web/project-fold.coax)) read
+([project-fold.coax](../../apps/metaverse-web/project-fold.coax)) read
 every repository, project, issue and status through it. This chapter adds
 listing markers to it and no code.
 
@@ -415,7 +415,7 @@ even though Dave's later status says closed.
 
 OpenAgents' project pages fold a project's events into tables (chapter
 98): one row per issue, with its status. That fold
-([project-fold.coax](../../apps/openagents-web/project-fold.coax)) reads
+([project-fold.coax](../../apps/metaverse-web/project-fold.coax)) reads
 every status with `n34_status`, hangs it off the issue its root names, and
 takes the newest. It does not call `n34_resolve`. Instead its store keeps
 only events signed by the project's key, so every status it sees is the
@@ -425,14 +425,14 @@ reaches the fold.
 
 The fold's own check, "the fold of a captured relay transcript equals
 model.ts fold() and tables.ts, byte for byte", in
-[project-checks.coax](../../apps/openagents-web/project-checks.coax),
+[project-checks.coax](../../apps/metaverse-web/project-checks.coax),
 compares its tables for a captured relay transcript with those of the
 TypeScript model. The verification record
 [2026-10-31-project-fold-typed.md](../../docs/verification/2026-10-31-project-fold-typed.md)
 reports it passing (82 of 82 checks), and the fold's tables identical to
 the model's over every live project (2697 events for the Coax project) on
 2026-10-31. It was not rerun for this chapter: it loads
-`apps/openagents-web/projects/baked.coax`, which the web build generates
+`apps/metaverse-web/projects/baked.coax`, which the web build generates
 and git doesn't track, and which this worktree doesn't have.
 
 ## Pull requests

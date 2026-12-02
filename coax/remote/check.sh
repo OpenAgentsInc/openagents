@@ -148,10 +148,10 @@ limits() {
   awk '$1 >= 90 { print "limit " $6 ": " $3 " at " $1 "% (" $4 " of " $5 ", " $2 ")" }' "$out/limits.txt" >> "$out/warnings.txt"
 }
 sizes() {
-  local budgets=apps/openagents-web/wasm-budgets.txt
+  local budgets=apps/metaverse-web/wasm-budgets.txt
   [[ -f "$budgets" ]] || return 0
   awk '!/^#/ && NF == 2 { print $1, $2 }' "$budgets" | while read -r name budget; do
-    local f="apps/openagents-web/build/$name.wasm"
+    local f="apps/metaverse-web/build/$name.wasm"
     [[ -f "$f" && "$f" -nt "$out/started" ]] || continue
     local bytes; bytes=$(wc -c < "$f" | tr -d ' ')
     echo "$name $bytes $budget $(( bytes * 100 / budget ))"
@@ -159,9 +159,9 @@ sizes() {
   awk '$4 >= 98 { print "size " $1 ": " $2 " bytes of " $3 " (" $4 "%)" }' "$out/sizes.txt" >> "$out/warnings.txt"
 }
 # What the web build builds: a branch that changes none of it skips the build.
-web_inputs='^(apps/openagents-web/|metaverse-engine/|metaverse/|coax/web/|coax/lib/|coax/src/|coax/platform/|coax/bootstrap/|psionic/|protocol/|everglade/)'
+web_inputs='^(apps/metaverse-web/|metaverse-engine/|metaverse/|coax/web/|coax/lib/|coax/src/|coax/platform/|coax/bootstrap/|psionic/|protocol/|everglade/)'
 # A change to these rebuilds every module (the compiler, the Wasm toolchain, the build itself).
-web_whole='^(coax/src/|coax/bootstrap/|coax/lib/compiler/|coax/platform/|coax/web/wasm\.sh|coax/web/toolchain\.sh|coax/web/wasm-size\.coax|apps/openagents-web/build\.sh)'
+web_whole='^(coax/src/|coax/bootstrap/|coax/lib/compiler/|coax/platform/|coax/web/wasm\.sh|coax/web/toolchain\.sh|coax/web/wasm-size\.coax|apps/metaverse-web/build\.sh)'
 # The modules a branch touched, from build.sh's wasm.sh lines: a module is
 # touched when the branch changed one of its units' sources (coax deps) or
 # its face. Each runs as build.sh runs it; wasm.sh checks its budget.
@@ -172,7 +172,7 @@ web_whole='^(coax/src/|coax/bootstrap/|coax/lib/compiler/|coax/platform/|coax/we
 # the labs): the default build doesn't make them, so a change's fast run and a branch's check don't
 # either. The whole run's `modules I/N` and `module NAME` build them as before.
 module_cmds() {   # [live]
-  awk '{ if (sub(/\\$/, "")) { buf = buf $0 " "; next } print buf $0; buf = "" }' "$root/apps/openagents-web/build.sh" |
+  awk '{ if (sub(/\\$/, "")) { buf = buf $0 " "; next } print buf $0; buf = "" }' "$root/apps/metaverse-web/build.sh" |
     grep 'coax/web/wasm.sh"' | grep -vE '/build/(project|projects)\.wasm"' |
     { if [[ "${1:-}" == live ]]; then grep -vE '(^|[[:space:]])old[[:space:]]+timed[[:space:]]'; else cat; fi; } |
     # build.sh's step timer (`timed NAME CMD`, #13154), its `old` and its `& made+=($!)` are its own: the command alone.
@@ -205,10 +205,10 @@ faces() {
 }
 # What the API suite (coax/web/api/test.sh) builds and runs: its C and Coax, the
 # project runner, the Coax library and platform it compiles with, the limits page it compares.
-api_inputs='^(coax/web/api/|coax/web/agent/|coax/lib/|coax/platform/|coax/src/|coax/bootstrap/|apps/openagents-web/docs/limits/)'
+api_inputs='^(coax/web/api/|coax/web/agent/|coax/lib/|coax/platform/|coax/src/|coax/bootstrap/|apps/metaverse-web/docs/limits/)'
 api() { step api coax/web/api/test.sh --part "$1" || status=1; }
 # Coder (#13239): neither its checks nor its smoke is a suite (tool.sh suites reads only
-# apps/openagents-web, verse, aethyr, coax/web and coax/lib), so no check ran them after landing until
+# apps/metaverse-web, verse, aethyr, coax/web and coax/lib), so no check ran them after landing until
 # this job: the smoke failed on main for six days (the worker's journal line, 410e68f65b) unseen.
 coder() {
   step coder-checks coax/bin/coax test coder/tui/coder.coax || status=1
@@ -233,7 +233,7 @@ room_touched() {   # whether the change since $arg reaches the room build (yes w
   return 1
 }
 web_touched() {
-  local here="$root/apps/openagents-web" m a cmd words w hit
+  local here="$root/apps/metaverse-web" m a cmd words w hit
   m="$here/../../metaverse"; a="$here/../../metaverse-engine"
   : > "$out/modules"
   # The graph (suites --affected) names the touched files; when it can't tell,
@@ -257,10 +257,10 @@ web_touched() {
   build_modules
 }
 build_modules() {   # each command in $out/modules, as build.sh runs it
-  local here="$root/apps/openagents-web" m a cmd
+  local here="$root/apps/metaverse-web" m a cmd
   m="$here/../../metaverse"; a="$here/../../metaverse-engine"
   # build.sh builds wasm.sh's size tool once before the modules start side by side.
-  (cd "$root" && coax/web/tool.sh wasm-size sources apps/openagents-web/fixture.coax > /dev/null 2>&1)
+  (cd "$root" && coax/web/tool.sh wasm-size sources apps/metaverse-web/fixture.coax > /dev/null 2>&1)
   echo "$(wc -l < "$out/modules" | tr -d ' ') module(s):" >> "$log"
   sed -E 's#.*/build/([A-Za-z0-9_-]+)\.wasm.*#  \1#' "$out/modules" >> "$log"
   local status=0 pids=() p
@@ -331,7 +331,7 @@ migrations() {   # [BASE]
   step migration-schema coax/web/tool.sh coax/web/api/migration-check.coax --schema || status=1
 }
 # build.sh stops on it before any module, and no module job runs build.sh.
-visuals() { step check-visuals coax/web/check-visuals.sh apps/openagents-web || status=1; }
+visuals() { step check-visuals coax/web/check-visuals.sh apps/metaverse-web || status=1; }
 # The other committed files the web build writes (#13117): each realm's page
 # from realms.json, and the changelog page from coax/CHANGELOG.md.
 generated() {
@@ -373,25 +373,25 @@ rig_checks() {
   ensure_realms_assets
   step rig-source coax/web/tool.sh everglade/model/tools/rig-pack.coax --check everglade/model/rigs.vrg || status=1
   step rig-poses coax/web/tool.sh everglade/model/tools/rig-poses.coax everglade/model/rigs.vrg || status=1
-  step rig-packs bash -c 'set -e; t="$(mktemp -d)"; r=0; h() { coax/web/tool.sh everglade/model/tools/rig-pack.coax --holds everglade/model/rigs.vrg "$1" || r=1; }; a=apps/openagents-web/realms; h $a/everglade2/assets/everglade2.pack; h $a/everglade/assets/everglade.pack; h $a/everglade/assets/everglade-avatar.pack; h $a/everglade/assets/everglade-zone.pack; gzip -dc $a/everglade-experimental/assets/glade.pack.gz > "$t/glade.pack"; h "$t/glade.pack"; rm -f "$t/glade.pack"; rmdir "$t"; exit $r' || status=1
+  step rig-packs bash -c 'set -e; t="$(mktemp -d)"; r=0; h() { coax/web/tool.sh everglade/model/tools/rig-pack.coax --holds everglade/model/rigs.vrg "$1" || r=1; }; a=apps/metaverse-web/realms; h $a/everglade2/assets/everglade2.pack; h $a/everglade/assets/everglade.pack; h $a/everglade/assets/everglade-avatar.pack; h $a/everglade/assets/everglade-zone.pack; gzip -dc $a/everglade-experimental/assets/glade.pack.gz > "$t/glade.pack"; h "$t/glade.pack"; rm -f "$t/glade.pack"; rmdir "$t"; exit $r' || status=1
 }
 # The packs the Mac and iPhone apps ship are packs the admission takes as they are (#13304): Everglade
 # II's, and Experimental's once inflated. A pack tool that leaves its working form fails here; the
 # last step of a pack build is metaverse-engine/tools/pack-seal.coax.
 packs_admitted() {
   ensure_realms_assets
-  step packs-admitted bash -c 'set -e; t="$(mktemp -d)"; gzip -dc apps/openagents-web/realms/everglade-experimental/assets/glade.pack.gz > "$t/glade.pack"; r=0; coax/web/tool.sh metaverse-engine/tools/pack-seal.coax --check apps/openagents-web/realms/everglade2/assets/everglade2.pack "$t/glade.pack" || r=1; rm -f "$t/glade.pack"; rmdir "$t"; exit $r' || status=1
+  step packs-admitted bash -c 'set -e; t="$(mktemp -d)"; gzip -dc apps/metaverse-web/realms/everglade-experimental/assets/glade.pack.gz > "$t/glade.pack"; r=0; coax/web/tool.sh metaverse-engine/tools/pack-seal.coax --check apps/metaverse-web/realms/everglade2/assets/everglade2.pack "$t/glade.pack" || r=1; rm -f "$t/glade.pack"; rmdir "$t"; exit $r' || status=1
   # and Everglade II's names the surface of each id its kit vertices carry (everglade/scene/surfaces.coax, #13545)
-  step pack-surfaces coax/web/tool.sh everglade/model/tools/material-pack.coax --holds apps/openagents-web/realms/everglade2/assets/everglade2.pack || status=1
+  step pack-surfaces coax/web/tool.sh everglade/model/tools/material-pack.coax --holds apps/metaverse-web/realms/everglade2/assets/everglade2.pack || status=1
   # and Experimental's names the older glade's (e2s_glade_rows, #13550: Experimental, the Druid and the labs read it)
-  step glade-surfaces bash -c 'set -e; t="$(mktemp -d)"; gzip -dc apps/openagents-web/realms/everglade-experimental/assets/glade.pack.gz > "$t/glade.pack"; r=0; coax/web/tool.sh everglade/model/tools/material-pack.coax --holds "$t/glade.pack" glade || r=1; rm -f "$t/glade.pack"; rmdir "$t"; exit $r' || status=1
+  step glade-surfaces bash -c 'set -e; t="$(mktemp -d)"; gzip -dc apps/metaverse-web/realms/everglade-experimental/assets/glade.pack.gz > "$t/glade.pack"; r=0; coax/web/tool.sh everglade/model/tools/material-pack.coax --holds "$t/glade.pack" glade || r=1; rm -f "$t/glade.pack"; rmdir "$t"; exit $r' || status=1
   # and no people vertex on a skin layer is plain in any pack that carries the people (everglade/model/tools/people-kind.coax, #13563),
   # and the Fantasy Source garments' bare arms and hands are on the body's skin layer with the skin kind, as many as the
   # packer writes and as Character Create's fantasy.pack has them, in every pack built on it (#13577)
-  step people-skin bash -c 'set -e; t="$(mktemp -d)"; r=0; a=apps/openagents-web/realms; f=$a/character-creator/assets/fantasy.pack; h() { coax/web/tool.sh everglade/model/tools/people-kind.coax --holds "$1" || r=1; coax/web/tool.sh everglade/model/tools/people-kind.coax --holds-like "$f" "$1" || r=1; }; for p in everglade/assets/everglade.pack everglade/assets/everglade-avatar.pack everglade/assets/everglade-zone.pack everglade2/assets/everglade2.pack character-creator/assets/fantasy.pack character-creator/assets/glade.pack; do h $a/$p; done; for g in everglade-experimental/assets/glade.pack.gz character-creator/assets/fantasy.pack.gz; do gzip -dc $a/$g > "$t/p.pack"; h "$t/p.pack"; rm -f "$t/p.pack"; done; rmdir "$t"; exit $r' || status=1
+  step people-skin bash -c 'set -e; t="$(mktemp -d)"; r=0; a=apps/metaverse-web/realms; f=$a/character-creator/assets/fantasy.pack; h() { coax/web/tool.sh everglade/model/tools/people-kind.coax --holds "$1" || r=1; coax/web/tool.sh everglade/model/tools/people-kind.coax --holds-like "$f" "$1" || r=1; }; for p in everglade/assets/everglade.pack everglade/assets/everglade-avatar.pack everglade/assets/everglade-zone.pack everglade2/assets/everglade2.pack character-creator/assets/fantasy.pack character-creator/assets/glade.pack; do h $a/$p; done; for g in everglade-experimental/assets/glade.pack.gz character-creator/assets/fantasy.pack.gz; do gzip -dc $a/$g > "$t/p.pack"; h "$t/p.pack"; rm -f "$t/p.pack"; done; rmdir "$t"; exit $r' || status=1
   # and Everglade's avatar pack is its pack plus the whole Fantasy wardrobe: every entry of everglade.pack kept, the
   # garments' indices, joints, weights and texture layers as fantasy.pack has them (an independent Python oracle, #13579)
-  step wardrobe-pack python3 metaverse/tools/assets/wardrobe_pack_oracle.py apps/openagents-web/realms/everglade/assets/everglade.pack apps/openagents-web/realms/character-creator/assets/fantasy.pack apps/openagents-web/realms/everglade/assets/everglade-avatar.pack || status=1
+  step wardrobe-pack python3 metaverse/tools/assets/wardrobe_pack_oracle.py apps/metaverse-web/realms/everglade/assets/everglade.pack apps/metaverse-web/realms/character-creator/assets/fantasy.pack apps/metaverse-web/realms/everglade/assets/everglade-avatar.pack || status=1
 }
 # The one C host core (metaverse-engine/host/core, #13304) does what the engine says: its conformance
 # driver, built here with face addresses as pointers and as 32-bit offsets, over fixtures Coax
@@ -420,7 +420,7 @@ native_style() { :; }
 app_realms() { step app-realms coax/web/tool.sh metaverse/native/app-realms.coax "$PWD" coax/web/build/app-realms || status=1; }
 # Every realm in realms.json has its link-preview card (#13144): a release refuses a realm without
 # one, so it shows at landing, not at release.
-cards() { step realm-cards bun coax/web/og.ts --cards apps/openagents-web || status=1; }
+cards() { step realm-cards bun coax/web/og.ts --cards apps/metaverse-web || status=1; }
 # and the WebTransport stack's check (#13175): wt-echo against a headless Chrome, where there is one;
 # the encounter table (#13288): every class and level's time to kill in the room's rules against the
 # pinned docs/dnd/encounter-ttk.md, failing on a row moved more than its share (the log names each);
@@ -610,7 +610,7 @@ counts_since() {
 # The web build for a change: all of it, its touched modules, or nothing.
 web_since() {
   if grep -Eq "$web_whole" "$out/changed"; then
-    step wasm env COAXIAL_MODE=release apps/openagents-web/build.sh || status=1
+    step wasm env COAXIAL_MODE=release apps/metaverse-web/build.sh || status=1
   elif grep -v '\.md$' "$out/changed" | grep -Eq "$web_inputs"; then
     step modules web_touched || status=1
     cat "$out"/module-*.log >> "$log" 2> /dev/null
@@ -638,7 +638,7 @@ reports_since() {
     step splice-content coax/web/tool.sh metaverse/splice-bots/tools/content-check.coax metaverse/splice-bots/content/splice.content --check || status=1
     step everglade-content coax/web/tool.sh everglade/model/tools/content-check.coax everglade/content/everglade.content || status=1   # and the kept tables before (#13408)
     # the rigs' file, the code that poses it, or a pack that carries it (#13508)
-    if grep -Eq '^(everglade/(model/(rigs\.vrg|tools/rig-)|scene/|mounts\.coax|dragon-clips\.coax)|metaverse-engine/(anim|action)/|apps/openagents-web/realms/(everglade|everglade2|everglade-experimental)/assets/)' "$out/changed"; then rig_checks; fi
+    if grep -Eq '^(everglade/(model/(rigs\.vrg|tools/rig-)|scene/|mounts\.coax|dragon-clips\.coax)|metaverse-engine/(anim|action)/|apps/metaverse-web/realms/(everglade|everglade2|everglade-experimental)/assets/)' "$out/changed"; then rig_checks; fi
     # every wire shape registered (proto/registry.json, #13236); the allowlist against the base's copy
     step wire-check coax/web/tool.sh wire-check --base "$arg" || status=1
     # no load up the layers (metaverse-engine/README.md "Layers", #13264); the allowlist against the base's copy
@@ -654,7 +654,7 @@ reports_since() {
     visuals
   fi
   # Their sources: the realm table and its generator, and the compiler's changelog.
-  if grep -Eq '^(apps/openagents-web/realms|coax/web/realms\.ts|coax/CHANGELOG\.md|coax/web/changelog-page\.coax|apps/openagents-web/(changelog-content\.coax|coax/changelog/))' "$out/changed"; then
+  if grep -Eq '^(apps/metaverse-web/realms|coax/web/realms\.ts|coax/CHANGELOG\.md|coax/web/changelog-page\.coax|apps/metaverse-web/(changelog-content\.coax|coax/changelog/))' "$out/changed"; then
     generated
   fi
   # Its sources: the reader, its face and the compiler that writes the C.
@@ -662,7 +662,7 @@ reports_since() {
   if grep -Eq '^(apps/(everglade|openagents)-desktop/|components/|everglade/|metaverse-engine/|coax/(lib|src|bootstrap)/)' "$out/changed"; then desktop_units; fi
   if grep -Eq '^(metaverse-engine/render/(frame-plan|passes|types)\.coax|metaverse-engine/host/frame-plan\.h|metaverse-engine/tools/frame-plan-header\.coax)' "$out/changed"; then frame_plan_h; fi
   if grep -Eq '^(metaverse-engine/render/(frame-plan|passes|types)\.coax|metaverse-engine/host/(frame-plan\.h|core/)|metaverse-engine/tools/frame-plan-fixture\.coax)' "$out/changed"; then frame_plan_walk; fi
-  if grep -Eq '^(apps/openagents-web/(realms|og/)|coax/web/og\.ts)' "$out/changed"; then
+  if grep -Eq '^(apps/metaverse-web/(realms|og/)|coax/web/og\.ts)' "$out/changed"; then
     cards
   fi
 }
@@ -685,7 +685,7 @@ run() {   # mode arg: one check
       # A unit that failed ("== UNIT: FAILED (N) in S s") or run.sh's own note
       # ("FAIL UNIT: why"); a unit's inner "FAIL some case" lines name no unit.
       sed -nE 's/^== ([^ :]+): FAILED .*/compiler \1/p; s/^FAIL ([^ :]+): .*/compiler \1/p' "$log" | sort -u >> "$out/failed" ;;
-    wasm) step wasm env COAXIAL_MODE=release apps/openagents-web/build.sh || status=1 ;;
+    wasm) step wasm env COAXIAL_MODE=release apps/metaverse-web/build.sh || status=1 ;;
     modules)
       module_cmds | awk -v p="$arg" 'BEGIN { split(p, f, "/") } (NR - 1) % f[2] == f[1] - 1' > "$out/modules"
       step modules build_modules || status=1

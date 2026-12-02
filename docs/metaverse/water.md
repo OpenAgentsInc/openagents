@@ -91,7 +91,7 @@ Coax WebGPU renderer (`coax/web/host.js`):
   120 m, one foam octave; desktop: 16, 400 m, two), the exact Euclidean
   shore distance the shore foam reads, and the uniform block
   (`WATER_FLOATS` numbers, `W_*` rows).
-- `apps/openagents-web/everglade.wgsl` (the water section) is the GPU
+- `apps/metaverse-web/everglade.wgsl` (the water section) is the GPU
   half: the Gerstner mesh over baked nodes, Fresnel, the sky reflection
   blurred by roughness and pixel footprint, Beer-Lambert absorption over
   the baked depth, in-scatter, GGX glints, crest scattering, the shore,
@@ -438,7 +438,7 @@ no fetch for a spectral sea, so it keeps its Gerstner waves.
 ### The water lab (/realms/waterlab)
 
 Where the water system shows what Everglade has no place for: an unlisted
-realm ([`waterlab.coax`](../../apps/openagents-web/waterlab.coax),
+realm ([`waterlab.coax`](../../apps/metaverse-web/waterlab.coax),
 `waterlab-face.c`, `waterlab.wgsl`) with no assets, one traced pass. A sea
 to the horizon on a 7 m/s wind (`?wind=`) breaks on a sloping beach, in the
 painted look of the river (depth bands, the painted sky in Fresnel on a
@@ -642,7 +642,7 @@ painted preset. The shared pieces are two modules any realm can load:
   streaks and spindrift, a water type's optics, and the weather that goes
   with a wind.
 
-`apps/openagents-web/gpu/slab-sea.coax` and `apps/openagents-web/slab-sea.coax`
+`apps/metaverse-web/gpu/slab-sea.coax` and `apps/metaverse-web/slab-sea.coax`
 are SLAB's use of them. Everglade's W2 shader still carries its own copy of
 the same terms (`eg_water_*` in `gpu/everglade-v1/gpu.coax`); moving it onto
 `wo_*` without a change to its pictures is not done yet.
@@ -791,7 +791,7 @@ a storage buffer: a 16-float head (size, patch, origin, the windrows'
 lattice, the mean cover) and two texels a word (the whitecap over 255, the
 lane foam over 126, so no word is a NaN's pattern).
 
-SLAB is the first page to draw it (`apps/openagents-web/slab-foam.coax`,
+SLAB is the first page to draw it (`apps/metaverse-web/slab-foam.coax`,
 `gpu/slab-foam.coax`): 256 squared texels on a desktop and 128 squared on a
 phone, stepped every 0.2 s and sent through the frame store when it steps.
 Under a texel the drawing decides only where the white goes (a soft crest
@@ -811,7 +811,7 @@ the particle pass is not wired yet. A moving source (a ship's wake) does not bel
 would repeat every patch.
 
 Checks: `coax/bin/coax test --library metaverse/water-foam.coax --steps
-6000000000`, and `coax/bin/coax test apps/openagents-web/slab.coax --only
+6000000000`, and `coax/bin/coax test apps/metaverse-web/slab.coax --only
 "foam field" --steps 12000000000`.
 
 ## Large floating bodies: the wall, the lee and the wake (SLAB)
@@ -842,7 +842,7 @@ by the sky that reaches down it. SLAB's deck stands 118 m over the water, so
 from the rim the water is a small dark disc at the bottom of a well: a surge
 of half a metre does not show from up there, and it is not drawn larger.
 
-**A page uses them in three steps** (`apps/openagents-web/slab-water.coax` is
+**A page uses them in three steps** (`apps/metaverse-web/slab-water.coax` is
 the worked example):
 
 1. Describe each body as a `Floater` (half length, half beam, draft, place,
@@ -853,9 +853,9 @@ the worked example):
 3. Pack the grid, the faces' reflections and the foam at the walls' feet into
    the page's uniforms. The shader scales the sea by the lee's gain, adds each
    face's mirror image in front of it, and draws the white water from the
-   foam cells (`apps/openagents-web/gpu/slab-water.coax`). The spray is the
+   foam cells (`apps/metaverse-web/gpu/slab-water.coax`). The spray is the
    host's particle pass: each instance is one puff of one burst
-   (`apps/openagents-web/gpu/slab-fx.coax`).
+   (`apps/metaverse-web/gpu/slab-fx.coax`).
 
 The hull's own motion should float on the same water. `ww_height(w, tile,
 patch, x, z)` in `slab-water.coax` is that height: the tile, times the lee's
@@ -890,7 +890,7 @@ it; a body that has only moved keeps its spray and foam.
 test metaverse/water-wall.coax`, `coax/bin/coax test
 metaverse/water-wake.coax`, `coax/bin/coax test
 metaverse-engine/fx/spray.coax` and `coax/bin/coax test
-apps/openagents-web/slab-water.coax`. They hold that reflection doubles a
+apps/metaverse-web/slab-water.coax`. They hold that reflection doubles a
 wave that meets a perfect wall squarely, that the lee is calmer than the open
 sea by the model's amount, that spray appears only where and when a wave
 hits, and that a 0.5 m calm throws no white water.

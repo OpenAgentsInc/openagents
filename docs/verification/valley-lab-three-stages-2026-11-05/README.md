@@ -64,7 +64,7 @@ refusal, invalid inputs and missing residency are also checked.
 vertex/index counts and error, then position f32 words and u32 indices.
 Hex is a text envelope for the existing bounded HTTP host interface; it is
 not a new published host/protocol contract. The Coax native author writes
-`apps/openagents-web/assets/valley/parent-{0,1}.vgp.hex`. The C face only binds
+`apps/metaverse-web/assets/valley/parent-{0,1}.vgp.hex`. The C face only binds
 bounded same-origin GET and delivers its existing STATUS/newline inbox.
 Request decisions, expected SHA-256, epoch/ticket matching, retries, decoding,
 cache ownership, budgets, eviction and fallback are all Coax.
@@ -136,11 +136,11 @@ The compiler's earlier release bootstrap used COAX_MUTATION=0; all 447 new
 geometry/policy root mutants ran separately and were killed as recorded.
 
 ```shell
-coax/bin/coax test apps/openagents-web/valleylab.coax --library
+coax/bin/coax test apps/metaverse-web/valleylab.coax --library
 coax/bin/coax mutate aethyr/render/geometry/parent.coax --library --root-only
 coax/bin/coax mutate aethyr/render/geometry/cut.coax --library --root-only
 coax/bin/coax mutate aethyr/render/geometry/pages.coax --library --root-only
-coax/web/tool.sh aethyr/tools/valley-pages.coax apps/openagents-web/assets/valley
+coax/web/tool.sh aethyr/tools/valley-pages.coax apps/metaverse-web/assets/valley
 coax/web/tool.sh valley-lab-check http://127.0.0.1:PORT
 ```
 

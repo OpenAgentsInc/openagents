@@ -1,7 +1,7 @@
 // Your agent, in Settings, This machine (#13529), played in headless Chrome (no window opens, no sound plays)
 // against a local oa-api and a stand-in runner (openagents#12655; docs/metaverse/realm-seat.md "The agent pane").
 // The page is Settings, Agents and models this checkout builds (chat-web.wasm and machine-web.wasm in
-// apps/openagents-web/build), opened from the owner's world, on one local origin with the API
+// apps/metaverse-web/build), opened from the owner's world, on one local origin with the API
 // (coax/web/local-origin.coax), so the page sends its own session cookie (__Host-oa_session, auth.c) and Origin with
 // every seat request, as the site's page does on openagents.com.
 //
@@ -14,7 +14,7 @@
 // its log's lines from the page, and presses the page's own buttons where they are drawn.
 //
 // Start, from the repository's root (ports are examples):
-//   apps/openagents-web/build.sh    (or wasm.sh for chat-web and machine-web alone, into apps/openagents-web/build)
+//   apps/metaverse-web/build.sh    (or wasm.sh for chat-web and machine-web alone, into apps/metaverse-web/build)
 //   coax/web/tool.sh local-origin --listen 47921 --stand-in-runner
 //   OA_API_DATABASE=... OA_API_ORIGIN=http://127.0.0.1:47920 OA_AGENT_WAKE_URL=http://127.0.0.1:47921/wake \
 //     OA_AGENT_WAKE_TOKEN=x API_BINARY --listen 127.0.0.1:57190 --migrations coax/web/api/migrations

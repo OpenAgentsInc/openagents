@@ -4,13 +4,13 @@
 # low past its south-east corner, along the north wall with the skyline over it, up past the power
 # station's stacks, over the city, and out to the whole platform from high in the south-east, at
 # 1920 x 1080 and 30 frames a second with the HUD left out. The camera flies the page's ?fly= path
-# (apps/openagents-web/slab-tour.coax); every frame is one fixed step of the page's clock
+# (apps/metaverse-web/slab-tour.coax); every frame is one fixed step of the page's clock
 # (coax/web/clip.coax), so the same commit gives the same film.
 #
 #   scripts/slab-flythrough.sh [OUT.mp4] [SERVER]
 #
 # SERVER is a running dev server for this checkout (default http://127.0.0.1:9681); start one with
-#   OA_SERVE_NO_API=1 OA_SERVE_NO_CODER=1 OA_SERVE_NO_ROOM=1 coax/web/serve.sh apps/openagents-web --listen 127.0.0.1:9681
+#   OA_SERVE_NO_API=1 OA_SERVE_NO_CODER=1 OA_SERVE_NO_ROOM=1 coax/web/serve.sh apps/metaverse-web --listen 127.0.0.1:9681
 # after building slab.wasm. FILM_SIZE overrides the size. A still of any second of the path is
 #   coax/web/tool.sh shot "SERVER/worlds/slab?hud=0&tour=0&t=40&fly=PATH&flyat=SECONDS" OUT.png 1600x900 6000
 set -euo pipefail

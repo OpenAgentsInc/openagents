@@ -2,7 +2,7 @@
 
 > **Status: unimplemented — design draft.** Fairy Forest runs today on its
 > own private code at `/realms/fairy-forest`:
-> [fairy.coax](../../apps/openagents-web/fairy.coax) over
+> [fairy.coax](../../apps/metaverse-web/fairy.coax) over
 > [metaverse/fairy-forest/](../../metaverse/fairy-forest/README.md). This chapter
 > plans rebuilding it only from the OpenAgents Metaverse Engine's earlier chapters. Nothing here runs
 > yet.
@@ -65,10 +65,10 @@ bloom_at :: (f: *Forest, p: Vec3W) {
   [life.coax](../../metaverse/fairy-forest/life.coax),
   [night.coax](../../metaverse/fairy-forest/night.coax),
   [park.coax](../../metaverse/fairy-forest/park.coax).
-- [fairy.coax](../../apps/openagents-web/fairy.coax) and `fairy.wgsl`:
+- [fairy.coax](../../apps/metaverse-web/fairy.coax) and `fairy.wgsl`:
   the page, drawn from the engine's five shapes (a ground of cells in store
   0, objects in store 1, the stream's nodes in store 2); the face does the
-  flight. Quests from the panes: `apps/openagents-web/fairy/fairyquest.coax`.
+  flight. Quests from the panes: `apps/metaverse-web/fairy/fairyquest.coax`.
 - Edit rows: sparkles, grass, ridges; visitor tool: fly.
 
 Flight lives in the face, outside the controller, so its physics is not in

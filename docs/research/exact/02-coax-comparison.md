@@ -3,7 +3,7 @@
 This document sets each Exact capability against what exists in this
 repository today, as of 2026-11-09. "Coax" means the language and
 compiler (`coax/`). "Coaxial" means the web framework and browser host
-(`coax/web/`, `apps/openagents-web/`).
+(`coax/web/`, `apps/metaverse-web/`).
 
 ## The basic difference
 

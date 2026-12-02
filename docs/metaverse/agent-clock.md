@@ -12,7 +12,7 @@ moves only when you step it. Between two operations nothing moves: no
 monster walks, no cast lands and no number fades.
 
 ```sh
-coax/web/tool.sh drive web apps/openagents-web /worlds/everglade-ii \
+coax/web/tool.sh drive web apps/metaverse-web /worlds/everglade-ii \
   "walk-to guard" "clock +2000" "clock settle" \
   "clock until you_x > 3 within 5000" "state you_x"
 ```

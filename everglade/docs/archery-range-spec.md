@@ -214,7 +214,7 @@ working form of the pack and sealed again:
 ```sh
 coax/web/tool.sh metaverse-engine/tools/pack-seal.coax --working IN.pack WORK.pack
 coax/web/tool.sh metaverse/tools/assets/character_glade_pack.coax --append-range-e2 WORK.pack OUT.pack
-coax/web/tool.sh metaverse-engine/tools/pack-seal.coax OUT.pack apps/openagents-web/realms/everglade2/assets/everglade2.pack
+coax/web/tool.sh metaverse-engine/tools/pack-seal.coax OUT.pack apps/metaverse-web/realms/everglade2/assets/everglade2.pack
 ```
 
 Everglade II uses the archer's frame and the Longbow's sounds, keeps its own
@@ -237,7 +237,7 @@ coax/bin/coax test --library coax/web/room/room.coax --steps 4000000000 --only "
 
 ## 9. The realm and the apps
 
-The Archery Range keeps its row in `apps/openagents-web/realms.json` and its
+The Archery Range keeps its row in `apps/metaverse-web/realms.json` and its
 page (`/worlds/archery-range`, unlisted). The row is a place of Everglade II
 (`place_of everglade2`): the page loads Everglade II's module, pack and save
 slot. On that path the client starts in range mode
@@ -271,7 +271,7 @@ library and one is open at a time.
 - **Experimental has no module of its own.** It and the Druid's meadow still
   build into `fivelab` with the 5E Lab and Character Create, on the zone.
 - **Fire Breath** is in `everglade/zone-ride.coax` now. **The film stages**
-  stay in `apps/openagents-web/old/experimental/experimental-stages.coax`: they are
+  stay in `apps/metaverse-web/old/experimental/experimental-stages.coax`: they are
   Experimental's own.
 - **Phones.** The touch controls were driven in headless Chrome at a phone's
   size and in the iPhone simulator. Nobody has held a phone with them yet. On

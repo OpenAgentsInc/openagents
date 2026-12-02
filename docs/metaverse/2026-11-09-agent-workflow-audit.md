@@ -209,14 +209,14 @@ Commits that touched each file in the last 7 days, out of 1,819:
 | File | Commits | Kind |
 | --- | --- | --- |
 | `INVARIANTS.md` | 330 | Append-only ledger |
-| `apps/openagents-web/old/experimental/fivelab.coax` | 121 | One large unit |
-| `apps/openagents-web/wasm-budgets.txt` | 120 | One line per module |
+| `apps/metaverse-web/old/experimental/fivelab.coax` | 121 | One large unit |
+| `apps/metaverse-web/wasm-budgets.txt` | 120 | One line per module |
 | `rules/srd/battle.coax` | 117 | One large unit |
 | `coax/web/room/room-everglade.coax` | 113 | One large unit |
 | `docs/dnd/srd-compliance-ledger.md` | 108 | Append-only ledger |
 | `bitcoin/book/chapters.json`, `SUMMARY.md`, `PLAN.md`, `examples.json` | 85 to 90 each | Indexes |
 | `NEEDS_OWNER.md` | 79 | Append-only ledger |
-| `apps/openagents-web/realms.json` | 54 | Registry |
+| `apps/metaverse-web/realms.json` | 54 | Registry |
 
 Generated files conflict too: `fivemmo.wgsl` and `gpu.bindings` four times
 each in one session, and a binary asset pack once.

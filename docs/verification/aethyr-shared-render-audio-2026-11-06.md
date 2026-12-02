@@ -88,8 +88,8 @@ Reproduction commands, from the repository root:
 coax/bin/coax test verse/style.coax
 coax/bin/coax test aethyr/audio/space.coax --library
 coax/bin/coax test aethyr/audio/everglade-mix.coax --library
-coax/bin/coax test apps/openagents-web/everglade5e.coax --only 'sound:'
-coax/bin/coax test apps/openagents-web/audiolab.coax --only 'lab:'
+coax/bin/coax test apps/metaverse-web/everglade5e.coax --only 'sound:'
+coax/bin/coax test apps/metaverse-web/audiolab.coax --only 'lab:'
 python3 psionic/tests/book.py --book aethyr
 ```
 

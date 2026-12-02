@@ -4,7 +4,7 @@
 **Status:** Proposed specification (Phase 0 & Phase 1 decisions locked; ready to implement)  
 **Target Deliverable:** A 4-song symphonic mashup suite combining ***All I Ask of You***, ***The Phantom of the Opera***, ***The Music of the Night***, and ***Past the Point of No Return*** — arranged, visualized, remixed programmatically and interactively in Coax, with optional human + AI vocals and music video assembled later once the arrangement is locked.  
 **First Milestone (Phase 1):** Download an open orchestral/piano/organ SoundFont bank automatically, pull in MIDI sources programmatically or via drag-and-drop, remix/transpose/slice/move notes visually on a live Coax GPU piano roll, play sounds with the built-in software keyboard, and watch notes and keys illuminate in real time.  
-**Proposed Scope:** `proto/openagents/music/v1alpha1/`, `music/` (new bounded context), `metaverse-engine/audio/` (shared DSP/mixer kernel), `coax/lib/agent/desktop/flags.coax` (`DC_FLAG_MUSIC`), `apps/openagents-desktop/` (macOS CoreAudio/`AVAudioUnitSampler` + AUv3 + Metal GPU UI host), optional `apps/openagents-web/` AudioWorklet mirror.
+**Proposed Scope:** `proto/openagents/music/v1alpha1/`, `music/` (new bounded context), `metaverse-engine/audio/` (shared DSP/mixer kernel), `coax/lib/agent/desktop/flags.coax` (`DC_FLAG_MUSIC`), `apps/openagents-desktop/` (macOS CoreAudio/`AVAudioUnitSampler` + AUv3 + Metal GPU UI host), optional `apps/metaverse-web/` AudioWorklet mirror.
 
 **Related Repo Docs & Existing Foundations:**
 - [`metaverse-engine/audio/score.coax`](../../metaverse-engine/audio/score.coax) — deterministic 960-PPQ beat grid, keys, triads, automation, stereo/reverb buses

@@ -64,11 +64,11 @@ coax/bin/coax mutate aethyr/rules/srd/component-checks.coax --library --unit aet
 coax/bin/coax mutate aethyr/rules/srd/component-checks.coax --library --unit aethyr/rules/srd/component-reaction.coax --jobs 4
 coax/bin/coax mutate aethyr/rules/srd/component-checks.coax --library --unit aethyr/rules/srd/spell-access.coax --jobs 4
 coax/bin/coax test aethyr/rules/srd/spell-access-source-checks.coax --library
-coax/bin/coax test apps/openagents-web/fivebar-test.coax --library
+coax/bin/coax test apps/metaverse-web/fivebar-test.coax --library
 coax/bin/coax test aethyr/rules/srd/spells.coax --library
 coax/bin/coax test aethyr/rules/srd/compliance-probes.coax --library
-coax/bin/coax test apps/openagents-web/fivelab.coax --library --only 'experimental combat'
-coax/bin/coax test apps/openagents-web/everglade5e-room-rules.coax --library --only 'Cult Priests'
+coax/bin/coax test apps/metaverse-web/fivelab.coax --library --only 'experimental combat'
+coax/bin/coax test apps/metaverse-web/everglade5e-room-rules.coax --library --only 'Cult Priests'
 coax/web/tool.sh aethyr/rules/srd/spell-index-build.coax --check aethyr/rules/srd/data/spell-index.coax
 coax/web/tool.sh aethyr/rules/srd/compliance-check.coax
 coax/web/tool.sh tools-check

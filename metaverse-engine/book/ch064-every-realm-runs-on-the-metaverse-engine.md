@@ -80,46 +80,46 @@ INV_NAMES :: [13] string.["loop", "input", "replay", "rand", "entity", "query", 
 ```
 
 Each realm lists the units its engine is built from, as
-`apps/openagents-web/build.sh` builds them (the module, then the libraries
+`apps/metaverse-web/build.sh` builds them (the module, then the libraries
 built beside it), and the modules it is recorded to run on:
 
 <!-- source: metaverse-engine/tools/realm-inventory.coax record -->
 ```jai
 // Each realm: its page, the units its engine is built from (the module and the libraries beside
-// it, as apps/openagents-web/build.sh builds them; the Grid's as coax/web/project/build-home.sh
+// it, as apps/metaverse-web/build.sh builds them; the Grid's as coax/web/project/build-home.sh
 // does), and the shared modules it is recorded to run on.
 InvRealm :: struct { slug: string; want: string; units: string; }
 INV_REALMS :: [15] InvRealm.[
   InvRealm.{slug = "the-grid", want = "loop input replay rand query ground walk follow flight",
-    units = "apps/openagents-web/newland.coax metaverse/gridwalk.coax"},
+    units = "apps/metaverse-web/newland.coax metaverse/gridwalk.coax"},
   InvRealm.{slug = "made realms", want = "loop input query ground walk follow flight",
-    units = "apps/openagents-web/myrealm.coax metaverse/edit/computer-wire.coax coax/lib/crypto/entropy.coax"},
+    units = "apps/metaverse-web/myrealm.coax metaverse/edit/computer-wire.coax coax/lib/crypto/entropy.coax"},
   InvRealm.{slug = "haunted-house", want = "loop input query ground walk player follow flight",
-    units = "apps/openagents-web/realm.coax metaverse/haunt.coax metaverse/haunt-buffer.coax metaverse-engine/move/player.coax metaverse/grid.coax metaverse-engine/render/particles.coax metaverse-engine/cam/cinematic.coax metaverse/setpiece.coax"},
+    units = "apps/metaverse-web/realm.coax metaverse/haunt.coax metaverse/haunt-buffer.coax metaverse-engine/move/player.coax metaverse/grid.coax metaverse-engine/render/particles.coax metaverse-engine/cam/cinematic.coax metaverse/setpiece.coax"},
   InvRealm.{slug = "garden", want = "loop input query ground walk player follow camera flight",
-    units = "apps/openagents-web/garden.coax metaverse-engine/move/player.coax metaverse/grid.coax"},
+    units = "apps/metaverse-web/garden.coax metaverse-engine/move/player.coax metaverse/grid.coax"},
   InvRealm.{slug = "everglade", want = "loop input query ground walk player follow camera flight quality",
-    units = "apps/openagents-web/everglade5e.coax everglade/shared/everglade-step.coax metaverse/grid.coax everglade/world/river.coax everglade/npc/guard-guide-policy.coax apps/openagents-web/old/v1/everglade5e-rules.coax"},
+    units = "apps/metaverse-web/everglade5e.coax everglade/shared/everglade-step.coax metaverse/grid.coax everglade/world/river.coax everglade/npc/guard-guide-policy.coax apps/metaverse-web/old/v1/everglade5e-rules.coax"},
   InvRealm.{slug = "everglade-classic", want = "loop input query ground walk player follow camera flight quality",
-    units = "apps/openagents-web/everglade.coax everglade/shared/everglade-step.coax metaverse/grid.coax everglade/world/river.coax everglade/npc/guard-guide-policy.coax"},
+    units = "apps/metaverse-web/everglade.coax everglade/shared/everglade-step.coax metaverse/grid.coax everglade/world/river.coax everglade/npc/guard-guide-policy.coax"},
   InvRealm.{slug = "dead-gears", want = "loop input entity query ground walk follow flight",
-    units = "apps/openagents-web/deadgears.coax"},
+    units = "apps/metaverse-web/deadgears.coax"},
   InvRealm.{slug = "ice-cream-man", want = "loop input query ground follow",
-    units = "apps/openagents-web/icecream.coax metaverse/icecream/scene.coax"},
+    units = "apps/metaverse-web/icecream.coax metaverse/icecream/scene.coax"},
   InvRealm.{slug = "hecates-cemetery", want = "loop input query ground walk player follow camera flight",
-    units = "apps/openagents-web/villa.coax metaverse-engine/move/player.coax metaverse/grid.coax apps/openagents-web/villa/villafig.coax"},
+    units = "apps/metaverse-web/villa.coax metaverse-engine/move/player.coax metaverse/grid.coax apps/metaverse-web/villa/villafig.coax"},
   InvRealm.{slug = "fairy-forest", want = "loop input query ground walk player follow camera flight",
-    units = "apps/openagents-web/fairy.coax metaverse-engine/move/player.coax metaverse/grid.coax metaverse/fairy-forest/stream.coax coax/lib/qr/qr-memory.coax"},
+    units = "apps/metaverse-web/fairy.coax metaverse-engine/move/player.coax metaverse/grid.coax metaverse/fairy-forest/stream.coax coax/lib/qr/qr-memory.coax"},
   InvRealm.{slug = "orbit-league", want = "loop",
-    units = "apps/openagents-web/orbitleague.coax"},
+    units = "apps/metaverse-web/orbitleague.coax"},
   InvRealm.{slug = "belt-2200", want = "loop",
-    units = "apps/openagents-web/belt.coax"},
+    units = "apps/metaverse-web/belt.coax"},
   InvRealm.{slug = "hold-the-stair", want = "loop",
-    units = "apps/openagents-web/stair.coax"},
+    units = "apps/metaverse-web/stair.coax"},
   InvRealm.{slug = "watchtower", want = "loop",
-    units = "apps/openagents-web/watchtower.coax"},
+    units = "apps/metaverse-web/watchtower.coax"},
   InvRealm.{slug = "drop", want = "",
-    units = "apps/openagents-web/droprealm.coax"}
+    units = "apps/metaverse-web/droprealm.coax"}
 ];
 ```
 
@@ -213,7 +213,7 @@ Read across, the gaps are the remaining migration. Every walker loads
 `flight.coax`, because the walker owns the per-step flight hook, and Fairy
 Forest is the only realm whose profile turns it on. Made realms keep their
 own controls (W and S walk, A and D turn) but, since #12721, `realm_step` in
-`apps/openagents-web/myrealm.coax` runs them in `metaverse-engine/core/loop.coax`'s fixed
+`apps/metaverse-web/myrealm.coax` runs them in `metaverse-engine/core/loop.coax`'s fixed
 1/64 s steps (eight at most a frame) and draws you between the last two, and
 `walk_to` is pushed out of what stands by `metaverse-engine/move/walk.coax`'s `move_across`.
 `metaverse-engine/tests/cross-realm-made.coax` holds its feet and replay, and

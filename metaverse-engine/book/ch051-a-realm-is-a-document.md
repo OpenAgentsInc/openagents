@@ -265,11 +265,11 @@ wrote it, the names the server's undo log uses.
   `coax/web/api/migrations/0048_realm_builder.sql`, extended by 0097's
   `enclosure`, `centre`, `layout` and `path`), limits (200 placed things, 50
   waiting cards) and the composition rules.
-- [apps/openagents-web/builder.coax](../../apps/openagents-web/builder.coax):
+- [apps/metaverse-web/builder.coax](../../apps/metaverse-web/builder.coax):
   the board page. It never reads the words; it shows the board and sends back
   which rows are checked.
-- [apps/openagents-web/myrealm.coax](../../apps/openagents-web/myrealm.coax)
-  and [myrealm-shapes.coax](../../apps/openagents-web/myrealm/myrealm-shapes.coax): the
+- [apps/metaverse-web/myrealm.coax](../../apps/metaverse-web/myrealm.coax)
+  and [myrealm-shapes.coax](../../apps/metaverse-web/myrealm/myrealm-shapes.coax): the
   line spec `GET /api/playtest/realms/<slug>` answers, laid out from the slug
   (`SLOT_A`, `NEAR_A`, `owl_home`, `roofs_out`). The spec carries the
   document's identity: `rev N`, `published N`, `listed 0|1`, `from SLUG

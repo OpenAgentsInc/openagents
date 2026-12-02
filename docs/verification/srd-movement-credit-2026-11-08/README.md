@@ -54,8 +54,8 @@ All commands are local and completed below fifteen minutes:
 - `coax/bin/coax mutate aethyr/rules/srd/movement-credit-checks.coax --library --unit aethyr/rules/srd/movement-credit.coax --jobs 4`: 57 killed, zero survivors. Later additive fixtures leave the policy unchanged; its receipt is reused.
 - Same mutation entry with `--unit aethyr/rules/srd/dash.coax`: 82 killed, zero survivors. Initial survivors exposed the missing legacy untracked-turn fixture; no exemptions.
 - `coax/bin/coax test aethyr/rules/srd/prone-checks.coax --library`: 181 checks pass.
-- `coax/bin/coax test apps/openagents-web/fivebar-test.coax --library`: 206 checks pass.
-- `coax/bin/coax test apps/openagents-web/fivelab.coax --library --only 'experimental combat'`: all 21 selected checks pass; no filtered authority coverage claim.
+- `coax/bin/coax test apps/metaverse-web/fivebar-test.coax --library`: 206 checks pass.
+- `coax/bin/coax test apps/metaverse-web/fivelab.coax --library --only 'experimental combat'`: all 21 selected checks pass; no filtered authority coverage claim.
 - `coax/web/tool.sh aethyr/rules/srd/movement-credit-native.coax` and the updated `dash-native.coax`: actual native MOVEMENT-CREDIT and DASH-MOVEMENT pass, exit 0. These execute golden scenarios shared with the evaluator; they are not separate independent oracles.
 - `coax/web/tool.sh tools-check`: zero new tools without a reason.
 

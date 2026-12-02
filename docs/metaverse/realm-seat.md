@@ -131,7 +131,7 @@ anything a player couldn't.
 - **Shown to others** (**built**, slice 4). A made realm's page posts where
   you are about every second to `/api/playtest/presence/made-<slug>` and
   draws everyone else there as a figure with their name over it
-  (`apps/openagents-web/myrealm/myrealm-room.coax`). A seat's holder posts the seat's
+  (`apps/metaverse-web/myrealm/myrealm-room.coax`). A seat's holder posts the seat's
   presence itself, signed with the CLI's key (NIP-98), so the server knows
   it's that account's seat: the row is marked `agent`
   (`coax/web/api/migrations/0108_realm_seat_presence.sql`), every page in the
@@ -223,13 +223,13 @@ plain sentence, for example "Log in to start your agent: it plays as your
 account." or "All 8 agent seats are busy. Try again in a few minutes."
 
 The pane's state and verbs are `metaverse/edit/agent.coax`, and
-`apps/openagents-web/machine-web.coax` draws it with Your computer
+`apps/metaverse-web/machine-web.coax` draws it with Your computer
 (docs/metaverse/realm-edit.md "Your computer"). The realm's own EDIT no longer
 has an AGENT pane.
 
 Checks:
 - `metaverse/edit/agent_test.coax`: the verbs, each request and answer, refusals,
-  and the log; `apps/openagents-web/machine-web.coax`'s tests draw it.
+  and the log; `apps/metaverse-web/machine-web.coax`'s tests draw it.
 - `coax/web/api/test_room.py`: a logged-in page opens, acts in and closes a
   hosted seat. The session sent from another site's page is refused, and so
   are a POST without this site's Origin, an unknown session and the player key.
@@ -240,7 +240,7 @@ Checks:
   a private made realm), so the browser sends its own `oa_session` cookie
   and Origin. It opens Settings, This machine from the made realm
   (`/settings/models?world=ap-STAMP`, chat-web.wasm and machine-web.wasm
-  from `apps/openagents-web/build`), starts the agent, sends `look left`,
+  from `apps/metaverse-web/build`), starts the agent, sends `look left`,
   closes it, checks the database's seat (the session's account's, hosted,
   closed) and opens the page at phone width. Its header lists what to start.
   It reads the seat from Your agent's `data-state` and presses the page's own

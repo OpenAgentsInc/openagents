@@ -232,7 +232,7 @@ const AppleMark = <Msg>(h: Html.H<Msg>) =>
 
 /**
  * Pure Effect UI rebuild of the canonical OpenAgents `/login` page
- * (`apps/openagents-web/login-web.coax`), wired directly to WorkOS
+ * (`apps/metaverse-web/login-web.coax`), wired directly to WorkOS
  * Google OAuth, Apple OAuth, and 6-digit Magic Auth across Web and Desktop.
  */
 export const LoginPage = Html.component({

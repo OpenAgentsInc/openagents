@@ -66,7 +66,7 @@ site_route :: (path:string)->SiteRoute #export_c #effects(all) {
   if site_under(path,"/verse") {return SiteRoute.{status=301,to="/metaverse",skip=6,query=true};}
   if site_under(path,"/projects/verse") {return SiteRoute.{status=301,to="/projects/metaverse",skip=15,query=true};}
   if site_under(path,"/projects/metaverse") {return SiteRoute.{status=0,to="/projects/verse",skip=19,query=false};}
-  // Static SSR books generated into build/books/ by apps/openagents-web/books-build.coax (deploy.sh stages them at site/books/).
+  // Static SSR books generated into build/books/ by apps/metaverse-web/books-build.coax (deploy.sh stages them at site/books/).
   if site_under(path,"/books") {return SiteRoute.{status=0,to="/build/books",skip=6,query=false};}
   // Referral landing routes (/r/<code> or /r/<vanity_handle>): serve /r/index.html.
   if path.count>=4 && cast(string)path[0..<3]=="/r/" {

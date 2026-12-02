@@ -224,7 +224,7 @@ commands around fingerprinted caches:
   `COAX_TOOL_BUILD_ONLY=1` to build bundled workers (`oa-worker`, `claudeworker`,
   `gitguard`, `coder-host`).
 - **`coax/web/wasm.sh`** and **`coax/web/serve.sh`** drive the browser Wasm build
-  (used by `apps/openagents-web/build.sh` and `gamebuilder/web/build.sh`) and the
+  (used by `apps/metaverse-web/build.sh` and `gamebuilder/web/build.sh`) and the
   local dev server that watches `.deps` lists to rebuild changed modules.
 
 A library generation uses `coax c --library --header`: C goes to stdout,

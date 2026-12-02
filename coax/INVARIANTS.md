@@ -711,7 +711,7 @@ caps documents at 32 KiB, lines/answers at 16 and duration at 600 seconds. The
 declared frame budget is unchanged; transport buffers carry the full document
 and cache keys include the full URL.
 Checks: `metaverse-engine/anime/take-checks.coax`, the two authorities' mutation gates,
-`apps/openagents-web/animelab-take-checks.coax`, and the headless
+`apps/metaverse-web/animelab-take-checks.coax`, and the headless
 `coax/web/anime-take-probe.coax`. Format: `docs/metaverse/anime-takes-v1.md`.
 
 The Anime CLI holds a complete director reply before appending a written line.
@@ -1057,7 +1057,7 @@ The rooms decide the game and the page draws it. They build separately: a
 page's load closure has no file under `coax/web/room/` or `everglade/server/`
 except a wire codec both ends speak (`X-wire.coax`). The proof is
 `coax/web/tool.sh layer-check`'s `page-room` gate, which runs before every
-push, covers every module `apps/openagents-web/build.sh` builds with
+push, covers every module `apps/metaverse-web/build.sh` builds with
 `wasm.sh` plus the native clients, and has no allowlist (#13440). A page
 that needs a room's rule moves the rule to `everglade/shared/`, `rules/` or
 the engine; it never loads the room.
@@ -2221,7 +2221,7 @@ Checks: `coax/tests/state_defaults.py` (in-place defaults over 0xab bytes
 match native `coax_init`, natively and in WebAssembly; two libraries sharing
 a defaulted type link; a program emits none) and
 `coax/web/state-defaults.coax`, which boots every engine
-`apps/openagents-web/build.sh` makes from zeroed memory, compares each
+`apps/metaverse-web/build.sh` makes from zeroed memory, compares each
 defaulted state with native `coax_init` byte for byte, compares every face
 global of a defaulted type natively, and fails when a zeroed state would
 pass. The iOS app's Swift host doesn't call it yet.
@@ -2625,7 +2625,7 @@ Metal packing and source binary compatibility remain explicit native checks.
 ## Coax Native Web pages: Coax decides everything; worlds on the GPU, text surfaces in the browser; TypeScript only for browser crypto
 
 Everything a person sees on a Coax Native Web page (formerly Coaxial:
-`apps/openagents-web/`, any app served by `coax/web/`) comes from a Coax
+`apps/metaverse-web/`, any app served by `coax/web/`) comes from a Coax
 module. Since the 2026-11-11 decision in `coax/web.md` ("text surfaces use the
 browser", #13516 brought this rule in line with it), there are two ways to
 draw it:
@@ -2746,7 +2746,7 @@ agents. Contents never go to the public relay or the site bucket, and the
 public repo holds only the mechanism, never a project's contents.
 
 Check: `coax/web/api/test_private.py` (via `coax/web/api/test.sh`),
-`coax test apps/openagents-web/private.coax`, `coax/web/smoke.sh`. Threat
+`coax test apps/metaverse-web/private.coax`, `coax/web/smoke.sh`. Threat
 model and residual risks: `docs/private-projects-threat-model.md`.
 
 ## Our own testing is not usage
@@ -2762,7 +2762,7 @@ left out. Automation keeps its own mark. `team.conf` holds opaque ids and
 email hashes only, never an email.
 
 Check: `coax/web/api/test_team.py` (via `coax/web/api/test.sh`),
-`coax test apps/openagents-web/admin.coax`.
+`coax test apps/metaverse-web/admin.coax`.
 
 ## Analytics never lose visibility
 
@@ -3274,15 +3274,15 @@ Checks: `coax/bin/coax test metaverse/splice-bots/splice-game.coax --only "Splic
 `coax/web/api/tests/world_checks.coax`, `coax mutate` on the two
 `#authority` files, and for an agent's turn the checks of `turn.coax`,
 `metaverse-engine/editor/shell.coax` ("a hosted turn's plan") and
-`apps/openagents-web/chat-web.coax` ("in the editor").
+`apps/metaverse-web/chat-web.coax` ("in the editor").
 
 Model boundary (#13422): a WorldBuilder world (`/create-world`) is not a world
 with an ID. It is kept in the visitor's browser, no server stores or trusts
 it, and it has no route. Its page takes the same `world.edit.v1` edits and
 batches, fenced by its own revision and checked by its own Coax
-(`apps/openagents-web/worldbuilder/worldbuilder-world.coax`: `wbe_thing`, `wbe_dab`,
-`wbe_batch`). Check: `coax/bin/coax test apps/openagents-web/worldbuilder/worldbuilder-plan.coax`
-and `apps/openagents-web/worldbuilder.coax`. A WorldBuilder world that is ever
+(`apps/metaverse-web/worldbuilder/worldbuilder-world.coax`: `wbe_thing`, `wbe_dab`,
+`wbe_batch`). Check: `coax/bin/coax test apps/metaverse-web/worldbuilder/worldbuilder-plan.coax`
+and `apps/metaverse-web/worldbuilder.coax`. A WorldBuilder world that is ever
 stored on a server becomes a world with an ID and takes every rule above.
 
 ## A seam inside level ground is never a wall

@@ -32,8 +32,8 @@ milliseconds. A filtered run of an `#authority` file skips the coverage check
 (every procedure executed by some check), which needs every check, and says so.
 
 ```sh
-coax/bin/coax test apps/openagents-web/everglade.coax --list | grep bar
-coax/bin/coax test apps/openagents-web/everglade.coax --only "the bar: a swap"
+coax/bin/coax test apps/metaverse-web/everglade.coax --list | grep bar
+coax/bin/coax test apps/metaverse-web/everglade.coax --only "the bar: a swap"
 ```
 
 An E0400 for storage names the limit (value slots or arrays and structs), what

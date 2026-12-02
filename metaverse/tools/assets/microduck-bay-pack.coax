@@ -1,5 +1,5 @@
 // The Splice Bots edit bay with the Microduck, as one private VPK1 pack for the local workbench
-// demo (apps/openagents-web/demos/microduck-bay/, GitHub #13652). It reads:
+// demo (apps/metaverse-web/demos/microduck-bay/, GitHub #13652). It reads:
 //   - the Microduck pack (metaverse/tools/assets/microduck-pack.coax): its geometry and RBA1 record,
 //     kept first and unchanged, so the assembly's index ranges stay valid;
 //   - the editor route's import bundle (BUNDLE.aimport, metaverse-engine/import/unreal/BUNDLE.md):

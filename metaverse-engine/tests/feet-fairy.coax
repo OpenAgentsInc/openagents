@@ -1,6 +1,6 @@
 // The figure is laid out before scenery. Compare its actual first emitted
 // sphere translation at the same pose, at the origin and at the live root.
-#load "../../apps/openagents-web/fairy.coax";
+#load "../../apps/metaverse-web/fairy.coax";
 
 drawn_feet_probe :: (fx: f32, fy: f32, fz: f32, result: [] f32) #export_c #effects(all) {
   s: [1] Fairy;

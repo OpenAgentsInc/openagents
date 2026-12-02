@@ -207,7 +207,7 @@ shared foundations reused by the later [nanochat pipeline](targets/nanochat.md).
 the existing decision/nanochat dependency graph, acceptance checks and stable
 issue slugs. The NVIDIA breadth and expanded contents below are proposals;
 this update does not add project issues. The existing queue source
-is [work/roadmap.json](../../apps/openagents-web/projects/psionic/work/roadmap.json).
+is [work/roadmap.json](../../apps/metaverse-web/projects/psionic/work/roadmap.json).
 The following table preserves the original delivery sequence and its gating
 rationale. Its "Now" and "Next" labels describe that sequence, not current
 implementation status. Use the current scoped status above and the

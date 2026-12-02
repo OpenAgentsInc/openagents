@@ -39,8 +39,8 @@ coax/bin/coax test aethyr/rules/srd/reaction-frame-checks.coax --library
 coax/bin/coax mutate aethyr/rules/srd/reaction-frame-checks.coax --library --unit aethyr/rules/srd/reaction-frame.coax --jobs 4
 coax/bin/coax mutate aethyr/rules/srd/reaction-frame-checks.coax --library --unit aethyr/rules/srd/reaction-slot.coax --jobs 4
 coax/web/tool.sh aethyr/rules/srd/opportunity-attack-native.coax
-coax/bin/coax test apps/openagents-web/fivebar-test.coax --library
-coax/bin/coax test apps/openagents-web/fivelab.coax --library --only 'experimental combat'
+coax/bin/coax test apps/metaverse-web/fivebar-test.coax --library
+coax/bin/coax test apps/metaverse-web/fivelab.coax --library --only 'experimental combat'
 coax/web/tool.sh tools-check
 ```
 

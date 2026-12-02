@@ -173,7 +173,7 @@ their `L` lines stand and records each old number in a `was NEW OLD` line, which
 reads back.
 
 ```sh
-P=apps/openagents-web/realms/everglade2/assets/everglade2.pack
+P=apps/metaverse-web/realms/everglade2/assets/everglade2.pack
 coax/web/tool.sh metaverse-engine/tools/pack-seal.coax --working "$P" /tmp/everglade2-working.pack
 # ... run the append tools below on /tmp/everglade2-working.pack ...
 coax/web/tool.sh metaverse-engine/tools/pack-seal.coax /tmp/everglade2-working.pack "$P"
@@ -199,8 +199,8 @@ $B --background --factory-startup --disable-autoexec --python-exit-code 1 --pyth
 $B --background --factory-startup --disable-autoexec --python-exit-code 1 --python metaverse/tools/assets/bestiary_bake.py -- \
   "$(src bestiary-dungeon)" "$M" "$(src ual)/Unreal-Godot/UAL1_Standard.glb" e2
 coax/web/tool.sh metaverse/tools/assets/everglade2_pack.coax "$(src nature)" \
-  apps/openagents-web/realms/character-creator/assets/fantasy.pack \
-  apps/openagents-web/realms/everglade2/assets/everglade2.pack "$M" "$(src bestiary-dungeon)"
+  apps/metaverse-web/realms/character-creator/assets/fantasy.pack \
+  apps/metaverse-web/realms/everglade2/assets/everglade2.pack "$M" "$(src bestiary-dungeon)"
 ```
 
 The two bakes write the monsters' frames (the Wolf's Idle, Gallop, Attack and Death; the goblin
@@ -222,7 +222,7 @@ needs another 1,263,344 bytes. See [the verification record](../verification/mou
 H="$A/cache/horse-white-mount-web"
 $B --background --factory-startup --disable-autoexec --python-exit-code 1 \
   --python metaverse/tools/assets/horse_bake.py -- "$(src ultimate-animals)" "$H" 0.25
-P=apps/openagents-web/realms/everglade2/assets/everglade2.pack
+P=apps/metaverse-web/realms/everglade2/assets/everglade2.pack
 coax/web/tool.sh metaverse-engine/tools/pack-seal.coax --working "$P" /tmp/e2-working.pack
 coax/web/tool.sh metaverse/tools/assets/character_glade_pack.coax --append-horse-e2 \
   /tmp/e2-working.pack /tmp/e2-horse.pack "$H"
@@ -261,7 +261,7 @@ D="$A/cache/dragon-web"
 $B --background --factory-startup --disable-autoexec --python-exit-code 1 \
   --python metaverse/tools/assets/dragon_bake.py -- assets/metaverse/beasts/dragon.gltf "$D" 0.5
 coax/web/tool.sh metaverse/tools/assets/dragon_frames.coax "$D" \
-  apps/openagents-web/realms/everglade2/assets/dragon.frames
+  apps/metaverse-web/realms/everglade2/assets/dragon.frames
 ```
 
 Both the zone pages and Everglade II answer `coax drive why horse-0` (and
@@ -283,9 +283,9 @@ copied out of its `glade.pack` onto the Sword's vertex base and shaded by vertex
 (`metaverse/tools/assets/weapon_pack.coax`). Without them a Ranger here carries nothing:
 
 ```sh
-gzip -dc apps/openagents-web/realms/everglade-experimental/assets/glade.pack.gz > /tmp/glade.pack
+gzip -dc apps/metaverse-web/realms/everglade-experimental/assets/glade.pack.gz > /tmp/glade.pack
 coax/web/tool.sh metaverse/tools/assets/character_glade_pack.coax --append-weapons \
-  BASE.pack apps/openagents-web/realms/everglade2/assets/everglade2.pack /tmp/glade.pack
+  BASE.pack apps/metaverse-web/realms/everglade2/assets/everglade2.pack /tmp/glade.pack
 ```
 
 Then add the characters' material maps (#13012). The tool appends the Fantasy Source's normal and
@@ -296,8 +296,8 @@ data layers at 512 px, between the colour layers and the sounds. That brings the
 ```sh
 coax/web/tool.sh metaverse/tools/humans/pack_material_layers.coax \
   "$(coax/web/tool.sh metaverse/tools/assets/registry.coax source fantasy "$HOME/.openagents/assets")" \
-  apps/openagents-web/realms/everglade2/assets/everglade2.pack /tmp/everglade2-data.pack
-mv /tmp/everglade2-data.pack apps/openagents-web/realms/everglade2/assets/everglade2.pack
+  apps/metaverse-web/realms/everglade2/assets/everglade2.pack /tmp/everglade2-data.pack
+mv /tmp/everglade2-data.pack apps/metaverse-web/realms/everglade2/assets/everglade2.pack
 ```
 
 `metaverse-engine/character/material.coax` holds each colour layer's material record: its kind (skin,
@@ -326,7 +326,7 @@ records too, at slots 123 to 126, and each one names its layer of the ground's t
 weights read those records. `everglade2_pack.coax` writes the rows. To put them into a built pack:
 
 ```sh
-P=apps/openagents-web/realms/everglade2/assets/everglade2.pack
+P=apps/metaverse-web/realms/everglade2/assets/everglade2.pack
 coax/web/tool.sh everglade/model/tools/material-pack.coax --into "$P" /tmp/everglade2-rows.pack && mv /tmp/everglade2-rows.pack "$P"
 coax/web/tool.sh everglade/model/tools/material-pack.coax --holds "$P"   # coax/remote/check.sh's pack-surfaces
 ```
@@ -355,7 +355,7 @@ append them to the pack with the tool, then rebuild the `.vpk3`:
 Blender --background --factory-startup --disable-autoexec --python-exit-code 1 \
   --python metaverse/tools/assets/cat_bake.py -- ~/.openagents/assets/cache/cat-e2
 coax/web/tool.sh metaverse/tools/assets/character_glade_pack.coax --append-cat \
-  BASE.pack apps/openagents-web/realms/everglade2/assets/everglade2.pack ~/.openagents/assets/cache/cat-e2
+  BASE.pack apps/metaverse-web/realms/everglade2/assets/everglade2.pack ~/.openagents/assets/cache/cat-e2
 coax/web/tool.sh clip "http://127.0.0.1:8871/worlds/everglade2?stage=cat" cat.mp4 --size 1920x1080 --seconds 10
 ```
 
@@ -464,21 +464,21 @@ floor its leaf litter.
 Everglade II builds in seconds:
 
 ```sh
-cd apps/openagents-web
+cd apps/metaverse-web
 ../../coax/web/wasm.sh everglade/client/client.coax everglade2-face.c build/everglade2.wasm \
   everglade-step.coax ../../metaverse-engine/core/sticks.coax
 cd ../..
 coax/web/tool.sh coax/web/wgsl-module.coax everglade/client/gpu/everglade2.coax \
-  apps/openagents-web/everglade2.wgsl everglade/client/gpu/everglade2.module
+  apps/metaverse-web/everglade2.wgsl everglade/client/gpu/everglade2.module
 ```
 
 To serve it without the whole site's build, serve the app statically:
 
 ```sh
-coax/web/serve.sh apps/openagents-web --listen 127.0.0.1:8863 --static --cache 0
+coax/web/serve.sh apps/metaverse-web --listen 127.0.0.1:8863 --static --cache 0
 ```
 
-The page needs the shared host modules in `apps/openagents-web/build/` too
+The page needs the shared host modules in `apps/metaverse-web/build/` too
 (`host-services`, `host-sockets`, `host-packs`, `latency-client`, and the others from
 `build.sh`). A plain `coax serve` without `--static` runs the whole of `build.sh` before it
 answers.
@@ -519,7 +519,7 @@ clip for a spell, and the bow's draw pose while the bow is drawn.
 To open it, build a dev `everglade2.wasm` and run a local room and page server:
 
 ```sh
-cd apps/openagents-web
+cd apps/metaverse-web
 COAXIAL_MODE=dev ../../coax/web/wasm.sh everglade/client/client.coax everglade2-face.c build/everglade2.wasm \
   everglade-step.coax ../../metaverse-engine/core/sticks.coax
 cd ../..
@@ -528,7 +528,7 @@ coax/web/tool.sh coax/web/room/local.coax --room 8950 --page 8949 --static
 
 Then open `http://127.0.0.1:8949/worlds/everglade2?admin&relay=ws://localhost:8950`.
 
-A plain dev server has a room too: `coax/web/serve.sh apps/openagents-web` starts the room server
+A plain dev server has a room too: `coax/web/serve.sh apps/metaverse-web` starts the room server
 (`--dev`) beside the API and sends `/api/room/` and the seat tickets to it, so
 `/worlds/archery-range` and `/worlds/everglade2` play with no `?relay=` (#13589). A page that wants a
 room and has none says "Not connected. Shots and spells need the server." over the bar and keeps

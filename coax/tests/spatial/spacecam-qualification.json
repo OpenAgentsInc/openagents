@@ -293,10 +293,10 @@
     "Only two affected source checks and a new native oracle ran; no unchanged full camera, compiler or model gate."
   ],
   "belt_compatibility": {
-    "source": "apps/openagents-web/belt.coax",
+    "source": "apps/metaverse-web/belt.coax",
     "source_sha256": "f05b819f34c97774550374f33d376977324e40b8a4876cf66f39374d525548d1",
     "change": "Seven references to the private RGB record Point3 were renamed BeltRgb, keeping x/y/z and behavior. A repo-wide product declaration search found no other Point3/Vector3 declarations.",
-    "initial_compile_failure": "apps/openagents-web/belt.coax:2033:1: error[E0372]: struct 'Point3' conflicts with another declaration or a built-in name\n  Point3 :: struct { x: f32; y: f32; z: f32; }\n  ^\napps/openagents-web/belt.coax:2028:28: error[E0833]: Point3 and Vector3 take Frame, Unit and f32 or f64\n  faction_rgb :: (f: int) -> Point3 {\n                             ^\napps/openagents-web/belt.coax:2175:98: error[E0833]: Point3 and Vector3 take Frame, Unit and f32 or f64\n  draw_hull :: (out: [] f32, d: [] Draw, x: f32, y: f32, h: f32, ch: f32, sn: f32, big: bool, col: Point3) {\n                                                                                                   ^\n3 errors\n",
+    "initial_compile_failure": "apps/metaverse-web/belt.coax:2033:1: error[E0372]: struct 'Point3' conflicts with another declaration or a built-in name\n  Point3 :: struct { x: f32; y: f32; z: f32; }\n  ^\napps/metaverse-web/belt.coax:2028:28: error[E0833]: Point3 and Vector3 take Frame, Unit and f32 or f64\n  faction_rgb :: (f: int) -> Point3 {\n                             ^\napps/metaverse-web/belt.coax:2175:98: error[E0833]: Point3 and Vector3 take Frame, Unit and f32 or f64\n  draw_hull :: (out: [] f32, d: [] Draw, x: f32, y: f32, h: f32, ch: f32, sn: f32, big: bool, col: Point3) {\n                                                                                                   ^\n3 errors\n",
     "qualified_compiler_sha256": "f4c27d83090e6723d73bd3bb252a1e4dc7d29211d92a588e103eef1b8011beaa",
     "C_sha256": "6d2290fc9671c3b51eed17d848c5e5f2dbae3f92d35b7927181c394ca15db834",
     "header_sha256": "140d8725cc991ec8ac0bb9c4f27af094e88b27d775d2f106c286a5e907764c45",

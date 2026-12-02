@@ -61,7 +61,7 @@ FENCES = {
     "claude-code": ("```ts", "```tsx", "```js", "```json", "```sh", "```bash", "```markdown", "```mermaid"),
 }
 # The Metaverse Engine's engine-core tasks each own one chapter, named in its status block.
-TASKS = {"aethyr": "apps/openagents-web/projects/verse/work/engine-core.json"}
+TASKS = {"aethyr": "apps/metaverse-web/projects/verse/work/engine-core.json"}
 DRAFT = "> **Status: unimplemented — design draft.**"
 # The OpenAgents book's contract (openagents/book/CONTRACT.md): its provenance
 # file, and planned paths that must not duplicate a current owner.

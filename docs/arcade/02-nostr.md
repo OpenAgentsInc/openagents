@@ -14,7 +14,7 @@ Sources, pinned:
 | Current NIP texts: `/Users/christopherdavid/work/projects/repos/nips` | `1fb3a95` (2026-11-12) |
 | The repo's pinned mirror `nostr/nips/official/` (what our library targets) | upstream `400d157c`, synced 2026-10-28 |
 | The "NIP-112" proposal | nostr-protocol/nips PR #580, read with `gh` |
-| Our library | `coax/lib/nostr/`, `nostr/relay/`, `apps/openagents-web/nostr-*` at `origin/main` `450ca4738f` |
+| Our library | `coax/lib/nostr/`, `nostr/relay/`, `apps/metaverse-web/nostr-*` at `origin/main` `450ca4738f` |
 
 Every NIP status, deprecation note and kind in Part B was checked against the
 `projects/repos/nips` clone at `1fb3a95`. The status lines of 04, 06, 08, 15,
@@ -862,7 +862,7 @@ balance; paying needs a wallet path, which is outside this doc.
 
 ### B12. Existing UI the port can reuse
 
-- `apps/openagents-web/nostr-chat.coax` (1,226 lines): a scripted workbench on
+- `apps/metaverse-web/nostr-chat.coax` (1,226 lines): a scripted workbench on
   `components/kit/frames.coax` and `stage.coax` in the mono skin, showing a key,
   an event's bytes, hash and signature, a relay round trip, NIP-44 and a NIP-59
   wrap, all computed by the library. Its stage pieces show what a message did
@@ -1011,7 +1011,7 @@ load-bearing lines); `coax/lib/crypto/aes.coax`, `aes_gcm.coax`,
 `nostr/relay/relay_server.coax` (NIP-11), `relay_groups.coax`,
 `group_read_policy.coax`, `relay_private.coax`, `store_delete.coax`;
 `nostr/nips/README.md`, `manifest.json`, `upstream-lock.json`;
-`apps/openagents-web/nostr-chat.coax` and every `nostr-lab-*.coax` (headers);
+`apps/metaverse-web/nostr-chat.coax` and every `nostr-lab-*.coax` (headers);
 `apps/openagents-ios/README.md`, `OpenAgents/SignIn/NostrKey.swift`,
 `PhoneSignIn.swift`, `OpenAgents/Platform/NostrSign.h`.
 

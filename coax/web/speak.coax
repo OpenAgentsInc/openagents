@@ -527,7 +527,7 @@ tool_main :: () -> int #export_c #effects(all) {
     port := server; for k: 0..<server.count { if server[k] == ':' { port = server[k + 1..<server.count]; } }
     lb: [64] u8; ln := put(lb[..], 0, "127.0.0.1:"); ln = put(lb[..], ln, port);
     srv = proc_new();
-    ok = proc_arg(srv, "coax/web/serve.sh") && proc_arg(srv, "apps/openagents-web") && proc_arg(srv, "--listen") && proc_arg(srv, str(lb[..], ln))
+    ok = proc_arg(srv, "coax/web/serve.sh") && proc_arg(srv, "apps/metaverse-web") && proc_arg(srv, "--listen") && proc_arg(srv, str(lb[..], ln))
       && proc_arg(srv, "--build") && proc_arg(srv, "true") && proc_quiet(srv);
     if !ok || proc_start(srv) != 0 { say_err("could not start the dev server", ""); return 1; }
     up := false;

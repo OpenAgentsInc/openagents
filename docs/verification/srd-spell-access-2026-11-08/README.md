@@ -53,8 +53,8 @@ so its gate covers the new class/level policy as well as access.
 | --- | --- | --- |
 | `coax/bin/coax test --library aethyr/rules/srd/spell-access-source-checks.coax` | 108 passed, zero failed, exit 0 | [Source and core checks](source-and-core-tests.txt) |
 | `coax/bin/coax mutate --library aethyr/rules/srd/cast-target-checks.coax --unit aethyr/rules/srd/spell-access.coax` | 132 killed, zero survivors, exit 0 | [Access/preset authority](access-mutate.txt) |
-| `coax/bin/coax test --library apps/openagents-web/fivebar-test.coax` | 115 passed, zero failed, exit 0 | [Hotbar/seat checks](fivebar-tests.txt) |
-| `coax/bin/coax test --library apps/openagents-web/fivelab.coax --only 'experimental combat'` | 14 selected checks passed, zero failed, exit 0 | [Actual Experimental entry](experimental-tests.txt) |
+| `coax/bin/coax test --library apps/metaverse-web/fivebar-test.coax` | 115 passed, zero failed, exit 0 | [Hotbar/seat checks](fivebar-tests.txt) |
+| `coax/bin/coax test --library apps/metaverse-web/fivelab.coax --only 'experimental combat'` | 14 selected checks passed, zero failed, exit 0 | [Actual Experimental entry](experimental-tests.txt) |
 | `coax/web/tool.sh aethyr/rules/srd/compliance-check.coax` | Six PASS, three FAIL, exit 1 as required | [Native focused witnesses](focused-witnesses.txt) |
 | `coax/web/tool.sh tools-check` | Passed, exit 0 | [Tools check](tools-check.txt) |
 | `git diff --check` | Passed | Whitespace review |

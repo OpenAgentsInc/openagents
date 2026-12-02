@@ -21,7 +21,7 @@ Every movie we make is a screenshot of the real-time frame.
 | Gameplay clips (`coax/web/clip.coax`, `docs/metaverse/clips.md`) | Headless Chrome with WebGPU; `host.js` clip mode steps one fixed game step a frame; PNGs; ffmpeg | The live WebGPU shaders at the live quality rung, 8-bit PNG |
 | Animation Lab films (`metaverse-engine/tools/anim-scene-play.coax`, `docs/metaverse/anim-scenes-v1.md`) | Headless muted Chrome over CDP at 960×540; `animFrame(frame,fps)` then a screenshot; per-frame RGBA hashes; ffmpeg H.264 and AAC; at most 60 s a call | Neutral inspection shading (Lambert plus ambient, no shadows); 1.62 s per film second (A5) |
 | Echo in Everglade (`coax/web/everglade-echo-frames.coax`) | 1920×1080 at 24 fps from the live page | Live pass; the 60 FPS gate is currently missed (#12984) |
-| Raid promo (`?raid=preview&cine=1`, `apps/openagents-web/old/v1/everglade-raid-preview.coax`) | Keyed camera flight, captured as a clip | Same as gameplay clips |
+| Raid promo (`?raid=preview&cine=1`, `apps/metaverse-web/old/v1/everglade-raid-preview.coax`) | Keyed camera flight, captured as a clip | Same as gameplay clips |
 
 The determinism these give is already valuable: Animation Lab's A5
 rendered the same film twice and got 720 identical frame hashes and the
@@ -206,7 +206,7 @@ the scale of G1 or G2. F4 and F5 should wait until a film needs them.
 | --- | --- |
 | `metaverse-engine/core/loop.coax`, `replay.coax`, `rand.coax` | Exact replay at film time; sample streams |
 | Realm Coax and its stages (`?stage=`, `?raid=preview&cine=1`) | Unchanged scene content |
-| `apps/openagents-web/gpu/everglade-v1/gpu.coax`, `gpu-fx.coax`, `metaverse-engine/render/shade/character.coax`, `apps/openagents-web/gpu/*.coax` | The same shading functions, with film visibility inputs |
+| `apps/metaverse-web/gpu/everglade-v1/gpu.coax`, `gpu-fx.coax`, `metaverse-engine/render/shade/character.coax`, `apps/metaverse-web/gpu/*.coax` | The same shading functions, with film visibility inputs |
 | `coax spirv`, `coax metal`, `metaverse/gpu/vk-*.c` | The native pipeline and host, extended |
 | `metaverse-engine/render/graph/passes.coax`, `catalog.coax` | The pass graph as data; the film profile selects extra passes |
 | `metaverse-engine/render/reference-*.coax` | CPU oracles for each new pass |

@@ -73,8 +73,8 @@ have focused checks; no screenshot or pixel-level visual claim is made.
 Local commands (all finished below fifteen minutes):
 
 - `coax/bin/coax mutate verse/hostile-contact.coax --library --root-only --jobs 4`: 45 killed, zero survivors.
-- `coax/bin/coax test apps/openagents-web/fivelab.coax --library --only 'experimental'`: 51 selected checks pass on the rebased composition, including 28 combat checks, real frame, controls and respawn.
-- `coax/bin/coax test apps/openagents-web/fivebar-test.coax --library`: 216 checks pass.
+- `coax/bin/coax test apps/metaverse-web/fivelab.coax --library --only 'experimental'`: 51 selected checks pass on the rebased composition, including 28 combat checks, real frame, controls and respawn.
+- `coax/bin/coax test apps/metaverse-web/fivebar-test.coax --library`: 216 checks pass.
 - Separate respawn, HUD label, HUD drawing and contact-only body checks pass (logs retained). The final direct legacy-damage guard has focused body and native coverage; it does not change the migrated shared contact path.
 - `coax/web/tool.sh aethyr/rules/srd/contact-health-native.coax`: actual native `PASS CONTACT-HEALTH`, exit 0. It executes physical contact publication, no legacy RNG/HP mutation, bounded draining and shared strike/temp HP/Action behavior. It is a native component chain, not a native execution of the entire Lab/DOM/WebGPU surface.
 - `coax/web/tool.sh tools-check`: zero new tools without a reason.
@@ -88,7 +88,7 @@ world/label integration uses lean focused verification, not blanket mutation.
 Attempted the real release command:
 
 ```
-coax/web/wasm.sh apps/openagents-web/fivelab.coax apps/openagents-web/fivelab-face.c /tmp/srd-contact-health-fivelab.wasm apps/openagents-web/everglade-step.coax aethyr/sticks.coax
+coax/web/wasm.sh apps/metaverse-web/fivelab.coax apps/metaverse-web/fivelab-face.c /tmp/srd-contact-health-fivelab.wasm apps/metaverse-web/everglade-step.coax aethyr/sticks.coax
 ```
 
 It failed before producing a qualified Wasm artifact, on three broader Lab checks:

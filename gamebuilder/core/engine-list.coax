@@ -1,7 +1,7 @@
 // Made by gamebuilder/tools/engine-list.coax from the OpenAgents Metaverse Engine's book.
 // Don't edit it: run coax/web/tool.sh gamebuilder/tools/engine-list.coax to regenerate.
 // docs/engine-upgrades.md, "The engine capability list".
-ENG_PIN :: "3c29e038151306876241d71fa3a75ad177a37af6";
+ENG_PIN :: "4cabeaffc4790123e28d4695fbd596383233b6ee";
 ENG_N :: 103;
 ENG_IMPLEMENTED :: 0; ENG_PARTLY :: 1; ENG_DRAFT :: 2;
 // source: up to 4 files, "|" between them. folder: the engine folder most of them are in, "" for none.
@@ -53,7 +53,7 @@ ENG_ROWS :: [ENG_N] EngRow.[
     source = "metaverse-engine/ui/hud.coax|metaverse-engine/ui/tree.coax|metaverse-engine/ui/draw.coax|metaverse-engine/ui/arwes-frames.coax",
     summary = "Screen space in points, y down, with safe-area insets. Layout as pure functions from the viewport to rectangles. Hit areas that equal the drawn rectangles. UI input becoming chapter 4's typed actions. Focus order, semantic controls and keyboard activation, so the whole UI works from a keyboard..."},
   EngRow.{number = 16, status = 1, title = "Budgets that refuse", part = "Seeing it", folder = "host",
-    source = "metaverse-engine/core/budget.coax|metaverse-engine/core/assets.coax|metaverse-engine/examples/budget-a-frame.coax|apps/openagents-web/garden.coax",
+    source = "metaverse-engine/core/budget.coax|metaverse-engine/core/assets.coax|metaverse-engine/examples/budget-a-frame.coax|apps/metaverse-web/garden.coax",
     summary = "A frame budget as declared data: steps, vertices, draw records and bytes. A declaration that is valid only when a full buffer is over budget. A meter that takes each request whole or refuses all of it, and keeps the first refusal for the report. A budget check in every realm, with the numbers..."},
   EngRow.{number = 17, status = 1, title = "A scene owns the state", part = "Physics", folder = "state",
     source = "metaverse-engine/physics/sim/scene.coax|metaverse-engine/examples/scene-three-shapes.coax|metaverse-engine/state/declarations.coax|metaverse-engine/state/lifecycle.coax",
@@ -155,7 +155,7 @@ ENG_ROWS :: [ENG_N] EngRow.[
     source = "coax/web/room/room.coax|metaverse-engine/net/profile.coax|metaverse-engine/session/party.coax|metaverse-engine/session/travel.coax",
     summary = "A room groups players under one simulation owner. Everglade clients send commands over a socket; the server steps the world and sends accepted state. An HTTP presence poll is not Everglade's simulation path."},
   EngRow.{number = 50, status = 1, title = "Lockstep for small deterministic games", part = "Big worlds", folder = "net",
-    source = "apps/openagents-web/lockroom.coax|metaverse-engine/net/profile.coax",
+    source = "apps/metaverse-web/lockroom.coax|metaverse-engine/net/profile.coax",
     summary = "Lockstep sends orders instead of authoritative state. Each peer waits for commits, applies orders in the same sequence and compares state hashes. lockroom.coax supplies commits, orders, hash checks and snapshot repair; Belt 2200 uses it through belt-lockstep.coax. The guarantee needs the same..."},
   EngRow.{number = 51, status = 1, title = "A realm is a document", part = "Making worlds: OpenAgents Metaverse Engine", folder = "state",
     source = "metaverse-engine/editor/doc.coax|metaverse-engine/editor/edit.coax|metaverse-engine/examples/read-a-realm.coax|metaverse-engine/state/declarations.coax",
@@ -167,7 +167,7 @@ ENG_ROWS :: [ENG_N] EngRow.[
     source = "metaverse-engine/editor/pack.coax|metaverse-engine/host/pack-table.coax|metaverse-engine/examples/bring-in-assets.coax|metaverse-engine/tools/pack-check.coax",
     summary = "Packing many assets into one streamed file with a table, a catalog and a budget. A licence on every asset, from its source, refused when it is missing or doesn't match its catalog line. Reading untrusted bytes whole: every field checked before anything is kept, and a refusal that names what it..."},
   EngRow.{number = 54, status = 1, title = "Publish a realm", part = "Making worlds: OpenAgents Metaverse Engine", folder = "editor",
-    source = "apps/openagents-web/myrealm.coax|metaverse-engine/editor/publish.coax|metaverse-engine/examples/publish-a-realm.coax",
+    source = "apps/metaverse-web/myrealm.coax|metaverse-engine/editor/publish.coax|metaverse-engine/examples/publish-a-realm.coax",
     summary = "A realm as four things: its world on the galaxy, its module, its assets, its save slot. A publish record: document hash, module build identity, asset hashes, golden and page text. Release gates per realm, compared against production first, so a release is stopped only by a regression it causes...."},
   EngRow.{number = 55, status = 1, title = "Fork a realm", part = "Making worlds: OpenAgents Metaverse Engine", folder = "editor",
     source = "metaverse-engine/editor/doc.coax|metaverse-engine/editor/edit.coax|metaverse-engine/examples/fork-a-realm.coax",

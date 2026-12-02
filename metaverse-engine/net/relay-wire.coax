@@ -1,6 +1,6 @@
 // The relay room's own frames (coax/web/room/room-relay.coax): the one codec both sides load. The
 // room writes y, j, l, m and the pong and reads the ping; every page that sits in a relay room reads
-// them and writes the ping with this file (everglade/client/net.coax, apps/openagents-web/
+// them and writes the ping with this file (everglade/client/net.coax, apps/metaverse-web/
 // everglade-net.coax, lockroom.coax, oneshot.coax). Profile proto/verse/room-relay-v2.json, doc
 // docs/protocol/room-relay-v2.md (#13245); its check runs these functions:
 //   coax/web/tool.sh coax/web/room/relay-profile.coax proto/verse/room-relay-v2.json

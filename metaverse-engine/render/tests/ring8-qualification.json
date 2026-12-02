@@ -4,7 +4,7 @@
   "scope": "Canonical8-sector azimuth and2-ring-per-hemisphere polar directions. Root mutation covers the two authoritative direction-packet functions. Actual production capsule integration tests cover all240vertex IDs,64outward nondegenerate triangles,16exact pole degenerates, seam identity and vertical/oblique radii/normals.",
   "source_sha256": {
     "metaverse-engine/render/ring8.coax": "67c2f429d8c1a93efd2dd6147b482b3299b21147671f6fd84c617f06ba96eff2",
-    "apps/openagents-web/gpu/deadgears.coax": "47bc1e2b0a1c5558b8a48a4106cbb5699a9f8302b8f76433ffd30234dde0107f",
+    "apps/metaverse-web/gpu/deadgears.coax": "47bc1e2b0a1c5558b8a48a4106cbb5699a9f8302b8f76433ffd30234dde0107f",
     "metaverse-engine/tests/render-ring8-probe.coax": "d21dcee3cd8d540f9dde6f3e0f6c440d4e9ee70d1480b8f5121184da4d2cf3fe"
   },
   "compiler_sha256": "1fac3750bcffbb735ef26f4a065d16414b911068fd7d68bc3ca112565d2432aa",

@@ -7,7 +7,7 @@
 > collision profile, chapter 10's camera follow, and chapter 5's replay,
 > which records every frame and the digest of every step. The page at
 > `/realms/the-grid` runs it in Wasm through its C face
-> ([newland-face.c](../../apps/openagents-web/newland-face.c)) and draws
+> ([newland-face.c](../../apps/metaverse-web/newland-face.c)) and draws
 > through chapter 11's shared renderer; the recorded route from the
 > homepage's WALK AROUND is qualified headless
 > ([route record](../../docs/verification/aethyr-grid-playable-route-2026-11-02.md)).
@@ -289,8 +289,8 @@ push, changed, is caught at the step where that frame's input is first read.
   24 m lots, fading from 6 m to 110 m, a ring at your feet, the Pylon
   terminal 4 m ahead), drawn from the touch sticks of
   [metaverse-engine/core/sticks.coax](../core/sticks.coax).
-- [apps/openagents-web/newland-walk.coax](../../apps/openagents-web/newland-walk.coax)
-  over [newland.coax](../../apps/openagents-web/newland.coax): the homepage's
+- [apps/metaverse-web/newland-walk.coax](../../apps/metaverse-web/newland-walk.coax)
+  over [newland.coax](../../apps/metaverse-web/newland.coax): the homepage's
   places, trees, roads, Pylons and people walked; a click opens the
   homepage's card. The face sends your place to the playtest room
   `the-grid` about five times a second, and the room's answer is everyone
@@ -311,7 +311,7 @@ push, changed, is caught at the step where that frame's input is first read.
   world space; there is no check of that property yet.
 - **People as entities.** Everyone else from the room becomes a chapter 6
   entity with a stable ID; today the page keeps the room's answer itself
-  ([newland-network.coax](../../apps/openagents-web/newland-network.coax)).
+  ([newland-network.coax](../../apps/metaverse-web/newland-network.coax)).
 - **The Grid's own content.** `newland-walk.coax` is still the homepage's
   scene walked, with its own grid-unit conversion (`WALK_SCALE`, half a grid
   unit a metre); reduce it to the Grid's content and HUD, loading `metaverse-engine/`
@@ -327,7 +327,7 @@ push, changed, is caught at the step where that frame's input is first read.
   (the route record checks the drawn feet for the recorded route).
 - The page's golden (`coax/web/goldens/`) changes only where a fix is
   visible; its checks pass
-  (`coax test apps/openagents-web/newland.coax --steps 400000000`).
+  (`coax test apps/metaverse-web/newland.coax --steps 400000000`).
 
 ## Dependencies
 

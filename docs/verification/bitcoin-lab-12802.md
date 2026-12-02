@@ -19,7 +19,7 @@ Wasm is built explicitly.
 
 | Command | Result |
 | --- | --- |
-| `coax/bin/coax test apps/openagents-web/bitcoin-lab.coax` | 400 checks passed, including the imported shared engine and UI checks; authority execution coverage checked. |
+| `coax/bin/coax test apps/metaverse-web/bitcoin-lab.coax` | 400 checks passed, including the imported shared engine and UI checks; authority execution coverage checked. |
 | `coax/bin/coax mutate aethyr/render/adoption.coax --root-only --jobs 16` | 35/35 killed, zero survivors. |
 | `coax/bin/coax mutate coax/web/realm-discovery-policy.coax --library --root-only` | 30/30 killed, zero survivors; includes slug length and ASCII boundaries. |
 | `coax/bin/coax test coax/web/discovery-realms.coax --only 'unlisted directory'` | Parsed projection and escaped-slug checks passed. |
@@ -29,9 +29,9 @@ Wasm is built explicitly.
 | `python3 coax/web/tests/realm_discovery_oracle.py` | Independent JSON/set and HTML checks passed: all 15 unlisted roots and their children excluded by deployment's actual discovery section; all 125 source/status/exercise rows match the book. Planned source links name real criteria rows. |
 | `coax/web/tool.sh bitcoin-lab-map --check`; `bun coax/web/realms.ts --check` | Generated chapter and realm files current. |
 | `coax/web/tool.sh wgsl-module --site --check` | All site modules current. |
-| `coax/web/check-visuals.sh apps/openagents-web` | Passed; the table lives inside the hidden fallback main, with all visible UI drawn in Coax. |
+| `coax/web/check-visuals.sh apps/metaverse-web` | Passed; the table lives inside the hidden fallback main, with all visible UI drawn in Coax. |
 | `python3 coax/book/check-structure.py --registry` | All registries passed; Bitcoin remains 100 implemented, 3 partly implemented, 22 planned. |
-| `coax/web/tool.sh wasm-size budgets apps/openagents-web/wasm-budgets.txt apps/openagents-web/build.sh` | Build modules and budget registry agree. |
+| `coax/web/tool.sh wasm-size budgets apps/metaverse-web/wasm-budgets.txt apps/metaverse-web/build.sh` | Build modules and budget registry agree. |
 
 Native sanitizer reproduction:
 
@@ -46,9 +46,9 @@ gcc -std=c11 -O1 -g -D_DEFAULT_SOURCE -fsanitize=address,undefined \
 ## Actual browser journeys
 
 ```sh
-coax/web/wasm.sh apps/openagents-web/bitcoin-lab.coax \
-  apps/openagents-web/bitcoin-lab-face.c apps/openagents-web/build/bitcoin-lab.wasm
-coax/web/serve.sh apps/openagents-web --listen 127.0.0.1:8832 --build true
+coax/web/wasm.sh apps/metaverse-web/bitcoin-lab.coax \
+  apps/metaverse-web/bitcoin-lab-face.c apps/metaverse-web/build/bitcoin-lab.wasm
+coax/web/serve.sh apps/metaverse-web --listen 127.0.0.1:8832 --build true
 coax/web/tool.sh bitcoin-lab-check http://127.0.0.1:8832 /tmp/bitcoin-lab-12802
 coax/web/tool.sh gpu-recovery http://127.0.0.1:8832/worlds/bitcoin-lab \
   --size 390x844 --require-hardware

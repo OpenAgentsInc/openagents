@@ -141,7 +141,7 @@ fi
   # The same for the built CLI: coax/web/api/test_world_files.py drives it when it is there, and
   # one left by an older commit's job answered "unknown realm command" to `realm attach`. A job
   # that needs it builds it (apps/openagents-cli/build.sh --cli, from the tools' cache by its inputs).
-  rm -f "$tree/apps/openagents-web/projects/baked.coax" "$tree/apps/openagents-cli/build/openagents"
+  rm -f "$tree/apps/metaverse-web/projects/baked.coax" "$tree/apps/openagents-cli/build/openagents"
   git for-each-ref --format='%(refname)' refs/oa-remote/ | grep -v "/$commit\$" | xargs -r -n 50 git update-ref -d 2> /dev/null
   exit 0
 ) 8> ~/oa/.oa-remote.lock || infra "could not check out $commit on $(hostname)"

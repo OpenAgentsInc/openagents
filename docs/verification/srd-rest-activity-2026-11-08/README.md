@@ -36,10 +36,10 @@ input. Native and complete checked Wasm receipts are retained alongside these.
 ```
 coax/bin/coax test aethyr/rules/srd/rest-activity-checks.coax --library
 coax/bin/coax mutate aethyr/rules/srd/rest-activity-checks.coax --library --unit aethyr/rules/srd/rest-state.coax --jobs 4
-coax/bin/coax test apps/openagents-web/everglade-step.coax --library --only 'controller motion intent'
-coax/bin/coax test apps/openagents-web/fivelab.coax --library --only 'experimental rest activity'
-coax/web/tool.sh apps/openagents-web/experimental-rest-activity-native.coax
-coax/web/wasm.sh apps/openagents-web/fivelab.coax apps/openagents-web/fivelab-face.c /tmp/srd-rest-activity-fivelab.wasm apps/openagents-web/everglade-step.coax aethyr/sticks.coax
+coax/bin/coax test apps/metaverse-web/everglade-step.coax --library --only 'controller motion intent'
+coax/bin/coax test apps/metaverse-web/fivelab.coax --library --only 'experimental rest activity'
+coax/web/tool.sh apps/metaverse-web/experimental-rest-activity-native.coax
+coax/web/wasm.sh apps/metaverse-web/fivelab.coax apps/metaverse-web/fivelab-face.c /tmp/srd-rest-activity-fivelab.wasm apps/metaverse-web/everglade-step.coax aethyr/sticks.coax
 coax/web/tool.sh tools-check
 ```
 

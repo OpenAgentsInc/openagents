@@ -1,6 +1,6 @@
 // The project domain's publisher: puts a project's work files on Nostr and
 // keeps them there, as coax/web/project/publish.ts did. It reads
-// apps/openagents-web/projects/SLUG/work/*.json (openagents.project-work-seed.v1
+// apps/metaverse-web/projects/SLUG/work/*.json (openagents.project-work-seed.v1
 // and openagents.project-work.v1), checks them, folds the relay first, and
 // publishes only what changed: a new item is a new issue, an edit is a
 // revision (a NIP-22 comment), a status is a status event, and the queue's

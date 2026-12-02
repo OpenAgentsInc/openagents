@@ -42,7 +42,7 @@ other seven input tests and corrected selected case pass.
 Built only Everglade, with its independently checked policy library:
 
 ```shell
-coax/web/wasm.sh apps/openagents-web/everglade.coax apps/openagents-web/everglade-face.c /tmp/everglade-guard-qa/everglade.wasm verse/player.coax verse/grid.coax verse/everglade/river.coax verse/everglade/guard-decision.coax
+coax/web/wasm.sh apps/metaverse-web/everglade.coax apps/metaverse-web/everglade-face.c /tmp/everglade-guard-qa/everglade.wasm verse/player.coax verse/grid.coax verse/everglade/river.coax verse/everglade/guard-decision.coax
 EVERGLADE_GUARD_WASM=/tmp/everglade-guard-qa/everglade.wasm bun test coax/web/everglade-guard.test.ts
 ```
 

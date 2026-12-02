@@ -39,10 +39,10 @@ diff check pass. Shared core policies did not change; their earlier mutation
 receipts remain applicable. This integration correction uses focused verification.
 
 ```
-coax/bin/coax test apps/openagents-web/everglade5e-room-rules.coax --library
-coax/bin/coax test apps/openagents-web/everglade5e-room-rules.coax --library --only 'leaving the room is not death'
-coax/bin/coax test apps/openagents-web/everglade5e-room-rules.coax --library --only 'Conjure Animals brings'
-coax/bin/coax test apps/openagents-web/everglade5e-room-rules.coax --library --only 'a lasting area is the room'
+coax/bin/coax test apps/metaverse-web/everglade5e-room-rules.coax --library
+coax/bin/coax test apps/metaverse-web/everglade5e-room-rules.coax --library --only 'leaving the room is not death'
+coax/bin/coax test apps/metaverse-web/everglade5e-room-rules.coax --library --only 'Conjure Animals brings'
+coax/bin/coax test apps/metaverse-web/everglade5e-room-rules.coax --library --only 'a lasting area is the room'
 coax/bin/coax test coax/web/room/room.coax --library --only 'the wolves one seat conjures'
 coax/bin/coax test coax/web/room/room.coax --library --only 'vitals (#12883)'
 ```

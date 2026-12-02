@@ -69,4 +69,4 @@ by the two region stations (`e2-view-regions.jpg` shows `REGIONS 12:1.000*` in t
   was built with `COAXIAL_MODE=dev` and the run used no `--build`. everglade2.wasm is 691,588 of
   720,000 bytes. myrealm.wasm is 634,422 of 660,000 bytes.
 - `glade-light-check.log` and `realm-perf.log` ran against a static server of
-  `apps/openagents-web` on 127.0.0.1:8996.
+  `apps/metaverse-web` on 127.0.0.1:8996.

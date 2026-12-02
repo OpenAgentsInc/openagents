@@ -1,7 +1,7 @@
 # Metaverse art styles
 
 Status: specification, October 29. Nothing here is built yet; the work is the
-OpenAgents Metaverse project's "Art styles" initiative (`apps/openagents-web/projects/verse/work/art-styles.json`)
+OpenAgents Metaverse project's "Art styles" initiative (`apps/metaverse-web/projects/verse/work/art-styles.json`)
 and Planetary Villa's "Hecate's Cemetery in painterly" milestone (closed: Hecate's
 Cemetery moved to flat).
 
@@ -42,7 +42,7 @@ zone. [photoreal.md](photoreal.md) says how a realm draws with it.
 
 ## The style field
 
-`apps/openagents-web/realms.json`: each realm gets a required `style`, one
+`apps/metaverse-web/realms.json`: each realm gets a required `style`, one
 of `lowpoly`, `painterly`, `photoreal`, `flat`, `anime`. A realm whose parts differ (an
 interior, a dungeon under a city) lists them in `zones`, each with an `id`
 and a `style`; a zone without one takes the realm's. An anime realm or zone
@@ -163,7 +163,7 @@ stage (0.8; half for what glows and for her skin and clothes).
   of the same lightness. It draws no grass. Its lakes are flat water in three
   tones by the depth of the bed under them (deep, open, and two light bands
   along the shore) with slow broken ripple lines drifting across the open
-  water (`apps/openagents-web/fairy.wgsl`, `LOOK_LAKE`). Her wings are
+  water (`apps/metaverse-web/fairy.wgsl`, `LOOK_LAKE`). Her wings are
   feathers: each wing's outline cut into feather tips, pale at the root and
   its colour toward the tips, white seams and a white rim. A test pins the
   palette muted (no slot far from grey), light, and never orange.
@@ -190,7 +190,7 @@ stage (0.8; half for what glows and for her skin and clothes).
   own time of day: three hard tones on their shapes (by the realm's own
   colours, drawn toward the palette), the flat sky and disc, two water
   bands with a flat shore line, the one fade, and lantern pools in two flat
-  rings (`apps/openagents-web/myrealm.wgsl`). A made realm may be painterly
+  rings (`apps/metaverse-web/myrealm.wgsl`). A made realm may be painterly
   instead, with `STYLE_PAINTERLY`; see [realm-builder.md](realm-builder.md).
 
 ### Facets
@@ -198,7 +198,7 @@ stage (0.8; half for what glows and for her skin and clothes).
 Flat-shaded low poly with clean faceted silhouettes, after the owner's
 reference boards (Fairy Forest, October 31; the art itself is never copied
 in). Shared in `metaverse/style.coax` for any flat realm that asks for it
-(`facet_fns` in `apps/openagents-web/build.sh`):
+(`facet_fns` in `apps/metaverse-web/build.sh`):
 
 | | Facets |
 | --- | --- |
@@ -318,7 +318,7 @@ spell, spell2, fire, neon cyan, neon magenta, asphalt, guardian) in
 `metaverse_style_anime_srgb(slot, ch)` and, linear, `metaverse_style_anime_colour`:
 clean saturated albedos shared by every variant, whose light makes the day,
 the dusk and the night. A realm emits them into its WGSL by loading
-`metaverse/style.coax` in its Coax (`apps/openagents-web/gpu/<module>.coax`).
+`metaverse/style.coax` in its Coax (`apps/metaverse-web/gpu/<module>.coax`).
 
 ### Checks
 
@@ -1024,7 +1024,7 @@ The fixture's painterly scene is each engine task's demo, and its golden
 Historical (October 29): Hecate's Cemetery moved to flat instead on October 30
 ([Flat](#flat)); the audit is kept for the record.
 
-`/realms/hecates-cemetery`: `apps/openagents-web/villa.coax` (with
+`/realms/hecates-cemetery`: `apps/metaverse-web/villa.coax` (with
 `villafig`, `villapet`, `villaplay`, `villaroom`, `villatips`),
 `villa-face.c`, `villa.wgsl`. Kiki's design is
 `metaverse/planetary-villa/README.md`. Everything is drawn from five primitive
@@ -1059,7 +1059,7 @@ two places it bends are brightness (painterly never goes muddy) and outlines
 
 ## Audit: Everglade
 
-`/realms/everglade`: `apps/openagents-web/everglade.coax` (with
+`/realms/everglade`: `apps/metaverse-web/everglade.coax` (with
 `everglade-edit`, `everglade-voice`), `everglade-face.c`, `everglade.wgsl`,
 `everglade/legacy/v1/*` (plan, people, quests, ranger, river), the pack
 `metaverse/packs/everglade.json` (Quaternius Stylized Nature, Medieval Village

@@ -17,7 +17,7 @@ room server's `EG_SEATS` matches.
 - For system specs that aren't book chapters yet, see [Everglade design docs](docs/README.md),
   such as [Golemancy](docs/golemancy-profession-spec.md), the profession for commanding golems.
 
-Everglade's code is moving into this folder from `apps/openagents-web/`. The
+Everglade's code is moving into this folder from `apps/metaverse-web/`. The
 land, planting, ground and light are in [world/](world/). For what moves and when, see
 [Where Everglade's code lives](book/README.md#where-everglades-code-lives).
 

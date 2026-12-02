@@ -1,5 +1,5 @@
 // Everglade II's cast effects (#13058: everglade/client/cast.coax, metaverse-engine/fx/puff.coax): build.sh writes
-// apps/openagents-web/everglade2-fx.wgsl from this with coax/web/wgsl-module.coax (everglade2-fx.module
+// apps/metaverse-web/everglade2-fx.wgsl from this with coax/web/wgsl-module.coax (everglade2-fx.module
 // and everglade2-fx.bindings beside it). The puffs are gpu-puff.coax's, through the same
 // pinhole (Everglade II's uniforms have it where 5E Lab's do), but on a raster page: the host draws
 // them after the scene, depth-tested against it, so each takes the scene's depth (fivelab_project's,

@@ -48,7 +48,7 @@ cc_shaders :: (changed: string) -> bool {
   return cc_has(changed, ".coax") || cc_has(changed, ".wgsl") || cc_has(changed, ".module") || cc_has(changed, ".bindings") || cc_has(changed, "connect-pylon-page.ts");
 }
 cc_changelog :: (changed: string) -> bool {
-  return cc_has(changed, "coax/CHANGELOG.md") || cc_has(changed, "coax/web/changelog-page.coax") || cc_has(changed, "changelog-content.coax") || cc_has(changed, "apps/openagents-web/coax/changelog/");
+  return cc_has(changed, "coax/CHANGELOG.md") || cc_has(changed, "coax/web/changelog-page.coax") || cc_has(changed, "changelog-content.coax") || cc_has(changed, "apps/metaverse-web/coax/changelog/");
 }
 
 cc_add :: (p: [] CcPlan, name: string, argv: [] string) {

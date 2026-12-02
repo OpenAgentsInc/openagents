@@ -4,7 +4,7 @@
 
 Public project identity: `30621:7fa6eb9366eead55197f55259f8702acc1656bd4663de6e474cbbb3dc9fbd3fa:psionic`.
 
-The source of issue bodies, acceptance and dependencies is [the work seed](../../apps/openagents-web/projects/psionic/work/roadmap.json). Slugs and event IDs are stable; use the publisher for revisions and queue moves. No GitHub issues or external contributions were created.
+The source of issue bodies, acceptance and dependencies is [the work seed](../../apps/metaverse-web/projects/psionic/work/roadmap.json). Slugs and event IDs are stable; use the publisher for revisions and queue moves. No GitHub issues or external contributions were created.
 
 ## Start here
 

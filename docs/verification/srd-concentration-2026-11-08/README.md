@@ -94,11 +94,11 @@ Commands, all local and below fifteen minutes:
 ```sh
 coax/bin/coax test aethyr/rules/srd/concentration-checks.coax --library
 coax/bin/coax mutate aethyr/rules/srd/concentration-checks.coax --library --unit aethyr/rules/srd/concentration.coax --jobs 4
-coax/bin/coax test apps/openagents-web/fivebar-test.coax --library
+coax/bin/coax test apps/metaverse-web/fivebar-test.coax --library
 coax/bin/coax test aethyr/rules/srd/compliance-probes.coax --library
 coax/bin/coax test aethyr/rules/srd/saving-throw-checks.coax --library
-coax/bin/coax test apps/openagents-web/fivelab.coax --library --only 'experimental combat'
-coax/bin/coax test apps/openagents-web/everglade5e-room-rules.coax --library --only 'Cult Priests'
+coax/bin/coax test apps/metaverse-web/fivelab.coax --library --only 'experimental combat'
+coax/bin/coax test apps/metaverse-web/everglade5e-room-rules.coax --library --only 'Cult Priests'
 coax/web/tool.sh aethyr/rules/srd/compliance-check.coax
 coax/web/tool.sh tools-check
 ```

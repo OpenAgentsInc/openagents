@@ -11,7 +11,7 @@
 //   screen  CSS pixels, +y down
 //   grid    the Grid's drawing units: GRID_UNIT metres each, from the places' middle
 //
-// The lens and its projection are the Grid's (apps/openagents-web/newland.coax cam/spot):
+// The lens and its projection are the Grid's (apps/metaverse-web/newland.coax cam/spot):
 // an eye, a right/up/ahead basis, a focal length in pixels and a near plane in front of
 // which nothing is drawn.
 //   coax/bin/coax test metaverse-engine/core/space.coax --library

@@ -38,10 +38,10 @@ additional Rage fixture passes separately after the full run. Exact logs
 retain both the combined failure and unchanged-main reproductions.
 
 ```
-coax/bin/coax test apps/openagents-web/everglade5e-room-rules.coax --library
-coax/bin/coax test apps/openagents-web/everglade5e-room-rules.coax --library --only 'Everglade room unlimited'
-coax/bin/coax test apps/openagents-web/everglade5e-room-rules.coax --library --only 'a refused cast restores'
-coax/bin/coax test apps/openagents-web/everglade5e-room-rules.coax --library --only 'Everglade room declares'
+coax/bin/coax test apps/metaverse-web/everglade5e-room-rules.coax --library
+coax/bin/coax test apps/metaverse-web/everglade5e-room-rules.coax --library --only 'Everglade room unlimited'
+coax/bin/coax test apps/metaverse-web/everglade5e-room-rules.coax --library --only 'a refused cast restores'
+coax/bin/coax test apps/metaverse-web/everglade5e-room-rules.coax --library --only 'Everglade room declares'
 ```
 
 ## Everglade II is still separate

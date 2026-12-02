@@ -20,7 +20,7 @@ Three compiler implementations currently coexist in `coax/` (**164,746 LOC** com
 `coax/src/` may be deleted only when **all five gates hold simultaneously** on `main` (Linux x86_64 + macOS arm64):
 1. **3-Stage Fixpoint:** `stage1` (built by `coax/bootstrap/` or pinned release binary) compiles `coax/lib/compiler/` → `stage2`; `stage2` compiles `coax/lib/compiler/` → `stage3`; the emitted C of `stage2` and `stage3` is **byte-for-byte identical** (`shasum -a 256` equal).
 2. **Full Coax Suite Parity:** `coax/tests/run.sh --part 1/8` through `8/8` passes 100% under `stage2` with zero skipped suites.
-3. **Product & Host Build Parity:** `apps/openagents-web/build.sh`, `apps/openagents-cli/build.sh`, `gamebuilder/cli/build.sh`, `apps/openagents-desktop/build.sh`, `apps/openagents-ios/`, and `psionic/check.sh` all build and pass under `stage2`.
+3. **Product & Host Build Parity:** `apps/metaverse-web/build.sh`, `apps/openagents-cli/build.sh`, `gamebuilder/cli/build.sh`, `apps/openagents-desktop/build.sh`, `apps/openagents-ios/`, and `psionic/check.sh` all build and pass under `stage2`.
 4. **WGSL & Determinism Parity:** `coax/web/tool.sh wgsl-module --site --check` passes with zero diff against `coax0`-emitted shaders.
 5. **Mutation Gate Parity:** `coax mutate --changed origin/main` matches `coax0` mutant counts on `#authority` suites (`pay/`, `coax/lib/encoding/`, `coax/web/api/*-policy.coax`).
 
@@ -29,15 +29,15 @@ If `coax/bootstrap/` is retained as the minimal C11 bootstrap seed after `coax/s
 
 ---
 
-## 2. Production vs Lab Realm Tiering (`apps/openagents-web/realms/tiers.json`)
+## 2. Production vs Lab Realm Tiering (`apps/metaverse-web/realms/tiers.json`)
 
-All 49 directories under `apps/openagents-web/realms/` are explicitly classified in [`apps/openagents-web/realms/tiers.json`](../../apps/openagents-web/realms/tiers.json) into four tiers:
+All 49 directories under `apps/metaverse-web/realms/` are explicitly classified in [`apps/metaverse-web/realms/tiers.json`](../../apps/metaverse-web/realms/tiers.json) into four tiers:
 - **`production`:** Shipped realms built and checked by default (`everglade2`, `character-creator`, `the-grid`, `belt-2200`, `orbit-league`, `dead-gears`, `hold-the-stair`, `haunted-house`, `hecates-cemetery`, `ice-cream-man`, `fairy-forest`, `splice-bots`, `one-shot`, `garden`, `characters`, `watchtower`, `crew`, `drop`, `new`, `built`, `druid`, `archery-range`, `painted-village`, `penultimate-frontier`, `slab`, `valley-world`, `valley-canyon`).
 - **`lab`:** Experimental R&D sandboxes built only under `COAXIAL_PAGES=all` (`5e-lab`, `animation-lab`, `anime-lab`, `audio-lab`, `bitcoin-lab`, `coax-lab`, `dragon-lab`, `metahuman-lab`, `nostr-lab`, `portal-lab`, `sandbox`, `splat-lab`, `state-lab`, `valley-lab`, `waterlab`).
 - **`legacy`:** Superseded v1/deprecated realms scheduled for removal (`everglade`, `everglade-classic`, `everglade-experimental`, `5e-mmo`, `create-world`, `splice-bots-jam`).
 - **`fixture`:** Automated test harness realm (`fixture`).
 
-Build scripts (`apps/openagents-web/build.sh`) and release checks (`coax/remote/check.sh`) should treat `production` as the default release set, `lab` as opt-in (`COAXIAL_PAGES=all`), and `legacy` as frozen for deletion (`#13846`, `#13856`).
+Build scripts (`apps/metaverse-web/build.sh`) and release checks (`coax/remote/check.sh`) should treat `production` as the default release set, `lab` as opt-in (`COAXIAL_PAGES=all`), and `legacy` as frozen for deletion (`#13846`, `#13856`).
 
 ---
 

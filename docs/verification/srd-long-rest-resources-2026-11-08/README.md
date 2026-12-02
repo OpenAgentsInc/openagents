@@ -29,7 +29,7 @@ retained alongside this report. No compiler or work-budget change was made.
 coax/bin/coax test aethyr/rules/srd/long-rest-resources-checks.coax --library
 coax/bin/coax mutate aethyr/rules/srd/long-rest-resources-checks.coax --library --unit aethyr/rules/srd/long-rest-resources.coax --jobs 4
 coax/web/tool.sh aethyr/rules/srd/long-rest-resources-native.coax
-coax/web/wasm.sh apps/openagents-web/fivelab.coax apps/openagents-web/fivelab-face.c /tmp/srd-long-rest-resources-fivelab.wasm apps/openagents-web/everglade-step.coax aethyr/sticks.coax
+coax/web/wasm.sh apps/metaverse-web/fivelab.coax apps/metaverse-web/fivelab-face.c /tmp/srd-long-rest-resources-fivelab.wasm apps/metaverse-web/everglade-step.coax aethyr/sticks.coax
 coax/web/tool.sh tools-check
 ```
 

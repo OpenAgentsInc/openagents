@@ -10,7 +10,7 @@
 //   - reads the cull's counts: pieces the page picked, the frustum dropped, the first phase drew,
 //     the second drew, and the second hid.
 //   coax/web/tool.sh coax/web/everglade2-cull-check.coax http://127.0.0.1:PORT [OUT.tsv] [--size WxH]
-// Serve the app first: coax/web/serve.sh apps/openagents-web --static --listen 127.0.0.1:PORT.
+// Serve the app first: coax/web/serve.sh apps/metaverse-web --static --listen 127.0.0.1:PORT.
 // --size defaults to 2400x1400 at dpr 1. OUT.tsv keeps one line a view:
 //   VIEW DIFFERING_PIXELS GPU_OFF_US GPU_ON_US PIECES FRUSTUM DRAWN1 DRAWN2 HIDDEN KEPT PICKED
 // Exit 0 when every view's images match and the cull ran, 1 when not, 2 on bad usage or a

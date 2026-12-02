@@ -86,7 +86,7 @@ is the equal-height recording directory from #12803.
 
 ```sh
 coax/bin/coax test bitcoin/lab/explorer-check.coax --run-steps 100000000 --only 'Lab '
-coax/bin/coax test apps/openagents-web/bitcoin-lab.coax --only 'Bitcoin Lab'
+coax/bin/coax test apps/metaverse-web/bitcoin-lab.coax --only 'Bitcoin Lab'
 coax/bin/coax test apps/aethyrforge-desktop/linux-native.coax --only 'native Aethyrforge'
 coax/bin/coax mutate bitcoin/lab/selection.coax --root-only --jobs 6
 coax/web/tool.sh bitcoin/lab/build.coax --sanitize
@@ -98,8 +98,8 @@ python3 bitcoin/lab/http-oracle.py http://127.0.0.1:18845
 bitcoin/lab/build/sanitize/bitcoin-lab --port 18847 --state LARGE/state.kv --blocks LARGE/blk00000.dat --chain regtest
 python3 bitcoin/lab/stress-oracle.py http://127.0.0.1:18847 LARGE/blk00000.dat
 coax/web/tool.sh bitcoin/lab/scene-check.coax 18847
-coax/web/wasm.sh apps/openagents-web/bitcoin-lab.coax apps/openagents-web/bitcoin-lab-face.c apps/openagents-web/build/bitcoin-lab.wasm
-coax/web/serve.sh apps/openagents-web --listen 127.0.0.1:18866 --api 18845 --build true
+coax/web/wasm.sh apps/metaverse-web/bitcoin-lab.coax apps/metaverse-web/bitcoin-lab-face.c apps/metaverse-web/build/bitcoin-lab.wasm
+coax/web/serve.sh apps/metaverse-web --listen 127.0.0.1:18866 --api 18845 --build true
 CDP_WEBGPU=swiftshader coax/web/tool.sh coax/web/bitcoin-explorer-check.coax http://127.0.0.1:18866/worlds/bitcoin-lab
 apps/aethyrforge-desktop/build.sh
 AETHYRFORGE_LAB_SELECTION_FILE=/tmp/fresh-selection.txt coax/web/tool.sh apps/aethyrforge-desktop/linux-lab-link-check.coax

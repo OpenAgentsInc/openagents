@@ -357,7 +357,7 @@ tool_main :: () -> int #export_c #effects(all) {
 
   font: [524288] u8; fonts := [2] string.["IBMPlexMono-Medium.ttf", "Michroma-Regular.ttf"];
   for f: fonts {
-    n := fs_read(fs_join("apps/openagents-web/realms/splice-bots/assets/fonts", f, path[..]), font[..]);
+    n := fs_read(fs_join("apps/metaverse-web/realms/splice-bots/assets/fonts", f, path[..]), font[..]);
     out_path: [4096] u8;
     if n < 1 || !fs_write(fs_join(fs_join(dir, "fonts", path[..]), f, out_path[..]), cast(string) font[0..<n]) { print("splice-export: could not copy the font % (run from the repository root)\n", f); return 1; }
   }
@@ -365,7 +365,7 @@ tool_main :: () -> int #export_c #effects(all) {
   // lines that run prints when the C is built and run here (what any host must print too)
   work: [8388608] u8;   // the rules' C: 4.2 MB on 2026-11-13
   if !fs_mkdir(fs_join(dir, "rules", path[..])) { print("splice-export: could not make rules/\n"); return 1; }
-  if !sx_emit("metaverse/splice-bots/splice-bots.coax", dir, "splice.c", "splice.h", work[..]) || !sx_emit("apps/openagents-web/animelab-style.coax", dir, "animelab-style.c", "Animelab-style.h", work[..]) {
+  if !sx_emit("metaverse/splice-bots/splice-bots.coax", dir, "splice.c", "splice.h", work[..]) || !sx_emit("apps/metaverse-web/animelab-style.coax", dir, "animelab-style.c", "Animelab-style.h", work[..]) {
     print("splice-export: the Coax compiler did not emit the rules' C (run from the repository root)\n"); return 1;
   }
   if !sx_copy("metaverse/splice-bots/splice-ue-face.c", dir, "splice-ue-face.c", work[..]) || !sx_copy("metaverse-engine/export/unreal/aethyr_host.h", dir, "aethyr_host.h", work[..]) ||

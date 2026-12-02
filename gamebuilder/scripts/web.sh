@@ -31,7 +31,7 @@ if [[ "${1:-}" == check ]]; then
   "$COAX" wgsl gamebuilder/worlds/fated-dragon/gpu/fated-dragon.coax $(cat gamebuilder/worlds/fated-dragon/gpu/fated-dragon.module) -o /dev/null
   "$COAX" wgsl gamebuilder/worlds/whispering-spring/gpu/whispering-spring.coax $(cat gamebuilder/worlds/whispering-spring/gpu/whispering-spring.module) -o /dev/null
   "$COAX" wgsl metaverse/splice-bots/gpu/splice-jam.coax $(cat metaverse/splice-bots/gpu/splice-jam.module) -o /dev/null
-  "$COAX" wgsl apps/openagents-web/gpu/icecream.coax $(cat apps/openagents-web/gpu/icecream.module) -o /dev/null
+  "$COAX" wgsl apps/metaverse-web/gpu/icecream.coax $(cat apps/metaverse-web/gpu/icecream.module) -o /dev/null
   "$COAX" wgsl gamebuilder/worlds/scrappers-arena/gpu/scrappers-arena.coax $(cat gamebuilder/worlds/scrappers-arena/gpu/scrappers-arena.module) -o /dev/null
   exec "$COAX" wgsl gamebuilder/web/gpu/hud.coax $(cat gamebuilder/web/gpu/hud.module) -o /dev/null
 fi

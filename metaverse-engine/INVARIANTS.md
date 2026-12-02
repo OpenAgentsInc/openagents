@@ -73,7 +73,7 @@ by a tool (`verse-automation` cookie, `X-Verse-Automation` header) is
 unlisted. Checks: `coax/web/api/test_realm_fork.py` (stale save and publish
 refused, the original byte-identical after the fork is saved, tool-made realms
 unlisted, visitors on the revision published, each edit undone as one step); `metaverse-engine/editor/edit.coax` (an edit is refused when its entity moved
-since, or a slot changed since; apply then inverse is the identity, for every revision path; a replayed log gives the same document); `coax/web/api/tests/realm_shapes.sql` (turns, sizes and removals, 0109: a save without them keeps them; visitors, forks and undo carry them); `coax/web/api/tests/realm_edit_log.sql` (every revision path is one step of ops; undo and redo walk them to each earlier state; a stale step refused; older steps undo whole; lore and quests published, undone, forked and moved in without changing older hashes); `coax/web/api/tests/realm_cli_api.coax` (the built CLI against a local API: rotate, resize, remove, lore, quest, a stale refusal, undo per edit, a pinned publish, a fork); `apps/openagents-web/myrealm.coax`
+since, or a slot changed since; apply then inverse is the identity, for every revision path; a replayed log gives the same document); `coax/web/api/tests/realm_shapes.sql` (turns, sizes and removals, 0109: a save without them keeps them; visitors, forks and undo carry them); `coax/web/api/tests/realm_edit_log.sql` (every revision path is one step of ops; undo and redo walk them to each earlier state; a stale step refused; older steps undo whole; lore and quests published, undone, forked and moved in without changing older hashes); `coax/web/api/tests/realm_cli_api.coax` (the built CLI against a local API: rotate, resize, remove, lore, quest, a stale refusal, undo per edit, a pinned publish, a fork); `apps/metaverse-web/myrealm.coax`
 (a 409 keeps the changes); `coax/web/tool.sh editor-journey` end to end.
 
 CLI edits use `commands.coax` for bounded arguments and carry a revision to
@@ -196,7 +196,7 @@ a face's per-frame change to the player's speed, and a realm camera that
 eases (Hecate's Cemetery's free orbit, Ice Cream Man's follow) eases once per
 fixed step; Hecate's is drawn between the last two. Checks: `metaverse-engine/move/walk.coax` ("a flight of beats,
 climbs, glides and a dive has the same states at 30, 60, 120 and 144 FPS and
-on uneven frames"), `apps/openagents-web/villa.coax` ("Hecate's camera eases
+on uneven frames"), `apps/metaverse-web/villa.coax` ("Hecate's camera eases
 on the fixed step ..."), `metaverse/icecream/play.coax` ("the camera steps with the
 rules: the same input at 30, 60, 120 and 144 FPS and at uneven rates gives
 the same camera every step").
@@ -437,11 +437,11 @@ An engine module that two libraries a page links both load
 (`metaverse-engine/core/space.coax` and `metaverse-engine/cam/shot.coax`, which a realm's engine and the
 player both reach) declares no `#export_c` procedure: each library would
 define the symbol, and the page fails to link. Check: the site build
-(`apps/openagents-web/build.sh`) links every realm.
+(`apps/metaverse-web/build.sh`) links every realm.
 
 ## A realm's frame stays within its declared budget
 
-Every realm's engine file in `apps/openagents-web/` declares a
+Every realm's engine file in `apps/metaverse-web/` declares a
 `FrameBudget` (`metaverse-engine/core/budget.coax`): the steps, vertices, draw records and
 host bytes one frame may use. Its vertex limit is below the realm's vertex
 buffer, so a frame the quad writers clip at a full buffer is over budget. A
@@ -1017,7 +1017,7 @@ mutants, 0 survivors); `realm-frame-profile.coax`.
   commands and spend the same instructions on the page and in a room.
 
 - **Page and room, step for step.** The page's script module
-  (`apps/openagents-web/script-host.coax`) and the room's unit
+  (`apps/metaverse-web/script-host.coax`) and the room's unit
   (`coax/web/room/room-scripts.coax`) are the same Coax over the same bytes.
   The room's tick declares `#effects(reads, writes, traps)`: the compiler
   refuses a clock, I/O or a native call anywhere under it.

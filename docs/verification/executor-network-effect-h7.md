@@ -126,10 +126,10 @@ Command: `coax/web/tool.sh coax/lib/microcoder/executor-bench.coax`
 - **OpenAgents Desktop (`apps/openagents-desktop/`):**
   - Added **Settings > Models > Pylon & Executor Network** (`settings.coax`, `desktop-core.coax`, `Updater.swift`, `Window+Settings.swift`, `Window+Dialogs.swift`) reading real `~/.openagents/pylon/` and `~/.openagents/executor/` state via shared `executor-release-store.coax` + `#authority sf_reconcile_feed` (zero synthetic counters; `real_bitcoin_moved == true` only; explicit `[mainnet]` vs `[regtest]`/`[testnet]` badges; interactive Refresh / Promote Staged / Rollback controls).
   - Verified: `coax test apps/openagents-desktop/page.coax --library` (**820/820 passed**) and `apps/openagents-desktop/check.sh` (**`openagents-desktop check: ok`**).
-- **Web Surface (`apps/openagents-web/pylon.coax`, `pylon-policy.coax`, `coax/web/project/landing-nostr.coax`):**
+- **Web Surface (`apps/metaverse-web/pylon.coax`, `pylon-policy.coax`, `coax/web/project/landing-nostr.coax`):**
   - Added **Executor Network · Decentralized Training (NIP-PYLON 30201)** panel verifying signed kind `30201` (`oa:pylon-pool:v2`) with SHA-256 `x`-tag check and kinds `30210`/`30211`/`30212` (traces, verdicts, checkpoint lineage), strictly separating mainnet sats from testnet/signet/regtest sats and rendering an honest zero-state before signed events arrive.
   - Mutation gates: `pylon-policy.coax` **40/40 killed, 0 survived**; `pylon.coax --changed origin/main` **227 mutants, 226 killed, 0 survived, 1 equivalent**; `landing-nostr.coax --changed origin/main` **45/45 killed, 0 survived**.
-  - Wasm & tests: `apps/openagents-web/build/pylon.wasm` (`125,414` bytes <= `132,000` budget); `bun test coax/web/tests/pylon_page.test.ts` (**3/3 passed, 37 expect calls**).
+  - Wasm & tests: `apps/metaverse-web/build/pylon.wasm` (`125,414` bytes <= `132,000` budget); `bun test coax/web/tests/pylon_page.test.ts` (**3/3 passed, 37 expect calls**).
   - Headless Chrome WebGPU visual verification (`coax/web/tool.sh shot` at `1280x900` desktop and `430x900` mobile, `WebGPU adapter: hardware apple metal-3`): verified clean layout, zero overlapping text on both viewports, live relay connection showing real `MAC M5 MAX` Pylon beacon, and honest zero-state for unobserved pool/lineage events.
 
 ---

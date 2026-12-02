@@ -3,7 +3,7 @@
 > **Status: unimplemented — design draft.** Ice Cream Man runs today both on
 > its original realm code at `/realms/ice-cream-man`
 > ([metaverse/icecream/](../../metaverse/icecream/play.coax) and
-> [icecream.coax](../../apps/openagents-web/icecream.coax)) and as a published
+> [icecream.coax](../../apps/metaverse-web/icecream.coax)) and as a published
 > GameBuilder world on `gamebuilder.org` (with iPad touch, stamina, closet, and
 > bot playtest parity). This chapter plans rebuilding the full realm solely
 > from the OpenAgents Metaverse Engine's earlier chapters. Nothing here runs yet.
@@ -72,7 +72,7 @@ icecream_tick :: (g: *IceCream, a: Actions, step: u64) {
   then every recorded Rust trace replayed natively under sanitizers (the
   checked-in `fixtures/*.trace.gz` always; all thirteen when the demo's
   fixtures are present).
-- [icecream.coax](../../apps/openagents-web/icecream.coax): the HUD in Coax.
+- [icecream.coax](../../apps/metaverse-web/icecream.coax): the HUD in Coax.
 - Edit rows: minions, weapons, backrooms
   ([realm-edit.md](../../docs/metaverse/realm-edit.md)).
 

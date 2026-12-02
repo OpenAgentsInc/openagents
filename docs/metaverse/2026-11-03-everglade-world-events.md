@@ -30,7 +30,7 @@ Related reading:
 - [The Everglade multiplayer spec](2026-11-03-everglade-multiplayer-spec.md): the room server
   (section 3), persistence (section 7) and admin edits (section 6.8).
 - The playable level 17 Warlock (#12734), whose spells the raid's leader casts.
-- The 5E Lab Siege (`apps/openagents-web/old/experimental/fivelab-siege.coax`,
+- The 5E Lab Siege (`apps/metaverse-web/old/experimental/fivelab-siege.coax`,
   `rules/srd/npcs.coax`): the cult's stat blocks and its mix, which the raid reuses.
 
 ## Contents
@@ -71,7 +71,7 @@ Related reading:
 - **The room server** (`coax/web/room/room-everglade.coax`) runs each Everglade instance at
   30 Hz: up to 16 seats, the town's 38 people, summoned creatures, zones, the town's pieces
   breaking and burning, and the R rebuild. The SRD 5e rules for a room are
-  `apps/openagents-web/everglade5e-room-rules.coax`, one battle of up to 216 creatures
+  `apps/metaverse-web/everglade5e-room-rules.coax`, one battle of up to 216 creatures
   (`RS_MAX`). Today it holds 16 seats, 38 people and 32 summoned creatures: 86.
 - **Characters.** A seat plays Everglade's druid (the SRD 5.2.1 Druid at level 9, with a house
   rule's level 17 spell slots) or the level 17 Fiend Warlock (#12734). Nobody gains XP.
@@ -165,7 +165,7 @@ the watch 24, and at 24 (the most), 33 and 27. Darian Odiodei and his 3 ward sto
 camp. Together they stay within the raid's 64 places.
 
 **The front.** The line is a place on the road, from the camp (0) to the gate (1). The room moves
-it each second by the two sides' strengths (`apps/openagents-web/everglade-raid-front.coax`, shared
+it each second by the two sides' strengths (`apps/metaverse-web/everglade-raid-front.coax`, shared
 by the room and the page):
 
 - A side's strength is mostly its whole army's (85%), which its reinforcements keep refilling,
@@ -216,7 +216,7 @@ Raiders run the room server's own cheap routine (section 9.3), not the Lab's ful
 rolls are the SRD engine's (`rs_roll_attack`, `rs_damage`, saving throws), and every roll goes to
 the room's log, as a player's does.
 
-The tactics are one shared file, `apps/openagents-web/old/v1/everglade-raid-tactics.coax`. The room's raid
+The tactics are one shared file, `apps/metaverse-web/old/v1/everglade-raid-tactics.coax`. The room's raid
 and the page's offline preview (`?raid=preview`) both follow it:
 
 - **Squads.** The raiders come in squads of 8, a squad to a gate. Each member has its own place in
@@ -441,7 +441,7 @@ the cult comes from its camp on the south road, and it has no time limit.
 
 - The event, its raiders, Darian Odiodei, the ward stones, the XP and the levels all run on the room
   server, in `coax/web/room/room-events.coax` and the rules' raid unit
-  `apps/openagents-web/everglade5e-room-raid.coax`. The shared files get one-line hooks only.
+  `apps/metaverse-web/everglade5e-room-raid.coax`. The shared files get one-line hooks only.
 - Raiders, Darian Odiodei and the ward stones are the room's summoned creatures (`E5rBeast`),
   owned by no seat, with forms of 20 and up (20 plus the stat block's `RS_NPC_*`; 40 a ward
   stone). The room's summoned places grow from 32 to 96, and a raid takes them from the top,

@@ -29,7 +29,7 @@ repo first (to `$T`): Unreal writes build output beside the project.
 ```sh
 # 1. The world's C, as the web build emits it
 coax/bin/coax c metaverse/splice-bots/splice-bots.coax --library --build-profile release --header $S/splice.h > $S/splice.c
-coax/bin/coax c apps/openagents-web/animelab-style.coax --library --build-profile release --header $S/Animelab-style.h > $S/animelab-style.c
+coax/bin/coax c apps/metaverse-web/animelab-style.coax --library --build-profile release --header $S/Animelab-style.h > $S/animelab-style.c
 
 # 2. Native reference lines
 clang -std=c11 -O1 -ffp-contract=off -fno-fast-math -w -I $S -I metaverse-engine/export/unreal \

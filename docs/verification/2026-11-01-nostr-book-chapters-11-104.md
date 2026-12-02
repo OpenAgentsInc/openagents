@@ -179,7 +179,7 @@ All 102 examples on `origin/main` at `784cbdb9bf` ran in debug and release:
      the byte count), checked against the Trezor 18- and 24-word vectors.
      No BIP-39 vectors are pinned under `coax/tests/vectors`, so the
      vectors are in the test itself.
-8. **Website checks not run.** `apps/openagents-web/project-checks.coax`
+8. **Website checks not run.** `apps/metaverse-web/project-checks.coax`
    loads `nip22.coax`, which gained the `N22_KINDS` refusal (chapter 52).
    It wasn't run, because it needs the generated `projects/baked.coax`.
 9. **Pinned NIP digest is stale.** Commit `b01de252f7` added `NIP-KEYS.md`,

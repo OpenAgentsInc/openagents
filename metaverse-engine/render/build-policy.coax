@@ -130,7 +130,7 @@ RB_REPORT :: "reflection 2\ntree-version 2\nfragment-targets 1\nfragment-depth 0
   entries:=[3]bc.RenderEntry.[bc.render_catalog_entry(0,bp.RenderPassId.background),
     bc.render_catalog_entry(0,bp.RenderPassId.bloom),bc.render_catalog_entry(0,bp.RenderPassId.hud)];
   r:=render_build_module(entries[..]);
-  #assert r.ok && r.source=="apps/openagents-web/gpu/realm.coax" && r.strip=="realm_";
+  #assert r.ok && r.source=="apps/metaverse-web/gpu/realm.coax" && r.strip=="realm_";
   #assert r.vertex_count==2 && r.fragment_count==3 && r.vertices[0]=="realm_bg_vs" && r.vertices[1]=="realm_fx_vs";
   #assert r.fragments[0]=="realm_bg_fs" && r.fragments[1]=="realm_bloom_fs" && r.fragments[2]=="realm_fx_fs";
   entries[1]=entries[0];r=render_build_module(entries[..]);#assert r.ok && r.fragment_count==2;

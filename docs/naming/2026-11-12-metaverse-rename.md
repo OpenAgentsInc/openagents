@@ -62,7 +62,7 @@ and keeps its spelling.
 Not done yet:
 
 - **The landing page's module name.** The page at `/metaverse` is still the
-  module `verse`: `apps/openagents-web/verse.coax`, `verse-face.c`,
+  module `verse`: `apps/metaverse-web/verse.coax`, `verse-face.c`,
   `verse.wgsl`, `gpu/verse.*`, `carriers/verse.coax`, `build/verse.wasm` and
   `data-app="verse"`. The module name is the page's name in analytics rows,
   budgets, goldens and the served file names, so it is in the compatibility
@@ -138,7 +138,7 @@ Counts leave out `docs/verification/`, which is recorded evidence.
 | Tracked files under `aethyr/` | 2,031 | |
 | Tracked files under `verse/` | 620 | |
 
-Where the prose names are: `aethyr/book/`, `apps/openagents-web/` (pages,
+Where the prose names are: `aethyr/book/`, `apps/metaverse-web/` (pages,
 project pages, link previews), `docs/verse/`, `docs/unreal/`, `docs/books/`,
 `coax/web/` (API text, room text), `psionic/book/`, `coax/book/`,
 `openagents/book/`, `nostr/book/`, `everglade/book/`, `os/nix/`,
@@ -163,9 +163,9 @@ service (a different, older product that keeps its name in history), the
 | `verse/everglade/` | Stays until it is split or retired | Everglade v1 and pieces still in use (guard AI, rigs, edits). AAA P1.3 (#13269) |
 | `apps/aethyrforge-desktop/` | `apps/metaverse-engine-desktop/` | The desktop app |
 | `docs/verse/` | `docs/metaverse/` | |
-| `apps/openagents-web/verse*`, `gpu/verse.*`, `carriers/verse.coax` | `metaverse*` | Page sources |
-| `apps/openagents-web/verse/` | `apps/openagents-web/metaverse/` | Done in stage 5: the landing's page folder is its address |
-| `apps/openagents-web/projects/verse/` | Stays | The folder is the project's slug, its name on the relay and in the bucket. The address `/projects/metaverse` is an alias; see Routes |
+| `apps/metaverse-web/verse*`, `gpu/verse.*`, `carriers/verse.coax` | `metaverse*` | Page sources |
+| `apps/metaverse-web/verse/` | `apps/metaverse-web/metaverse/` | Done in stage 5: the landing's page folder is its address |
+| `apps/metaverse-web/projects/verse/` | Stays | The folder is the project's slug, its name on the relay and in the bucket. The address `/projects/metaverse` is an alias; see Routes |
 | `assets/verse/` | `assets/metaverse/` | |
 | `os/verse-*.coax` | `os/metaverse-*.coax` | |
 | `aethyr/layer-allowlist.txt`, `aethyr/consumers.txt`, `aethyr/model-files.txt` | Move with the folder | `contexts.txt`, `docs/architecture/contexts.md`, `docs/reuse.md`, `AGENTS.md` and `coax/web/tool.sh layer-check` change in the same commit |
@@ -276,7 +276,7 @@ asks staging and production.
 
 | Address | Answer |
 | --- | --- |
-| `/metaverse`, `/metaverse/index.md`, `/metaverse/og-verse.jpg` | The landing: `apps/openagents-web/metaverse/` |
+| `/metaverse`, `/metaverse/index.md`, `/metaverse/og-verse.jpg` | The landing: `apps/metaverse-web/metaverse/` |
 | `/verse`, `/verse/*` | 301 to `/metaverse`, `/metaverse/*`, path and query kept |
 | `/verse/galaxy`, `/metaverse/galaxy` and under them | 301 to `/worlds`, query dropped (the galaxy was retired on 2026-10-31) |
 | `/projects/metaverse`, `/projects/metaverse/*` | The project page: the site's `projects/verse/`, by a rewrite |
@@ -381,7 +381,7 @@ Found while changing UI text (stage 2b). Each needs more than a text edit.
 | --- | --- | --- | --- |
 | `coax/web/api/schema.sql`, served realm pages | Changed by migration `0178_metaverse_page_text.sql`: the pages say "the Metaverse" once the API with that migration is deployed | | Done in the repository; live with the next API deploy |
 | `coax/web/api/schema.sql` model prompts, `coax/web/agent/chat.coax` lines 150 and 152 | NPC and chat-agent prompts that say "the Verse" | Prompts are agent behaviour, which this rename must not change without an evaluation | A prompt change with its own check of the answers |
-| `apps/openagents-web/metaverse/og-verse.jpg` | "ENTER THE VERSE" and "OPENAGENTS.COM/VERSE" drawn into the picture | A picture; `og-card.py` needs a page shot to redraw it | The card is redrawn after the web release that shows the new landing title |
+| `apps/metaverse-web/metaverse/og-verse.jpg` | "ENTER THE VERSE" and "OPENAGENTS.COM/VERSE" drawn into the picture | A picture; `og-card.py` needs a page shot to redraw it | The card is redrawn after the web release that shows the new landing title |
 | `coax/web/goldens/landing.png`, `goldens/linux/landing.png` | The old landing title | Goldens are re-recorded from staging | The next staging release (`bun coax/web/goldens.ts … --only landing --update`) |
 | `metaverse-engine/ui/arwes-paint.coax` line 205 | Draws "AETHYR / ONLINE" in the HUD lab and on `/components` | A drawn string in pictures that goldens record | The next re-record of the goldens |
 | The macOS app name in `coax/web/voice.js` line 233 ("Microphone → Aethyrforge") | The installed app's name in System Settings | Must match the installed app | The app's display name changes |

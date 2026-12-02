@@ -1,6 +1,6 @@
 # OpenAgents v1.0.0 — Web Specification (`openagents.com`)
 
-**Surfaces:** `apps/openagents-site/` (minimalist public root) + `apps/openagents-web/` (Coax Wasm app shell, auth, chat, projects, settings, referrals, 9 static SSR books)  
+**Surfaces:** `apps/openagents-site/` (minimalist public root) + `apps/metaverse-web/` (Coax Wasm app shell, auth, chat, projects, settings, referrals, 9 static SSR books)  
 **Production Bucket:** `gs://openagentsgemini-openagents-web` (`https://openagents.com`)  
 **Staging Bucket:** `gs://openagentsgemini-openagents-web-staging` (`https://staging.openagents.com`)
 
@@ -20,7 +20,7 @@ Served by `apps/openagents-site/index.html` (+ `/index.md` markdown alternate, `
 
 ---
 
-## 2. Authenticated Web Workspace (`apps/openagents-web/`)
+## 2. Authenticated Web Workspace (`apps/metaverse-web/`)
 
 All authenticated workspace pages run inside the unified Coax DOM host (`/coaxial/dom-host.js`, `chat-web.wasm`) with a persistent left navigation rail (`Chats`, `Projects`, `Worlds`, `Feed`, `Messages`, account footer + sign-out):
 
@@ -64,11 +64,11 @@ All authenticated workspace pages run inside the unified Coax DOM host (`/coaxia
 - `/settings/wallet` & `/settings/lightning` — Lightning top-ups, Lightning Address, Spark wallet backup (`L2-fresh`).
 
 ### 2.6 Referrals Public Pages (`/r/<code>` & `/referrals`)
-- **`/r/<code>` (`apps/openagents-web/r/index.html`):** Public invited landing page. Calls `GET /api/v1/referral/lookup?code=<code>`, records click, persists code in 30-day first-party `localStorage` + `oa_ref` cookie, renders `"@handle gave you $10 of OpenAgents credit."` (or neutral generic invite copy if `show_name` is off), primary CTA **Continue with GitHub** (stacking `$10` invitee + `$5` GitHub connect = `$15`), secondary email/passkey/Nostr CTA, 2-line eligibility summary, and link to `/referrals`. Unknown/revoked codes degrade gracefully to a neutral welcome state.
-- **`/referrals` (`apps/openagents-web/referrals/index.{html,md}`):** Plain-language public program terms (amounts, GitHub eligibility criteria, 90-day flat / 12-month inactivity kickback expiry, `$5`/UTC-day cap, promo-eligible models, non-withdrawable policy, clawback & anti-abuse rules, terms version).
+- **`/r/<code>` (`apps/metaverse-web/r/index.html`):** Public invited landing page. Calls `GET /api/v1/referral/lookup?code=<code>`, records click, persists code in 30-day first-party `localStorage` + `oa_ref` cookie, renders `"@handle gave you $10 of OpenAgents credit."` (or neutral generic invite copy if `show_name` is off), primary CTA **Continue with GitHub** (stacking `$10` invitee + `$5` GitHub connect = `$15`), secondary email/passkey/Nostr CTA, 2-line eligibility summary, and link to `/referrals`. Unknown/revoked codes degrade gracefully to a neutral welcome state.
+- **`/referrals` (`apps/metaverse-web/referrals/index.{html,md}`):** Plain-language public program terms (amounts, GitHub eligibility criteria, 90-day flat / 12-month inactivity kickback expiry, `$5`/UTC-day cap, promo-eligible models, non-withdrawable policy, clawback & anti-abuse rules, terms version).
 
 ### 2.7 Nine Static SSR Technical Books (`/books`)
-- Built purely in Coax (`apps/openagents-web/books-build.coax` → `build/books/`) with **0 KB JS / 0 KB Wasm** on chapter pages (progressive-enhancement search on `/books/index.html` only), GitHub alerts, pure-Coax Mermaid SVGs, chapter TOC/meta bar, and raw `index.md` alternates for LLMs & agents:
+- Built purely in Coax (`apps/metaverse-web/books-build.coax` → `build/books/`) with **0 KB JS / 0 KB Wasm** on chapter pages (progressive-enhancement search on `/books/index.html` only), GitHub alerts, pure-Coax Mermaid SVGs, chapter TOC/meta bar, and raw `index.md` alternates for LLMs & agents:
   1. `coax` — *The Coax Programming Language*
   2. `openagents` — *The OpenAgents Book*
   3. `bitcoin` — *Bitcoin From Scratch*
@@ -86,6 +86,6 @@ All authenticated workspace pages run inside the unified Coax DOM host (`/coaxia
 Deploying the website to production (`https://openagents.com`) is a deterministic two-step release:
 
 1. **Full App + Books Release (`coax/web/release.sh --ref origin/main`):**
-   - Builds `apps/openagents-web` (reusing verified prebuilt artifacts via `pages.sh`), uploads to `openagents-web-staging`, runs `smoke.sh` + headless Chrome `goldens.ts --starts` diffed against production (blocking only on new regressions), syncs to `gs://openagentsgemini-openagents-web` (preserving `releases/`, `demo/`, `downloads/`, and user-published slugs), writes a rollback snapshot under `releases/<stamp>/`, and re-verifies production with automatic rollback on any regression.
+   - Builds `apps/metaverse-web` (reusing verified prebuilt artifacts via `pages.sh`), uploads to `openagents-web-staging`, runs `smoke.sh` + headless Chrome `goldens.ts --starts` diffed against production (blocking only on new regressions), syncs to `gs://openagentsgemini-openagents-web` (preserving `releases/`, `demo/`, `downloads/`, and user-published slugs), writes a rollback snapshot under `releases/<stamp>/`, and re-verifies production with automatic rollback on any regression.
 2. **Minimalist Homepage Layer (`apps/openagents-site/deploy-prod.sh`):**
-   - Publishes `apps/openagents-site/{index.html,index.md,mark.svg,favicon.svg,app-preview.*,og/home.jpg}` to `gs://openagentsgemini-openagents-web/` with `Cache-Control: no-cache` on `index.html` and `index.md` so `/` serves the clean minimalist download homepage (zero login link) while signed-in users mount `chat-web` and all `/chat`, `/login`, `/settings`, `/projects`, `/r/`, `/referrals`, and `/books` routes serve the freshly promoted `apps/openagents-web` build.
+   - Publishes `apps/openagents-site/{index.html,index.md,mark.svg,favicon.svg,app-preview.*,og/home.jpg}` to `gs://openagentsgemini-openagents-web/` with `Cache-Control: no-cache` on `index.html` and `index.md` so `/` serves the clean minimalist download homepage (zero login link) while signed-in users mount `chat-web` and all `/chat`, `/login`, `/settings`, `/projects`, `/r/`, `/referrals`, and `/books` routes serve the freshly promoted `apps/metaverse-web` build.

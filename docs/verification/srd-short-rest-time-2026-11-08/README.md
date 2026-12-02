@@ -66,13 +66,13 @@ The display-clock regression failed before implementation. Final results:
 
 ```sh
 coax/bin/coax test aethyr/rules/srd/long-rest-resources-checks.coax --library
-coax/bin/coax test apps/openagents-web/fivebar-test.coax --library
+coax/bin/coax test apps/metaverse-web/fivebar-test.coax --library
 coax/bin/coax mutate aethyr/rules/srd/long-rest-resources-checks.coax --library --unit aethyr/rules/srd/short-rest-time.coax --jobs 2
 coax/bin/coax mutate aethyr/rules/srd/long-rest-resources-checks.coax --library --unit aethyr/rules/srd/rest-scheduler.coax --jobs 2
 coax/bin/coax mutate aethyr/rules/srd/long-rest-resources-checks.coax --library --unit aethyr/rules/srd/short-rest.coax --jobs 2
 coax/web/tool.sh aethyr/rules/srd/short-rest-time-native.coax
-coax/web/tool.sh apps/openagents-web/experimental-rest-native.coax
-coax/web/wasm.sh apps/openagents-web/fivelab.coax apps/openagents-web/fivelab-face.c apps/openagents-web/build/fivelab.wasm apps/openagents-web/everglade-step.coax aethyr/sticks.coax
+coax/web/tool.sh apps/metaverse-web/experimental-rest-native.coax
+coax/web/wasm.sh apps/metaverse-web/fivelab.coax apps/metaverse-web/fivelab-face.c apps/metaverse-web/build/fivelab.wasm apps/metaverse-web/everglade-step.coax aethyr/sticks.coax
 coax/web/tool.sh tools-check
 ```
 

@@ -34,7 +34,7 @@ the most, and help every realm, the Mac app and the iOS app at once.
 **Shape:**
 
 ```sh
-coax drive web apps/openagents-web /worlds/everglade \
+coax drive web apps/metaverse-web /worlds/everglade \
   tree "tap door-north" "type chat hello" "clock +2000" \
   "state player.zone" "screenshot out.png"
 ```
@@ -298,7 +298,7 @@ in six places. Where it disagrees with an item above, the review wins.
 
 **1. `tree` and `layout` come from the layout trace first.**
 `metaverse-engine/ui/trace.coax` (#13076) records every HUD widget's rectangle as it
-is drawn, with nesting, and `apps/openagents-web/hud-overlap.coax` lays out
+is drawn, with nesting, and `apps/metaverse-web/hud-overlap.coax` lays out
 every realm's screens with it. `coaxial_tree` and `layout` read that trace,
 not the `coaxial_a11y` text lines. That gives agents most of what item 4
 promises without a retained tree, so item 4 and item 6 move to the end.

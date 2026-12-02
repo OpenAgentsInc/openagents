@@ -9,7 +9,7 @@
 
 ## 1. Purpose & Zero-Base Context
 
-OpenAgents is zero-basing its web and chat UI (see conversation `defd9140-0129-41f0-9e91-30fbd09bc232` and [docs/audits/2026-11-11-chat-zero-base-audit.md](../audits/2026-11-11-chat-zero-base-audit.md)). Today, the web workspace concatenates three competing visual systems inside `apps/openagents-web/chat-web.coax` (`mono_css` ARWES chamfered SVG frames + `apps_sdk_css` rounded pill tokens + `cwc_css` pure-black overrides) alongside disparate inline `<style>` sheets in `apps/openagents-site/index.html`, `apps/openagents-web/chat/index.html`, `apps/openagents-web/login/index.html`, `apps/openagents-web/onboarding/index.html`, and `apps/openagents-web/settings/*/index.html`.
+OpenAgents is zero-basing its web and chat UI (see conversation `defd9140-0129-41f0-9e91-30fbd09bc232` and [docs/audits/2026-11-11-chat-zero-base-audit.md](../audits/2026-11-11-chat-zero-base-audit.md)). Today, the web workspace concatenates three competing visual systems inside `apps/metaverse-web/chat-web.coax` (`mono_css` ARWES chamfered SVG frames + `apps_sdk_css` rounded pill tokens + `cwc_css` pure-black overrides) alongside disparate inline `<style>` sheets in `apps/openagents-site/index.html`, `apps/metaverse-web/chat/index.html`, `apps/metaverse-web/login/index.html`, `apps/metaverse-web/onboarding/index.html`, and `apps/metaverse-web/settings/*/index.html`.
 
 **Institute Noir** replaces that multi-layer stack with one cohesive, precision-instrument aesthetic adapted faithfully from **Effect Institute**:
 
@@ -178,13 +178,13 @@ Effect Institute highlights code at build time with Shiki `github-dark`. Mapping
 
 ## 4. OpenAgents Surface-by-Surface Adaptation (Site Default)
 
-### 4.1 Public Root (`apps/openagents-site/index.html` & `apps/openagents-web/index.html`)
+### 4.1 Public Root (`apps/openagents-site/index.html` & `apps/metaverse-web/index.html`)
 - Replace `--surface: #0c0c0e`, `--fg: #ffffff`, system sans font, and `border-radius: 18px` `.launch-card` with **Institute Noir**:
   - Critical `<head>` CSS: `html,body{background:#000000;margin:0;color:#f1efe8}` + preload `/fonts/CommitMono-Variable.woff2`.
   - Centered `max-w-2xl` (`672px`) column with full-height `1px solid #222222` left/right borders (`border-x`), `48px` top nav strip (`border-b #222222`), optional `PulsingDotGrid` subtle canvas in the hero cell, sharp `0px` countdown/launch frame (`border-y #222222`, `rgba(255,255,255,0.02)` band wash), `tracking-[0.3em]` uppercase `V1.0.0 COMING SOON`, and `48px` bottom footer strip (`border-t #222222`).
   - Keep the zero-scroll-bounce `100dvh` lock and synchronous `.inside` session gate so logged-in refreshes never flash the landing page.
 
-### 4.2 Auth, Onboarding & Referral Landing (`apps/openagents-web/login-web.coax`, `/login`, `/onboarding`, `/r/<code>`)
+### 4.2 Auth, Onboarding & Referral Landing (`apps/metaverse-web/login-web.coax`, `/login`, `/onboarding`, `/r/<code>`)
 - Drop `apps_sdk_css` and `lw_css`'s `#111111` / `8px` rounded buttons and `#3b82f6` input focus rings.
 - Render centered `max-w-[380px]` sharp architectural card (`#000000` ground, `1px solid #222222` outer frame, internal `1px` dividers):
   - Header block: OpenAgents mark + `OpenAgents` in `Commit Mono`, subtitle in `rgba(255,255,255,0.50)`.
@@ -193,7 +193,7 @@ Effect Institute highlights code at build time with Shiki `github-dark`. Mapping
   - Email / 6-digit code inputs: `height: 44px`, `border-radius: 0`, `#000000` fill, `1px solid #222222`, focus `#333333` border + `2px solid rgba(255,255,255,0.35)` ring.
   - Fixed `48px` bottom footer bar (`border-t: 1px solid #222222`).
 
-### 4.3 Zero-Based Cloud Chat Workspace (`apps/openagents-web/chat-web.coax` & `chat/chat-cloud.coax`)
+### 4.3 Zero-Based Cloud Chat Workspace (`apps/metaverse-web/chat-web.coax` & `chat/chat-cloud.coax`)
 - **Single Stylesheet:** Replace the 3-layer `mono_css` + `apps_sdk_css` + `cwc_css` concatenation in `chat-web.coax` with a single `institute_noir_css(out)` call. Remove legacy ARWES SVG frames (`svg.fr`), scanlines, and rounded OpenAI pills completely.
 - **Zero-Based Fresh Sidebar (`260px` width, `#000000` ground, `border-right: 1px solid #222222`):**
   - **Top Brand Header (`48px`, `border-bottom: 1px solid #222222`):** Left cell has OpenAgents mark + `OpenAgents` wordmark (`Commit Mono` 500, `#f1efe8`); right cell is a full-height `48×48px` collapse toggle separated by `border-left: 1px solid #222222` (`rgba(255,255,255,0.60)`, hover `#ffffff` on `rgba(255,255,255,0.06)`).
@@ -264,20 +264,20 @@ OpenAgents is **Coax-first** (no React/Tailwind/TanStack/Effect-TS runtime in sh
 | **T1 (Immediate)** | CSS tokens, surface/border/emerald scale, focus-ring & scrollbar rules | `src/styles.css`, `src/lib/neo-code-block/styles.css`, `src/components/chapters/constants.ts` | `components/skin/institute-noir.coax` (`institute_noir_css`, `institute_noir_skin`) | Direct transcription into Coax CSS emitter + `Theme`/`UiSkin` | MIT |
 | **T1 (Immediate)** | **Commit Mono Variable Font** (`86.8 KB` WOFF2) | `public/fonts/CommitMono-Variable.woff2` | `components/fonts/CommitMono-Variable.woff2` + `CommitMono-OFL.txt` + web `/fonts/` | Ship static WOFF2 + preload link; add OFL license & `components/fonts/README.md` entry | SIL OFL 1.1 |
 | **T1 (Immediate)** | **GitHub Dark Syntax Palette & Annotation Colors** | `src/lib/animated-code/animation/compile/highlight.ts` + `src/lib/neo-code-block/annotation-colors.ts` | `components/skin/institute-noir.coax` (`INSTITUTE_SYNTAX`, annotation roles) | Map 12 hex slots to `SYN_*` in `components/core/syntax.coax` | MIT |
-| **T1 (Immediate)** | **OG Image Architectural Frame** (Swiss grid + 45° hatch footer + state tiles) | `src/routes/og/-frame.tsx`, `src/routes/og/chapter.tsx` | `apps/openagents-site/og/`, `apps/openagents-web/books-build.coax` | Port SVG/HTML frame for `openagents.com/og/*` & book chapter OG cards | MIT |
+| **T1 (Immediate)** | **OG Image Architectural Frame** (Swiss grid + 45° hatch footer + state tiles) | `src/routes/og/-frame.tsx`, `src/routes/og/chapter.tsx` | `apps/openagents-site/og/`, `apps/metaverse-web/books-build.coax` | Port SVG/HTML frame for `openagents.com/og/*` & book chapter OG cards | MIT |
 | **T2 (Workspace UX)** | **Pulsing Dot Grid** (`3×3px` square dots, `18px` pitch, click-driven Gaussian ripple) | `src/components/chapters/backgrounds/PulsingDotGrid.tsx` | `coax/web/` minimal canvas effect & `components/backend/gpu-shader.coax` | Port 80-line Gaussian `easeOutExpo` ripple math to Coax GPU shader + lightweight DOM canvas | MIT |
 | **T2 (Workspace UX)** | **WebGL Running-Energy & Failure-Pulse Shaders** | `src/components/narrated/pixi-effect-row/engine/shaders.ts` (`ENERGY_FRAGMENT`, `FAILURE_PULSE_FRAGMENT`) + `palette.ts` | `components/backend/gpu-shader.coax` | Port both GLSL fragment shaders to WGSL/Metal for live running/failed agent & tool execution cards | MIT |
 | **T2 (Workspace UX)** | **Micro-Interaction Kit** (`6×6px` progress squares, square-cap emerald ring, mask-faded rolling headers, 50ms button flash, critically damped springs) | `RollingGroupHeader.tsx`, `ChapterProgressRing.tsx`, `SectionIndicator.tsx`, `src/utils/animationConfigs.ts` | `components/core/spring.coax`, `components/app/base.coax`, `components/kit/` | Align `UiMotion` / `UiSpring` presets to `bounce: 0`, `0.2/0.3/0.4s`; add 6×6px step strip & rolling header mask | MIT |
-| **T2 (Workspace UX)** | **Multi-Key Chord Hotkey Engine & Conflict UI** | `src/lib/hotkeys/*` (`registry.ts`, `match.ts`, `conflicts.ts`, `normalize.ts`, `format.ts`) + `src/routes/hotkeys.tsx` | `apps/openagents-web/chat/chat-settings.coax`, `components/app/settings.coax` | Port 2-key sequence matcher (`gg`, `gh`, `j`/`k`) & conflict detector to Coax for web + Desktop parity | MIT |
+| **T2 (Workspace UX)** | **Multi-Key Chord Hotkey Engine & Conflict UI** | `src/lib/hotkeys/*` (`registry.ts`, `match.ts`, `conflicts.ts`, `normalize.ts`, `format.ts`) + `src/routes/hotkeys.tsx` | `apps/metaverse-web/chat/chat-settings.coax`, `components/app/settings.coax` | Port 2-key sequence matcher (`gg`, `gh`, `j`/`k`) & conflict detector to Coax for web + Desktop parity | MIT |
 | **T2 (Workspace UX)** | **Cursor-Following Action/Shortcut Tooltip** | `src/components/chapters/cursor/ChapterCursor.tsx`, `CursorTooltipRenderer.tsx`, `src/atoms/cursor.ts` | `components/kit/` + `coax/web/dom-host.js` | Port sharp `#171717` `1px #222222` rAF-positioned floating tooltip with uppercase title + `<kbd>` chip | MIT |
-| **T3 (Interactive & Polish)** | **Morphing Code Renderer & Permanent-Mount Pool** (`useLinePool`, pre-split `allRanges`/`brightBoundaries`, `NeoCodeMeasurementsManager`, `CodeSlideshow` wire format) | `src/lib/neo-code-block/*`, `src/lib/animated-code/animation/compile/*` | `components/chat/markdown.coax`, `components/app/diff.coax`, `apps/openagents-web/` | Harvest the architectural pattern (permanent mount pool + pre-split highlight spans + single-rAF Range measurement) for live streaming code diffs & step-through agent explanations | MIT |
+| **T3 (Interactive & Polish)** | **Morphing Code Renderer & Permanent-Mount Pool** (`useLinePool`, pre-split `allRanges`/`brightBoundaries`, `NeoCodeMeasurementsManager`, `CodeSlideshow` wire format) | `src/lib/neo-code-block/*`, `src/lib/animated-code/animation/compile/*` | `components/chat/markdown.coax`, `components/app/diff.coax`, `apps/metaverse-web/` | Harvest the architectural pattern (permanent mount pool + pre-split highlight spans + single-rAF Range measurement) for live streaming code diffs & step-through agent explanations | MIT |
 | **T3 (Interactive & Polish)** | **Procedural Web Audio UI SFX Recipes** (`linkHoverSynth` click, `toggleSynth`, `dingBellSynth`, `failBassSynth`, `winSynth`) | `src/sounds/synthDefinitions.ts`, `src/sounds/AppSounds.ts`, `src/sounds/ToneSoundSystem.ts` | Opt-in host Web Audio utility (default muted / Settings → Appearance toggle) | Synthesize with raw Web Audio API `OscillatorNode` + `GainNode` (zero Tone.js bundle cost; ~1.5 KB) | MIT |
 | **T3 (Interactive & Polish)** | **Frame-Hash Regression Harness Pattern** | `src/lib/content/lessons.test.ts` | `components/chat/frame-hash-checks.coax` | Already philosophically aligned; extend to pin Institute Noir rendered frames & token splits | MIT |
 | **T3 (Infra)** | **Safari-Safe `WebAudioFader` & `206` Byte-Range Asset Pattern** | `src/atoms/services/audio-player/fader.ts`, `src/contentAssets.ts` | `metaverse/voice*` web audio playback & static media handlers | Reference for click-free 15ms gain ramps and Safari WebKit bypass (`bugs 240405/221334`) | MIT |
 
 ### 5.2 Explicitly NOT Harvested (Keep OpenAgents Coax-First)
 
-- **Do NOT adopt** React 19, Effect-TS (`effect` / `@effect/atom-react`), TanStack Start/Router, Tailwind CSS, PixiJS runtime, Tone.js library, Shiki JS runtime, or Radix UI primitives into `apps/openagents-web/` or `apps/openagents-desktop/`. OpenAgents ships pure Coax Wasm/Metal/Vulkan + `dom-host.js`.
+- **Do NOT adopt** React 19, Effect-TS (`effect` / `@effect/atom-react`), TanStack Start/Router, Tailwind CSS, PixiJS runtime, Tone.js library, Shiki JS runtime, or Radix UI primitives into `apps/metaverse-web/` or `apps/openagents-desktop/`. OpenAgents ships pure Coax Wasm/Metal/Vulkan + `dom-host.js`.
 - **Do NOT adopt** Effect Institute's ElevenLabs narration authoring pipeline (`src/authoring/**`) or Cloudflare Workers deployment scripts.
 - **Do NOT adopt** desktop-only mobile blocking (`MobileLayout.tsx` apology screen). OpenAgents is explicitly **web, mobile & desktop** — Institute Noir must degrade cleanly to responsive mobile viewports (`< 768px`) with a `48px` bordered mobile top bar and full-screen drawer.
 
@@ -293,17 +293,17 @@ When harvesting any code, shaders, fonts, or patterns into `components/`:
 ## 6. Phased Implementation Plan
 
 ### Phase 0 — Font & Legal Foundation
-- Commit `CommitMono-Variable.woff2` + `CommitMono-OFL.txt` under `components/fonts/`, publish `/fonts/CommitMono-Variable.woff2` in both `apps/openagents-site/` and `apps/openagents-web/`, and update `components/fonts/README.md` and `components/NOTICE`.
+- Commit `CommitMono-Variable.woff2` + `CommitMono-OFL.txt` under `components/fonts/`, publish `/fonts/CommitMono-Variable.woff2` in both `apps/openagents-site/` and `apps/metaverse-web/`, and update `components/fonts/README.md` and `components/NOTICE`.
 
 ### Phase 1 — Canonical Coax Skin (`components/skin/institute-noir.coax`)
 - Implement `institute_noir() -> Theme`, `institute_noir_skin() -> UiSkin`, `institute_noir_settings() -> UiSettings`, and `institute_noir_css(out: [] u8) -> int` in one clean Coax unit with `#test` checks pinning every hex color, zero radius, `Commit Mono` font stack, and 12-slot GitHub Dark `INSTITUTE_SYNTAX` array.
 - Register `UISKIN_INSTITUTE_NOIR` in `components/skin/skin.coax` and `components/skin/all.coax`.
 
 ### Phase 2 — Site Default Cutover (`openagents.com`)
-- Update `apps/openagents-site/index.html` and `apps/openagents-web/{index,chat/index,login/index,onboarding/index,r/index,settings/*/index}.html` to share the exact Institute Noir critical `<head>` CSS (`#000000` / `#f1efe8` / `Commit Mono` preload) so there is zero FOUC or color shift across routes.
-- Switch `apps/openagents-web/login-web.coax` from `apps_sdk_css` + `lw_css` to `institute_noir_css` + compact login layout rules.
+- Update `apps/openagents-site/index.html` and `apps/metaverse-web/{index,chat/index,login/index,onboarding/index,r/index,settings/*/index}.html` to share the exact Institute Noir critical `<head>` CSS (`#000000` / `#f1efe8` / `Commit Mono` preload) so there is zero FOUC or color shift across routes.
+- Switch `apps/metaverse-web/login-web.coax` from `apps_sdk_css` + `lw_css` to `institute_noir_css` + compact login layout rules.
 
-### Phase 3 — Zero-Based Chat Workspace (`apps/openagents-web/chat-web.coax`)
+### Phase 3 — Zero-Based Chat Workspace (`apps/metaverse-web/chat-web.coax`)
 - Replace the 3-layer stylesheet (`mono_css` + `apps_sdk_css` + `cwc_css`) in `chat-web.coax` with `institute_noir_css`.
 - Implement the zero-based Institute Noir sidebar: `48px` brand/collapse header, pure `#000000` rail, `1px #222222` dividers, and the flush bottom **Credits** cell displaying USD balance only (emerald accent, hairline meter, zero sats/Bitcoin copy).
 - Restyle the `48px` chat top bar, sharp `0px` composer frame, `72ch` monospace transcript, inline code boxes, GitHub Dark fenced code blocks, and `6×6px` tool-status squares.

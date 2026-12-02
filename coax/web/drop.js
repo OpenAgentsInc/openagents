@@ -37,7 +37,7 @@ export function startDrops({ send }) {
     return `D|${x.status}|${clean(d.card?.name).slice(0, 80)}|${clean(d.card?.line).slice(0, 200)}|${ms.length}|${tasks}|${d.mechanics?.length || 0}|${d.design?.open_questions?.length || 0}|${d.engine_needs?.length || 0}|${clean(x.note).slice(0, 120)}|${x.approved ? 1 : 0}`;
   }
 
-  // V|state|edits|note|name|grow|bytes, then the draft once it is ready (apps/openagents-web/projects.coax, MSG_REVIEW)
+  // V|state|edits|note|name|grow|bytes, then the draft once it is ready (apps/metaverse-web/projects.coax, MSG_REVIEW)
   function pushReview() {
     const d = draft?.draft;
     const json = d && draft.status === "ready" ? JSON.stringify(d) : "";

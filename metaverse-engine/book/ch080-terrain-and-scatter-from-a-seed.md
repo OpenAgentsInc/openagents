@@ -318,7 +318,7 @@ cell. Then it prints the seven digests the browser must match:
 
 cm :: (m: f32) -> int { return cast(int) (m * 100 + ifx m < 0 then -0.5f32 else 0.5f32); }
 
-// Everglade's way (apps/openagents-web/everglade.coax next_seed): one stream stepped in turn.
+// Everglade's way (apps/metaverse-web/everglade.coax next_seed): one stream stepped in turn.
 lcg :: (seed: int) -> int { return (seed * 1103515245 + 12345) % 2147483648; }
 
 // The site of metaverse-engine/tests/scatter-hosts.coax: a forest over a built ground, with a pond, a
@@ -408,9 +408,9 @@ halves gives the same things as the whole.
 
 - **Realms on the module.** Everglade's forest, tree line and thicket
   (`plant_forest`, `plant_thicket` in
-  `apps/openagents-web/everglade.coax`) still step one linear congruential
+  `apps/metaverse-web/everglade.coax`) still step one linear congruential
   stream. Made realms seed a Park–Miller stream from an FNV hash of the
-  realm's text (`seed_of`, `rand` in `apps/openagents-web/myrealm.coax`).
+  realm's text (`seed_of`, `rand` in `apps/metaverse-web/myrealm.coax`).
   Moving them changes their layouts, so each move needs its goldens
   re-approved. Everglade is being changed by its owner now and is left
   alone here.
@@ -564,10 +564,10 @@ were. Grass takes a low sun through its blades toward the eye
   its Python oracle.
 - [everglade/world/plan.coax](../../everglade/world/plan.coax): Everglade's
   ground, bounds, streets and clearings.
-- apps/openagents-web/everglade.coax:
+- apps/metaverse-web/everglade.coax:
   Everglade's forest scatter (`TREE_SPACING`, 4.2 m).
-- [apps/openagents-web/myrealm/myrealm-shapes.coax](../../apps/openagents-web/myrealm/myrealm-shapes.coax)
-  and [myrealm-site.coax](../../apps/openagents-web/myrealm/myrealm-site.coax):
+- [apps/metaverse-web/myrealm/myrealm-shapes.coax](../../apps/metaverse-web/myrealm/myrealm-shapes.coax)
+  and [myrealm-site.coax](../../apps/metaverse-web/myrealm/myrealm-site.coax):
   made-realm composition, and a site laid out round a middle.
 - [docs/metaverse/realm-builder.md](../../docs/metaverse/realm-builder.md),
   "Composition": the placement rules for made realms.

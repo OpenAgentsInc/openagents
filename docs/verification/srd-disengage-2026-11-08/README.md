@@ -34,9 +34,9 @@ Tools-check and diff check pass. Exact logs/source/compiler hashes retained.
 ```
 coax/bin/coax test aethyr/rules/srd/disengage-checks.coax --library
 coax/bin/coax mutate aethyr/rules/srd/disengage-checks.coax --library --unit aethyr/rules/srd/disengage.coax --jobs 4
-coax/bin/coax test apps/openagents-web/fivebar-test.coax --library
-coax/bin/coax test apps/openagents-web/fivebar-test.coax --library --only 'a saved seat retains Disengage'
-coax/bin/coax test apps/openagents-web/fivelab.coax --library --only 'experimental combat'
+coax/bin/coax test apps/metaverse-web/fivebar-test.coax --library
+coax/bin/coax test apps/metaverse-web/fivebar-test.coax --library --only 'a saved seat retains Disengage'
+coax/bin/coax test apps/metaverse-web/fivelab.coax --library --only 'experimental combat'
 coax/web/tool.sh aethyr/rules/srd/disengage-native.coax
 ```
 

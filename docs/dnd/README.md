@@ -263,7 +263,7 @@ up:
 
 - **A catalog world** (`realms.json`): `"ruleset": "srd5"` (already read by
   `coax/web/realms.ts` and passed to the page as `data-ruleset`), plus its
-  ruleset profile at `apps/openagents-web/realms/<slug>/ruleset.txt`.
+  ruleset profile at `apps/metaverse-web/realms/<slug>/ruleset.txt`.
 - **A made world** (the Metaverse Engine, `openagents realm …`): the ruleset and its
   profile are fields of the world's spec. A maker picks "SRD 5e" and the
   classes and spells to allow. Every SRD spell works with its default look,

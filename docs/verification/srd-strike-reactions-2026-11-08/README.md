@@ -96,9 +96,9 @@ retained as `tools-covered-paths.txt`. Commands use 180-second evaluator and
 coax/bin/coax test aethyr/rules/srd/strike-reaction-checks.coax --library
 coax/bin/coax mutate aethyr/rules/srd/strike-reaction-checks.coax --library --unit aethyr/rules/srd/strike-features.coax --jobs 4
 coax/bin/coax mutate aethyr/rules/srd/strike-reaction-checks.coax --library --unit aethyr/rules/srd/strike-admission.coax --jobs 4
-coax/bin/coax test apps/openagents-web/fivebar-test.coax --library
+coax/bin/coax test apps/metaverse-web/fivebar-test.coax --library
 python3 coax/tools/native_checks.py aethyr/rules/srd/strike-reaction-checks.coax --out /tmp/oa-strike-native.json
-coax/web/wasm.sh apps/openagents-web/fivelab.coax apps/openagents-web/fivelab-face.c /tmp/oa-strike-fivelab.wasm apps/openagents-web/everglade-step.coax aethyr/sticks.coax
+coax/web/wasm.sh apps/metaverse-web/fivelab.coax apps/metaverse-web/fivelab-face.c /tmp/oa-strike-fivelab.wasm apps/metaverse-web/everglade-step.coax aethyr/sticks.coax
 ```
 
 ## Limits and source

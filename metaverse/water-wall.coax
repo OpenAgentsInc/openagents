@@ -340,7 +340,7 @@ wall_live :: (w: [] WallSpray) -> int {
 // ---- checks
 
 // A fully developed wind sea travelling along `heading` (rad, 0 is +z): Hs = 0.21 U^2 / g, the
-// SLAB world's sea states (apps/openagents-web/slab.coax slab_spectrum).
+// SLAB world's sea states (apps/metaverse-web/slab.coax slab_spectrum).
 wall_test_sea :: (wind: f64, heading: f64) -> Spectrum {
   sp := Spectrum.{seed = 23, wind_speed = wind, wind = heading, fetch = 300000.0, choppiness = 0.8, spread = 0.8, depth = 4000.0};
   grown := wsp_significant_height(sp);

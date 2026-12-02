@@ -256,7 +256,7 @@ realm, and `release.sh` never copies staging's made realms over production's. `/
 
 ## Files
 
-`apps/openagents-web/builder.coax`, `builder-face.c`, `builder.wgsl`, `realms/new/`;
+`apps/metaverse-web/builder.coax`, `builder-face.c`, `builder.wgsl`, `realms/new/`;
 `myrealm.coax`, `myrealm-face.c`, `myrealm.wgsl`, `realms/built/`; `coax/web/api/realms.c`,
 `migrations/0048_realm_builder.sql`, `0049_realm_builder_setup.sql`, `test_realm_builder.py`.
 

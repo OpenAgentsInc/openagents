@@ -4,12 +4,12 @@
 clock +4000
 state game.mode
 state game.fr.menu
-screenshot apps/openagents-web/build/splice-front-title.png
+screenshot apps/metaverse-web/build/splice-front-title.png
 # the pointer: hover CREDITS (it takes the focus), press it, then Escape back
 tap 240 351
 clock +600
 state game.mode
-screenshot apps/openagents-web/build/splice-front-credits.png
+screenshot apps/metaverse-web/build/splice-front-credits.png
 type - key Escape
 clock +400
 state game.mode
@@ -29,7 +29,7 @@ type - key d
 tap 386 270
 clock +1500
 state game.fr.doc_gen
-screenshot apps/openagents-web/build/splice-front-character.png
+screenshot apps/metaverse-web/build/splice-front-character.png
 # Escape goes back to the title and keeps the character; NEW RUN again
 type - key Escape
 clock +400
@@ -43,9 +43,9 @@ clock +1500
 state game.mode
 state game.fr.posed_n
 state game.fr.crew_put
-screenshot apps/openagents-web/build/splice-front-play.png
+screenshot apps/metaverse-web/build/splice-front-play.png
 # walk: the character's poses play
 type - key w
 clock +1200
 state game.stride
-screenshot apps/openagents-web/build/splice-front-walk.png
+screenshot apps/metaverse-web/build/splice-front-walk.png

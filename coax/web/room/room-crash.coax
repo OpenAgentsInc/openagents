@@ -510,8 +510,8 @@ crash_app_report :: (dump: string, out: [] u8) -> string #export_c #effects(all)
 CR_T_DUMP :: "dump 1\nt 1762990000000\nsignal 6\naddr 0\nbuild 5f0c2a9e7b1d4c3a8e6f00112233445566778899\nexe /opt/oa-room/releases/1afd85d5a2-20261112180000/room\nrelease 1afd85d5a2-20261112180000\nshard 1\nerr coax/web/room/room.coax:412: index out of bounds\na -\na -\na 4a2f1\na 4b310\na 1c0de\ntick 1762989999900 420 2\ntick 1762989999933 512 2\n";
 CR_T_NAMES :: "0x000000000004a2f1\ncoax_trap\n/tmp/stage/src/room.c:24\n0x000000000004b310\ncoax_index\n././room.c:372\nrm_crash_test\n./coax/web/room/room-stats.coax:168 (discriminator 2)\n0x000000000001c0de\nmain\n??:0\n";
 CR_T_ROOM :: "crash 1\nt 1762990000000\nsource room\nshard 1\nrelease 1afd85d5a2-20261112180000\nbuild 5f0c2a9e7b1d4c3a8e6f00112233445566778899\nkind SIGABRT\nat 0\ntrap coax/web/room/room.coax:412: index out of bounds\nf ? -\nf ? -\nf coax_trap room.c:24\nf coax_index room.c:372\nf rm_crash_test coax/web/room/room-stats.coax:168\nf main +0x1c0de\ntick 1762989999900 420 2\ntick 1762989999933 512 2\nsig SIGABRT|rm_crash_test|main\n";
-CR_T_PAGE :: "crash 1\nt 1762990000000\nsource page\npage everglade2\nrelease everglade2.9c2aa0c8e19b.wasm\nkind trap\ntrap apps/openagents-web/everglade2.coax:88: index out of bounds\nmsg unreachable\nf abort\nf coax_trap\nf page_crash_test\nf frame\nsig trap|page_crash_test|frame\n";
-CR_T_PAGE2 :: "crash 2\nt 1762990000000\nsource page\npage everglade2\nrelease everglade2.9c2aa0c8e19b.wasm\nkind trap\ntrap apps/openagents-web/everglade2.coax:88: index out of bounds\nmsg unreachable\nf abort +0x1f3a2\nf coax_trap +0x1f40c\nf page_crash_test +0x2b7e1\nf frame\nsig trap|page_crash_test|frame\n";
+CR_T_PAGE :: "crash 1\nt 1762990000000\nsource page\npage everglade2\nrelease everglade2.9c2aa0c8e19b.wasm\nkind trap\ntrap apps/metaverse-web/everglade2.coax:88: index out of bounds\nmsg unreachable\nf abort\nf coax_trap\nf page_crash_test\nf frame\nsig trap|page_crash_test|frame\n";
+CR_T_PAGE2 :: "crash 2\nt 1762990000000\nsource page\npage everglade2\nrelease everglade2.9c2aa0c8e19b.wasm\nkind trap\ntrap apps/metaverse-web/everglade2.coax:88: index out of bounds\nmsg unreachable\nf abort +0x1f3a2\nf coax_trap +0x1f40c\nf page_crash_test +0x2b7e1\nf frame\nsig trap|page_crash_test|frame\n";
 
 #test "crash report: a room's dump and addr2line's names make its report, and the API takes it as that shard's" {
   o: [CR_BODY] u8; f: [64] u8;
@@ -558,7 +558,7 @@ CR_T_PAGE2 :: "crash 2\nt 1762990000000\nsource page\npage everglade2\nrelease e
 }
 #test "crash report: a page's event makes its report; names are one word and bytes are printable" {
   o: [CR_BODY] u8;
-  r := crash_page_report_v(1, 1762990000000, "everglade2", "everglade2.9c2aa0c8e19b.wasm", "unreachable", "apps/openagents-web/everglade2.coax:88: index out of bounds", "abort\ncoax_trap\npage_crash_test\nframe\n", o[..]);
+  r := crash_page_report_v(1, 1762990000000, "everglade2", "everglade2.9c2aa0c8e19b.wasm", "unreachable", "apps/metaverse-web/everglade2.coax:88: index out of bounds", "abort\ncoax_trap\npage_crash_test\nframe\n", o[..]);
   #assert r == CR_T_PAGE && crash_report_check(r) == 0;
   r = crash_page_report_v(1, 7, "p", "", "", "", "a b|c\n\n__x\nd\te\n", o[..]);
   #assert r == "crash 1\nt 7\nsource page\npage p\nkind trap\nf a?b?c\nf __x\nf d?e\nsig trap|a?b?c|d?e\n" && crash_report_check(r) == 0;
@@ -571,7 +571,7 @@ CR_T_PAGE2 :: "crash 2\nt 1762990000000\nsource page\npage everglade2\nrelease e
 }
 #test "crash report v2: a page's frames carry their code offsets, and the signature is the names alone (#13379)" {
   o: [CR_BODY] u8; f: [64] u8;
-  r := crash_page_report(1762990000000, "everglade2", "everglade2.9c2aa0c8e19b.wasm", "unreachable", "apps/openagents-web/everglade2.coax:88: index out of bounds",
+  r := crash_page_report(1762990000000, "everglade2", "everglade2.9c2aa0c8e19b.wasm", "unreachable", "apps/metaverse-web/everglade2.coax:88: index out of bounds",
                          "abort +0x1f3a2\ncoax_trap +0x1f40c\npage_crash_test +0x2b7e1\nframe\n", o[..]);
   #assert r == CR_T_PAGE2 && crash_report_check(r) == 0;
   // the bucket is v1's: the same kind and names

@@ -2,8 +2,8 @@
 // surface and in the water under it, as shader arithmetic with no uniforms of its own. Written in
 // Coax and emitted for each GPU; every number is light's own scale (linear, 1 a bright diffuse
 // white), so a realm decodes its sky before it calls these and tones the result after.
-// Everglade's river (apps/openagents-web/gpu/everglade-v1/gpu.coax eg_water_*) and SLAB's open sea
-// (apps/openagents-web/gpu/slab-sea.coax) both draw with them.
+// Everglade's river (apps/metaverse-web/gpu/everglade-v1/gpu.coax eg_water_*) and SLAB's open sea
+// (apps/metaverse-web/gpu/slab-sea.coax) both draw with them.
 //
 //   wo_fresnel        Schlick's reflectance of a flat water surface at a cosine
 //   wo_mean_fresnel   the same averaged over a rough sea's facets (Bruneton et al. 2010)

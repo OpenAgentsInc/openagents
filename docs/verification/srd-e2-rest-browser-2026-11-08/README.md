@@ -9,8 +9,8 @@ decides every step.
 
 ```
 coax/web/room/build.sh                       # the room binary, all 1049 room checks
-coax/web/wasm.sh apps/openagents-web/everglade2.coax apps/openagents-web/everglade2-face.c \
-  apps/openagents-web/build/everglade2.wasm apps/openagents-web/everglade-step.coax aethyr/sticks.coax
+coax/web/wasm.sh apps/metaverse-web/everglade2.coax apps/metaverse-web/everglade2-face.c \
+  apps/metaverse-web/build/everglade2.wasm apps/metaverse-web/everglade-step.coax aethyr/sticks.coax
 coax/web/tool.sh coax/web/room/local.coax --room 8957 --page 8958 --static --no-build
 coax/web/tool.sh everglade2-crowd 'http://localhost:8958/worlds/character-creator?relay=ws://localhost:8957' \
   --players 2 --seconds 3 --rest --shot DIR
@@ -39,7 +39,7 @@ Everglade II Wasm: 643,835 bytes, under the unchanged 660,000 budget
 
 ## Limits
 
-- The page server served a copy of another worktree's `apps/openagents-web/build`
+- The page server served a copy of another worktree's `apps/metaverse-web/build`
   with this tree's `everglade2.wasm` and `everglade2.vpk3` rebuilt. The site
   wasn't fully rebuilt.
 - END REST from Watch ended the rest outright (z 0) here. The check also accepts

@@ -2,7 +2,7 @@
 // sites and sea states, the sun over a site, the hull's motion on the waves and its moorings, and
 // the power systems on board (OTEC, the nuclear option, the data halls, desalination, industry,
 // the hotel load and the bitcoin miners) with the dispatcher that sheds them. No platform effects:
-// the SLAB Simulation realm (apps/openagents-web/slab.coax) steps it and draws what it says.
+// the SLAB Simulation realm (apps/metaverse-web/slab.coax) steps it and draws what it says.
 //
 // The hull is the `prime` monolith, a rigid body in heave, roll and pitch, plus surge, sway and yaw
 // on its moorings. Its size, mass and centre of gravity come from metaverse/hull.coax's ledger. Buoyancy comes from columns: the sea's height at each column's centre, a 10 m

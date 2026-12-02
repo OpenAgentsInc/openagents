@@ -7,7 +7,7 @@
 > schedule, Fairy Forest's day and night in
 > [`metaverse/fairy-forest/night.coax`](../../metaverse/fairy-forest/night.coax),
 > Hecate's Cemetery's moon in
-> [`apps/openagents-web/villa.coax`](../../apps/openagents-web/villa.coax),
+> [`apps/metaverse-web/villa.coax`](../../apps/metaverse-web/villa.coax),
 > and the space realms' starfield in [`metaverse/stars.coax`](../../metaverse/stars.coax).
 > This chapter plans one realm environment clock that drives the sky, the
 > weather and [chapter 13](ch013-light-and-shadow.md)'s lighting record.
@@ -79,7 +79,7 @@ messages.
   schedule, SRD effects, overlays, ground wetness and rising water.
 - [metaverse/fairy-forest/night.coax](../../metaverse/fairy-forest/night.coax): the
   three clock modes and resting to night or morning.
-- [apps/openagents-web/villa.coax](../../apps/openagents-web/villa.coax):
+- [apps/metaverse-web/villa.coax](../../apps/metaverse-web/villa.coax):
   the moon's phase and its fixed direction, about 33 degrees up.
 - [metaverse/stars.coax](../../metaverse/stars.coax): the starfield and the Sun for
   space backgrounds.

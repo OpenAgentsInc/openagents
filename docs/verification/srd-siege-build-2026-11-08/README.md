@@ -21,7 +21,7 @@ Cultist walking plus Dash closes the default distance within two action turns.
 The checked build passes using cached compiler 0.52.0:
 
 ```
-coax/web/wasm.sh apps/openagents-web/fivelab.coax apps/openagents-web/fivelab-face.c /tmp/srd-siege-fivelab.wasm apps/openagents-web/everglade-step.coax aethyr/sticks.coax
+coax/web/wasm.sh apps/metaverse-web/fivelab.coax apps/metaverse-web/fivelab-face.c /tmp/srd-siege-fivelab.wasm apps/metaverse-web/everglade-step.coax aethyr/sticks.coax
 ```
 
 Exit 0 in 31.4 seconds: 2,509,126 bytes. SHA-256:

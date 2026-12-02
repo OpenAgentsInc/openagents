@@ -68,8 +68,8 @@ Reproduction commands (from the repository root; recorder/oracle/projection
 commands are in `bitcoin/lab/README.md`):
 
 ```sh
-coax/bin/coax test apps/openagents-web/bitcoin-lab.coax --only 'Bitcoin Lab'
-coax/bin/coax test apps/openagents-web/bitcoin-lab-blocks.coax --library
+coax/bin/coax test apps/metaverse-web/bitcoin-lab.coax --only 'Bitcoin Lab'
+coax/bin/coax test apps/metaverse-web/bitcoin-lab-blocks.coax --library
 coax/bin/coax test coax/lib/bitcoin/validated-index.coax --library --only 'validated index:'
 coax/bin/coax mutate coax/lib/bitcoin/validated-index-meta.coax --library --root-only --jobs 16
 coax/bin/coax mutate coax/lib/bitcoin/validated-index-view.coax --library --root-only --jobs 16
@@ -79,7 +79,7 @@ coax/web/tool.sh bitcoin-blocks-check http://127.0.0.1:8833 /tmp/bitcoin-lab-blo
 coax/web/tool.sh gpu-recovery http://127.0.0.1:8833/worlds/bitcoin-lab --size 390x844 --require-hardware
 coax/web/tool.sh realm-perf http://127.0.0.1:8833 --only bitcoin-lab --rounds 1 --out /tmp/bitcoin-lab-blocks/perf.tsv
 coax/web/tool.sh bitcoin-lab-map --check
-coax/web/tool.sh wgsl-module apps/openagents-web/gpu/bitcoin-lab.coax apps/openagents-web/bitcoin-lab.wgsl apps/openagents-web/gpu/bitcoin-lab.module --check
+coax/web/tool.sh wgsl-module apps/metaverse-web/gpu/bitcoin-lab.coax apps/metaverse-web/bitcoin-lab.wgsl apps/metaverse-web/gpu/bitcoin-lab.module --check
 bun coax/web/realms.ts --check
 coax/web/tool.sh tools-check
 ```

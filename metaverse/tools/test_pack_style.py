@@ -139,7 +139,7 @@ class Manifest(unittest.TestCase):
     def test_a_pack_without_a_style_is_unchanged(self):
         m, keys, data, *_ = P.build(copy.deepcopy(FIXTURE))
         self.assertTrue(catalog(data).startswith("pack fixture\n"))
-        shipped = ROOT / "apps/openagents-web/realms/fixture/assets/fixture.pack"
+        shipped = ROOT / "apps/metaverse-web/realms/fixture/assets/fixture.pack"
         if shipped.exists():
             self.assertEqual(catalog(data), catalog(shipped.read_bytes()))
 

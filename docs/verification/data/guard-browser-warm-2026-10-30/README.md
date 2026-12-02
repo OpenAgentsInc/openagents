@@ -79,7 +79,7 @@ change was introduced.
 The fresh build used:
 
 ```shell
-coax/web/wasm.sh apps/openagents-web/everglade.coax apps/openagents-web/everglade-face.c /tmp/guard-browser-warm-2026-10-30/everglade.wasm verse/player.coax verse/grid.coax verse/everglade/river.coax verse/everglade/guard-decision.coax
+coax/web/wasm.sh apps/metaverse-web/everglade.coax apps/metaverse-web/everglade-face.c /tmp/guard-browser-warm-2026-10-30/everglade.wasm verse/player.coax verse/grid.coax verse/everglade/river.coax verse/everglade/guard-decision.coax
 ```
 
 The opt-in cases require explicitly retained owned-key and signer paths. This

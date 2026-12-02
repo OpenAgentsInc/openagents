@@ -8,7 +8,7 @@
 //            scripts, the build and deploy steps, the realm table, the walk
 //            itself, and the Coax compiler and libraries (coax/, not its
 //            docs or tests)
-//   its own  its golden, its module (apps/openagents-web/M.coax, M-face.c,
+//   its own  its golden, its module (apps/metaverse-web/M.coax, M-face.c,
 //            M.wgsl), the files those #load or #include in the app
 //            directory, the Coax libraries build.sh links into build/M.wasm,
 //            its page's directory and its assets; a realm's also the engine
@@ -28,7 +28,7 @@ export const PAGE_ENGINE = `(() => { if (globalThis.coaxial) return globalThis.c
 // GOLDEN_PAGES_ROOT: another checkout's pages and inputs, with this file's
 // rules (golden-check.sh on a commit from before this file existed).
 const ROOT = process.env.GOLDEN_PAGES_ROOT || join(import.meta.dir, "../..")
-const APP = "apps/openagents-web"
+const APP = "apps/metaverse-web"
 // Goldens are renders, and Metal on a Mac and Vulkan on Linux light pixels a
 // little differently, so each platform's walk compares with its own set:
 // coax/web/goldens/ (the Mac's) or coax/web/goldens/linux/. GOLDENS_PLATFORM

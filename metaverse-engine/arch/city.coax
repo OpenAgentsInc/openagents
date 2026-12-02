@@ -1,7 +1,7 @@
 // The Metaverse Engine's architecture kit, a modern street: what makes a deck of plain masses read
 // as a built place from walking height. Each generator writes one part at the origin with the
 // ground at y 0, in metres (metaverse-engine/arch/mesh.coax). SLAB is the first user
-// (apps/openagents-web/slab-content-city.coax); industrial parts are in works.coax.
+// (apps/metaverse-web/slab-content-city.coax); industrial parts are in works.coax.
 //
 // These parts are for a renderer whose materials are a realm's own table (the photoreal style,
 // docs/metaverse/photoreal.md), so a generator takes an ArchCityLook: the rows to write for

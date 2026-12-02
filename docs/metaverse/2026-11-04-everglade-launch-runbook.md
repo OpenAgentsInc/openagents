@@ -74,7 +74,7 @@ Write the revisions down. They are your rollback targets.
 ### What ships tomorrow
 
 - **oa-room:** everything since `1fee391fc9` in `coax/web/room/` and in the
-  page code the room links (`apps/openagents-web/`). This includes:
+  page code the room links (`apps/metaverse-web/`). This includes:
   - `4a3156c965`: events, levels and the Warlock's new spells.
   - `86808a350c`: a player's silent socket gives way to their new one.
   - `6a846432d2`: 256 players in 16 rooms hold, and a host stall no longer
@@ -287,7 +287,7 @@ players are on.
 ### Wire version 3, and pages from before it (#12783, #12788)
 
 Since #12783 the room server and the page speak wire version 3
-(`apps/openagents-web/everglade-wire.coax`, `WIRE_VERSION`). Every entity is
+(`apps/metaverse-web/everglade-wire.coax`, `WIRE_VERSION`). Every entity is
 one `s` row, a delta against the last tick the page acknowledged, and the page
 adds that tick (HEARD) to the end of each `I`. The versions don't mix, so the
 page says its version in its hello (`H 3 ...`) and the room checks it (#12788):

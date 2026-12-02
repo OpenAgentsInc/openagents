@@ -1,6 +1,6 @@
 // Dead Gears owns its player. Exercise its production walk() handoff and
 // actual engineer bone writer, comparing translations of the same pose.
-#load "../../apps/openagents-web/deadgears.coax";
+#load "../../apps/metaverse-web/deadgears.coax";
 
 drawn_feet_probe :: (fx: f32, fy: f32, fz: f32, result: [] f32) #export_c #effects(all) {
   s: [1] DeadGears;

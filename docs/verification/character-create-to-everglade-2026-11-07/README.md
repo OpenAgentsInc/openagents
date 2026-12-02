@@ -1,6 +1,6 @@
 # Character Create to Everglade: the walk
 
-These checks ran on 2026-11-07 against `coax/web/serve.sh apps/openagents-web --static`
+These checks ran on 2026-11-07 against `coax/web/serve.sh apps/metaverse-web --static`
 in headless Chrome at 1920x1080. The tool is `coax/web/tests/character-walk.coax`.
 The road and the hand-off are described in `docs/verse/character-creator.md`
 ("The road to Everglade").

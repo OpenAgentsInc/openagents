@@ -50,7 +50,7 @@ coax/bin/coax test aethyr/rules/srd/saving-throw-checks.coax --library
 coax/bin/coax mutate aethyr/rules/srd/long-rest-resources-checks.coax --library --unit aethyr/rules/srd/UNIT.coax --jobs 2
 coax/web/tool.sh aethyr/rules/srd/rest-damage-native.coax
 coax/web/tool.sh tools-check
-coax/web/wasm.sh apps/openagents-web/fivelab.coax apps/openagents-web/fivelab-face.c /tmp/srd-rest-damage.wasm apps/openagents-web/everglade-step.coax aethyr/sticks.coax
+coax/web/wasm.sh apps/metaverse-web/fivelab.coax apps/metaverse-web/fivelab-face.c /tmp/srd-rest-damage.wasm apps/metaverse-web/everglade-step.coax aethyr/sticks.coax
 ```
 
 The mutation command is run for each named scope; passing unchanged procedures

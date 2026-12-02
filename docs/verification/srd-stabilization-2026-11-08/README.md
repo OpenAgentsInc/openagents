@@ -91,8 +91,8 @@ coax/bin/coax test aethyr/rules/srd/stabilization-checks.coax --library
 coax/bin/coax mutate aethyr/rules/srd/stabilization-checks.coax --library --unit aethyr/rules/srd/stabilization.coax --jobs 4
 coax/bin/coax mutate aethyr/rules/srd/stabilization-checks.coax --library --unit aethyr/rules/srd/death-save-roll.coax --jobs 4
 python3 coax/tools/native_checks.py aethyr/rules/srd/stabilization-checks.coax --out /tmp/oa-stabilization-native-final.json
-coax/bin/coax test apps/openagents-web/fivebar-test.coax --library
-coax/bin/coax test apps/openagents-web/fivelab.coax --library --only 'experimental combat:'
+coax/bin/coax test apps/metaverse-web/fivebar-test.coax --library
+coax/bin/coax test apps/metaverse-web/fivelab.coax --library --only 'experimental combat:'
 coax/web/tool.sh tools-check
 ```
 

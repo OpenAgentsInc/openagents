@@ -20,7 +20,7 @@ added to the record (`CC3`). The glade is Everglade II's own
 ## Through the portal from the lander at /newlander
 
 The lander at `https://openagents.com/newlander`, the homepage's module with `data-page="3"`
-(`newland.coax`, `newland-portal.coax`, `apps/openagents-web/newlander/index.html`), has one
+(`newland.coax`, `newland-portal.coax`, `apps/metaverse-web/newlander/index.html`), has one
 Everglade portal in the Grid and one button, CREATE YOUR CHARACTER. The homepage itself has
 neither. A press fades the lander's panels and flies the camera into the portal. As soon as the
 portal's light covers the view (about 1.3 s in, `PORTAL_COVER`), the tab goes on to
@@ -90,7 +90,7 @@ Invalid records leave the current appearance intact.
 ## Rebuild the asset pack
 
 The checked-in pack and provenance receipt are in
-`apps/openagents-web/realms/character-creator/assets/`. The exporter reads the
+`apps/metaverse-web/realms/character-creator/assets/`. The exporter reads the
 source Blender files with embedded scripts disabled, evaluates clothing in the
 armature rest pose, preserves UVs/normals/skin weights, and uses the existing
 people vertex encoder. It retains the base pack's checked heads/hair and appends
@@ -105,8 +105,8 @@ SOURCE="$(coax/web/tool.sh metaverse/tools/assets/registry.coax source fantasy "
 '/Applications/Blender.app/Contents/MacOS/Blender' --background --disable-autoexec \
   --python metaverse/tools/humans/pack_fantasy_source.py -- \
   "$SOURCE" \
-  apps/openagents-web/realms/everglade/assets/everglade.pack \
-  apps/openagents-web/realms/character-creator/assets/fantasy.pack
+  apps/metaverse-web/realms/everglade/assets/everglade.pack \
+  apps/metaverse-web/realms/character-creator/assets/fantasy.pack
 ```
 
 The receipt records source `.blend` hashes, every piece, palette joint names,
@@ -118,10 +118,10 @@ The source license is CC0 1.0 Universal (`License_Source.txt`).
 ```sh
 coax/bin/coax test --library everglade/client/client.coax --only "create:"
 coax/bin/coax test --library metaverse-engine/render/adoption.coax
-cd apps/openagents-web && ../../coax/web/wasm.sh everglade/client/client.coax everglade2-face.c \
+cd apps/metaverse-web && ../../coax/web/wasm.sh everglade/client/client.coax everglade2-face.c \
   build/everglade2.wasm everglade-step.coax ../../metaverse-engine/core/sticks.coax
 bun coax/web/realms.ts
-coax/web/serve.sh apps/openagents-web --listen 127.0.0.1:8873
+coax/web/serve.sh apps/metaverse-web --listen 127.0.0.1:8873
 ```
 
 Rendering adoption binds the `character-creator`/`everglade2` pair as a tracked
@@ -165,7 +165,7 @@ extents and all existing joint bounds stay unchanged.
 The pack writer runs the production `pack_read` before writing. It emits VPK2
 for the enlarged texture table and retains sequential CC0 source declarations.
 Build the normal local room worker with `coax/web/tool.sh coax/web/room/worker.coax
-apps/openagents-web/build/everglade-room.wasm`. Everglade requires an admitted
+apps/metaverse-web/build/everglade-room.wasm`. Everglade requires an admitted
 room seat for movement, including its default one-seat browser worker. A native
 development room and API are available with `coax/web/tool.sh coax/web/room/local.coax
 --room 8847 --page 8817 --static`.
@@ -174,13 +174,13 @@ Rebuild and independently validate the appended wardrobe:
 
 ```sh
 coax/web/tool.sh metaverse/tools/assets/wardrobe_pack.coax \
-  apps/openagents-web/realms/everglade/assets/everglade.pack \
-  apps/openagents-web/realms/character-creator/assets/fantasy.pack \
-  apps/openagents-web/realms/everglade/assets/everglade-avatar.pack
+  apps/metaverse-web/realms/everglade/assets/everglade.pack \
+  apps/metaverse-web/realms/character-creator/assets/fantasy.pack \
+  apps/metaverse-web/realms/everglade/assets/everglade-avatar.pack
 python3 metaverse/tools/assets/wardrobe_pack_oracle.py \
-  apps/openagents-web/realms/everglade/assets/everglade.pack \
-  apps/openagents-web/realms/character-creator/assets/fantasy.pack \
-  apps/openagents-web/realms/everglade/assets/everglade-avatar.pack
+  apps/metaverse-web/realms/everglade/assets/everglade.pack \
+  apps/metaverse-web/realms/character-creator/assets/fantasy.pack \
+  apps/metaverse-web/realms/everglade/assets/everglade-avatar.pack
 coax/web/tool.sh coax/web/tests/player-appearance.coax \
   http://127.0.0.1:8817/worlds/character-creator
 ```
@@ -228,7 +228,7 @@ cast event arrives. Offline, the local room worker does the same. The room
 refuses any other slot for a class's seat. Each slot's card is the SRD's text
 for what the slot does here.
 
-The page's side is `apps/openagents-web/old/v1/everglade-classes.coax`. The hello's
+The page's side is `apps/metaverse-web/old/v1/everglade-classes.coax`. The hello's
 `KIND` word is `srd-barbarian` to `srd-wizard`. To show a class's bar without
 Character Create, add `?kit=srd-NAME` to Everglade's address; `&card=1` also
 shows slot 1's card. The icons and cards are generated with

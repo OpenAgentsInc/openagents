@@ -22,7 +22,7 @@ chapter is about the work between them.
 > Router** (`components/ui/router.coax`), **Native SSR/Hydration**
 > (`components/backend/html.coax`, `coax/web/dom-hydrate.js`, zero-browser
 > `components/ui/test_harness.coax`), and 0-KB-Wasm SSR books
-> (`apps/openagents-web/demos/docs-starter/`). General target-aware layout
+> (`apps/metaverse-web/demos/docs-starter/`). General target-aware layout
 > queries and full browser source debugging remain separate gates (spec §17.2
 > and §20, stage 7).
 

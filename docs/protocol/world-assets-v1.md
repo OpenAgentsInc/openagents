@@ -26,7 +26,7 @@ coax/web/tool.sh metaverse-engine/tools/assets-profile.coax proto/world/assets-v
 
 The dev server answers through `metaverse/splice-bots/tools/asset-local.coax`
 (`coax/web/serve.c`, `assets_local`) and keeps the pack and each dropped file
-by content hash under `apps/openagents-web/build/.worlds/`. The API answers
+by content hash under `apps/metaverse-web/build/.worlds/`. The API answers
 in `coax/web/api/worlds.c` and keeps the pack in Postgres and each file in
 its private bucket (`migrations/0183_world_assets.sql`). Both carry an import
 out with the same code, `metaverse/splice-bots/world-assets.coax`, so the list and

@@ -82,9 +82,9 @@ shared ambient/directions exports and data types have one owner. Release build:
 ```shell
 COAX=/tmp/guard-ch21f-full-compiler/coax COAXIAL_MODE=release \
   coax/web/wasm.sh \
-  apps/openagents-web/everglade.coax \
-  apps/openagents-web/everglade-face.c \
-  apps/openagents-web/build/everglade.wasm \
+  apps/metaverse-web/everglade.coax \
+  apps/metaverse-web/everglade-face.c \
+  apps/metaverse-web/build/everglade.wasm \
   verse/player.coax verse/grid.coax verse/everglade/river.coax \
   verse/everglade/guard-guide-policy.coax
 ```

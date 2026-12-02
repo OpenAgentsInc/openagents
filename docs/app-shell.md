@@ -27,7 +27,7 @@ list shows at most 24 rows, as many as its API sends.
   `k_side_head`, `k_side_folds`, `k_fold` (a heading that opens and shuts, with
   its +), `k_side_mark`, `k_sub_place`, `k_who`, `k_side_open`, styled by
   `mono_css` (`components/skin/mono.coax`). `/components` shows them.
-- **Rules:** `apps/openagents-web/site-side.coax`: which place an address is,
+- **Rules:** `apps/metaverse-web/site-side.coax`: which place an address is,
   which addresses the shell draws itself, the name at the foot (the first email
   from `/api/auth/account?as=lines`, else a short npub), the worlds under
   Worlds and the sections. Plain functions with their checks.
@@ -39,7 +39,7 @@ list shows at most 24 rows, as many as its API sends.
   projects the asker is in, one line each, `project SLUG NAME`, by name: a
   private project whose members include their key, and a published project
   they dropped. Someone logged out gets an empty list.
-- **The shell:** `apps/openagents-web/chat-web.coax`. It draws the side and,
+- **The shell:** `apps/metaverse-web/chat-web.coax`. It draws the side and,
   beside it, the chat, Settings, or another module's page
   held in a frame under its loading screen.
 
@@ -174,9 +174,9 @@ the Claude account, which is sealed on the account.
   `k_set_nav`, `k_set_body`, `k_set_group`, `k_set_row`, `k_set_value`,
   `k_switch`), styled by `mono_set_css`. `/components` shows them.
 - **Rules and the sections that need nothing of the chat:**
-  `apps/openagents-web/settings-web.coax` (addresses, the account's, limits' and
+  `apps/metaverse-web/settings-web.coax` (addresses, the account's, limits' and
   release's lines; Account, Limits, About).
-- **The shell's own sections:** `apps/openagents-web/chat/chat-settings.coax`
+- **The shell's own sections:** `apps/metaverse-web/chat/chat-settings.coax`
   (Agents and models, Appearance, the presses), loaded by `chat-web.coax`.
 
 Moving an older settings page into the shell means drawing it as a section of

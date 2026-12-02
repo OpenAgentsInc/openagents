@@ -6,7 +6,7 @@ Add a line when you add a sound.
 ## Everglade's effects (GitHub #12832)
 
 Everglade plays these by default. Each of its 47 sounds has 3 to 5 candidates in
-[`apps/openagents-web/realms/everglade/sfx/`](../../apps/openagents-web/realms/everglade/sfx/),
+[`apps/metaverse-web/realms/everglade/sfx/`](../../apps/metaverse-web/realms/everglade/sfx/),
 named `NAME-CAND.ogg`, and 1 to 4 of them are its picks, the variants the page plays
 ([`everglade-bank.coax`](everglade-bank.coax) `SFXB_PICK`; their measures, for Audio Lab, are
 in [`everglade-bank-lab.coax`](everglade-bank-lab.coax)). Hear and compare them at

@@ -5,9 +5,9 @@
 // "C glade/grassK" row), and writes where each cell's seeds start as Coax, which the page reads
 // (everglade/scene/charactercreator.coax meadow_cull):
 //
-//   gzip -dc apps/openagents-web/realms/everglade-experimental/assets/glade.pack.gz > /tmp/glade.pack
+//   gzip -dc apps/metaverse-web/realms/everglade-experimental/assets/glade.pack.gz > /tmp/glade.pack
 //   coax/web/tool.sh metaverse/tools/assets/grass_cells.coax --sort /tmp/glade.pack /tmp/glade-new.pack metaverse/experimental-grass-baked.coax
-//   gzip -n -6 -c /tmp/glade-new.pack > apps/openagents-web/realms/everglade-experimental/assets/glade.pack.gz
+//   gzip -n -6 -c /tmp/glade-new.pack > apps/metaverse-web/realms/everglade-experimental/assets/glade.pack.gz
 //
 //   coax/web/tool.sh metaverse/tools/assets/grass_cells.coax --check /tmp/glade.pack metaverse/experimental-grass-baked.coax
 //     fails when the pack's seeds are not sorted, or CELLS.coax is not what this pack gives: sort it again.
@@ -73,7 +73,7 @@ gc_seeds :: (src: [] u8, size: int) -> GcSeeds {
 // metaverse/experimental-grass-baked.coax for these seeds: each group's count and where each cell's start.
 gc_text :: (out: [] u8, n: [EXG_GROUPS] int, first: [EXG_GROUPS] [EXG_CELLS + 1] int) -> int {
   t := gc_put(out, 0, "// Where each cell's grass seeds start in Everglade Experimental's glade pack (GitHub #13147): written from\n");
-  t = gc_put(out, t, "// apps/openagents-web/realms/everglade-experimental/assets/glade.pack.gz by\n");
+  t = gc_put(out, t, "// apps/metaverse-web/realms/everglade-experimental/assets/glade.pack.gz by\n");
   t = gc_put(out, t, "//   coax/web/tool.sh metaverse/tools/assets/grass_cells.coax --sort IN.pack OUT.pack metaverse/experimental-grass-baked.coax\n");
   t = gc_put(out, t, "// (metaverse/experimental-grass-grid.coax holds the grid). Don't edit it: sort the pack again and write it again.\n");
   t = gc_put(out, t, "#module \"verse.experimentalgrassbaked\";\n");

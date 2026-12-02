@@ -54,7 +54,7 @@ Long Rest interruption cannot grant the same segment twice.
 - Checked Lab Wasm composition: 35.5s, 2,545,751 bytes:
 
 ```
-coax/web/wasm.sh apps/openagents-web/fivelab.coax apps/openagents-web/fivelab-face.c /tmp/srd-rest-scheduler.wasm apps/openagents-web/everglade-step.coax aethyr/sticks.coax
+coax/web/wasm.sh apps/metaverse-web/fivelab.coax apps/metaverse-web/fivelab-face.c /tmp/srd-rest-scheduler.wasm apps/metaverse-web/everglade-step.coax aethyr/sticks.coax
 ```
 
 Initial Wasm SHA256:

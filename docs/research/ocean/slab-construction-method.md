@@ -614,7 +614,7 @@ centre at the origin, y up from the still sea. The top of
 `slab-build-view.coax` documents every kind and state.
 
 The page's build view at `?view=build` draws this simulation
-(`apps/openagents-web/slab-build-draw.coax`, phases 3 to 6 of issue #13682).
+(`apps/metaverse-web/slab-build-draw.coax`, phases 3 to 6 of issue #13682).
 It reads the panel's run of the simulation rather than holding a second one,
 asks `cs_view_at` for each frame's day, and draws every body where the view
 puts it. The film plan (`metaverse/slab-build-film.coax`) chooses the days

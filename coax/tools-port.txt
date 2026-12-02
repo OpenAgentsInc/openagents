@@ -17,10 +17,6 @@
 # moved: coder/tui/ -> coder/tui/tests/
 # base: 0c2f9f4cdaff0e9f392a334a288537c452921185
 apps/openagents-ios/tools/app_store.py
-apps/openagents-web/.dev/nostr/test.py
-apps/openagents-web/build.sh
-apps/openagents-web/cli/install.sh
-apps/openagents-web/projects/commits.sh
 coax/book/check-examples.sh
 coax/book/check-structure.py
 coax/book/examples/ch20_interop/run.sh
@@ -141,9 +137,6 @@ coax/web/strip.ts
 coax/web/style-check.ts
 coax/web/style-measures.test.ts
 coax/web/style-measures.ts
-coax/web/tests/connect_pylon_browser.ts
-coax/web/tests/connect_pylon_package.test.ts
-coax/web/tests/connect_pylon_wasm.test.ts
 coax/web/tests/home_live_browser.ts
 coax/web/tests/home_live_wasm.test.ts
 coax/web/tests/home_pylon_browser.ts
@@ -152,7 +145,6 @@ coax/web/tests/home_runtime.ts
 coax/web/tests/nip_pages.py
 coax/web/tests/nip_pages_http.py
 coax/web/tests/pylon-live.ts
-coax/web/tests/pylon_page.test.ts
 coax/web/tests/wasm_isolation.py
 coax/web/toolchain.sh
 coax/web/unlock/gate.ts

@@ -100,8 +100,8 @@ better patch, and 22 correct labels do not establish calibration.
 
 | Surface | Control today | Where |
 | --- | --- | --- |
-| Web chat (`/chat`) | A model menu: Opus, Sonnet, Haiku | `apps/openagents-web/chat.coax` (`WC_MODELS`) |
-| Web chat, signed-in page | A model select with 11 hosted models, and a model per local agent | `apps/openagents-web/chat-web.coax` (`CW_MODEL_IDS`, `CW_LM_IDS`) |
+| Web chat (`/chat`) | A model menu: Opus, Sonnet, Haiku | `apps/metaverse-web/chat.coax` (`WC_MODELS`) |
+| Web chat, signed-in page | A model select with 11 hosted models, and a model per local agent | `apps/metaverse-web/chat-web.coax` (`CW_MODEL_IDS`, `CW_LM_IDS`) |
 | Desktop | The harness and model chip, the effort menu, the mode per conversation. The Lab mode already says "Elephant decides". | `apps/openagents-desktop/zeron/modes.coax`, `screen.coax`, `settings.coax` |
 | Phone, Your computers | Model and effort menus (`env.model`, `env.effort`), added in 5e86e8ceb7 | `apps/shared/environment-app.coax`, `coax/lib/agent/environment/wire.coax` |
 | Terminal (Coder) | Shift-Tab cycles agents; `/engine`, `/model`, `/effort`; `--engine`, `--model`, `--effort` | `coder/tui/coder.coax` |

@@ -66,7 +66,7 @@ inside the world (section 8).
 
 ## 2. The realm
 
-Register one row in `apps/openagents-web/realms.json`, then run
+Register one row in `apps/metaverse-web/realms.json`, then run
 `bun coax/web/realms.ts` to write the generated files. Do not edit them by
 hand. `bun coax/web/realms.ts --check` must pass.
 
@@ -98,9 +98,9 @@ Files, following the water lab's pattern (`waterlab.coax`, `waterlab.wgsl`,
 
 | File | Holds |
 |---|---|
-| `apps/openagents-web/slab.coax` | The realm: state, input, HUD and frame loop |
-| `apps/openagents-web/slab.wgsl` | Shaders: sea (start from `waterlab.wgsl`), hull, deck, buildings |
-| `apps/openagents-web/slab-face.c` | Host face, as in `waterlab-face.c` |
+| `apps/metaverse-web/slab.coax` | The realm: state, input, HUD and frame loop |
+| `apps/metaverse-web/slab.wgsl` | Shaders: sea (start from `waterlab.wgsl`), hull, deck, buildings |
+| `apps/metaverse-web/slab-face.c` | Host face, as in `waterlab-face.c` |
 | `metaverse/hull.coax` (new) | Floating-hull physics: column buoyancy, added mass, damping, moorings, flooding. Kept out of the realm so other worlds can reuse it |
 | `metaverse/slab-plan.coax` (new) | The platform's dimensions, compartments, districts, building and plant layout as data |
 
@@ -109,11 +109,11 @@ Units are metres, seconds, kilograms and radians. **+Y is up**, matching
 world origin is the platform's centre at the calm waterline. +X runs along
 the platform's length toward the bow (east), and +Z points north.
 
-**The realm page.** `apps/openagents-web/realms/slab/index.md` is what a
+**The realm page.** `apps/metaverse-web/realms/slab/index.md` is what a
 visitor without WebGPU reads, as plain text. It leads with five stills and
 the plain story (how big, why it floats, how it is built, where it could
 go), then the feature notes. The stills are in
-`apps/openagents-web/realms/slab/pictures/` and are served at
+`apps/metaverse-web/realms/slab/pictures/` and are served at
 `/worlds/slab/pictures/NAME.jpg`. Retake them when the world's look
 changes, with a dev server on PORT:
 
@@ -127,7 +127,7 @@ changes, with a dev server on PORT:
 
 Each is `coax/web/tool.sh shot ADDRESS OUT.png 1600x900 6000`, then
 `sips -Z 1280 -s format jpeg -s formatOptions 72 OUT.png --out NAME.jpg`.
-The link-preview card `apps/openagents-web/og/realms/slab.jpg` is retaken
+The link-preview card `apps/metaverse-web/og/realms/slab.jpg` is retaken
 with `bun coax/web/og-render.ts /realms/slab` on a staged site
 (docs/web/og-tags.md).
 
@@ -288,7 +288,7 @@ measured value. The raised deck lifts KG from 25 m to 53.5 m, which costs
 casts the ledger's caissons, tows them in pairs, joins them at sea, raises
 the upper structure and lands the city; its run ends on day 1,510 at the
 ledger's hull (15,374,950 t at 24.9999 m, level). The build view draws that
-run (`apps/openagents-web/slab-build-draw.coax`), and its check "every
+run (`apps/metaverse-web/slab-build-draw.coax`), and its check "every
 caisson is drawn where the simulation has it, and the last day is the hull's
 ledger" fails if the last day's draft, caisson count or concrete differs
 from the ledger's.
@@ -691,7 +691,7 @@ travel the other way), the wind and wave forces on the hull, which walls meet
 the sea and which lie in its lee, the foam's drift, and the words on the
 dock's card and in the "What would it take?" panel. `?winddir=DEGREES` sets
 it at any site and in any sea; without it each site has its normal bearing
-(`apps/openagents-web/slab-bearing.coax`, `slab_site_from`):
+(`apps/metaverse-web/slab-bearing.coax`, `slab_site_from`):
 
 | Site | Bearing | From | Source (the direction is the source's; the round number is ours) |
 |---|---|---|---|
@@ -1125,9 +1125,9 @@ remain only as the fallback when the page has no pane.
 
 The HUD is three parts. `components/kit/scene.coax` is the kit's scene set
 (bar, sheet, card, caption, tags, the tag that says where a number is
-from), with its rules in `mono_scene_css`. `apps/openagents-web/scene-pane.coax`
+from), with its rules in `mono_scene_css`. `apps/metaverse-web/scene-pane.coax`
 is the pane any world can use, and `scene-hud.coax` is how a world says what
-its HUD holds. `apps/openagents-web/slab-hud.coax` is SLAB's own content; its
+its HUD holds. `apps/metaverse-web/slab-hud.coax` is SLAB's own content; its
 first lines say how another file adds a control, a menu entry or a panel.
 
 **Time.** The world runs a day in 24 minutes, sun included. A world year of
@@ -1139,7 +1139,7 @@ SLAB's real design is unpublished." Help opens with the full sentence: the
 sizes and the systems are our assumptions, worked out from the picture.
 
 **The tour.** A first visit by the plain address opens on a guided tour of
-seven stops (`apps/openagents-web/slab-tour.coax`). Each stop is one
+seven stops (`apps/metaverse-web/slab-tour.coax`). Each stop is one
 sentence and one number with a comparison, and the tag that says where the
 number is from. The camera flies a track of
 `metaverse-engine/cam/track.coax` to each stop. A stop moves on by itself
@@ -1174,7 +1174,7 @@ card covers the lower half too, so the orbit tips down the same way and
 what you clicked stays in view. While the tour runs, short notes (toasts)
 and the place's tags are not shown: the caption has the screen.
 
-**Names in the scene** (`apps/openagents-web/slab-labels.coax`). The pane
+**Names in the scene** (`apps/metaverse-web/slab-labels.coax`). The pane
 draws names over the canvas in the kit's body size:
 
 - The nine districts' names over the deck while the camera is more than
@@ -1189,7 +1189,7 @@ draws names over the canvas in the kit's body size:
 No two names overlap: each takes its own place or the nearest clear row
 above or below it, and one with no clear place is left out.
 
-**Cards** (`apps/openagents-web/slab-cards.coax`). A click or a tap on
+**Cards** (`apps/metaverse-web/slab-cards.coax`). A click or a tap on
 anything opens its card, and every card has one pattern:
 
 1. What it is, in one plain sentence.
@@ -1301,10 +1301,10 @@ the column approximation.
 
 ### What would it take? (#13686)
 
-One panel under **Change** (`apps/openagents-web/slab-panel.coax`), drawn
+One panel under **Change** (`apps/metaverse-web/slab-panel.coax`), drawn
 with the components kit in the mono skin. Its settings and their limits are
 `metaverse/slab-whatif.coax`; what they do to the world is
-`apps/openagents-web/slab-change.coax`. Every hull figure is
+`apps/metaverse-web/slab-change.coax`. Every hull figure is
 `metaverse/hull.coax`'s ledger.
 
 | Part | Controls (range) |
@@ -1354,7 +1354,7 @@ says that too.
 
 **The chart.** `metaverse-engine/world/chart.coax` is the engine's chart:
 coast, heights, distance to land, level lines, a view and a skyline
-(`docs/metaverse/chart.md` has its API). `apps/openagents-web/slab-chart.coax`
+(`docs/metaverse/chart.md` has its API). `apps/metaverse-web/slab-chart.coax`
 draws it for this world: the coast, the 200 m and 1,000 m depth lines, the
 state's line and the 12, 24 and 200 mile lines, the platform, and off Texas
 the construction route (the casting yard at Corpus Christi, the Port Aransas
@@ -1378,7 +1378,7 @@ world there, and leaving it keeps the world off Texas, where the build
 ended.
 
 Measured on November 18, 2026, from the checks in `metaverse/slab-sim.coax`,
-`metaverse/slab-plan.coax` and `apps/openagents-web/slab.coax`. The targets
+`metaverse/slab-plan.coax` and `apps/metaverse-web/slab.coax`. The targets
 in sections 3–9 are unchanged.
 
 | Quantity | Target | Measured |
@@ -1477,7 +1477,7 @@ under a third.
 
 Measured on November 18, 2026, from the checks in
 `metaverse-engine/render/shade/water-optics.coax`, `metaverse/water-sea.coax`
-and `apps/openagents-web/slab-sea.coax`, and from pictures of the six sea
+and `apps/metaverse-web/slab-sea.coax`, and from pictures of the six sea
 states. Issue 13688 asked for these. `docs/metaverse/water.md` ("The open sea
 by its optics") has the method and its sources.
 
@@ -1556,7 +1556,7 @@ Issue 13688, November 18, 2026. Before this change the opening's whitecaps
 were drawn from cascade 0's 20 m texels and a noise texture: separate white
 blobs with hard edges, spread evenly, and teal patches between them. Now
 every white thing on the open sea comes from the engine's foam field
-(`metaverse/water-foam.coax`), which `apps/openagents-web/slab-foam.coax`
+(`metaverse/water-foam.coax`), which `apps/metaverse-web/slab-foam.coax`
 runs and `gpu/slab-foam.coax` draws:
 
 - **Where.** A texel breaks where the sea's own Jacobian (cascade 0's, plus
@@ -1646,7 +1646,7 @@ from other agents (load average 20 to 170), so single runs varied by 2 to
 ### Gardens, water and night (photoreal)
 
 Measured on November 18, 2026, with `?style=photoreal`, from the checks in
-`apps/openagents-web/slab.coax` ("SLAB's groves", "the fountain's jet",
+`apps/metaverse-web/slab.coax` ("SLAB's groves", "the fountain's jet",
 "SLAB at night") and `metaverse-engine/render/shade/photoreal-lights.coax`,
 and from pictures at noon, 18:00, 19:00 and midnight from the orbit, the
 gardens, the canal, a street and the fountain, at 1440×900 and 390×844.
@@ -1801,7 +1801,7 @@ moorings). Issue 13688 asked for these.
 | Determinism (test 9) | two runs of 5,000 ticks in `winter`, with a line lost at tick 2,000, end in the same hull bit for bit, and a hull handed over at tick 5,000 steps on the same (10,000 and 4,000 until #13690, which halved them to keep the check inside a native check's time limit on a loaded host) |
 | Ledger (test 10) | over 300 s of `trade` from rest (600 s until #13690, which halved it to keep the check inside a native check's time limit on a loaded host), each step's change in velocity is that step's summed force over the mass it moves, and the yaw and heave ledgers close to one part in a million |
 
-**On the page.** `apps/openagents-web/slab-lines.coax` runs this in the
+**On the page.** `apps/metaverse-web/slab-lines.coax` runs this in the
 world. Each frame it makes the three weighted tiles once, makes the storm
 legs fast if the weather is a storm warning and puts the hull at rest when
 the place, the layout, the wind or the depth changes (`sim_hull_weathered`),
@@ -1894,7 +1894,7 @@ the camera, the walker, the drawing and the cards follow the turned hull.
 ### Built detail on the deck (#13687)
 
 Measured on November 18, 2026, from the checks in
-`apps/openagents-web/slab-content-city.coax` and from pictures with
+`apps/metaverse-web/slab-content-city.coax` and from pictures with
 `?style=photoreal` at 1440 × 900 and 390 × 844. Issue 13687 asked for the
 deck to read as a built place from walking height. `docs/metaverse/photoreal.md`
 ("The detail set") says what each rule places.
@@ -1917,7 +1917,7 @@ temples' columns stay the materials set's fluted drums.
 ### Life on the deck and the sea (#13687)
 
 Measured on November 18, 2026, from the checks in
-`apps/openagents-web/slab-content-life.coax` and from pictures with
+`apps/metaverse-web/slab-content-life.coax` and from pictures with
 `?style=photoreal` at 1440 × 900 and 390 × 844. Issue 13687 asked for people,
 vehicles, ships, a helicopter, birds and flags that follow the wind.
 `docs/metaverse/photoreal.md` ("Things that move") lists the counts.
@@ -1955,7 +1955,7 @@ Ingleside by tugs on towlines, joins at sea that wait for a calm, the
 sea-wall lining, the upper structure rising bay by bay, barges and lifts
 for the city, storm stand-downs and the final ballast. It reads the hull
 from `hull.coax`. The page's build view (`?view=build`,
-`apps/openagents-web/slab-build-draw.coax`) draws this simulation day by
+`apps/metaverse-web/slab-build-draw.coax`) draws this simulation day by
 day: every caisson, tow, tug, barge, gantry and line where the run has it,
 at its draft, the upper structure bay by bay and the city as its modules
 land. The earlier closed-form timelapse is gone.

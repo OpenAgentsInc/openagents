@@ -55,7 +55,7 @@ its existing byte identity, decoding and ticket/epoch authority.
 The remaining integration is already tracked by
 [#13008](https://github.com/OpenAgentsInc/openagents/issues/13008), whose work
 includes feeding its request array into this residency module. The concrete
-residual adapter is `apps/openagents-web/valleylab.coax`: `ValleyLab.pages`
+residual adapter is `apps/metaverse-web/valleylab.coax`: `ValleyLab.pages`
 still holds the two-slot `GeometryPages`, with `page_request`/`page_arrive`
 and the old `cut.coax` selection. That follow-up must compose byte/ticket
 ownership with N-slot install/evict plans, apply the

@@ -16,7 +16,7 @@ hps_run :: (argv:[]string)->bool {out:[65536]u8;err:[65536]u8;r:=proc_run(argv,6
 tool_main :: ()->int #export_c #effects(all) {
   a:[1]Args;if !args_load(a[..])||args_count(a[..])!=2 {tool_errln("usage: prepare-shared-surface PINNED_ROOT NEW_SURFACE");return 2;}
   root:=args_at(a[..],0);surface:=args_at(a[..],1);files:[1]FsList;if !fs_mkdir(surface)||fs_list(surface,files[..])!=0 {return 2;}
-  paths:[7][4096]u8;source:=fs_join(root,"apps/openagents-web/",paths[0][..]);dest:=fs_join(surface,"apps/openagents-web/",paths[1][..]);if !fs_mkdir(dest) {return 1;}
+  paths:[7][4096]u8;source:=fs_join(root,"apps/metaverse-web/",paths[0][..]);dest:=fs_join(surface,"apps/metaverse-web/",paths[1][..]);if !fs_mkdir(dest) {return 1;}
   copy:=[6]string.["rsync","-a","--exclude=build/","--exclude=.dev/",source,dest];if !hps_run(copy[..])||!fs_mkdir(fs_join(surface,"coax",paths[2][..])) {return 1;}
   host:=fs_join(root,"coax/web",paths[3][..]);link:=[4]string.["ln","-s",host,fs_join(surface,"coax/web",paths[4][..])];alias:=[4]string.["ln","-s","realms",fs_join(dest,"worlds",paths[5][..])];if !hps_run(link[..])||!hps_run(alias[..]) {return 1;}
   bytes:[65536]u8;page:[65536]u8;n:=fs_read(fs_join(source,"realms/everglade/index.html",paths[2][..]),bytes[..]);pn:=ifx n>0 then hps_page(cast(string)bytes[0..<n],page[..]) else -1;

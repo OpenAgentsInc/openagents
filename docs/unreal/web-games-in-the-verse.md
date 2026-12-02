@@ -760,7 +760,7 @@ none are filed yet.
   12:34-12:36 CST, `BUILD SUCCESSFUL`).
 - Our code:
   - `docs/metaverse/realm-host.md`;
-  - `apps/openagents-web/realms.json`;
+  - `apps/metaverse-web/realms.json`;
   - `coax/web/serve.c`, `coax/web/cdn.sh` and `coax/web/api/lb.sh`;
   - `metaverse-engine/host/apple/PageHost.m` and `apps/everglade-mobile/README.md`;
   - `apps/openagents-ios/OpenAgents/WebGridViewController.swift`;

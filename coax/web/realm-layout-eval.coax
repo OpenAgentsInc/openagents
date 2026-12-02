@@ -27,7 +27,7 @@
 // and every realm two more: where you start is clear of everything solid, and you can walk from it
 // to the realm's edge (a way out of any walls).
 #import "Basic";
-#load "../../apps/openagents-web/myrealm.coax";
+#load "../../apps/metaverse-web/myrealm.coax";
 #load "../lib/sys/fs.coax";
 
 LE_TEXT :: 262144;

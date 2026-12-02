@@ -154,7 +154,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='echo-oracle-') as temporary:
         output=Path(temporary)/'palette.bin'
         js="""import fs from 'node:fs';const [wasm,rig,out]=process.argv.slice(1);const memory=new WebAssembly.Memory({initial:1024,maximum:1024});const {instance}=await WebAssembly.instantiate(fs.readFileSync(wasm),{env:{memory},wasi_snapshot_preview1:{fd_fdstat_get:()=>0,fd_seek:()=>0,fd_write:()=>0}});const x=instance.exports;x._initialize();const p=Number(x.__heap_base.value);x.coaxial_state_init(p);const b=fs.readFileSync(rig);new Uint8Array(memory.buffer,x.coaxial_asset(p,0,b.length),b.length).set(b);x.coaxial_asset_ready(p,0,b.length);fs.writeFileSync(out,new Uint8Array(memory.buffer,x.coaxial_store(p,0),x.coaxial_store_bytes(p,0)));"""
-        subprocess.run(['node','--input-type=module','-e',js,str(repository/'apps/openagents-web/build/valleycanyon.wasm'),str(echo/'echo.rig'),str(output)],check=True)
+        subprocess.run(['node','--input-type=module','-e',js,str(repository/'apps/metaverse-web/build/valleycanyon.wasm'),str(echo/'echo.rig'),str(output)],check=True)
         observed=struct.unpack('<4008f',output.read_bytes())
         error=max(abs(a-b) for a,b in zip(palette,observed,strict=True))
         assert error<0.00001,error

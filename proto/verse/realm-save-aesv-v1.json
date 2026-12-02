@@ -1,6 +1,6 @@
 {
  "identity": "realm-save-aesv-v1",
- "check": "coax/web/tool.sh apps/openagents-web/save-profile.coax proto/verse/realm-save-aesv-v1.json",
+ "check": "coax/web/tool.sh apps/metaverse-web/save-profile.coax proto/verse/realm-save-aesv-v1.json",
  "codec": "metaverse-engine/state/save.coax",
  "doc": "docs/protocol/realm-save-aesv-v1.md",
  "scope": "A realm's save: the AESV container (kept in IndexedDB and in verse.progress on the server), the record of two saves the browser keeps, and the body that posts a save to /api/playtest/progress/WORLD/SLOT",

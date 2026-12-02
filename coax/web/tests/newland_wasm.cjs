@@ -2,7 +2,7 @@
 // Actual renderer ABI: facts clock, pause/expiry, layouts and guard bytes.
 const fs=require('node:fs'),assert=require('node:assert/strict');
 (async()=>{
- const source=fs.readFileSync('apps/openagents-web/newland-data.coax','utf8');
+ const source=fs.readFileSync('apps/metaverse-web/newland-data.coax','utf8');
  const captured=Number(source.match(/LAND_CAPTURED :: (\d+);/)[1]);
  const pylons=JSON.parse(source.match(/^LAND_PYLONS :: (".*");$/m)[1]).trim().split('\n').filter(Boolean).map(row=>row.split('|'));
  const memory=new WebAssembly.Memory({initial:1024,maximum:1024});

@@ -31,7 +31,7 @@ tool_main :: ()->int #export_c #effects(all) {
    count:=hpc_pack(src[0..<n],pcm[0..<pn],packed[..]);if count<1 {return 1;}asset.companion_bytes=count;canonical+=1;pcm_bytes+=count;
    jo_start(f[..],companions[i][..]);jo_put(f[..],"/realms/everglade/pcm-v1/");jo_put(f[..],name);jo_put(f[..],".apc");asset.companion_url=jo_text(f[..]);
    if !hpc_decode(asset,src[0..<n],packed[0..<count],decoded[0..<samples]) {return 1;}for word,j:decoded[0..<samples] {if f32_bits(word)!=u32(hpo_u32(pcm[..],j*4)) {return 1;}}
-   jo_start(f[..],file[..]);jo_put(f[..],"apps/openagents-web");jo_put(f[..],asset.companion_url);if !fs_write(fs_join(args_at(a[..],5),jo_text(f[..]),path[2][..]),cast(string)packed[0..<count]) {return 1;}
+   jo_start(f[..],file[..]);jo_put(f[..],"apps/metaverse-web");jo_put(f[..],asset.companion_url);if !fs_write(fs_join(args_at(a[..],5),jo_text(f[..]),path[2][..]),cast(string)packed[0..<count]) {return 1;}
   }
   rows[i]=asset;jo_put(o[..]," HostAudioAsset.{valid=true,name=");pcm_quote(o[..],asset.name);jo_put(o[..],",source_url=");pcm_quote(o[..],asset.source_url);jo_put(o[..],",source_bytes=");pcm_int(o[..],asset.source_bytes);jo_put(o[..],",source_sha=");pcm_sha(o[..],asset.source_sha);jo_put(o[..],",frames=");pcm_int(o[..],asset.frames);jo_put(o[..],",channels=");pcm_int(o[..],asset.channels);jo_put(o[..],",canonical=");jo_put(o[..],ifx asset.canonical then "true" else "false");jo_put(o[..],",companion_url=");pcm_quote(o[..],asset.companion_url);jo_put(o[..],",companion_bytes=");pcm_int(o[..],asset.companion_bytes);jo_put(o[..],",pcm_sha=");pcm_sha(o[..],asset.pcm_sha);jo_put(o[..],ifx i==152 then "}\n];\n" else "},\n");
  }

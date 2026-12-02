@@ -96,11 +96,11 @@ Coordinates are metres, (x, z), as they stood on 11-09.
 
 | File | What it held | Status |
 |---|---|---|
-| `apps/openagents-web/everglade2-walk-test.coax` | the path walk's start, z -2 | converted: 2 m down the path from `spawn` |
-| `apps/openagents-web/everglade2-walk-test.coax` | the path walk's end, `E2_CLEAR_Z` | converted: `clearing` (map already, now by name) |
-| `apps/openagents-web/everglade2-walk-test.coax` | the glade's rocks (`cg_item` 20 and 21) | map already |
-| `apps/openagents-web/everglade2-walk-test.coax` | a trunk by its cell (`e2_trunk(2, 3, -80, ...)`) | kept: a planted tree, from the planting function |
-| `apps/openagents-web/everglade2-walk-test.coax` | the pace test's walk, (0, 0) to (0, -100) | not a place: an empty world |
+| `apps/metaverse-web/everglade2-walk-test.coax` | the path walk's start, z -2 | converted: 2 m down the path from `spawn` |
+| `apps/metaverse-web/everglade2-walk-test.coax` | the path walk's end, `E2_CLEAR_Z` | converted: `clearing` (map already, now by name) |
+| `apps/metaverse-web/everglade2-walk-test.coax` | the glade's rocks (`cg_item` 20 and 21) | map already |
+| `apps/metaverse-web/everglade2-walk-test.coax` | a trunk by its cell (`e2_trunk(2, 3, -80, ...)`) | kept: a planted tree, from the planting function |
+| `apps/metaverse-web/everglade2-walk-test.coax` | the pace test's walk, (0, 0) to (0, -100) | not a place: an empty world |
 | `coax/web/everglade2-cull-check.coax` | views `golden`, `golden&at=200`, `golden&at=470` | converted: `spawn`, `woods`, `clearing` |
 | `coax/web/everglade2-terrain-check.coax` | walks `walk`, `at=120&walk`, `at=360&walk` | converted: `spawn`, `tiles-path`, `ground-seam` |
 

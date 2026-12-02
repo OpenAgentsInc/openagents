@@ -1,4 +1,4 @@
-// 5E Lab's shaders (fivelab.coax): build.sh writes apps/openagents-web/fivelab.wgsl from this
+// 5E Lab's shaders (fivelab.coax): build.sh writes apps/metaverse-web/fivelab.wgsl from this
 // with coax/web/wgsl-module.coax (fivelab.module and fivelab.bindings beside it).
 #load "../../../metaverse-engine/gpu/wgsl.coax";
 #load "../../../metaverse-engine/gpu/wg-make.coax";

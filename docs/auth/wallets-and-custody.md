@@ -191,7 +191,7 @@ enforces that part (#13330, below).
 | --- | --- | --- |
 | Our database is stolen | Only ciphertext and public fields are in it; each slot is a 2^256 search | `wallet_checks.coax` "our database stolen" (three checks); the vectors |
 | A malicious server serves another account's backup, or an old slot | The apps refuse a record for another account (`WB_ACCOUNT`) and one opened through a slot it doesn't list (`WB_UNLISTED`) | `vault-wallet.coax`; `wallet_checks.coax` "a swapped vault"; the iPhone unit tests |
-| A malicious server serves changed JavaScript | The website never handles the seed, the PRF output or the wallet's recovery code: it shows the limit and the backup's public facts, and says it never asks for the code. Sealing and opening happen only in the app | The page (`apps/openagents-web/wallet.coax`) has no input for a code and no call that reads ciphertext |
+| A malicious server serves changed JavaScript | The website never handles the seed, the PRF output or the wallet's recovery code: it shows the limit and the backup's public facts, and says it never asks for the code. Sealing and opening happen only in the app | The page (`apps/metaverse-web/wallet.coax`) has no input for a code and no call that reads ciphertext |
 | A lost passkey | The recovery code opens the backup; the wallet on the phone keeps working; a new backup replaces the old | iPhone unit tests; `wallet_checks.coax` "a lost passkey" |
 | A lost recovery code | The passkey opens the backup; "Back up again" makes a new code and a new vault | iPhone unit tests |
 | Both lost, and the phone too | The money is lost. Nobody can open the backup, us included; the app says so before the code is dismissed | By design |

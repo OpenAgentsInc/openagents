@@ -1,7 +1,7 @@
 // A sea chart: a region's coastline and heights as data, and the sums a world does on them. Where
 // is a point, how deep is the water there, how far is the nearest land, where do the lines a set
 // distance off the coast run, and how high does the land stand on the horizon from a deck at sea.
-// It draws nothing: a page turns its segments into strokes (apps/openagents-web/slab-chart.coax is
+// It draws nothing: a page turns its segments into strokes (apps/metaverse-web/slab-chart.coax is
 // the first; docs/metaverse/chart.md is the guide).
 //
 // A chart's data is two things, cut from public sources by whoever makes the region

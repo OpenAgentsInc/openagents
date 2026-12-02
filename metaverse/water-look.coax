@@ -2,7 +2,7 @@
 // the previous engine's `metaverse_pbr::water` at its W2 commit (`git show
 // 32e4d59fc2:crates/verse-pbr/src/water/`: terms.rs, frame.rs, preset.rs,
 // bake.rs, mod.rs), feeding the WGSL port of its water.wgsl
-// (apps/openagents-web/everglade.wgsl, the "water" section). The look never
+// (apps/metaverse-web/everglade.wgsl, the "water" section). The look never
 // feeds back into the physics of metaverse/water.coax.
 //
 // - The swell: a body's WaveSet as the shader reads it. Each term's angle

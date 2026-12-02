@@ -28,7 +28,7 @@ Unreal is at most an offline export tool.
   Mac under `~/work/film-out/draconia/metahuman/`.
 - The Metaverse Engine already has most of the body runtime. `metaverse-engine/anim/skin.coax` plays
   skinned clips with cross-fades. `metaverse/tools/people.py` rebinds parts onto
-  a shared skeleton. Everglade's shader (`apps/openagents-web/gpu/everglade-v1/gpu.coax`) skins
+  a shared skeleton. Everglade's shader (`apps/metaverse-web/gpu/everglade-v1/gpu.coax`) skins
   vertices pulled from a storage buffer with four joints each. The
   Quaternius skeleton it uses has the same Unreal mannequin joint names as
   the MetaHuman body (`pelvis`, `thigh_l`, `calf_l` and so on).
@@ -337,7 +337,7 @@ All paths below are at `853417f290`, the Nuke's parent. Restore them with
 | --- | --- | --- |
 | Skinned clip playback | `metaverse-engine/anim/skin.coax`: 96 joints, rest pose and inverse binds, translation lerp and rotation slerp, a 0.22 s smoothstep cross-fade, gaits that advance with distance, and palettes written as three rows of four | The body animation core. Its joint limit has to rise, and it needs layers. |
 | Part rebinding and clips | `metaverse/tools/people.py`, `everglade/model/rigs.vrg` (names in `everglade/scene/people-clips.coax`): Quaternius CC0 parts rebound onto 65-joint male and female skeletons, with 12 clips (idle, walk, talk, nod, fold, lantern, spell, slash, run, die, knock, cower) | This is the retarget method. The joint names match the MetaHuman body's main skeleton, so the clips retarget by name. |
-| GPU skinning | `apps/openagents-web/gpu/everglade-v1/gpu.coax`: a 24-byte vertex pulled from a storage buffer, four joints and weights, per-person pose blocks with tint rows after the joints | The vertex path for crowds |
+| GPU skinning | `apps/metaverse-web/gpu/everglade-v1/gpu.coax`: a 24-byte vertex pulled from a storage buffer, four joints and weights, per-person pose blocks with tint rows after the joints | The vertex path for crowds |
 | Pack format | `metaverse/tools/pack_realm.py` (VPK1): `C` lines for skinned characters, licence per entry, budget, style checks | Extend it for a human pack, or write a sibling compiler |
 | Asset identity | `metaverse-engine/core/assets.coax`: content-addressed packs admitted whole or refused | A private pack is admitted by digest |
 | Frame budgets | `metaverse-engine/core/budget.coax` | Every LOD and crowd decision is checked against it |
@@ -451,7 +451,7 @@ The lab runs the face rig live. The pieces:
   (degrees, XYZ order) and scale deltas, and the points take their
   blend-shape moves and then linear skinning against the neutral pose.
   The result is a move and a new normal for each face vertex.
-- `apps/openagents-web/old/labs/metahumanlab.coax`'s `lab_face` runs it each frame
+- `apps/metaverse-web/old/labs/metahumanlab.coax`'s `lab_face` runs it each frame
   when the controls change: X cycles the expressions, they ease in over
   0.25 s, blinks come every 2.8 to 5.2 seconds, and talk opens and closes
   the jaw. The C face puts the rows after the body palette in the pose
@@ -676,7 +676,7 @@ It holds no MetaHuman asset and draws with none.
   are the CC0 people rig (`everglade/model/rigs.vrg` (names in `everglade/scene/people-clips.coax`): the Quaternius
   male and female skeletons, 65 joints, and the Universal Animation
   Library's 12 clips), played by `metaverse-engine/anim/skin.coax`. Its body is a building
-  block written in `apps/openagents-web/old/labs/metahumanlab.coax`: 25 capsules, one
+  block written in `apps/metaverse-web/old/labs/metahumanlab.coax`: 25 capsules, one
   per bone, posed from the same joints, traced per pixel by
   `gpu/metahumanlab.coax`. N and P cycle the clips; walk and run carry the
   figure round a circle so the gait keeps pace with the floor. G switches

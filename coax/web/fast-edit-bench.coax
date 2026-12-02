@@ -172,7 +172,7 @@ tool_main :: ()->int #export_c #effects(all) {
   path:[1]FbText;rp:[1]FbText;sp:[1]FbText;fb_int(rp[..],port);fb_add(sp[..],"127.0.0.1:");fb_int(sp[..],port+1);
   room_args:=[7]string.[fb_path(session,"room",path[..]),"--listen","127.0.0.1","--port",fb_text(rp[..]),"--dev","coax/web/room/dev"];
   room:=fb_spawn(room_args[..],session);
-  page_args:=[9]string.["coax/web/serve.sh","apps/openagents-web","--static","--listen",fb_text(sp[..]),"--api",fb_text(rp[..]),"--cache","0"];
+  page_args:=[9]string.["coax/web/serve.sh","apps/metaverse-web","--static","--listen",fb_text(sp[..]),"--api",fb_text(rp[..]),"--cache","0"];
   page:=fb_spawn(page_args[..],session);
   c:[1]Cdp;rc:=1;
   if room>=0 && page>=0 && cdp_launch(c[..],1280,800,"coax-fast-edit-") {

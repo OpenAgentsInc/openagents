@@ -867,7 +867,7 @@ moves the rest of the realms' cameras onto `CameraShot`:
 - `metaverse-engine/core/points.coax`'s `Shot`, which the overview, Start's dolly and the
   free orbit's realms use, becomes `CameraShot`. Today the orbit converts
   between the two at its edge.
-- The homepage's dive into the Grid (`apps/openagents-web/newland-walk.coax`,
+- The homepage's dive into the Grid (`apps/metaverse-web/newland-walk.coax`,
   `wk_dive`) moves onto `shot_dive`.
 - `SpaceCam` (`metaverse-engine/cam/spacecam.coax`) makes `CameraShot`s. (Ice Cream
   Man's boom is done: `metaverse/icecream/camera.coax` is a `Follow` now.)

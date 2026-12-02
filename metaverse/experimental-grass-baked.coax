@@ -1,5 +1,5 @@
 // Where each cell's grass seeds start in Everglade Experimental's glade pack (GitHub #13147): written from
-// apps/openagents-web/realms/everglade-experimental/assets/glade.pack.gz by
+// apps/metaverse-web/realms/everglade-experimental/assets/glade.pack.gz by
 //   coax/web/tool.sh metaverse/tools/assets/grass_cells.coax --sort IN.pack OUT.pack metaverse/experimental-grass-baked.coax
 // (metaverse/experimental-grass-grid.coax holds the grid). Don't edit it: sort the pack again and write it again.
 #module "metaverse.experimentalgrassbaked";

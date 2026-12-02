@@ -10,12 +10,12 @@ observations unchanged.
 
 | Check | Result |
 | --- | --- |
-| `coax test apps/openagents-web/demos/hud/projects.coax --library` | 25 checks passed, including loaded frame, font, geometry and analytics checks. |
-| `coax test apps/openagents-web/demos/hud/build.coax --library` | 9 checks passed, including bounded shell quoting and loaded tool helpers. |
-| `coax/web/tool.sh apps/openagents-web/demos/hud/build.coax` | Builds the actual page Wasm and Coax-authored shader with the existing projects C face and browser host. |
-| `coax/web/tool.sh apps/openagents-web/demos/hud/check.coax` | Final native and actual browser journeys passed. |
+| `coax test apps/metaverse-web/demos/hud/projects.coax --library` | 25 checks passed, including loaded frame, font, geometry and analytics checks. |
+| `coax test apps/metaverse-web/demos/hud/build.coax --library` | 9 checks passed, including bounded shell quoting and loaded tool helpers. |
+| `coax/web/tool.sh apps/metaverse-web/demos/hud/build.coax` | Builds the actual page Wasm and Coax-authored shader with the existing projects C face and browser host. |
+| `coax/web/tool.sh apps/metaverse-web/demos/hud/check.coax` | Final native and actual browser journeys passed. |
 | `python3 psionic/tests/book.py --book aethyr` | 19 programs, 107 source-linked listings and local links pass. This is structural validation, without running every book example. |
-| `coax/web/check-visuals.sh apps/openagents-web/build/hud` | Pass: generated visible surface is the Coax canvas; explanatory HTML is hidden when the GPU page runs. |
+| `coax/web/check-visuals.sh apps/metaverse-web/build/hud` | Pass: generated visible surface is the Coax canvas; explanatory HTML is hidden when the GPU page runs. |
 | `git diff --check` | Pass. |
 
 Native rendering exercises all five compositions at 320×700 @2, 390×844 @3,
@@ -43,7 +43,7 @@ scrolling panel glass below the navigation, fitting narrow text and reducing
 phone label density. Screenshot tools opened no visible browser and played
 no sound. The local dev server is left running at `http://127.0.0.1:8815/`
 for the owner's requested review; restart instructions are in the
-[demo README](../../apps/openagents-web/demos/hud/README.md).
+[demo README](../../apps/metaverse-web/demos/hud/README.md).
 
 ## Compiler and mutation scope
 

@@ -44,9 +44,9 @@ entry to name a block the engine builds.
 | `coax test aethyr/rules/srd/monster-checks.coax --library` | 348 checks, 347 pass |
 | `coax test aethyr/rules/srd/condition-roll-checks.coax --library` | 313 pass |
 | `coax test aethyr/rules/srd/disengage-checks.coax --library` | 304 pass |
-| `coax test apps/openagents-web/fivelab.coax --library --only experimental` | 80 pass |
-| `coax test apps/openagents-web/fivebar-test.coax --library` | 337 pass |
-| `coax test apps/openagents-web/everglade5e-room-rules.coax --library` | 437 checks, 435 pass |
+| `coax test apps/metaverse-web/fivelab.coax --library --only experimental` | 80 pass |
+| `coax test apps/metaverse-web/fivebar-test.coax --library` | 337 pass |
+| `coax test apps/metaverse-web/everglade5e-room-rules.coax --library` | 437 checks, 435 pass |
 | `coax test aethyr/rules/srd/kit-spells-checks.coax --library`, `kit-spells-high-checks.coax` | 308, 308 pass |
 | `coax/web/tool.sh tools-check` | 0 new without a reason |
 
@@ -57,7 +57,7 @@ giving the mover that movement", runs out of its step budget in
 lays siege by the shared tactics..." and "Cult Priests bless the cult and
 command the player...") also fail the same way on `d91c0c69f5`.
 
-The checked Lab Wasm build (`coax/web/wasm.sh apps/openagents-web/fivelab.coax
+The checked Lab Wasm build (`coax/web/wasm.sh apps/metaverse-web/fivelab.coax
 ...`) was 2,559,477 bytes on `d91c0c69f5` plus this change, against the
 2,560,000 budget then (2,554,381 without it). The blocks are compact `u16` rows
 rather than struct literals to stay inside it. Rebased on `596b288c6a`, which

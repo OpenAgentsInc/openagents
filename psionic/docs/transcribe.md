@@ -537,7 +537,7 @@ metaverse/voice-host/test.sh --offline           # includes the psionic provider
 ## Issues
 
 The work is in the openagents tracker and as tasks in
-`apps/openagents-web/projects/psionic/work/transcribe.json`:
+`apps/metaverse-web/projects/psionic/work/transcribe.json`:
 
 | Step | Issue |
 | --- | --- |

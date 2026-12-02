@@ -6,24 +6,24 @@
 # package, its shared source carrier/header, and native renderer effect sources.
 # On Linux it then builds OUT/realm-run with gcc, without PIE, so every
 # pointer the face hands back fits its 32 bits (realm-host.c). The realms:
-#   everglade   apps/openagents-web/everglade.coax and everglade-face.c, as
-#               apps/openagents-web/build.sh links them for the browser
-#   stair       Hold the Stair: apps/openagents-web/stair.coax and stair-face.c (no pack)
-#   any other   apps/openagents-web/REALM.coax and REALM-face.c with the libraries the site's
-#               build (apps/openagents-web/build.sh) links it with: `build.sh --libraries REALM`
+#   everglade   apps/metaverse-web/everglade.coax and everglade-face.c, as
+#               apps/metaverse-web/build.sh links them for the browser
+#   stair       Hold the Stair: apps/metaverse-web/stair.coax and stair-face.c (no pack)
+#   any other   apps/metaverse-web/REALM.coax and REALM-face.c with the libraries the site's
+#               build (apps/metaverse-web/build.sh) links it with: `build.sh --libraries REALM`
 #               prints them. A realm whose Coax lives elsewhere (everglade2: everglade/client/client.coax)
 #               is found by the site's own line for build/REALM.wasm: `build.sh --resolve REALM`
 #               prints its module, its face and its libraries, a line each (#13389)
 #   metaverse/native/build.sh --gpu NAME   prints the one gpu/NAME.coax the site's passes are written in
-#               (apps/openagents-web/gpu/, or a product's own gpu/ folder under everglade/)
+#               (apps/metaverse-web/gpu/, or a product's own gpu/ folder under everglade/)
 # The face gets its struct defaults from the compiler, as in the browser: each unit's header
 # declares coax_default_T, and the face calls it for its globals and a new state (coaxial_state_init).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd -P)"
 root="$(cd "$here/../.." && pwd -P)"
-web="$root/apps/openagents-web"
+web="$root/apps/metaverse-web"
 # The libraries the site's build links REALM's module with: the paths after its wasm.sh line's
-# output, continued over backslashed lines, with $m (metaverse/), $a (metaverse-engine/) and $here (apps/openagents-web) put in.
+# output, continued over backslashed lines, with $m (metaverse/), $a (metaverse-engine/) and $here (apps/metaverse-web) put in.
 site_libraries() {
   awk -v want="\"\$here/$1.coax\"" '
     !on && index($0, "coax/web/wasm.sh\" " want " ") { on = 1; line = $0 }
@@ -47,13 +47,13 @@ site_line() {
 }
 if [[ "${1:-}" == --resolve ]]; then
   lines="$(site_line "${2:?usage: build.sh --resolve REALM}")" || true
-  [[ "$(sed -n 1p <<< "$lines")" == *.coax && "$(sed -n 2p <<< "$lines")" == *-face.c ]] || { echo "build.sh: no realm $2 (apps/openagents-web/build.sh has no wasm.sh line for build/$2.wasm)" >&2; exit 2; }
+  [[ "$(sed -n 1p <<< "$lines")" == *.coax && "$(sed -n 2p <<< "$lines")" == *-face.c ]] || { echo "build.sh: no realm $2 (apps/metaverse-web/build.sh has no wasm.sh line for build/$2.wasm)" >&2; exit 2; }
   echo "$lines"; exit
 fi
 if [[ "${1:-}" == --gpu ]]; then
   name="${2:?usage: build.sh --gpu NAME}"
   found="$(find "$web/gpu" "$root/everglade" -type f -path "*/gpu/$name.coax" -not -path '*/build/*' | sort)"
-  [[ -n "$found" && "$(wc -l <<< "$found" | tr -d ' ')" == 1 ]] || { echo "build.sh: expected one gpu/$name.coax under apps/openagents-web/gpu or everglade/, found: ${found:-none}" >&2; exit 2; }
+  [[ -n "$found" && "$(wc -l <<< "$found" | tr -d ' ')" == 1 ]] || { echo "build.sh: expected one gpu/$name.coax under apps/metaverse-web/gpu or everglade/, found: ${found:-none}" >&2; exit 2; }
   echo "$found"; exit
 fi
 realm="${1:?usage: build.sh REALM OUT}"
@@ -83,7 +83,7 @@ case "$realm" in
     if [[ -f "$app" && -f "$face" ]]; then
       if [[ -f "$web/build.sh" ]]; then while IFS= read -r l; do libraries+=("$(cd "$(dirname "$l")" && pwd -P)/$(basename "$l")"); done < <(site_libraries "$realm"); fi
     elif [[ -f "$web/build.sh" ]]; then
-      # its module is not apps/openagents-web/REALM.coax: the site's line for build/REALM.wasm names it
+      # its module is not apps/metaverse-web/REALM.coax: the site's line for build/REALM.wasm names it
       resolved=(); while IFS= read -r l; do resolved+=("$l"); done < <("$0" --resolve "$realm")
       [[ ${#resolved[@]} -ge 2 ]] || { [[ -f "$out/sources" ]] || exit 2; resolved=("$app" "$face"); }
       app="${resolved[0]}"; face="${resolved[1]}"; libraries=(${resolved[@]:2})
@@ -111,7 +111,7 @@ if [[ -x "$coax" ]]; then
   fi
   source_app="$app"
   if [[ -n "$render_profile" && "$realm" != newland ]]; then
-    source_app="$root/apps/openagents-web/carriers/$realm.coax"
+    source_app="$root/apps/metaverse-web/carriers/$realm.coax"
     [[ -f "$source_app" ]] || { echo "build.sh: no renderer source carrier for $realm" >&2; exit 2; }
   fi
   generated=()
@@ -124,7 +124,7 @@ if [[ -x "$coax" ]]; then
     base="$(basename "$unit" .coax)"
     source_unit="$unit"
     if [[ -n "$render_profile" && "$realm" == newland && "$base" == landing-browser ]]; then
-      source_unit="$root/apps/openagents-web/carriers/landing-browser.coax"
+      source_unit="$root/apps/metaverse-web/carriers/landing-browser.coax"
     fi
     (cd "$root" && "$coax" c "$(relative "$source_unit")" --library --header "$out/$base.h" ${emit_args[@]+"${emit_args[@]}"}) > "$out/$base.c" & generated+=($!)
   done
@@ -145,9 +145,9 @@ if [[ -x "$coax" ]]; then
   fi
   cp "$face" "$web"/*-face.h "$web"/*-bridge.h "$web/face-address.h" ${faces_too[@]+"${faces_too[@]}"} "$out/"
   # A face kept in a folder (labs/, #13269) names the site's flat headers as ../../X.h, and a
-  # realm's face outside the site (metaverse/splice-bots/) as ../../apps/openagents-web/X.h; here
+  # realm's face outside the site (metaverse/splice-bots/) as ../../apps/metaverse-web/X.h; here
   # they sit beside it.
-  sed -i.bak -E 's|^#include "(\.\./)+(apps/openagents-web/)?([^/"]+\.h)"|#include "\3"|' "$out/$(basename "$face")" && rm -f "$out/$(basename "$face").bak"
+  sed -i.bak -E 's|^#include "(\.\./)+(apps/metaverse-web/)?([^/"]+\.h)"|#include "\3"|' "$out/$(basename "$face")" && rm -f "$out/$(basename "$face").bak"
   cp "$here"/face.h "$here"/face-defaults.h "$here"/realm-host.h "$here"/realm-host.c "$here"/pack-table-gen.h "$here"/host-core-gen.h "$here"/audio-host.h "$here"/realm-run.c "$out/"
   units="$(cd "$out" && ls ./*.c | grep -v -e face -e realm-host -e realm-run | xargs -n1 basename | tr '\n' ' ')"
   # C the face includes itself (the haunted house's realm-flight.c ...), and a header of the

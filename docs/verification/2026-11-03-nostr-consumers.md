@@ -14,7 +14,7 @@ fingerprint, `0ef5b97d2e65…`, was still running on the machine). Base commit
 Chapter 52 added `N22_KINDS` (a comment whose parent kind is neither 1111 nor
 the root's refuses) to `coax/lib/nostr/nip22.coax`. The project page loads it
 through `project-fold.coax`; its checks were not run because they need the
-generated `apps/openagents-web/projects/baked.coax`.
+generated `apps/metaverse-web/projects/baked.coax`.
 
 Generated inputs: `openagents project snapshot --project SLUG` for all ten
 projects with a page (read-only from the public relay; `coax`: 321 items,
@@ -23,10 +23,10 @@ files are git-ignored and not committed.
 
 | Suite | Result |
 | --- | --- |
-| `apps/openagents-web/project-checks.coax --library --steps 2000000000` | 88 of 88, 62 s |
+| `apps/metaverse-web/project-checks.coax --library --steps 2000000000` | 88 of 88, 62 s |
 | `project-live-checks.coax` (native, with `project-capacity.coax`) | 5 of 5 |
 | `project-frames.coax` (native, with `project-capacity.coax`) | 10 of 10 |
-| `apps/openagents-web/nip-guide-observe-test.coax --steps 80000000` (also loads `nip22.coax`) | 458 of 458 |
+| `apps/metaverse-web/nip-guide-observe-test.coax --steps 80000000` (also loads `nip22.coax`) | 458 of 458 |
 
 The native suites were built as `coax/web/suites.coax` builds them (`coax lib`
 for the suite and its unit, linked with `coax/web/native-check.c`), by hand,

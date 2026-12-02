@@ -1,7 +1,7 @@
 // "What would it take?" (docs/research/ocean/slab-world-spec.md, section 8.4; GitHub #13686): the
 // settings a visitor can change about SLAB, what each is limited to and why, and what follows from
-// them. The world (apps/openagents-web/slab.coax) holds one WhatIf, shows what_facts of it, and its
-// panel (apps/openagents-web/slab-panel.coax) draws the controls. Nothing here draws.
+// them. The world (apps/metaverse-web/slab.coax) holds one WhatIf, shows what_facts of it, and its
+// panel (apps/metaverse-web/slab-panel.coax) draws the controls. Nothing here draws.
 //
 // The hull's figures are metaverse/hull.coax's ledger for the shape the settings give: this file has
 // no hull arithmetic of its own. The place is metaverse/slab-where.coax's chart; the power is

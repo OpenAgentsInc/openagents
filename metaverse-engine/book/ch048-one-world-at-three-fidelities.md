@@ -59,8 +59,8 @@ propellant) and `thruster_budget` (a game meter) side by side, chosen per
 game. [`metaverse-engine/cam/spacecam.coax`](../cam/spacecam.coax) keeps positions in
 f64 metres and converts to f32 only after subtracting the camera's centre;
 its check draws a hull 5 AU out to a millionth of a pixel. Orbit League
-([`apps/openagents-web/orbitleague.coax`](../../apps/openagents-web/orbitleague.coax))
-and Belt 2200 ([`apps/openagents-web/belt.coax`](../../apps/openagents-web/belt.coax))
+([`apps/metaverse-web/orbitleague.coax`](../../apps/metaverse-web/orbitleague.coax))
+and Belt 2200 ([`apps/metaverse-web/belt.coax`](../../apps/metaverse-web/belt.coax))
 are the two consumers. There are no profiles, rule modules or provenance
 records, and no batched or learned paths.
 

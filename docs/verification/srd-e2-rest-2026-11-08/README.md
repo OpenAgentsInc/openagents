@@ -36,9 +36,9 @@ coax/bin/coax mutate aethyr/rules/srd/short-rest-checks.coax --library --unit ae
 coax/bin/coax test aethyr/session/character-checkpoint.coax                 # 81 passed
 coax/bin/coax mutate aethyr/session/character-checkpoint.coax --root-only   # 248 killed, 0 survived
 API_TESTS_ONLY=checkpoint2_checks.coax coax/web/api/test.sh                 # 26 checks incl. 4 resume3, real scratch Postgres with 0136
-coax/bin/coax test apps/openagents-web/everglade2.coax --only rest          # 57 passed (and 'Everglade II' 11, 'ticket' 3)
+coax/bin/coax test apps/metaverse-web/everglade2.coax --only rest          # 57 passed (and 'Everglade II' 11, 'ticket' 3)
 coax/web/tool.sh tools-check
-coax/web/wasm.sh apps/openagents-web/everglade2.coax ...                    # 641,847 bytes, under the unchanged 660,000 budget
+coax/web/wasm.sh apps/metaverse-web/everglade2.coax ...                    # 641,847 bytes, under the unchanged 660,000 budget
 ```
 
 Real sockets: `coax/web/tool.sh coax/web/room/e2-restart-check.coax --rest`

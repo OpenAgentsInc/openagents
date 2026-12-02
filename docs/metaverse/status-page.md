@@ -38,10 +38,10 @@ so.
 
 | File | Role |
 | --- | --- |
-| `apps/openagents-web/status.coax` | The page: reads the three texts, lays out and draws. Loads `newland.coax` for the Grid, text, frames and buttons |
-| `apps/openagents-web/status-face.c` | The Wasm exports. Scalars only |
+| `apps/metaverse-web/status.coax` | The page: reads the three texts, lays out and draws. Loads `newland.coax` for the Grid, text, frames and buttons |
+| `apps/metaverse-web/status-face.c` | The Wasm exports. Scalars only |
 | `coax/web/status-data.coax` | A Coax tool that writes the snapshot into `status/index.html` and `status/index.md`. `build.sh` runs it on a release build |
-| `apps/openagents-web/status/index.html` | The page shell. `data-text` holds the snapshot, `data-lines` names GitHub's commit list (message 61) and the API's service health (message 62), `data-wgsl` names the homepage's shader |
+| `apps/metaverse-web/status/index.html` | The page shell. `data-text` holds the snapshot, `data-lines` names GitHub's commit list (message 61) and the API's service health (message 62), `data-wgsl` names the homepage's shader |
 
 The host delivers `data-text` as message 2 and each `KIND:URL` in
 `data-lines` (separated by spaces) as the message it names. Message 62 is
@@ -50,7 +50,7 @@ days": the three service levels and the open alerts
 ([service levels](../deployment/service-levels.md)).
 
 ```sh
-coax/bin/coax test apps/openagents-web/status.coax      # the page's checks
+coax/bin/coax test apps/metaverse-web/status.coax      # the page's checks
 coax/bin/coax test coax/web/status-data.coax            # the tool's checks
 coax/web/tool.sh coax/web/status-data.coax --write      # rewrite the snapshot
 ```

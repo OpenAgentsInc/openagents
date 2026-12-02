@@ -41,11 +41,11 @@ output directory and the original cache above. In the prepared root run:
 
 ```
 COAX=ORIGINAL_CACHE/coax COAX_JOBS=1 COAX_CHECK_JOBS=1 COAXIAL_RENDER=1 \
-  coax/web/wasm.sh apps/openagents-web/everglade5e.coax \
-  apps/openagents-web/everglade5e-face.c OUTPUT/everglade5e.wasm \
-  apps/openagents-web/everglade-step.coax verse/grid.coax \
+  coax/web/wasm.sh apps/metaverse-web/everglade5e.coax \
+  apps/metaverse-web/everglade5e-face.c OUTPUT/everglade5e.wasm \
+  apps/metaverse-web/everglade-step.coax verse/grid.coax \
   verse/everglade/river.coax verse/everglade/guard-guide-policy.coax \
-  apps/openagents-web/everglade5e-rules.coax
+  apps/metaverse-web/everglade5e-rules.coax
 ```
 
 This used six exact cache hits and completed in 11.83 seconds. Generated C/H

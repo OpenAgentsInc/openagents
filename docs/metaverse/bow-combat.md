@@ -274,7 +274,7 @@ Three realms use these modules:
   file, `everglade/zone-bow.coax` (`xc_bow_*`): a zone's ground and walls, its
   monsters as bodies, and the SRD Longbow attack. Each realm's module holds an
   Everglade zone (`everglade/zone.coax`), which loads it.
-- **The Archery Range** (`apps/openagents-web/archery-range.coax`, a module of
+- **The Archery Range** (`apps/metaverse-web/archery-range.coax`, a module of
   its own): it adds no bow code, only its targets, its colliders and its tally.
 - **Everglade II** (`everglade/client/mouse.coax`): its own mouse
   buttons, and the room resolves the arrow. The draw's frame, what the body
@@ -285,7 +285,7 @@ Check them:
 ```sh
 coax/bin/coax test metaverse-engine/action/archery.coax --library
 coax/bin/coax test everglade/longbow.coax --library
-COAX_NATIVE_CHECKS=1 coax/bin/coax test apps/openagents-web/old/experimental/fivelab.coax --only "experimental combat"
-COAX_NATIVE_CHECKS=1 coax/bin/coax test apps/openagents-web/archery-range.coax --only "archery range"
+COAX_NATIVE_CHECKS=1 coax/bin/coax test apps/metaverse-web/old/experimental/fivelab.coax --only "experimental combat"
+COAX_NATIVE_CHECKS=1 coax/bin/coax test apps/metaverse-web/archery-range.coax --only "archery range"
 coax/remote/remote.sh run -- coax/bin/coax test --library everglade/client/client.coax --only "e2 mouse"
 ```

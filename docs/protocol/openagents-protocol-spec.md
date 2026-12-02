@@ -1614,7 +1614,7 @@ Supported descriptor ingestion is implemented; full protobuf language support
 is not claimed. Signed JSON/JWS parsing, cryptographic verification,
 encryption, domain validation and live admission are separate runtime gates.
 The [Coax Nostr plan](../../coax/nostr.md) and its
-[task seed](../../apps/openagents-web/project/coax/work/nostr.json) sequence
+[task seed](../../apps/metaverse-web/project/coax/work/nostr.json) sequence
 those consumers. A mirrored NIP, a generated codec, a verified event and an
 authorized operation are four different levels of support.
 

@@ -51,7 +51,7 @@ chapter.
 A chapter whose status is *Unimplemented: design draft* is written ahead of
 its code. Its first line under the title is a quoted
 `**Status: unimplemented — design draft.**` marker. It says what exists today
-(the private copies in `metaverse/` and `apps/openagents-web/` that the chapter
+(the private copies in `metaverse/` and `apps/metaverse-web/` that the chapter
 replaces), the method and design, what it builds in `metaverse-engine/`, its acceptance
 checks and oracles, and its dependencies. It has no source-linked listings or
 examples; sketches in it are illustrative only.

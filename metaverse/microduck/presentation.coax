@@ -114,7 +114,7 @@ mdf_angles :: (a:[]RigidAssembly,f:MdFilmFrame,out:[]f32)->bool {
 // The lift that keeps the lowest presented foot on its stand plane: the
 // foot parts' (joints 4 and 13) rest floor less their lowest posed corner.
 // A visual ground anchor, not contact, balance or dynamics. Shared by the
-// film and the edit-bay crowd (apps/openagents-web/microduck-bay.coax).
+// film and the edit-bay crowd (apps/metaverse-web/microduck-bay.coax).
 mdf_ground :: (a:[]RigidAssembly,pose:[]AssemblyPose)->f32 {
  rest:=1000.0f32;lowest:=1000.0f32;
  for part:0..<a[0].parts {p:=a[0].part[part];if p.joint!=4 && p.joint!=13 {continue;}rest=am_lo(rest,p.low.y);

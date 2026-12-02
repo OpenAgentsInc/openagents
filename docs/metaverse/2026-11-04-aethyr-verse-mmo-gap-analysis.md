@@ -239,7 +239,7 @@ throttle. A second realm adopting the shared path is the reuse proof.
 [The interest module](../../coax/web/room/room-interest.coax) supplies hashed
 spatial cells, separate entry/exit radii, owner lists, block/reveal rules,
 priority and health-only party hooks. At this snapshot,
-[`wire_seat_frame`](../../apps/openagents-web/everglade-wire.coax) still scans
+[`wire_seat_frame`](../../apps/metaverse-web/everglade-wire.coax) still scans
 `WIRE_SLOTS` for each seat using `q == me || all || distance <= view`.
 [`eg_send`](../../coax/web/room/room-everglade.coax) does not call `im_pick`.
 Module comments describing intended integration should not be read as
@@ -578,7 +578,7 @@ extensions. Tracking: #12746, #12610 and new shared-contract scope.**
 
 The core engine and product implementation have different maturity.
 `metaverse-engine/net/` is absent at this snapshot; wire state and the room simulation
-live under `apps/openagents-web/` and `coax/web/room/`. That placement is
+live under `apps/metaverse-web/` and `coax/web/room/`. That placement is
 reasonable while proving one game, but a reusable engine needs explicit
 extension points for commands, world stepping, replicated fields,
 visibility, persistence and policy.

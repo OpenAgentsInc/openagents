@@ -21,8 +21,8 @@ tool_main :: ()->int #export_c #effects(all) {
  rows:[6]int;passed:=true;words:=0;over:=0;nonfinite:=0;
  for id:0..<153 {
   name_bytes:[128]u8;url_bytes:[512]u8;nn:=hao_text(id,0,name_bytes[..]);un:=hao_text(id,1,url_bytes[..]);if nn<1||un<1 {return 1;}asset_name:=cast(string)name_bytes[0..<nn];frames:=hao_asset(id,0);asset_channels:=hao_asset(id,1);canonical:=hao_asset(id,2)==1;
-  jo_start(f[..],filename[..]);jo_put(f[..],"apps/openagents-web");jo_put(f[..],cast(string)url_bytes[0..<un]);n:=fs_read(fs_join(root,jo_text(f[..]),paths[0][..]),source[..]);if n<1 {return 1;}
-  pn:=0;if canonical {un=hao_text(id,2,url_bytes[..]);if un<1 {return 1;}jo_start(f[..],filename[..]);jo_put(f[..],"apps/openagents-web");jo_put(f[..],cast(string)url_bytes[0..<un]);pn=fs_read(fs_join(root,jo_text(f[..]),paths[0][..]),companion[..]);if pn<1 {return 1;}}
+  jo_start(f[..],filename[..]);jo_put(f[..],"apps/metaverse-web");jo_put(f[..],cast(string)url_bytes[0..<un]);n:=fs_read(fs_join(root,jo_text(f[..]),paths[0][..]),source[..]);if n<1 {return 1;}
+  pn:=0;if canonical {un=hao_text(id,2,url_bytes[..]);if un<1 {return 1;}jo_start(f[..],filename[..]);jo_put(f[..],"apps/metaverse-web");jo_put(f[..],cast(string)url_bytes[0..<un]);pn=fs_read(fs_join(root,jo_text(f[..]),paths[0][..]),companion[..]);if pn<1 {return 1;}}
   jo_start(f[..],filename[..]);jo_put(f[..],asset_name);jo_put(f[..],".f32");name:=jo_text(f[..]);en:=fs_read(fs_join(args_at(a[..],1),name,paths[1][..]),expected[..]);if en<0 {en=fs_read(fs_join(args_at(a[..],2),name,paths[1][..]),expected[..]);}if en!=frames*asset_channels*4 {return 1;}
   observed:=hao_decode(name_bytes[0..<nn],source[0..<n],companion[0..<pn]);an:=hao_copy(actual[..]);channels:=hao_info(0);sdk:=hao_info(1);apc:=hao_info(4);reads:=hao_info(2);retained:=hao_info(7);
   rows[0]+=1;rows[1]+=ifx apc>0 then 1 else 0;rows[2]+=sdk;
@@ -36,8 +36,8 @@ tool_main :: ()->int #export_c #effects(all) {
  }
  jo_end(o[..]);refusal:[28]int;
  for i:0..<7 {
-  key:=ifx i<4 then "fire-hit-e2" else "fire-cast-e2";jo_start(f[..],filename[..]);jo_put(f[..],"apps/openagents-web/realms/everglade/sfx/");jo_put(f[..],key);jo_put(f[..],".ogg");n:=fs_read(fs_join(root,jo_text(f[..]),paths[0][..]),source[..]);if n<1 {return 1;}
-  pn:=0;if i<4 {pn=fs_read(fs_join(root,"apps/openagents-web/realms/everglade/pcm-v1/fire-hit-e2.apc",paths[0][..]),companion[..]);if pn<1 {return 1;}}
+  key:=ifx i<4 then "fire-hit-e2" else "fire-cast-e2";jo_start(f[..],filename[..]);jo_put(f[..],"apps/metaverse-web/realms/everglade/sfx/");jo_put(f[..],key);jo_put(f[..],".ogg");n:=fs_read(fs_join(root,jo_text(f[..]),paths[0][..]),source[..]);if n<1 {return 1;}
+  pn:=0;if i<4 {pn=fs_read(fs_join(root,"apps/metaverse-web/realms/everglade/pcm-v1/fire-hit-e2.apc",paths[0][..]),companion[..]);if pn<1 {return 1;}}
   if i==0 {pn=0;}if i==1 {companion[pn-1]^=1;}if i==2 {source[n-1]^=1;}if i==5 {key="unlisted-safe";}if i==6 {hao_budget(true);}
   name_bytes:[128]u8;for byte,j:key {name_bytes[j]=byte;}refusal[i*4]=hao_decode(name_bytes[0..<key.count],source[0..<n],companion[0..<pn]);refusal[i*4+1]=hao_info(1);refusal[i*4+2]=ifx hao_info(4)>0 then 1 else 0;hao_release();if i==6 {hao_budget(false);}refusal[i*4+3]=hao_info(7);
  }

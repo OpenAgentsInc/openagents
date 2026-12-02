@@ -59,10 +59,10 @@ Commands:
 ```sh
 coax/bin/coax test aethyr/rules/srd/prone-checks.coax --library
 coax/bin/coax mutate aethyr/rules/srd/prone-checks.coax --library --unit aethyr/rules/srd/prone-movement.coax --jobs 4
-coax/bin/coax test apps/openagents-web/fivebar-test.coax --library
+coax/bin/coax test apps/metaverse-web/fivebar-test.coax --library
 coax/bin/coax test aethyr/rules/srd/cast-target-checks.coax --library
-coax/bin/coax test apps/openagents-web/fivelab.coax --library --only 'experimental combat'
-coax/bin/coax test apps/openagents-web/everglade5e-room-rules.coax --library --only 'Cult Priests'
+coax/bin/coax test apps/metaverse-web/fivelab.coax --library --only 'experimental combat'
+coax/bin/coax test apps/metaverse-web/everglade5e-room-rules.coax --library --only 'Cult Priests'
 coax/web/tool.sh aethyr/rules/srd/compliance-check.coax
 coax/web/tool.sh tools-check
 ```

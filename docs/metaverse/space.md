@@ -88,4 +88,4 @@ cursor; stars are sparse and the Sun's light falls away.
    with the Sun's pixel and radius from the camera (bring a far-off Sun
    within a million pixels along its direction, its radius scaled alike).
 
-Belt 2200 (`apps/openagents-web/belt.coax`) is the worked example.
+Belt 2200 (`apps/metaverse-web/belt.coax`) is the worked example.

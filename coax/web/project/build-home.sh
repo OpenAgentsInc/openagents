@@ -21,18 +21,18 @@ grid_stack_bytes=4194304
 work="$(mktemp -d)";trap 'rm -rf "$work"' EXIT
 # Each unit below is its own C library: an #export_c procedure two of them load would be
 # defined twice at the link (#12661). wasm-size names the symbol and both units first.
-browser_unit=coax/web/project/landing-browser.coax; [[ "$render" != 1 ]] || browser_unit=apps/openagents-web/carriers/landing-browser.coax
-(cd "$repo" && "$repo/coax/web/tool.sh" wasm-size exports apps/openagents-web/newland.coax "$browser_unit" \
+browser_unit=coax/web/project/landing-browser.coax; [[ "$render" != 1 ]] || browser_unit=apps/metaverse-web/carriers/landing-browser.coax
+(cd "$repo" && "$repo/coax/web/tool.sh" wasm-size exports apps/metaverse-web/newland.coax "$browser_unit" \
   coax/web/project/landing-fold.coax metaverse/gridwalk.coax) || { echo "build-home.sh: the same #export_c symbol in two units" >&2; exit 1; }
 # The units' C side by side, then every object side by side (#13154): one after another
 # they took the sum of four compiles, and the homepage is the last module a release waits for.
 objects=(); units=(); jobs=()
 all() { local pid; for pid in "$@"; do wait "$pid"; done; }
 for unit in newland landing-browser landing-fold; do
-  directory=coax/web/project; [[ "$unit" != newland ]] || directory=apps/openagents-web
+  directory=coax/web/project; [[ "$unit" != newland ]] || directory=apps/metaverse-web
   # By repo-relative path, so the module's bytes don't depend on the checkout (wasm.sh).
   source_unit="$directory/$unit.coax"
-  if [[ "$render" == 1 && "$unit" == landing-browser ]]; then source_unit=apps/openagents-web/carriers/landing-browser.coax; fi
+  if [[ "$render" == 1 && "$unit" == landing-browser ]]; then source_unit=apps/metaverse-web/carriers/landing-browser.coax; fi
   (cd "$repo" && "$coax_driver" c "$source_unit" --library --header "$work/$unit.h" ${run_steps[@]+"${run_steps[@]}"}) > "$work/$unit.c" & jobs+=($!)
   units+=("$unit")
 done
@@ -57,7 +57,7 @@ for unit in "${units[@]}"; do
   objects+=("$work/$unit.o")
 done
 for unit in newland landing-reader landing-fold landing-cache; do
-  directory="$here"; [[ "$unit" != newland ]] || directory="$repo/apps/openagents-web"
+  directory="$here"; [[ "$unit" != newland ]] || directory="$repo/apps/metaverse-web"
   face="$directory/$unit-face.c"
   "$COAXIAL_CLANG" --target=wasm32-wasip1 --sysroot="$COAXIAL_SYSROOT" -resource-dir="$COAXIAL_RESOURCES" -std=c11 "${level[@]}" -I"$work" -I"$directory" -c "$face" -o "$work/$unit-face.o" & jobs+=($!)
   objects+=("$work/$unit-face.o")
@@ -68,7 +68,7 @@ if [[ "$render" == 1 ]]; then
 fi
 all "${jobs[@]}"
 "$COAXIAL_CLANG" --target=wasm32-wasip1 --sysroot="$COAXIAL_SYSROOT" -resource-dir="$COAXIAL_RESOURCES" ${link_level[@]+"${link_level[@]}"} -mexec-model=reactor "${objects[@]}" -Wl,--import-memory,--max-memory=67108864,-z,stack-size="$grid_stack_bytes",--export=__heap_base,--gc-sections,--strip-debug -o "$work/reader.wasm"
-# A release: wasm-opt -O2, then its size budget (apps/openagents-web/wasm-budgets.txt,
+# A release: wasm-opt -O2, then its size budget (apps/metaverse-web/wasm-budgets.txt,
 # as wasm.sh checks each module's).
 if [[ "${COAXIAL_MODE:-release}" != dev ]]; then
   wasm_opt="${COAXIAL_WASM_OPT:-$(command -v wasm-opt || true)}"
@@ -81,7 +81,7 @@ if [[ "${COAXIAL_MODE:-release}" != dev ]]; then
   else
     echo "build-home.sh: no wasm-opt (brew install binaryen, or set COAXIAL_WASM_OPT): $(basename "$out") is larger" >&2
   fi
-  (cd "$repo" && coax/web/tool.sh wasm-size budget apps/openagents-web/wasm-budgets.txt "$(basename "$out" .wasm)" "$work/reader.wasm") || {
+  (cd "$repo" && coax/web/tool.sh wasm-size budget apps/metaverse-web/wasm-budgets.txt "$(basename "$out" .wasm)" "$work/reader.wasm") || {
     (cd "$repo" && coax/web/tool.sh wasm-size report "$work/reader.wasm" 25) >&2 || true; exit 1; }
 fi
 mv "$work/reader.wasm" "$out"

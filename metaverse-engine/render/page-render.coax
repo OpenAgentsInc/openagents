@@ -22,7 +22,7 @@ render_page_memory :: (slug:string,app:string)->int {return render_memory_pages(
  #assert render_page_shader("5e-lab","fivelab")=="" && render_page_shader("character-creator","other")=="";
  #assert render_page_shader("character-creators","fivelab")=="";
 }
-// Bitcoin Lab's walk and its kin are modules of their own on the same scene (apps/openagents-web/
+// Bitcoin Lab's walk and its kin are modules of their own on the same scene (apps/metaverse-web/
 // bitcoin-lab-walk.coax, nostr-lab-walk.coax and coax-lab-walk.coax on metaverse/lab-walk.coax, everglade/zone.coax).
 render_page_shader :: (slug:string,app:string)->string {return ifx ((slug=="character-creator" || slug=="everglade-experimental" || slug=="druid" || slug=="dragon-lab") && app=="fivelab") || (slug=="bitcoin-lab" && app=="bitcoin-lab-walk") || (slug=="nostr-lab" && app=="nostr-lab-walk") || (slug=="coax-lab" && app=="coax-lab-walk") then "/charactercreator.wgsl" else "";}
 tool_main :: () -> int #export_c #effects(all) {

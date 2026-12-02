@@ -47,7 +47,7 @@ Everything is live as of about 18:15 Chicago on 2026-11-05 (#12936, closed):
   `f74da763f9`.
 - Room: `coax/web/room/bin/room --port 8843 --dev
   /private/tmp/claude-501/-Users-christopherdavid-work-openagents/7212f8f4-e1c3-408c-b1be-66dbf716b6be/scratchpad/ownerplay`.
-- Page: `coax/web/serve.sh apps/openagents-web --listen 127.0.0.1:8876 --api
+- Page: `coax/web/serve.sh apps/metaverse-web --listen 127.0.0.1:8876 --api
   8843 --static --cache 0`. Open http://127.0.0.1:8876/worlds/everglade.
 - Audio Lab: the same serve command on 8913, with no `--api`.
 - Agents must never use ports 8830, 8843, 8872, 8876 or 8913, and must never
@@ -59,9 +59,9 @@ To rebuild it, after an agent lands a fix the owner wants to test:
 cd /Users/christopherdavid/work/openagents-ownerroom
 git fetch -q && git checkout -q --detach origin/main
 G=/private/tmp/claude-501/-Users-christopherdavid-work-openagents/7212f8f4-e1c3-408c-b1be-66dbf716b6be/scratchpad/build-gate.sh
-$G coax/web/tool.sh coax/web/room/worker.coax apps/openagents-web/build/everglade-room.wasm   # run from the repo root
+$G coax/web/tool.sh coax/web/room/worker.coax apps/metaverse-web/build/everglade-room.wasm   # run from the repo root
 $G coax/web/room/build.sh
-cd apps/openagents-web && m=../../metaverse && $G ../../coax/web/wasm.sh everglade5e.coax everglade5e-face.c build/everglade5e.wasm everglade-step.coax $m/grid.coax $m/everglade/river.coax $m/everglade/guard-guide-policy.coax everglade5e-rules.coax
+cd apps/metaverse-web && m=../../metaverse && $G ../../coax/web/wasm.sh everglade5e.coax everglade5e-face.c build/everglade5e.wasm everglade-step.coax $m/grid.coax $m/everglade/river.coax $m/everglade/guard-guide-policy.coax everglade5e-rules.coax
 ```
 
 Then stop the room and page processes by their exact PIDs and start them

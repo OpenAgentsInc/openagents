@@ -199,7 +199,7 @@
         "cpu"
       ],
       "adopted_by": [
-        "apps/openagents-web/project-names.coax",
+        "apps/metaverse-web/project-names.coax",
         "psionic/lib/pylon/run.coax"
       ]
     },
@@ -226,7 +226,7 @@
         "cpu"
       ],
       "adopted_by": [
-        "apps/openagents-web/project-fold.coax",
+        "apps/metaverse-web/project-fold.coax",
         "psionic/lib/model-io/reader.coax",
         "psionic/lib/pylon/selfcheck.coax"
       ]
@@ -1049,7 +1049,7 @@
         "cpu"
       ],
       "adopted_by": [
-        "apps/openagents-web/project-fold.coax"
+        "apps/metaverse-web/project-fold.coax"
       ]
     },
     {
@@ -2081,8 +2081,8 @@
         21
       ],
       "source": [
-        "apps/openagents-web/project-fold.coax",
-        "apps/openagents-web/project-live.coax",
+        "apps/metaverse-web/project-fold.coax",
+        "apps/metaverse-web/project-live.coax",
         "coax/web/project/landing-fold.coax",
         "nostr/examples/projects.coax",
         "nostr/examples/checks/projects.coax"
@@ -2094,7 +2094,7 @@
       "adopted_by": [
         "apps/openagents-cli/project-landing.coax",
         "apps/openagents-cli/project.coax",
-        "apps/openagents-web/project.coax"
+        "apps/metaverse-web/project.coax"
       ]
     },
     {
@@ -2109,7 +2109,7 @@
       ],
       "source": [
         "apps/openagents-cli/account_rules.coax",
-        "apps/openagents-web/nip/nip01-verify.coax",
+        "apps/metaverse-web/nip/nip01-verify.coax",
         "coax/lib/nostr/nip06.coax",
         "coax/lib/nostr/nip98_sign.coax",
         "coax/web/api/agent-policy.coax",

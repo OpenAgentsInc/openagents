@@ -161,7 +161,7 @@ size.
 
 SLAB runs the engine's graphics governor
 (`metaverse-engine/core/quality.coax` through `quality-page.coax`), wired in
-`apps/openagents-web/slab-quality.coax`. In Automatic, when the frames' long
+`apps/metaverse-web/slab-quality.coax`. In Automatic, when the frames' long
 average runs over 18.7 ms (about 53 frames a second) for half a second, it
 steps down the engine's ladder of twelve rungs; after five seconds on time it
 steps up one rung, and a rung that fails again waits twice as long. What
@@ -251,7 +251,7 @@ two in five in the evening, an eighth from 2 to 5 in the morning.
 ### SLAB's materials
 
 SLAB makes its materials first, in a fixed order, so the shader can name
-them: `apps/openagents-web/slab-photo-rows.coax` lists the rows, and content
+them: `apps/metaverse-web/slab-photo-rows.coax` lists the rows, and content
 sets' materials follow `SLAB_M_FIRST_FREE` (24). SLAB uses 23 rows of the 62:
 four facades for the towers, steel and the bridge decks, the poured wall
 (two rows), asphalt, pavers, plaza slabs, the promenade, kerbs, marble,
@@ -287,13 +287,13 @@ corrugated sheet and the stacks' concrete.
 ## Add things to SLAB
 
 SLAB's platform comes from its plan (`metaverse/slab-plan.coax`).
-`apps/openagents-web/slab-photoreal.coax` turns each plan record into
+`apps/metaverse-web/slab-photoreal.coax` turns each plan record into
 placed parts. Everything else that stands on the platform is a *content
 set*: windows and railings, people, vehicles, ships, lights, the
 construction view's objects.
 
 A content set is one new file. It joins the world in
-`apps/openagents-web/slab-content.coax`, in three calls:
+`apps/metaverse-web/slab-content.coax`, in three calls:
 
 ```
 slab_content_make(ph, pen)     // once: make parts and materials
@@ -303,7 +303,7 @@ slab_content_move(ph, l, w)    // every frame: place what moves
 
 To add a set:
 
-1. Write your file, for example `apps/openagents-web/slab-lamps.coax`.
+1. Write your file, for example `apps/metaverse-web/slab-lamps.coax`.
 2. In `slab-content.coax`, `#load` it, give `SlabContent` a field for what
    your set keeps, and call your three procedures from the three above.
 
@@ -426,7 +426,7 @@ Limits: 16,384 records in all (`PHOTO_RECORDS`).
 
 ### The detail set
 
-`apps/openagents-web/slab-content-city.coax` places SLAB's built detail
+`apps/metaverse-web/slab-content-city.coax` places SLAB's built detail
 from the engine's street and works kits (`metaverse-engine/arch/city.coax`,
 `works.coax`). Every piece follows a rule over the plan's records as they
 are this rebuild, so a resized hull keeps its detail. It reads the deck's
@@ -451,7 +451,7 @@ and each post calls `night_post` for its light.
 
 ### The gardens
 
-`apps/openagents-web/slab-content-green.coax` plants the plan's garden
+`apps/metaverse-web/slab-content-green.coax` plants the plan's garden
 records and fills the water:
 
 | Rule | What it places |
@@ -462,7 +462,7 @@ records and fills the water:
 
 ### The night set
 
-`apps/openagents-web/slab-content-night.coax` lights the platform by rule
+`apps/metaverse-web/slab-content-night.coax` lights the platform by rule
 over the plan:
 
 | Rule | What it places |
@@ -480,7 +480,7 @@ its own posts on a 25 m grid of the open deck instead.
 
 ### The construction view
 
-`apps/openagents-web/slab-build-draw.coax` is the content set of SLAB's
+`apps/metaverse-web/slab-build-draw.coax` is the content set of SLAB's
 build view (`?view=build`). It draws every body of the build simulation's
 view of the day (`metaverse/slab-build-view.coax`) as moving records, with
 `pr_free` so they stand in the world's frame, not the hull's: the yard's
@@ -527,7 +527,7 @@ A timetable is a function of the time alone: every visitor sees the same
 mover in the same place, and a picture at a fixed time is repeatable.
 Movers do not see each other, so space them in time.
 
-SLAB's set is `apps/openagents-web/slab-content-life.coax` (issue #13687).
+SLAB's set is `apps/metaverse-web/slab-content-life.coax` (issue #13687).
 Its routes come from the plan's records by rule, on each rebuild: two
 promenade loops inside the parapet, sidewalk runs down every street where
 the deck is clear for 60 m or more, street loops that stop at every
@@ -564,8 +564,8 @@ float holds the roll. The shader leans its normal with it.
 ### Check it
 
 ```
-coax/bin/coax test apps/openagents-web/slab.coax --only "photoreal"
-coax/remote/remote.sh run -- coax/web/wasm.sh apps/openagents-web/slab.coax apps/openagents-web/slab-face.c apps/openagents-web/build/slab.wasm
+coax/bin/coax test apps/metaverse-web/slab.coax --only "photoreal"
+coax/remote/remote.sh run -- coax/web/wasm.sh apps/metaverse-web/slab.coax apps/metaverse-web/slab-face.c apps/metaverse-web/build/slab.wasm
 coax/web/tool.sh shot "http://127.0.0.1:PORT/worlds/slab?t=20&hud=0" out.png 1440x900 4000
 ```
 
@@ -588,11 +588,11 @@ Two build traps:
 - **A black page with no error is a stale frame plan.** SLAB draws its
   meshes and then its sea in one pass, which the host's frame plan has
   known since November 18 (commit 08dd0c5f85). A worktree whose
-  `apps/openagents-web/build/frame-plan.wasm` is older draws SLAB black.
+  `apps/metaverse-web/build/frame-plan.wasm` is older draws SLAB black.
   Rebuild it:
 
   ```
-  coax/remote/remote.sh run -- coax/web/wasm.sh metaverse-engine/host/frame-plan-carrier.coax coax/web/frame-plan-face.c apps/openagents-web/build/frame-plan.wasm
+  coax/remote/remote.sh run -- coax/web/wasm.sh metaverse-engine/host/frame-plan-carrier.coax coax/web/frame-plan-face.c apps/metaverse-web/build/frame-plan.wasm
   ```
 
 ## What SLAB keeps traced
@@ -618,7 +618,7 @@ Two build traps:
 ## What the water reads
 
 In photoreal the sea's surface is lit and shown as the meshes are. Its
-optics (`apps/openagents-web/gpu/slab-sea.coax`) read the frame's sun and
+optics (`apps/metaverse-web/gpu/slab-sea.coax`) read the frame's sun and
 sky in light's own scale and leave through the frame's film:
 
 | The sea's call | In photoreal it answers with |
@@ -645,7 +645,7 @@ pale ground in the air, and opens up most of the way (the 0.7 of
 `PR_ADAPT`), so the hull's bottom, the pipes and the lines read at 45 m.
 An eye above the water (the section's slot) keeps the air's exposure: the
 slot is the sea round it, seen into. Elsewhere `slab_sky`, `slab_haze` and
-`slab_grade` (`apps/openagents-web/gpu/slab.coax`) answer with the
+`slab_grade` (`apps/metaverse-web/gpu/slab.coax`) answer with the
 physical sky, air and film, and the uniforms `P_SUNCOL`, `P_ZENITH` and
 `P_HORIZON` hold the sun's and the sky's colours through the same film. The
 painted golden grade (`P_SUNHULL + 3`) is 0.
@@ -661,7 +661,7 @@ grey; a storm or a hurricane is dim, with no lit faces and soft shadow.
 Nothing corrects the frame afterwards.
 
 Anything else that wants light's own scale reads the frame's block at
-`SLAB_PHOTO` (`apps/openagents-web/gpu/slab-photoreal.coax`):
+`SLAB_PHOTO` (`apps/metaverse-web/gpu/slab-photoreal.coax`):
 
 | Call | Answers |
 | --- | --- |
@@ -689,7 +689,7 @@ draws the screen from them, the depth buffer and the bloom.
   passes (`coaxial_bloom_passes_v1` in `slab-face.c` answers 0), and its
   `slab_bloom_fs` only copies its source.
 - Bind the post pass's six textures in group 1 (`post_light` to
-  `post_lin`, `apps/openagents-web/gpu/slab.bindings`).
+  `post_lin`, `apps/metaverse-web/gpu/slab.bindings`).
 
 `/worlds/slab?contact=0` leaves contact out, to compare it and to cost it.
 On a laptop's GPU (Apple M-series, headless, the machine under heavy load)
@@ -703,11 +703,11 @@ A realm that wants the style without SLAB's files:
 1. In its shaders, load `photoreal.coax` and write `scene_vs`, `scene_fs`,
    `shadow_vs` and `shadow_fs` over `pr_stand`, `pr_surface`, `pr_shadow`,
    `pr_field`, `pr_environment`, `pr_lit`, `pr_air` and `pr_out`
-   (`apps/openagents-web/gpu/slab-photoreal.coax` is the example). Call
+   (`apps/metaverse-web/gpu/slab-photoreal.coax` is the example). Call
    `pr_surface` first in the fragment shader: it takes screen derivatives.
 2. Bind the uniforms, then four stores in group 1 (the vertices, the
    records, the materials, the sky field), then the shadow map and its
-   sampler in group 2 (`apps/openagents-web/gpu/slab.bindings`). Don't name
+   sampler in group 2 (`apps/metaverse-web/gpu/slab.bindings`). Don't name
    a store `mesh` or `frame`: the host gives those names an older layout.
 3. Keep `PR_FLOATS` floats for the frame's block anywhere in its uniforms.
    Each frame call `pr_frame_view`, `pr_frame_pose` (or `pr_frame_no_pose`),
@@ -716,7 +716,7 @@ A realm that wants the style without SLAB's files:
 4. For contact, add the post pass ([Contact](#contact)).
 5. Build its list with `pr_list`, `pr_part`, `pr_list_count`,
    `pr_list_fill` and `pr_list_draws`, and export the draws and stores from
-   its face (`apps/openagents-web/slab-face.c`).
+   its face (`apps/metaverse-web/slab-face.c`).
 
 The CPU side can't load the shader modules (their vector types collide with
 a page's own). So the frame writer carries the sky and film in scalars, and

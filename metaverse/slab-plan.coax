@@ -1,6 +1,6 @@
 // SLAB's platform plan as data (docs/research/ocean/slab-world-spec.md, sections 3.1 and 7):
 // the `prime` monolith's hull and the masses on its deck, as simple solids the SLAB Simulation
-// realm (apps/openagents-web/slab.coax) packs into its uniforms and slab.wgsl traces. Units are
+// realm (apps/metaverse-web/slab.coax) packs into its uniforms and slab.wgsl traces. Units are
 // metres; +Y is up; the origin is the platform's centre at the calm waterline; +X runs along the
 // length toward the bow (east), +Z north. The layout follows the concept image (slab.jpeg):
 // industry and its smoking stacks at the west end, a dense tower cluster in the middle, and at the

@@ -353,7 +353,7 @@
         },
         {
           "path": "docs/metaverse/native-gpu.md",
-          "sha256": "376e1d7ace1bec3dd4e80dd7dd3128d6ab042f28d8d4c7fd460fa359526f6be6"
+          "sha256": "84d901558bcc1f63bd3a68410ca8c905a3aa54354de23b2ee6efda20dfa98b1f"
         },
         {
           "path": "coax/QUANTITIES.md",
@@ -401,7 +401,7 @@
         },
         {
           "path": "coax/tests/spatial/spacecam-qualification.json",
-          "sha256": "433ffa1fa0aeae355ce981ff39404991da01d34f9bdad329e48410dbde873141"
+          "sha256": "486a1506806bb7485d028999b30be2c45cb2d9355a643fad177874afa34af9d7"
         },
         {
           "path": "coax/tests/spatial/interop-qualification.json",
@@ -443,7 +443,7 @@
       "id": "coax.wgsl.current",
       "document": "coax/book/ch17-gpu.md",
       "scope": "Bounded direct WGSL graphics emission and the named Everglade source consumer; planned shader syntax, general layouts and Psionic browser compute remain separate. Reviewed after #12867: `coax metal --vertex/--fragment` adds a separate Metal graphics writer over the same checked tree; the WGSL path and its refusals are unchanged. Reviewed for #12949: caf5c6c80b adds scoped Mac host acceptance without widening compute qualification; 199402193d removes only a worker-notice workaround from the unchanged spatial oracle. Reviewed for #13134: 6adbb76c82 adds bounded `coax wgsl --computes` entries with `atomic` storage bindings for the engine's GPU cluster cull (metaverse-engine/render/geometry/cull.coax); Psionic browser compute remains separate. cdf2eedd13 adds checks only; 4c7669373d and c50fcbbf15 change Everglade's bindings for one zone and sun-shadow atlas tiles. Reviewed for #13516: target.browser is renamed \"Coax Native Web browser path\" and its meaning names the browser's DOM for text surfaces; no compute, layout or target qualification changes. Reviewed for #13451: `coax wgsl` adds typed uniform blocks (`uniform` with no count for a []STRUCT of vec4s and f32s in fours, read at u[0]); Metal and SPIR-V gain checks only, and no page uses the form yet. Reviewed again for #13451: a typed block may nest typed blocks and fixed arrays of vec4s or of blocks at 16-byte offsets (Metal and SPIR-V gain checks only), and Everglade II's shaders read their uniforms as one (E2U). Reviewed for #13541/#13551: dba31bf6e7 moves EnvBlock's file to metaverse-engine/render/shade/env-block.coax in native-gpu.md; a path change only, no compute qualification. Reviewed for #13539/#13561/#13569: e16e4a8fce makes `coax wgsl` copy a parameter the body only reads into a let rather than a variable (NVIDIA pipeline build time); emitted graphics code only, no compute qualification. 4b10cf1e74 drops the removed Nights from native-gpu.md's list of glade_frame readers; no capability change. Reviewed for #13653: 3c833c3088 lets `coax wgsl --strip` take a comma list of prefixes (the first that fits); entry naming only, no compute, layout or target qualification change.",
-      "text_sha256": "4a593a91eb143f061fb948f11119f1e6f62a1e1629db334786aeb190920e94eb",
+      "text_sha256": "26cb4e15d443e7465e3ad02f44e11a379f8f2a3c1c7934e2f08075fa8ff3254d",
       "features": [
         {
           "id": "target.browser",
@@ -461,22 +461,22 @@
         },
         {
           "path": "docs/metaverse/native-gpu.md",
-          "sha256": "376e1d7ace1bec3dd4e80dd7dd3128d6ab042f28d8d4c7fd460fa359526f6be6"
+          "sha256": "84d901558bcc1f63bd3a68410ca8c905a3aa54354de23b2ee6efda20dfa98b1f"
         },
         {
-          "path": "apps/openagents-web/gpu/everglade-v1/gpu.module",
-          "sha256": "478119a40ece1399f0358a406adafd8d4bd142fc08c35e4c9c4bc115bf173be3"
+          "path": "apps/metaverse-web/gpu/everglade-v1/gpu.module",
+          "sha256": "d0b0bbfa8c48f3d08ace4bed4fbd75f60be3398505391852e9f6af34625035c8"
         },
         {
-          "path": "apps/openagents-web/gpu/everglade-v1/gpu.bindings",
-          "sha256": "38c6760b6b3b2ed57ff5314ac22d72615cb6f24e490da893ea67e749490670a4"
+          "path": "apps/metaverse-web/gpu/everglade-v1/gpu.bindings",
+          "sha256": "c6a4e2b2e4c50a8d97d06d6a29f32443a480945742e34f91815df8574831634d"
         },
         {
-          "path": "apps/openagents-web/gpu/everglade-v1/gpu-fx.module",
-          "sha256": "eadad4d703d6b3d3cbdb37e45714aa5088890914c389904d2305bfb4b3ef5357"
+          "path": "apps/metaverse-web/gpu/everglade-v1/gpu-fx.module",
+          "sha256": "ed161921e97ed28fc77a699e998e876ed0a9351fee48467c986f007cff93ab72"
         },
         {
-          "path": "apps/openagents-web/gpu/everglade-v1/gpu-fx.bindings",
+          "path": "apps/metaverse-web/gpu/everglade-v1/gpu-fx.bindings",
           "sha256": "97fb7e15731691b2ef4a6c72328a25c57b7ae9b2fb7f75a25ebf8e53134b7b08"
         }
       ]

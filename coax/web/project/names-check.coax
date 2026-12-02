@@ -1,9 +1,9 @@
-// The project page's NIP-19 names (apps/openagents-web/project-names.coax)
+// The project page's NIP-19 names (apps/metaverse-web/project-names.coax)
 // against nostr-tools' encoder for every key, event and coordinate in the
 // captured relay transcript: coax_relay_names.coax holds nostr-tools' answers,
 // frozen when the TypeScript nip19.test.ts was removed.
 //   coax test coax/web/project/names-check.coax --library
-#load "../../../apps/openagents-web/project-names.coax";
+#load "../../../apps/metaverse-web/project-names.coax";
 #load "../../lib/nostr/fixtures/coax_relay_names.coax";
 
 // The k-th tab-separated field of line, or "".

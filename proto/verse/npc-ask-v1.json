@@ -105,7 +105,7 @@
     },
     {
       "name": "Haunted House: Mortimer, what players taught him as the scene, no visit",
-      "source": "apps/openagents-web/realm.coax realm_npc_body (its #test)",
+      "source": "apps/metaverse-web/realm.coax realm_npc_body (its #test)",
       "values": {
         "npc": "mortimer",
         "world": "haunted-house",
@@ -127,7 +127,7 @@
     },
     {
       "name": "Haunted House: Agatha, nothing taught, no history",
-      "source": "apps/openagents-web/realm.coax realm_npc_body (its #test)",
+      "source": "apps/metaverse-web/realm.coax realm_npc_body (its #test)",
       "values": {
         "npc": "agatha",
         "world": "haunted-house",
@@ -139,7 +139,7 @@
     },
     {
       "name": "A made realm: Old Mott, what the page lays out and how to play as the scene",
-      "source": "apps/openagents-web/myrealm.coax talk_body (written by the page, 2026-11-12; before E4 its scene's closing quote was escaped, so the body was not JSON)",
+      "source": "apps/metaverse-web/myrealm.coax talk_body (written by the page, 2026-11-12; before E4 its scene's closing quote was escaped, so the body was not JSON)",
       "values": {
         "npc": "old-mott",
         "realm": "fixture-hollow",

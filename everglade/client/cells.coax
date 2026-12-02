@@ -28,7 +28,7 @@
 //   e2cl_loaded(c, cell, request, digest, failed)   the answer; what the controller said to it
 // In the browser the pack is paged by cell (docs/metaverse/one-world.md, "Paged by cell"): the face
 // passes whole = false and the host answers through e2cl_loaded as each cell's bytes arrive
-// (apps/openagents-web/everglade2-face.c coaxial_cell_loaded_v1, coax/web/host.js pumpCells). A host
+// (apps/metaverse-web/everglade2-face.c coaxial_cell_loaded_v1, coax/web/host.js pumpCells). A host
 // that holds the pack whole (the desktop and phone apps) passes whole = true, and the page answers
 // its own asks at once, as a room does (everglade/server/nav.coax).
 //

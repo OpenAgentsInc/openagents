@@ -26,7 +26,7 @@ import type { StrokeBatch } from "../stroke.ts"
 import { GRID_ACCENT_CYAN, GRID_MONOCHROME_WHITE } from "./grid-plane.ts"
 import { MONOLITH_FACE_SHADE } from "./monolith.ts"
 
-/** Exact plinth height constant from `apps/openagents-web/newland.coax:876`. */
+/** Exact plinth height constant from `apps/metaverse-web/newland.coax:876`. */
 export const PYLON_PLINTH_HEIGHT = 0.12
 export const PYLON_RECEIPT_START_RADIUS = 0.5
 export const PYLON_RECEIPT_END_RADIUS = 1.8
@@ -296,7 +296,7 @@ const SUBAGENT_FOOTPRINT = computeChamferFootprintXZ(0.36, 0.36, 0.1)
 
 /**
  * Canonical 3D Compute Pylon prefab implementing all 5 hardware archetypes from
- * `apps/openagents-web/newland.coax:844-1015` (`"unified"`, `"gpu"`, `"cpu"`, `"cloud"`, `"subagent"`),
+ * `apps/metaverse-web/newland.coax:844-1015` (`"unified"`, `"gpu"`, `"cpu"`, `"cloud"`, `"subagent"`),
  * exact load beam height & 5-segment dashed draining semantics, climbing data sparks (`sin(f * PI)`),
  * concentric memory/capacity plinth rings, and expanding floor receipt rings (`r = 0.5 -> 1.8`).
  */

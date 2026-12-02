@@ -112,8 +112,8 @@ GeometryScripting and GLTFExporter):
 ```sh
 '/Users/Shared/Epic Games/UE_5.8/Engine/Binaries/Mac/UnrealEditor-Cmd' PRIVATE_PROJECT/ValleyData.uproject -run=pythonscript -script=WORKTREE/aethyr/tools/valley-unreal-export.py -nullrhi -unattended -nosplash -nosound -NoAudio -NoCrashDialog -corelimit=4 -stdout
 coax/web/tool.sh aethyr/tools/valley-canyon-pack.coax SOURCE_DIR PRIVATE_PACK_DIR
-coax/web/tool.sh aethyr/tools/valley-canyon-receipt.coax apps/openagents-web/assets/valley/canyon-poses.json
-python3 aethyr/tools/valley_canyon_oracle.py SOURCE_DIR PRIVATE_PACK_DIR apps/openagents-web/assets/valley/canyon-poses.json
+coax/web/tool.sh aethyr/tools/valley-canyon-receipt.coax apps/metaverse-web/assets/valley/canyon-poses.json
+python3 aethyr/tools/valley_canyon_oracle.py SOURCE_DIR PRIVATE_PACK_DIR apps/metaverse-web/assets/valley/canyon-poses.json
 ```
 
 `source-identities.json` pins the original mesh/material/texture/actor packages

@@ -100,7 +100,7 @@ run is one of them.
 
 ## Every realm, three ways
 
-`coax/web/tool.sh realm-perf [BASE_URL]` reads `apps/openagents-web/realms.json`
+`coax/web/tool.sh realm-perf [BASE_URL]` reads `apps/metaverse-web/realms.json`
 and makes three cases for every open realm, listed or not:
 
 - 1440x900 at a device pixel ratio of 1;
@@ -215,7 +215,7 @@ staging before promoting a release.
   in headless Chrome. It compares the state byte for byte with the native
   defaults of its type, and every face global too
   ([chapter 3](ch003-state-starts-from-its-defaults.md)). On Linux, after
-  `apps/openagents-web/build.sh`, it passes 27 states and 34 face globals.
+  `apps/metaverse-web/build.sh`, it passes 27 states and 34 face globals.
 - **The GPU ledger.** A host asks
   [metaverse-engine/render/registry.coax](../render/registry.coax) before it makes a
   buffer or a texture, and tells it when it destroys one. Each object has a

@@ -6,7 +6,7 @@ is incremental: the target is one reusable Coax stack for web, iOS, native tools
 and the OpenAgents Metaverse. This document is not a claim that the target already exists.
 
 The executable work breakdown is
-[`apps/openagents-web/projects/coax/work/nostr.json`](../apps/openagents-web/projects/coax/work/nostr.json).
+[`apps/metaverse-web/projects/coax/work/nostr.json`](../apps/metaverse-web/projects/coax/work/nostr.json).
 Published task slugs and event IDs stay stable. `blocked_by` defines readiness;
 `blocks` is its derived inverse. Milestone names group work, not a requirement to
 finish every optional optimization before another group starts. The Coax language

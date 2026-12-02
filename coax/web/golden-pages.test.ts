@@ -11,22 +11,22 @@ test("a shared file (host.js, the compiler) may change every page", () => {
   expect(affected(["coax/web/host.js"], p)).toEqual(all)
   expect(affected(["coax/web/http-requests.js"], p)).toEqual(all)
   expect(affected(["coax/src/c.coax"], p)).toEqual(all)
-  expect(affected(["apps/openagents-web/realms.json"], p)).toEqual(all)
+  expect(affected(["apps/metaverse-web/realms.json"], p)).toEqual(all)
   expect(affected(["metaverse-engine/render/runtime.coax"], p)).toEqual(all)
   expect(affected(["coax/web/render.js"], p)).toEqual(all)
   expect(affected(["coax/web/render-stage.coax"], p)).toEqual(all)
 })
 
 test("data, docs and the release tools change no page", () => {
-  expect(affected(["apps/openagents-web/projects/openagents-desktop/work/v1.json", "apps/openagents-web/projects/coax/index.md",
+  expect(affected(["apps/metaverse-web/projects/openagents-desktop/work/v1.json", "apps/metaverse-web/projects/coax/index.md",
     "coax/web/project/QUEUE.md", "coax/web/release.sh", "coax/web/project/snapshot.ts", "coax/README.md", "coax/tests/x.coax",
-    "docs/metaverse/art-styles.md", "apps/openagents-web/realms/everglade/index.md"], p)).toEqual([])
+    "docs/metaverse/art-styles.md", "apps/metaverse-web/realms/everglade/index.md"], p)).toEqual([])
 })
 
 test("a page's own inputs change it and not the others", () => {
-  expect(affected(["apps/openagents-web/verse.coax"], p)).toEqual(["landing"])
-  expect(affected(["apps/openagents-web/realms/everglade/assets/everglade.pack"], p)).toEqual(["everglade"])
-  expect(affected(["apps/openagents-web/fixture.coax"], p)).toEqual(["fixture", "fixture-painterly-0", "fixture-painterly-0.25", "fixture-painterly-0.5", "fixture-painterly-0.75",
+  expect(affected(["apps/metaverse-web/verse.coax"], p)).toEqual(["landing"])
+  expect(affected(["apps/metaverse-web/realms/everglade/assets/everglade.pack"], p)).toEqual(["everglade"])
+  expect(affected(["apps/metaverse-web/fixture.coax"], p)).toEqual(["fixture", "fixture-painterly-0", "fixture-painterly-0.25", "fixture-painterly-0.5", "fixture-painterly-0.75",
     "fixture-painterly-phone-0", "fixture-painterly-phone-0.25", "fixture-painterly-phone-0.5", "fixture-painterly-phone-0.75", "fixture-painterly-shafts"])
   // the engine is every realm's (its functions go into their shaders), not the landing's
   const engine = affected(["metaverse/haunt.coax"], p)
@@ -34,19 +34,19 @@ test("a page's own inputs change it and not the others", () => {
   expect(engine).not.toContain("landing")
   expect(affected(["coax/web/goldens/landing.png"], p)).toEqual(["landing"])
   // a file a page #loads is its input
-  expect(affected(["apps/openagents-web/textkeys.coax"], p)).toContain("landing")
+  expect(affected(["apps/metaverse-web/textkeys.coax"], p)).toContain("landing")
 })
 
 test("the likeliest break touches the page's own inputs, newest first; shared ones after", () => {
   const commits = [
-    { hash: "c3", author: "a", subject: "task list", files: ["apps/openagents-web/projects/coax/work/nostr.json"] },
+    { hash: "c3", author: "a", subject: "task list", files: ["apps/metaverse-web/projects/coax/work/nostr.json"] },
     { hash: "c2", author: "b", subject: "host", files: ["coax/web/host.js"] },
-    { hash: "c1", author: "c", subject: "landing words", files: ["apps/openagents-web/verse.coax"] },
-    { hash: "c0", author: "d", subject: "older landing", files: ["apps/openagents-web/verse-face.c"] },
+    { hash: "c1", author: "c", subject: "landing words", files: ["apps/metaverse-web/verse.coax"] },
+    { hash: "c0", author: "d", subject: "older landing", files: ["apps/metaverse-web/verse-face.c"] },
   ]
   expect(suspects("landing", commits, p).map((s) => [s.hash, s.why])).toEqual([["c1", "own"], ["c0", "own"], ["c2", "shared"]])
   expect(suspects("everglade", commits, p).map((s) => s.hash)).toEqual(["c2"])
-  expect(touches("landing", ["apps/openagents-web/projects/coax/work/nostr.json"], p)).toBe("")
+  expect(touches("landing", ["apps/metaverse-web/projects/coax/work/nostr.json"], p)).toBe("")
   // the house's own libraries before the rest of the engine, which every realm takes
   const house = [
     { hash: "e1", author: "a", subject: "style", files: ["metaverse/style.coax"] },
@@ -84,7 +84,7 @@ test("the root HTML is no longer a WebGPU newland golden and pageObjects matches
 test("canonical Pylon quickstart and linked board track shared content",()=>{
   expect(p.pages['connect-pylon'].path).toBe('/docs/connect-a-pylon')
   expect(p.pages['connect-pylon-phone'].size).toEqual([390,844])
-  for(const path of ['docs/connect-a-pylon.md','coax/web/connect-pylon-page.ts','apps/openagents-web/connect-pylon-content.coax'])
+  for(const path of ['docs/connect-a-pylon.md','coax/web/connect-pylon-page.ts','apps/metaverse-web/connect-pylon-content.coax'])
     expect(affected([path],p)).toEqual(path.endsWith('connect-pylon-content.coax')
       ? ['connect-pylon','connect-pylon-phone','pylon','pylon-phone']
       : ['connect-pylon','connect-pylon-phone'])
@@ -96,7 +96,7 @@ test("the Coax changelog is walked on desktop and phone",()=>{
 })
 
 test("Coax changelog source and generator invalidate its two views",()=>{
-  for(const path of ['coax/CHANGELOG.md','coax/web/changelog-page.coax','apps/openagents-web/changelog-content.coax','coax/web/changelog-links.coax'])
+  for(const path of ['coax/CHANGELOG.md','coax/web/changelog-page.coax','apps/metaverse-web/changelog-content.coax','coax/web/changelog-links.coax'])
     expect(affected([path],p)).toEqual(['coax-changelog','coax-changelog-phone'])
 })
 

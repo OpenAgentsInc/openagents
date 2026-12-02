@@ -13,7 +13,7 @@
 > [metaverse-engine/examples/publish-a-realm.coax](../examples/publish-a-realm.coax).
 > Not built yet: the release gates per version (golden, 60 FPS) and the page
 > text's hash in the record. Hand-built realms are published from one table
-> (`apps/openagents-web/realms.json`) and are not pinned this way.
+> (`apps/metaverse-web/realms.json`) and are not pinned this way.
 
 Publishing turns a realm someone is working on into one other people visit.
 That needs three promises: what visitors get is a fixed version (a document,
@@ -64,7 +64,7 @@ another environment's realms.
   `golden`, `style`, `clock`), the required hand-written `index.md`,
   `bun coax/web/realms.ts --check` and `coax/web/realms.test.ts`.
 - [coax/web/realms.ts](../../coax/web/realms.ts) writes
-  `apps/openagents-web/realms.coax` (the galaxy's table),
+  `apps/metaverse-web/realms.coax` (the galaxy's table),
   `realms/<slug>/index.html` and `/realms`' list.
 - Made realms: `POST /api/playtest/realms` writes `realms/<slug>`,
   `index.html`, `index.md` and `realms/made-slugs.txt` into the bucket
@@ -308,7 +308,7 @@ Every path is named by its content: `host.9ca333f3d8b0.js`,
 `myrealm.0e7b9526d8a2.wasm`, `myrealm.224131021ece.wgsl`,
 `voice.71d76f28966b.wasm` and `fixture.df9c027378c8.pack` (`df9c027378c8` is
 the first 12 hex digits of `sha256sum
-apps/openagents-web/realms/fixture/assets/fixture.pack`). The host script,
+apps/metaverse-web/realms/fixture/assets/fixture.pack`). The host script,
 engine, wasm and shaders are all there, so the manifest holds. The engine
 hash is the SHA-256 of those bytes. `sha256sum` agrees, computed apart from
 the Coax:

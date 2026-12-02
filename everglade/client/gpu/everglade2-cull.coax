@@ -2,7 +2,7 @@
 // thinning and fades stay the page's, everglade/client/client.coax e2_pieces) tested on the GPU against the
 // frustum and the depth pyramid in two phases, learned from Solstice's shaders/vg/cull.wgsl
 // (docs/metaverse/2026-11-07-solstice-comparison.md) and built on metaverse-engine/render/geometry/cull.coax.
-// `coax wgsl` writes these entries as apps/openagents-web/everglade2-cull.wgsl; coax/web/host.js
+// `coax wgsl` writes these entries as apps/metaverse-web/everglade2-cull.wgsl; coax/web/host.js
 // runs them for a page that names a `cull:` asset (its header's "Instance culling"):
 //   1. e2q_bounds, once: each kit piece's box in its own space, from the pack's own vertices.
 //   2. e2q_cull_one, a thread per piece the page picked: the piece's box in the world, then the

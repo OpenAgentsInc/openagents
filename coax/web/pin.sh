@@ -104,7 +104,7 @@ case "$1" in
     echo "pin $name: $tag ($(git -C "$tree" log -1 --format=%s | cut -c1-70))"
     [[ -x "$tree/coax/bin/coax" ]] || { mkdir -p "$tree/coax/bin"; cp "$repo/coax/bin/coax" "$tree/coax/bin/"; }
     stage="$(mktemp -d)"
-    COAXIAL_STAGE_TO="$stage" "$tree/coax/web/deploy.sh" "$tree/apps/openagents-web" openagents-web > /dev/null
+    COAXIAL_STAGE_TO="$stage" "$tree/coax/web/deploy.sh" "$tree/apps/metaverse-web" openagents-web > /dev/null
     # The demo's pages: links and the app's navigation stay under /demo/NAME;
     # crawlers leave the copy alone.
     python3 -I - "$stage/site" "/demo/$name" <<'PY'

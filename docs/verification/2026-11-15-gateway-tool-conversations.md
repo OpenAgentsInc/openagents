@@ -86,7 +86,7 @@ existing `GwCall.finished` flag alone cannot seal a tool step: the transport
 owner must supply a complete successful HTTP observation.
 
 The legacy browser `ch_gather` in
-`apps/openagents-web/chat/chat-hosted.coax` is an existing separate assembler;
+`apps/metaverse-web/chat/chat-hosted.coax` is an existing separate assembler;
 its consumer must move to the shared `tool-step.coax` owner during integration,
 retaining the existing command-table executor. It currently flattens results
 into prompt text and does not consume the new correlated history.

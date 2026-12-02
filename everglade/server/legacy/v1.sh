@@ -9,7 +9,7 @@
 #   everglade/server/legacy/v1.sh tree          check out the frozen tree (once) and print its path
 #   everglade/server/legacy/v1.sh room [OUT]    v1's room server (default TREE/coax/web/room/bin/room)
 #   everglade/server/legacy/v1.sh worker [OUT]  its offline room, everglade-room.wasm (default
-#                                               TREE/apps/openagents-web/build/everglade-room.wasm)
+#                                               TREE/apps/metaverse-web/build/everglade-room.wasm)
 #   everglade/server/legacy/v1.sh drift [ARGS]  v1's room, then the Everglade drift check on the frozen
 #                                               tree (headless Chrome; the frozen tree's pages:
 #                                               coax/remote/pages.sh V1_PIN)
@@ -30,9 +30,9 @@ cmd="${1:-}"; shift || true
 case "$cmd" in
   tree) checkout; echo "$tree" ;;
   room) checkout; out="${1:-$tree/coax/web/room/bin/room}"; [[ "$out" == /* ]] || out="$PWD/$out"; (cd "$tree" && coax/web/room/build.sh "$out") ;;
-  worker) checkout; out="${1:-$tree/apps/openagents-web/build/everglade-room.wasm}"; [[ "$out" == /* ]] || out="$PWD/$out"; (cd "$tree" && coax/web/tool.sh coax/web/room/worker.coax "$out") ;;
+  worker) checkout; out="${1:-$tree/apps/metaverse-web/build/everglade-room.wasm}"; [[ "$out" == /* ]] || out="$PWD/$out"; (cd "$tree" && coax/web/tool.sh coax/web/room/worker.coax "$out") ;;
   drift) checkout
-    [[ -e "$tree/apps/openagents-web/build/everglade5e.wasm" ]] || (cd "$tree" && coax/remote/pages.sh "$V1_PIN")
+    [[ -e "$tree/apps/metaverse-web/build/everglade5e.wasm" ]] || (cd "$tree" && coax/remote/pages.sh "$V1_PIN")
     (cd "$tree" && coax/web/room/build.sh && coax/web/tool.sh everglade-drift "$@") ;;
   *) sed -n '9,15p' "$0" >&2; exit 2 ;;
 esac

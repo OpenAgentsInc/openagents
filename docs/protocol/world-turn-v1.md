@@ -36,7 +36,7 @@ which sends it with every turn after. It never leaves the page as these bytes.
 | `cards N` | How many proposals wait in all, when fewer are listed. Left out when all are. |
 
 The conversation shows each card as a turn of its own: who proposed what and where, with Accept and
-Decline (`apps/openagents-web/chat/chat-ideas.coax`). Accept posts
+Decline (`apps/metaverse-web/chat/chat-ideas.coax`). Accept posts
 `/api/playtest/realms/WORLD/proposals/ID/accept` as the owner, and the server places the thing as
 the owner's own world edit under its rules. Decline posts `.../decline`. Neither goes through a
 model, and the cards are not in the turn in words.

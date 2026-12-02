@@ -11,11 +11,11 @@
       "metaverse-engine/render/tests/sans-profile-checks.coax": "3354d74a7b74c373993ba36c570c80da3b44665d125f48af0ea5a0e88144fcdc"
     },
     "font_consumer": {
-      "apps/openagents-web/droprealm.coax": "8d67bbf809081fd1fc8f0e03e9776afb6f429c466d331e07c21a7d9f87684c41",
-      "apps/openagents-web/font.coax": "33cf62e6db938c502dcd67871fbd989e624c1c2861e01737be83afd16edfca20",
+      "apps/metaverse-web/droprealm.coax": "8d67bbf809081fd1fc8f0e03e9776afb6f429c466d331e07c21a7d9f87684c41",
+      "apps/metaverse-web/font.coax": "33cf62e6db938c502dcd67871fbd989e624c1c2861e01737be83afd16edfca20",
       "metaverse-engine/render/sans-profile.coax": "f8256f8dbf05657b8854c545e7e1267114eb8231c9a2e52bdd15089318b10993",
       "metaverse-engine/render/tests/sans-profile-checks.coax": "3354d74a7b74c373993ba36c570c80da3b44665d125f48af0ea5a0e88144fcdc",
-      "apps/openagents-web/ui.coax": "1578e8fc6b7d4646268be1c01b75705541981935c3c04edfd1c428296bb561af",
+      "apps/metaverse-web/ui.coax": "1578e8fc6b7d4646268be1c01b75705541981935c3c04edfd1c428296bb561af",
       "metaverse-engine/budget.coax": "4b188127c8fa9a250d3a3ec7a2065611e90ea309a941c387a24c4ba478275036"
     },
     "offline_tool": {
@@ -37,7 +37,7 @@
     "survivors": 0
   },
   "font_consumer": {
-    "entry": "apps/openagents-web/droprealm.coax",
+    "entry": "apps/metaverse-web/droprealm.coax",
     "checks": 41,
     "passed": 41,
     "old_font_checks": 7,

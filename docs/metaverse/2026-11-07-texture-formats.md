@@ -150,7 +150,7 @@ canonical layer path makes it (decode, double a half-size layer, alpha-weighted 
 premultiply round trip) and each level is encoded by `metaverse-engine/render/texture-encode.coax`. The
 catalog, geometry and sounds are the pack's; only the catalog's size lines change. The build is
 written as a VPK3 file, `NAME.TAG.vpk3`, beside `NAME.pack`, so its pages are deflated and
-admitted by SHA-256 as they arrive. `apps/openagents-web/build.sh` writes Everglade's two
+admitted by SHA-256 as they arrive. `apps/metaverse-web/build.sh` writes Everglade's two
 builds, `everglade-zone.bc7.vpk3` and `everglade-zone.astc4.vpk3`, from the tracked pack.
 
 A realm lists its builds with a `blocks:` asset (`blocks:bc7,astc4` for Everglade). host.js asks

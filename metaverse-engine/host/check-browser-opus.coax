@@ -9,8 +9,8 @@ tool_main :: ()->int #export_c #effects(all) {
  glue:[65536]u8;n:=fs_read(WC_HOST_FILE,glue[..]);if n<0||wc_eval(c[..],cast(string)glue[0..<n])!="ready" {return 1;}n=fs_read("metaverse-engine/host/tests/audio-opus.js",glue[..]);if n<0||wc_eval(c[..],cast(string)glue[0..<n])!="ready"||wc_eval(c[..],"hostOpusFixture.open()")!="true" {return 1;}
  raw:[8388608]u8;expected:[8388608]u8;source:[8388608]u8;packed:[1048576]u8;paths:[3][4096]u8;text:[65536]u8;filename:[256]u8;rows:[6]int;
  for asset:HPC_EVERGLADE_ASSETS {
-  jo_start(o[..],filename[..]);jo_put(o[..],"apps/openagents-web");jo_put(o[..],asset.source_url);sn:=fs_read(fs_join(args_at(a[..],1),jo_text(o[..]),paths[0][..]),source[..]);if sn<1||!wc_file(c[..],"input.ogg",cast(string)source[0..<sn]) {return 1;}
-  if asset.canonical {jo_start(o[..],filename[..]);jo_put(o[..],"apps/openagents-web");jo_put(o[..],asset.companion_url);pn:=fs_read(fs_join(args_at(a[..],1),jo_text(o[..]),paths[0][..]),packed[..]);if pn<1||!wc_file(c[..],"input.apc",cast(string)packed[0..<pn]) {return 1;}}
+  jo_start(o[..],filename[..]);jo_put(o[..],"apps/metaverse-web");jo_put(o[..],asset.source_url);sn:=fs_read(fs_join(args_at(a[..],1),jo_text(o[..]),paths[0][..]),source[..]);if sn<1||!wc_file(c[..],"input.ogg",cast(string)source[0..<sn]) {return 1;}
+  if asset.canonical {jo_start(o[..],filename[..]);jo_put(o[..],"apps/metaverse-web");jo_put(o[..],asset.companion_url);pn:=fs_read(fs_join(args_at(a[..],1),jo_text(o[..]),paths[0][..]),packed[..]);if pn<1||!wc_file(c[..],"input.apc",cast(string)packed[0..<pn]) {return 1;}}
   jo_start(o[..],js[..]);jo_put(o[..],"hostOpusFixture.prepare(");jo_str(o[..],asset.name);jo_put(o[..],")");v:=cdp_evaluate(c[..],jo_text(o[..]));if v<0 {tool_errln(cdp_error(c[..]));return 1;}d:=cdp_doc(c[..]);p:=jv_get(d,v,"plan");rows[0]+=1;
   if jv_int(d,jv_get(d,p,"frames"),-1)!=asset.frames||jv_int(d,jv_get(d,p,"channels"),-1)!=asset.channels||jv_int(d,jv_get(d,p,"words"),-1)!=asset.frames*asset.channels {rows[4]+=1;}
   if !asset.canonical {rows[2]+=1;continue;}rows[1]+=1;bytes:=asset.frames*asset.channels*4;

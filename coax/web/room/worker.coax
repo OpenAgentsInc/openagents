@@ -2,7 +2,7 @@
 // chapter 95): the units build.sh links for oa-room (room.coax and everglade-step's), turned into C by the
 // same compiler and linked to wasm32 with room-worker.c in place of room-host.c. Offline Everglade
 // runs it in a Web Worker (coax/web/room-worker.js), so offline play is a one-seat room.
-//   coax/web/tool.sh coax/web/room/worker.coax [OUT.wasm]   (default apps/openagents-web/build/everglade-room.wasm)
+//   coax/web/tool.sh coax/web/room/worker.coax [OUT.wasm]   (default apps/metaverse-web/build/everglade-room.wasm)
 // The C of each unit is kept under the SHA-256 of the compiler and the unit's #load closure
 // (COAXIAL_WASM_CACHE, default ~/.cache/coax-wasm; empty for none), so a build whose sources didn't
 // change compiles no Coax. On a build host the hosts' shared store sits behind that cache, and one
@@ -41,7 +41,7 @@ wk_source_path :: (root:string,file:string,out:[]Wk)->string {
 #test "worker source cache hashes each relative file and preserves absolute sources" {
   p:[1]Wk;
   #assert wk_source_path("/repo","coax/web/room/room.coax",p[..])=="/repo/coax/web/room/room.coax";
-  #assert wk_source_path("/repo","apps/openagents-web/everglade.coax",p[..])=="/repo/apps/openagents-web/everglade.coax";
+  #assert wk_source_path("/repo","apps/metaverse-web/everglade.coax",p[..])=="/repo/apps/metaverse-web/everglade.coax";
   #assert wk_source_path("/repo","/external/schema.pb",p[..])=="/external/schema.pb";
 }
 
@@ -227,7 +227,7 @@ tool_main :: () -> int #export_c #effects(all) {
     o := args_at(a[..], 0);
     if o.count > 0 && o[0] == '/' { wk_s(ob[..], o); }
     else { cw: [FS_PATH_MAX] u8; wk_s(ob[..], fs_cwd(cw[..])); wk_s(ob[..], "/"); wk_s(ob[..], o); }
-  } else { wk_s(ob[..], root); wk_s(ob[..], "/apps/openagents-web/build/everglade-room.wasm"); }
+  } else { wk_s(ob[..], root); wk_s(ob[..], "/apps/metaverse-web/build/everglade-room.wasm"); }
   od := fs_dir(wk_text(ob[..]));
   if !fs_mkdir(od) && fs_kind(od) <= 0 { tool_err("worker: can't make "); tool_errln(od); return 1; }
   rb: [FS_PATH_MAX] u8; real := fs_realpath(od, rb[..]);
@@ -305,7 +305,7 @@ wk_built_text :: (inputs: string, sum: string, t: [] Wk) -> string {
 }
 #test "the built record sits in .c beside the module and names its inputs and bytes" {
   p: [1] Wk; r: [1] Wk;
-  #assert wk_built_path("apps/openagents-web/build/everglade-room.wasm", p[..]) == "apps/openagents-web/build/.c/everglade-room.built";
+  #assert wk_built_path("apps/metaverse-web/build/everglade-room.wasm", p[..]) == "apps/metaverse-web/build/.c/everglade-room.built";
   #assert wk_built_text("aa", "bb", r[..]) == "coax-room-built-1\ninputs aa\nsha256 bb\n";
 }
 wk_build :: (root: string, coax: string, clang: string, sysroot_dir: string, res_dir: string, wasm_opt: string, env: [] string, work: string, out: string) -> int {
@@ -470,7 +470,7 @@ wk_build :: (root: string, coax: string, clang: string, sysroot_dir: string, res
   }
   for i: 0..<rn { rs[i] = cast(string) renames[0].b[rat[i]..<rat[i] + rlen[i]]; }
   catc: [1] Wk; wk_s(catc[..], work); wk_s(catc[..], "/room-catalog.c");
-  cta := [4] string.["coax/web/tool.sh", "coax/web/room/room-catalog.coax", "apps/openagents-web/realms/everglade/assets/everglade.pack", wk_text(catc[..])];
+  cta := [4] string.["coax/web/tool.sh", "coax/web/room/room-catalog.coax", "apps/metaverse-web/realms/everglade/assets/everglade.pack", wk_text(catc[..])];
   cn: [4096] u8;
   if wk_run(cta[..], root, env, cn[..]) < 0 { tool_errln("worker: room-catalog failed"); return 1; }
   mb: [64] u8; mode := proc_getenv("COAXIAL_MODE", mb[..]);
@@ -546,12 +546,12 @@ wk_build :: (root: string, coax: string, clang: string, sysroot_dir: string, res
         }
       }
     }
-    // its budget line (apps/openagents-web/wasm-budgets.txt everglade-room)
+    // its budget line (apps/metaverse-web/wasm-budgets.txt everglade-room)
     bn := fs_base(out); bn = ifx bn.count > 5 && bn[bn.count - 5..<bn.count] == ".wasm" then bn[0..<bn.count - 5] else bn;
-    ba := [6] string.["coax/web/tool.sh", "wasm-size", "budget", "apps/openagents-web/wasm-budgets.txt", bn, wk_text(outw[..])];
+    ba := [6] string.["coax/web/tool.sh", "wasm-size", "budget", "apps/metaverse-web/wasm-budgets.txt", bn, wk_text(outw[..])];
     s := wk_run(ba[..], root, env, nb[..]);
     if s < 0 {
-      bd: [1] Wk; wk_s(bd[..], root); wk_s(bd[..], "/apps/openagents-web/build/");
+      bd: [1] Wk; wk_s(bd[..], root); wk_s(bd[..], "/apps/metaverse-web/build/");
       under := out.count >= bd[0].n && out[0..<bd[0].n] == wk_text(bd[..]);
       if s != -5 || under { return 1; }   // 4: no budget line, allowed outside the app's build
     }

@@ -38,5 +38,5 @@ coax/bin/coax test aethyr/rules/srd/component-checks.coax --library
 
 Mutation uses `--library --unit` with spell-state-checks as the entry for
 spell-state-policy/selection and component-checks for spell-access. Selected
-Lab checks use `coax test apps/openagents-web/fivelab.coax --only` with the
+Lab checks use `coax test apps/metaverse-web/fivelab.coax --only` with the
 names printed in the retained logs. No full Wasm/browser pass is claimed.

@@ -57,7 +57,7 @@ from the `WK_EFFECT` entity table (`everglade/shared/everglade-wire.coax`,
 particles and the hotbar read only that state. The retired v1 record below
 illustrates the original derived status layout:
 
-<!-- historical excerpt: apps/openagents-web/old/v1/everglade-status.coax status-effect -->
+<!-- historical excerpt: apps/metaverse-web/old/v1/everglade-status.coax status-effect -->
 ```jai
 // An effect on a body: WHO (ST_YOU, or a TGT code: 1000 + SS a seat, 0-999 a watch actor, 2000 + EID a
 // creature), its condition bits (WC_*), the spell that made it (ST_*; -1 not said) and its seconds left (-1 held up, or not said).

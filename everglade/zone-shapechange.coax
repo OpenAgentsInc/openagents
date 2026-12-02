@@ -10,8 +10,8 @@
 //   Fire Breath: hold its key (or finger) to aim, let go to breathe
 // Dragon Lab (openagents.com/dragon-lab, unlisted) is the same field with one zone setting, `kept`:
 // you arrive as the dragon and stay one (xd_keep). Its bar holds the dragon's five actions only.
-//   coax/bin/coax test --library apps/openagents-web/old/experimental/fivelab.coax --only "druid"
-//   coax/bin/coax test --library apps/openagents-web/old/experimental/fivelab.coax --only "dragon lab"
+//   coax/bin/coax test --library apps/metaverse-web/old/experimental/fivelab.coax --only "druid"
+//   coax/bin/coax test --library apps/metaverse-web/old/experimental/fivelab.coax --only "dragon lab"
 #load "shapeshift.coax";
 
 XD_LEVEL :: 17;

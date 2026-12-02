@@ -20,7 +20,7 @@ app use the same agent code.
 
 | App | Runs on | State on 2026-11-10 |
 | --- | --- | --- |
-| `apps/openagents-web` | Browser (WebGPU) | The main product. `/chat` is drawn with the shared Zeron components |
+| `apps/metaverse-web` | Browser (WebGPU) | The main product. `/chat` is drawn with the shared Zeron components |
 | `apps/openagents-desktop` | Mac only | Chat with Claude Code, Codex, Psionic and the Lab. Swift host on AppKit and Metal |
 | `apps/metaverse-engine-desktop` | Mac, Linux | The only app with a native Linux window (Wayland and Vulkan) |
 | `apps/everglade-desktop` | Mac only | Runs the web's realms natively through the OpenAgents Metaverse Engine's Metal page host |
@@ -112,7 +112,7 @@ and `Sources/main.swift` supplied (both replaced by the shared Mac host on 2026-
 | The host's job | On the Mac | On Linux |
 | --- | --- | --- |
 | Window, keys, pointer | AppKit | Wayland, from `metaverse/gpu/vk-window.c` (the Metaverse Engine's Linux build uses it) |
-| Drawing | `Zeron.metal` | Vulkan, with the shaders from `apps/openagents-web/gpu/chat.coax` (the Coax port `/chat` already uses) emitted as SPIR-V by `coax spirv` |
+| Drawing | `Zeron.metal` | Vulkan, with the shaders from `apps/metaverse-web/gpu/chat.coax` (the Coax port `/chat` already uses) emitted as SPIR-V by `coax spirv` |
 | Glyph and icon atlas | CoreText and AppKit SVG | To decide: see the open question below |
 | Clipboard, IME, file picker | AppKit | Wayland data device and text input; `xdg-desktop-portal` for files |
 | Offscreen shots | `--shot`, `--do`, `--compare` | The same flags, so `check.sh` and its goldens run on Linux |

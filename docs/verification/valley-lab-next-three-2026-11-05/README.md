@@ -40,7 +40,7 @@ Native pages and source proof files are produced by:
 
 ```
 coax/web/tool.sh aethyr/tools/valley-grid-pages.coax PAGE_DIRECTORY PROOF_DIRECTORY
-python3 aethyr/tests/valley_grid_oracle.py PROOF_DIRECTORY PAGE_DIRECTORY apps/openagents-web/assets/valley/field-v1.json
+python3 aethyr/tests/valley_grid_oracle.py PROOF_DIRECTORY PAGE_DIRECTORY apps/metaverse-web/assets/valley/field-v1.json
 ```
 
 The independent oracle checks oriented edge multiplicity, Euler disk topology,

@@ -45,13 +45,13 @@ spell regression also failed before the payment fix.
 
 ```sh
 coax/bin/coax test aethyr/rules/srd/long-rest-resources-checks.coax --library
-coax/bin/coax test apps/openagents-web/fivebar-test.coax --library
+coax/bin/coax test apps/metaverse-web/fivebar-test.coax --library
 coax/bin/coax mutate aethyr/rules/srd/long-rest-resources-checks.coax --library --unit aethyr/rules/srd/rest-casting.coax --jobs 2
 coax/bin/coax mutate aethyr/rules/srd/long-rest-resources-checks.coax --library --unit aethyr/rules/srd/rest-damage.coax --jobs 2
 coax/bin/coax mutate aethyr/rules/srd/reaction-frame-checks.coax --library --unit aethyr/rules/srd/reaction-slot.coax --jobs 2
 coax/web/tool.sh aethyr/rules/srd/rest-casting-native.coax
 coax/web/tool.sh tools-check
-coax/web/wasm.sh apps/openagents-web/fivelab.coax apps/openagents-web/fivelab-face.c /tmp/srd-rest-casting.wasm apps/openagents-web/everglade-step.coax aethyr/sticks.coax
+coax/web/wasm.sh apps/metaverse-web/fivelab.coax apps/metaverse-web/fivelab-face.c /tmp/srd-rest-casting.wasm apps/metaverse-web/everglade-step.coax aethyr/sticks.coax
 ```
 
 ## Remaining integration

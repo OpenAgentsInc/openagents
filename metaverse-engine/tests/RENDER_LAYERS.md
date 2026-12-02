@@ -9,7 +9,7 @@ coax/web/tool.sh metaverse-engine/tests/check-render-layers.coax \
 ```
 
 `--surface-root DIR` selects an owned fixture tree containing `coax/web/render.js`,
-`coax/web/render-face.c` and `apps/openagents-web/`; it defaults to the repository.
+`coax/web/render-face.c` and `apps/metaverse-web/`; it defaults to the repository.
 The output directory must be new. `--reference OLD_RECEIPT.json` compares all
 stable resource status fields with a retained original observer result.
 

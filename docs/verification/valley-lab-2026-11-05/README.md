@@ -4,7 +4,7 @@ Story: direct `/worlds/valley-lab` route loads the procedural Coax realm,
 browser input drives Aethyr's walker, and its follow camera draws the actual
 scene. No API, credentials, downloads or Unreal assets are needed.
 
-The unlisted entry is in `apps/openagents-web/realms.json`; its generated
+The unlisted entry is in `apps/metaverse-web/realms.json`; its generated
 page is noindex and its discovery-directory projection is in `discovery.txt`.
 The world contains a tiled flat basin, sandstone boxes, an arch, climbable
 steps and a block traveller. Collision and drawn obstacles share one box

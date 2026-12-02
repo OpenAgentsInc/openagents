@@ -37,7 +37,7 @@ the archive ends at episode 290, and episodes 291 to 293 are in the tree.
 
 The table is under `## What is here`, `AGENTS.md:12-25`. Its rows are:
 `coax/`, `metaverse-engine/`, `metaverse/`, `psionic/`, `apps/openagents-ios/`,
-`apps/openagents-web/`, `apps/openagents-cli/`, `os/`, `proto/`,
+`apps/metaverse-web/`, `apps/openagents-cli/`, `os/`, `proto/`,
 `docs/protocol/`, a combined docs row, and `nostr/`.
 
 Tracked areas with no row, and what each is (verified against the tree):
@@ -46,7 +46,7 @@ Tracked areas with no row, and what each is (verified against the tree):
 | --- | --- | --- |
 | `bitcoin/` | 501 | *Bitcoin From Scratch*, the book that builds Bitcoin and Lightning in Coax, and its examples. The code it teaches is under `coax/lib/crypto/`, `coax/lib/bitcoin/` and `coax/lib/lightning/`. Check: `python3 psionic/tests/book.py --book bitcoin`. |
 | `coder/` | 143 | Coder, the coding agent: `book/` (*Coder: Coding Agents From Scratch*), `plugins/`, `tests/` and `tui/`. Check: `python3 psionic/tests/book.py --book coder`. |
-| `everglade/` | 34 | Everglade, the MMORPG on the D&D 5E SRD: `book/`, `docs/` (the Housewright, Golemancy and mounts specs), `world/`, `hud/` and `features.coax`. Most of its game code is still in `apps/openagents-web/` and `metaverse/`. Check: `coax/web/tool.sh everglade-parity`. |
+| `everglade/` | 34 | Everglade, the MMORPG on the D&D 5E SRD: `book/`, `docs/` (the Housewright, Golemancy and mounts specs), `world/`, `hud/` and `features.coax`. Most of its game code is still in `apps/metaverse-web/` and `metaverse/`. Check: `coax/web/tool.sh everglade-parity`. |
 | `apps/openagents-desktop/` | 88 | The macOS desktop app in Coax, with `build.sh` and `check.sh`. Design: `docs/desktop/coax-desktop.md`. |
 | `apps/metaverse-engine-desktop/` | 113 | Metaverse Engine desktop (experimental): the native realm builder. It has its own `README.md`. |
 | `apps/shared/` | 50 | Coax shared between apps: dictation (`dictation*.coax`) and the Zeron UI library (`zeron/`). |

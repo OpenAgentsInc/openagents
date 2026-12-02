@@ -42,7 +42,7 @@ egr_ride_ask :: (seq: int, mode: int) -> WireUse { return WireUse.{seq = seq, ki
 // The way of shooting a ride ask names (RG_FOOT to RG_DRAGON), -1 for anything else.
 egr_ride_read :: (u: WireUse) -> int { return ifx u.seq > 0 && u.kind == WE_RANGE_RIDE && u.id >= 0 && u.id < RG_MODES then u.id else -1; }
 // ---- the range's pane (#13519): the page's panel of the tally and its buttons, a module the browser
-// draws in the mono skin (apps/openagents-web/range-pane.coax). The page tells it, in three lines:
+// draws in the mono skin (apps/metaverse-web/range-pane.coax). The page tells it, in three lines:
 //   pane HERE MODE RUN          HERE 1 on the range's ground, MODE the way you shoot now, RUN your hits in a row
 //   e range ...                 your last arrow (as the room told it; ID 0: none yet)
 //   e tally ...                 your tally (its lasting part)

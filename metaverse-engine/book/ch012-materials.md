@@ -52,7 +52,7 @@ metaverse_style_bands2 :: (w:f32,e:f32,s:f32)->f32 #export_c #effects(all) {retu
 
 These are plain `f32` functions that work on one colour channel at a time,
 because the Metal scalar profile has no vectors. A realm's shader is Coax
-too (for example, `apps/openagents-web/gpu/fixture.coax`), and `coax wgsl`
+too (for example, `apps/metaverse-web/gpu/fixture.coax`), and `coax wgsl`
 emits each function it calls as `coax_p_<name>`. The functions keep their
 `metaverse_style_` names, and `metaverse/style.coax` loads
 `metaverse-engine/render/shade/material.coax`, so every realm's call sites are unchanged.
@@ -217,7 +217,7 @@ and a mid band of 0.55. At noon, `bright` is (1.3025, 1.313, 1.312).
 The example [metaverse-engine/examples/shade-a-material.coax](../examples/shade-a-material.coax)
 admits a table of three materials, refuses two broken ones, and shades the
 grass with the real preset. It also runs the fixture realm's own fragment
-code, `fixture_banded` from `apps/openagents-web/gpu/fixture.coax`, on the
+code, `fixture_banded` from `apps/metaverse-web/gpu/fixture.coax`, on the
 CPU, and compares the colours bit for bit:
 
 <!-- source: metaverse-engine/examples/shade-a-material.coax example -->

@@ -39,7 +39,7 @@ Most of the pieces exist. What is missing is the glue between them.
   (`metaverse-engine/editor/world-follow.coax`), a bounded glTF/GLB reader
   (`metaverse-engine/anim/import-container.coax`, `gltf-access.coax`,
   `gltf-scene.coax`) and a model inspection viewer (Microduck,
-  `apps/openagents-web/microduck.coax`, #13639).
+  `apps/metaverse-web/microduck.coax`, #13639).
 - The design for embedding worlds in UI is already written:
   `components/rendering.md` ("Several inline worlds", "scene view") and
   `docs/protocol/environments-claude-and-world-editing.md` §5.4 and §8
@@ -122,7 +122,7 @@ and Coder Desktop already runs `gamebuilder` through the skill
   commands for realms on openagents.com (`realm world-place`, …).
 - Model viewing: `metaverse-engine/anim/import-container.coax` reads `.gltf`
   and `.glb` within bounds and treats them as data. The Microduck viewer
-  (`apps/openagents-web/microduck.coax`, `docs/protocol/rigid-assembly-v1.md`,
+  (`apps/metaverse-web/microduck.coax`, `docs/protocol/rigid-assembly-v1.md`,
   `docs/protocol/view-menu-v1.md`) shows orbit, picking, per-part matrices
   and an inspection menu on web and native.
 - Stills: the engine's camera shot modules (`metaverse-engine/shot/`,

@@ -1,6 +1,6 @@
 // The jam realm's shaders (/worlds/splice-bots-jam, metaverse/splice-bots/splice-jam.coax): Splice's
 // (splice-bots.coax, loaded whole and unchanged), and the jam world's rows drawn in the same cel and ink
-// pass. build.sh writes apps/openagents-web/splice-jam.wgsl from it with coax/web/wgsl-module.coax
+// pass. build.sh writes apps/metaverse-web/splice-jam.wgsl from it with coax/web/wgsl-module.coax
 // (splice-jam.module and splice-jam.bindings). No WGSL is written by hand.
 //
 // An instance below SJD_BASE is Splice's (its world, live store and placed pieces: scene_vs and

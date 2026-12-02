@@ -94,7 +94,7 @@ with no `VIEW` is judged at the present, so a wire 6 page is unchanged. When
 ## Check
 
 ```sh
-coax/web/tool.sh apps/openagents-web/everglade-wire-profile.coax proto/verse/everglade-session-v7.json
+coax/web/tool.sh apps/metaverse-web/everglade-wire-profile.coax proto/verse/everglade-session-v7.json
 ```
 
 The independently written tree fixture checks every forest field through

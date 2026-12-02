@@ -12,7 +12,7 @@
 //   (e tally, #13519); a face's points rise over it as a number;
 //   its Longbow, lent to anyone on its ground (layout.coax rg_lends, #13519): your bar's Attack is the
 //   Longbow's shot there and the right button draws it, as a Ranger's, while the room lends you the same;
-//   its pane (apps/openagents-web/range-pane.coax, #13519): the tally beside the canvas in the mono skin,
+//   its pane (apps/metaverse-web/range-pane.coax, #13519): the tally beside the canvas in the mono skin,
 //   with RESET (E kind 23: cleared, and back to the line) and FOOT, HORSE and DRAGON (E kind 24: riding's
 //   own rules put you down, or on the range's horse or dragon).
 // Loaded into everglade/client/client.coax, so it shares its E2.
@@ -22,7 +22,7 @@ E2RG_PATHS :: [4] string.["/worlds/archery-range", "/worlds/archery-range/", "/r
 E2RG_FAR :: 260.0;        // m: the range's mesh is drawn from within this of its middle
 E2RG_RECORD_KIND :: 18;   // the horse's record (everglade/mounts.coax eg_horse_record): Everglade II's own vertex colours
 E2RG_FLOAT :: 40;         // a face's points rise as source 40 + its face (the monsters' are 2 + M)
-E2RG_PANE :: "range-pane"; // the range's pane, a module the browser draws (apps/openagents-web/range-pane.coax)
+E2RG_PANE :: "range-pane"; // the range's pane, a module the browser draws (apps/metaverse-web/range-pane.coax)
 
 E2Range :: struct {
   on: bool;                          // this page opened at the range
@@ -118,7 +118,7 @@ e2rg_mode :: (s: [] E2) -> int {
   return ifx n[0].ride[0].m[0].kind[m] == MK_DRAGON then RG_DRAGON else RG_HORSE;
 }
 
-// ---- the pane (apps/openagents-web/range-pane.coax; coax/web/host.js "A page's own pane")
+// ---- the pane (apps/metaverse-web/range-pane.coax; coax/web/host.js "A page's own pane")
 // Its module's name: only on the range's own page, once the page has read its address.
 e2rg_pane :: (s: [] E2) -> string #export_c #effects(all) { return ifx s.count > 0 && s[0].rg[0].on then E2RG_PANE else ""; }
 e2rg_pane_rev :: (s: [] E2) -> int #export_c #effects(all) { return s[0].rg[0].told; }

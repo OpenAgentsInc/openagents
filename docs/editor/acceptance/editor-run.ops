@@ -123,5 +123,5 @@ where
 # what a tap reaches, and the tap targets
 hit 57 35
 hit 640 300
-screenshot apps/openagents-web/build/editor-run.png
+screenshot apps/metaverse-web/build/editor-run.png
 logs

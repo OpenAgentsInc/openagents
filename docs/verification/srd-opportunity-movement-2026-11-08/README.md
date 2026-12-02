@@ -41,8 +41,8 @@ filtering unusable choices fixed it without increasing budgets.
 coax/bin/coax test aethyr/rules/srd/opportunity-movement-checks.coax --library
 coax/bin/coax mutate aethyr/rules/srd/opportunity-movement-checks.coax --library --unit aethyr/rules/srd/opportunity-movement.coax --jobs 4
 coax/web/tool.sh aethyr/rules/srd/opportunity-movement-native.coax
-coax/bin/coax test apps/openagents-web/fivebar-test.coax --library
-coax/bin/coax test apps/openagents-web/fivelab.coax --library --only 'experimental combat opportunity'
+coax/bin/coax test apps/metaverse-web/fivebar-test.coax --library
+coax/bin/coax test apps/metaverse-web/fivelab.coax --library --only 'experimental combat opportunity'
 coax/web/tool.sh tools-check
 ```
 
@@ -67,5 +67,5 @@ pass. The earlier in-flight build was stopped when adapter source changed;
 this receipt is from the completed build of the final adapter.
 
 ```
-coax/web/wasm.sh apps/openagents-web/fivelab.coax apps/openagents-web/fivelab-face.c /tmp/srd-opportunity-movement-fivelab.wasm apps/openagents-web/everglade-step.coax aethyr/sticks.coax
+coax/web/wasm.sh apps/metaverse-web/fivelab.coax apps/metaverse-web/fivelab-face.c /tmp/srd-opportunity-movement-fivelab.wasm apps/metaverse-web/everglade-step.coax aethyr/sticks.coax
 ```

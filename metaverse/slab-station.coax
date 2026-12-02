@@ -211,7 +211,7 @@ sim_line_packed :: (h0: SimHull, i: int, out: [] f32, at: int) {
 }
 
 // ---------------------------------------------------------------- checks (spec section 9, H1 to H5)
-// The page's sea for a wind (apps/openagents-web/slab.coax's slab_spectrum): a long fetch, scaled
+// The page's sea for a wind (apps/metaverse-web/slab.coax's slab_spectrum): a long fetch, scaled
 // to Pierson-Moskowitz's height, running west-south-west.
 station_check_spectrum :: (wind: f64) -> Spectrum { return station_check_spectrum_at(wind, 4.36); }
 // The same sea running another way.

@@ -71,7 +71,7 @@ and capped by a budget.
    (`metaverse_particles_haunt`). The choice is a pure function of the scene
    and the eye.
 4. **One shader source.** Particle motion is written once in Coax and
-   emitted as WGSL by `coax wgsl` (`apps/openagents-web/gpu/particles.coax`
+   emitted as WGSL by `coax wgsl` (`apps/metaverse-web/gpu/particles.coax`
    generates `particles.wgsl`), as [chapter 11](ch011-the-wgsl-renderer.md)
    plans for every shader.
 5. **Puffs with state.** Spell effects are puffs of three rows: position and
@@ -95,10 +95,10 @@ and capped by a budget.
 - [metaverse-engine/render/particle-motion.coax](../render/particle-motion.coax): ember,
   dust and firefly motion, with checks that embers rise and fade, dust stays
   in its room, and fireflies blink.
-- [apps/openagents-web/gpu/particles.coax](../../apps/openagents-web/gpu/particles.coax):
+- [apps/metaverse-web/gpu/particles.coax](../../apps/metaverse-web/gpu/particles.coax):
   the instanced draw, the source of `particles.wgsl`.
 - [everglade/client/gpu/gpu-fx.coax](../../everglade/client/gpu/gpu-fx.coax) and
-  apps/openagents-web/old/v1/everglade-spells.coax:
+  apps/metaverse-web/old/v1/everglade-spells.coax:
   spell fire and smoke in two passes.
 
 ## What it builds

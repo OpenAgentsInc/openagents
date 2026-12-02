@@ -3,8 +3,8 @@
 > **Status: partly implemented.** everglade.world is live. Its pages are
 > written by [`coax/web/realms.ts`](../../coax/web/realms.ts) from the
 > `domain` block of the `everglade2` entry in
-> [`apps/openagents-web/realms.json`](../../apps/openagents-web/realms.json),
-> into `apps/openagents-web/realms/everglade2/domain/`. The page side is in
+> [`apps/metaverse-web/realms.json`](../../apps/metaverse-web/realms.json),
+> into `apps/metaverse-web/realms/everglade2/domain/`. The page side is in
 > `everglade/client/create.coax` and `everglade/client/client.coax`. The load balancer's routes
 > are set by hand and written down in
 > [`docs/metaverse/everglade-domain.md`](../../docs/metaverse/everglade-domain.md).

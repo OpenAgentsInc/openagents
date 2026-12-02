@@ -33,7 +33,7 @@ export async function rememberAsset(url, data) {
     sha256: [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, "0")).join("") }));
 }
 
-// The new lander's tokens (apps/openagents-web/newland.coax, new-land/index.html): four greys and
+// The new lander's tokens (apps/metaverse-web/newland.coax, new-land/index.html): four greys and
 // Arwes's electric blue for the bar only. The frame: a faint outline cut at 45° on two corners,
 // bright brackets on the others.
 export const LOADER_CSS = `#coaxial-load{position:fixed;inset:0;z-index:2;display:flex;align-items:center;justify-content:center;padding:0 16px;background:#000;color:#f0f0f0;font:500 11px/1.5 ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.14em;text-transform:uppercase;transition:opacity .35s ease-out}

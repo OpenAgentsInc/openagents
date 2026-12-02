@@ -86,7 +86,7 @@ merely to make those cases available.
 
 ## Built so far
 
-For cold-load measurements, run `coax/web/serve.sh apps/openagents-web --static
+For cold-load measurements, run `coax/web/serve.sh apps/metaverse-web --static
 --listen 127.0.0.1:9364 --throttle-mbps 50 --latency-ms 30`, then
 `coax/web/tool.sh first-image http://127.0.0.1:9364/worlds/everglade` from the
 repository root. Each invocation uses a fresh, muted, headless Chrome profile,
@@ -117,11 +117,11 @@ The initial three-realm baseline and independent HTTP/GPU-frame receipts are in
 
 | Piece | Where | State |
 | --- | --- | --- |
-| The splash | `apps/openagents-web/splash.coax` (layout, stroke font, write-on animation, nebula clock; 5 checks), `face.c` (its Wasm exports), `splash.wgsl` (temporary hand-written WGSL; the nebula is the old page's), `index.html`, `index.md` | Runs in Chrome; a frame read back shows the strokes over the nebula |
+| The splash | `apps/metaverse-web/splash.coax` (layout, stroke font, write-on animation, nebula clock; 5 checks), `face.c` (its Wasm exports), `splash.wgsl` (temporary hand-written WGSL; the nebula is the old page's), `index.html`, `index.md` | Runs in Chrome; a frame read back shows the strokes over the nebula |
 | The browser host | `coax/web/host.js`: WebGPU, the frame clock, state in one `WebAssembly.Memory`, code and shader swaps, the dev error note, the `?probe` frame readback | Works for apps with one uniform block and one vertex stream |
 | Coax → Wasm | `coax/web/wasm.sh`: `coax c` → clang wasm32-wasip1 → wasm-ld; dev (`-O1`, parallel) and release (`-O2`) | The splash is 24 KB (release) |
 | Dev server | `coax/web/serve.c` + `serve.sh` (`coax serve`): static files, a watcher, rebuilds, `/coaxial/live` | Measured: an engine rebuild in 118–135 ms, shader and page messages, compiler errors with the `.coax` location |
-| Realm host | `apps/openagents-web/realms.json` (every galaxy world and realm page), `coax/web/realms.ts` (writes `realms.coax` and `realms/<slug>/index.html`), host.js `data-realm`/`data-slot` (a save slot per realm), `fixture.coax` (the smallest realm), `pack:URL` assets (a realm's asset pack, `metaverse/tools/pack_realm.py`) | The contract a realm follows: [docs/metaverse/realm-host.md](../docs/metaverse/realm-host.md) |
+| Realm host | `apps/metaverse-web/realms.json` (every galaxy world and realm page), `coax/web/realms.ts` (writes `realms.coax` and `realms/<slug>/index.html`), host.js `data-realm`/`data-slot` (a save slot per realm), `fixture.coax` (the smallest realm), `pack:URL` assets (a realm's asset pack, `metaverse/tools/pack_realm.py`) | The contract a realm follows: [docs/metaverse/realm-host.md](../docs/metaverse/realm-host.md) |
 | Staging deploy | `coax/web/deploy.sh APP SERVICE` (`coax deploy`, for now): release build, content-named wasm/shader/host files, a direct parallel upload of only what changed to the app's bucket (`upload.py`). `cdn.sh` (one time) puts Cloud CDN and a load balancer in front of the bucket; `deploy.sh --server` builds the static server image once for the Cloud Run fallback, which mounts the same bucket | A deploy takes about 1.2 s (0.4 s build, 0.8 s upload); staging.openagents.com |
 
 Not built: `coax wgsl` (shaders are hand-written WGSL for now), the

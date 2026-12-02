@@ -37,7 +37,7 @@ projects both permissions, advances the physical pursuit, then changes to
 Restrained and removes it. It checks immediate cancellation and recovery.
 
 - `coax/bin/coax test verse/experimental-hostiles.coax --library`: 198 checks pass, including hostile behavior, legacy combat, terrain/collision and geometry. The near-limit step note is advisory; exit 0, no budget increase.
-- `coax/bin/coax test apps/openagents-web/fivelab.coax --library --only 'experimental combat'`: 22 selected checks pass, including the final shared-to-body permission fixture. No filtered authority coverage claim.
+- `coax/bin/coax test apps/metaverse-web/fivelab.coax --library --only 'experimental combat'`: 22 selected checks pass, including the final shared-to-body permission fixture. No filtered authority coverage claim.
 - `coax/web/tool.sh aethyr/rules/srd/hostile-permission-native.coax`: actual native `PASS HOSTILE-PERMISSIONS`, exit 0. The native body scenario is shared with its evaluator probe; it is not an independent rule oracle.
 - `coax/web/tool.sh tools-check`: zero new tools without a reason.
 

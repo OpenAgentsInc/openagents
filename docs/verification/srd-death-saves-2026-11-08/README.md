@@ -79,8 +79,8 @@ coax/bin/coax mutate aethyr/rules/srd/death-save-checks.coax --library --unit ae
 coax/bin/coax mutate aethyr/rules/srd/death-save-checks.coax --library --unit aethyr/rules/srd/death-save-roll.coax --jobs 4
 python3 coax/tools/native_checks.py aethyr/rules/srd/death-save-checks.coax --out /tmp/oa-death-save-native.json
 python3 coax/tools/native_check_execution.py aethyr/rules/srd/death-save-checks.coax --verification-abi 2 --only 'death outcomes separate' --cc 'cc -fsanitize=address,undefined -fno-omit-frame-pointer -fno-pie -no-pie' --keep /tmp/oa-death-save-abi2 --out /tmp/oa-death-save-abi2.json
-coax/bin/coax test apps/openagents-web/fivebar-test.coax --library
-coax/bin/coax test apps/openagents-web/fivelab.coax --library --only 'experimental combat:'
+coax/bin/coax test apps/metaverse-web/fivebar-test.coax --library
+coax/bin/coax test apps/metaverse-web/fivelab.coax --library --only 'experimental combat:'
 coax/web/tool.sh tools-check
 ```
 

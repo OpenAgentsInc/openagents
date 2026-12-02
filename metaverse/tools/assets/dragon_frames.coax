@@ -4,9 +4,9 @@
 // normal and an sRGB colour with a flag byte). Every frame has the same corners; corners that share
 // a place in every frame and a colour are one vertex, so the file holds the corners once as vertex
 // numbers and each frame's vertices (a quarter of the corners: 1,277 for 4,890). Everglade II ships the file at
-// apps/openagents-web/realms/everglade2/assets/dragon.frames, baked at ratio 0.5:
+// apps/metaverse-web/realms/everglade2/assets/dragon.frames, baked at ratio 0.5:
 //   Blender -b --python metaverse/tools/assets/dragon_bake.py -- assets/metaverse/beasts/dragon.gltf FRAMES_DIR 0.5
-//   coax/web/tool.sh metaverse/tools/assets/dragon_frames.coax FRAMES_DIR apps/openagents-web/realms/everglade2/assets/dragon.frames
+//   coax/web/tool.sh metaverse/tools/assets/dragon_frames.coax FRAMES_DIR apps/metaverse-web/realms/everglade2/assets/dragon.frames
 // It also holds the format to its profile (GitHub #13304's shared check, format-profile-lib.coax):
 // proto/verse/everglade2-dragon-frames-v1.json pins one fixture's bytes and the damage the reader refuses.
 //   coax/web/tool.sh metaverse/tools/assets/dragon_frames.coax --profile proto/verse/everglade2-dragon-frames-v1.json

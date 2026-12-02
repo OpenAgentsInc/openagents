@@ -426,7 +426,7 @@ No relay, signer, NIP-44 or store code runs (verified by the imports of
 
 | Host piece | Web (`coax/web/host.js`) | Native equivalent | Exists? |
 | --- | --- | --- | --- |
-| WebSocket | `coaxial_socket_*` imports, at most 4, text and binary. Real use: `apps/openagents-web/machine-web-face.c` opens the relay with `coaxial_socket_open(cw_socket_url(...))`. | `PageHost.m` `coaxial_socket_open` (line 1322) | **For worlds only.** Needs NativeHost service ops (`socket.open/send/close`) plus inbound events. |
+| WebSocket | `coaxial_socket_*` imports, at most 4, text and binary. Real use: `apps/metaverse-web/machine-web-face.c` opens the relay with `coaxial_socket_open(cw_socket_url(...))`. | `PageHost.m` `coaxial_socket_open` (line 1322) | **For worlds only.** Needs NativeHost service ops (`socket.open/send/close`) plus inbound events. |
 | Persistent storage | `coaxial_storage_get/put` over IndexedDB or localStorage (`coax/web/STORAGE.md`) | `PageHost.m` `phStorage` (line 1380) | **For worlds only.** Needs NativeHost ops, or a SQLite-backed event store. |
 | Signing | `coaxial_nip07_sign` (browser extension) | `NostrKey.swift` + `oa_nostr_sign` | **Code yes, op no.** Needs `nostr.pubkey` and `nostr.sign(event-id)` ops. The key never enters JSC. |
 | ECDH / NIP-44 | Module code with keys the caller brings (`host/browser.coax`) | — | **Missing.** Either add the libsecp ECDH module and a `nostr.nip44Encrypt/Decrypt` op, or a `nostr.sharedSecret(pubkey)` op. The first keeps the conversation key out of JSC too. |
@@ -435,7 +435,7 @@ No relay, signer, NIP-44 or store code runs (verified by the imports of
 | Push | Web push not used | APNs | **Missing** (entitlement is development; no registration) |
 | Background | Tab must be open | BGTaskScheduler / push | **Missing** |
 
-The working web examples (`apps/openagents-web/nostr-chat.coax`, the
+The working web examples (`apps/metaverse-web/nostr-chat.coax`, the
 `nostr-lab-*` lessons) run against an in-process relay with test vector keys and
 no network. They show the protocol but not a live client. `machine-web.coax`
 is the one real web client that uses socket and storage.
@@ -474,7 +474,7 @@ ship by Update.
 | Android | An Android C host for the same shared Coax modules exists (`apps/shared/host/android/`). Not inspected further. | `apps/shared/host/android/*` |
 | Everglade mobile (`apps/everglade-mobile`) | Not read | — |
 | Shared app (`apps/shared/openagents-app.coax`) | The book-milestone shared app (#13516). It runs in the iOS binary with `-OASharedApp` (`StarterApp.swift`). | `StarterApp.swift` |
-| Web (`apps/openagents-web/`) | `/chat` is the reference UI. Its kit and mono skin define the look (`components/kit`). | — |
+| Web (`apps/metaverse-web/`) | `/chat` is the reference UI. Its kit and mono skin define the look (`components/kit`). | — |
 
 ### 4.2 How chat is stored and synced (verified)
 
@@ -612,7 +612,7 @@ Worktree root `/Users/christopherdavid/work/oa-arcade-target` unless noted.
   `coax/lib/nostr/`
 - `coax/nostr.md` §5, §8, §12
 - `coax/web/host.js` (socket, storage and NIP-07 imports)
-- `apps/openagents-web/nostr-chat.coax` (head), `nostr-chat-face.c`,
+- `apps/metaverse-web/nostr-chat.coax` (head), `nostr-chat-face.c`,
   `nostr-lab-relays.coax` (head), `machine-web.coax` (head),
   `machine-web-face.c` (lines 1–26, 76–112)
 - `proto/coder/account-chat-v1.json`, `coax/web/api/account-chat-wire.coax`,

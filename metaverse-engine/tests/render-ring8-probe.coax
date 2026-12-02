@@ -1,6 +1,6 @@
 // Independent primitive observation of the production capsule and its authored
 // direction packets. All720 geometry observations share one vertical bone.
-#load "../../apps/openagents-web/gpu/deadgears.coax";
+#load "../../apps/metaverse-web/gpu/deadgears.coax";
 RenderRing8Probe :: struct {pos:V4;point:V3 #flat;normal:V3 #flat;directions:V4 #flat;}
 #test "ring8 probe preserves production geometry and exact packet values" {
  ring8_probe_u:=[4]f32.[96,0,0,0];ring8_probe_v:=render_ring8_probe_vs(0,0,ring8_probe_u[..]);

@@ -93,7 +93,7 @@ slice's hierarchy and simplifier mutation gates ran separately as recorded.
 Reproduce:
 
 ```shell
-coax/bin/coax test apps/openagents-web/valleylab.coax --library
+coax/bin/coax test apps/metaverse-web/valleylab.coax --library
 coax/bin/coax mutate aethyr/render/geometry/hierarchy.coax --library --root-only
 coax/bin/coax mutate aethyr/render/geometry/fan.coax --library --root-only
 coax/web/tool.sh aethyr/tools/valley-hierarchy.coax

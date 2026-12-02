@@ -9,7 +9,7 @@
 //   - a thing is named by its layer and its cell, which never change when a list does.
 // The cells are the world's own: cell (i, j) covers [i, i + 1) x [j, j + 1) spacings from the
 // world's origin, i and j from -SCATTER_REACH to SCATTER_REACH - 1.
-// Everglade's forest (apps/openagents-web/everglade.coax plant_forest) is the older way: one
+// Everglade's forest (apps/metaverse-web/everglade.coax plant_forest) is the older way: one
 // linear congruential stream stepped five times a cell, so one more draw anywhere moves every
 // tree after it. This module is the shared one; realms move onto it with ec-migrate.
 //   coax/bin/coax test metaverse-engine/world/scatter.coax --library

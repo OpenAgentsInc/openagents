@@ -49,7 +49,7 @@ python3 coax/tests/nostr/json_admission.py
 coax/bin/coax test coax/lib/nostr/adapters/json-admission.coax --library
 coax/bin/coax test coax/tests/nostr/json_corpus.coax --steps 200000000
 python3 coax/tests/nostr.py CoaxJsonTests
-COAXIAL_MODE=release apps/openagents-web/build.sh
+COAXIAL_MODE=release apps/metaverse-web/build.sh
 ```
 
 Ordinary product consumer builds, their own heavy integration checks and target

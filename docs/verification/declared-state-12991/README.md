@@ -139,8 +139,8 @@ Other chapter status and renderer/weather ambitions remain scoped as before.
 ```
 coax/bin/coax mutate aethyr/state/variants.coax --root-only
 coax/bin/coax test aethyr/state/fixture.coax
-COAXIAL_RUN_STEPS=250000000 coax/web/wasm.sh aethyr/state/fixture.coax apps/openagents-web/state-lab-face.c apps/openagents-web/build/state-lab.wasm
-coax/web/serve.sh apps/openagents-web --static --listen 127.0.0.1:9379
+COAXIAL_RUN_STEPS=250000000 coax/web/wasm.sh aethyr/state/fixture.coax apps/metaverse-web/state-lab-face.c apps/metaverse-web/build/state-lab.wasm
+coax/web/serve.sh apps/metaverse-web --static --listen 127.0.0.1:9379
 # Native: run each FPS (0 means uneven), retaining the 60 FPS receipt as native60-current.json.
 coax/web/tool.sh aethyr/state/tests/run.coax 60 /tmp/native60.aesv
 coax/web/tool.sh aethyr/state/tests/browser.coax http://127.0.0.1:9379/worlds/state-lab /tmp/browser /tmp/native60.aesv

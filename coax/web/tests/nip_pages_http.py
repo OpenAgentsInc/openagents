@@ -15,7 +15,7 @@ from urllib.parse import urljoin, urlparse
 from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[3]
-APP = ROOT / 'apps/openagents-web'
+APP = ROOT / 'apps/metaverse-web'
 
 
 class Host(HTMLParser):

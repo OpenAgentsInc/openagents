@@ -963,7 +963,7 @@ light_at :: (g: [] Game, at: V2, time: f32) -> V3 { return room_light(g, room_of
 
 
 // ---- what the HUD draws (world.cpp publish's HUD part), as numbers: the
-// HUD (apps/openagents-web/icecream.coax) holds the same F_* places and
+// HUD (apps/metaverse-web/icecream.coax) holds the same F_* places and
 // every word.
 F_PHASE :: 0; F_STATUS :: 1; F_TOUR :: 2; F_KEYS :: 3; F_KEY_N :: 4; F_HEALTH :: 5; F_BOOSTED :: 6; F_TOOL :: 7;
 F_OWNED :: 8; F_COUNT :: 9; F_BOSS :: 17; F_CROSSHAIR :: 18; F_PROMPT :: 19; F_UNLOCK :: 20; F_TIMER :: 21;

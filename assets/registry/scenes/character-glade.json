@@ -111,7 +111,7 @@
     "placements": 27
   },
   "shader": {
-    "path": "apps/openagents-web/gpu/character-glade.coax",
+    "path": "apps/metaverse-web/gpu/character-glade.coax",
     "sha256": "cbb35810f8e254d646f9ad8fdbd226cf3bd8f228c967eaeb4ed4e059e495bdb7"
   },
   "packer": {
@@ -451,11 +451,11 @@
     "crown_normals": "8 deterministic spatial lobes; farthest-point initialization, 4 mean-refinement steps; each four-corner source card selects one lobe; 90% local volume / 10% source normal"
   },
   "shader_entry": {
-    "path": "apps/openagents-web/gpu/charactercreator.coax",
+    "path": "apps/metaverse-web/gpu/charactercreator.coax",
     "sha256": "4ab5f1efc38bce5aaf6f2904b957f62d55bc3ebcbd5aced7496fde458fead5d1"
   },
   "shader_artifact": {
-    "path": "apps/openagents-web/charactercreator.wgsl",
+    "path": "apps/metaverse-web/charactercreator.wgsl",
     "sha256": "2cdc0f9ec115bd6f3f3799189fc2bd077616db70fafe9f1f96130e7e5bb0fe82"
   },
   "camera": {
@@ -508,19 +508,19 @@
   },
   "shader_dependencies": [
     {
-      "path": "apps/openagents-web/gpu/fivelab.coax",
+      "path": "apps/metaverse-web/gpu/fivelab.coax",
       "sha256": "3f6651768804410ffd4044f30c240ebf24569cba7db7277c2467967a8d72dbbd"
     },
     {
-      "path": "apps/openagents-web/gpu/charactercreator.bindings",
+      "path": "apps/metaverse-web/gpu/charactercreator.bindings",
       "sha256": "1896675364cfe6bdc60552133fa804be4f670bf8d5682d6f2b63f3b114f79eff"
     },
     {
-      "path": "apps/openagents-web/gpu/charactercreator.module",
+      "path": "apps/metaverse-web/gpu/charactercreator.module",
       "sha256": "fa2a4345770853fd967eba130073637b5c7a6d881b83acfa19ed2f09c7f93a8f"
     },
     {
-      "path": "apps/openagents-web/gpu/character-glade-light.coax",
+      "path": "apps/metaverse-web/gpu/character-glade-light.coax",
       "sha256": "0053f0f710be3c9c3250fa4a9a975ec27c2cad6ded5b28c9ff006660632d3fb9"
     }
   ],

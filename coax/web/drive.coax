@@ -2,7 +2,7 @@
 // ids, one operation an argument, in one live session of headless Chrome (no window, muted).
 //   coax/web/tool.sh drive web APP_DIR PATH [--query Q] [--size WxH] [--port N] [--live ORIGIN] [--within MS] [--real-time] [--ops FILE] OP...
 // --ops FILE takes the operations from a file, one a line (a line that starts with # is a note): a run that repeats.
-//   coax/web/tool.sh drive web apps/openagents-web /worlds/everglade2 tree "walk-to guard" \
+//   coax/web/tool.sh drive web apps/metaverse-web /worlds/everglade2 tree "walk-to guard" \
 //     "use 1 on goblin-5" "clock +2000" "state you_x" "screenshot out.png"
 // With --live ORIGIN (http://127.0.0.1:PORT) it drives the dev server that is already running there
 // (coax/web/serve.sh APP_DIR --listen 127.0.0.1:PORT) instead of serving a copy: the page is the one
@@ -86,7 +86,7 @@
 // A page the browser draws (the chat, the settings pages, the editor's shell: components/kit/frames.coax
 // through coax/web/dom-host.js) has no engine driver: there the driver reads the page's elements
 // (drive-dom.coax) and takes tree, hit, taps, tap, type, screenshot, logs and prefer. One whose module
-// answers the shared app's operations (dom_drive: apps/openagents-web/milestone.coax over
+// answers the shared app's operations (dom_drive: apps/metaverse-web/milestone.coax over
 // apps/shared/openagents-app.coax) answers tree, state, clock, logs and its own there; tap and type stay
 // real clicks and typing, and their answer is what the app made of them (`input`), as on the iPhone.
 // The native hosts (apps/shared/host/drive.c, GitHub #13156) answer the same way on a Unix socket: an
@@ -398,8 +398,8 @@ dv_word_path :: (t: [] Dv, word: string, app_dir: string) {
 #test "the rebuild command comes from build.sh's line for the module" {
   sh := "# a comment build/x.wasm\" wasm.sh\n\"$here/../../coax/web/wasm.sh\" \"$here/../../everglade/client/client.coax\" \"$here/everglade2-face.c\" \"$here/build/everglade2.wasm\" \\\n  \"$here/../../everglade/shared/everglade-step.coax\" \"$a/core/sticks.coax\" &\nnext\n";
   t: [1] Dv;
-  #assert dv_rebuild(sh, "apps/openagents-web", "everglade2", t[..]) == "coax/remote/remote.sh run -- coax/web/wasm.sh everglade/client/client.coax apps/openagents-web/everglade2-face.c apps/openagents-web/build/everglade2.wasm everglade/shared/everglade-step.coax metaverse-engine/core/sticks.coax";
-  #assert dv_rebuild(sh, "apps/openagents-web", "fivelab", t[..]) == "coax/remote/remote.sh run -- apps/openagents-web/build.sh";
+  #assert dv_rebuild(sh, "apps/metaverse-web", "everglade2", t[..]) == "coax/remote/remote.sh run -- coax/web/wasm.sh everglade/client/client.coax apps/metaverse-web/everglade2-face.c apps/metaverse-web/build/everglade2.wasm everglade/shared/everglade-step.coax metaverse-engine/core/sticks.coax";
+  #assert dv_rebuild(sh, "apps/metaverse-web", "fivelab", t[..]) == "coax/remote/remote.sh run -- apps/metaverse-web/build.sh";
   #assert dv_rebuild("\"$here/../../coax/web/wasm.sh\" x \"$here/build/a.wasm\" &\n", "d", "a", t[..]) == "coax/remote/remote.sh run -- coax/web/wasm.sh x d/build/a.wasm";
 }
 // The first source in `list` ("SHA  path" lines, paths from the repository) whose bytes changed: "" when none.

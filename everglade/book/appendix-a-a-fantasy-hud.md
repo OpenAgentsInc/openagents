@@ -41,7 +41,7 @@ exactly as before.
 - **Two faces.** Spectral Medium sets numbers and lines. Cinzel at weight 600
   sets names, places, tabs and buttons. Both are under the SIL Open Font
   License, and their licences sit beside them in
-  `apps/openagents-web/realms/everglade2/assets/fonts/`. The host draws both
+  `apps/metaverse-web/realms/everglade2/assets/fonts/`. The host draws both
   into one atlas, in its red and green channels.
 - **The world's HUD.** Everglade II shows a portrait plate at the top left
   (name, class, level, health, AC, spell slots and conditions), a round map at

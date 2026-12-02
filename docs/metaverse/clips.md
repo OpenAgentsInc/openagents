@@ -54,7 +54,7 @@ realm, a feature being shown off, or a moment a player really had.
 
 ## Staged demos
 
-- **Grid Crowd** (`/demos/grid-crowd?stage=crowd`, `apps/openagents-web/gridcrowd.coax`):
+- **Grid Crowd** (`/demos/grid-crowd?stage=crowd`, `apps/metaverse-web/gridcrowd.coax`):
   380 characters: 260 players from Cast.bin sprint (and hop) across the Grid
   into the Everglade gate while 120 Grid robots stand along the way and round
   the gate watching, under a high-wide-then-drift camera. Each player gets a
@@ -68,7 +68,7 @@ realm, a feature being shown off, or a moment a player really had.
   coax/web/tool.sh clip "http://127.0.0.1:8800/demos/grid-crowd?stage=crowd" ~/Desktop/verse-crowd-portal.mp4 --size 1920x1080 --seconds 18 --skip 2
   ```
 
-- **Speedrun HUD** (`/demos/speedrun-hud?stage=NAME`, `apps/openagents-web/speedrunhud.coax`):
+- **Speedrun HUD** (`/demos/speedrun-hud?stage=NAME`, `apps/metaverse-web/speedrunhud.coax`):
   Expanse-style HUD consoles over a dim Grid floor, one for each beat of the
   speedrun pitch video (`ident`, `years`, `coax`, `wallet`, `compute`, `cost`,
   `pipeline`, `hub`, `realms`, `identity`, `open`, `timeline`, `rules`,
@@ -85,7 +85,7 @@ realm, a feature being shown off, or a moment a player really had.
   ```
 
 - **Darian Odiodei** (`/worlds/everglade?stage=darian` or `?stage=darian-15`,
-  `apps/openagents-web/old/v1/everglade-raid-preview.coax`): while the Cultist Raid's
+  `apps/metaverse-web/old/v1/everglade-raid-preview.coax`): while the Cultist Raid's
   leader is drawn, the camera stands 4 m (or 15 m) off his left side, looking
   at him and his staff. It works in the offline preview (`&raid=preview`) and
   in a room with the raid running (`&relay=...&room=...`). Until he is drawn,

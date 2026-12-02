@@ -9,7 +9,7 @@
 //   Z CX CZ DIGEST AT N    a line a cell of the manifest: its digest and its run (its tiles, its planting)
 // A page that is handed cells on demand (coax/web/host.js, pack-host.js loadPaged demand) takes a
 // cell's bytes when the cell controller asks; page-pack defers the entry, so the pack publishes
-// without it. apps/openagents-web/build.sh runs this on Everglade II's pack after rig-pack --into
+// without it. apps/metaverse-web/build.sh runs this on Everglade II's pack after rig-pack --into
 // (the Z lines name places in the pack, so this entry goes in last) and before page-pack.
 // The tracked pack keeps its G lines and carries no planting: a host that bundles it (the desktop
 // and phone apps) plants at start and holds the world whole.

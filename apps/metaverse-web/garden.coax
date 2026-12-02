@@ -1,0 +1,1514 @@
+// The Garden, openagents.com/worlds/garden: a small open-air Verse realm that
+// shows the engine's world pieces at work. You walk it with the engine's
+// controller (metaverse-engine/move/player.coax, linked as its own library, as the realm
+// links it) and see it through the free orbit (metaverse-engine/cam/camera.coax Orbit),
+// which turns with a mouse drag, the arrow keys or your right thumb, zooms
+// with the wheel, swings in behind you as you walk, and pulls in where a
+// tree, a hedge or a hill is in the way. The ground is metaverse-engine/world/path-graph.coax's:
+// rolling hills in a shallow bowl, levelled where the garden's paths run,
+// and a dog that follows you by those paths. There is a ball
+// (metaverse-engine/physics/throw.coax): E picks it up, E or a click throws it the way the
+// camera looks (an arc shows where it will land), it bounces and rolls, and
+// the dog fetches it back to you. On the pedestal in the plaza stands a
+// vase: E beside it (metaverse-engine/cam/arrange.coax) brings the camera in close, where a
+// click on the vase puts a flower in it and a click on a flower takes it
+// out, then E, Escape or DONE hands the view back. The vase's flowers are
+// kept in this browser (save.coax, the realm save slot "garden", as the
+// Haunted House keeps its house) and are back on the next visit.
+//
+// The player walks on a flat floor and is drawn at the ground's height
+// where it stands: a step over a hill is a step over the flat, so the
+// controller needs nothing new, and everything else (the dog, the camera,
+// what is drawn) stands on the real ground.
+//
+// This file is the page: the garden's layout, the controls, the HUD, and
+// what the scene draws (garden.wgsl): a ground of cells (store 0, its
+// heights) and every object as a shape (store 1: a box, a sphere, a
+// cylinder or a cone, each with its place, size and colour). garden-face.c
+// binds it for the browser and runs the player between its calls.
+//   coax/bin/coax test apps/metaverse-web/garden.coax
+
+#load "../../metaverse-engine/ui/font.coax";
+#load "../../coax/web/analytics.coax";
+#load "../../metaverse-engine/state/save.coax";
+#load "../../metaverse-engine/cam/camera.coax";
+#load "../../metaverse-engine/physics/throw.coax";
+#load "../../metaverse-engine/move/follower.coax" as follow;
+#load "../../metaverse-engine/move/locomotion.coax" as route_tuning;
+#load "../../metaverse-engine/move/walk-frame.coax" as walk_frame;
+#load "../../metaverse-engine/core/loop.coax" as realm_loop;
+#load "../../metaverse-engine/shot/closeup.coax";
+#load "place-orbit.coax";
+#load "../../metaverse-engine/core/budget.coax";
+
+VERTEX_FLOATS :: 16;   // a HUD stroke's vertex: x, y, along, across, length, core, light, glow, red, green, blue, mode, 0, 0, 0, 0
+MAX_VERTICES :: 12000;
+PLATES :: 12;
+// The uniforms: width, height, time, fade, still, plates, dpr, 0; the view's
+// four rows; the eye; the sun; the ground (cells a side, cell size, its
+// west and south edge); SHADOWS blobs (x, z, radius, strength); PATHS path
+// pieces (ax, az, bx, bz) and their count and half width; then the plates,
+// x0, y0, x1, y1 and alpha, look, 0, 0 each.
+SHADOWS :: 16;
+PATHS :: 32;
+U_VIEW :: 8; U_EYE :: 24; U_SUN :: 28; U_GROUND :: 32; U_SHADOW :: 36;
+U_PATH :: U_SHADOW + SHADOWS * 4;
+U_PATH_INFO :: U_PATH + PATHS * 4;
+U_PLATE :: U_PATH_INFO + 4;
+UNIFORM_FLOATS :: U_PLATE + PLATES * 8;
+
+// The ground: CELLS a side of CELL metres, centred on the origin (ground.coax Ground's).
+CELLS :: 64;
+CELL :: 1.5;
+GROUND_POINTS :: (CELLS + 1) * (CELLS + 1);
+EDGE :: -48.0;         // CELLS * CELL / 2, west and south
+BOUND :: 44.0;         // metres from the middle you may walk
+PATH_HALF :: 0.9;      // a path's half width
+
+// The shapes garden.wgsl draws, and how many of each one frame holds.
+SHAPE_BOX :: 1; SHAPE_SPHERE :: 2; SHAPE_CYLINDER :: 3; SHAPE_CONE :: 4;
+SHAPE_VERTICES :: [5] int.[6, 36, 960, 192, 96];   // the ground's cell, then each shape
+SLOTS :: [5] int.[0, 160, 200, 64, 32];
+SLOT_AT :: [5] int.[0, 0, 160, 360, 424];
+OBJECTS :: 456;
+OBJECT_FLOATS :: 16;   // rows r0, r1, r2 (an affine map from the shape), colour and shape + 8 * look
+LOOK_MATTE :: 0; LOOK_LEAVES :: 1; LOOK_STONE :: 2; LOOK_SKIN :: 3; LOOK_WATER :: 4;
+DRAWS :: 5;
+
+WALLS :: 48;           // the player's walls (player.coax WALL numbers each)
+SPHERES :: 32;         // the camera's round scenery (camera.coax SPHERE numbers each)
+BOXES :: 48;           // and its boxes
+
+// Keys held, a bit each.
+HOLD_FORWARD :: 1; HOLD_BACK :: 2; HOLD_LEFT :: 4; HOLD_RIGHT :: 8; HOLD_RUN :: 16; HOLD_JUMP :: 32;
+HOLD_TURN_LEFT :: 64; HOLD_TURN_RIGHT :: 128; HOLD_TILT_UP :: 256; HOLD_TILT_DOWN :: 512;
+KEY_ESCAPE :: -1; KEY_LEFT :: -4; KEY_RIGHT :: -5; KEY_UP :: -6; KEY_DOWN :: -7; KEY_SHIFT :: -13;
+
+LOOK_DRAG :: 0.0055;   // radians per CSS pixel a mouse drag turns
+WHEEL_ZOOM :: 0.006;   // metres per CSS pixel of wheel
+
+PARCH_R :: 0.93; PARCH_G :: 0.9; PARCH_B :: 0.82;
+GOLD_R :: 0.86; GOLD_G :: 0.72; GOLD_B :: 0.42;
+
+Box :: struct { x0: f32; y0: f32; x1: f32; y1: f32; }
+
+Garden :: struct {
+  started: bool;
+  time: f64;
+  width: f32; height: f32; dpr: f32;
+  touch: bool;              // a finger has touched the page
+  orbit: Orbit;
+  held: int;
+  drag_on: bool; drag_id: int; drag_x: f32; drag_y: f32;
+  look_yaw: f32; look_pitch: f32;   // a drag's turn since the last frame
+  wheel: f32;
+  // What the face hands the player this frame.
+  key_x: f32; key_y: f32; run: bool; jump: bool;
+  // You, as the player last drew you.
+  feet: Point; face: f32; act: int; stride: f32;
+  fetch: Fetch;             // the dog and the ball (throw.coax)
+  follower_tuning: route_tuning.LocomotionProfile;
+  follower_cursor: follow.FrameCursor; follower_previous: follow.FetchPose;
+  follower_alpha: f32; follower_steps: int; follower_clocked: bool;
+  follower_status: follow.FollowerStatus;
+  dog_stride: f32; dog_previous_stride: f32;
+  use: bool;                // E, a click or the button asked to pick up or throw
+  drag_travel: f32;         // CSS pixels a mouse press has moved: a click when small
+  button: Box;              // the phone's PICK UP or THROW, when it shows (x1 > x0)
+  button_finger: int;       // the finger pressing it, or -1
+  button_on: bool;
+  vase: Arrange;            // the close-up on the vase (arrange.coax)
+  point_x: f32; point_y: f32; point_on: bool;   // the mouse, in device pixels
+  tap: bool; tap_x: f32; tap_y: f32;            // a click or tap on the scene, for the next frame
+  palette: [ARRANGE_KINDS] Box;                 // the flower swatches, while arranging
+  done: Box;
+  finger: int; finger_x: f32; finger_y: f32; finger_travel: f32;   // one finger, while arranging
+  // The scene.
+  heights: [GROUND_POINTS] f32;
+  objects: [OBJECTS * OBJECT_FLOATS] f32;
+  counts: [5] int;
+  draws: [DRAWS * 4] u32;
+  walls: [WALLS * 6] f32; wall_n: int;
+  spheres: [SPHERES * 4] f32; sphere_n: int;
+  boxes: [BOXES * 6] f32; box_n: int;
+  shadow_n: int;
+  plate_n: int;
+  // Golden mode (the face's coaxial_golden): the effects' clock stands still.
+  golden: bool;
+  // The vase kept in this browser: the record for the host (action 4), and the record it gave back.
+  wall_ms: f64;             // the browser's clock, from the face
+  vase_sum: f32;            // what the kept vase was, to see a change
+  vase_kept: bool;          // the vase came from a save, or has been kept since
+  kept_at: f64;
+  action: int;
+  kept: [KEPT_BYTES] u8; kept_n: int;
+  slot_bytes: [KEPT_BYTES] u8; slots: SaveSlots;
+}
+
+// ---- the garden's layout
+
+// The paths: a ring round the plaza, the way in from the south, and
+// branches to the pond (east), the orchard (north) and the meadow (west),
+// joined by two loops (path-graph.coax nodes and links).
+NODES :: 20;
+NODE_XZ :: [40] f32.[
+  0, 7,  4.95, 4.95,  7, 0,  4.95, -4.95,  0, -7,  -4.95, -4.95,  -7, 0,  -4.95, 4.95,
+  0, -22,  14, 3,  21, 1.5,  -3, 14,  -10, 19,  -19, 17,  -14, -4,  -21, -12,  12, 12,  4, 16,  9, -14,  16, -7
+];
+LINKS :: 22;
+LINK_AB :: [44] int.[
+  0, 1,  1, 2,  2, 3,  3, 4,  4, 5,  5, 6,  6, 7,  7, 0,
+  4, 8,  2, 9,  9, 10,  0, 11,  11, 12,  12, 13,  6, 14,  14, 15,  9, 16,  16, 17,  17, 11,  8, 18,  18, 19,  19, 9
+];
+// Level ground: the plaza and the pond's bed (path-graph.coax FLAT).
+FLAT_DISCS :: [8] f32.[0, 0, 9, 0,   27, 0, 4.5, -0.7];
+POND_X :: 27.0; POND_Z :: 0.0; POND_R :: 4.0; POND_LEVEL :: -0.2;
+
+// Trees: x, z, trunk height, canopy radius.
+TREES :: 12;
+TREE :: [48] f32.[
+  -11, 6, 2.4, 1.7,   -13, -9, 2.0, 1.5,   10, 7.5, 2.6, 1.9,   12, -2, 2.2, 1.6,   4, 21, 2.4, 1.8,
+  -6, -16, 2.1, 1.5,  20, 15, 2.8, 2.0,   -18, 10, 2.5, 1.8,  6, -21, 2.2, 1.6,  -24, -1, 2.6, 1.9,
+  25, 9, 2.4, 1.7,   -9, 26, 2.7, 1.9
+];
+// Hedges: min x, z, max x, z, height.
+HEDGES :: 7;
+HEDGE :: [35] f32.[
+  -9, 9.2, -4.5, 10, 1.1,    5, 9.2, 9, 10, 1.1,
+  -9, -10, -4.5, -9.2, 1.1,  4.5, -10, 9, -9.2, 1.1,
+  -26, 22, -13, 23, 1.7,      32, -12, 33, 12, 1.6,
+  -31, -21, -21, -20, 1.5
+];
+// Flower beds: x, z, radius, then a colour 0 red, 1 gold, 2 white.
+BEDS :: 6;
+BED :: [24] f32.[ 3, 3, 1.0, 0,   -3, 3, 1.0, 1,   -3, -3, 1.0, 2,   3, -3, 1.0, 0,   -11, 2, 1.1, 1,   9.5, -5, 1.1, 2 ];
+FLOWER_RGB :: [9] f32.[0.86, 0.2, 0.22,  0.95, 0.74, 0.2,  0.95, 0.94, 0.9];
+SPAWN_X :: 0.0; SPAWN_Z :: -18.0;
+DOG_X :: -1.5; DOG_Z :: -15.5;
+BALL_X :: 0.7; BALL_Z :: -16.9;
+// The vase on the pedestal: its foot on the pedestal's top, its opening.
+VASE_FOOT :: 0.97;
+VASE_OPEN :: 1.36;
+VASE_R :: 0.085;
+VASE_NEAR :: 2.4;      // metres from the pedestal's middle that E arranges it
+ARRANGE_KINDS :: 4;
+ARRANGE_RGB :: [12] f32.[0.88, 0.2, 0.24,  0.97, 0.76, 0.2,  0.96, 0.95, 0.9,  0.62, 0.38, 0.86];
+ARRANGE_NAMES :: [4] string.["RED", "GOLD", "WHITE", "VIOLET"];
+ARC_POINTS :: 28;
+// The vase's save (save.coax): its stem count, then each stem's x, z, lean,
+// toward and height (f32, little-endian) and its kind.
+GARDEN_WORLD :: "garden";
+GARDEN_SCHEMA :: 1;
+STEM_BYTES :: 21;
+VASE_BYTES :: 1 + ARRANGE_STEMS * STEM_BYTES;
+KEPT_BYTES :: 4096;
+KEEP_EVERY :: 1.0;     // seconds between saves while you arrange
+GOLDEN_TIME :: 2.0;    // golden mode's moment (goldens.ts): what moves on its own holds there
+
+// ---- small things
+
+lit :: (out: [] f32, at: int, ax: f32, ay: f32, bx: f32, by: f32, core: f32, light: f32, glow: f32,
+        red: f32, green: f32, blue: f32, mode: f32) -> bool {
+  if at < 0 || (at + 6) * VERTEX_FLOATS > out.count { return false; }
+  dx := bx - ax; dy := by - ay;
+  size := sqrt(dx * dx + dy * dy);
+  if size <= 0 { return false; }
+  ux := dx / size; uy := dy / size;
+  nx := -uy; ny := ux;
+  r := glow + core;
+  a := [6] f32.[-r, size + r, size + r, -r, size + r, -r];
+  c := [6] f32.[-r, -r, r, -r, r, r];
+  for v: 0..<6 {
+    o := (at + v) * VERTEX_FLOATS;
+    out[o] = ax + ux * a[v] + nx * c[v];
+    out[o + 1] = ay + uy * a[v] + ny * c[v];
+    out[o + 2] = a[v]; out[o + 3] = c[v];
+    out[o + 4] = size; out[o + 5] = core; out[o + 6] = light; out[o + 7] = glow;
+    out[o + 8] = red; out[o + 9] = green; out[o + 10] = blue; out[o + 11] = mode;
+    out[o + 12] = 0; out[o + 13] = 0; out[o + 14] = 0; out[o + 15] = 0;
+  }
+  return true;
+}
+
+ink :: (k: f32, light: f32, red: f32, green: f32, blue: f32) -> Ink {
+  i: Ink;
+  i.core = 0.55 * k; i.light = light; i.glow = 1.2 * k; i.red = red; i.green = green; i.blue = blue; i.mode = 0; i.scale = k;
+  return i;
+}
+GAP :: 0.5; SPACE :: 1.2;
+text_width :: (text: string, cap: f32) -> f32 { return measure(text, GAP, SPACE, false) * cap; }
+
+// ---- the page's state
+
+coaxial_garden_max_vertices :: () -> int #export_c #effects(all) { return MAX_VERTICES; }
+coaxial_garden_vertex_floats :: () -> int #export_c #effects(all) { return VERTEX_FLOATS; }
+coaxial_garden_uniform_floats :: () -> int #export_c #effects(all) { return UNIFORM_FLOATS; }
+
+ground :: () -> Ground { g: Ground; g.n = CELLS; g.cell = CELL; g.west = EDGE; g.south = EDGE; return g; }
+garden_start :: (s: [] Garden) {
+  s[0].started = true;
+  nodes := NODE_XZ; links := LINK_AB; flats := FLAT_DISCS;
+  ok := path_ground_build(ground(), s[0].heights[..], nodes[..], links[..], f32(PATH_HALF), flats[..]);
+  s[0].feet = v3(f32(SPAWN_X), ground_at(s, f32(SPAWN_X), f32(SPAWN_Z)), f32(SPAWN_Z));
+  s[0].orbit = metaverse_orbit_start(s[0].feet, 0);
+  s[0].fetch.dog = metaverse_follower_place(ground(), s[0].heights[..], f32(DOG_X), f32(DOG_Z), 0);
+  s[0].fetch.ball = metaverse_ball_place(ground(), s[0].heights[..], f32(BALL_X), f32(BALL_Z), 0.12);
+  s[0].follower_tuning = follow.follower_profile();
+  s[0].follower_previous = follow.fetch_pose(s[0].fetch);
+  s[0].button_finger = -1;
+  s[0].finger = -1;
+  vase_start(s);
+  build_scenery(s);
+}
+
+// The vase as the garden first has it: five flowers.
+vase_start :: (s: [] Garden) {
+  s[0].vase = metaverse_arrange_new(v3(0, f32(VASE_OPEN), 0), f32(VASE_R));
+  for i: 0..<5 {
+    a := f32(i) * 1.26 + 0.3;
+    s[0].vase = metaverse_arrange_pick(s[0].vase, i % ARRANGE_KINDS);
+    s[0].vase.stems[i] = Stem.{x = cos(a) * 0.045, z = sin(a) * 0.045, lean = 0.32, toward = yaw_of(cos(a), sin(a)), height = 0.4 + 0.06 * sin(f32(i) * 2.4), kind = i % ARRANGE_KINDS};
+  }
+  s[0].vase.count = 5;
+  s[0].vase = metaverse_arrange_pick(s[0].vase, 0);
+  s[0].vase_sum = vase_sum(s[0].vase);
+  s[0].kept_at = -100;
+}
+
+// ---- the vase's save
+
+put_u32le :: (b: [] u8, at: int, v: u32) { for k: 0..<4 { b[at + k] = cast(u8) ((v >> cast(u32) (8 * k)) & 255); } }
+get_u32le :: (b: [] u8, at: int) -> u32 { v: u32 = 0; for k: 0..<4 { v = v | (cast(u32) b[at + k] << cast(u32) (8 * k)); } return v; }
+put_f32le :: (b: [] u8, at: int, v: f32) { put_u32le(b, at, f32_bits(v)); }
+get_f32le :: (b: [] u8, at: int) -> f32 { return f32_from_bits(get_u32le(b, at)); }
+
+// A number that changes when the flowers do.
+vase_sum :: (a: Arrange) -> f32 {
+  t := f32(a.count) * 7.0;
+  for i: 0..<a.count {
+    st := a.stems[i];
+    t += st.x * 13.1 + st.z * 17.3 + st.lean * 3.7 + st.toward * 1.9 + st.height * 5.3 + f32(st.kind + 1) * f32(i + 2);
+  }
+  return t;
+}
+
+// The vase's flowers into out; the bytes written, or -1 when they don't fit.
+garden_vase_save :: (a: Arrange, out: [] u8) -> int #export_c #effects(all) {
+  n := a.count;
+  if n < 0 || n > ARRANGE_STEMS || out.count < 1 + n * STEM_BYTES { return -1; }
+  out[0] = cast(u8) n;
+  for i: 0..<n {
+    st := a.stems[i]; o := 1 + i * STEM_BYTES;
+    put_f32le(out, o, st.x); put_f32le(out, o + 4, st.z); put_f32le(out, o + 8, st.lean);
+    put_f32le(out, o + 12, st.toward); put_f32le(out, o + 16, st.height);
+    out[o + 20] = cast(u8) st.kind;
+  }
+  return 1 + n * STEM_BYTES;
+}
+
+// The flowers a save holds, into the vase; false (and the vase as it was) when
+// the save isn't one this vase can hold.
+garden_vase_restore :: (a: Arrange, b: [] u8, n: int, into: [] Arrange) -> bool #export_c #effects(all) {
+  if n < 1 || n > b.count || into.count < 1 { return false; }
+  count := cast(int) b[0];
+  if count > ARRANGE_STEMS || n != 1 + count * STEM_BYTES { return false; }
+  next := a;
+  for i: 0..<count {
+    o := 1 + i * STEM_BYTES;
+    st := Stem.{x = get_f32le(b, o), z = get_f32le(b, o + 4), lean = get_f32le(b, o + 8),
+                toward = get_f32le(b, o + 12), height = get_f32le(b, o + 16), kind = cast(int) b[o + 20]};
+    if !finite(st.x) || !finite(st.z) || !finite(st.lean) || !finite(st.toward) || !finite(st.height) { return false; }
+    if abs(st.x) > a.radius * 2 || abs(st.z) > a.radius * 2 || abs(st.lean) > 1.6 || st.height < 0 || st.height > 1.5 { return false; }
+    if st.kind < 0 || st.kind >= ARRANGE_KINDS { return false; }
+    next.stems[i] = st;
+  }
+  next.count = count;
+  into[0] = next;
+  return true;
+}
+
+// The record kept on an earlier visit (the host's message 4): its vase, if it opens.
+garden_kept :: (s: [] Garden, text: string) -> bool #export_c #effects(all) {
+  if !s[0].started { garden_start(s); }
+  s[0].slots = save_read(text, s[0].slot_bytes[..]);
+  for from: 1..<3 {
+    k := save_pick(s[0].slot_bytes[..], s[0].slots, GARDEN_WORLD, GARDEN_SCHEMA, from);
+    if k.which == 0 { return false; }
+    got: [1] Arrange;
+    if garden_vase_restore(s[0].vase, s[0].slot_bytes[k.at..<k.at + k.count], k.count, got[..]) {
+      s[0].vase = got[0];
+      s[0].vase_sum = vase_sum(s[0].vase);
+      s[0].vase_kept = true;
+      return true;
+    }
+    if k.which == 2 { return false; }
+  }
+  return false;
+}
+
+// Keeps the vase when its flowers changed (at most every KEEP_EVERY seconds,
+// and at once when the close-up hands back): the record for the host's action 4.
+keep_vase :: (s: [] Garden) {
+  sum := vase_sum(s[0].vase);
+  if sum == s[0].vase_sum || s[0].action != 0 { return; }
+  if s[0].vase.open && s[0].time - s[0].kept_at < f64(KEEP_EVERY) { return; }
+  payload: [VASE_BYTES] u8;
+  n := garden_vase_save(s[0].vase, payload[..]);
+  if n <= 0 { return; }
+  box: [VASE_BYTES + 64] u8;
+  cn := save_pack(GARDEN_WORLD, GARDEN_SCHEMA, payload[..], n, box[..]);
+  if cn <= 0 { return; }
+  rn := save_record(box[..], cn, s[0].wall_ms, s[0].slot_bytes[..], s[0].slots, GARDEN_WORLD, GARDEN_SCHEMA, s[0].kept[..]);
+  if rn <= 0 { return; }
+  s[0].slots = save_read(cast(string) s[0].kept[0..<rn], s[0].slot_bytes[..]);
+  s[0].kept_n = rn;
+  s[0].action = 4;
+  s[0].vase_sum = sum;
+  s[0].vase_kept = true;
+  s[0].kept_at = s[0].time;
+}
+
+garden_action :: (s: [] Garden) -> int #export_c #effects(all) { return s[0].action; }
+garden_outbox_len :: (s: [] Garden) -> int #export_c #effects(all) { return ifx s[0].action == 4 then s[0].kept_n else 0; }
+garden_action_done :: (s: [] Garden) #export_c #effects(all) { s[0].action = 0; s[0].kept_n = 0; }
+
+// The player's walls and the camera's scenery, from the layout.
+build_scenery :: (s: [] Garden) {
+  w := 0; sp := 0; bx := 0;
+  // The player's walls are on its flat floor; the camera's scenery stands on the ground.
+  for t: 0..<TREES {
+    x := TREE[t * 4]; z := TREE[t * 4 + 1]; h := TREE[t * 4 + 2]; r := TREE[t * 4 + 3];
+    g := ground_at(s, x, z);
+    if w < WALLS { put6(s[0].walls[..], w, x - 0.28, 0, z - 0.28, x + 0.28, h + r, z + 0.28); w += 1; }
+    if bx < BOXES { put6(s[0].boxes[..], bx, x - 0.25, g - 1, z - 0.25, x + 0.25, g + h, z + 0.25); bx += 1; }
+    if sp < SPHERES { k := sp * 4; s[0].spheres[k] = x; s[0].spheres[k + 1] = g + h + r * 0.75; s[0].spheres[k + 2] = z; s[0].spheres[k + 3] = r * 0.9; sp += 1; }
+  }
+  for i: 0..<HEDGES {
+    k := i * 5;
+    g := ground_at(s, (HEDGE[k] + HEDGE[k + 2]) / 2, (HEDGE[k + 1] + HEDGE[k + 3]) / 2);
+    if w < WALLS { put6(s[0].walls[..], w, HEDGE[k], 0, HEDGE[k + 1], HEDGE[k + 2], HEDGE[k + 4], HEDGE[k + 3]); w += 1; }
+    if bx < BOXES { put6(s[0].boxes[..], bx, HEDGE[k], g - 1, HEDGE[k + 1], HEDGE[k + 2], g + HEDGE[k + 4], HEDGE[k + 3]); bx += 1; }
+  }
+  // The pedestal in the middle, the pond, and the edge of the garden.
+  if w < WALLS { put6(s[0].walls[..], w, -0.45, 0, -0.45, 0.45, 0.9, 0.45); w += 1; }
+  if w < WALLS { put6(s[0].walls[..], w, f32(POND_X - POND_R) + 0.3, 0, f32(POND_Z - POND_R) + 0.3, f32(POND_X + POND_R) - 0.3, 3, f32(POND_Z + POND_R) - 0.3); w += 1; }
+  b := f32(BOUND);
+  if w + 4 <= WALLS {
+    put6(s[0].walls[..], w, -b - 2, 0, -b - 2, b + 2, 9, -b); put6(s[0].walls[..], w + 1, -b - 2, 0, b, b + 2, 9, b + 2);
+    put6(s[0].walls[..], w + 2, -b - 2, 0, -b, -b, 9, b); put6(s[0].walls[..], w + 3, b, 0, -b, b + 2, 9, b);
+    w += 4;
+  }
+  s[0].wall_n = w; s[0].sphere_n = sp; s[0].box_n = bx;
+}
+
+put6 :: (out: [] f32, i: int, a: f32, b: f32, c: f32, d: f32, e: f32, f: f32) {
+  k := i * 6;
+  if k + 6 > out.count { return; }
+  out[k] = a; out[k + 1] = b; out[k + 2] = c; out[k + 3] = d; out[k + 4] = e; out[k + 5] = f;
+}
+
+// The walls the player walks among, for the face.
+garden_walls :: (s: [] Garden) -> int #export_c #effects(all) { if !s[0].started { garden_start(s); } return s[0].wall_n; }
+garden_spawn :: (s: [] Garden) -> Point #export_c #effects(all) { return v3(f32(SPAWN_X), 0, f32(SPAWN_Z)); }
+
+// ---- where you are, kept so a reload puts you back (eg-pos, place.coax)
+
+// Open ground in the Garden: inside its edge and clear of the trees and hedges.
+garden_place_open :: (s: [] Garden, x: f32, z: f32) -> bool #export_c #effects(all) {
+  if !s[0].started { garden_start(s); }
+  e := abs(f32(EDGE)) - 1;
+  if !finite(x) || !finite(z) || x < -e || x > e || z < -e || z > e { return false; }
+  return metaverse_place_clear(s[0].walls[..], s[0].wall_n, x, 0, z, 0.35);
+}
+// A kept place made good: itself when open, else the nearest open spot, else the spawn.
+garden_place_fix :: (s: [] Garden, p: Place) -> Place #export_c #effects(all) {
+  q := p; q.y = 0; q.room = -1;
+  for i: 0..<PLACE_TRIES {
+    t := metaverse_place_try(p.x, p.z, i);
+    if garden_place_open(s, t.x, t.z) { q.x = t.x; q.z = t.z; return q; }
+  }
+  q.x = f32(SPAWN_X); q.z = f32(SPAWN_Z); q.face = 0; q.yaw = 0;
+  return q;
+}
+// You are put at a kept place: the feet on the ground and the orbit as kept.
+garden_place_camera :: (s: [] Garden, p: Place) #export_c #effects(all) {
+  if !s[0].started { garden_start(s); }
+  s[0].feet = v3(p.x, ground_at(s, p.x, p.z), p.z); s[0].face = p.face;
+  s[0].orbit = metaverse_place_orbit(p, s[0].feet);
+  s[0].follower_cursor = follow.FrameCursor.{};
+  s[0].follower_previous = follow.fetch_pose(s[0].fetch);
+  s[0].follower_alpha = 0; s[0].follower_steps = 0;
+  s[0].dog_previous_stride = s[0].dog_stride;
+}
+
+// ---- the controls
+
+hold_bit :: (key: int) -> int {
+  if key == 'w' || key == 'W' { return HOLD_FORWARD; }
+  if key == 's' || key == 'S' { return HOLD_BACK; }
+  if key == 'a' || key == 'A' { return HOLD_LEFT; }
+  if key == 'd' || key == 'D' { return HOLD_RIGHT; }
+  if key == KEY_SHIFT { return HOLD_RUN; }
+  if key == ' ' { return HOLD_JUMP; }
+  if key == KEY_LEFT { return HOLD_TURN_LEFT; }
+  if key == KEY_RIGHT { return HOLD_TURN_RIGHT; }
+  if key == KEY_UP { return HOLD_TILT_UP; }
+  if key == KEY_DOWN { return HOLD_TILT_DOWN; }
+  return 0;
+}
+
+garden_key :: (s: [] Garden, key: int, mods: int) -> bool #export_c #effects(all) {
+  if !s[0].started { garden_start(s); }
+  if key == '+' || key == '=' { s[0].orbit = metaverse_orbit_zoom(s[0].orbit, -0.8); return true; }
+  if key == '-' || key == '_' { s[0].orbit = metaverse_orbit_zoom(s[0].orbit, 0.8); return true; }
+  if key == 'e' || key == 'E' { s[0].use = true; return true; }
+  if key == KEY_ESCAPE && s[0].vase.open { s[0].vase = metaverse_arrange_close(s[0].vase); return true; }
+  if s[0].vase.open && key >= '1' && key < '1' + ARRANGE_KINDS { s[0].vase = metaverse_arrange_pick(s[0].vase, key - '1'); return true; }
+  b := hold_bit(key);
+  if b == 0 { return false; }
+  s[0].held = s[0].held | b;
+  return true;
+}
+
+garden_key_up :: (s: [] Garden, key: int, mods: int) -> bool #export_c #effects(all) {
+  b := hold_bit(key);
+  if b == 0 { return false; }
+  if s[0].held & b != 0 { s[0].held = s[0].held - b; }
+  return true;
+}
+
+garden_blur :: (s: [] Garden) #export_c #effects(all) { s[0].held = 0; s[0].drag_on = false; s[0].finger = -1; s[0].point_on = false; }
+
+in_box :: (b: Box, x: f32, y: f32) -> bool { return b.x1 > b.x0 && x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1; }
+
+// A mouse drag turns the camera and a click throws what you hold. A finger
+// on the phone's button presses it; any other finger is the face's (the
+// sticks), so this says it isn't used.
+garden_pointer :: (s: [] Garden, x: f32, y: f32, phase: int, kind: int, id: int) -> bool #export_c #effects(all) {
+  if !s[0].started { garden_start(s); }
+  if kind != 0 { s[0].touch = true; }
+  if metaverse_arrange_active(s[0].vase) { return arranging_pointer(s, x, y, phase, kind, id); }
+  if kind == 0 && phase <= 1 { s[0].point_x = x; s[0].point_y = y; s[0].point_on = true; }
+  if kind != 0 {
+    s[0].touch = true;
+    if phase == 0 && in_box(s[0].button, x, y) { s[0].button_finger = id; s[0].button_on = true; return true; }
+    if id != s[0].button_finger { return false; }
+    if phase == 1 { s[0].button_on = in_box(s[0].button, x, y); return true; }
+    if phase == 2 && in_box(s[0].button, x, y) { s[0].use = true; }
+    s[0].button_finger = -1; s[0].button_on = false;
+    return true;
+  }
+  k := hi(s[0].dpr, 0.5);
+  if phase == 0 { s[0].drag_on = true; s[0].drag_id = id; s[0].drag_x = x; s[0].drag_y = y; s[0].drag_travel = 0; return true; }
+  if !s[0].drag_on || id != s[0].drag_id { return false; }
+  if phase == 1 {
+    s[0].look_yaw -= (x - s[0].drag_x) / k * f32(LOOK_DRAG);
+    s[0].look_pitch -= (y - s[0].drag_y) / k * f32(LOOK_DRAG);
+    s[0].drag_travel += (abs(x - s[0].drag_x) + abs(y - s[0].drag_y)) / k;
+    s[0].drag_x = x; s[0].drag_y = y;
+    return true;
+  }
+  if phase == 2 && s[0].drag_travel < 6 && s[0].fetch.ball.held == 0 { s[0].use = true; }
+  s[0].drag_on = false;
+  return true;
+}
+
+// The swatch or DONE under a click or tap, if any: true when it took it.
+arranging_hud :: (s: [] Garden, x: f32, y: f32) -> bool {
+  if in_box(s[0].done, x, y) { s[0].vase = metaverse_arrange_close(s[0].vase); return true; }
+  for i: 0..<ARRANGE_KINDS {
+    if in_box(s[0].palette[i], x, y) { s[0].vase = metaverse_arrange_pick(s[0].vase, i); return true; }
+  }
+  return false;
+}
+
+// In the close-up a pointer is all the close-up's: it points (a mouse
+// hovers), a drag walks the view round the vase, and a click or tap on the
+// vase places or takes out a flower, or picks a swatch or DONE.
+arranging_pointer :: (s: [] Garden, x: f32, y: f32, phase: int, kind: int, id: int) -> bool {
+  k := hi(s[0].dpr, 0.5);
+  if kind == 0 { s[0].point_x = x; s[0].point_y = y; s[0].point_on = true; }
+  if phase == 0 {
+    if s[0].finger >= 0 && s[0].finger != id { return true; }
+    s[0].finger = id; s[0].finger_x = x; s[0].finger_y = y; s[0].finger_travel = 0;
+    return true;
+  }
+  if id != s[0].finger { return kind != 0; }
+  if phase == 1 {
+    dx := (x - s[0].finger_x) / k;
+    s[0].vase = metaverse_arrange_turn(s[0].vase, -dx * f32(LOOK_DRAG));
+    s[0].finger_travel += (abs(x - s[0].finger_x) + abs(y - s[0].finger_y)) / k;
+    s[0].finger_x = x; s[0].finger_y = y;
+    return true;
+  }
+  if phase == 2 && s[0].finger_travel < 8 && !arranging_hud(s, x, y) { s[0].tap = true; s[0].tap_x = x; s[0].tap_y = y; }
+  s[0].finger = -1;
+  return true;
+}
+
+// The face asks this before it moves you: in the close-up you stand still.
+garden_busy :: (s: [] Garden) -> bool #export_c #effects(all) { return metaverse_arrange_active(s[0].vase); }
+
+garden_wheel :: (s: [] Garden, dy: f32) #export_c #effects(all) {
+  if finite(dy) { s[0].orbit = metaverse_orbit_zoom(s[0].orbit, clamp(dy, -400, 400) * f32(WHEEL_ZOOM)); }
+}
+
+axis :: (held: int, plus: int, minus: int) -> f32 {
+  a := 0.0f32;
+  if held & plus != 0 { a += 1; }
+  if held & minus != 0 { a -= 1; }
+  return a;
+}
+
+// Before the player moves: what the keys say, and the camera's turn, so
+// the player walks the way the camera looks. dyaw and dpitch are a
+// thumb's turn (grid.coax Sticks).
+garden_controls :: (s: [] Garden, dt: f32, dyaw: f32, dpitch: f32) #export_c #effects(all) {
+  if !s[0].started { garden_start(s); }
+  h := s[0].held;
+  s[0].key_x = axis(h, HOLD_RIGHT, HOLD_LEFT);
+  s[0].key_y = axis(h, HOLD_FORWARD, HOLD_BACK);
+  s[0].run = h & HOLD_RUN != 0;
+  s[0].jump = h & HOLD_JUMP != 0;
+  if metaverse_arrange_active(s[0].vase) {
+    s[0].key_x = 0; s[0].key_y = 0; s[0].run = false; s[0].jump = false;
+    s[0].vase = metaverse_arrange_turn(s[0].vase, (dyaw + axis(h, HOLD_TURN_LEFT, HOLD_TURN_RIGHT) * 2.0 * clamp(dt, 0, 0.25)));
+    s[0].look_yaw = 0; s[0].look_pitch = 0;
+    return;
+  }
+  o := metaverse_orbit_look(s[0].orbit, s[0].look_yaw + dyaw, s[0].look_pitch + dpitch);
+  o = metaverse_orbit_keys(o, axis(h, HOLD_TURN_LEFT, HOLD_TURN_RIGHT), axis(h, HOLD_TILT_UP, HOLD_TILT_DOWN), dt);
+  s[0].orbit = o;
+  s[0].look_yaw = 0; s[0].look_pitch = 0;
+}
+
+// The yaw the player's controller reads its camera by (player.coax theta:
+// the eye's angle round you, opposite the way it looks).
+garden_player_theta :: (s: [] Garden) -> f32 #export_c #effects(all) { return wrap_angle(s[0].orbit.yaw + f32(PI)); }
+
+// ---- the scene
+
+// A shape at centre, turned yaw about +Y then tilt about its own +X,
+// sized sx, sy, sz (the shape is a unit: a cube, a sphere, a cylinder or
+// a cone one metre across).
+shape :: (s: [] Garden, kind: int, look: int, centre: Point, yaw: f32, tilt: f32, sx: f32, sy: f32, sz: f32,
+          red: f32, green: f32, blue: f32) {
+  if kind < 1 || kind > 4 { return; }
+  n := s[0].counts[kind];
+  if n >= SLOTS[kind] { return; }
+  s[0].counts[kind] = n + 1;
+  o := (SLOT_AT[kind] + n) * OBJECT_FLOATS;
+  cy := cos(yaw); sy_ := sin(yaw); ct := cos(tilt); st := sin(tilt);
+  // Columns: Ry(yaw) Rx(tilt) times the axes, scaled.
+  c0 := v3(cy * sx, 0, -sy_ * sx);
+  c1 := v3(sy_ * st * sy, ct * sy, cy * st * sy);
+  c2 := v3(sy_ * ct * sz, -st * sz, cy * ct * sz);
+  s[0].objects[o] = c0.x; s[0].objects[o + 1] = c1.x; s[0].objects[o + 2] = c2.x; s[0].objects[o + 3] = centre.x;
+  s[0].objects[o + 4] = c0.y; s[0].objects[o + 5] = c1.y; s[0].objects[o + 6] = c2.y; s[0].objects[o + 7] = centre.y;
+  s[0].objects[o + 8] = c0.z; s[0].objects[o + 9] = c1.z; s[0].objects[o + 10] = c2.z; s[0].objects[o + 11] = centre.z;
+  s[0].objects[o + 12] = red; s[0].objects[o + 13] = green; s[0].objects[o + 14] = blue;
+  s[0].objects[o + 15] = f32(kind + 8 * look);
+}
+
+// A soft shadow on the ground under something.
+shadow :: (s: [] Garden, u: [] f32, x: f32, z: f32, radius: f32, strength: f32) {
+  n := s[0].shadow_n;
+  if n >= SHADOWS { return; }
+  k := U_SHADOW + n * 4;
+  u[k] = x; u[k + 1] = z; u[k + 2] = radius; u[k + 3] = strength;
+  s[0].shadow_n = n + 1;
+}
+
+ground_at :: (s: [] Garden, x: f32, z: f32) -> f32 { return ground_height(ground(), s[0].heights[..], x, z); }
+
+scenery :: (s: [] Garden, u: [] f32) {
+  for t: 0..<TREES {
+    x := TREE[t * 4]; z := TREE[t * 4 + 1]; h := TREE[t * 4 + 2]; r := TREE[t * 4 + 3];
+    g := ground_at(s, x, z);
+    shape(s, SHAPE_CYLINDER, LOOK_MATTE, v3(x, g + h * 0.5 - 0.3, z), 0, 0, 0.42, h + 0.6, 0.42, 0.36, 0.25, 0.16);
+    shape(s, SHAPE_SPHERE, LOOK_LEAVES, v3(x, g + h + r * 0.7, z), f32(t), 0, r * 2, r * 1.8, r * 2, 0.24, 0.45 + 0.03 * f32(t % 3), 0.2);
+    shape(s, SHAPE_SPHERE, LOOK_LEAVES, v3(x + r * 0.5, g + h + r * 0.25, z - r * 0.3), 0, 0, r * 1.3, r * 1.2, r * 1.3, 0.28, 0.5, 0.22);
+    shadow(s, u, x, z, r * 1.3, 0.55);
+  }
+  for i: 0..<HEDGES {
+    k := i * 5;
+    x0 := HEDGE[k]; z0 := HEDGE[k + 1]; x1 := HEDGE[k + 2]; z1 := HEDGE[k + 3]; h := HEDGE[k + 4];
+    g := ground_at(s, (x0 + x1) / 2, (z0 + z1) / 2);
+    shape(s, SHAPE_BOX, LOOK_LEAVES, v3((x0 + x1) / 2, g + h / 2 - 0.3, (z0 + z1) / 2), 0, 0, x1 - x0, h + 0.6, z1 - z0, 0.2, 0.38, 0.17);
+  }
+  for b: 0..<BEDS {
+    x := BED[b * 4]; z := BED[b * 4 + 1]; r := BED[b * 4 + 2]; c := cast(int) BED[b * 4 + 3];
+    g := ground_at(s, x, z);
+    shape(s, SHAPE_CYLINDER, LOOK_STONE, v3(x, g + 0.02, z), 0, 0, r * 2, 0.24, r * 2, 0.36, 0.27, 0.2);
+    for f: 0..<9 {
+      a := f32(f) * 2.399 + f32(b);
+      d := r * 0.8 * sqrt((f32(f) + 0.5) / 9);
+      fx := x + cos(a) * d; fz := z + sin(a) * d;
+      shape(s, SHAPE_BOX, LOOK_MATTE, v3(fx, g + 0.32, fz), a, 0, 0.035, 0.4, 0.035, 0.25, 0.5, 0.2);
+      shape(s, SHAPE_SPHERE, LOOK_MATTE, v3(fx, g + 0.55, fz), 0, 0, 0.2, 0.16, 0.2, FLOWER_RGB[c * 3], FLOWER_RGB[c * 3 + 1], FLOWER_RGB[c * 3 + 2]);
+    }
+  }
+  // The pedestal in the middle of the plaza.
+  shape(s, SHAPE_BOX, LOOK_STONE, v3(0, 0.4, 0), 0, 0, 0.8, 1.0, 0.8, 0.72, 0.68, 0.6);
+  shape(s, SHAPE_BOX, LOOK_STONE, v3(0, 0.93, 0), 0, 0, 0.95, 0.08, 0.95, 0.78, 0.74, 0.66);
+  shadow(s, u, 0, 0, 0.8, 0.5);
+  // The pond.
+  shape(s, SHAPE_CYLINDER, LOOK_WATER, v3(f32(POND_X), f32(POND_LEVEL) - 0.3, f32(POND_Z)), 0, 0, f32(POND_R) * 2, 0.6, f32(POND_R) * 2, 0.25, 0.45, 0.55);
+  shape(s, SHAPE_CYLINDER, LOOK_STONE, v3(f32(POND_X), f32(POND_LEVEL) - 0.35, f32(POND_Z)), 0, 0, f32(POND_R) * 2 + 0.5, 0.6, f32(POND_R) * 2 + 0.5, 0.5, 0.47, 0.42);
+}
+
+// You: a figure in a blue coat, its legs and arms swinging with your stride.
+figure :: (s: [] Garden, u: [] f32, feet: Point, face: f32, stride: f32, act: int, holding: bool) {
+  swing := ifx act == 1 || act == 2 then sin(stride * 2.4) * (ifx act == 2 then 0.75f32 else 0.5f32) else 0.0f32;
+  if act == 3 { swing = 0.5; }
+  bob := ifx act == 1 || act == 2 then abs(cos(stride * 2.4)) * 0.05 else 0.0f32;
+  base := add(feet, v3(0, bob, 0));
+  right := v3(-cos(face), 0, sin(face));
+  hip := add(base, v3(0, 0.82, 0));
+  for side: 0..<2 {
+    sign := ifx side == 0 then 1.0f32 else -1.0f32;
+    leg := add(hip, times(right, 0.11 * sign));
+    a := swing * sign;
+    // A limb hangs from its top: its centre is half its length down the swung line.
+    down := v3(sin(face) * sin(a), -cos(a), cos(face) * sin(a));
+    shape(s, SHAPE_BOX, LOOK_MATTE, add(leg, times(down, 0.4)), face, a, 0.15, 0.8, 0.17, 0.22, 0.2, 0.26);
+    shoulder := add(add(base, v3(0, 1.38, 0)), times(right, 0.3 * sign));
+    swing_arm := ifx holding && side == 0 then -1.25f32 else -a * 0.8;
+    arm := v3(sin(face) * sin(swing_arm), -cos(swing_arm), cos(face) * sin(swing_arm));
+    shape(s, SHAPE_BOX, LOOK_MATTE, add(shoulder, times(arm, 0.32)), face, swing_arm, 0.12, 0.64, 0.13, 0.2, 0.36, 0.62);
+    shape(s, SHAPE_SPHERE, LOOK_SKIN, add(shoulder, times(arm, 0.66)), 0, 0, 0.12, 0.12, 0.12, 0.93, 0.76, 0.62);
+  }
+  shape(s, SHAPE_CYLINDER, LOOK_MATTE, add(base, v3(0, 1.12, 0)), face, 0, 0.52, 0.64, 0.36, 0.2, 0.38, 0.66);
+  shape(s, SHAPE_SPHERE, LOOK_MATTE, add(base, v3(0, 1.43, 0)), face, 0, 0.56, 0.2, 0.38, 0.2, 0.38, 0.66);
+  head := add(base, v3(0, 1.66, 0));
+  shape(s, SHAPE_SPHERE, LOOK_SKIN, head, face, 0, 0.36, 0.4, 0.36, 0.93, 0.76, 0.62);
+  shape(s, SHAPE_SPHERE, LOOK_MATTE, add(head, add(v3(0, 0.08, 0), times(v3(sin(face), 0, cos(face)), -0.04))), face, 0, 0.39, 0.3, 0.39, 0.3, 0.2, 0.12);
+  shadow(s, u, feet.x, feet.z, 0.45, 0.6);
+}
+
+// The camera as clip-space rows (WebGPU: depth 0 near to 1 far).
+NEAR :: 0.1; FAR :: 220.0;
+view :: (shot: Shot, width: f32, height: f32, u: [] f32, at: int) {
+  f := unit_or(sub(shot.at, shot.eye), v3(0, 0, 1));
+  r := unit_or(cross(f, v3(0, 1, 0)), v3(1, 0, 0));
+  up := cross(r, f);
+  aspect := width / hi(height, 1);
+  fy := clamp(aspect * 1.25, 0.95, 1.9);
+  fx := fy / aspect;
+  depth := f32(FAR / (FAR - NEAR));
+  e := shot.eye;
+  rows := [16] f32.[
+    r.x * fx, r.y * fx, r.z * fx, -dot(r, e) * fx,
+    up.x * fy, up.y * fy, up.z * fy, -dot(up, e) * fy,
+    f.x * depth, f.y * depth, f.z * depth, (-dot(f, e) - f32(NEAR)) * depth,
+    f.x, f.y, f.z, -dot(f, e)
+  ];
+  for i: 0..<16 { u[at + i] = rows[i]; }
+}
+
+// Where the horizon crosses the screen, in pixels down: the sky's
+// gradient starts there.
+horizon_y :: (shot: Shot, u: [] f32, height: f32) -> f32 {
+  f := sub(shot.at, shot.eye); f.y = 0;
+  far := add(shot.eye, times(unit_or(f, v3(0, 0, 1)), 1000));
+  cy := u[U_VIEW + 4] * far.x + u[U_VIEW + 5] * far.y + u[U_VIEW + 6] * far.z + u[U_VIEW + 7];
+  cw := u[U_VIEW + 12] * far.x + u[U_VIEW + 13] * far.y + u[U_VIEW + 14] * far.z + u[U_VIEW + 15];
+  if !(cw > 0.001) { return 0; }
+  return (1 - cy / cw) * 0.5 * height;
+}
+
+// How far along the camera's ray it may go before the ground: the ray is
+// cast half a metre lower, so the eye keeps that far above the ground.
+ground_room :: (s: [] Garden, r: OrbitRay) -> f32 {
+  lifted := add(r.from, v3(0, -0.5, 0));
+  return ground_ray_reach(ground(), s[0].heights[..], lifted, r.dir, r.far);
+}
+
+// The free orbit this frame: it follows you (feet as drawn) and swings in
+// behind the way you walk, then stops short of the trees, the hedges and
+// the ground along its line.
+camera_frame :: (s: [] Garden, feet: Point, vx: f32, vz: f32, dt: f32) -> Shot {
+  speed := sqrt(vx * vx + vz * vz);
+  o := metaverse_orbit_follow(s[0].orbit, feet, yaw_of(vx, vz), finite(speed) && speed > 0.6, dt);
+  room := metaverse_orbit_room(o, s[0].spheres[0..<s[0].sphere_n * 4], s[0].boxes[0..<s[0].box_n * 6]);
+  room = lo(room, ground_room(s, metaverse_orbit_ray(o)));
+  o = metaverse_orbit_limit(o, room, dt);
+  s[0].orbit = o;
+  return metaverse_orbit_shot(o);
+}
+
+// The paths for the ground's shader: a piece per link.
+paths :: (u: [] f32) {
+  n := 0;
+  for i: 0..<LINKS {
+    if n >= PATHS { break; }
+    a := LINK_AB[i * 2]; b := LINK_AB[i * 2 + 1];
+    k := U_PATH + n * 4;
+    u[k] = NODE_XZ[a * 2]; u[k + 1] = NODE_XZ[a * 2 + 1]; u[k + 2] = NODE_XZ[b * 2]; u[k + 3] = NODE_XZ[b * 2 + 1];
+    n += 1;
+  }
+  u[U_PATH_INFO] = f32(n); u[U_PATH_INFO + 1] = f32(PATH_HALF);
+}
+
+// Close enough to the pedestal to arrange the vase.
+by_vase :: (you: Point) -> bool { return flat_length(v3(you.x, 0, you.z)) < f32(VASE_NEAR); }
+
+// Where you hold the ball: in your right hand, raised in front of you.
+your_hand :: (you: Point, face: f32) -> Point { return metaverse_hand(you, face, 0.42, 1.25, 0.3); }
+
+// The way a throw goes from here: along the camera, raised more the
+// further up it looks.
+throw_lift :: (o: Orbit) -> f32 { return clamp(0.42 - o.pitch * 0.7, 0.12, 1.0); }
+
+// A frame of play: E (or a click, or the button) picks the ball up when
+// it's in reach and throws it when you hold it; the ball flies and rolls;
+// the dog follows you, or fetches.
+play :: (s: [] Garden, you: Point, face: f32, vx: f32, vz: f32, dt: f32) {
+  garden_play_in(s, you, face, vx, vz, dt, false);
+}
+
+garden_play_in :: (s: [] Garden, you: Point, face: f32, vx: f32, vz: f32, dt: f32, fixed: bool) {
+  nodes := NODE_XZ; links := LINK_AB;
+  stride_dt := dt;
+  before := s[0].fetch;
+  if fixed { s[0].dog_previous_stride = s[0].dog_stride; }
+  hand := ifx fixed then follow.fixed_hand(you, face, 0.42, 1.25, 0.3) else your_hand(you, face);
+  b := s[0].fetch.ball;
+  if s[0].use && metaverse_arrange_active(s[0].vase) {
+    if s[0].vase.open { s[0].vase = metaverse_arrange_close(s[0].vase); } else { s[0].vase = metaverse_arrange_open(s[0].vase, s[0].orbit.yaw); }
+    s[0].use = false;
+  }
+  if s[0].use && b.held != 0 && !metaverse_ball_can_pick(b, you) && by_vase(you) {
+    s[0].vase = metaverse_arrange_open(s[0].vase, s[0].orbit.yaw);
+    s[0].use = false;
+  }
+  ball_use := s[0].use;
+  if s[0].use {
+    if b.held == 0 {
+      b = ifx fixed then follow.fixed_ball_throw(b, hand, s[0].orbit.yaw, throw_lift(s[0].orbit), v3(vx, 0, vz))
+          else metaverse_ball_throw(b, hand, s[0].orbit.yaw, throw_lift(s[0].orbit), v3(vx, 0, vz));
+    } else {
+      b = metaverse_ball_pick(b, 0, you, hand);
+    }
+    s[0].use = false;
+  }
+  // the dog goes round the trees, the hedges and the pedestal (the first walls); the pond it may wade
+  blocks := TREES + HEDGES + 1;
+  if blocks > s[0].wall_n { blocks = s[0].wall_n; }
+  if fixed {
+    s[0].fetch.ball = b;
+    stepped := follow.fetch_step(s[0].fetch, s[0].follower_tuning, ground(), s[0].heights[..], nodes[..], links[..], f32(PATH_HALF), you, hand,
+      s[0].spheres[0..<s[0].sphere_n * 4], s[0].boxes[0..<s[0].box_n * 6], s[0].walls[0..<blocks * 6], true, false);
+    published := follow.fetch_publish(before, stepped);
+    s[0].fetch = published.fetch; s[0].follower_previous = published.previous; s[0].follower_status = published.status;
+    if published.status != follow.FollowerStatus.ok { s[0].use = ball_use; stride_dt = 0; }
+  } else {
+    if b.held == 0 { b = metaverse_ball_carry(b, hand); }
+    s[0].fetch.ball = metaverse_ball_step(b, ground(), s[0].heights[..], s[0].spheres[0..<s[0].sphere_n * 4], s[0].boxes[0..<s[0].box_n * 6], dt);
+    s[0].fetch = metaverse_fetch_step_among(s[0].fetch, ground(), s[0].heights[..], nodes[..], links[..], f32(PATH_HALF), you, dt, s[0].walls[0..<blocks * 6]);
+  }
+  s[0].dog_stride += flat_length(s[0].fetch.dog.vel) * stride_dt / 0.9;
+}
+
+// The ball, its shadow, and while you hold it the arc it would fly.
+ball :: (s: [] Garden, u: [] f32, you: Point, face: f32) {
+  drawn := garden_fetch_draw(s);
+  b := drawn.ball;
+  if s[0].follower_clocked && b.held == 0 { b.pos = your_hand(you, face); }
+  shape(s, SHAPE_SPHERE, LOOK_MATTE, b.pos, b.spin, 0, b.radius * 2, b.radius * 2, b.radius * 2, 0.92, 0.32, 0.18);
+  shape(s, SHAPE_CYLINDER, LOOK_MATTE, b.pos, b.spin, f32(PI) / 2, b.radius * 2.04, b.radius * 0.5, b.radius * 2.04, 0.95, 0.92, 0.85);
+  g := ground_at(s, b.pos.x, b.pos.z);
+  shadow(s, u, b.pos.x, b.pos.z, 0.2, clamp(0.55 - (b.pos.y - g) * 0.12, 0.1, 0.55));
+  if b.held != 0 { return; }
+  arc: [ARC_POINTS * 3] f32;
+  v := metaverse_throw_velocity(s[0].orbit.yaw, throw_lift(s[0].orbit), f32(THROW_SPEED), v3(0, 0, 0));
+  n := metaverse_throw_arc(ground(), s[0].heights[..], your_hand(you, face), v, arc[..]);
+  for i: 1..<n {
+    p := v3(arc[i * 3], arc[i * 3 + 1], arc[i * 3 + 2]);
+    size := ifx i == n - 1 then 0.22f32 else 0.07f32;
+    shape(s, SHAPE_SPHERE, LOOK_MATTE, p, 0, 0, size, size, size, 1.0, 0.92, 0.7);
+  }
+}
+
+// A dog: a golden body, its head up, its legs trotting when it walks.
+dog :: (s: [] Garden, u: [] f32, feet: Point, face: f32, stride: f32, walking: bool) {
+  ahead := v3(sin(face), 0, cos(face));
+  right := v3(-cos(face), 0, sin(face));
+  swing := ifx walking then sin(stride * 3.2) * 0.55 else 0.0f32;
+  bob := ifx walking then abs(cos(stride * 3.2)) * 0.03 else 0.0f32;
+  body := add(feet, v3(0, 0.5 + bob, 0));
+  coat := v3(0.78, 0.55, 0.3);
+  shape(s, SHAPE_SPHERE, LOOK_MATTE, body, face, 0, 0.34, 0.32, 0.8, coat.x, coat.y, coat.z);
+  chest := add(body, add(times(ahead, 0.3), v3(0, 0.06, 0)));
+  shape(s, SHAPE_SPHERE, LOOK_MATTE, chest, face, 0, 0.32, 0.34, 0.36, coat.x, coat.y, coat.z);
+  head := add(body, add(times(ahead, 0.5), v3(0, 0.26, 0)));
+  shape(s, SHAPE_SPHERE, LOOK_MATTE, head, face, 0, 0.26, 0.25, 0.28, coat.x, coat.y, coat.z);
+  shape(s, SHAPE_BOX, LOOK_MATTE, add(head, add(times(ahead, 0.17), v3(0, -0.04, 0))), face, 0, 0.12, 0.1, 0.16, 0.85, 0.66, 0.42);
+  shape(s, SHAPE_SPHERE, LOOK_MATTE, add(head, add(times(ahead, 0.26), v3(0, -0.01, 0))), 0, 0, 0.05, 0.05, 0.05, 0.1, 0.08, 0.07);
+  for side: 0..<2 {
+    sign := ifx side == 0 then 1.0f32 else -1.0f32;
+    shape(s, SHAPE_BOX, LOOK_MATTE, add(head, add(times(right, 0.1 * sign), v3(0, 0.08, -0.02))), face, -0.3, 0.06, 0.16, 0.1, 0.55, 0.36, 0.2);
+    for end: 0..<2 {
+      along := ifx end == 0 then 0.24f32 else -0.24f32;
+      a := ifx end == 0 then swing * sign else -swing * sign;
+      hip := add(add(feet, v3(0, 0.42, 0)), add(times(ahead, along), times(right, 0.1 * sign)));
+      down := v3(sin(face) * sin(a), -cos(a), cos(face) * sin(a));
+      shape(s, SHAPE_BOX, LOOK_MATTE, add(hip, times(down, 0.21)), face, a, 0.08, 0.42, 0.09, coat.x * 0.9, coat.y * 0.9, coat.z * 0.9);
+    }
+  }
+  tail := add(body, add(times(ahead, -0.42), v3(0, 0.14, 0)));
+  wag := ifx walking then sin(stride * 6) * 0.4 else sin(effect_time(s) * 3) * 0.25;
+  shape(s, SHAPE_CYLINDER, LOOK_MATTE, tail, face + wag, -0.9, 0.06, 0.3, 0.06, coat.x, coat.y, coat.z);
+  shadow(s, u, feet.x, feet.z, 0.45, 0.5);
+}
+
+// ---- the HUD
+
+plate :: (s: [] Garden, u: [] f32, b: Box, alpha: f32, look: f32) {
+  n := s[0].plate_n;
+  if n >= PLATES { return; }
+  k := U_PLATE + n * 8;
+  u[k] = b.x0; u[k + 1] = b.y0; u[k + 2] = b.x1; u[k + 3] = b.y1;
+  u[k + 4] = alpha; u[k + 5] = look; u[k + 6] = s[0].dpr; u[k + 7] = 0;
+  s[0].plate_n = n + 1;
+}
+
+phone :: (s: [] Garden) -> bool { return s[0].touch || s[0].width / hi(s[0].dpr, 0.5) < 700; }
+
+hint :: (s: [] Garden) -> string {
+  if metaverse_arrange_active(s[0].vase) {
+    if phone(s) { return "TAP THE VASE TO ADD · TAP A FLOWER TO TAKE IT OUT · DRAG TURNS"; }
+    return "CLICK THE VASE TO ADD A FLOWER · CLICK A FLOWER TO TAKE IT OUT · DRAG TURNS · E OR ESC RETURNS";
+  }
+  if phone(s) { return "LEFT THUMB WALKS · RIGHT THUMB LOOKS · TAP JUMPS"; }
+  return "WASD MOVE · DRAG OR ARROWS TURN THE CAMERA · WHEEL ZOOMS · SPACE JUMPS · SHIFT WALKS";
+}
+
+// What E (or the button) does now: "" nothing.
+use_word :: (s: [] Garden) -> string {
+  b := s[0].fetch.ball;
+  if b.held == 0 { return "THROW"; }
+  you := feet_in_world(s[0].feet, ground_at(s, s[0].feet.x, s[0].feet.z));
+  if metaverse_ball_can_pick(b, you) { return "PICK UP"; }
+  if by_vase(you) { return "ARRANGE"; }
+  return "";
+}
+
+// On a computer, the key and what it does; on a phone, a button.
+prompt :: (s: [] Garden, out: [] f32, u: [] f32, n: int, above: f32) -> int {
+  k := hi(s[0].dpr, 0.5);
+  word := use_word(s);
+  s[0].button = Box.{x0 = 0, y0 = 0, x1 = 0, y1 = 0};
+  if word.count == 0 || metaverse_arrange_active(s[0].vase) { return n; }
+  m := n;
+  cap := 9 * k;
+  if phone(s) {
+    bw := hi(text_width(word, cap) + 40 * k, 120 * k); bh := 46 * k;
+    b := Box.{x0 = s[0].width - 16 * k - bw, y0 = above - 12 * k - bh, x1 = s[0].width - 16 * k, y1 = above - 12 * k};
+    s[0].button = b;
+    plate(s, u, b, 0.9, ifx s[0].button_on then 3.0f32 else 1.0f32);
+    m = draw_text(out, m, word, (b.x0 + b.x1 - text_width(word, cap)) / 2, (b.y0 + b.y1 + cap) / 2, cap, GAP, SPACE, ink(k, 0.95, GOLD_R, GOLD_G, GOLD_B), false, false);
+    return m;
+  }
+  line := ifx s[0].fetch.ball.held == 0 then "E OR CLICK" else "E";
+  wide := text_width(line, cap) + 16 * k + text_width(word, cap);
+  x0 := (s[0].width - wide) / 2;
+  b := Box.{x0 = x0 - 14 * k, y0 = above - 12 * k - cap - 22 * k, x1 = x0 + wide + 14 * k, y1 = above - 12 * k};
+  plate(s, u, b, 0.85, 1);
+  base := b.y1 - 11 * k;
+  m = draw_text(out, m, line, x0, base, cap, GAP, SPACE, ink(k, 0.95, GOLD_R, GOLD_G, GOLD_B), false, false);
+  m = draw_text(out, m, word, x0 + text_width(line, cap) + 16 * k, base, cap, GAP, SPACE, ink(k, 0.95, PARCH_R, PARCH_G, PARCH_B), false, false);
+  return m;
+}
+
+hud :: (s: [] Garden, out: [] f32, u: [] f32, move_on: bool, ox: f32, oy: f32, pad_x: f32, pad_y: f32) -> int {
+  k := hi(s[0].dpr, 0.5);
+  w := s[0].width; h := s[0].height;
+  n := 0;
+  gutter := 16 * k;
+  cap := 11 * k;
+  title := "THE GARDEN";
+  tw := text_width(title, cap);
+  plate(s, u, Box.{x0 = gutter, y0 = gutter, x1 = gutter + tw + 28 * k, y1 = gutter + cap + 24 * k}, 0.82, 0);
+  n = draw_text(out, n, title, gutter + 14 * k, gutter + 12 * k + cap, cap, GAP, SPACE, ink(k, 0.95, GOLD_R, GOLD_G, GOLD_B), false, false);
+  line := hint(s);
+  small := 7.5 * k;
+  room := w - 2 * gutter - 24 * k;
+  lw := text_width(line, small);
+  if lw > room { small = small * room / lw; lw = room; }
+  y1 := h - gutter;
+  plate(s, u, Box.{x0 = (w - lw) / 2 - 12 * k, y0 = y1 - small - 20 * k, x1 = (w + lw) / 2 + 12 * k, y1 = y1}, 0.72, 0);
+  n = draw_text(out, n, line, (w - lw) / 2, y1 - 10 * k, small, GAP, SPACE, ink(k, 0.85, PARCH_R, PARCH_G, PARCH_B), false, false);
+  n = prompt(s, out, u, n, y1 - small - 20 * k);
+  n = arranging(s, out, u, n, y1 - small - 20 * k);
+  if move_on {
+    r := 46 * k;
+    for i: 0..<32 {
+      a0 := f32(i) * f32(TAU) / 32; a1 := f32(i + 1) * f32(TAU) / 32;
+      if lit(out, n, ox + cos(a0) * r, oy + sin(a0) * r, ox + cos(a1) * r, oy + sin(a1) * r, 0.8 * k, 0.5, 1.5 * k, PARCH_R, PARCH_G, PARCH_B, 0) { n += 6; }
+    }
+    kx := ox + pad_x * r; ky := oy - pad_y * r;
+    if lit(out, n, kx - 0.01, ky, kx + 0.01, ky, 14 * k, 0.8, 6 * k, GOLD_R, GOLD_G, GOLD_B, 0) { n += 6; }
+  }
+  return n;
+}
+
+// While arranging: the flower swatches and DONE, above the hint.
+arranging :: (s: [] Garden, out: [] f32, u: [] f32, n: int, above: f32) -> int {
+  k := hi(s[0].dpr, 0.5);
+  none := Box.{x0 = 0, y0 = 0, x1 = 0, y1 = 0};
+  s[0].done = none;
+  for i: 0..<ARRANGE_KINDS { s[0].palette[i] = none; }
+  if !s[0].vase.open { return n; }
+  m := n;
+  cap := 9 * k;
+  pad := 14 * k; gap := 8 * k; bh := 40 * k;
+  wide := 0.0f32;
+  for i: 0..<ARRANGE_KINDS { wide += text_width(ARRANGE_NAMES[i], cap) + 2 * pad + gap; }
+  dw := text_width("DONE", cap) + 2 * pad;
+  wide += dw;
+  scale := lo(1, (s[0].width - 32 * k) / hi(wide, 1));
+  x := (s[0].width - wide * scale) / 2;
+  y1 := above - 12 * k; y0 := y1 - bh;
+  for i: 0..<ARRANGE_KINDS {
+    word := ARRANGE_NAMES[i];
+    bw := (text_width(word, cap) + 2 * pad) * scale;
+    b := Box.{x0 = x, y0 = y0, x1 = x + bw, y1 = y1};
+    s[0].palette[i] = b;
+    on := s[0].vase.kind == i;
+    plate(s, u, b, ifx on then 0.95f32 else 0.75f32, ifx on then 2.0f32 else 0.0f32);
+    m = draw_text(out, m, word, (b.x0 + b.x1 - text_width(word, cap * scale)) / 2, (y0 + y1 + cap * scale) / 2, cap * scale, GAP, SPACE,
+                  ink(k, 0.95, ARRANGE_RGB[i * 3], ARRANGE_RGB[i * 3 + 1], ARRANGE_RGB[i * 3 + 2]), false, false);
+    x += bw + gap * scale;
+  }
+  b := Box.{x0 = x, y0 = y0, x1 = x + dw * scale, y1 = y1};
+  s[0].done = b;
+  plate(s, u, b, 0.9, 1);
+  m = draw_text(out, m, "DONE", (b.x0 + b.x1 - text_width("DONE", cap * scale)) / 2, (y0 + y1 + cap * scale) / 2, cap * scale, GAP, SPACE, ink(k, 0.95, GOLD_R, GOLD_G, GOLD_B), false, false);
+  return m;
+}
+
+kind_of :: (k: int) -> int { if k < 0 { return 0; } if k >= ARRANGE_KINDS { return ARRANGE_KINDS - 1; } return k; }
+
+// The vase on the pedestal and the flowers in it; in the close-up, where
+// a click would put one (a pale bud) or which it would take out (lit up).
+vase :: (s: [] Garden) {
+  foot := f32(VASE_FOOT);
+  shape(s, SHAPE_CYLINDER, LOOK_STONE, v3(0, foot + 0.025, 0), 0, 0, 0.17, 0.05, 0.17, 0.2, 0.3, 0.52);
+  shape(s, SHAPE_SPHERE, LOOK_STONE, v3(0, foot + 0.16, 0), 0, 0, 0.27, 0.26, 0.27, 0.22, 0.34, 0.6);
+  shape(s, SHAPE_CYLINDER, LOOK_STONE, v3(0, foot + 0.3, 0), 0, 0, 0.15, 0.14, 0.15, 0.22, 0.34, 0.6);
+  shape(s, SHAPE_CYLINDER, LOOK_STONE, v3(0, f32(VASE_OPEN) - 0.012, 0), 0, 0, 0.21, 0.03, 0.21, 0.26, 0.38, 0.64);
+  shape(s, SHAPE_CYLINDER, LOOK_MATTE, v3(0, f32(VASE_OPEN) + 0.004, 0), 0, 0, 0.17, 0.004, 0.17, 0.06, 0.07, 0.05);
+  a := s[0].vase;
+  for i: 0..<a.count {
+    st := a.stems[i];
+    base := metaverse_arrange_base(a, i);
+    tip := metaverse_arrange_tip(a, i);
+    shape(s, SHAPE_BOX, LOOK_LEAVES, mix(base, tip, 0.5), st.toward, st.lean, 0.014, st.height, 0.014, 0.25, 0.5, 0.2);
+    leaf := mix(base, tip, 0.45);
+    shape(s, SHAPE_SPHERE, LOOK_LEAVES, add(leaf, v3(sin(st.toward + 1.2) * 0.03, 0, cos(st.toward + 1.2) * 0.03)), st.toward + 1.2, 0.5, 0.025, 0.012, 0.07, 0.25, 0.52, 0.22);
+    c := kind_of(st.kind);
+    lift := ifx a.hover == ARRANGE_TAKE && a.hover_stem == i then 1.35f32 else 1.0f32;
+    glow := ifx lift > 1 then 0.25f32 else 0.0f32;
+    r := lo(ARRANGE_RGB[c * 3] + glow, 1); g := lo(ARRANGE_RGB[c * 3 + 1] + glow, 1); bl := lo(ARRANGE_RGB[c * 3 + 2] + glow, 1);
+    shape(s, SHAPE_SPHERE, LOOK_MATTE, tip, st.toward, st.lean, 0.13 * lift, 0.06 * lift, 0.13 * lift, r, g, bl);
+    shape(s, SHAPE_SPHERE, LOOK_MATTE, add(tip, v3(0, 0.02, 0)), 0, 0, 0.04 * lift, 0.03 * lift, 0.04 * lift, 0.98, 0.84, 0.3);
+  }
+  if a.open && a.hover == ARRANGE_PLACE {
+    c := kind_of(a.kind);
+    shape(s, SHAPE_SPHERE, LOOK_MATTE, add(a.hover_at, v3(0, 0.04, 0)), 0, 0, 0.05, 0.05, 0.05,
+          0.5 + ARRANGE_RGB[c * 3] * 0.5, 0.5 + ARRANGE_RGB[c * 3 + 1] * 0.5, 0.5 + ARRANGE_RGB[c * 3 + 2] * 0.5);
+  }
+}
+
+// The ray under a point on the screen (device pixels) through this shot,
+// with garden's projection (view).
+screen_ray :: (s: [] Garden, shot: Shot, x: f32, y: f32) -> OrbitRay {
+  w:=hi(s[0].width,1);h:=hi(s[0].height,1);aspect:=w/h;fy:=clamp(aspect*1.25,0.95,1.9);
+  return metaverse_shot_ray(shot,fy/aspect,fy,2*x/w-1,1-2*y/h);
+}
+garden_closeup_point :: (s: [] Garden, shot: Shot, x: f32, y: f32) -> Arrange {
+  w := hi(s[0].width, 1); h := hi(s[0].height, 1);
+  aspect := w / h;
+  fy := clamp(aspect * 1.25, 0.95, 1.9);
+  return camera_closeup_point(s[0].vase,camera_world(shot),fy/aspect,fy,2*x/w-1,1-2*y/h);
+}
+
+// The close-up's frame: the blend in or out, what the mouse points at, and
+// a click or tap placing or taking out a flower.
+close_up :: (s: [] Garden, live: Shot, t: f32, still: bool) -> Shot {
+  s[0].vase = metaverse_arrange_step(s[0].vase, t, still);
+  shot := camera_legacy(camera_closeup(s[0].vase,camera_world(live)));
+  if !s[0].vase.open { s[0].tap = false; return shot; }
+  if s[0].tap {
+    s[0].vase = garden_closeup_point(s,shot,s[0].tap_x,s[0].tap_y);
+    s[0].vase = metaverse_arrange_click(s[0].vase);
+    s[0].tap = false;
+  }
+  if s[0].point_on && !s[0].touch {
+    s[0].vase = garden_closeup_point(s,shot,s[0].point_x,s[0].point_y);
+  } else {
+    s[0].vase.hover = ARRANGE_NONE; s[0].vase.hover_stem = -1;
+  }
+  return shot;
+}
+
+// ---- the frame
+
+// After the player moved: you are at feet, facing face, doing act
+// (player.coax Act), with that flat velocity. A thumb on the move stick is
+// drawn from move_on, ox, oy and the pad. Fills the HUD's vertices and the
+// uniforms, lays out the scene, and returns the vertex count.
+// Trusted variable-time entry retained for existing callers and examples.
+garden_frame :: (s: [] Garden, out: [] f32, u: [] f32, width: f32, height: f32, dpr: f32, dt: f32, still: bool,
+                 fx: f32, fy: f32, fz: f32, face: f32, act: int, vx: f32, vz: f32,
+                 move_on: bool, ox: f32, oy: f32, pad_x: f32, pad_y: f32) -> int #export_c #effects(all) {
+  no_clock: realm_loop.FrameClock; no_targets: [1] walk_frame.StepTarget;
+  return garden_frame_in(s, out, u, width, height, dpr, dt, still, fx, fy, fz, face, act, vx, vz,
+    move_on, ox, oy, pad_x, pad_y, false, no_clock, no_targets[0..<0]);
+}
+
+garden_frame_on_clock :: (s: [] Garden, out: [] f32, u: [] f32, width: f32, height: f32, dpr: f32,
+    paid: realm_loop.FrameClock, targets: [] walk_frame.StepTarget, still: bool,
+    fx: f32, fy: f32, fz: f32, face: f32, act: int, vx: f32, vz: f32,
+    move_on: bool, ox: f32, oy: f32, pad_x: f32, pad_y: f32) -> int #export_c #effects(all) {
+  return garden_frame_in(s, out, u, width, height, dpr, 0, still, fx, fy, fz, face, act, vx, vz,
+    move_on, ox, oy, pad_x, pad_y, true, paid, targets);
+}
+
+garden_fetch_draw :: (s: [] Garden) -> Fetch {
+  return ifx s[0].follower_clocked then follow.fetch_draw(s[0].fetch, s[0].follower_previous, s[0].follower_alpha) else s[0].fetch;
+}
+
+garden_frame_in :: (s: [] Garden, out: [] f32, u: [] f32, width: f32, height: f32, dpr: f32, dt: f32, still: bool,
+    fx: f32, fy: f32, fz: f32, face: f32, act: int, vx: f32, vz: f32,
+    move_on: bool, ox: f32, oy: f32, pad_x: f32, pad_y: f32,
+    fixed: bool, paid: realm_loop.FrameClock, targets: [] walk_frame.StepTarget) -> int {
+  if !s[0].started { garden_start(s); }
+  if u.count < UNIFORM_FLOATS { return 0; }
+  t := ifx finite(dt) then clamp(dt, 0, 0.25) else 0.0f32;
+  s[0].follower_clocked = fixed; s[0].follower_steps = 0;
+  if fixed {
+    receipt := follow.follower_frame(s[0].follower_cursor, paid, targets);
+    t = receipt.counted;
+    if receipt.accepted {
+      s[0].follower_cursor = receipt.cursor; s[0].follower_alpha = receipt.alpha; s[0].follower_steps = receipt.steps;
+    }
+  }
+  s[0].time += f64(t);
+  s[0].width = width; s[0].height = height; s[0].dpr = hi(dpr, 0.5);
+  feet := v3(fx, fy, fz);
+  if !finite3(feet) { feet = s[0].feet; }
+  s[0].feet = feet; s[0].face = face; s[0].act = act;
+  speed := sqrt(vx * vx + vz * vz);
+  if finite(speed) { s[0].stride += speed * t / 1.8; }
+  shown := feet_in_world(feet, ground_at(s, feet.x, feet.z));
+
+  shot := close_up(s, camera_frame(s, shown, vx, vz, t), t, still);
+  keep_vase(s);
+
+  // The scene.
+  for k: 0..<5 { s[0].counts[k] = 0; }
+  s[0].shadow_n = 0; s[0].plate_n = 0;
+  for i: 0..<UNIFORM_FLOATS { u[i] = 0; }
+  scenery(s, u);
+  if fixed {
+    for step_index: 0..<s[0].follower_steps {
+      actual := targets[step_index];
+      flat := v3(actual.feet.x, actual.feet.y, actual.feet.z);
+      target_world := feet_in_world(flat, ground_at(s, flat.x, flat.z));
+      garden_play_in(s, target_world, actual.face, actual.velocity.x, actual.velocity.z, follow.follower_step_seconds(), true);
+    }
+  } else { play(s, shown, face, vx, vz, t); }
+  vase(s);
+  // nor zoomed into your head (first person, metaverse-engine/cam/camera.coax)
+  if !(s[0].vase.blend > 0.6 && flat_length(v3(shown.x, 0, shown.z)) < 1.3) && !(metaverse_orbit_inside(s[0].orbit) && s[0].vase.blend < 0.5) {
+    figure(s, u, shown, face, s[0].stride, act, s[0].fetch.ball.held == 0);
+  }
+  pup := garden_fetch_draw(s).dog;
+  dog_stride := ifx fixed then s[0].dog_previous_stride + (s[0].dog_stride - s[0].dog_previous_stride) * s[0].follower_alpha else s[0].dog_stride;
+  dog(s, u, pup.pos, pup.face, dog_stride, pup.walking);
+  ball(s, u, shown, face);
+  for kind: 0..<5 {
+    d := kind * 4;
+    s[0].draws[d] = 0;
+    s[0].draws[d + 1] = cast(u32) SHAPE_VERTICES[kind];
+    s[0].draws[d + 2] = cast(u32) (ifx kind == 0 then 0 else CELLS * CELLS + SLOT_AT[kind]);
+    s[0].draws[d + 3] = cast(u32) (ifx kind == 0 then CELLS * CELLS else s[0].counts[kind]);
+  }
+
+  u[0] = width; u[1] = height; u[2] = effect_time(s); u[3] = 1; u[4] = ifx still then 1.0f32 else 0.0f32;
+  u[6] = s[0].dpr;
+  view(shot, width, height, u, U_VIEW);
+  u[7] = horizon_y(shot, u, height);
+  u[U_EYE] = shot.eye.x; u[U_EYE + 1] = shot.eye.y; u[U_EYE + 2] = shot.eye.z;
+  sun := unit_or(v3(0.45, 0.8, 0.32), v3(0, 1, 0));
+  u[U_SUN] = sun.x; u[U_SUN + 1] = sun.y; u[U_SUN + 2] = sun.z;
+  u[U_GROUND] = f32(CELLS); u[U_GROUND + 1] = f32(CELL); u[U_GROUND + 2] = f32(EDGE); u[U_GROUND + 3] = f32(EDGE);
+  paths(u);
+
+  n := hud(s, out, u, move_on, ox, oy, pad_x, pad_y);
+  u[5] = f32(s[0].plate_n);
+  return n;
+}
+
+// The clock of what moves on its own (the water, an idle wag): golden mode holds it.
+effect_time :: (s: [] Garden) -> f32 { return ifx s[0].golden then f32(GOLDEN_TIME) else f32(s[0].time); }
+
+garden_draws :: (s: [] Garden) -> int #export_c #effects(all) { return DRAWS; }
+garden_store_cap :: (k: int) -> int #export_c #effects(all) {
+  if k == 0 { return GROUND_POINTS * 4; }
+  return OBJECTS * OBJECT_FLOATS * 4;
+}
+
+// ---- checks
+
+#test "a kept place in the Garden: open ground stays, a hedge or past the edge moves you to open ground" {
+  g: [1] Garden;
+  garden_start(g[..]);
+  q := garden_place_fix(g[..], metaverse_place(2, 0, -15, 1, 1.5, 0.4, 6, 0, -1, 1000));
+  #assert garden_place_open(g[..], 2, -15) && q.x == 2 && q.z == -15 && q.yaw == 1.5;
+  k := 0;
+  cx := (g[0].walls[k] + g[0].walls[k + 3]) / 2; cz := (g[0].walls[k + 2] + g[0].walls[k + 5]) / 2;
+  m := garden_place_fix(g[..], metaverse_place(cx, 0, cz, 0, 0, 0.3, 5, 0, -1, 1000));
+  #assert garden_place_open(g[..], m.x, m.z);
+  out := garden_place_fix(g[..], metaverse_place(400, 0, 0, 0, 0, 0.3, 5, 0, -1, 1000));
+  #assert out.x == f32(SPAWN_X) && out.z == f32(SPAWN_Z);
+  garden_place_camera(g[..], q);
+  #assert g[0].orbit.yaw == 1.5 && g[0].orbit.want == 6 && g[0].feet.x == 2;
+}
+
+#test "the uniforms fit and line up with garden.wgsl's" {
+  #assert UNIFORM_FLOATS % 4 == 0;
+  #assert U_PATH == 100 && U_PATH_INFO == 228 && U_PLATE == 232 && UNIFORM_FLOATS == 328;
+  #assert SLOT_AT[4] + SLOTS[4] == OBJECTS;
+  for k: 2..<5 { #assert SLOT_AT[k] == SLOT_AT[k - 1] + SLOTS[k - 1]; }
+}
+
+#test "the Garden draws the player's elevated feet above the world floor once" {
+  g: [1] Garden; garden_start(g[..]);
+  for i: 0..<GROUND_POINTS { g[0].heights[i] = 2.5; }
+  out: [3000 * VERTEX_FLOATS] f32; u: [UNIFORM_FLOATS] f32;
+  n := garden_frame(g[..], out[..], u[..], 1280, 800, 1, 0, true,
+                    7, 1.25, -3, 0, 0, 0, 0, false, 0, 0, 0, 0);
+  #assert n > 0;
+  heads := 0;
+  for i: 0..<g[0].counts[SHAPE_SPHERE] {
+    o := (SLOT_AT[SHAPE_SPHERE] + i) * OBJECT_FLOATS;
+    if near(g[0].objects[o + 5], 0.4, 0.000001) &&
+       g[0].objects[o + 12] == 0.93 && g[0].objects[o + 13] == 0.76 && g[0].objects[o + 14] == 0.62 {
+      heads += 1;
+      #assert g[0].objects[o + 3] == 7 && g[0].objects[o + 11] == -3;
+      #assert near(g[0].objects[o + 7] - 1.66, 3.75, 0.000001);
+    }
+  }
+  #assert heads == 1;
+}
+
+#test "a frame lays the garden out, sees you, and keeps the camera out of the trees" {
+  g: [1] Garden;
+  out: [3000 * VERTEX_FLOATS] f32;
+  u: [UNIFORM_FLOATS] f32;
+  n := garden_frame(g[..], out[..], u[..], 1280, 800, 1, 1.0 / 60.0, false, 0, 0, -11, 0, 0, 0, 0, false, 0, 0, 0, 0);
+  #assert n > 0 && n <= 3000;
+  #assert g[0].counts[SHAPE_SPHERE] > 20 && g[0].counts[SHAPE_BOX] > 8 && g[0].counts[SHAPE_CYLINDER] > 10;
+  #assert u[5] >= 2 && u[0] == 1280;
+  for k: 1..<5 { #assert g[0].counts[k] < SLOTS[k]; }
+  // You are in front of the camera: your head projects inside the view.
+  p := [4] f32.[0, 1.6, -11, 1];
+  cw := 0.0f32; cx := 0.0f32; cy := 0.0f32;
+  for i: 0..<4 { cx += u[U_VIEW + i] * p[i]; cy += u[U_VIEW + 4 + i] * p[i]; cw += u[U_VIEW + 12 + i] * p[i]; }
+  #assert cw > 0 && abs(cx / cw) < 1 && abs(cy / cw) < 1;
+  // Stand just in front of a tree, looking away from it: the eye stays clear of its trunk and canopy.
+  spot := v3(-11, ground_at(g[..], -11, 8.2), 8.2);
+  g[0].orbit = metaverse_orbit_start(spot, 0);
+  shot := metaverse_orbit_shot(g[0].orbit);
+  for i: 0..<40 { shot = camera_frame(g[..], spot, 0, 0, 1.0 / 20.0); }
+  trunk := v3(-11, shot.eye.y, 6);
+  #assert length(sub(shot.eye, trunk)) > 0.25 + f32(FREE_CLEAR) - 0.01;
+  #assert shot.eye.y > ground_at(g[..], shot.eye.x, shot.eye.z) + 0.3;
+  #assert g[0].orbit.shown < metaverse_orbit_ray(g[0].orbit).far - 1;
+  // Turned the other way, nothing is behind: it backs out to the full distance.
+  g[0].orbit = metaverse_orbit_look(g[0].orbit, f32(PI), 0);
+  for i: 0..<60 { shot = camera_frame(g[..], spot, 0, 0, 0.1); }
+  #assert near(g[0].orbit.shown, metaverse_orbit_ray(g[0].orbit).far, 0.05);
+}
+
+#test "keys walk and turn the camera; a drag turns it; letting go stops" {
+  g: [1] Garden;
+  #assert garden_key(g[..], 'w', 0) && garden_key(g[..], KEY_LEFT, 0);
+  #assert !garden_key(g[..], 'z', 0);
+  yaw := g[0].orbit.yaw;
+  garden_controls(g[..], 0.1, 0, 0);
+  #assert g[0].key_y == 1 && g[0].key_x == 0 && g[0].orbit.yaw > yaw;
+  #assert garden_key_up(g[..], 'w', 0);
+  garden_controls(g[..], 0.1, 0, 0);
+  #assert g[0].key_y == 0;
+  g[0].dpr = 2;
+  #assert garden_pointer(g[..], 100, 100, 0, 0, 1);
+  #assert garden_pointer(g[..], 140, 100, 1, 0, 1);
+  before := g[0].orbit.yaw;
+  garden_controls(g[..], 0, 0, 0);
+  #assert near(wrap_angle(g[0].orbit.yaw - before), -20 * f32(LOOK_DRAG) - 0, 0.0001);
+  #assert garden_pointer(g[..], 140, 100, 2, 0, 1);
+  #assert !garden_pointer(g[..], 140, 100, 0, 1, 2) && g[0].touch;
+  garden_blur(g[..]);
+  #assert g[0].held == 0;
+  // The player walks by the camera: theta is opposite the way it looks.
+  #assert near(wrap_angle(garden_player_theta(g[..]) - g[0].orbit.yaw), -f32(PI), 0.0001);
+}
+
+#test "trees, hedges, beds and the pond keep off the paths" {
+  nodes := NODE_XZ; links := LINK_AB;
+  for t: 0..<TREES {
+    #assert metaverse_path_nearest(nodes[..], links[..], TREE[t * 4], TREE[t * 4 + 1]).d > f32(PATH_HALF) + 0.6;
+  }
+  for b: 0..<BEDS {
+    #assert metaverse_path_nearest(nodes[..], links[..], BED[b * 4], BED[b * 4 + 1]).d > f32(PATH_HALF) + BED[b * 4 + 2] + 0.2;
+  }
+  for i: 0..<HEDGES {
+    k := i * 5;
+    for a: 0..<5 {
+      for c: 0..<5 {
+        x := lerp(HEDGE[k], HEDGE[k + 2], f32(a) / 4); z := lerp(HEDGE[k + 1], HEDGE[k + 3], f32(c) / 4);
+        #assert metaverse_path_nearest(nodes[..], links[..], x, z).d > f32(PATH_HALF) + 0.2;
+      }
+    }
+  }
+  #assert metaverse_path_nearest(nodes[..], links[..], f32(POND_X), f32(POND_Z)).d > f32(POND_R) + f32(PATH_HALF);
+  // You start on the path in from the south, the dog beside you.
+  #assert metaverse_path_nearest(nodes[..], links[..], f32(SPAWN_X), f32(SPAWN_Z)).d < 0.01;
+  #assert LINKS <= PATHS;
+}
+
+#test "the ground is built: the plaza is level, the hills roll, and you stand on it" {
+  g: [1] Garden;
+  garden_start(g[..]);
+  #assert near(ground_at(g[..], 2, 1), 0, 0.01) && near(ground_at(g[..], -5, -5), 0, 0.05);
+  lowest := 1000.0f32; highest := -1000.0f32;
+  for i: 0..<9 { h := ground_at(g[..], -36 + f32(i) * 9, 30); lowest = lo(lowest, h); highest = hi(highest, h); }
+  #assert highest - lowest > 0.8;
+  #assert near(g[0].feet.y, ground_at(g[..], f32(SPAWN_X), f32(SPAWN_Z)), 0.0001);
+  #assert near(g[0].fetch.dog.pos.y, ground_at(g[..], f32(DOG_X), f32(DOG_Z)), 0.0001);
+  // The ball lies on the path near you: E picks it up, E throws it the way the camera looks.
+  you := g[0].feet;
+  near_ball := v3(f32(BALL_X), ground_at(g[..], f32(BALL_X), f32(BALL_Z) - 0.8), f32(BALL_Z) - 0.8);
+  g[0].feet = v3(near_ball.x, 0, near_ball.z);
+  #assert use_word(g[..])[0] == 'P';
+  #assert garden_key(g[..], 'e', 0);
+  play(g[..], near_ball, 0, 0, 0, 1.0 / 30.0);
+  #assert g[0].fetch.ball.held == 0 && use_word(g[..])[0] == 'T';
+  play(g[..], near_ball, 0, 0, 0, 1.0 / 30.0);
+  #assert same(g[0].fetch.ball.pos, your_hand(near_ball, 0), 0.0001);
+  #assert garden_key(g[..], 'E', 0);
+  play(g[..], near_ball, 0, 0, 0, 1.0 / 30.0);
+  #assert g[0].fetch.ball.held == -1 && g[0].fetch.ball.thrown && g[0].fetch.ball.vel.z > 5;
+  for i: 0..<6 { play(g[..], near_ball, 0, 0, 0, 1.0 / 30.0); }
+  #assert g[0].fetch.mode == FETCH_CHASE && g[0].fetch.ball.pos.z > near_ball.z + 2;
+}
+
+#test "a click throws what you hold; a drag doesn't; the phone's button presses" {
+  g: [1] Garden;
+  g[0].started = true; g[0].dpr = 1; g[0].width = 390; g[0].height = 844;
+  g[0].fetch.ball.held = 0;
+  #assert garden_pointer(g[..], 100, 100, 0, 0, 1) && garden_pointer(g[..], 102, 101, 2, 0, 1);
+  #assert g[0].use;
+  g[0].use = false;
+  #assert garden_pointer(g[..], 100, 100, 0, 0, 1) && garden_pointer(g[..], 160, 100, 1, 0, 1) && garden_pointer(g[..], 160, 100, 2, 0, 1);
+  #assert !g[0].use;
+  g[0].button = Box.{x0 = 250, y0 = 700, x1 = 370, y1 = 746};
+  #assert garden_pointer(g[..], 300, 720, 0, 1, 7) && g[0].button_on;
+  #assert garden_pointer(g[..], 300, 721, 2, 1, 7) && g[0].use && !g[0].button_on;
+  g[0].use = false;
+  // Off the button a finger is the sticks'.
+  #assert !garden_pointer(g[..], 100, 500, 0, 1, 8);
+  // Pressed and slid off, it doesn't fire.
+  #assert garden_pointer(g[..], 300, 720, 0, 1, 9) && garden_pointer(g[..], 100, 720, 1, 1, 9) && !g[0].button_on;
+  #assert garden_pointer(g[..], 100, 720, 2, 1, 9) && !g[0].use;
+}
+
+#test "E by the pedestal brings the close-up in; a click on the vase adds a flower, on a flower takes it out; DONE returns" {
+  g: [1] Garden;
+  out: [2000 * VERTEX_FLOATS] f32;
+  u: [UNIFORM_FLOATS] f32;
+  garden_start(g[..]);
+  g[0].width = 1280; g[0].height = 800; g[0].dpr = 1;
+  you := v3(0, 0, -1.8);
+  g[0].feet = you;
+  #assert use_word(g[..])[0] == 'A';
+  #assert garden_key(g[..], 'e', 0);
+  play(g[..], you, 0, 0, 0, 0.1);
+  #assert g[0].vase.open && garden_busy(g[..]);
+  live := Shot.{eye = v3(0, 2.5, -6), at = v3(0, 1.5, 0)};
+  shot := live;
+  for i: 0..<10 { shot = close_up(g[..], live, 0.1, false); }
+  #assert metaverse_arrange_ready(g[0].vase);
+  // Walking keys don't walk you.
+  #assert garden_key(g[..], 'w', 0);
+  garden_controls(g[..], 0.1, 0, 0);
+  #assert g[0].key_y == 0;
+  #assert garden_key_up(g[..], 'w', 0);
+  // Click the middle of the screen: the vase's opening (the close-up looks just above it).
+  before := g[0].vase.count;
+  centre := screen_ray(g[..], shot, 640, 400);
+  #assert dot(centre.dir, unit_or(sub(shot.at, shot.eye), v3(0, 0, 1))) > 0.9999;
+  open_at := v3(0.03, f32(VASE_OPEN), -0.02);
+  p := [4] f32.[0, 0, 0, 0];
+  // Project the spot to the screen, the way garden.wgsl does, then click there.
+  view(shot, 1280, 800, u[..], U_VIEW);
+  cx := u[U_VIEW] * open_at.x + u[U_VIEW + 1] * open_at.y + u[U_VIEW + 2] * open_at.z + u[U_VIEW + 3];
+  cy := u[U_VIEW + 4] * open_at.x + u[U_VIEW + 5] * open_at.y + u[U_VIEW + 6] * open_at.z + u[U_VIEW + 7];
+  cw := u[U_VIEW + 12] * open_at.x + u[U_VIEW + 13] * open_at.y + u[U_VIEW + 14] * open_at.z + u[U_VIEW + 15];
+  sx := (cx / cw + 1) * 0.5 * 1280; sy := (1 - cy / cw) * 0.5 * 800;
+  g[0].vase = metaverse_arrange_pick(g[0].vase, 3);
+  #assert garden_pointer(g[..], sx, sy, 0, 0, 1) && garden_pointer(g[..], sx, sy, 2, 0, 1);
+  shot = close_up(g[..], live, 0.016, false);
+  #assert g[0].vase.count == before + 1 && g[0].vase.stems[before].kind == 3;
+  #assert same(metaverse_arrange_base(g[0].vase, before), open_at, 0.01);
+  // Its head, clicked, takes it out.
+  tip := metaverse_arrange_tip(g[0].vase, before);
+  cx = u[U_VIEW] * tip.x + u[U_VIEW + 1] * tip.y + u[U_VIEW + 2] * tip.z + u[U_VIEW + 3];
+  cy = u[U_VIEW + 4] * tip.x + u[U_VIEW + 5] * tip.y + u[U_VIEW + 6] * tip.z + u[U_VIEW + 7];
+  cw = u[U_VIEW + 12] * tip.x + u[U_VIEW + 13] * tip.y + u[U_VIEW + 14] * tip.z + u[U_VIEW + 15];
+  #assert garden_pointer(g[..], (cx / cw + 1) * 640, (1 - cy / cw) * 400, 0, 0, 1) && garden_pointer(g[..], (cx / cw + 1) * 640, (1 - cy / cw) * 400, 2, 0, 1);
+  shot = close_up(g[..], live, 0.016, false);
+  #assert g[0].vase.count == before;
+  // DONE (drawn by the HUD) hands the view back.
+  n := arranging(g[..], out[..], u[..], 0, 760);
+  #assert n > 0 && g[0].done.x1 > g[0].done.x0;
+  for i: 0..<ARRANGE_KINDS { #assert g[0].palette[i].x1 > g[0].palette[i].x0 && g[0].palette[i].x1 <= g[0].done.x0; }
+  d := g[0].done;
+  #assert garden_pointer(g[..], (d.x0 + d.x1) / 2, (d.y0 + d.y1) / 2, 0, 0, 1) && garden_pointer(g[..], (d.x0 + d.x1) / 2, (d.y0 + d.y1) / 2, 2, 0, 1);
+  #assert !g[0].vase.open;
+  for i: 0..<10 { shot = close_up(g[..], live, 0.1, false); }
+  #assert !garden_busy(g[..]) && same(shot.eye, live.eye, 0.0001);
+}
+
+#test "the hint fits a phone" {
+  g: [1] Garden;
+  g[0].touch = true;
+  #assert text_width(hint(g[..]), 6.5 * 3) < 1170 - 96;
+}
+
+#test "the vase's flowers are kept and come back, and a stranger's save is refused" {
+  g: [1] Garden;
+  g[0].started = true; vase_start(g[..]);
+  g[0].vase.stems[5] = Stem.{x = 0.02, z = -0.03, lean = 0.4, toward = 1.1, height = 0.52, kind = 3};
+  g[0].vase.count = 6;
+  g[0].wall_ms = 1234;
+  g[0].vase.open = false;
+  keep_vase(g[..]);
+  #assert g[0].action == 4 && g[0].kept_n > 0;
+  record := g[0].kept; record_n := g[0].kept_n;
+  // nothing changed: nothing kept again
+  garden_action_done(g[..]);
+  keep_vase(g[..]);
+  #assert g[0].action == 0;
+  // the next visit
+  h: [1] Garden;
+  h[0].started = true; vase_start(h[..]);
+  #assert h[0].vase.count == 5;
+  #assert garden_kept(h[..], cast(string) record[0..<record_n]);
+  #assert h[0].vase.count == 6 && h[0].vase.stems[5].kind == 3 && near(h[0].vase.stems[5].height, 0.52, 0.0001);
+  // another world's save, a broken one, nothing: the garden's own vase
+  k: [1] Garden;
+  k[0].started = true; vase_start(k[..]);
+  #assert !garden_kept(k[..], "verse-save 1\n0\nQUVTVg==\n\n\n");
+  #assert !garden_kept(k[..], "");
+  #assert k[0].vase.count == 5;
+}
+
+#test "a save the vase can't hold is refused" {
+  g: [1] Garden;
+  vase_start(g[..]);
+  b: [VASE_BYTES] u8;
+  n := garden_vase_save(g[0].vase, b[..]);
+  #assert n == 1 + 5 * STEM_BYTES;
+  got: [1] Arrange;
+  #assert garden_vase_restore(g[0].vase, b[..], n, got[..]);
+  b[20 + 1] = 9;   // a kind there is none of
+  #assert !garden_vase_restore(g[0].vase, b[..], n, got[..]);
+  #assert !garden_vase_restore(g[0].vase, b[..], n - 1, got[..]);
+}
+
+// ---------------------------------------------------------------------------------------------
+// The frame budget (metaverse-engine/core/budget.coax, book chapter 16): what one frame of the Garden may use.
+// The vertex limit is under the vertex buffer, so a frame its writers clip fails the check.
+// book:begin budget
+GARDEN_BUDGET :: FrameBudget.{steps = 8, vertices = 4000, draws = DRAWS, bytes = 917504};
+
+// A walk from the spawn: three frames at each budget screen, the last one 0.1 s long. Book
+// chapter 16 gives the peaks of 120 frames at each screen, measured natively.
+#test "The Garden's frames fit its declared budget" {
+  #assert budget_declared(GARDEN_BUDGET, MAX_VERTICES) == BUDGET_NONE;
+  frames := 3;
+  m := [1] BudgetMeter.[budget_meter(GARDEN_BUDGET)];
+  out: [MAX_VERTICES * VERTEX_FLOATS] f32; u: [UNIFORM_FLOATS] f32;
+  bytes := budget_arena_bytes(size_of(Garden), MAX_VERTICES, VERTEX_FLOATS, UNIFORM_FLOATS);
+  for i: 0..<BUDGET_SCREENS {
+    s: [1] Garden;
+    sc := budget_screen(i);
+    for f: 0..<frames {
+      dt := ifx f < frames - 1 then 1.0f32 / 60.0 else 0.1f32;
+      n := garden_frame(s[..], out[..], u[..], sc.width, sc.height, sc.dpr, dt, false, f32(SPAWN_X), 0, f32(SPAWN_Z) + f32(f) * 0.05, 0, 0, 0, 0, false, 0, 0, 0, 0);
+      budget_measure(m[..], n, garden_draws(s[..]), bytes);
+    }
+  }
+  #assert budget_ok(m[0]);
+}
+// book:end budget
+
+#test "the Garden consumes actual carried and multi-step targets and resets with a fresh player clock" {
+  gf_s: [1] Garden; garden_start(gf_s[..]);
+  for gf_i: 0..<GROUND_POINTS { gf_s[0].heights[gf_i] = 2.5; }
+  gf_s[0].fetch.dog = metaverse_follower_place(ground(), gf_s[0].heights[..], -30, -30, 0);
+  gf_s[0].fetch.ball.held = 0;
+  gf_out: [3000 * VERTEX_FLOATS] f32; gf_u: [UNIFORM_FLOATS] f32;
+  gf_clock: realm_loop.FrameClock; gf_targets: [8] walk_frame.StepTarget;
+  gf_clock = realm_loop.loop_frame(gf_clock, 0.010).clock;
+  gf_s[0].use = true;
+  gf_n := garden_frame_on_clock(gf_s[..], gf_out[..], gf_u[..], 1280, 800, 1, gf_clock, gf_targets[0..<0], true,
+    7, 0, -3, 0, 0, 0, 0, false, 0, 0, 0, 0);
+  #assert gf_n > 0 && gf_s[0].use && gf_s[0].fetch.dog.pos.x == -30 && gf_s[0].follower_steps == 0;
+  gf_s[0].use = false;
+  gf_clock = realm_loop.loop_frame(gf_clock, 0.006).clock;
+  gf_targets[0].feet.x = -34; gf_targets[0].feet.y = 1.25; gf_targets[0].feet.z = -30;
+  gf_n = garden_frame_on_clock(gf_s[..], gf_out[..], gf_u[..], 1280, 800, 1, gf_clock, gf_targets[0..<1], true,
+    7, 0, -3, 0, 0, 0, 0, false, 0, 0, 0, 0);
+  #assert gf_s[0].follower_steps == 1 && gf_s[0].fetch.dog.vel.x == -0.21875 && gf_s[0].follower_alpha == 0.024;
+  #assert gf_s[0].fetch.ball.pos.y == 5 && gf_s[0].fetch.ball.pos.x == -34.3;
+  gf_x := gf_s[0].fetch.dog.pos.x; gf_time := gf_s[0].time;
+  gf_n = garden_frame_on_clock(gf_s[..], gf_out[..], gf_u[..], 1280, 800, 1, gf_clock, gf_targets[0..<1], true,
+    7, 0, -3, 0, 0, 0, 0, false, 0, 0, 0, 0);
+  #assert gf_s[0].fetch.dog.pos.x == gf_x && gf_s[0].time == gf_time && gf_s[0].follower_steps == 0;
+  garden_place_camera(gf_s[..], metaverse_place(-30, 0, -30, 0, 0, 0.3, 5, 0, -1, 1000));
+  gf_s[0].fetch.dog = metaverse_follower_place(ground(), gf_s[0].heights[..], -30, -30, 0);
+  gf_clock = realm_loop.FrameClock.{}; gf_clock = realm_loop.loop_frame(gf_clock, 0.03125).clock;
+  gf_targets[1] = gf_targets[0]; gf_targets[1].feet.x = -26;
+  gf_n = garden_frame_on_clock(gf_s[..], gf_out[..], gf_u[..], 1280, 800, 1, gf_clock, gf_targets[0..<2], true,
+    7, 0, -3, 0, 0, 0, 0, false, 0, 0, 0, 0);
+  #assert gf_s[0].follower_steps == 2 && gf_s[0].follower_cursor.frames == 1;
+  #assert gf_s[0].fetch.dog.pos.x == -30.00341796875 && gf_s[0].fetch.dog.vel.x == 0;
+  #assert gf_s[0].fetch.ball.pos.x == -26.3 && gf_s[0].fetch.ball.pos.y == 5;
+}
+
+#test "the Garden keeps a queued throw and its physical state when follower admission refuses" {
+  ga_s: [1] Garden; garden_start(ga_s[..]);
+  ga_s[0].fetch.ball.held = 0; ga_s[0].fetch.ball.pos = v3(4, 5, 6); ga_s[0].use = true;
+  ga_before := ga_s[0].fetch; ga_s[0].follower_tuning.acceleration = 0;
+  ga_clock: realm_loop.FrameClock; ga_targets: [1] walk_frame.StepTarget;
+  ga_clock = realm_loop.loop_frame(ga_clock, 0.015625).clock;
+  ga_targets[0].feet.x = -30; ga_targets[0].feet.z = -30;
+  ga_out: [3000 * VERTEX_FLOATS] f32; ga_u: [UNIFORM_FLOATS] f32;
+  ga_n := garden_frame_on_clock(ga_s[..], ga_out[..], ga_u[..], 1280, 800, 1, ga_clock, ga_targets[..], true,
+    -30, 0, -30, 0, 0, 0, 0, false, 0, 0, 0, 0);
+  #assert ga_n > 0 && ga_s[0].follower_status == follow.FollowerStatus.bad_profile && ga_s[0].use;
+  #assert ga_s[0].fetch.ball.held == 0 && !ga_s[0].fetch.ball.thrown && ga_s[0].fetch.ball.pos.x == 4 && ga_s[0].fetch.ball.pos.y == 5 && ga_s[0].fetch.ball.pos.z == 6;
+  #assert ga_s[0].fetch.dog.pos.x == ga_before.dog.pos.x && ga_s[0].fetch.dog.face == ga_before.dog.face && ga_s[0].fetch.dog.vel.z == ga_before.dog.vel.z;
+  #assert ga_s[0].follower_cursor.ticks == 1;
+  ga_s[0].follower_tuning = follow.follower_profile();
+  ga_clock = realm_loop.loop_frame(ga_clock, 0.015625).clock;
+  ga_n = garden_frame_on_clock(ga_s[..], ga_out[..], ga_u[..], 1280, 800, 1, ga_clock, ga_targets[..], true,
+    -30, 0, -30, 0, 0, 0, 0, false, 0, 0, 0, 0);
+  #assert !ga_s[0].use && ga_s[0].fetch.ball.held == -1 && ga_s[0].fetch.ball.thrown;
+}

@@ -10,7 +10,7 @@ none. Each deletion needs the owner's explicit yes, by name.
   - `sql/openagents.sql.gz`: the accounts database, 15 MB;
   - `sql/lnurl.sql.gz`: Lightning addresses;
   - `nfs/accounts.tgz`: both NFS exports (`/srv/accounts/stack` and `/srv/accounts/web`), which turned out empty.
-- **Agent-facing files moved to the site** (`apps/openagents-web`): `llms.txt` and `llms-full.txt`, rewritten
+- **Agent-facing files moved to the site** (`apps/metaverse-web`): `llms.txt` and `llms-full.txt`, rewritten
   for the new site, plus `robots.txt`, `sitemap.xml`, `.well-known/nostr.json` (NIP-05),
   `.well-known/security.txt`, and `cli/install.sh` and `install.ps1`, kept as they were.
 - **openagents.com's default is the site's bucket** (`lb.sh`), so any unknown path gets the Coax 404.
@@ -45,7 +45,7 @@ It is the old Rust website plus the old account and inference gateway:
 The commit "Nuke" (`0b401561a0`, 2026-10-27) deleted its source. Nothing in the
 tree can build or redeploy it now. The running web image was built from
 `7919650803` (2026-10-26 14:02 CDT). The site is being rebuilt in Coax
-("Coaxial", `apps/openagents-web`, spec `coax/web.md`), so `coder` is a frozen
+("Coaxial", `apps/metaverse-web`, spec `coax/web.md`), so `coder` is a frozen
 binary that we can't patch and that costs money every hour.
 
 ## Findings that matter before any cutover

@@ -2,7 +2,7 @@
 // house from mesh.coax and every moving thing world.cpp draws (the kid, the
 // Ice Cream Man, his minions, keys, drops, shots, clouds and the bits
 // flying), packed for the GPU, with play.coax's loop driving the rules. Its
-// own library (Scene.h): the realm's HUD (apps/openagents-web/icecream.coax)
+// own library (Scene.h): the realm's HUD (apps/metaverse-web/icecream.coax)
 // can't share a file with the rules, whose names clash with font.coax's.
 //
 // Store 0 holds the house and every model once. A vertex is six words: x,

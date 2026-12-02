@@ -84,9 +84,9 @@ and Speed through physical movement were done earlier (see their evidence).
 | Command | Result |
 | --- | --- |
 | `coax test --library aethyr/rules/srd/actions-checks.coax` | 415 checks pass |
-| `coax test --library apps/openagents-web/fivelab.coax --only experimental` | 86 of 1025 pass |
-| `coax test --library apps/openagents-web/fivebar-test.coax` | 447 checks pass |
-| `coax test --library apps/openagents-web/class-kit.coax` | 411 checks pass |
+| `coax test --library apps/metaverse-web/fivelab.coax --only experimental` | 86 of 1025 pass |
+| `coax test --library apps/metaverse-web/fivebar-test.coax` | 447 checks pass |
+| `coax test --library apps/metaverse-web/class-kit.coax` | 411 checks pass |
 | `coax test --library aethyr/rules/srd/{monster,hp-interaction,short-rest,world-timing,turn-order,concentration}-checks.coax` | 460, 504, 472, 416, 416 and 460 pass |
 
 `actions-checks.coax` runs each rule through the shared battle: cover against

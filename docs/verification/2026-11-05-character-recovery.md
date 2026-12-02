@@ -114,7 +114,7 @@ database and their own ephemeral ports. No production credentials are needed.
 ```sh
 nice -n 15 env COAX_JOBS=1 COAX_CHECK_JOBS=1 coax/web/room/build.sh /tmp/room-recovery
 nice -n 15 env COAX_JOBS=1 COAX_CHECK_JOBS=1 coax/bin/coax test coax/web/room/room.coax
-nice -n 15 env COAX_JOBS=1 COAX_CHECK_JOBS=1 coax/bin/coax test apps/openagents-web/everglade-net.coax --only 'net:'
+nice -n 15 env COAX_JOBS=1 COAX_CHECK_JOBS=1 coax/bin/coax test apps/metaverse-web/everglade-net.coax --only 'net:'
 nice -n 15 env COAX_JOBS=1 COAX_CHECK_JOBS=1 API_TESTS_ONLY=checkpoint2_checks.coax ROOM_BIN=/tmp/room-recovery coax/web/api/test.sh
 nice -n 15 env COAX_JOBS=1 COAX_CHECK_JOBS=1 API_TESTS_ONLY=checkpoint2_checks.coax C2_FAULT_SLICE=capacity ROOM_BIN=/tmp/room-recovery coax/web/api/test.sh
 nice -n 15 env COAX_JOBS=1 COAX_CHECK_JOBS=1 API_TESTS_ONLY=room_checks.coax coax/web/api/test.sh

@@ -155,7 +155,7 @@ Coax; the Blender bridge performs only SDK inspection/export/rendering.
 
 ```sh
 coax/bin/coax test metaverse/tools/assets/registry.coax --only registry
-coax/bin/coax test apps/openagents-web/everglade.coax --only create:
+coax/bin/coax test apps/metaverse-web/everglade.coax --only create:
 coax/web/tool.sh metaverse/tools/assets/registry.coax wardrobe --check
 coax/web/tool.sh metaverse/tools/assets/registry.coax check "$HOME/.openagents/assets"
 python3 metaverse/tools/assets/registry_oracle.py "$HOME/.openagents/assets"

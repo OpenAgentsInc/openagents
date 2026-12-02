@@ -369,7 +369,7 @@ and per-connection lists, so most decisions are shared. **Iris**
 **What the Metaverse Engine has.** Much of the same architecture, in Coax:
 - One row schema for every replicated entity, sent as deltas against the
   last acknowledged tick, with `LIFE` and `WARP` (chapter 91,
-  `apps/openagents-web/everglade-wire.coax`).
+  `apps/metaverse-web/everglade-wire.coax`).
 - Integer field rows with an admitted delta mask (`metaverse-engine/net/row.coax`).
 - A replication lifecycle per entity and recipient
   (`net/replication.coax`).

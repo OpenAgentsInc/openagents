@@ -1,6 +1,6 @@
 // One edit layer every realm loads (byo-every-realm; docs/metaverse/realm-edit.md): the list of what
 // is in the realm and what its owner asked for,
-// lifted out of Build your own realm (apps/openagents-web/builder.coax, myrealm.coax) so a hand-built
+// lifted out of Build your own realm (apps/metaverse-web/builder.coax, myrealm.coax) so a hand-built
 // realm and a made one edit the same way.
 //
 // The server decides everything (coax/web/api/migrations/0050_realm_edit.sql): GET
@@ -25,7 +25,7 @@
 // strip in words (REDIT_ACT_AGENT). The strip's composer holds the voice: HOLD TO TALK under EDIT is gone.
 //
 // A realm keeps one RealmEdit in its state and wires a few hooks (redit_message, redit_key,
-// redit_pointer, redit_step, redit_hud, redit_take_action; apps/openagents-web/edit-face.h sends its
+// redit_pointer, redit_step, redit_hud, redit_take_action; apps/metaverse-web/edit-face.h sends its
 // one request). It reads redit_row_on to switch its features, redit_tool for a visitor's tool, and
 // redit_changed when the server's answer changed the realm. Drawing uses font.coax (draw_text,
 // measure, Ink) and the realm's own `lit`; plates are left in plate_box for the realm's `plate`.
@@ -38,7 +38,7 @@
 // .../panes), so a realm's characters can know their lore and give their quests; the layer reads them
 // again whenever the world's lore and quests change.
 //
-// YOUR COMPUTER and YOUR AGENT are Settings, This machine's now (apps/openagents-web/machine-web.coax, #13529).
+// YOUR COMPUTER and YOUR AGENT are Settings, This machine's now (apps/metaverse-web/machine-web.coax, #13529).
 //   coax/bin/coax test metaverse/edit/edit_test.coax
 
 #load "edit-text.coax";   // the small helpers: redit_put, redit_copy, redit_word
@@ -302,7 +302,7 @@ redit_read_rows :: (e: [] RealmEdit, text: string) {
   }
 }
 
-// ---- requests: one at a time (apps/openagents-web/edit-face.h sends it, then says its id)
+// ---- requests: one at a time (apps/metaverse-web/edit-face.h sends it, then says its id)
 
 redit_busy :: (e: [] RealmEdit) -> bool { return e[0].req_ready || e[0].req_id >= 0; }
 redit_requested :: (e: [] RealmEdit, id: int) #export_c #effects(all) {
@@ -633,7 +633,7 @@ redit_step :: (e: [] RealmEdit, time: f32, width: f32, height: f32, dpr: f32) {
   redit_next(e);
 }
 
-// ---- the realm's world, for a face that opts in (apps/openagents-web/edit-face.h, EDIT_FACE_WORLD): its
+// ---- the realm's world, for a face that opts in (apps/metaverse-web/edit-face.h, EDIT_FACE_WORLD): its
 // step, its messages, its one request, and what the editor shell is told (docs/protocol/editor-model-v1.md),
 // all from the realm's page in its world (realm-page.coax), which My Realm also holds. The host opens the shell
 // for whoever may edit. Nothing above calls these, so a realm whose face does not opt in (Everglade, whose

@@ -22,7 +22,7 @@ Every check and mutation run below used it, except where a line says
 | `coax test coax/lib/nostr/consumers.coax` (before this pass's change) | 9 of 9 |
 | `coax test coax/web/unlock/unlock-nostr.coax` (with this pass's NIP-44) | 500 of 500 |
 | `coax test coax/web/agent/runner-sign.coax` | 409 of 409 |
-| `coax test apps/openagents-web/project-verify.coax` | 278 of 278 |
+| `coax test apps/metaverse-web/project-verify.coax` | 278 of 278 |
 | `coax test coax/lib/nostr/weblogin.coax` | 436 of 436 |
 | `coax test coax/web/api/nip98.coax` | 199 of 199 |
 

@@ -2,7 +2,7 @@
 
 **Date:** 2026-11-20 (updated 2026-11-20: proto-first custom agents, Agents sidebar page, composable & multiplayer testers)  
 **Status:** Proposed specification (ready for Phase 0/1 implementation)  
-**Scope:** `proto/openagents/agent/v1alpha1/`, `proto/openagents/tester/v1alpha1/`, `apps/openagents-desktop/`, `apps/openagents-ios/`, `apps/openagents-web/` (Phase 3), `apps/shared/tester/`, `coax/lib/agent/device/`  
+**Scope:** `proto/openagents/agent/v1alpha1/`, `proto/openagents/tester/v1alpha1/`, `apps/openagents-desktop/`, `apps/openagents-ios/`, `apps/metaverse-web/` (Phase 3), `apps/shared/tester/`, `coax/lib/agent/device/`  
 **Related docs:**
 - [`../audits/2026-11-20-gamebuilder-monorepo-migration-audit.md`](../audits/2026-11-20-gamebuilder-monorepo-migration-audit.md) (one Desktop app, one Mobile app, one Web app)
 - [`../desktop/2026-11-20-gamebuilder-3d-worlds-audit.md`](../desktop/2026-11-20-gamebuilder-3d-worlds-audit.md) (GameBuilder CLI/MCP and 3D views in OpenAgents Desktop)
@@ -15,13 +15,13 @@
 
 ## 1. Purpose and Lineage
 
-Following the 2026-11-20 monorepo consolidation, OpenAgents ships **one Desktop app** (`apps/openagents-desktop/`), **one Mobile app** (`apps/openagents-ios/`), and **one Web app** (`apps/openagents-web/`), with GameBuilder, Everglade, and Metaverse Engine capabilities folded into those canonical surfaces.
+Following the 2026-11-20 monorepo consolidation, OpenAgents ships **one Desktop app** (`apps/openagents-desktop/`), **one Mobile app** (`apps/openagents-ios/`), and **one Web app** (`apps/metaverse-web/`), with GameBuilder, Everglade, and Metaverse Engine capabilities folded into those canonical surfaces.
 
 In the GameBuilder repository, we built two complementary simulated-user systems:
 - **The automated player** (`gamebuilder/docs/player-testing.md`, `gamebuilder/tests/player/`, `gamebuilder/tools/player-test.coax`): a Coax coordinator driving the real shipped product through real input, separating *tester perception* from *read-only diagnostics*, enforcing input leases and a release watchdog, running both deterministic journeys and a bounded vision-exploration policy, and publishing machine verdicts with video/screenshot/JSONL evidence against a maintained surface register.
 - **The automated user** (`gamebuilder/docs/user-testing.md`, `gamebuilder/tests/user/`): end-to-end product-loop journeys with both a hermetic `--local` lane and a `--live` production lane, verified against product source tables so coverage cannot drift.
 
-This specification generalizes and adapts that architecture into **one unified Simulated App Tester** for the OpenAgents apps — starting with **Desktop (`apps/openagents-desktop/`)** and **Mobile (`apps/openagents-ios/`)**, including **paired Desktop ↔ Mobile scenarios**, and extending cleanly to **Web (`apps/openagents-web/`)** in Phase 3.
+This specification generalizes and adapts that architecture into **one unified Simulated App Tester** for the OpenAgents apps — starting with **Desktop (`apps/openagents-desktop/`)** and **Mobile (`apps/openagents-ios/`)**, including **paired Desktop ↔ Mobile scenarios**, and extending cleanly to **Web (`apps/metaverse-web/`)** in Phase 3.
 
 ### 1.1 The Result We Want
 
@@ -314,7 +314,7 @@ flowchart TD
 | `apps/shared/tester/cli.coax` | CLI entrypoint (`coax/web/tool.sh apps/shared/tester/cli.coax ...`) |
 | `apps/openagents-desktop/tests/tester/` | Desktop `catalog.coax`, `journeys/*.coax`, local scripted-worker fixtures |
 | `apps/openagents-ios/tests/tester/` | iOS `catalog.coax`, `journeys/*.coax`, paired Desktop↔iOS & multiplayer journeys |
-| `apps/openagents-web/tests/tester/` | Phase 3 Web `catalog.coax`, `journeys/*.coax` |
+| `apps/metaverse-web/tests/tester/` | Phase 3 Web `catalog.coax`, `journeys/*.coax` |
 
 `contexts.txt` permits `apps/shared/tester/` to load `coax/lib/`, `coax/lib/agent/registry/`, `coax/lib/agent/device/`, `coax/web/` (browser/webdriver), and `proto/`; it never loads app-private mutation internals.
 
@@ -413,7 +413,7 @@ Mobile has two explicit sub-lanes with distinct qualification roles:
 - **Coverage:** Real Apple GPU Metal rendering, genuine multi-touch concurrency, real iOS software keyboard & dictation/IME behavior, notch/Dynamic Island safe areas, real background/foreground suspension, real Tailscale pairing to a Mac running `openagents-desktop`, and real TestFlight/signed-build provenance.
 - **Android path:** When Android support lands (`docs/desktop/android-emulator-vision.md`), it plugs into the same `coax/lib/agent/device/` wire and `adapter-ios-sim.coax` pattern as `android-emu` / `android-device` with zero changes to the coordinator or scenarios.
 
-### 7.3 Phase 3 — Web Adapter (`apps/openagents-web/` & `gamebuilder/web/`)
+### 7.3 Phase 3 — Web Adapter (`apps/metaverse-web/` & `gamebuilder/web/`)
 
 - Reuses `coax/web/player-browser.coax` (headless hardware-GPU Chrome over CDP, muted audio, no visible window) across `web-chrome-mac` (`1440×900`), `web-chrome-phone` (`412×915`, DPR 2, touch), and `web-chrome-tablet` (`1024×1366`, DPR 2, touch).
 - Migrates GameBuilder's existing `gamebuilder/tests/player/` and `gamebuilder/tests/user/` onto the shared `apps/shared/tester/` coordinator and `tester.*.v1` schema so there is one runner, one report format, and one coverage matrix across Desktop, Mobile, and Web.
@@ -571,7 +571,7 @@ Build in small vertical slices, starting **proto-first** and landing Coax `#test
 | **Phase 1B: Full Desktop Matrix & Agents Page Integration** | `apps/openagents-desktop/tests/tester/`, Desktop **Agents** sidebar page | All required Desktop scenarios (streaming, steer/queue/stop, background chats, worktrees, sub-agents, file pane, `/goal`/budget, local Inkling model, embedded iOS Simulator pane, zoom/resize, relaunch recall, crash recovery); expose built-in & custom Tester agents on the top-left **Agents** page and allow chat/Microcoder delegation to them | Full local suite passes in `< 3 min`; 3 consecutive clean live critical runs pass on a dedicated Mac; invoking `desktop-journey-tester` from the Agents page or chat displays live status & verdict |
 | **Phase 2A: iOS Simulator, Paired & Multi-Seat** | `coax/lib/agent/device/`, `apps/openagents-ios/`, `adapter-ios-sim.coax` | Dedicated tester simulator lease over `oasim`; `describe` AX tree + `IOSurface` capture + video; iOS `catalog.coax`; `AgentBarrier`-coordinated paired Desktop↔iOS and multi-seat concurrent tester scenarios | `--selftest --target ios-sim` passes without opening `Simulator.app`; `ios.paired.send-and-observe` and `paired.desktop-ios.live-chat` pass end-to-end with recordings |
 | **Phase 2B: Physical iOS Devices** | `adapter-ios-device.coax` | WDA / XCUITest HTTP adapter reusing `coax/web/player-webdriver.coax`; tethered iPhone/iPad preflight, signed TestFlight provenance, real keyboard/safe-area/Metal/Tailscale pairing scenarios | Physical iPhone completes the critical & paired journeys against a signed build with non-blank capture and verified provenance |
-| **Phase 3: Web, Multiplayer & Exploration** | `apps/openagents-web/`, `gamebuilder/tests/`, `explore.coax` | Unify `coax/web/player-browser.coax` and GameBuilder's `tests/player/` + `tests/user/` under `apps/shared/tester/`; multi-seat multiplayer simulation coordinators (2–4 concurrent mixed deterministic/hybrid testers across Desktop, iOS, and Web); bounded vision exploration; optional Android emulator adapter | One `openagents tester` / Agents-page runtime drives Desktop, Mobile, Web, and multiplayer simulations into one merged qualification matrix |
+| **Phase 3: Web, Multiplayer & Exploration** | `apps/metaverse-web/`, `gamebuilder/tests/`, `explore.coax` | Unify `coax/web/player-browser.coax` and GameBuilder's `tests/player/` + `tests/user/` under `apps/shared/tester/`; multi-seat multiplayer simulation coordinators (2–4 concurrent mixed deterministic/hybrid testers across Desktop, iOS, and Web); bounded vision exploration; optional Android emulator adapter | One `openagents tester` / Agents-page runtime drives Desktop, Mobile, Web, and multiplayer simulations into one merged qualification matrix |
 
 ---
 
@@ -592,7 +592,7 @@ Implemented across `coax/lib/agent/tester/sync-policy.coax` (`#authority`, zero 
 ### 14.1 Policy & Scenarios
 - **`sync-policy.coax` (`#authority`):** Enforces 3-seat admission (`ts_three_seat_admit` with pairwise disjoint `ArBinding` leases), cross-surface conversation convergence (`ts_sync_converged` including strict `$0` local compute provenance), SSE delivery latency SLA (`ts_fanout_sla_ok`), idempotent offline outbox replay + `409` conflict + gapless `Last-Event-ID` catch-up (`ts_replay_ok`), strict cross-account isolation (`ts_isolation_ok`), and `AgentBarrier` release (`ts_barrier_ok`).
 - **8 required cross-surface sync scenarios (`SYNC_SCENARIO_COUNT = 8`):**
-  1. `sync.identity.three-client-login` — Shared real Postgres 16 + `oa-api` + `apps/openagents-web` (`--mode local` via `serve.sh --fresh`, or `--origin` in `--mode live`); boots Web (headless WebGPU Chrome), isolated macOS Desktop (`OpenAgents.app` with `OPENAGENTS_API_ORIGIN`, zero focus steal), and Cloud-mode iOS Simulator (`OpenAgents.app` via isolated `oasim` with `OA_API_BASE`, zero `Simulator.app` window), proving identical `acct_` identity and disjoint leases.
+  1. `sync.identity.three-client-login` — Shared real Postgres 16 + `oa-api` + `apps/metaverse-web` (`--mode local` via `serve.sh --fresh`, or `--origin` in `--mode live`); boots Web (headless WebGPU Chrome), isolated macOS Desktop (`OpenAgents.app` with `OPENAGENTS_API_ORIGIN`, zero focus steal), and Cloud-mode iOS Simulator (`OpenAgents.app` via isolated `oasim` with `OA_API_BASE`, zero `Simulator.app` window), proving identical `acct_` identity and disjoint leases.
   2. `sync.chat.web-to-desktop-and-ios` — Web creates conversation & turn on `/chat` -> Postgres `LISTEN/NOTIFY` SSE fanout -> Desktop materializes in `CoderStore` & iOS converges; side-by-side screenshots captured.
   3. `sync.chat.desktop-to-web-and-ios` — Desktop syncs a local `$0` compute turn (`inkling-2-mini`, thought + `tool_call` + reply) with negative `cost_msat > 0` refusal (`400`) -> Web & iOS converge at strict `$0`.
   4. `sync.chat.ios-to-web-and-desktop` — iOS Simulator posts mobile follow-up turn -> Web & Desktop receive live SSE in monotonic chronological order with zero duplicates.

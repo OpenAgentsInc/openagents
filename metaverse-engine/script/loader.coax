@@ -1,5 +1,5 @@
 // What fetches a world's scripts for a page (GitHub #13467, docs/protocol/realm-script-v1.md): the page's
-// script module (apps/openagents-web/script-host.coax) holds one beside its ScriptWorld. The realm says
+// script module (apps/metaverse-web/script-host.coax) holds one beside its ScriptWorld. The realm says
 // which scripts its tables name; this decides what to fetch next, and what to do with each answer. The
 // page's host only carries bytes: it asks sl_need for an address, fetches it and hands the answer to
 // sl_got, until sl_need says nothing.

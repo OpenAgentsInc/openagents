@@ -6,7 +6,7 @@ read from the page cited, with fixed dice (each die lands on half its faces).
 
 ## The manifest
 
-`apps/openagents-web/class-kit-spells-checks.coax` declares the enabled spell
+`apps/metaverse-web/class-kit-spells-checks.coax` declares the enabled spell
 manifest of the levels 1–6 slice: the 23 spells the twelve class kits show at
 any selector level 1–6 (`xc_bar_level`, played by Experimental and Everglade
 II) plus Shield, which the Sorcerer and Wizard heroes cast as their own
@@ -50,12 +50,12 @@ coax/bin/coax test --library aethyr/rules/srd/kit-spells-checks.coax        # 30
 coax/bin/coax test --library aethyr/rules/srd/kit-spells-high-checks.coax   # 305/305
 coax/bin/coax test --library aethyr/rules/srd/slice-spells-checks.coax      # 309/309
 coax/bin/coax test --library aethyr/rules/srd/cast-target-checks.coax       # 330/330
-coax/bin/coax test apps/openagents-web/class-kit-spells-checks.coax --library   # 357/357
-coax/bin/coax test --library apps/openagents-web/fivelab.coax --only "experimental combat"   # 34/34
-coax/bin/coax test --library apps/openagents-web/fivebar-test.coax          # passes
+coax/bin/coax test apps/metaverse-web/class-kit-spells-checks.coax --library   # 357/357
+coax/bin/coax test --library apps/metaverse-web/fivelab.coax --only "experimental combat"   # 34/34
+coax/bin/coax test --library apps/metaverse-web/fivebar-test.coax          # passes
 coax/bin/coax mutate aethyr/rules/srd/slice-spells-checks.coax --library --unit aethyr/rules/srd/area-origin.coax           # 24/24
 coax/bin/coax mutate aethyr/rules/srd/kit-spells-high-checks.coax --library --unit aethyr/rules/srd/effect-admission.coax   # 167/167
-coax/web/wasm.sh apps/openagents-web/fivelab.coax apps/openagents-web/fivelab-face.c OUT.wasm apps/openagents-web/everglade-step.coax aethyr/sticks.coax   # 2,554,381 bytes, budget 2,560,000
+coax/web/wasm.sh apps/metaverse-web/fivelab.coax apps/metaverse-web/fivelab-face.c OUT.wasm apps/metaverse-web/everglade-step.coax aethyr/sticks.coax   # 2,554,381 bytes, budget 2,560,000
 ```
 
 Zero survivors, no exemptions.

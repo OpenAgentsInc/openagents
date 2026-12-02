@@ -79,8 +79,8 @@ or mutation runs:
 
 ```sh
 coax/bin/coax mutate aethyr/rules/srd/condition-roll-checks.coax --library --unit aethyr/rules/srd/condition-rolls.coax --jobs 4
-coax/bin/coax test apps/openagents-web/fivebar-test.coax --library
-coax/bin/coax test apps/openagents-web/fivelab.coax --library --only 'experimental combat:'
+coax/bin/coax test apps/metaverse-web/fivebar-test.coax --library
+coax/bin/coax test apps/metaverse-web/fivelab.coax --library --only 'experimental combat:'
 python3 coax/tools/native_checks.py aethyr/rules/srd/condition-roll-checks.coax --out /tmp/oa-condition-native-publish.json
 python3 coax/tools/native_check_execution.py aethyr/rules/srd/condition-roll-checks.coax --verification-abi 2 --only 'each condition contributes' --cc 'cc -fsanitize=address,undefined -fno-omit-frame-pointer -fno-pie -no-pie' --keep /tmp/oa-condition-abi2-publish --out /tmp/oa-condition-abi2-publish.json
 coax/web/tool.sh tools-check

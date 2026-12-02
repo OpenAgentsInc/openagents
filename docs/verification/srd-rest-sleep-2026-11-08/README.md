@@ -55,7 +55,7 @@ This is not a claim that all Unconscious/world inventory behavior is complete.
 The full checked Lab Wasm composition also passes:
 
 ```
-coax/web/wasm.sh apps/openagents-web/fivelab.coax apps/openagents-web/fivelab-face.c /tmp/srd-rest-sleep.wasm apps/openagents-web/everglade-step.coax aethyr/sticks.coax
+coax/web/wasm.sh apps/metaverse-web/fivelab.coax apps/metaverse-web/fivelab-face.c /tmp/srd-rest-sleep.wasm apps/metaverse-web/everglade-step.coax aethyr/sticks.coax
 ```
 
 38.6 seconds, 2,539,493 bytes. SHA256:

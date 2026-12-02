@@ -52,8 +52,8 @@ Checks use 180-second limits; native uses 600 seconds:
 coax/bin/coax test aethyr/rules/srd/saving-throw-checks.coax --library
 python3 coax/tools/native_checks.py aethyr/rules/srd/saving-throw-checks.coax --out /tmp/oa-save-paths-native.json
 coax/bin/coax test aethyr/rules/srd/cast-target-checks.coax --library
-coax/bin/coax test apps/openagents-web/fivebar-test.coax --library
-coax/bin/coax test apps/openagents-web/fivelab.coax --library --only 'experimental combat:'
+coax/bin/coax test apps/metaverse-web/fivebar-test.coax --library
+coax/bin/coax test apps/metaverse-web/fivelab.coax --library --only 'experimental combat:'
 ```
 
 Death saves retain their separate natural-face/counter/healing path and do not

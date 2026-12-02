@@ -12,7 +12,7 @@ Date: 2026-11-07. Machine: Apple M-series Mac, headless Chrome, WebGPU (apple me
 - `verse/tools/humans/pack_material_layers.coax` adds 14 linear data layers to the Everglade II
   pack: Knight, Noble, Peasant, Ranger and Wizard normal and ORM maps, and the base bodies' normal
   and roughness maps. The host uploads them as `rgba8unorm`, never sRGB-decoded.
-- `cc_player_fs` (`apps/openagents-web/gpu/everglade2.coax`) samples the maps live in Character
+- `cc_player_fs` (`apps/metaverse-web/gpu/everglade2.coax`) samples the maps live in Character
   Create and Everglade II. `?film` adds skin wrap, cloth sheen and hair highlights. `?maps=0`
   turns the maps off.
 - Live and film use one `cc_albedo`, which applies dyes in display space.
@@ -30,7 +30,7 @@ Rough metal reflects the light around it, so gold trims stay gold, not dark brow
 | `coax/bin/coax test aethyr/render/character-material.coax --library` | 18 of 18 pass |
 | `coax/bin/coax test aethyr/character/material.coax --library` | 4 of 4 pass |
 | `coax/bin/coax test aethyr/character-appearance.coax --library` | 3 of 3 pass |
-| `coax/bin/coax test apps/openagents-web/everglade2.coax --library` | 383 of 383 pass |
+| `coax/bin/coax test apps/metaverse-web/everglade2.coax --library` | 383 of 383 pass |
 | `coax/bin/coax test aethyr/forge/pack.coax --library` | 37 of 37 pass |
 | CPU and GPU agreement (`aethyr/tests/character-material-gpu.coax`) | all 8 functions agree on 64 cases; worst error 8.9e-07 |
 | `coax/web/tool.sh coax/web/wgsl-module.coax --site --check` | 52 modules, 0 stale |

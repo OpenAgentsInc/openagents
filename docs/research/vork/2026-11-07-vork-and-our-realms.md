@@ -59,7 +59,7 @@ to A8. A6 (finished styles) and A8 (the publishable scene) are pending.
   undo (A7).
 - **Films.** `labs anim play` renders 960×540 films through headless Chrome
   at 1.62 s per film second (A5).
-- **Rendering** (`apps/openagents-web/gpu/animationlab.coax`, 28 lines) is
+- **Rendering** (`apps/metaverse-web/gpu/animationlab.coax`, 28 lines) is
   inspection shading only. Lambert from one fixed direction plus constant
   ambient, keyed lights summed into one key, no shadows, textures, PBR,
   hair or post.
@@ -134,7 +134,7 @@ model (ours is a superset), and glTF-clip-only animation.
 
 ### Today
 
-From `docs/metaverse/everglade.md`, `apps/openagents-web/gpu/everglade-v1/gpu.coax` and
+From `docs/metaverse/everglade.md`, `apps/metaverse-web/gpu/everglade-v1/gpu.coax` and
 `gpu-fx.coax`, and the art audit in `docs/metaverse/art-styles.md`.
 
 - **Look.** A painterly style: three toon bands, a cool shadow band,
@@ -234,7 +234,7 @@ shafts are areas where Everglade is ahead of vork.
 ### Today
 
 From `docs/metaverse/character-creator.md`,
-`apps/openagents-web/gpu/charactercreator.coax`, `gpu/character-glade*.coax`
+`apps/metaverse-web/gpu/charactercreator.coax`, `gpu/character-glade*.coax`
 and `metaverse-engine/character/character-appearance.coax`.
 
 - **Controls.** Discrete cyclers: body, clothes preset, hood, colourway,

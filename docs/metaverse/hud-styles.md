@@ -99,8 +99,8 @@ FANTASY uses two faces, both under the SIL Open Font License:
 - Cinzel at weight 600 for titles: names, places, tabs and buttons.
 
 The fonts and their licences are in
-`apps/openagents-web/realms/everglade2/assets/fonts/`. A realm names them in
-`apps/openagents-web/realms.json`: `ui_font_src` and `ui_font_family` for the
+`apps/metaverse-web/realms/everglade2/assets/fonts/`. A realm names them in
+`apps/metaverse-web/realms.json`: `ui_font_src` and `ui_font_family` for the
 reading face, and `ui_title_font_src`, `ui_title_font_family` and
 `ui_title_font_weight` for the title face. `coax/web/host.js` draws both into
 one glyph atlas. The reading face goes in the red channel and the title face in

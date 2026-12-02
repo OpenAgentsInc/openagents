@@ -2,7 +2,7 @@
   "identity": "everglade2-dragon-frames-v1",
   "check": "coax/web/tool.sh metaverse/tools/assets/dragon_frames.coax --profile proto/verse/everglade2-dragon-frames-v1.json",
   "codec": "everglade/client/dragon-frames.coax",
-  "carried_by": "Everglade II's streamed dragon frames (#13519): apps/openagents-web/realms/everglade2/assets/dragon.frames, written by metaverse/tools/assets/dragon_frames.coax from dragon_bake.py's frames, fetched by the page as an optional data asset after its world is up, admitted by edf_read and copied into its baked-clips store",
+  "carried_by": "Everglade II's streamed dragon frames (#13519): apps/metaverse-web/realms/everglade2/assets/dragon.frames, written by metaverse/tools/assets/dragon_frames.coax from dragon_bake.py's frames, fetched by the page as an optional data asset after its world is up, admitted by edf_read and copied into its baked-clips store",
   "magic": "EDF1",
   "byte_order": "little endian",
   "header_bytes": 32,

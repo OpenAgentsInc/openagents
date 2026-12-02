@@ -1,7 +1,7 @@
 // Firm reason: 1 (what it checks is the browser's own: computed animations and element identity in the page dom-host.js draws)
 // The running glyphs turn in /chat (components/skin/mono.coax `turn`): the dashed ring beside "Working" under the
 // transcript (k_work_now), the one on a running tool call (k_work_head) and the one on a running session's row in
-// the side (k_row_busy). Headless Chrome opens the chat as it is built (apps/openagents-web/build/chat-web.wasm,
+// the side (k_row_busy). Headless Chrome opens the chat as it is built (apps/metaverse-web/build/chat-web.wasm,
 // drawn by coax/web/dom-host.js) with Coder's /local/ answers scripted: one session running a tool call that
 // hasn't come back. For each glyph it checks, over two seconds of frames, that
 //   - the page keeps the same element (a host or a flush that makes it again restarts its turn every frame),
@@ -17,12 +17,12 @@ import { resolve } from "./golden-serve"
 import { startChrome } from "./chrome"
 
 const repo = join(import.meta.dir, "../..")
-const app = join(repo, "apps/openagents-web")
+const app = join(repo, "apps/metaverse-web")
 if (!process.argv.includes("--no-build")) {
   const b = Bun.spawnSync([join(import.meta.dir, "wasm.sh"), join(app, "chat-web.coax"), join(app, "chat-web-face.c"), join(app, "build/chat-web.wasm")], { stdout: "inherit", stderr: "inherit" })
   if (b.exitCode !== 0) { console.error("spin-check: chat-web.wasm didn't build"); process.exit(2) }
 }
-if (!existsSync(join(app, "build/chat-web.wasm"))) { console.error("spin-check: no apps/openagents-web/build/chat-web.wasm (build it, or drop --no-build)"); process.exit(2) }
+if (!existsSync(join(app, "build/chat-web.wasm"))) { console.error("spin-check: no apps/metaverse-web/build/chat-web.wasm (build it, or drop --no-build)"); process.exit(2) }
 
 // Coder's answers: one session running (s.0), a busy Claude Code conversation (c.0), and the session's log: the
 // person's message and a tool call still running.

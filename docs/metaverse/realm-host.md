@@ -11,8 +11,8 @@ A realm is four things, and nothing else is shared:
 3. **its assets** (the files its page names, fetched on entry),
 4. **its save slot** (what the browser keeps for it, apart from every other realm).
 
-All four are named in `apps/openagents-web/realms.json`. `coax/web/realms.ts`
-writes `apps/openagents-web/realms.coax` (the galaxy's table, loaded by
+All four are named in `apps/metaverse-web/realms.json`. `coax/web/realms.ts`
+writes `apps/metaverse-web/realms.coax` (the galaxy's table, loaded by
 `verse.coax`) and `realms/<slug>/index.html` (the realm's page) from it; the
 build runs it first, and `bun coax/web/realms.ts --check` fails when the
 written files are behind the table or the table breaks a rule below (`bun test coax/web/realms.test.ts`). Don't edit the written files.
@@ -41,7 +41,7 @@ automation the way `/admin/analytics` does.
 | `realm.slug` | The page: `/realms/<slug>`. Its old address, `/realm/<slug>` (before October 29), answers 301 to it at the load balancer, path and query kept. |
 | `realm.title`, `description`, `alt` | The page's title, its description and its link-preview text. |
 | `realm.added`, `line` | Required for a listed open realm: when it opened (`2026-10-30T16:57`, Chicago time; `/realms`' RECENT) and its one line on `/realms` (at most 60 characters, no `|` or `"`). |
-| `realm.module` | The module: `apps/openagents-web/<module>.coax`, `<module>-face.c` and `<module>.wgsl`, built to `build/<module>.wasm` by a line in `build.sh`. Two realms may share a module (the page tells it which realm it is). |
+| `realm.module` | The module: `apps/metaverse-web/<module>.coax`, `<module>-face.c` and `<module>.wgsl`, built to `build/<module>.wasm` by a line in `build.sh`. Two realms may share a module (the page tells it which realm it is). |
 | `realm.slot` | The save slot (below). Unique across realms. |
 | `realm.slot_was` | A slot this realm used before, read once when its own is empty. The Haunted House kept its saves under `realm` (its module's name) before slots existed. |
 | `realm.assets` | The page's `data-assets` (host.js): `pack:` (the realm's asset pack, below), or `data:`, `storage:`, `index:`, `layers:`, `sound:` and `loop:` one file each; and `particles:/particles.wgsl` for particles (Everglade's spells name `particles:/everglade-fx.wgsl`). |
@@ -51,7 +51,7 @@ automation the way `/admin/analytics` does.
 | `realm.variant` | Optional, anime only: the anime look, `pastoral`, `action`, `dusk` or `neon` ([art-styles.md](art-styles.md#anime)); none is `pastoral`. The page gets `data-variant` (always, on an anime realm) and the facts `variant=`; `?variant=NAME` in the URL sets the fact for shots. `realms.ts --check` refuses an unknown variant and a variant on a realm or zone not drawn anime. |
 | `realm.zones` | Optional: the parts drawn in another style, `[{ "id": "crypt", "style": "painterly" }]`; an id once each, a zone without a style takes the realm's. An anime zone may name its own `variant` (else the realm's, else pastoral). The page gets `data-zones="crypt:painterly"` (an anime zone `street:anime:neon`) and the facts `zone.crypt=painterly` (and `zone.street.variant=neon`). |
 | `realm.clock` | Required: how its time of day runs: `cycle` (the day turns), `fixed:T` (always T, 0 midnight to 1, 0.5 noon) or `real` (the visitor's local time). The page gets `data-clock` and the facts `clock=`; `?clock=T` in the URL pins it to `fixed:T` for shots and goldens (`?clock=cycle` or `real` sets the mode); the facts also carry `day`, the visitor's local time of day (0 to 1). `realms.coax` has `PLANET_CLOCK`. |
-| `realm.short` | Optional: a free top-level path (`/druid`) that serves the same page too. `coax/web/realms.ts` writes it to `apps/openagents-web/<path>/index.html`, which the site bucket serves at `/<path>` with no load-balancer rule. |
+| `realm.short` | Optional: a free top-level path (`/druid`) that serves the same page too. `coax/web/realms.ts` writes it to `apps/metaverse-web/<path>/index.html`, which the site bucket serves at `/<path>` with no load-balancer rule. |
 
 Each realm also needs `realms/<slug>/index.md`, written by hand: the page as
 text for agents, search engines and screen readers. The generator refuses a
@@ -104,8 +104,8 @@ separate files; Ice Cream Man, Dead Gears and Everglade use packs.
   to it, 512 by default), the `licences` (name, licence, URL each), the
   `meshes` by name and the `sounds` (name, file, licence).
 - **Compiler**: `python3 metaverse/tools/pack_realm.py metaverse/packs/<realm>.json
-  apps/openagents-web/realms/<slug>/assets/<realm>.pack
-  apps/openagents-web/realms/<slug>/licences.md`. It refuses a pack over its
+  apps/metaverse-web/realms/<slug>/assets/<realm>.pack
+  apps/metaverse-web/realms/<slug>/licences.md`. It refuses a pack over its
   budget, an asset without a licence, a mesh it can't find and a texture
   layer shared by two licences. A mesh takes its kit's licence from its SCN4
   kind; a layer the licence of the meshes that use it; a sound names its own.
@@ -121,7 +121,7 @@ separate files; Ice Cream Man, Dead Gears and Everglade use packs.
   gets message 605, `LOADED TOTAL` bytes, about ten times a second; then
   `coaxial_asset_ready` for each of the four (bytes 0: it failed).
 - **By ranges**: name `pack:/realms/<slug>/assets/<realm>.vpk3` instead, and
-  add the file to the `.vpk3` loop in `apps/openagents-web/build.sh`, which
+  add the file to the `.vpk3` loop in `apps/metaverse-web/build.sh`, which
   writes it from the tracked `.pack` (`coax/web/tool.sh
   metaverse-engine/tools/page-pack.coax IN.pack OUT.vpk3`). VPK3
   (`metaverse-engine/editor/page-pack.coax`, #13001) holds the same pack as pages, each
@@ -169,7 +169,7 @@ puts you back exactly there. Every realm on the shared controller does it
 the same way: Everglade, the Haunted House, the Sandbox, the Grid, the Garden
 and Hecate's Cemetery.
 
-- `apps/openagents-web/place.coax` decides: the place (feet, facing, the
+- `apps/metaverse-web/place.coax` decides: the place (feet, facing, the
   camera's yaw, pitch and distance, its view, the room you are in, the wall
   clock), its text (`verse-place 1`, millimetres and milliradians), when to
   keep it and which copy wins. `place-orbit.coax` adds the free orbit's
@@ -287,7 +287,7 @@ a placeholder binding. Index companions do not add shader storage bindings.
 Coax's complete-profile readiness determines whether a draw may select them.
 See the [physical spatial-source checks](../verification/valley-lab-source-clusters-2026-11-06/README.md).
 
-1. Its module: `<module>.coax` with checks, `<module>-face.c`, `<module>.wgsl`; a `wasm.sh` line in `build.sh`, and its size budget in `apps/openagents-web/wasm-budgets.txt` (`<module> BYTES`, its release size with about 5% room; `build.sh` stops at once on a module without a line, and the build stops a module over its budget and names its biggest functions).
+1. Its module: `<module>.coax` with checks, `<module>-face.c`, `<module>.wgsl`; a `wasm.sh` line in `build.sh`, and its size budget in `apps/metaverse-web/wasm-budgets.txt` (`<module> BYTES`, its release size with about 5% room; `build.sh` stops at once on a module without a line, and the build stops a module over its budget and names its biggest functions).
 2. Its pack: `metaverse/packs/<realm>.json`, compiled with `pack_realm.py` (above).
 3. Its world in `realms.json`: listed `false` until launch, assets `pack:...`, its `style` and `clock`.
 4. `realms/<slug>/index.md`, linking its `licences.md`.

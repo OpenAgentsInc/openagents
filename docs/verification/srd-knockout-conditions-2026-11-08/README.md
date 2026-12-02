@@ -78,10 +78,10 @@ and Vulnerability to Fire is 22; resistances never stack; Immunity wins.
 | `coax test aethyr/rules/srd/short-rest-checks.coax --library` | 367 pass |
 | `coax test aethyr/rules/srd/condition-roll-checks.coax --library` | 327 pass |
 | `coax test aethyr/rules/srd/monster-checks.coax --library` | 355 checks, 354 pass |
-| `coax test apps/openagents-web/fivebar-test.coax --library` | 342 pass |
-| `coax test apps/openagents-web/fivelab.coax --library --only experimental` | 81 pass |
+| `coax test apps/metaverse-web/fivebar-test.coax --library` | 342 pass |
+| `coax test apps/metaverse-web/fivelab.coax --library --only experimental` | 81 pass |
 
-The checked Lab Wasm build (`coax/web/wasm.sh apps/openagents-web/fivelab.coax ...`)
+The checked Lab Wasm build (`coax/web/wasm.sh apps/metaverse-web/fivelab.coax ...`)
 is 2,563,469 bytes, under its 2,575,000 budget (2,560,786 before).
 
 The one monster-checks failure is the opportunity-attack step-budget check that

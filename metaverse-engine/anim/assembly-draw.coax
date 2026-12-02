@@ -15,7 +15,7 @@ assembly_draw_base :: (part:u32)->u32 {return part*16;}
 assembly_draw_part :: (instance:u32)->u32 {return instance/16;}
 assembly_draw_copy :: (instance:u32)->u32 {return instance%16;}
 // A crowd: up to sixty-four copies a part, for a scene that places each copy
-// itself (the edit bay's Microducks, apps/openagents-web/microduck-bay.coax).
+// itself (the edit bay's Microducks, apps/metaverse-web/microduck-bay.coax).
 // The same map at a wider stride; the film keeps the sixteen-copy one.
 ASSEMBLY_CROWD_STRIDE :: 64;
 #test "crowd copies never select the adjacent part palette" {

@@ -86,8 +86,8 @@ Commands (checks bounded to 180 seconds, mutation/native to 600 seconds):
 coax/bin/coax test aethyr/rules/srd/hit-point-checks.coax --library
 coax/bin/coax mutate aethyr/rules/srd/hit-point-checks.coax --library --unit aethyr/rules/srd/hit-points.coax --jobs 4
 coax/bin/coax mutate aethyr/rules/srd/hit-point-checks.coax --library --unit aethyr/rules/srd/effect-storage.coax --jobs 4
-coax/bin/coax test apps/openagents-web/fivebar-test.coax --library
-coax/bin/coax test apps/openagents-web/fivelab.coax --library --only 'experimental combat:'
+coax/bin/coax test apps/metaverse-web/fivebar-test.coax --library
+coax/bin/coax test apps/metaverse-web/fivelab.coax --library --only 'experimental combat:'
 python3 coax/tools/native_checks.py aethyr/rules/srd/hit-point-checks.coax --out /tmp/hit-point-native.json
 coax/web/tool.sh tools-check
 ```

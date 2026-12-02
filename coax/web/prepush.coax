@@ -666,10 +666,10 @@ pp_books :: (changed: string) -> bool {
 // Whether the push changes what the changelog page is written from (coax/web/changelog-page.coax):
 // coax/CHANGELOG.md went in without the page three times on 2026-11-14 (#13592).
 pp_changelog :: (changed: string) -> bool {
-  return pp_has(changed, "coax/CHANGELOG.md") || pp_has(changed, "coax/web/changelog-page.coax") || pp_has(changed, "changelog-content.coax") || pp_has(changed, "apps/openagents-web/coax/changelog/");
+  return pp_has(changed, "coax/CHANGELOG.md") || pp_has(changed, "coax/web/changelog-page.coax") || pp_has(changed, "changelog-content.coax") || pp_has(changed, "apps/metaverse-web/coax/changelog/");
 }
 #test "the changelog page check runs for a push that changes the changelog or its page, and for no other" {
-  #assert pp_changelog("coax/CHANGELOG.md\n") && pp_changelog("apps/openagents-web/changelog-content.coax\n");
+  #assert pp_changelog("coax/CHANGELOG.md\n") && pp_changelog("apps/metaverse-web/changelog-content.coax\n");
   #assert !pp_changelog("docs/a.md\ncoax/web/host.js\n") && !pp_changelog("");
   #assert !pp_only_docs("coax/CHANGELOG.md\n") && pp_only_docs("docs/a.md\nREADME.md\n");
 }
@@ -687,13 +687,13 @@ pp_drives :: (changed: string) -> bool { return pp_has(changed, "coax/web/drive"
 }
 
 // Whether the push changes what a committed .wgsl is written from: Coax, a module's options or
-// bindings, a .wgsl itself, or the Pylon guide's generator (its copy of newland.wgsl).
+// bindings, or a .wgsl itself.
 pp_shaders :: (changed: string) -> bool {
-  return pp_has(changed, ".coax") || pp_has(changed, ".wgsl") || pp_has(changed, ".module") || pp_has(changed, ".bindings") || pp_has(changed, "connect-pylon-page.ts");
+  return pp_has(changed, ".coax") || pp_has(changed, ".wgsl") || pp_has(changed, ".module") || pp_has(changed, ".bindings");
 }
 #test "the wgsl check runs for a push that changes Coax or a shader, and for no other" {
-  #assert pp_shaders("apps/openagents-web/gpu/newland.coax\n") && pp_shaders("apps/openagents-web/connect-pylon.wgsl\n");
-  #assert pp_shaders("apps/openagents-web/gpu/newland.module\n") && pp_shaders("coax/web/connect-pylon-page.ts\n");
+  #assert pp_shaders("apps/metaverse-web/gpu/newland.coax\n") && pp_shaders("apps/metaverse-web/newland.wgsl\n");
+  #assert pp_shaders("apps/metaverse-web/gpu/newland.module\n") && pp_shaders("apps/metaverse-web/gpu/newland.bindings\n");
   #assert !pp_shaders("coax/web/host.js\ndocs/a.md\n") && !pp_shaders("");
 }
 
@@ -1367,7 +1367,7 @@ PP_T_HIST :: "@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa other-agent\n\n:000000 1
   #assert !pp_verif_bloat("psionic/docs/verification/2026-11-20-summary.md");
   #assert !pp_verif_bloat("docs/verification/.gitignore");
   #assert !pp_verif_bloat("coax/lib/compiler/checker.coax");
-  #assert pp_binary_ext("apps/openagents-web/realms/everglade2/assets/everglade2.pack");
+  #assert pp_binary_ext("apps/metaverse-web/realms/everglade2/assets/everglade2.pack");
   #assert pp_binary_ext("gamebuilder/assets/scrappers.gbm") && pp_binary_ext("a/b.pack.gz") && pp_binary_ext("a/b.ttf");
   #assert !pp_binary_ext("assets/registry/collections/realms.lock.json") && !pp_binary_ext("coax/web/assets-sync.coax");
 }

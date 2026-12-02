@@ -3,7 +3,7 @@
 // from gateway.coax (which also runs the call, through curl) so that a
 // program with no processes, a page in a browser, can build a request and
 // read a stream with the same codecs (chat.coax, sse.coax): load this file,
-// then the codec. apps/openagents-web/chat-web.coax does.
+// then the codec. apps/metaverse-web/chat-web.coax does.
 // Part of the gateways (docs/coder/microcoder.md).
 
 #load "../agent/claude/fields.coax";

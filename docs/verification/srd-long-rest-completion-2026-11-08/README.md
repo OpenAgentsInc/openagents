@@ -83,7 +83,7 @@ separate acceptance items. Issues #13040/#13044/#13045/#13046 stay open.
 The final full checked Lab Wasm composition passes:
 
 ```
-coax/web/wasm.sh apps/openagents-web/fivelab.coax apps/openagents-web/fivelab-face.c /tmp/srd-long-rest-completion.wasm apps/openagents-web/everglade-step.coax aethyr/sticks.coax
+coax/web/wasm.sh apps/metaverse-web/fivelab.coax apps/metaverse-web/fivelab-face.c /tmp/srd-long-rest-completion.wasm apps/metaverse-web/everglade-step.coax aethyr/sticks.coax
 ```
 
 35.5 seconds, 2,539,741 bytes; SHA256:

@@ -56,15 +56,15 @@ Commands:
 ```sh
 coax/bin/coax test aethyr/rules/srd/timing-checks.coax --library
 coax/bin/coax mutate aethyr/rules/srd/timing-checks.coax --library --unit aethyr/rules/srd/timing-profile.coax --jobs 4
-coax/bin/coax test apps/openagents-web/fivebar-test.coax --library
+coax/bin/coax test apps/metaverse-web/fivebar-test.coax --library
 coax/bin/coax test aethyr/rules/srd/prone-checks.coax --library
 coax/bin/coax test aethyr/rules/srd/cast-target-checks.coax --library
 coax/bin/coax test aethyr/rules/srd/compliance-probes.coax --library
-coax/bin/coax test apps/openagents-web/fivelab.coax --library --only 'experimental combat'
-coax/bin/coax test apps/openagents-web/fivelab.coax --library --only 'Escape pauses'
-coax/bin/coax test apps/openagents-web/fivemmo-battle.coax --library --only 'on the action clock'
-coax/bin/coax test apps/openagents-web/oneshot-table.coax --library --only 'a turn runs on the engine'
-coax/bin/coax test apps/openagents-web/everglade5e-room-rules.coax --library --only 'Cult Priests'
+coax/bin/coax test apps/metaverse-web/fivelab.coax --library --only 'experimental combat'
+coax/bin/coax test apps/metaverse-web/fivelab.coax --library --only 'Escape pauses'
+coax/bin/coax test apps/metaverse-web/fivemmo-battle.coax --library --only 'on the action clock'
+coax/bin/coax test apps/metaverse-web/oneshot-table.coax --library --only 'a turn runs on the engine'
+coax/bin/coax test apps/metaverse-web/everglade5e-room-rules.coax --library --only 'Cult Priests'
 coax/web/tool.sh aethyr/rules/srd/compliance-check.coax
 coax/web/tool.sh tools-check
 ```

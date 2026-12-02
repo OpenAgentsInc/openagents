@@ -321,7 +321,7 @@ Three generations live side by side.
 - **State:** working on Mac for the Everglade scene. The Linux port has no
   scene service (`linux-scene-context.txt:11-13`).
 
-### 4.7 `apps/openagents-web`
+### 4.7 `apps/metaverse-web`
 
 - `chat-web.coax:993-1029`: in a world, the chat asks a hosted model for a
   typed plan (`world.plan.v1`) through `/api/chat/complete`, then the editor

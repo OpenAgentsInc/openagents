@@ -105,8 +105,8 @@ coax/bin/coax mutate aethyr/rules/srd/help-checks.coax --library --unit aethyr/r
 coax/bin/coax mutate aethyr/rules/srd/help-checks.coax --library --unit aethyr/rules/srd/command-halt.coax --jobs 4
 coax/bin/coax mutate aethyr/rules/srd/help-checks.coax --library --unit aethyr/rules/srd/stabilization.coax --jobs 4
 python3 coax/tools/native_checks.py aethyr/rules/srd/help-checks.coax --out /tmp/oa-help-native-final-v2.json
-coax/bin/coax test apps/openagents-web/fivebar-test.coax --library
-coax/bin/coax test apps/openagents-web/fivelab.coax --library --only 'experimental'
+coax/bin/coax test apps/metaverse-web/fivebar-test.coax --library
+coax/bin/coax test apps/metaverse-web/fivelab.coax --library --only 'experimental'
 ```
 
 ## Remaining scope and caller duties

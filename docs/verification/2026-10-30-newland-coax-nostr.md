@@ -67,8 +67,8 @@ the capture log and renderer results are in
 | --- | --- |
 | `coax test coax/web/project/landing-nostr.coax --library --steps 250000000` | 292 / 292 passed |
 | `bun test coax/web/tests/newland_reader.test.ts` | 7 tests, 579 assertions passed against the actual emitted Wasm |
-| `coax test apps/openagents-web/newland.coax --steps 400000000` | 30 / 30 passed |
-| `node coax/web/tests/newland_wasm.cjs apps/openagents-web/build/newland.wasm` | 9 frames, 3 viewports, finite geometry, intact guard bytes; maximum 50,718 of 200,000 vertices; unknown-clock, positive freshness and paused-page expiry checked |
+| `coax test apps/metaverse-web/newland.coax --steps 400000000` | 30 / 30 passed |
+| `node coax/web/tests/newland_wasm.cjs apps/metaverse-web/build/newland.wasm` | 9 frames, 3 viewports, finite geometry, intact guard bytes; maximum 50,718 of 200,000 vertices; unknown-clock, positive freshness and paused-page expiry checked |
 | Real relay capture | Six projects and one real Pylon, zero demo Pylons; committed capture at 2026-10-30T14:26Z |
 | Headless muted WebGPU Chrome | Reviewed 1440×900 desktop/Pylon card and 390×844 phone; capture labels, expired availability and unknown timing render correctly |
 | Shell syntax, visual rules and `git diff --check` | Passed |

@@ -38,7 +38,7 @@ coax/web/tool.sh coax/web/tests/player-appearance.coax \
 The page requires the standard host-services, host-packs, host-layers,
 host-media, host-sockets and host-audio build companions. Their existing
 `coax/web/build-*.coax` tools build them. Build the normal one-seat room worker
-with `coax/web/tool.sh coax/web/room/worker.coax apps/openagents-web/build/everglade-room.wasm`.
+with `coax/web/tool.sh coax/web/room/worker.coax apps/metaverse-web/build/everglade-room.wasm`.
 The player intentionally does not step without an admitted room seat.
 
 ## Complete browser journey passed

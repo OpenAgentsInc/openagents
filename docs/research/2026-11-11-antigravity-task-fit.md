@@ -59,7 +59,7 @@ model.
 | # | Kind | Start | Known-good answer | Check |
 | --- | --- | --- | --- | --- |
 | T1 | Mechanical edit: a renamed type | `b04d3d2f7f^` | b04d3d2f7f (`CsLog` to `SwLog` in `coder/tui/diff-cells-checks.coax`) | `coax check` reports no type error; only that file, at most 2 changed lines |
-| T2 | Bug fix with a failing check | `3c7c914018^` | 3c7c914018, page side (`apps/openagents-web/everglade2-net.coax` wraps any monster yaw) | the commit's two assertions (a yaw of 9423 is taken as 3.14) inserted into the monsters check, run with `--only` |
+| T2 | Bug fix with a failing check | `3c7c914018^` | 3c7c914018, page side (`apps/metaverse-web/everglade2-net.coax` wraps any monster yaw) | the commit's two assertions (a yaw of 9423 is taken as 3.14) inserted into the monsters check, run with `--only` |
 | T3 | Feature in one Coax unit | `66c523bac5^` | 66c523bac5 (`coax/web/wasm-size.coax`: up to 2% over budget warns) | the `budget` command on five sizes (exit codes, and a warning on stderr naming the module), and `coax test` of the file with a new check |
 | T4 | Reading and explaining code | `d82c3ed9e8` | the facts below, written before the runs | regexes on `EXPLAIN.md` for four required facts; no other file changed |
 | T5 | Shared engine code, GPU texture limit | `b1bd8b09a6^` | b1bd8b09a6 (`components/raster/atlas.coax` widens the glyph atlas to stay within 8,192 rows) | a hidden check (3x fits at 8192 wide, 2x stays 4096, 6x does not fit) appended to the file; all of its checks pass |

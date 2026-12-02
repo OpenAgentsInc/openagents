@@ -109,7 +109,7 @@ comparison. Both images pass `--start-check`; strict floating-point flags and
 ```sh
 nice -n 15 env COAX_JOBS=1 COAX_CHECK_JOBS=1 coax/bin/coax test coax/web/room/room.coax
 nice -n 15 coax/bin/coax mutate coax/web/room/frame-observe.coax --root-only --jobs 1
-nice -n 15 coax/bin/coax test apps/openagents-web/admin.coax
+nice -n 15 coax/bin/coax test apps/metaverse-web/admin.coax
 nice -n 15 coax/web/tool.sh coax/web/room/background-check.coax stress "$ROOM_BIN" 75
 nice -n 15 env API_TESTS_ONLY=checkpoint2_checks.coax ROOM_BIN="$ROOM_BIN" coax/web/api/test.sh
 nice -n 15 env API_TESTS_ONLY=room_checks.coax ROOM_BIN="$ROOM_BIN" coax/web/api/test.sh

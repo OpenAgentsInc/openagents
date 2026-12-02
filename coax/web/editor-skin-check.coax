@@ -18,17 +18,17 @@
 #load "../lib/sys/fs.coax";
 
 ESC_FILES :: [26] string.[
-  "apps/openagents-web/site-side.coax",       // the site's side: its rules only; its look is the kit's (#13471)
-  "apps/openagents-web/crew-pane.coax",       // Crew's pane has no look of its own either (#13462)
-  "apps/openagents-web/crew-pane-face.c",
-  "apps/openagents-web/scene-pane.coax",      // a scene's HUD: the kit's scene set, in plain words (#13685)
-  "apps/openagents-web/scene-pane-face.c",
-  "apps/openagents-web/range-pane.coax",      // the Archery Range's pane: the kit's dock, facts and buttons (#13519)
-  "apps/openagents-web/range-pane-face.c",
-  "apps/openagents-web/play-bar.coax",        // a play page's Fullscreen: the kit's button and nothing else
-  "apps/openagents-web/play-bar-face.c",
-  "apps/openagents-web/view-menu.coax",       // a page's inspection menu: the kit's menu button and rows, nothing else
-  "apps/openagents-web/view-menu-face.c",
+  "apps/metaverse-web/site-side.coax",       // the site's side: its rules only; its look is the kit's (#13471)
+  "apps/metaverse-web/crew-pane.coax",       // Crew's pane has no look of its own either (#13462)
+  "apps/metaverse-web/crew-pane-face.c",
+  "apps/metaverse-web/scene-pane.coax",      // a scene's HUD: the kit's scene set, in plain words (#13685)
+  "apps/metaverse-web/scene-pane-face.c",
+  "apps/metaverse-web/range-pane.coax",      // the Archery Range's pane: the kit's dock, facts and buttons (#13519)
+  "apps/metaverse-web/range-pane-face.c",
+  "apps/metaverse-web/play-bar.coax",        // a play page's Fullscreen: the kit's button and nothing else
+  "apps/metaverse-web/play-bar-face.c",
+  "apps/metaverse-web/view-menu.coax",       // a page's inspection menu: the kit's menu button and rows, nothing else
+  "apps/metaverse-web/view-menu-face.c",
   "metaverse-engine/editor/shell.coax",
   "metaverse-engine/editor/shell-assets.coax",
   "metaverse-engine/editor/shell-actors.coax",   // the actors: the time of day, the Actors list and a plan (#13466)
@@ -42,8 +42,8 @@ ESC_FILES :: [26] string.[
   "metaverse-engine/editor/place.coax",
   "metaverse-engine/editor/viewport.coax",
   "metaverse-engine/editor/shell-model.coax",
-  "apps/openagents-web/editor-shell.coax",
-  "apps/openagents-web/editor-shell-face.c"];
+  "apps/metaverse-web/editor-shell.coax",
+  "apps/metaverse-web/editor-shell-face.c"];
 // The host's part: the lines of coax/web/host.js that open the shell and carry bytes to and from it.
 ESC_HOST :: "coax/web/host.js";
 ESC_HOST_FROM :: "// The editor shell (?edit";

@@ -49,7 +49,7 @@ under 50, `twitter:card` set to the small preview, a picture shared by
 several pages, the branded default on an ordinary page.
 
 **Rendered cards, per kind of page** (`coax/web/og-render.ts`, outputs
-committed in `apps/openagents-web/og/`):
+committed in `apps/metaverse-web/og/`):
 
 - **Realm**: a still of the realm itself at its best moment, without its
   HUD, under its name (`STILLS` in `og-render.ts`): a game with a staged
@@ -101,17 +101,17 @@ tag above:
   description runs long. The release refuses it until it has a card: run
   `bun coax/web/og-render.ts` (it stages a draft site, renders every missing
   card, about 10 seconds a page), look at the result on `/og`, commit
-  `apps/openagents-web/og/`. Or set `card` to a hand-made 1200x630 JPEG.
+  `apps/metaverse-web/og/`. Or set `card` to a hand-made 1200x630 JPEG.
 - **A project**: the same command renders its card. `--all` renders every
   rendered card again, which moves the projects' done bars along.
 
 The green-main reports (`coax/remote/check.sh reports`, step `realm-cards`)
-run `bun coax/web/og.ts --cards apps/openagents-web`, which fails when a realm
+run `bun coax/web/og.ts --cards apps/metaverse-web`, which fails when a realm
 in `realms.json`, listed or not, has no card of its own. A realm that lands
 without its card shows there, not at the next release (#13144).
 
 `COAXIAL_OG_DRAFT=1` stages a site with the refusals as warnings (og-render
-uses it). `bun coax/web/og.ts --report apps/openagents-web` prints every
+uses it). `bun coax/web/og.ts --report apps/metaverse-web` prints every
 page's preview from the sources, without a build.
 
 ## Next

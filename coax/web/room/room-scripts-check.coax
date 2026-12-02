@@ -63,7 +63,7 @@ tool_main :: () -> int #export_c #effects(all) {
   cleared := fs_write(modules, "") && fs_write(frames, "");
   hashes: [2] [64] u8;
   if !cleared || !rsk_load(k, dir, "metaverse/splice-bots/scripts/raider.coax", "splice-raider", 0, hashes[0][..]) || !rsk_load(k, dir, "metaverse/splice-bots/scripts/imperial.coax", "splice-imperial", 1, hashes[1][..]) { return 1; }
-  build := [4] string.["coax/web/wasm.sh", "apps/openagents-web/script-host.coax", "apps/openagents-web/script-host-face.c", host];
+  build := [4] string.["coax/web/wasm.sh", "apps/metaverse-web/script-host.coax", "apps/metaverse-web/script-host-face.c", host];
   if !rsk_run(k, build[..], "the page module's build") { return 1; }
   // Splice with a script row for each kind of foe.
   head := "table scripts id name:text hash:text for:text\n"; rows: [512] u8; n := 0;

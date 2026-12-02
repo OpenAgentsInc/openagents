@@ -3,7 +3,7 @@
 This document defines the `anime.v1` JSON recorded-take profile for
 [#12633](https://github.com/OpenAgentsInc/openagents/issues/12633). The authority
 is [`metaverse-engine/anime/take.coax`](../../metaverse-engine/anime/take.coax); the page is
-[`animelab.coax`](../../apps/openagents-web/animelab.coax). The words, recorded
+[`animelab.coax`](../../apps/metaverse-web/animelab.coax). The words, recorded
 times, and held catalogue answers belong to the take. Loading one performs no
 speech recognition, selector call, or asset generation.
 

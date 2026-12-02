@@ -15,7 +15,7 @@ COAX_JOBS=2 COAX_CHECK_JOBS=2 coax/web/tool.sh coax/tests/build-graphics.coax \
   "$PWD/coax/bin/coax" "$HOME/.openagents/aethyrforge/metal-compiler"
 COAX_JOBS=2 COAX_CHECK_JOBS=2 coax/web/tool.sh coax/tests/metal-parity.coax \
   "$HOME/.openagents/aethyrforge/metal-compiler/coax" \
-  "$PWD/apps/openagents-web/build/everglade.wasm" \
+  "$PWD/apps/metaverse-web/build/everglade.wasm" \
   "$HOME/.openagents/aethyrforge/metal-qualification" coderos-4080
 ```
 

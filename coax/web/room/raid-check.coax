@@ -1,4 +1,4 @@
-// The Cultist Raid's check (room-events.coax, apps/openagents-web/everglade5e-room-raid.coax): N
+// The Cultist Raid's check (room-events.coax, apps/metaverse-web/everglade5e-room-raid.coax): N
 // players (8 by default) share one Everglade room while a raid runs. Each stands where it came in and,
 // about every 0.6 s, casts Starry Wisp (slot 22) at the nearest raider it sees by its TGT code
 // (2000 + EID). The check counts what each heard: the raid's g entries (its phases, waves and leader),

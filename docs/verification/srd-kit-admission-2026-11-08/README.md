@@ -8,7 +8,7 @@ retain all six levels rather than checking only endpoints. All twelve pass,
 and the complete library composition passes 200 checks. Tools-check passes.
 
 ```
-coax/bin/coax test apps/openagents-web/class-kit-admission-checks.coax --library
+coax/bin/coax test apps/metaverse-web/class-kit-admission-checks.coax --library
 ```
 
 This rules out missing access/preparation or preset component supply as a

@@ -10,7 +10,7 @@
 //   coax/bin/coax test components/core/icons.coax
 
 IC_COUNT :: 755;
-// Where a page finds the files (apps/openagents-web/build.sh copies them there).
+// Where a page finds the files (apps/metaverse-web/build.sh copies them there).
 IC_BASE :: "/build/icons/";
 IC_ADD_MEMBER :: 0;
 IC_ADD_SOURCES :: 1;

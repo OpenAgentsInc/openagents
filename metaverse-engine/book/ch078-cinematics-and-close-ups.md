@@ -235,7 +235,7 @@ normal motion; a probe without `at` requests the reduced-motion endpoint. It
 is a reproducible test setup, not a saved player's session.
 
 ```shell
-coax/web/serve.sh apps/openagents-web --static --listen 127.0.0.1:8990
+coax/web/serve.sh apps/metaverse-web --static --listen 127.0.0.1:8990
 # In another terminal, use the source commit you built for COMMIT_SHA40.
 coax/web/tool.sh metaverse-engine/tools/staged-clip.coax \
   'http://127.0.0.1:8990/realms/garden?golden=1&probe&at=0.1&do=kw;t3.2;ke;t1' \
@@ -259,8 +259,8 @@ coax/bin/coax mutate metaverse-engine/shot/blend.coax --library --root-only
 coax/bin/coax mutate metaverse-engine/shot/flight.coax --library --root-only
 coax/bin/coax mutate metaverse-engine/shot/closeup.coax --library --root-only
 coax/bin/coax mutate metaverse-engine/tools/clip-label.coax --library --root-only
-coax/bin/coax test apps/openagents-web/villa.coax --library
-coax/bin/coax test apps/openagents-web/garden.coax --library
+coax/bin/coax test apps/metaverse-web/villa.coax --library
+coax/bin/coax test apps/metaverse-web/garden.coax --library
 python3 psionic/tests/book.py --book aethyr
 ```
 

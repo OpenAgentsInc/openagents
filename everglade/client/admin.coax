@@ -2,7 +2,7 @@
 // release build and never on a public page:
 //   - everglade/client/client.coax calls into this unit only inside `#if BUILD_DEBUG` blocks, and coax/web/wasm.sh
 //     compiles a release (COAXIAL_MODE unset or release) with --build-profile release, so a release
-//     everglade2.wasm has none of it (apps/openagents-web/build.sh checks the bytes for E2A_MARK);
+//     everglade2.wasm has none of it (apps/metaverse-web/build.sh checks the bytes for E2A_MARK);
 //   - in a dev build it turns on only on a page served from 127.0.0.1 or localhost whose address
 //     has ?admin (e2a_facts);
 //   - what changes the room (heal, god, teleport, noclip, the guard) goes as X lines that

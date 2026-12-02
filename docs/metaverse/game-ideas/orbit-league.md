@@ -29,7 +29,7 @@ game must not depend on it.
 
 2026-10-31, owner's call: the cars' bodies are now the CC BY "Tesla Roadster 2.0"
 model by Michael (Sketchfab), traced from a mesh (`metaverse/tools/mesh-bvh.coax`,
-credited in `apps/openagents-web/realms/orbit-league/licences.md`), painted in the
+credited in `apps/metaverse-web/realms/orbit-league/licences.md`), painted in the
 game's team colours; the game's own hull roadster draws until the mesh arrives.
 The game still names no carmaker in its own words.
 Each corner of the mesh (49,210 triangles, `--cells 120`) carries a smooth
@@ -83,7 +83,7 @@ each pixel, so none of them alias or turn to moire at any distance.
 | Boost trails, sparks, goal explosions | Particle emitters drawn in one instanced pass | `metaverse-engine/render/particles.coax`, `metaverse-engine/render/particle-motion.coax` |
 | Phone thumbs and buttons | Sticks, hotbar slots, long-press tooltips | `metaverse/grid.coax` (sticks), `metaverse/hud.coax`, Everglade's hotbar |
 | Deterministic replays | Ice Cream Man's seeded rules replay traces against a reference | `metaverse/icecream/replay.c`, `metaverse/icecream/trace.coax` |
-| Rooms and names over players | The Grid's multiplayer (positions five times a second) | `apps/openagents-web/thegrid-people.coax`, `apps/openagents-web/room.coax` |
+| Rooms and names over players | The Grid's multiplayer (positions five times a second) | `apps/metaverse-web/thegrid-people.coax`, `apps/metaverse-web/room.coax` |
 | Analytics per realm | Counted actions, sent every 30 s | `coax/web/analytics.coax` |
 
 ## What the engine needs

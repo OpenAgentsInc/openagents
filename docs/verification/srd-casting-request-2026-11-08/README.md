@@ -27,7 +27,7 @@ exemptions. This gate covers the new structural authority, not the full legacy
 casting engine. The existing caller-lifecycle tests remain in the entry.
 
 The [hotbar/seat integration](fivebar-tests.txt) passed **109 checks, zero failed**
-with `coax/bin/coax test --library apps/openagents-web/fivebar-test.coax`, exit 0.
+with `coax/bin/coax test --library apps/metaverse-web/fivebar-test.coax`, exit 0.
 [Tools check](tools-check.txt) passed, exit 0, and `git diff --check` passed.
 Unchanged target-policy mutation gates from `0c082d4d25` were not rerun.
 

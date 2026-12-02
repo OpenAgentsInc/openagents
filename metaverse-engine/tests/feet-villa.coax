@@ -1,7 +1,7 @@
 // The real step stores world feet; the real figure library consumes them
 // exactly as villa-face.c pose() does. Two translated placements must move
 // every emitted bone endpoint by the same independently checked vector.
-#load "../../apps/openagents-web/villa.coax";
+#load "../../apps/metaverse-web/villa.coax";
 
 drawn_feet_probe :: (fx: f32, fy: f32, fz: f32, result: [] f32) #export_c #effects(all) {
   s: [1] Villa;

@@ -1,5 +1,5 @@
 // Splice's shaders (splice-bots.coax, docs/metaverse/art-styles.md, Anime): the same anime scene, ink and
-// post pass as Anime Lab, so this file loads Anime Lab's. build.sh writes apps/openagents-web/splice-bots.wgsl
+// post pass as Anime Lab, so this file loads Anime Lab's. build.sh writes apps/metaverse-web/splice-bots.wgsl
 // from it with coax/web/wgsl-module.coax (splice-bots.module and splice-bots.bindings: Anime Lab's bindings and the
 // edit layer's two stores).
 // No WGSL is written by hand.
@@ -8,7 +8,7 @@
 // keeps the brighter colour). Splice's interface is ink on cream paper, so its overlay writes
 // straight alpha and the page asks the host for source-over blending (coaxial_fx_alpha_v1):
 // a stroke is a solid shape with no glow, and text takes its ink's colour in one of two faces.
-#load "../../../apps/openagents-web/gpu/animelab.coax";
+#load "../../../apps/metaverse-web/gpu/animelab.coax";
 #load "../../../metaverse-engine/render/graybox.coax";
 
 // Graybox (the G key; splice-bots.coax sets a speed below zero): grays, with orange, yellow and cyan kept.

@@ -374,7 +374,7 @@ coax/bin/coax test metaverse-engine/ui/hud.coax --library
   message and advisory inputs. Drawing uses the existing twelve-float
   stroke/sans vertex convention; it does not own live measurements or
   authorize commands.
-- [HUD laboratory](../../apps/openagents-web/demos/hud/README.md): a
+- [HUD laboratory](../../apps/metaverse-web/demos/hud/README.md): a
   component catalog with inspectors and Grid command, navigation,
   engineering and communications scenes. Their explicit local actions
   demonstrate shared drawn/hit boxes, focus, contact selection, route/range

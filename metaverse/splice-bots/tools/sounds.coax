@@ -1,5 +1,5 @@
 // Splice Bots' placeholder sounds (sound.coax): each row of the sound table rendered by the Metaverse
-// Engine's synthesizer into its file under apps/openagents-web/realms/splice-bots/assets/sounds/.
+// Engine's synthesizer into its file under apps/metaverse-web/realms/splice-bots/assets/sounds/.
 // A real sound replaces its file by name; after that, do not write the placeholders again over it.
 // Run at the repository root:
 //   coax/web/tool.sh metaverse/splice-bots/tools/sounds.coax --write   writes every file that is missing
@@ -11,8 +11,8 @@
 #load "../../../coax/lib/sys/fs.coax";
 #load "../splice-game.coax";
 
-SOUNDS_DIR :: "apps/openagents-web/realms/splice-bots/assets/sounds";
-REALMS_JSON :: "apps/openagents-web/realms.json";
+SOUNDS_DIR :: "apps/metaverse-web/realms/splice-bots/assets/sounds";
+REALMS_JSON :: "apps/metaverse-web/realms.json";
 
 tool_main :: () -> int #export_c #effects(all) {
   a: [1] Args;

@@ -1,5 +1,5 @@
 // Checks for YOUR COMPUTER's state (computer.coax): every state the pane shows and what each sends the
-// computer next. The pane itself is Settings' This machine (apps/openagents-web/machine-web.coax), whose
+// computer next. The pane itself is Settings' This machine (apps/metaverse-web/machine-web.coax), whose
 // checks draw it.
 //   coax/bin/coax test metaverse/edit/computer_test.coax
 

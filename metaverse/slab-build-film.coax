@@ -1,6 +1,6 @@
 // SLAB's construction as a film: which stretch of the build each second shows, what the camera
 // looks at, and where it flies, all chosen from one run's own events (metaverse/slab-build.coax).
-// The page draws the build (apps/openagents-web/slab-build-draw.coax); this file only says when
+// The page draws the build (apps/metaverse-web/slab-build-draw.coax); this file only says when
 // and from where. It reads a run and a view and nothing else.
 //
 //   film: [1] BuildFilm;  bf_plan(run, film[..]);      // once for a run

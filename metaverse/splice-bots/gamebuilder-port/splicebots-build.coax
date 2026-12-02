@@ -80,7 +80,7 @@ sbp_player :: (root: string, gb: string, player: string) -> bool {
   buffer: [UPV_LOG] u8 = ---;
   out: [4096] u8; from: [4096] u8;
   wasm := fs_join(tmp, "splice-jam.wasm", out[..]);
-  wasm_args := [5] string.["coax/web/wasm.sh", "metaverse/splice-bots/splice-jam.coax", "metaverse/splice-bots/splice-jam-face.c", wasm, "apps/openagents-web/animelab-style.coax"];
+  wasm_args := [5] string.["coax/web/wasm.sh", "metaverse/splice-bots/splice-jam.coax", "metaverse/splice-bots/splice-jam-face.c", wasm, "apps/metaverse-web/animelab-style.coax"];
   if sbp_command(root, "building the Coax jam browser runtime", wasm_args[..], buffer[..]) < 0 { return false; }
   path: [4096] u8;
   if !sbp_copy(wasm, fs_join(player, "build/splice-jam.wasm", path[..])) { return false; }
@@ -104,7 +104,7 @@ sbp_player :: (root: string, gb: string, player: string) -> bool {
   if !sbp_copy(fs_join(root, "metaverse/splice-bots/gamebuilder-port/splicebots-player.html", from[..]), fs_join(player, "index.html", path[..])) { return false; }
   for name: [4] string.["IBMPlexMono-Medium.ttf", "IBMPlexMono-OFL.txt", "Michroma-Regular.ttf", "Michroma-OFL.txt"] {
     font_dir: [4096] u8; output_dir: [4096] u8;
-    base := fs_join(root, "apps/openagents-web/realms/splice-bots/assets/fonts", font_dir[..]);
+    base := fs_join(root, "apps/metaverse-web/realms/splice-bots/assets/fonts", font_dir[..]);
     if !sbp_copy(fs_join(base, name, from[..]), fs_join(fs_join(player, "fonts", output_dir[..]), name, path[..])) { return false; }
   }
   host_b: [4096] u8; local_b: [4096] u8;

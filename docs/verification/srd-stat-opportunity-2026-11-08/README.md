@@ -35,8 +35,8 @@ advisories are retained; no budget was increased.
 coax/bin/coax test aethyr/rules/srd/stat-opportunity-checks.coax --library
 coax/bin/coax mutate aethyr/rules/srd/stat-opportunity-checks.coax --library --unit aethyr/rules/srd/stat-opportunity.coax --jobs 4
 coax/web/tool.sh aethyr/rules/srd/stat-opportunity-native.coax
-coax/bin/coax test apps/openagents-web/fivebar-test.coax --library
-coax/bin/coax test apps/openagents-web/fivelab.coax --library --only 'experimental combat'
+coax/bin/coax test apps/metaverse-web/fivebar-test.coax --library
+coax/bin/coax test apps/metaverse-web/fivelab.coax --library --only 'experimental combat'
 coax/web/tool.sh tools-check
 ```
 

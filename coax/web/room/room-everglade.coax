@@ -24,7 +24,7 @@
 // (everglade-step.coax, everglade-move.coax: the page predicts with the same calls). That step
 // lives in other C units, so the host runs it: rm_eg_input hands it a seat's next input and
 // rm_eg_moved takes the state back. Then casts that strike now are rolled by the SRD 5e engine
-// (apps/openagents-web/everglade5e-room-rules.coax: one battle for the 16 seats), the engine's
+// (apps/metaverse-web/everglade5e-room-rules.coax: one battle for the 16 seats), the engine's
 // clock moves on, and each tick each seat gets its D frame.
 
 // Split by concern into everglade/server/ (#13267): the records (seat.coax), seats and lifecycle

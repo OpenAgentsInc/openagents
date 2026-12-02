@@ -19,7 +19,7 @@
 // The catalog (kind 1) names each model `M NAME FIRST COUNT K X0 Y0 Z0 X1 Y1 Z1` in name order.
 //
 // Outputs (from the repository's root):
-//   apps/openagents-web/realms/create-world/assets/worldbuilder.pack.gz   the pack, gzipped
+//   apps/metaverse-web/realms/create-world/assets/worldbuilder.pack.gz   the pack, gzipped
 //   coax/web/api/worldbuilder-assets.txt   NAME|w,h,d|tags, one line a model, for the model prompt
 //   coax/web/api/worldbuilder-assets.h     the same text as one C string, for the API image
 // Run: coax/web/tool.sh metaverse/tools/assets/worldbuilder_pack.coax OBJECTS SCRATCH
@@ -663,10 +663,10 @@ tool_main :: () -> int #export_c #effects(all) {
   if at != total { ph_die("worldbuilder pack: the layout moved"); }
   gn := wb_gzip(b[0..<total], o[0].gz[..], o[0].dw[..]);
   if gn < 0 { ph_die("worldbuilder pack: the gzip didn't fit"); }
-  out := "apps/openagents-web/realms/create-world/assets";
-  _ = fs_mkdir("apps/openagents-web/realms/create-world");
+  out := "apps/metaverse-web/realms/create-world/assets";
+  _ = fs_mkdir("apps/metaverse-web/realms/create-world");
   _ = fs_mkdir(out);
-  if !fs_write("apps/openagents-web/realms/create-world/assets/worldbuilder.pack.gz", cast(string) o[0].gz[0..<gn]) { ph_die("worldbuilder pack: can't write the pack"); }
+  if !fs_write("apps/metaverse-web/realms/create-world/assets/worldbuilder.pack.gz", cast(string) o[0].gz[0..<gn]) { ph_die("worldbuilder pack: can't write the pack"); }
   // the catalogue, and the same as a C string
   ls: [1] Sb; ls[0] = sb(o[0].list[..]);
   hs: [1] Sb; hs[0] = sb(o[0].hdr[..]);

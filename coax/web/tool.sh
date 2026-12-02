@@ -37,7 +37,7 @@ bin="$here/build/tools/$name-$compiler_hash"
 # stale, so a change elsewhere in the repository doesn't rebuild the tool.
 sources="$bin.sources"
 # The image is named by its file's name, which two tools can share (apps/openagents-desktop/linux/check.coax
-# and apps/openagents-web/demos/hud/check.coax are both "check"), so each image records the entry file it
+# and apps/metaverse-web/demos/hud/check.coax are both "check"), so each image records the entry file it
 # was built from, and another entry with the same name rebuilds it rather than running the wrong program.
 entry="$bin.entry"
 # `// tool.sh: objc FILE.m FRAMEWORK...` (macOS): one Objective-C unit (repo-relative) for platform

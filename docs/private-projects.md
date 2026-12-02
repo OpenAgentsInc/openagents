@@ -18,10 +18,10 @@ the public site bucket.
 | --- | --- |
 | Storage and rules | `coax/web/api/migrations/0007_private_projects.sql` (schema `projects`, function `projects.api`); the project's agent in `0013_project_agent.sql` |
 | HTTP routes | `coax/web/api/private.c` |
-| Page | `apps/openagents-web/private.coax`, `private-face.c`, `private.wgsl`, the generic locked page `apps/openagents-web/projects/private/` |
+| Page | `apps/metaverse-web/private.coax`, `private-face.c`, `private.wgsl`, the generic locked page `apps/metaverse-web/projects/private/` |
 | Tool | `coax/web/api/private.sh` |
 | Routing | `coax/web/api/lb.sh private-route SLUG`, `lb.sh private-pages` |
-| Checks | `coax/web/api/test_private.py` and `test_private_agent.py` (run by `coax/web/api/test.sh`), `coax test apps/openagents-web/private.coax`, `coax/web/smoke.sh` |
+| Checks | `coax/web/api/test_private.py` and `test_private_agent.py` (run by `coax/web/api/test.sh`), `coax test apps/metaverse-web/private.coax`, `coax/web/smoke.sh` |
 | Threat model | `docs/private-projects-threat-model.md` |
 
 ## The document

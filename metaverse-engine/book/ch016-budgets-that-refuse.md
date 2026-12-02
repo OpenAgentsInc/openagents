@@ -254,7 +254,7 @@ at 390 by 844 CSS pixels at three. The checks run at compile time, where a
 Grid frame costs millions of evaluation steps, so each check draws three
 frames a screen, the last one 0.1 s long. The Garden's:
 
-<!-- source: apps/openagents-web/garden.coax budget -->
+<!-- source: apps/metaverse-web/garden.coax budget -->
 ```jai
 GARDEN_BUDGET :: FrameBudget.{steps = 8, vertices = 4000, draws = DRAWS, bytes = 917504};
 
@@ -424,8 +424,8 @@ Grid and fixture realm counts exactly the objects each renderer holds:
 ```shell
 coax/bin/coax test metaverse-engine/core/budget.coax --library
 coax/bin/coax mutate metaverse-engine/core/budget.coax --library
-coax/bin/coax test apps/openagents-web/garden.coax --only "declared budget"
-coax/bin/coax test apps/openagents-web/stair.coax --steps 3000000000 --only "declared budget"
+coax/bin/coax test apps/metaverse-web/garden.coax --only "declared budget"
+coax/bin/coax test apps/metaverse-web/stair.coax --steps 3000000000 --only "declared budget"
 ```
 
 `metaverse-engine/core/budget.coax` has six checks. They cover:

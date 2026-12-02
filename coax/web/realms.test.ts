@@ -7,7 +7,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { domainPages, hasMaker, listCoax, listMarkdown, listPage, listed, page, picture, unlisted, renderProfile, renderAttributes, worlds, zoneFact, ANIME_VARIANTS, STYLE_BLOCK, STYLE_MODULE, styled } from "./realms"
 
-const SITE = join(import.meta.dir, "../../apps/openagents-web")
+const SITE = join(import.meta.dir, "../../apps/metaverse-web")
 const table = () => JSON.parse(readFileSync(join(SITE, "realms.json"), "utf8"))
 const dir = mkdtempSync(join(tmpdir(), "realms-test-"))
 let n = 0
@@ -97,7 +97,7 @@ test("refuses a painterly realm whose WGSL has no style block", () => {
   writeFileSync(join(site, `${module}.wgsl`), `${STYLE_BLOCK} (x) by coax wgsl; do not edit\n// ---- end generated\n`)
   expect(check(() => {}, { site, styleBlock: true }, "everglade2")).not.toThrow()
   // or a whole module from Coax, the style its own functions
-  writeFileSync(join(site, `${module}.wgsl`), `// ---- generated: apps/openagents-web/gpu/everglade-v1/gpu.coax (the module) by coax wgsl; do not edit\n${STYLE_MODULE}tone(p_c: f32) -> f32 {\n  return p_c;\n}\n`)
+  writeFileSync(join(site, `${module}.wgsl`), `// ---- generated: apps/metaverse-web/gpu/everglade-v1/gpu.coax (the module) by coax wgsl; do not edit\n${STYLE_MODULE}tone(p_c: f32) -> f32 {\n  return p_c;\n}\n`)
   expect(check(() => {}, { site, styleBlock: true }, "everglade2")).not.toThrow()
   // or a module whose Coax source loads the presets, though it calls none of them
   const root = mkdtempSync(join(tmpdir(), "realms-root-"))

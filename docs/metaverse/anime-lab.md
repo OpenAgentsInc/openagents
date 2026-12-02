@@ -63,7 +63,7 @@ mic ─► voice host ─► words ─► director (decision model) ─► direc
 ### 1. Speech to text: the voice host on Psionic
 
 - The page's voice path is the one Everglade's voice edits use
-  (`apps/openagents-web/old/v1/everglade-voice.coax`, `coax/web/voice.js`): hold to
+  (`apps/metaverse-web/old/v1/everglade-voice.coax`, `coax/web/voice.js`): hold to
   talk (action 7 "on"), let go to end the turn ("end"), the voice host
   sends the final words back as message 50 `heard|WORDS`.
 - The voice host runs speech to text on Psionic's Whisper
@@ -220,7 +220,7 @@ prop, a costume), never blocks the scene.
 
 ## The demo
 
-`apps/openagents-web/animelab.coax` implements the recorded demo.
+`apps/metaverse-web/animelab.coax` implements the recorded demo.
 `/realms/anime-lab?stage=direct` plays a simulated directing session: a
 recorded list of spoken lines, each arriving at the time a person would
 have said it (the voice is simulated; the words, their timing and the
@@ -252,7 +252,7 @@ Built (A2), November 2:
   The engine's own reactions are named there: the heroes turn to face what
   appears behind them, everyone recoils from a huge impact, whoever walks
   on from behind comes out of smoke.
-- **The realm** is `apps/openagents-web/animelab.coax` (with
+- **The realm** is `apps/metaverse-web/animelab.coax` (with
   `animelab-cast.coax`, `animelab-world.coax`, `metaverse-engine/render/cel-mesh.coax`,
   `animelab-style.coax`, `gpu/animelab.coax`): Skyreach Academy's
   courtyard at dusk in the action variant, the cast built from primitives

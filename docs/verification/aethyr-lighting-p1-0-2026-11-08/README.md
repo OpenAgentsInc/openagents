@@ -71,6 +71,6 @@ another agent's server holds 8977: a first attempt here met another worktree's s
 | `coax/bin/coax test aethyr/world/environment.coax` | 59 passed |
 | `coax/bin/coax mutate aethyr/world/environment.coax --root-only` | 652 mutants, 652 killed, 0 survived |
 | `coax/bin/coax test verse/style-preset.coax` | 139 passed (with "the painterly preset's default environment resolves to the glade profile") |
-| `coax/bin/coax test apps/openagents-web/gpu/charactercreator.coax`, `everglade2.coax`, `fivelab.coax` | 171, 200 and 170 passed |
+| `coax/bin/coax test apps/metaverse-web/gpu/charactercreator.coax`, `everglade2.coax`, `fivelab.coax` | 171, 200 and 170 passed |
 | `coax/bin/coax test aethyr/world/day.coax`, `weather.coax`, `environment-region.coax`, `aethyr/render/environment.coax`, `verse/style.coax` | 146, 169, 78, 63 and 91 passed |
 | `coax/web/tool.sh coax/web/wgsl-module.coax --site --check` | 56 modules checked, 0 stale, 0 failed |

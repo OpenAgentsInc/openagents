@@ -230,7 +230,7 @@ gp_check_meadow :: (input:string,samples:string)->int {
  pts:[1024][2]int;np:=gp_meadow_samples(pts[..]);
  text:[65536]u8;c:[1]Sb;c[0]=sb(text[..]);
  sb_put(c[..],"// The packed meadow ground's heights at sampled points (GitHub #13129): written from\n");
- sb_put(c[..],"// apps/openagents-web/realms/everglade-experimental/assets/glade.pack.gz by\n");
+ sb_put(c[..],"// apps/metaverse-web/realms/everglade-experimental/assets/glade.pack.gz by\n");
  sb_put(c[..],"//   coax/web/tool.sh metaverse/tools/assets/character_glade_pack.coax --check-meadow glade.pack metaverse/experimental-meadow-baked.coax\n");
  sb_put(c[..],"// (metaverse/tools/assets/meadow_pack.coax). Don't edit it: bake the ground again and write it again.\n");
  sb_put(c[..],"// Each row is x, z and the packed y, in millimetres. experimental-terrain.coax holds exp_height to them.\n");

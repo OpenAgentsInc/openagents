@@ -30,7 +30,7 @@ world-refusal red evidence.
 ```
 coax/bin/coax test aethyr/rules/srd/press-budget-checks.coax --library
 coax/bin/coax mutate aethyr/rules/srd/press-budget-checks.coax --library --unit aethyr/rules/srd/press-budget.coax --jobs 4
-coax/bin/coax test apps/openagents-web/fivelab.coax --only experimental
+coax/bin/coax test apps/metaverse-web/fivelab.coax --only experimental
 ```
 
 This is not closure of #13045 or #13046. Other worlds' per-press reset paths,

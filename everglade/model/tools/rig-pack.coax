@@ -21,7 +21,7 @@
 //                                      each writes as version 2 within the step. The keys have no other
 //                                      copy: the file is their source (#13508); rig-poses.coax poses them.
 // The entry's licence is the catalog's source for the Quaternius characters and animation library.
-// apps/openagents-web/build.sh runs --into on Everglade II's pack before page-pack writes the .vpk3.
+// apps/metaverse-web/build.sh runs --into on Everglade II's pack before page-pack writes the .vpk3.
 // Run: coax/web/tool.sh everglade/model/tools/rig-pack.coax ...
 // tool.sh: release
 // tool.sh: stack-gib 8

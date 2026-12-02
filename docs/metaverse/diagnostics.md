@@ -20,7 +20,7 @@ The answer names the code, the field that decided, what the engine expected
 there, what it found, and whether asking again later can help.
 
 ```sh
-coax/web/tool.sh drive web apps/openagents-web /worlds/splice-bots "tree" "why you" "why piece-3" "why caps"
+coax/web/tool.sh drive web apps/metaverse-web /worlds/splice-bots "tree" "why you" "why piece-3" "why caps"
 ```
 
 ```text

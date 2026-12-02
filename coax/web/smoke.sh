@@ -21,7 +21,7 @@ while (($#)); do
 done
 host="${base#https://}"
 # every project page this checkout has (projects/<slug>/project.json beside an index.html)
-site="$(cd "$(dirname "$0")/../../apps/openagents-web/projects" && pwd)"
+site="$(cd "$(dirname "$0")/../../apps/metaverse-web/projects" && pwd)"
 projects=""
 for d in "$site"/*/; do d="${d%/}"; [[ -f "$d/project.json" && -f "$d/index.html" ]] && projects+="${d##*/} "; done
 exec python3 -I - "$base" "$host" "$via" "$coder" "$projects" "$site/../../../docs/connect-a-pylon.md" "$site/../../../coax/CHANGELOG.md" <<'PY'

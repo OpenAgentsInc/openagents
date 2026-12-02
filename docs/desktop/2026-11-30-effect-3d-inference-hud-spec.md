@@ -12,7 +12,7 @@
 - [Psionic Inkling 2 Mini in OpenAgents Electron Desktop](2026-11-30-electron-psionic-inkling-2-mini-spec.md) *(implemented today across `f026c3e3e9`–`719c91c05f`)*  
 - [The Grid (Metaverse Engine Ch. 56)](../../metaverse-engine/book/ch056-the-grid.md) & [metaverse/grid.coax](../../metaverse/grid.coax)  
 - [Metaverse Engine HUD Library & Reference Study](../metaverse/2026-11-01-hud-library.md), [HUD Styles](../metaverse/hud-styles.md), & [hud-frame.coax](../../metaverse-engine/ui/hud-frame.coax)  
-- [Pylon Bay & Connected Node Geometry](../../apps/openagents-web/newland.coax) & [Analytical SDF Stroke Shader](../../apps/openagents-web/projects.coax)  
+- [Pylon Bay & Connected Node Geometry](../../apps/metaverse-web/newland.coax) & [Analytical SDF Stroke Shader](../../apps/metaverse-web/projects.coax)  
 - [Display Post-Processing & Bloom](../../metaverse-engine/render/shade/post.coax)  
 - [Inkling 2 Mini Metal 4 Engineering Report](../../psionic/docs/targets/inkling-metal-report.md) & [Inkling 2 Mini Target Spec](../../psionic/docs/targets/inkling.md)  
 - [`@openagentsinc/effect-3d` Package README](../../web/packages/effect-3d/README.md)  
@@ -91,7 +91,7 @@ Instead of thin, aliased 1-pixel `line-list` primitives (which WebGPU caps at 1 
 - Bright L-shaped corner bracket arms at top-left and bottom-right (`arm = min(22 * dpr, width * 0.25)`, short return = `0.6 * arm`).
 - **Four perceptual levels** (from `2026-11-01-hud-library.md`): (1) dim construction lattice, (2) secondary labels & rules, (3) bright primary data/geometry, (4) selected/active focus emphasis.
 
-### 2.4 Pylon & Connected-Node Iconography (`apps/openagents-web/newland.coax:844-1015`)
+### 2.4 Pylon & Connected-Node Iconography (`apps/metaverse-web/newland.coax:844-1015`)
 Pylons are the canonical 3D representation of inference compute in OpenAgents:
 - **Sloped Plinth (`PLINTH = 0.12`):** Stepped pyramidal base anchoring every compute node onto The Grid; concentric perimeter rings visualize memory/VRAM allocation (`weights`, `kv`, `scratch`, `headroom`).
 - **Hardware Archetype Silhouettes:**

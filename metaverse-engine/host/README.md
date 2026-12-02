@@ -488,7 +488,7 @@ is tiled, the instance cull staged runs, its character pass has a character, it 
 the scene's assets are in (`ENGINE_FP_HOST_*`). The page says what it would draw; a fact is drawn
 only when both have it.
 
-Everglade II (`apps/openagents-web/everglade2-face.c`, `e2_frame_plan`) is the first page on it: its
+Everglade II (`apps/metaverse-web/everglade2-face.c`, `e2_frame_plan`) is the first page on it: its
 shadow tile (clears, viewport and scissor as operations), the separate shadow list, the instance
 cull's two phases and the second scene pass, the bloom stages the quality asks for, the post pass
 and the HUD between the media layers are all `passes.coax`'s order.

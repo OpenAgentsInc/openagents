@@ -38,8 +38,8 @@ FAIL, exit 1 retained. The compiler is the hashed cached 0.52.0 release.
 
 Commands: `coax/bin/coax test ENTRY --library` for cast-target-checks,
 fivebar-test, hit-point-checks, effect-roll-checks, compliance-probes and spells;
-`coax/bin/coax test apps/openagents-web/fivelab.coax --library --only 'experimental combat'`;
-`coax/bin/coax test apps/openagents-web/everglade5e-room-rules.coax --library --only 'Cult Priests'`;
+`coax/bin/coax test apps/metaverse-web/fivelab.coax --library --only 'experimental combat'`;
+`coax/bin/coax test apps/metaverse-web/everglade5e-room-rules.coax --library --only 'Cult Priests'`;
 `coax/web/tool.sh aethyr/rules/srd/compliance-check.coax`;
 `coax/bin/coax mutate aethyr/rules/srd/cast-target-checks.coax --library --unit aethyr/rules/srd/command-halt.coax --jobs 4`;
 `coax/web/tool.sh tools-check`. Each command completed within 15 minutes.

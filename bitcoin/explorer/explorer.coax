@@ -1,6 +1,6 @@
 // The explorer's canvas, navigation and request lifecycle. Platform effects
 // are the shared browser host and face.c; all view decisions stay here.
-#load "../../apps/openagents-web/splash.coax";
+#load "../../apps/metaverse-web/splash.coax";
 #load "model.coax";
 cxexplorer_http :: (url: [] u8, timeout: int) -> int #foreign #effects(all);
 cxexplorer_cancel :: (id: int) -> int #foreign #effects(all);

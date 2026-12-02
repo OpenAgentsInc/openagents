@@ -23,7 +23,7 @@ Date: 2026-11-08. Plan: `docs/verse/lighting/README.md`, Phase 1 step 6. Baselin
   `cg_haze_window`, `cg_atmosphere`, `cg_film`, `cg_output`, `cg_sky` and `cg_cloud`. The
   cloud-shadow flag bit gates `cg_cloud`. No enabled lit path holds its own key, ambient or fog
   numbers. The WGSL is Coax-emitted (`wgsl-module --site --check`: 56 modules, 0 stale).
-- **Character Create and Everglade II** (`apps/openagents-web/everglade2.coax`):
+- **Character Create and Everglade II** (`apps/metaverse-web/everglade2.coax`):
   - The set is #13065's `e2_environment_set` (the glade, the sunlit path and the deep canopy).
   - The day is the room's: the W header's day (`everglade2-net.coax` `w_day`) goes through
     `day_from_room`. Before a room is heard, and in Character Create, the day is the glade's
@@ -107,7 +107,7 @@ hand-over if one frame moves a word by more than 0.02 (`LB_ENV_JUMP`).
   - `aethyr/render/environment-frame.coax`: 185 checks;
   - `aethyr/render/painterly.coax`: 108;
   - `verse/style-preset.coax`: 145;
-  - `apps/openagents-web/everglade2.coax`: 1170;
+  - `apps/metaverse-web/everglade2.coax`: 1170;
   - `fivelab.coax`: 1135;
   - `myrealm.coax`: 599;
   - `charactercreator.coax`: 377;

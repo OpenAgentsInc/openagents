@@ -40,7 +40,7 @@ Completion still finds the first exact tick in bounded binary-lifting work.
 - Full checked Lab Wasm composition passes in43.3s, 2,539,962 bytes:
 
 ```
-coax/web/wasm.sh apps/openagents-web/fivelab.coax apps/openagents-web/fivelab-face.c /tmp/srd-rest-clock.wasm apps/openagents-web/everglade-step.coax aethyr/sticks.coax
+coax/web/wasm.sh apps/metaverse-web/fivelab.coax apps/metaverse-web/fivelab-face.c /tmp/srd-rest-clock.wasm apps/metaverse-web/everglade-step.coax aethyr/sticks.coax
 ```
 
 Wasm SHA256:

@@ -2,7 +2,7 @@
 // casting yard or a harbour is drawn with in the photoreal style (docs/metaverse/photoreal.md).
 // Each generator writes one part in metres, +y up, and takes the rows of a realm's material table
 // as an ArchCityLook (city.coax), with the colours as tints. SLAB's construction view is the first
-// user (apps/openagents-web/slab-build-draw.coax). A gantry crane on a quay is works.coax's
+// user (apps/metaverse-web/slab-build-draw.coax). A gantry crane on a quay is works.coax's
 // arch_dock_crane; tugs and people are traffic.coax's.
 //
 //   arch_site_mast      one bay of a tower crane's lattice mast: stack it, or stretch the last bay

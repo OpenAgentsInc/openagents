@@ -16,7 +16,7 @@ if [[ -n "${COAX_FAST_EDIT:-}" ]]; then
   cmp -s "$coax_driver" "$repo/coax/bin/coax" || { echo 'fast-edit: compiler differs from the sealed default' >&2; exit 2; }
   [[ "${COAXIAL_MODE:-release}" == dev || "${COAX_FAST_EDIT_ORACLE:-0}" == 1 ]] || { echo 'COAX_FAST_EDIT requires COAXIAL_MODE=dev' >&2; exit 2; }
 fi
-# Coax sources by their path in the repository (apps/openagents-web/x.coax),
+# Coax sources by their path in the repository (apps/metaverse-web/x.coax),
 # never the checkout's absolute path: the C embeds source paths for its
 # runtime messages, so a module built in any checkout or temporary release
 # tree has the same bytes and the same content-named URL (2026-10-30: every
@@ -43,7 +43,7 @@ name="$(basename "$coax_file" .coax)"
 # artifact used by legacy diagnostics. Auto-selection never substitutes a
 # different source with the same basename.
 render="${COAXIAL_RENDER:-auto}"
-carrier="apps/openagents-web/carriers/$name.coax"
+carrier="apps/metaverse-web/carriers/$name.coax"
 # A library the carrier itself #loads is part of the carrier's load graph, so
 # with the carrier it is not a second unit: one graph owns every #export_c the
 # two share (S_hash and S_hex, #12661), and the library's header is the
@@ -66,7 +66,7 @@ fold_libraries() {
 }
 if [[ "$render" == auto ]]; then
   render=0
-  if [[ "$coax_file" == "apps/openagents-web/$name.coax" && -f "$repo/$carrier" ]]; then render=1; fi
+  if [[ "$coax_file" == "apps/metaverse-web/$name.coax" && -f "$repo/$carrier" ]]; then render=1; fi
   # Each unit is its own C library, so a file with an #export_c procedure that
   # the carrier and a library both load is defined twice at the link (#12661:
   # the renderer and YOUR COMPUTER's wire both load sha256-kernel.coax, for
@@ -89,7 +89,7 @@ if [[ "$render" == auto ]]; then
 fi
 case "$render" in 0|1) ;; *) echo "COAXIAL_RENDER must be auto,0 or1" >&2; exit 2 ;; esac
 [[ "${COAXIAL_RENDER:-auto}" != 1 ]] || fold_libraries
-if [[ "$render" == 1 && "$coax_file" != "apps/openagents-web/$name.coax" ]]; then
+if [[ "$render" == 1 && "$coax_file" != "apps/metaverse-web/$name.coax" ]]; then
   echo "renderer source carrier requires the canonical catalog app path" >&2; exit 2
 fi
 # Concurrent pages often compile the same libraries (and dev rebuilds may
@@ -138,7 +138,7 @@ units=("$coax_file:$name"); gen=()
 if [[ "$render" == 1 ]]; then
   # One physical load graph owns shared exported kernels. The facade is not
   # emitted as a second library with duplicate S_hash/S_hex C definitions.
-  carrier="apps/openagents-web/carriers/$name.coax"
+  carrier="apps/metaverse-web/carriers/$name.coax"
   if [[ ! -f "$repo/$carrier" ]]; then echo "no renderer source carrier for $name" >&2; exit 1; fi
   units=("$carrier:$name")
 fi
@@ -373,7 +373,7 @@ compile() {   # name source [flags...]: $work/name.o from the cache or clang, an
   [[ -z "$key" ]] || { keep "$work/$name.o" "$cache/$key.o"; result="$(compiled "$cache/$key.o")"; (( ! key_held )) || done_once "$cache/$key.o"; }
   step "$name" clang "$result" "$began"
 }
-# Compile headroom (#13115): apps/openagents-web/wasm-headroom.txt (beside
+# Compile headroom (#13115): apps/metaverse-web/wasm-headroom.txt (beside
 # the app's Coax) gives a unit, by its header base (fivelab, Sticks), the most
 # percent of any compile-time limit it may use. coax notes each limit used above
 # 75% (note[E0400] and the rest: "NAME: USED of LIMIT used (P%)", then its top
@@ -401,7 +401,7 @@ headroom_check() {   # every unit with a line, against its notes
   done
   return "$status"
 }
-# The size budget: apps/openagents-web/wasm-budgets.txt (beside the app's Coax)
+# The size budget: apps/metaverse-web/wasm-budgets.txt (beside the app's Coax)
 # gives each module its most bytes (coax/web/tool.sh wasm-size budget). A
 # release module over it, or written to the app's build/ with no line, stops the build; over it, wasm.sh
 # names the module's sections and biggest functions (wasm-size report). build.sh
@@ -606,7 +606,7 @@ stack_bytes=1048576
 # Legacy apps/openagents-desktop/home/app.coax removed (#14260).
 # Private messaging composes the same bounded custody/store/relay codecs as
 # the mobile assembly. Their complete frames need the same call-stack budget.
-[[ "$coax_file" != "apps/openagents-web/messages.coax" ]] || stack_bytes=8388608
+[[ "$coax_file" != "apps/metaverse-web/messages.coax" ]] || stack_bytes=8388608
 [[ "$render" == 1 ]] && stack_bytes=4194304
 memory_pages="$(cd "$repo" && coax/web/tool.sh metaverse-engine/render/page-render.coax --memory "$name")"
 max_memory=$((memory_pages * 65536))

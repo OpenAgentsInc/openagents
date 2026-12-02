@@ -174,7 +174,7 @@ control on the mono skin, the same as `/chat`. The steps sit in a pane
 beside the scene, as the editor's panes do, and never over the character:
 the canvas is the part of the window the panes leave free.
 
-The pane is a module of its own (`apps/openagents-web/crew-pane.coax`),
+The pane is a module of its own (`apps/metaverse-web/crew-pane.coax`),
 drawn by the browser beside the page's canvas. Two shared pieces were
 missing and were added where the next page finds them: a slider in the kit
 (`k_slider`, `components/kit/dock.coax`, in the mono skin) and a page's own
@@ -198,7 +198,7 @@ clamped silently; the page shows the reason and keeps the character it had.
 A standalone scene at `/worlds/crew` (unlisted), built like the review
 scenes for Splice's cast of five: Anime Lab's shading, with a studio's plain
 grey paper for a sky and a floor that shows only the figures' shadows
-(`apps/openagents-web/gpu/crew.coax`).
+(`apps/metaverse-web/gpu/crew.coax`).
 
 | Address | What it shows |
 | --- | --- |

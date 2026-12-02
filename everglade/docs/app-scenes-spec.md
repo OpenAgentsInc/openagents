@@ -63,7 +63,7 @@ under the left thumb.
 
 The main flow is the web's `everglade2` app
 (`everglade/client/client.coax`, with Character Create inside it).
-Experimental is the web's `fivelab` app (`apps/openagents-web/old/experimental/fivelab.coax`),
+Experimental is the web's `fivelab` app (`apps/metaverse-web/old/experimental/fivelab.coax`),
 which holds an Everglade zone (`everglade/zone.coax`). The Archery Range is a
 place in `everglade2` (`everglade/client/range.coax`, #13507).
 

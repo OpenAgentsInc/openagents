@@ -370,7 +370,7 @@ the same states at 30, 60, 120 and 144 FPS and on uneven frames").
 
 Hecate's Cemetery's free orbit, the camera its flight in hands back to,
 eases a fixed step at a time from each step's feet
-(`apps/openagents-web/villa.coax` `camera_steps`) and is drawn between the
+(`apps/metaverse-web/villa.coax` `camera_steps`) and is drawn between the
 last two steps; a look turns it at once. Check: "Hecate's camera eases on
 the fixed step ...".
 
@@ -463,7 +463,7 @@ and a 0.4 m step up and off, at 60 FPS against the 64 Hz steps.
   edge, the pieces cover them on the 8 m segments, and a step to the side
   keeps the same lines and pieces.
 - **Made realms** (`cross-realm-made.coax`, its own file because
-  `apps/openagents-web/myrealm.coax` declares names the walker's modules also
+  `apps/metaverse-web/myrealm.coax` declares names the walker's modules also
   use; #12721): a made realm keeps its own controls but steps on
   `metaverse-engine/core/loop.coax` and is pushed out of what stands by the walker's
   `move_across`. A walk, a turn and two jumps at 60 FPS draw you between the

@@ -57,7 +57,7 @@ historical reference; live room cast handling runs in
 [`coax/web/room/room-casts.coax`](../../coax/web/room/room-casts.coax) and
 [`everglade/server/casts.coax`](../../everglade/server/casts.coax):
 
-<!-- historical excerpt: apps/openagents-web/old/v1/everglade-cast-rules.coax cast-rules -->
+<!-- historical excerpt: apps/metaverse-web/old/v1/everglade-cast-rules.coax cast-rules -->
 ```jai
 // ---- time
 CR_WAIT :: 15;            // ticks (0.5 s, the room's EG_BANK) a cast waits for the inputs sent before it

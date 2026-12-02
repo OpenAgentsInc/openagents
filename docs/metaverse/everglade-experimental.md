@@ -260,8 +260,8 @@ unzip -p "$village_root/Engine Projects/Godot.zip" \
 coax/web/tool.sh metaverse/tools/assets/village_layout.coax /tmp/everglade-village-source.tscn \
   > assets/registry/scenes/everglade-experimental-village.layout
 coax/web/tool.sh metaverse/tools/assets/character_glade_pack.coax "$nature_root" \
-  apps/openagents-web/realms/character-creator/assets/fantasy.pack \
-  apps/openagents-web/realms/everglade-experimental/assets/glade.pack --experimental \
+  apps/metaverse-web/realms/character-creator/assets/fantasy.pack \
+  apps/metaverse-web/realms/everglade-experimental/assets/glade.pack --experimental \
   "$village_root" assets/registry/scenes/everglade-experimental-village.layout "$props_root" \
   assets/registry/scenes/everglade-experimental-showcase.layout "$HOME/.openagents/assets/objects" \
   "$food_root" "$rpg_root" "$dungeon_root" "$animal_root" "$animal_frames" \
@@ -271,16 +271,16 @@ coax/web/tool.sh metaverse/tools/assets/character_glade_pack.coax "$nature_root"
 coax/web/tool.sh metaverse/tools/assets/village_collision.coax "$village_root" \
   assets/registry/scenes/everglade-experimental-village.layout > metaverse/experimental-village-data.coax
 python3 metaverse/tools/assets/character_glade_oracle.py \
-  apps/openagents-web/realms/everglade-experimental/assets/glade.pack \
-  apps/openagents-web/realms/character-creator/assets/fantasy.pack --experimental --village --props --showcase --animal-run --bestiary --extra-props --extra-nature
+  apps/metaverse-web/realms/everglade-experimental/assets/glade.pack \
+  apps/metaverse-web/realms/character-creator/assets/fantasy.pack --experimental --village --props --showcase --animal-run --bestiary --extra-props --extra-nature
 horse_frames="$HOME/.openagents/assets/cache/horse-white-mount"
 /Applications/Blender.app/Contents/MacOS/Blender --background --factory-startup --disable-autoexec \
   --python-exit-code 1 --python metaverse/tools/assets/horse_bake.py -- "$animal_original" "$horse_frames"
 coax/web/tool.sh metaverse/tools/assets/character_glade_pack.coax --append-horse \
-  apps/openagents-web/realms/everglade-experimental/assets/glade.pack /tmp/glade-horse.pack "$horse_frames"
-mv /tmp/glade-horse.pack apps/openagents-web/realms/everglade-experimental/assets/glade.pack
-gzip -n -6 -c apps/openagents-web/realms/everglade-experimental/assets/glade.pack \
-  > apps/openagents-web/realms/everglade-experimental/assets/glade.pack.gz
+  apps/metaverse-web/realms/everglade-experimental/assets/glade.pack /tmp/glade-horse.pack "$horse_frames"
+mv /tmp/glade-horse.pack apps/metaverse-web/realms/everglade-experimental/assets/glade.pack
+gzip -n -6 -c apps/metaverse-web/realms/everglade-experimental/assets/glade.pack \
+  > apps/metaverse-web/realms/everglade-experimental/assets/glade.pack.gz
 ```
 
 Run the oracle before you append the horse: it checks the scene pack's own vertex and index layout, which the appended horse meshes extend.
@@ -290,7 +290,7 @@ lacks them without a full repack, append them:
 
 ```sh
 coax/web/tool.sh metaverse/tools/assets/character_glade_pack.coax --append-build \
-  apps/openagents-web/realms/everglade-experimental/assets/glade.pack /tmp/glade-build.pack "$village_root"
+  apps/metaverse-web/realms/everglade-experimental/assets/glade.pack /tmp/glade-build.pack "$village_root"
 ```
 
 The append refuses a pack that already has build parts.
@@ -301,11 +301,11 @@ that the terrain's check reads (`metaverse/tools/assets/meadow_pack.coax`,
 [#13129](https://github.com/OpenAgentsInc/openagents/issues/13129)):
 
 ```sh
-gzip -dc apps/openagents-web/realms/everglade-experimental/assets/glade.pack.gz > /tmp/glade.pack
+gzip -dc apps/metaverse-web/realms/everglade-experimental/assets/glade.pack.gz > /tmp/glade.pack
 coax/web/tool.sh metaverse/tools/assets/character_glade_pack.coax --replace-meadow /tmp/glade.pack /tmp/glade-new.pack
 coax/web/tool.sh metaverse/tools/assets/character_glade_pack.coax --check-meadow /tmp/glade-new.pack \
   metaverse/experimental-meadow-baked.coax
-gzip -n -6 -c /tmp/glade-new.pack > apps/openagents-web/realms/everglade-experimental/assets/glade.pack.gz
+gzip -n -6 -c /tmp/glade-new.pack > apps/metaverse-web/realms/everglade-experimental/assets/glade.pack.gz
 ```
 
 `--check-meadow` fails when a packed ground vertex is more than 2 mm off
@@ -326,11 +326,11 @@ After any bake that changes the grass, write where each cell's seeds start and
 commit that file with the pack:
 
 ```sh
-gzip -dc apps/openagents-web/realms/everglade-experimental/assets/glade.pack.gz > /tmp/glade.pack
+gzip -dc apps/metaverse-web/realms/everglade-experimental/assets/glade.pack.gz > /tmp/glade.pack
 coax/web/tool.sh metaverse/tools/assets/grass_cells.coax --sort /tmp/glade.pack /tmp/glade-new.pack \
   metaverse/experimental-grass-baked.coax
 coax/web/tool.sh metaverse/tools/assets/grass_cells.coax --check /tmp/glade-new.pack metaverse/experimental-grass-baked.coax
-gzip -n -6 -c /tmp/glade-new.pack > apps/openagents-web/realms/everglade-experimental/assets/glade.pack.gz
+gzip -n -6 -c /tmp/glade-new.pack > apps/metaverse-web/realms/everglade-experimental/assets/glade.pack.gz
 ```
 
 `--sort` leaves a sorted pack as it is. A pack whose seed counts differ from
@@ -352,10 +352,10 @@ its texture repeats (bark 64, a village face 8). `character_glade_pack.coax` wri
 rows. To put them into the built pack:
 
 ```sh
-gzip -dc apps/openagents-web/realms/everglade-experimental/assets/glade.pack.gz > /tmp/glade.pack
+gzip -dc apps/metaverse-web/realms/everglade-experimental/assets/glade.pack.gz > /tmp/glade.pack
 coax/web/tool.sh everglade/model/tools/material-pack.coax --into /tmp/glade.pack /tmp/glade-new.pack glade
 coax/web/tool.sh everglade/model/tools/material-pack.coax --holds /tmp/glade-new.pack glade   # coax/remote/check.sh's glade-surfaces
-gzip -n -6 -c /tmp/glade-new.pack > apps/openagents-web/realms/everglade-experimental/assets/glade.pack.gz
+gzip -n -6 -c /tmp/glade-new.pack > apps/metaverse-web/realms/everglade-experimental/assets/glade.pack.gz
 ```
 
 The Archery Range realm ([spec](../../everglade/docs/archery-range-spec.md))
@@ -365,7 +365,7 @@ then compress the pack again:
 
 ```sh
 coax/web/tool.sh metaverse/tools/assets/character_glade_pack.coax --append-range \
-  apps/openagents-web/realms/everglade-experimental/assets/glade.pack /tmp/glade-range.pack
+  apps/metaverse-web/realms/everglade-experimental/assets/glade.pack /tmp/glade-range.pack
 ```
 
 The scene packer also writes the placed assets’ world-space collision bounds to `metaverse/experimental-scene-colliders.coax`. Tree collision uses trunk geometry, and living hostiles use moving body capsules. Rebuild the bounds whenever the scene pack changes.
@@ -382,7 +382,7 @@ as `glade/horse0` to `glade/horse35`). See the
 (`everglade/mounts.coax`: the horse, the dragon and the rider's keys;
 `everglade/zone-mounts.coax`: mounts standing in a zone, E, the saddle and the
 prompt; `everglade/zone-ride.coax`: a zone's keys handed to them and the
-dragon's Fire Breath) and zone (`apps/openagents-web/old/experimental/experimental-stages.coax`:
+dragon's Fire Breath) and zone (`apps/metaverse-web/old/experimental/experimental-stages.coax`:
 the film stages) layers. Mounting and getting off go through the action
 pipeline (`metaverse-engine/action/deed.coax`): a press asks with your conditions, so you
 can't mount while unconscious, paralyzed or grappled. To look at riding without

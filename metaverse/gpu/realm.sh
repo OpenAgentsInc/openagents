@@ -151,11 +151,11 @@ for realm in "${realms[@]}"; do
   (cd "$root" && "${COAX:-$root/coax/bin/coax}" c metaverse-engine/render/film.coax --library --header "$ship/film.h") > "$ship/film.c"
   # the kms headers apart: a module has a realm.h of its own (the realm module's), and keys.h finds its sibling first
   mkdir -p "$ship/kms" && cp "$root"/metaverse/kms/evdev.h "$root"/metaverse/kms/mice.h "$root"/metaverse/kms/keys.h "$root"/metaverse/kms/realm.h "$ship/kms/"
-  [[ "$realm" == everglade ]] && cp "$root/apps/openagents-web/realms/everglade/assets/everglade.pack" "$root/metaverse/native/everglade.facts" "$ship/"
+  [[ "$realm" == everglade ]] && cp "$root/apps/metaverse-web/realms/everglade/assets/everglade.pack" "$root/metaverse/native/everglade.facts" "$ship/"
   case "$realm" in
     haunted-house|sandbox) (cd "$root" && coax/web/tool.sh metaverse/tools/pack-files.coax "$realm" "$ship/$realm.pack") > /dev/null ;;
-    fixture|drop|built) cp "$root/apps/openagents-web/realms/fixture/assets/fixture.pack" "$ship/" ;;
-    painterly) cp "$root/apps/openagents-web/realms/fixture/assets/fixture.pack" "$root/metaverse/native/painterly.facts" "$ship/" ;;
+    fixture|drop|built) cp "$root/apps/metaverse-web/realms/fixture/assets/fixture.pack" "$ship/" ;;
+    painterly) cp "$root/apps/metaverse-web/realms/fixture/assets/fixture.pack" "$root/metaverse/native/painterly.facts" "$ship/" ;;
   esac
   echo "$(given_of "$realm")" > "$ship/given"
 done

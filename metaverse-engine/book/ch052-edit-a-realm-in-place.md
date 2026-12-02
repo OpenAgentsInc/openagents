@@ -5,7 +5,7 @@
 > [metaverse-engine/editor/edit.coax](../editor/edit.coax). Moves, turns, sizes and
 > removals of any entity, and slot edits for rows, tools, setup fields,
 > lore, quests and placed things. A made realm's page
-> ([apps/openagents-web/myrealm.coax](../../apps/openagents-web/myrealm.coax))
+> ([apps/metaverse-web/myrealm.coax](../../apps/metaverse-web/myrealm.coax))
 > uses it for MOVE, UNDO and SAVE and draws turns, sizes and removals
 > (migration 0109); `openagents realm rotate|resize|remove` and `realm apply`
 > make them. The server keeps the same log: each undo step is the edit's
@@ -466,7 +466,7 @@ shortened to PUT HERE.
   `PIN_SQL=coax/web/api/tests/realm_shapes.sql`: the server's side of shapes
   (bounds, a save keeps them, refusals change nothing, visitors, forks and
   undo carry them).
-- `coax/bin/coax test apps/openagents-web/myrealm.coax`: MOVE moves only
+- `coax/bin/coax test apps/metaverse-web/myrealm.coax`: MOVE moves only
   the picked thing's pieces and UNDO restores every piece; a rock, a prop, a
   building and a lantern each move with their solids and lights; a big thing
   is refused where any of it would stand in a rock or off the ground; unsaved
@@ -511,7 +511,7 @@ shortened to PUT HERE.
   checked against: for each row an ask changed, put back `before` only if
   the row still holds the ask's `after`.
 - Everglade's own edit mode
-  (`apps/openagents-web/old/v1/everglade-edit.coax`) on the same log.
+  (`apps/metaverse-web/old/v1/everglade-edit.coax`) on the same log.
 - Moving figures and animals.
 
 The older edit layer is documented in

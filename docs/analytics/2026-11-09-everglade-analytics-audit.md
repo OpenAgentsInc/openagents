@@ -24,7 +24,7 @@ change added and what is still missing.
    that device's sessions. Automated sessions (webdriver, the
    `verse-automation` cookie or header, a bot User-Agent) are marked as
    automated.
-5. **Admin view.** `/admin/analytics` (`apps/openagents-web/admin.coax`) reads
+5. **Admin view.** `/admin/analytics` (`apps/metaverse-web/admin.coax`) reads
    `GET /api/admin/analytics?view=...` (`coax/web/api/admin.c`). Each filter
    chip asks for one view. By default the view leaves out team and automated
    sessions. OUR TEAM and AUTOMATED put them back in.

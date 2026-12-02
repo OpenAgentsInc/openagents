@@ -26,7 +26,7 @@ that warning supplies no passing result. The separate canonical budget
 command retains the actual refusal:
 
 ```sh
-coax/web/tool.sh wasm-size budget apps/openagents-web/wasm-budgets.txt \
+coax/web/tool.sh wasm-size budget apps/metaverse-web/wasm-budgets.txt \
   everglade-room artifact/oversized-original.wasm
 ```
 

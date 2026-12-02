@@ -1,5 +1,5 @@
 // The Ranger's actual GPU object matrix contains its world-space root.
-#load "../../apps/openagents-web/everglade.coax";
+#load "../../apps/metaverse-web/everglade.coax";
 
 drawn_feet_probe :: (fx: f32, fy: f32, fz: f32, result: [] f32) #export_c #effects(all) {
   s: [1] Everglade;

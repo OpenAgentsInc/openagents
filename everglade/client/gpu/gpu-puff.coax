@@ -3,7 +3,7 @@
 // after bg_fs (coax/web/host.js, "Particles"), in the two passes puff.coax describes: the smoke and
 // fire premultiplied over the picture (particle_over_vs/fs), then the fire's heat, the glows,
 // sparks and rings added to it (particle_vs/fs). A page's module loads this file and names these
-// entries (apps/openagents-web/gpu/fivelab-fx.coax, .module, .bindings).
+// entries (apps/metaverse-web/gpu/fivelab-fx.coax, .module, .bindings).
 //
 // The look is Everglade's own: the billows' churn, fire's painted bands and white heart, smoke lit
 // from above, a glow's hot core in its halo, all from gpu-fx.coax beside this file, which this loads

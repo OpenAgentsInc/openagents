@@ -2,7 +2,7 @@
 // scripted checks stand at or look from, by name (metaverse-engine/world/points.coax). plan.coax loads this
 // file: the spawn is defined here alone, and its check "the named points sit on the map's own
 // spawn, gates and places" holds every other point to the plan's numbers (EG_GATE, EG_PLACE,
-// EG_SPOT) and to the raid's front (apps/openagents-web/everglade-raid-front.coax checks RF_*).
+// EG_SPOT) and to the raid's front (apps/metaverse-web/everglade-raid-front.coax checks RF_*).
 // A check reads them through eg_point; a tool refuses a name that isn't here (coax/web/map-points.coax).
 // Metres, the plan's axes: z north, +x west, the fountain at the origin; face 0 north, a quarter
 // turn +x (west).
@@ -26,7 +26,7 @@ EG_POINT_NAME :: [EG_POINTS] string.[
   "south-road",
   // the commons' north side, where the raid check's defenders muster before the siege
   "raid-muster",
-  // where to stand at the inn's door (apps/openagents-web/old/v1/everglade-doors.coax door_spot 0), facing it
+  // where to stand at the inn's door (apps/metaverse-web/old/v1/everglade-doors.coax door_spot 0), facing it
   "inn-door",
   // the middle of the wooden bridge's deck over the river (plan.coax EG_BRIDGE), running east-west
   "bridge",

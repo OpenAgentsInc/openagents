@@ -1,7 +1,7 @@
 // The edit bay's Microduck crowd and its bench (GitHub #13652): what the bay pack's catalog says
 // (metaverse/tools/assets/microduck-bay-pack.coax writes it), the ducks' walk over the bay's open
 // floor, and crafting at the bench from the game's own recipe and items. No drawing, no platform:
-// apps/openagents-web/microduck-bay.coax draws it and feeds it input.
+// apps/metaverse-web/microduck-bay.coax draws it and feeds it input.
 //
 // The catalog lines read here, beside the pack's own (metaverse-engine/editor/pack.coax):
 //   duck MM                       the Microduck's height in the game

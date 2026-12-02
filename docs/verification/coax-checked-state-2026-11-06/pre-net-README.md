@@ -150,9 +150,9 @@ Existing drift tolerances and the issue's tick limits remain unchanged.
 coax/build.sh
 coax/tests/run.sh --only handles effect_contracts transactions compat
 coax/bin/coax test coax/web/room/room.coax
-coax/bin/coax test apps/openagents-web/everglade.coax
+coax/bin/coax test apps/metaverse-web/everglade.coax
 coax/bin/coax mutate aethyr/entity.coax --root-only
-coax/bin/coax mutate apps/openagents-web/everglade-handles.coax --root-only
+coax/bin/coax mutate apps/metaverse-web/everglade-handles.coax --root-only
 coax/bin/coax mutate aethyr/session/ledger.coax --root-only
 coax/web/tool.sh coax/tests/everglade-safety-native.coax
 coax/web/tool.sh coax/tests/ledger-safety-native.coax

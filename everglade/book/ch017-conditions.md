@@ -79,7 +79,7 @@ your Hit Points.
 
 One record holds what the page knows about a condition on a body:
 
-<!-- historical excerpt: apps/openagents-web/old/v1/everglade-status.coax status-effect -->
+<!-- historical excerpt: apps/metaverse-web/old/v1/everglade-status.coax status-effect -->
 ```jai
 // An effect on a body: WHO (ST_YOU, or a TGT code: 1000 + SS a seat, 0-999 a watch actor, 2000 + EID a
 // creature), its condition bits (WC_*), the spell that made it (ST_*; -1 not said) and its seconds left (-1 held up, or not said).
@@ -125,7 +125,7 @@ turn that has 10, and you couldn't stand at all.
   example.
 - `rules/srd/timing-checks.coax`, `#test "short action turns renew
   reactions but death saves and repeat saves remain six-second events"`.
-- `apps/openagents-web/old/v1/everglade-status.coax`, `#test "status: one word over a
+- `apps/metaverse-web/old/v1/everglade-status.coax`, `#test "status: one word over a
   head while a condition lasts, the strongest: DOWN, HELD, STUNNED, ROOTED,
   RESTRAINED, PRONE, FRIGHTENED (#12862)"`.
 

@@ -427,7 +427,7 @@ vertices, sized for Valley Lab's narrow simplifiers.
 
 `metaverse-engine/render/geometry/cull.coax` holds the GPU cull's procedures, with CPU
 tests. `coax wgsl --computes` emits them as compute entries in
-`apps/openagents-web/cull.wgsl`, and the cluster draw goes to `cull-draw.wgsl`.
+`apps/metaverse-web/cull.wgsl`, and the cluster draw goes to `cull-draw.wgsl`.
 Atomics are Coax procedures (`gpu_atomic_add`, `gpu_atomic_max`,
 `gpu_atomic_min` in `metaverse-engine/gpu/shader.coax`) over a binding marked `atomic`.
 No WGSL is written by hand.
@@ -440,7 +440,7 @@ No WGSL is written by hand.
   was made from.
 - Requests are one `u32` a page. Each LOD-passing cluster does `atomicMax` with
   its projected error. A frustum-culled or occluded one writes `KEEP = 1`.
-  `apps/openagents-web/old/labs/cullstream.coax` passes them to `residency.coax` every
+  `apps/metaverse-web/old/labs/cullstream.coax` passes them to `residency.coax` every
   frame, and the installed flags go back to the GPU.
 - Phase 1 tests each chosen cluster's box against last frame's depth pyramid
   and draws the visible ones with `drawIndirect`. The pyramid is then rebuilt
@@ -456,7 +456,7 @@ clusters, and the image doesn't change by a pixel. The receipt is
 
 Since #13051, pages stream into a fixed pool of GPU slots. Each scene's
 geometry is a VPK3 file with one page per DAG page. The page fetches each
-page by HTTP Range, and `apps/openagents-web/old/labs/cullstream.coax` inflates it and
+page by HTTP Range, and `apps/metaverse-web/old/labs/cullstream.coax` inflates it and
 admits it by its SHA-256. On install, Coax rewrites the page's triangle indices
 and its clusters' first triangles for the slot, and the host copies the bytes
 in. The shaders don't change.
@@ -493,7 +493,7 @@ feedback or indirect submission capabilities that workstream may need.
 ## One world, individually inspectable stations
 
 Use the built-in lab catalogue pattern (`splat-lab` in
-`apps/openagents-web/realms.json`): planned ID `valley-lab`, `listed: false`,
+`apps/metaverse-web/realms.json`): planned ID `valley-lab`, `listed: false`,
 direct slug access, absent from public discovery and Grid catalogue lists.
 Unlisted means accessible by URL, not private. Test every discovery consumer
 and the direct route. Do not change made-realm visibility or access rules.
@@ -641,7 +641,7 @@ working deep links; do not wait for milestone 6 to make the lab useful.
 Planned locations, to refine against existing APIs before adding files:
 
 - `metaverse/valley/`: original scene data, route, session, stations and encounter.
-- `apps/openagents-web/old/labs/valleylab.coax` and `gpu/valleylab.coax`: thin realm
+- `apps/metaverse-web/old/labs/valleylab.coax` and `gpu/valleylab.coax`: thin realm
   composition and Coax shader entry points using shared renderer contracts.
 - `metaverse-engine/render/geometry/`: reusable cluster, hierarchy, error, cut,
   visibility and page contracts; `metaverse-engine/world/`: chapter 38's shared cells,

@@ -7,7 +7,7 @@
 // have helped go into what it knows, so it asks for help while its glade is
 // grey and thanks you once it is green again. The page (fairy.coax) opens
 // the talk; its face (fairy-face.c) sends the body and hands back the answer.
-//   coax/bin/coax test apps/openagents-web/fairy.coax   (these checks run with the page's)
+//   coax/bin/coax test apps/metaverse-web/fairy.coax   (these checks run with the page's)
 #load "talk-words.coax";   // who they are, as words (the server reads the same)
 #load "../../metaverse-engine/talk/wire.coax";   // the NPC ask's one codec (E4, #13247)
 

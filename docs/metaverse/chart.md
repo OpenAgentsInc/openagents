@@ -6,7 +6,7 @@ horizon. `metaverse-engine/world/chart.coax` answers those from a small piece of
 real data. It draws nothing. A page turns its segments into its own strokes.
 
 SLAB's world is the first user: `metaverse/slab-where.coax` holds its seven
-regions and `apps/openagents-web/slab-chart.coax` draws them.
+regions and `apps/metaverse-web/slab-chart.coax` draws them.
 
 ## The data
 
@@ -79,7 +79,7 @@ the depth, the miles to land and the legal zone at any point on the way.
 
 ## SLAB's drawing of it
 
-`apps/openagents-web/slab-chart.coax` is the one chart drawing in the SLAB
+`apps/metaverse-web/slab-chart.coax` is the one chart drawing in the SLAB
 world: the "Where" control of the "What would it take?" panel, and the map
 for the tour's last stop and the construction route.
 
@@ -96,7 +96,7 @@ for the tour's last stop and the construction route.
 - `chart_pointer(s, x, y, phase)` takes a press: it moves the platform to the
   place pressed and writes the address.
 
-`apps/openagents-web/slab-place.coax` draws the same place in the scene: the
+`apps/metaverse-web/slab-place.coax` draws the same place in the scene: the
 nearest land where it is in sight (`chart_skyline` gives its bearing, height
 and width from the eye) and the state's line and the 12 mile line on the
 water. Only the nearest shore stands at its real distance; where land is all

@@ -47,7 +47,7 @@ The product spec, what is on screen and what to build, is
   now or at its next session (`#authority`). [docs/protocol/world-live-v1.md](../../docs/protocol/world-live-v1.md).
   `coax/bin/coax test metaverse-engine/editor/world-live.coax --library`
 
-The page side lives in `apps/openagents-web/` (`builder.coax` today, `myrealm.coax` as the
+The page side lives in `apps/metaverse-web/` (`builder.coax` today, `myrealm.coax` as the
 canvas) and the shared edit layer in `metaverse/edit/edit.coax`.
 
 ## Planned assembly and interchange work

@@ -140,7 +140,7 @@
    "metaverse/splice-bots/walk coax.coax",
    "metaverse/splice-bots/walk.coax\n",
    "Metaverse/splice-bots/walk.coax",
-   "apps/openagents-web/build.sh",
+   "apps/metaverse-web/build.sh",
    "coax/web/serve.c"
   ],
   "roots": [

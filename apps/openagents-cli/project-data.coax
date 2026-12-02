@@ -190,8 +190,8 @@ pd_self :: (tree: string, self: string, args: [] string) -> bool {
   return st == 0;
 }
 pd_publish :: (a: [] Args, r: [] Rep, tree: string, base: string, self: string, cfg: string, dry: bool) -> int {
-  sb: [2048] u8; site := fs_join(tree, "apps/openagents-web/projects", sb[..]);
-  ab: [2048] u8; app := fs_join(tree, "apps/openagents-web", ab[..]);
+  sb: [2048] u8; site := fs_join(tree, "apps/metaverse-web/projects", sb[..]);
+  ab: [2048] u8; app := fs_join(tree, "apps/metaverse-web", ab[..]);
   list: [1] PgSite;
   slugs: [64] string; n := 0;
   for k: 2..<66 { s := positional(a, k); if s.count == 0 { break; } slugs[n] = s; n += 1; }
@@ -321,7 +321,7 @@ project_adopt :: (a: [] Args, r: [] Rep) -> int {
   root := pj_root(p[..]);
   api := args_value(a, "--api", "https://openagents.com");
   pb: [2048] u8; db: [2048] u8; jb: [2048] u8;
-  dir := fs_join(fs_join(root, "apps/openagents-web/projects", pb[..]), slug, db[..]);
+  dir := fs_join(fs_join(root, "apps/metaverse-web/projects", pb[..]), slug, db[..]);
   cfg_text: [65536] u8;
   cn := fs_read(fs_join(dir, "project.json", jb[..]), cfg_text[..]);
   if cn < 0 { return fail(r, EXIT_NOT_FOUND, "no project.json for that slug"); }

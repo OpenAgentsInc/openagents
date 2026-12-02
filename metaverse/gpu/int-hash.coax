@@ -49,10 +49,10 @@ tool_main :: () -> int #export_c #effects(all) {
   if ih_current_page("everglade") {
     if !fs_mkdir(out) && fs_kind(out)<=0 {tool_errln("int-hash: cannot make OUT_DIR");return 1;}
     if !ih_live_source(out,"metaverse/style.coax","metaverse/","style.coax")
-       || !ih_live_source(out,"apps/openagents-web/gpu/everglade-v1/gpu.coax","apps/openagents-web/gpu/everglade-v1/","gpu.coax")
+       || !ih_live_source(out,"apps/metaverse-web/gpu/everglade-v1/gpu.coax","apps/metaverse-web/gpu/everglade-v1/","gpu.coax")
        || !ih_live_source(out,"everglade/client/gpu/gpu-fx.coax","everglade/client/gpu/","gpu-fx.coax") {return 1;}
-    if !ih_live_emit(out,"gpu.coax","everglade.wgsl","apps/openagents-web/gpu/everglade-v1/gpu.module")
-       || !ih_live_emit(out,"gpu-fx.coax","everglade-fx.wgsl","apps/openagents-web/gpu/everglade-v1/gpu-fx.module") {return 1;}
+    if !ih_live_emit(out,"gpu.coax","everglade.wgsl","apps/metaverse-web/gpu/everglade-v1/gpu.module")
+       || !ih_live_emit(out,"gpu-fx.coax","everglade-fx.wgsl","apps/metaverse-web/gpu/everglade-v1/gpu-fx.module") {return 1;}
     print("int-hash: live source copy % (no hash or wave substitution)\n",out);return 0;
   }
   src: [IH_FILE] u8; dst: [IH_FILE] u8; tmp: [IH_FILE] u8; p: [1024] u8;
@@ -69,9 +69,9 @@ tool_main :: () -> int #export_c #effects(all) {
   return 0;
 }
 
-// v1 Everglade's passes and their .module files (apps/openagents-web/gpu/everglade-v1/); the puffs'
+// v1 Everglade's passes and their .module files (apps/metaverse-web/gpu/everglade-v1/); the puffs'
 // source, gpu-fx.coax, is the client's (everglade/client/gpu/).
-IH_V1_GPU :: "apps/openagents-web/gpu/everglade-v1";
+IH_V1_GPU :: "apps/metaverse-web/gpu/everglade-v1";
 // DIR/NAME (`up` is the path from DIR to the repository root) with its `times` sin hashes the integer
 // hash, as OUT/NAME, and the module coax wgsl writes from it (IH_V1_GPU's NAME .module) as OUT/WGSL.
 ih_module :: (out: string, dir: string, up: string, name: string, wgsl: string, times: int) -> bool {
@@ -99,12 +99,12 @@ ih_module :: (out: string, dir: string, up: string, name: string, wgsl: string, 
   return true;
 }
 
-// apps/openagents-web/gpu/NAME.coax with every sin hash (IH_COAX_SIN) the integer hash and every
+// apps/metaverse-web/gpu/NAME.coax with every sin hash (IH_COAX_SIN) the integer hash and every
 // relative #load a whole path, as OUT/NAME.coax, and the module coax wgsl writes from it with
 // NAME.module's options as OUT/NAME.wgsl.
 ih_page :: (out: string, name: string) -> bool {
   src: [IH_FILE] u8; dst: [IH_FILE] u8; tmp: [IH_FILE] u8; tmp2: [IH_FILE] u8; p: [1024] u8; sp: [1024] u8; nb: [256] u8; body2: [1024] u8;
-  from := fs_join("apps/openagents-web/gpu", ih_cat3(name, ".coax", "", nb[..]), sp[..]);
+  from := fs_join("apps/metaverse-web/gpu", ih_cat3(name, ".coax", "", nb[..]), sp[..]);
   n := fs_read(from, src[..]);
   if n < 0 { tool_err("int-hash: no "); tool_errln(from); return false; }
   times := ih_count(cast(string) src[0..<n], IH_COAX_SIN);
@@ -123,7 +123,7 @@ ih_page :: (out: string, name: string) -> bool {
     text = cast(string) dst[0..<text.count];
   }
   cb: [1024] u8; db: [1024] u8;
-  dir := ih_cat3(fs_cwd(cb[..]), "/apps/openagents-web/gpu/", "", db[..]);
+  dir := ih_cat3(fs_cwd(cb[..]), "/apps/metaverse-web/gpu/", "", db[..]);
   if stars {
     // the starfield's hash too: an integer-hash copy of metaverse/stars.coax beside the page, loaded instead
     ss: [IH_FILE] u8; sd: [IH_FILE] u8; sb: [1024] u8; lb: [2048] u8; lb2: [2048] u8; xb: [IH_FILE] u8;
@@ -181,7 +181,7 @@ ih_page :: (out: string, name: string) -> bool {
   gpu := fs_join(out, ih_cat3(name, ".coax", "", nb[..]), p[..]);
   if !fs_write(gpu, text) { tool_err("int-hash: cannot write "); tool_errln(gpu); return false; }
   wb: [1024] u8; wn: [256] u8; mb: [1024] u8; mn: [256] u8; o: [65536] u8; e: [65536] u8;
-  opts := fs_join("apps/openagents-web/gpu", ih_cat3(name, ".module", "", mn[..]), mb[..]);
+  opts := fs_join("apps/metaverse-web/gpu", ih_cat3(name, ".module", "", mn[..]), mb[..]);
   mod := [5] string.["coax/web/tool.sh", "coax/web/wgsl-module.coax", gpu, fs_join(out, ih_cat3(name, ".wgsl", "", wn[..]), wb[..]), opts];
   pr := proc_run(mod[..], 600000, o[..], e[..]);
   if pr.started != 0 || pr.status != 0 || pr.timed_out { tool_err(cast(string) e[0..<pr.err_n]); tool_err("int-hash: the module failed for "); tool_errln(name); return false; }
@@ -304,7 +304,7 @@ ih_live_emit :: (out:string,source:string,wgsl:string,options:string)->bool {
 ih_live_page :: (out:string,name:string)->bool {
   source:[2048]u8;filename:[512]u8;wgsl:[512]u8;options:[2048]u8;module_name:[512]u8;
   file:=ih_cat3(name,".coax","",filename[..]);
-  from:=ih_cat3("apps/openagents-web/gpu/",file,"",source[..]);
-  opts:=ih_cat3("apps/openagents-web/gpu/",ih_cat3(name,".module","",module_name[..]),"",options[..]);
-  return ih_live_source(out,from,"apps/openagents-web/gpu/",file) && ih_live_emit(out,file,ih_cat3(name,".wgsl","",wgsl[..]),opts);
+  from:=ih_cat3("apps/metaverse-web/gpu/",file,"",source[..]);
+  opts:=ih_cat3("apps/metaverse-web/gpu/",ih_cat3(name,".module","",module_name[..]),"",options[..]);
+  return ih_live_source(out,from,"apps/metaverse-web/gpu/",file) && ih_live_emit(out,file,ih_cat3(name,".wgsl","",wgsl[..]),opts);
 }

@@ -2,7 +2,7 @@
 
 An unlisted OpenAgents Metaverse Engine game at `/worlds/splice-bots`: a robot smuggler scavenges
 banned parts, splices them into a Digger in the rover's edit bay, and restores a scene the
-Emperor erased. The public page is `apps/openagents-web/realms/splice-bots/index.md`. This file is
+Emperor erased. The public page is `apps/metaverse-web/realms/splice-bots/index.md`. This file is
 for people and agents who change the code.
 
 ## Files
@@ -506,8 +506,8 @@ She can read it, sneak to shrink it, or route round it. Raiders show no ring.
 ## Sound
 
 `sound.coax` holds the sound table: 20 sounds, each an event with a name, a file and a level. The
-page plays each by its name from `apps/openagents-web/realms/splice-bots/assets/sounds/NAME.wav`
-(`apps/openagents-web/realms.json` lists each as a `sound:` asset). The files there now are
+page plays each by its name from `apps/metaverse-web/realms/splice-bots/assets/sounds/NAME.wav`
+(`apps/metaverse-web/realms.json` lists each as a `sound:` asset). The files there now are
 placeholders from the Metaverse Engine's synthesizer (`metaverse-engine/audio/sfx.coax`), each a few
 KB. To use a real sound, replace the file and keep its name.
 
@@ -748,7 +748,7 @@ The dev server loads the fixture layer (28 pieces, one beside every kept-clear z
 ground beside it):
 
 ```sh
-coax/web/serve.sh apps/openagents-web
+coax/web/serve.sh apps/metaverse-web
 # then open http://127.0.0.1:8800/worlds/splice-bots?layer=fixture
 ```
 

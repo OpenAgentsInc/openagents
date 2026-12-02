@@ -10,7 +10,7 @@
 // --build first builds the units these pages need (LB_BUILDS: the host modules, Everglade II's
 // pack, everglade2.wasm and fivelab.wasm; never the whole site); later lighting steps pass it.
 // --serve PORT starts the static page server on 127.0.0.1:PORT for the run (coax/web/serve.sh
-// apps/openagents-web --static) and stops it after;
+// apps/metaverse-web --static) and stops it after;
 // --base URL uses a server already running. The default is --serve 8977.
 //
 // What is pinned: each page loads in a new headless, muted Chrome with a fresh profile, in clip
@@ -670,17 +670,17 @@ lb_compare :: (s: [] Lb, baseline: string, px: [] u8, other: [] u8, jpg: [] u8, 
 // Each runs in one of the machine's heavy-build slots when ~/.openagents/build-slots/heavy.sh exists.
 // Fields: the command and its arguments, '|' between them; ROOT is the repository's absolute path.
 LB_BUILDS :: [11] string.[
-  "coax/web/tool.sh|ROOT/coax/web/build-audio.coax|ROOT|ROOT/apps/openagents-web/build/host-audio.wasm|ROOT/apps/openagents-web/build/host-audio-timeline.wasm",
-  "coax/web/tool.sh|ROOT/coax/web/build-layers.coax|ROOT|ROOT/apps/openagents-web/build/host-layers.wasm",
-  "coax/web/tool.sh|ROOT/coax/web/build-media.coax|ROOT|ROOT/apps/openagents-web/build/host-media.wasm",
-  "coax/web/tool.sh|ROOT/coax/web/build-services.coax|ROOT|ROOT/apps/openagents-web/build/host-services.wasm",
-  "coax/web/tool.sh|ROOT/coax/web/build-sockets.coax|ROOT|ROOT/apps/openagents-web/build/host-sockets.wasm",
-  "coax/web/tool.sh|ROOT/coax/web/build-packs.coax|ROOT|ROOT/apps/openagents-web/build/host-packs.wasm",
-  "coax/web/tool.sh|ROOT/coax/web/build-latency.coax|ROOT|ROOT/apps/openagents-web/build/latency-client.wasm",
-  "coax/web/tool.sh|ROOT/metaverse-engine/tools/page-pack.coax|ROOT/apps/openagents-web/realms/everglade2/assets/everglade2.pack|ROOT/apps/openagents-web/realms/everglade2/assets/everglade2.vpk3",
-  "coax/web/wasm.sh|ROOT/everglade/client/client.coax|ROOT/apps/openagents-web/everglade2-face.c|ROOT/apps/openagents-web/build/everglade2.wasm|ROOT/everglade/client/everglade-step.coax|ROOT/metaverse-engine/core/sticks.coax",
-  "coax/web/wasm.sh|ROOT/apps/openagents-web/old/experimental/fivelab.coax|ROOT/apps/openagents-web/old/experimental/fivelab-face.c|ROOT/apps/openagents-web/build/fivelab.wasm|ROOT/everglade/shared/everglade-step.coax|ROOT/metaverse-engine/core/sticks.coax",
-  "coax/web/wasm.sh|ROOT/apps/openagents-web/myrealm.coax|ROOT/apps/openagents-web/myrealm-face.c|ROOT/apps/openagents-web/build/myrealm.wasm"];
+  "coax/web/tool.sh|ROOT/coax/web/build-audio.coax|ROOT|ROOT/apps/metaverse-web/build/host-audio.wasm|ROOT/apps/metaverse-web/build/host-audio-timeline.wasm",
+  "coax/web/tool.sh|ROOT/coax/web/build-layers.coax|ROOT|ROOT/apps/metaverse-web/build/host-layers.wasm",
+  "coax/web/tool.sh|ROOT/coax/web/build-media.coax|ROOT|ROOT/apps/metaverse-web/build/host-media.wasm",
+  "coax/web/tool.sh|ROOT/coax/web/build-services.coax|ROOT|ROOT/apps/metaverse-web/build/host-services.wasm",
+  "coax/web/tool.sh|ROOT/coax/web/build-sockets.coax|ROOT|ROOT/apps/metaverse-web/build/host-sockets.wasm",
+  "coax/web/tool.sh|ROOT/coax/web/build-packs.coax|ROOT|ROOT/apps/metaverse-web/build/host-packs.wasm",
+  "coax/web/tool.sh|ROOT/coax/web/build-latency.coax|ROOT|ROOT/apps/metaverse-web/build/latency-client.wasm",
+  "coax/web/tool.sh|ROOT/metaverse-engine/tools/page-pack.coax|ROOT/apps/metaverse-web/realms/everglade2/assets/everglade2.pack|ROOT/apps/metaverse-web/realms/everglade2/assets/everglade2.vpk3",
+  "coax/web/wasm.sh|ROOT/everglade/client/client.coax|ROOT/apps/metaverse-web/everglade2-face.c|ROOT/apps/metaverse-web/build/everglade2.wasm|ROOT/everglade/client/everglade-step.coax|ROOT/metaverse-engine/core/sticks.coax",
+  "coax/web/wasm.sh|ROOT/apps/metaverse-web/old/experimental/fivelab.coax|ROOT/apps/metaverse-web/old/experimental/fivelab-face.c|ROOT/apps/metaverse-web/build/fivelab.wasm|ROOT/everglade/shared/everglade-step.coax|ROOT/metaverse-engine/core/sticks.coax",
+  "coax/web/wasm.sh|ROOT/apps/metaverse-web/myrealm.coax|ROOT/apps/metaverse-web/myrealm-face.c|ROOT/apps/metaverse-web/build/myrealm.wasm"];
 LB_BUILD_MS :: 900000;
 // a build line's field i with ROOT replaced by root
 lb_build_arg :: (line: string, i: int, root: string, o: [] LbBuf) -> string {
@@ -690,9 +690,9 @@ lb_build_arg :: (line: string, i: int, root: string, o: [] LbBuf) -> string {
 }
 #test "build lines name only these pages' units, rooted" {
   o: [1] LbBuf;
-  #assert lb_build_arg(LB_BUILDS[8], 0, "/r", o[..]) == "coax/web/wasm.sh" && lb_build_arg(LB_BUILDS[8], 3, "/r", o[..]) == "/r/apps/openagents-web/build/everglade2.wasm";
+  #assert lb_build_arg(LB_BUILDS[8], 0, "/r", o[..]) == "coax/web/wasm.sh" && lb_build_arg(LB_BUILDS[8], 3, "/r", o[..]) == "/r/apps/metaverse-web/build/everglade2.wasm";
   for i: 0..<LB_BUILDS.count { #assert lb_fields(LB_BUILDS[i], '|') >= 3 && lb_fields(LB_BUILDS[i], '|') <= 8; }
-  #assert lb_build_arg(LB_BUILDS[10], 0, "/r", o[..]) == "coax/web/wasm.sh" && lb_build_arg(LB_BUILDS[10], 1, "/r", o[..]) == "/r/apps/openagents-web/myrealm.coax" && lb_build_arg(LB_BUILDS[10], 3, "/r", o[..]) == "/r/apps/openagents-web/build/myrealm.wasm";
+  #assert lb_build_arg(LB_BUILDS[10], 0, "/r", o[..]) == "coax/web/wasm.sh" && lb_build_arg(LB_BUILDS[10], 1, "/r", o[..]) == "/r/apps/metaverse-web/myrealm.coax" && lb_build_arg(LB_BUILDS[10], 3, "/r", o[..]) == "/r/apps/metaverse-web/build/myrealm.wasm";
 }
 lb_build :: () -> bool {
   rb: [4096] u8; root := fs_realpath(".", rb[..]);
@@ -742,12 +742,12 @@ tool_main :: () -> int #export_c #effects(all) {
   server := -1; addr: [1] LbBuf; ub: [1] LbBuf;
   if base.count == 0 {
     lb_put(addr[..], "127.0.0.1:"); lb_put(addr[..], port); lb_put(ub[..], "http://"); lb_put(ub[..], lb_text(addr[..])); base = lb_text(ub[..]);
-    server = proc_new(); argv := [5] string.["coax/web/serve.sh", "apps/openagents-web", "--static", "--listen", lb_text(addr[..])];
+    server = proc_new(); argv := [5] string.["coax/web/serve.sh", "apps/metaverse-web", "--static", "--listen", lb_text(addr[..])];
     started := true; for x: argv { started = started && proc_arg(server, x); }
     started = started && proc_quiet(server) && proc_start(server) == 0;
     if !started { tool_errln("lighting-baseline: could not start coax/web/serve.sh"); return 1; }
     proc_sleep(800);
-    print("serving apps/openagents-web on % (pid %)\n", base, proc_pid(server));
+    print("serving apps/metaverse-web on % (pid %)\n", base, proc_pid(server));
   }
   ok := true;
   for l: 0..<LB_LOADS {

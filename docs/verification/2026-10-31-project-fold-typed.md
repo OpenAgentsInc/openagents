@@ -2,7 +2,7 @@
 
 2026-10-31, claude-coax-nostr.
 
-`apps/openagents-web/project-fold.coax` no longer matches tags itself. Which
+`apps/metaverse-web/project-fold.coax` no longer matches tags itself. Which
 events make up a project, and which tag of each the fold reads, comes from
 the typed readers: `coax/lib/nostr/nip34.coax` (`n34_repo`, `n34_project`,
 `n34_order`, `n34_issue`, `n34_fields`, `n34_labels`, `n34_status`) and
@@ -80,14 +80,14 @@ that graph's checks at compile-time limits (coax/spec.md, "#authority belongs
 to a physical source unit"). The page's units held checks that need
 production-sized storage, so they moved, unchanged:
 
-- `apps/openagents-web/project-checks.coax` (interpreter,
+- `apps/metaverse-web/project-checks.coax` (interpreter,
   `coax test ... --library --steps 2000000000`): the checks of project.coax,
   project-links.coax and project-fold.coax, plus the new fold-rule checks:
   first-`d` addresses and the two-`d` project, the status root marker, the
   NIP-22 root scope (no `K`/`k`, a root kind that isn't an issue, an escaped
   id), a refused issue, an issue under two projects, escaped values read
   unescaped, a refused order and a refused revision, and `span_ref`.
-- `apps/openagents-web/project-live-checks.coax` (native suite,
+- `apps/metaverse-web/project-live-checks.coax` (native suite,
   `--native-link project-capacity.coax`): project-live.coax's five checks,
   each of which holds a whole `Live` (two Stores), now more than the
   interpreter's 33,554,432 aggregate slots.
@@ -98,7 +98,7 @@ The test fixtures that signed comments without NIP-22's parent scope
 
 ## Results
 
-- `coax/web/tool.sh suites --only apps/openagents-web/project-live-checks.coax,apps/openagents-web/project-checks.coax`: 5 of 5 and 82 of 82 passed.
+- `coax/web/tool.sh suites --only apps/metaverse-web/project-live-checks.coax,apps/metaverse-web/project-checks.coax`: 5 of 5 and 82 of 82 passed.
 - `bun test coax/web/project/live-catchup.test.ts`: 14 pass, native and headless WebGPU browser.
 - `python3 coax/tests/nostr/project_history.py` and `project_details.py`: native sanitizers and Wasm, checked and release.
 - `coax/web/tool.sh suites --since origin/main`: see the commit's record.

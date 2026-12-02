@@ -1,6 +1,6 @@
 // /status's snapshot (docs/metaverse/status-page.md): what this checkout's commit,
 // main's history, the green-main pipeline's refs and the build hosts' ledger
-// say now, written into the page (apps/openagents-web/status/index.html, as
+// say now, written into the page (apps/metaverse-web/status/index.html, as
 // the text status.coax reads) and its Markdown twin. A release runs it, so
 // production's page names the commit production runs.
 //   coax/web/tool.sh coax/web/status-data.coax --write     (from the repository root)
@@ -155,8 +155,8 @@ tool_main :: ()->int #export_c #effects(all) {
   sd_html(page[..],cast(string)snap_bytes[0..<snap[0].n]);
   sd_add(page[..],"\"></script>\n</body>\n</html>\n");
   if snap[0].bad || md[0].bad || page[0].bad {tool_errln("status-data: the snapshot is larger than its buffer");return 1;}
-  if !fs_mkdir("apps/openagents-web/status") && !fs_exists("apps/openagents-web/status") {tool_errln("status-data: cannot create apps/openagents-web/status");return 1;}
-  if !sd_write("apps/openagents-web/status/index.html",cast(string)page_bytes[0..<page[0].n]) {return 1;}
-  if !sd_write("apps/openagents-web/status/index.md",cast(string)md_bytes[0..<md[0].n]) {return 1;}
+  if !fs_mkdir("apps/metaverse-web/status") && !fs_exists("apps/metaverse-web/status") {tool_errln("status-data: cannot create apps/metaverse-web/status");return 1;}
+  if !sd_write("apps/metaverse-web/status/index.html",cast(string)page_bytes[0..<page[0].n]) {return 1;}
+  if !sd_write("apps/metaverse-web/status/index.md",cast(string)md_bytes[0..<md[0].n]) {return 1;}
   print("status-data: % commits, main-green %, % queued\n",sd_lines(commits,true),ifx green.count==40 then "set" else "not set",queue);return 0;
 }

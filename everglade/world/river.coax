@@ -5,7 +5,7 @@
 // follows and a current from water_flow_river round the bridge's piles,
 // drawn with the W2 shader (metaverse/water-look.coax, everglade.wgsl). It is
 // its own library, as metaverse-engine/move/player.coax is: the realm's face
-// (apps/openagents-web/everglade-face.c) passes values between it, the page
+// (apps/metaverse-web/everglade-face.c) passes values between it, the page
 // and the controller.
 //
 // Ported from the old W3 (git show 03b7bbe2b0: crates/physics/src/water/

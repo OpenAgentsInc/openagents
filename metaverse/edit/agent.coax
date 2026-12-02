@@ -4,7 +4,7 @@
 // the same path `openagents realm play --hosted` takes (coax/web/api/seats.c); each verb is POST
 // .../seats/ID/act, answered with the seat's observation (coax/lib/media/realm_seat.coax); CLOSE is
 // POST .../seats/ID/close. The page's logged-in session is the account; the seat's key stays with
-// the runner. This is the pane's state and nothing else: no key, no socket. apps/openagents-web/machine-web.coax
+// the runner. This is the pane's state and nothing else: no key, no socket. apps/metaverse-web/machine-web.coax
 // sends its requests (through the browser host's dom_stream) and draws it.
 //
 // What you type is one of the seat's verbs, in plain words:

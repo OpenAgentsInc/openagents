@@ -187,7 +187,7 @@
         "keys": "2:13:1,3:13:0",
         "dump": "/tmp/aethyr-ch11-producer-captures/haunted-house",
         "pack": "/tmp/aethyr-ch11-producer-captures/haunted-house.pack",
-        "index": "apps/openagents-web/realms/haunted-house/assets/Haunt.indices",
+        "index": "apps/metaverse-web/realms/haunted-house/assets/Haunt.indices",
         "facts": "/tmp/aethyr-ch11-producer-captures/haunted-house/host.facts",
         "extra": "12605"
       },
@@ -212,7 +212,7 @@
           "sha256": "f6f2c011a20d31e90eb88d18ed83affbb574f03f21f7a0bceddebbd7cf913512"
         },
         "index": {
-          "path": "apps/openagents-web/realms/haunted-house/assets/Haunt.indices",
+          "path": "apps/metaverse-web/realms/haunted-house/assets/Haunt.indices",
           "bytes": 721740,
           "sha256": "4cb71e613cd5cc0c302b912782d5b643cad4d465cbab4c458b2a38044dcd0881"
         }
@@ -491,7 +491,7 @@
         "golden": "1",
         "keys": "2:13:1,3:13:0",
         "dump": "/tmp/aethyr-ch11-producer-captures/everglade",
-        "pack": "apps/openagents-web/realms/everglade/assets/everglade.pack",
+        "pack": "apps/metaverse-web/realms/everglade/assets/everglade.pack",
         "facts": "metaverse/native/everglade.facts",
         "extra": "21595"
       },
@@ -506,7 +506,7 @@
       },
       "inputs": {
         "pack": {
-          "path": "apps/openagents-web/realms/everglade/assets/everglade.pack",
+          "path": "apps/metaverse-web/realms/everglade/assets/everglade.pack",
           "bytes": 9039012,
           "sha256": "5595e2a3839bb38bd2cd839c688bb9a13a64ed23958fda84907e03c0dc90f8d8"
         },
@@ -579,7 +579,7 @@
         "golden": "1",
         "keys": "2:13:1,3:13:0",
         "dump": "/tmp/aethyr-ch11-producer-captures/fairy-forest",
-        "index": "apps/openagents-web/realms/fairy-forest/assets/Fairy.indices",
+        "index": "apps/metaverse-web/realms/fairy-forest/assets/Fairy.indices",
         "extra": "4096"
       },
       "wasm": {
@@ -593,7 +593,7 @@
       },
       "inputs": {
         "index": {
-          "path": "apps/openagents-web/realms/fairy-forest/assets/Fairy.indices",
+          "path": "apps/metaverse-web/realms/fairy-forest/assets/Fairy.indices",
           "bytes": 4096,
           "sha256": "c89db7222126863309183fc023c7091fb18392d16a397dac76a96a022cd62cef"
         }
@@ -645,7 +645,7 @@
         "golden": "1",
         "keys": "2:13:1,3:13:0",
         "dump": "/tmp/aethyr-ch11-producer-captures/dead-gears",
-        "index": "apps/openagents-web/realms/dead-gears/assets/DeadGears.indices",
+        "index": "apps/metaverse-web/realms/dead-gears/assets/DeadGears.indices",
         "extra": "4096"
       },
       "wasm": {
@@ -659,7 +659,7 @@
       },
       "inputs": {
         "index": {
-          "path": "apps/openagents-web/realms/dead-gears/assets/DeadGears.indices",
+          "path": "apps/metaverse-web/realms/dead-gears/assets/DeadGears.indices",
           "bytes": 4096,
           "sha256": "c89db7222126863309183fc023c7091fb18392d16a397dac76a96a022cd62cef"
         }
@@ -756,7 +756,7 @@
         "golden": "1",
         "keys": "2:13:1,3:13:0",
         "facts": "/tmp/aethyr-ch11-producer-captures/orbit-league/host.facts",
-        "mesh": "apps/openagents-web/realms/orbit-league/assets/roadster.bin",
+        "mesh": "apps/metaverse-web/realms/orbit-league/assets/roadster.bin",
         "dump": "/tmp/aethyr-ch11-producer-captures/orbit-league"
       },
       "wasm": {
@@ -775,7 +775,7 @@
           "sha256": "48b798b3b44002eccdfb90a737473d519baf55ffda84744bc1e156bbc4be8a8b"
         },
         "mesh": {
-          "path": "apps/openagents-web/realms/orbit-league/assets/roadster.bin",
+          "path": "apps/metaverse-web/realms/orbit-league/assets/roadster.bin",
           "bytes": 6304920,
           "sha256": "6be9a3c06c8d5535c9ddb4833d647afe156a7b7893773fc39f7944ac612f908c"
         }
@@ -859,7 +859,7 @@
         "golden": "1",
         "keys": "2:13:1,3:13:0",
         "dump": "/tmp/aethyr-ch11-producer-captures/fixture",
-        "pack": "apps/openagents-web/realms/fixture/assets/fixture.pack",
+        "pack": "apps/metaverse-web/realms/fixture/assets/fixture.pack",
         "facts": "metaverse/native/painterly.facts"
       },
       "wasm": {
@@ -873,7 +873,7 @@
       },
       "inputs": {
         "pack": {
-          "path": "apps/openagents-web/realms/fixture/assets/fixture.pack",
+          "path": "apps/metaverse-web/realms/fixture/assets/fixture.pack",
           "bytes": 1267160,
           "sha256": "df9c027378c87383f5be40d61c764b9fb615148524388d4b310229e9b0e39ad9"
         },
@@ -1015,7 +1015,7 @@
         "golden": "1",
         "keys": "2:13:1,3:13:0",
         "dump": "/tmp/aethyr-ch11-producer-captures/drop",
-        "pack": "apps/openagents-web/realms/fixture/assets/fixture.pack",
+        "pack": "apps/metaverse-web/realms/fixture/assets/fixture.pack",
         "facts": "/tmp/aethyr-ch11-producer-captures/drop/host.facts"
       },
       "wasm": {
@@ -1029,7 +1029,7 @@
       },
       "inputs": {
         "pack": {
-          "path": "apps/openagents-web/realms/fixture/assets/fixture.pack",
+          "path": "apps/metaverse-web/realms/fixture/assets/fixture.pack",
           "bytes": 1267160,
           "sha256": "df9c027378c87383f5be40d61c764b9fb615148524388d4b310229e9b0e39ad9"
         },
@@ -1118,7 +1118,7 @@
         "golden": "1",
         "keys": "2:13:1,3:13:0",
         "dump": "/tmp/aethyr-ch11-producer-captures/built",
-        "pack": "apps/openagents-web/realms/fixture/assets/fixture.pack",
+        "pack": "apps/metaverse-web/realms/fixture/assets/fixture.pack",
         "facts": "/tmp/aethyr-ch11-producer-captures/built/host.facts"
       },
       "wasm": {
@@ -1132,7 +1132,7 @@
       },
       "inputs": {
         "pack": {
-          "path": "apps/openagents-web/realms/fixture/assets/fixture.pack",
+          "path": "apps/metaverse-web/realms/fixture/assets/fixture.pack",
           "bytes": 1267160,
           "sha256": "df9c027378c87383f5be40d61c764b9fb615148524388d4b310229e9b0e39ad9"
         },
@@ -1258,7 +1258,7 @@
         "keys": "2:13:1,3:13:0",
         "dump": "/tmp/aethyr-ch11-producer-captures/sandbox",
         "pack": "/tmp/aethyr-ch11-producer-captures/sandbox.pack",
-        "index": "apps/openagents-web/realms/haunted-house/assets/Haunt.indices",
+        "index": "apps/metaverse-web/realms/haunted-house/assets/Haunt.indices",
         "facts": "/tmp/aethyr-ch11-producer-captures/sandbox/host.facts",
         "extra": "12605"
       },
@@ -1283,7 +1283,7 @@
           "sha256": "1c069a792cff94c466351e131cca49eae3cadf617151dea7e3a8f87d9c434c0b"
         },
         "index": {
-          "path": "apps/openagents-web/realms/haunted-house/assets/Haunt.indices",
+          "path": "apps/metaverse-web/realms/haunted-house/assets/Haunt.indices",
           "bytes": 721740,
           "sha256": "4cb71e613cd5cc0c302b912782d5b643cad4d465cbab4c458b2a38044dcd0881"
         }
@@ -1343,7 +1343,7 @@
         "golden": "1",
         "keys": "2:87:1,3:87:0",
         "dump": "/tmp/aethyr-ch11-producer-captures/ice-cream-man",
-        "index": "apps/openagents-web/realms/ice-cream-man/assets/IceCream.indices",
+        "index": "apps/metaverse-web/realms/ice-cream-man/assets/IceCream.indices",
         "facts": "/tmp/aethyr-ch11-producer-captures/ice-cream-man/host.facts",
         "hash": "easy"
       },
@@ -1363,7 +1363,7 @@
           "sha256": "27425e463626750e5ea704171b571d905e640e1c015914075b598d8d466d59f6"
         },
         "index": {
-          "path": "apps/openagents-web/realms/ice-cream-man/assets/IceCream.indices",
+          "path": "apps/metaverse-web/realms/ice-cream-man/assets/IceCream.indices",
           "bytes": 4096,
           "sha256": "c89db7222126863309183fc023c7091fb18392d16a397dac76a96a022cd62cef"
         }
@@ -1431,7 +1431,7 @@
         "golden": "1",
         "keys": "2:13:1,3:13:0",
         "dump": "/tmp/aethyr-ch11-producer-captures/hecates-cemetery",
-        "index": "apps/openagents-web/realms/hecates-cemetery/assets/Villa.indices",
+        "index": "apps/metaverse-web/realms/hecates-cemetery/assets/Villa.indices",
         "extra": "4096,12605"
       },
       "wasm": {
@@ -1445,7 +1445,7 @@
       },
       "inputs": {
         "index": {
-          "path": "apps/openagents-web/realms/hecates-cemetery/assets/Villa.indices",
+          "path": "apps/metaverse-web/realms/hecates-cemetery/assets/Villa.indices",
           "bytes": 4096,
           "sha256": "c89db7222126863309183fc023c7091fb18392d16a397dac76a96a022cd62cef"
         }
@@ -1611,7 +1611,7 @@
         "golden": "1",
         "keys": "2:13:1,3:13:0",
         "dump": "/tmp/aethyr-ch11-producer-captures/garden",
-        "index": "apps/openagents-web/realms/garden/assets/Garden.indices",
+        "index": "apps/metaverse-web/realms/garden/assets/Garden.indices",
         "extra": "4096"
       },
       "wasm": {
@@ -1625,7 +1625,7 @@
       },
       "inputs": {
         "index": {
-          "path": "apps/openagents-web/realms/garden/assets/Garden.indices",
+          "path": "apps/metaverse-web/realms/garden/assets/Garden.indices",
           "bytes": 4096,
           "sha256": "c89db7222126863309183fc023c7091fb18392d16a397dac76a96a022cd62cef"
         }

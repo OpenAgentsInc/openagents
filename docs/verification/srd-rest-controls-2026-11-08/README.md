@@ -68,13 +68,13 @@ Local observed screenshots (not shipping assets):
 ```sh
 coax/bin/coax test aethyr/rules/srd/long-rest-resources-checks.coax --library
 coax/bin/coax mutate aethyr/rules/srd/long-rest-resources-checks.coax --library --unit aethyr/rules/srd/rest-control.coax --jobs 2
-coax/bin/coax test apps/openagents-web/fivelab.coax --library --only 'Experimental'
-coax/bin/coax test apps/openagents-web/fivelab.coax --library --only 'experimental combat level'
-coax/bin/coax test apps/openagents-web/fivelab.coax --library --only 'rest activity'
-coax/web/tool.sh apps/openagents-web/experimental-rest-native.coax
-coax/web/wasm.sh apps/openagents-web/fivelab.coax apps/openagents-web/fivelab-face.c apps/openagents-web/build/fivelab.wasm apps/openagents-web/everglade-step.coax aethyr/sticks.coax
+coax/bin/coax test apps/metaverse-web/fivelab.coax --library --only 'Experimental'
+coax/bin/coax test apps/metaverse-web/fivelab.coax --library --only 'experimental combat level'
+coax/bin/coax test apps/metaverse-web/fivelab.coax --library --only 'rest activity'
+coax/web/tool.sh apps/metaverse-web/experimental-rest-native.coax
+coax/web/wasm.sh apps/metaverse-web/fivelab.coax apps/metaverse-web/fivelab-face.c apps/metaverse-web/build/fivelab.wasm apps/metaverse-web/everglade-step.coax aethyr/sticks.coax
 coax/web/tool.sh tools-check
-coax/web/serve.sh apps/openagents-web --listen 127.0.0.1:8894 --static
+coax/web/serve.sh apps/metaverse-web --listen 127.0.0.1:8894 --static
 coax/web/tool.sh shot http://127.0.0.1:8894/worlds/everglade-experimental/ /tmp/srd-rest-world-controls.png 1280x900 3000
 ```
 

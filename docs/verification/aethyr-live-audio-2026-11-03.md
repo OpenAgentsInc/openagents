@@ -3,7 +3,7 @@
 Date: 2026-11-03. Machine: coderos-4080, headless and muted Chromium 152
 (`cdp.coax` launches it with `--headless=new --mute-audio`). Nothing played
 on the speakers. Check: `aethyr/tests/live-audio.coax` against the Grid page
-served from this checkout (`coax/web/build/serve apps/openagents-web --static`).
+served from this checkout (`coax/web/build/serve apps/metaverse-web --static`).
 
 ```sh
 coax/web/tool.sh aethyr/tests/live-audio.coax http://127.0.0.1:PORT/realms/the-grid/

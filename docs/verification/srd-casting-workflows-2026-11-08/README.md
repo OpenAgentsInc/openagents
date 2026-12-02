@@ -84,8 +84,8 @@ coax/bin/coax mutate aethyr/rules/srd/concentration-checks.coax --library --unit
 coax/bin/coax test aethyr/rules/srd/cast-object-checks.coax --library
 coax/bin/coax mutate aethyr/rules/srd/cast-object-checks.coax --library --unit aethyr/rules/srd/object-target.coax --jobs 2
 coax/bin/coax test aethyr/rules/srd/cast-provenance-checks.coax --library
-coax/bin/coax test --library apps/openagents-web/fivelab.coax --only '#13038'
-coax/web/wasm.sh apps/openagents-web/fivelab.coax apps/openagents-web/fivelab-face.c /tmp/lab.wasm apps/openagents-web/everglade-step.coax aethyr/sticks.coax
+coax/bin/coax test --library apps/metaverse-web/fivelab.coax --only '#13038'
+coax/web/wasm.sh apps/metaverse-web/fivelab.coax apps/metaverse-web/fivelab-face.c /tmp/lab.wasm apps/metaverse-web/everglade-step.coax aethyr/sticks.coax
 ```
 
 ## Not covered

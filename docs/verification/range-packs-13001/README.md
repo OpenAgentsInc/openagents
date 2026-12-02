@@ -32,14 +32,14 @@ Recorded 2026-11-07 in worktree `oa-stream`, based on `e25db6962f`.
   (`result.complete`). `coax/web/host.js` loads any `pack:` URL ending in
   `.vpk3` this way.
 - `aethyr/tools/page-pack.coax` writes and checks VPK3 files.
-  `apps/openagents-web/build.sh` writes `everglade2.vpk3` from the tracked
+  `apps/metaverse-web/build.sh` writes `everglade2.vpk3` from the tracked
   `everglade2.pack` (the `.vpk3` is a build product, ignored by Git).
   Everglade II and Character Studio now name the `.vpk3`.
 
 ## Measured: Everglade II, first image at 50 Mbit/s and 30 ms
 
 Apple M5 Max, Chrome 157 headless, `hardware apple metal-3`. Server:
-`coax/web/serve.sh apps/openagents-web --static --listen 127.0.0.1:9371
+`coax/web/serve.sh apps/metaverse-web --static --listen 127.0.0.1:9371
 --throttle-mbps 50 --latency-ms 30` (from #13000). Measured with
 `coax/web/tool.sh first-image URL 120000`. One observation each.
 

@@ -39,7 +39,7 @@ the same manifest, scene tree, SPIR-V and all producer inputs, with every
 recorded source fence unchanged.
 
 The actual package's source observations also match the current files for
-`apps/openagents-web/gpu/deadgears.coax`, `verse/gpu/shader.coax`,
+`apps/metaverse-web/gpu/deadgears.coax`, `verse/gpu/shader.coax`,
 `verse/gpu/wgsl.coax` and `aethyr/render/ring8.coax`, byte for byte. Their full
 hashes are in the observations. The checked-in convenience `deadgears.wgsl`
 is not used as a source identity. The nominal packet's case list, generated

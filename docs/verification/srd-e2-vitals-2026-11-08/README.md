@@ -29,7 +29,7 @@ TEMP match the authoritative creature. It passes. Tools-check/diff check pass.
 This is presentation projection; unchanged core mutation receipts are reused.
 
 ```
-coax/bin/coax test apps/openagents-web/everglade2.coax --library --only 'Everglade II health'
+coax/bin/coax test apps/metaverse-web/everglade2.coax --library --only 'Everglade II health'
 coax/bin/coax test coax/web/room/room.coax --library --only 'everglade II room executes'
 ```
 
@@ -45,5 +45,5 @@ are retained. No compiler or check-budget override was used. The temporary
 artifact name has no shipping size-budget entry, as reported in the log.
 
 ```
-coax/web/wasm.sh apps/openagents-web/everglade2.coax apps/openagents-web/everglade2-face.c /tmp/srd-e2-vitals.wasm apps/openagents-web/everglade-step.coax aethyr/sticks.coax
+coax/web/wasm.sh apps/metaverse-web/everglade2.coax apps/metaverse-web/everglade2-face.c /tmp/srd-e2-vitals.wasm apps/metaverse-web/everglade-step.coax aethyr/sticks.coax
 ```

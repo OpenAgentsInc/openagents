@@ -16,8 +16,8 @@
 //
 //   nostr/relay/build.sh /tmp/relay && /tmp/relay --listen 127.0.0.1 --port 7777 --url ws://localhost:7777
 //   OPENAGENTS_NIP_HOST_RELAY=ws://localhost:7777 CODER_HOME=/tmp/host-home coder/tui/coder.sh host --engine echo
-//   coax/web/wasm.sh apps/openagents-web/chat-web.coax apps/openagents-web/chat-web-face.c /tmp/b/chat-web.wasm
-//   COAXIAL_RUN_STEPS=250000000 coax/web/wasm.sh apps/openagents-web/machine-web.coax apps/openagents-web/machine-web-face.c \
+//   coax/web/wasm.sh apps/metaverse-web/chat-web.coax apps/metaverse-web/chat-web-face.c /tmp/b/chat-web.wasm
+//   COAXIAL_RUN_STEPS=250000000 coax/web/wasm.sh apps/metaverse-web/machine-web.coax apps/metaverse-web/machine-web-face.c \
 //     /tmp/b/machine-web.wasm metaverse/edit/computer-wire.coax coax/lib/crypto/entropy.coax
 //   CODER_HOME=/tmp/host-home BROWSER=/usr/bin/true coax/web/tool.sh computer-flow ws://localhost:7777 /tmp/b [SHOTS_DIR]
 //

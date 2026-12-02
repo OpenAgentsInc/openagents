@@ -69,7 +69,7 @@ agent read `openagents help film`, then ran its complete example unchanged:
 
 ```sh
 # Server kept running separately, exactly as the help page specifies:
-coax/web/serve.sh apps/openagents-web --static --listen 127.0.0.1:9377
+coax/web/serve.sh apps/metaverse-web --static --listen 127.0.0.1:9377
 
 openagents labs clip http://127.0.0.1:9377/worlds/everglade2 /tmp/help-film.mp4 --size 640x360 --seconds 1 --fps 24 --frames /tmp/help-film-frames --fresh
 ```

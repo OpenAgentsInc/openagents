@@ -1,7 +1,7 @@
 // Execute the unchanged production VS against fenced original resources, then
 // observe every returned component through flat varyings. The synthetic probe
 // entry differs from the production entry, so optimization context is explicit.
-#load "../../apps/openagents-web/gpu/deadgears.coax";
+#load "../../apps/metaverse-web/gpu/deadgears.coax";
 DeadgearsVSProbe :: struct {pos:V4;recorded_clip:V4 #flat;world:V3 #flat;normal:V3 #flat;tint:V3 #flat;glow:f32 #flat;}
 #test "DeadGears VS probe transports the production box result without changing resources" {
  u:[684]f32;u[8]=1;u[13]=1;u[18]=1;u[23]=1;

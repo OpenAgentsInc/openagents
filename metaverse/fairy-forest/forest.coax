@@ -1,7 +1,7 @@
 // Fairy Forest's park (metaverse/fairy-forest/README.md): its layout in metres,
 // the paths, the stream's course, the glades, the faded flower patches, the
 // creatures and their troubles, and the fade: colour comes back in circles
-// that spread out from what you bloom. The page (apps/openagents-web/fairy.coax)
+// that spread out from what you bloom. The page (apps/metaverse-web/fairy.coax)
 // loads this file, draws it and runs it; fairy.wgsl reads the circles (Bloom)
 // to drain or restore colour.
 //
@@ -18,7 +18,7 @@
 // Bloom its patches and it is happy again, and one of the heart tree's five
 // roots wakes. All five, and the heart tree blooms: the ending. The park
 // stays open after it.
-//   coax/bin/coax test apps/openagents-web/fairy.coax   (this file's checks run with the page's)
+//   coax/bin/coax test apps/metaverse-web/fairy.coax   (this file's checks run with the page's)
 #load "../../coax/lib/bounded.coax";   // the blooms
 
 // The ground: a rectangle 80 cells of 3 m west to east and 354 south to

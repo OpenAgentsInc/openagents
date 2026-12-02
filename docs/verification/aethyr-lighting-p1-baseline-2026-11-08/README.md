@@ -16,7 +16,7 @@ coax/web/tool.sh coax/web/lighting-baseline.coax OUT \
 
 `--build` rebuilds only the units the pages use (host modules, the
 everglade2 page pack, and the everglade2 and fivelab wasm), each through
-`~/.openagents/build-slots/heavy.sh`. The tool serves `apps/openagents-web`
+`~/.openagents/build-slots/heavy.sh`. The tool serves `apps/metaverse-web`
 on 127.0.0.1:8977 (`--serve PORT` or `--base URL` to change), runs one muted
 headless Chrome, writes captures, `probes.tsv`, `run.tsv`, `contact-sheet.jpg`
 and `compare.tsv` to `OUT`, and exits non-zero when anything leaves its bounds.
