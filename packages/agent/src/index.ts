@@ -38,6 +38,25 @@ export {
   type PsionicTurnTelemetry
 } from "./psionicProviderPlugin.ts"
 export {
+  createSubqProviderPlugin,
+  DEFAULT_SUBQ_BASE_URL,
+  DEFAULT_SUBQ_MODEL_ID,
+  isOpaqueSubqReasoningToken,
+  isSubqModelId,
+  normalizeSubqRequestBody,
+  resolveSubqBaseUrl,
+  resolveSubqChatCompletionsUrl,
+  resolveSubqModelId,
+  resolveSubqModelsUrl,
+  SUBQ_CONTEXT_TOKENS,
+  SUBQ_MODELS,
+  SUBQ_OUTPUT_TOKENS,
+  SUBQ_PROVIDER_ID,
+  SUBQ_SAVANT_14_MODEL_ID,
+  type SubqProviderModelSpec,
+  type SubqProviderPluginOptions
+} from "./subqProviderPlugin.ts"
+export {
   createConvexSyncPlugin,
   type ConvexSyncPluginOptions,
   type ConvexTurnProjection

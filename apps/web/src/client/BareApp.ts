@@ -1789,8 +1789,23 @@ const LOCAL_MODEL_TEXT_ONLY_TOOLTIP =
 const ERGO_MODEL_TEXT_ONLY_TOOLTIP =
   "Amazon Ergo 1.1T is text-only. Switch to Gemini 4 Neon to attach images."
 const ERGO_MODEL_ID = "psionic/ergo-1.1t"
+const SUBQ_MODEL_ID = "subq/subq-savant-latest"
 const DEFAULT_ERGO_URL_PLACEHOLDER = "http://127.0.0.1:8091/v1"
 const BARE_MSG_STATS_STORAGE_KEY = "oa.bare.msgStats.v1"
+
+const isSubqModel = (modelId: string): boolean => {
+  const lower = modelId.trim().toLowerCase()
+  return (
+    lower === "subq" ||
+    lower === "savant" ||
+    lower === "oa:savant" ||
+    lower === "subq-savant" ||
+    lower === "subq-savant-latest" ||
+    lower === "subq-savant-1.4" ||
+    lower.startsWith("subq/") ||
+    lower.startsWith("subq-savant-")
+  )
+}
 
 const isPsionicErgoModel = (modelId: string): boolean => {
   const lower = modelId.trim().toLowerCase()
@@ -1819,9 +1834,13 @@ const isLocalPsionicModel = (modelId: string): boolean => {
 const isAnyPsionicModel = (modelId: string): boolean =>
   isLocalPsionicModel(modelId) || isPsionicErgoModel(modelId)
 
+const isCloudAuthBypassModel = (modelId: string): boolean =>
+  isAnyPsionicModel(modelId) || isSubqModel(modelId)
+
 const formatBareModelDisplayName = (rawModel: string | undefined): string | undefined => {
   const clean = rawModel?.trim() ?? ""
   if (clean.length === 0) return undefined
+  if (isSubqModel(clean)) return "SubQ Savant"
   if (isPsionicErgoModel(clean)) return "Ergo 1.1T"
   if (isLocalPsionicModel(clean)) return "Inkling 2 Mini"
   const lower = clean.toLowerCase()
@@ -1893,11 +1912,13 @@ export const formatBareMessageMetricsText = (msg: BareMessage): string | undefin
   const rawModel = stats?.model || msg.model
   const modelLabel = formatBareModelDisplayName(rawModel)
   const providerLabel =
-    rawModel && isPsionicErgoModel(rawModel)
-      ? "Psionic"
-      : rawModel && isLocalPsionicModel(rawModel)
-        ? "Psionic Local"
-        : undefined
+    rawModel && isSubqModel(rawModel)
+      ? "SubQ"
+      : rawModel && isPsionicErgoModel(rawModel)
+        ? "Psionic"
+        : rawModel && isLocalPsionicModel(rawModel)
+          ? "Psionic Local"
+          : undefined
 
   if (!stats) return undefined
 
@@ -1986,6 +2007,36 @@ const parseErgoEndpointStatus = (raw: unknown): BareErgoEndpointStatus | null =>
     latencyMs: numOrNull(r["latencyMs"]),
     error: strOrNull(r["error"]),
     hasApiKey: asBool(r["hasApiKey"]),
+    checkedAtMs: asNumber(r["checkedAtMs"], 0)
+  }
+}
+
+const BareSubqEndpointStatus = Schema.Struct({
+  baseUrl: Schema.String,
+  configured: Schema.Boolean,
+  reachable: Schema.Boolean,
+  model: Schema.String,
+  latencyMs: Schema.NullOr(Schema.Number),
+  error: Schema.NullOr(Schema.String),
+  checkedAtMs: Schema.Number
+})
+type BareSubqEndpointStatus = typeof BareSubqEndpointStatus.Type
+
+const parseSubqEndpointStatus = (raw: unknown): BareSubqEndpointStatus | null => {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
+  const r = raw as Record<string, unknown>
+  if (typeof r["configured"] !== "boolean" && typeof r["baseUrl"] !== "string") return null
+  const strOrNull = (v: unknown): string | null =>
+    typeof v === "string" && v.trim().length > 0 ? v.trim() : null
+  const numOrNull = (v: unknown): number | null =>
+    typeof v === "number" && Number.isFinite(v) ? v : null
+  return {
+    baseUrl: asString(r["baseUrl"], "https://api.subq.ai/v1").trim() || "https://api.subq.ai/v1",
+    configured: asBool(r["configured"]),
+    reachable: asBool(r["reachable"]),
+    model: asString(r["model"], "subq-savant-latest").trim() || "subq-savant-latest",
+    latencyMs: numOrNull(r["latencyMs"]),
+    error: strOrNull(r["error"]),
     checkedAtMs: asNumber(r["checkedAtMs"], 0)
   }
 }
@@ -2429,7 +2480,8 @@ const DEFAULT_BARE_MODELS: ReadonlyArray<BareModelOption> = [
 const syncAvailableModelsWithLocalSnapshot = (
   models: ReadonlyArray<BareModelOption>,
   lm: BareLocalModelSnapshot | null,
-  ergoStatus?: BareErgoEndpointStatus | null
+  ergoStatus?: BareErgoEndpointStatus | null,
+  subqStatus?: BareSubqEndpointStatus | null
 ): Array<BareModelOption> => {
   const base = models.length > 0 ? [...models] : [...DEFAULT_BARE_MODELS]
   if (lm !== null) {
@@ -2471,6 +2523,22 @@ const syncAvailableModelsWithLocalSnapshot = (
       base.push(ergoEntry)
     }
   }
+  if (subqStatus !== undefined && subqStatus !== null) {
+    const subqEntry: BareModelOption = {
+      id: SUBQ_MODEL_ID,
+      name: "SubQ Savant",
+      contextLimit: 4_000_000,
+      outputLimit: 128_000,
+      local: false,
+      ready: subqStatus.configured
+    }
+    const existingSubqIdx = base.findIndex((m) => isSubqModel(m.id))
+    if (existingSubqIdx >= 0) {
+      base[existingSubqIdx] = { ...base[existingSubqIdx]!, ...subqEntry }
+    } else {
+      base.push(subqEntry)
+    }
+  }
   return base
 }
 
@@ -2478,15 +2546,50 @@ const buildBareModelPickerOptions = (model: BareModel): Array<ModelPickerOption>
   const source = syncAvailableModelsWithLocalSnapshot(
     model.availableModels.length > 0 ? model.availableModels : DEFAULT_BARE_MODELS,
     model.localModel,
-    model.ergoStatus
+    model.ergoStatus,
+    model.subqStatus
   )
   const lm = model.localModel
   const ergo = model.ergoStatus
+  const subq = model.subqStatus
   const activeVariant = lm
     ? lm.variants.find((v) => v.id === lm.activeVariantId) ?? lm.variants[0] ?? null
     : null
 
   return source.map((m): ModelPickerOption => {
+    if (isSubqModel(m.id)) {
+      const configured = Boolean(subq?.configured ?? m.ready)
+      const reachable = Boolean(subq?.reachable)
+      const statusBadge = reachable
+        ? "Connected"
+        : configured
+          ? "API Key Set"
+          : "Add API Key"
+      const statusTone: ModelPickerOption["statusTone"] = reachable
+        ? "success"
+        : configured
+          ? "info"
+          : "warning"
+      return {
+        id: m.id,
+        name: m.name || "SubQ Savant",
+        providerId: "subq",
+        providerName: "SubQ",
+        contextLimit: m.contextLimit ?? 4_000_000,
+        outputLimit: m.outputLimit ?? 128_000,
+        local: false,
+        ready: configured,
+        supported: true,
+        costBadge: "BYOK",
+        statusBadge,
+        statusTone,
+        detailNote: "4M context · SubQ API (BYOK)",
+        supportsImages: true,
+        supportsTools: true,
+        supportsReasoning: true,
+        searchTokens: ["subq", "savant", "4m", "byok", "openai-compatible"]
+      }
+    }
     if (isPsionicErgoModel(m.id)) {
       const reachable = Boolean(ergo?.reachable ?? m.ready)
       const configured = Boolean(ergo?.configured)
@@ -2751,6 +2854,22 @@ export const BareMsg = UiSchema.TaggedEnum({
     error: Schema.NullOr(Schema.String)
   },
   RequestedOpenErgoSettings: {},
+  SubqStatusReceived: {
+    status: BareSubqEndpointStatus,
+    models: Schema.optional(Schema.Array(BareModelOption))
+  },
+  SubqApiKeyDraftChanged: { value: Schema.String },
+  SubqClickedSaveAndTest: {},
+  SubqClickedClearKey: {},
+  SubqClickedTest: {},
+  SubqActionSettled: {
+    ok: Schema.Boolean,
+    status: Schema.NullOr(BareSubqEndpointStatus),
+    models: Schema.optional(Schema.Array(BareModelOption)),
+    error: Schema.NullOr(Schema.String),
+    clearDraft: Schema.optional(Schema.Boolean)
+  },
+  RequestedOpenSubqSettings: {},
   RequestedLogout: {},
   InsertedMentionText: { text: Schema.String },
 
@@ -3166,6 +3285,91 @@ const probeErgoEndpointCmd = Command.make("openagents/ProbeErgoEndpoint", {}, ()
       })
     } catch (err) {
       return BareMsg.ErgoActionSettled({
+        ok: false,
+        status: null,
+        error: err instanceof Error ? err.message : String(err)
+      })
+    }
+  })
+)
+
+const saveSubqConfigCmd = Command.make(
+  "openagents/SaveSubqConfig",
+  {
+    args: {
+      apiKey: Schema.String
+    }
+  },
+  ({ apiKey }) =>
+    Effect.promise<BareMsg>(async () => {
+      const bridge = getBareIdeBridge()
+      if (!bridge?.invokeIde) {
+        return BareMsg.SubqActionSettled({
+          ok: false,
+          status: null,
+          error: "Electron desktop bridge is not available."
+        })
+      }
+      try {
+        const res = await bridge.invokeIde<Record<string, unknown>>("subqSetConfig", {
+          apiKey
+        })
+        const status = parseSubqEndpointStatus(res?.["subqStatus"])
+        const rawModels = Array.isArray(res?.["models"]) ? res["models"] : []
+        const models: Array<BareModelOption> = []
+        for (const item of rawModels) {
+          if (typeof item === "object" && item !== null && !Array.isArray(item)) {
+            const m = item as Record<string, unknown>
+            const id = asString(m["id"]).trim()
+            if (id.length > 0) {
+              models.push({
+                id,
+                name: asString(m["name"], id),
+                ...(typeof m["contextLimit"] === "number" ? { contextLimit: m["contextLimit"] } : {}),
+                ...(typeof m["outputLimit"] === "number" ? { outputLimit: m["outputLimit"] } : {}),
+                ...(typeof m["local"] === "boolean" ? { local: m["local"] } : {}),
+                ...(typeof m["ready"] === "boolean" ? { ready: m["ready"] } : {})
+              })
+            }
+          }
+        }
+        return BareMsg.SubqActionSettled({
+          ok: res?.["ok"] !== false,
+          status,
+          ...(models.length > 0 ? { models } : {}),
+          error: status?.error ?? null,
+          clearDraft: true
+        })
+      } catch (err) {
+        return BareMsg.SubqActionSettled({
+          ok: false,
+          status: null,
+          error: err instanceof Error ? err.message : String(err)
+        })
+      }
+    })
+)
+
+const probeSubqEndpointCmd = Command.make("openagents/ProbeSubqEndpoint", {}, () =>
+  Effect.promise<BareMsg>(async () => {
+    const bridge = getBareIdeBridge()
+    if (!bridge?.invokeIde) {
+      return BareMsg.SubqActionSettled({
+        ok: false,
+        status: null,
+        error: "Electron desktop bridge is not available."
+      })
+    }
+    try {
+      const res = await bridge.invokeIde<Record<string, unknown>>("subqGetStatus")
+      const status = parseSubqEndpointStatus(res?.["subqStatus"])
+      return BareMsg.SubqActionSettled({
+        ok: res?.["ok"] !== false,
+        status,
+        error: status?.error ?? null
+      })
+    } catch (err) {
+      return BareMsg.SubqActionSettled({
         ok: false,
         status: null,
         error: err instanceof Error ? err.message : String(err)
@@ -4986,6 +5190,12 @@ const bareLocalModelSubscription = Subscription.make(
                 Queue.offerUnsafe(queue, BareMsg.ErgoStatusReceived({ status: parsedErgo }))
               }
             }
+            if (ev["kind"] === "subq_status") {
+              const parsedSubq = parseSubqEndpointStatus(ev["subqStatus"])
+              if (parsedSubq) {
+                Queue.offerUnsafe(queue, BareMsg.SubqStatusReceived({ status: parsedSubq }))
+              }
+            }
           })
           return () => {
             disposed = true
@@ -5013,6 +5223,10 @@ const bareLocalModelSubscription = Subscription.make(
               const parsedErgo = parseErgoEndpointStatus(ideRes?.["ergoStatus"])
               if (parsedErgo) {
                 Queue.offerUnsafe(queue, BareMsg.ErgoStatusReceived({ status: parsedErgo }))
+              }
+              const parsedSubq = parseSubqEndpointStatus(ideRes?.["subqStatus"])
+              if (parsedSubq) {
+                Queue.offerUnsafe(queue, BareMsg.SubqStatusReceived({ status: parsedSubq }))
               }
             } catch {
               // Ignore probe errors; live events or manual settings refresh will populate state.
@@ -5193,6 +5407,10 @@ export const BareModel = Schema.Struct({
   ergoApiKeyDraft: Schema.String,
   ergoActionBusy: Schema.Boolean,
   ergoError: Schema.NullOr(Schema.String),
+  subqStatus: Schema.NullOr(BareSubqEndpointStatus),
+  subqApiKeyDraft: Schema.String,
+  subqActionBusy: Schema.Boolean,
+  subqError: Schema.NullOr(Schema.String),
   draft: Schema.String,
   attachments: Schema.Array(ImageAttachment),
   processingImages: Schema.Boolean,
@@ -9200,23 +9418,28 @@ const renderBareSettingsPane = (
   const isLocalOnly = model.authState === "local_only"
   const activeModelIsLocal = isLocalPsionicModel(model.selectedModel)
   const activeModelIsErgo = isPsionicErgoModel(model.selectedModel)
+  const activeModelIsSubq = isSubqModel(model.selectedModel)
   const activeModelIsPsionic = activeModelIsLocal || activeModelIsErgo
+  const activeModelBypassesCloudCredits = activeModelIsPsionic || activeModelIsSubq
   const showLocalModelsCard = isElectronLocalModelHost() && model.localModel !== null
   const showErgoServerCard = isElectronLocalModelHost()
+  const showSubqCard = isElectronLocalModelHost()
   const credits = model.credits
   const balanceText =
-    activeModelIsPsionic || isLocalOnly
+    activeModelBypassesCloudCredits || isLocalOnly
       ? !isLocalOnly && credits.loaded && credits.balanceUsdMicros > 0
-        ? `${formatUsdCredits(credits.balanceUsdMicros)} · $0.00 (${activeModelIsErgo ? "Ergo" : "Local"})`
-        : activeModelIsErgo
-          ? "$0.00 (Ergo)"
-          : "$0.00 (Local)"
+        ? `${formatUsdCredits(credits.balanceUsdMicros)} · ${activeModelIsSubq ? "BYOK (SubQ)" : `$0.00 (${activeModelIsErgo ? "Ergo" : "Local"})`}`
+        : activeModelIsSubq
+          ? "BYOK (SubQ)"
+          : activeModelIsErgo
+            ? "$0.00 (Ergo)"
+            : "$0.00 (Local)"
       : credits.loaded
         ? formatUsdCredits(credits.balanceUsdMicros)
         : "—"
   const canClaim =
     !isLocalOnly &&
-    !activeModelIsPsionic &&
+    !activeModelBypassesCloudCredits &&
     credits.loaded &&
     !credits.starterClaimed &&
     !credits.starterCapReached &&
@@ -9226,19 +9449,21 @@ const renderBareSettingsPane = (
       ? formatCreditExpiryRemaining(credits.nearestExpiryMs)
       : null
   const creditsDescription =
-    activeModelIsErgo
-      ? "Amazon Ergo 1.1T runs on your configured Psionic GPU/TPU server at $0.00 OpenAgents cloud credit cost."
-      : activeModelIsLocal || isLocalOnly
-        ? "Local Inkling 2 Mini runs on your GPU at $0.00 per turn. Cloud credits apply only to OpenAgents Cloud models."
-      : !credits.loaded
-        ? "Live USD credit balance will appear once synced."
-        : credits.balanceUsdMicros > 0
-          ? expiryHint
-            ? `Available for cloud & desktop inference · ${expiryHint}`
-            : "Available for cloud & desktop inference."
-          : canClaim
-            ? `Connect GitHub to claim $${STARTER_CREDIT_DOLLARS} in starter credits.`
-            : "No USD credits currently remaining on this account."
+    activeModelIsSubq
+      ? "SubQ Savant uses your own SubQ API key directly (https://api.subq.ai/v1) and does not consume OpenAgents cloud credits."
+      : activeModelIsErgo
+        ? "Amazon Ergo 1.1T runs on your configured Psionic GPU/TPU server at $0.00 OpenAgents cloud credit cost."
+        : activeModelIsLocal || isLocalOnly
+          ? "Local Inkling 2 Mini runs on your GPU at $0.00 per turn. Cloud credits apply only to OpenAgents Cloud models."
+        : !credits.loaded
+          ? "Live USD credit balance will appear once synced."
+          : credits.balanceUsdMicros > 0
+            ? expiryHint
+              ? `Available for cloud & desktop inference · ${expiryHint}`
+              : "Available for cloud & desktop inference."
+            : canClaim
+              ? `Connect GitHub to claim $${STARTER_CREDIT_DOLLARS} in starter credits.`
+              : "No USD credits currently remaining on this account."
 
   const modelItems = (model.availableModels.length > 0
     ? model.availableModels
@@ -9471,6 +9696,117 @@ const renderBareSettingsPane = (
                         ? h.div
                             .class("text-xs text-danger")
                             .attrs({ "data-testid": "bare-ergo-error" })
+                            .children(errLine)
+                        : null
+                    )
+                  )
+              })()
+            : null,
+
+          // 3b-iii. SubQ Savant (4M Context · BYOK) — Electron-only
+          showSubqCard
+            ? (() => {
+                const sq = model.subqStatus
+                const statusBadge: {
+                  readonly label: string
+                  readonly color: "secondary" | "success" | "warning" | "danger" | "info"
+                } = model.subqActionBusy
+                  ? { label: "Checking…", color: "info" }
+                  : sq?.reachable
+                    ? { label: "Connected", color: "success" }
+                    : sq?.configured
+                      ? { label: "API Key Set", color: "info" }
+                      : { label: "Not configured", color: "secondary" }
+                const metaParts: Array<string> = []
+                if (sq?.reachable) {
+                  metaParts.push(sq.model)
+                  metaParts.push("4M ctx")
+                  if (sq.latencyMs !== null) metaParts.push(`${sq.latencyMs}ms`)
+                }
+                const errLine = model.subqError ?? sq?.error ?? null
+                return h.section
+                  .key("bare-settings-subq")
+                  .class("oa-bare-local-card")
+                  .attrs({ "data-testid": "bare-settings-subq" })
+                  .children(
+                    h.div.class("oa-bare-local-header").children(
+                      h.div.class("flex flex-col gap-0.5 min-w-0").children(
+                        h.div.class("flex items-center gap-2").children(
+                          h.h3
+                            .class("text-sm font-semibold text-primary")
+                            .children("SubQ Savant (4M Context · BYOK)"),
+                          Badge(h, {
+                            color: statusBadge.color,
+                            variant: "soft",
+                            size: "sm",
+                            pill: true,
+                            attrs: { "data-testid": "bare-subq-status-badge" },
+                            children: statusBadge.label
+                          })
+                        ),
+                        h.p
+                          .class("text-xs text-secondary")
+                          .children(
+                            "Connect OpenAgents Desktop directly to SubQ Savant (https://api.subq.ai/v1) using your SubQ API key."
+                          )
+                      )
+                    ),
+                    h.div.class("flex flex-col gap-2 pt-1").children(
+                      h.div.class("flex items-center gap-2").children(
+                        h.div.class("flex-1 min-w-0").children(
+                          Input(h, {
+                            value: model.subqApiKeyDraft,
+                            placeholder: sq?.configured
+                              ? "SubQ API key saved (enter new key to replace)"
+                              : "Enter SubQ API key (sk-proj-...)",
+                            type: "password",
+                            size: "sm",
+                            variant: "outline",
+                            ariaLabel: "SubQ API key",
+                            testId: "bare-subq-apikey-input",
+                            onInput: (value) => BareMsg.SubqApiKeyDraftChanged({ value })
+                          })
+                        ),
+                        Button(h, {
+                          color: "primary",
+                          variant: "solid",
+                          size: "sm",
+                          disabled: model.subqActionBusy || model.subqApiKeyDraft.trim().length === 0,
+                          attrs: { "data-testid": "bare-subq-save-btn" },
+                          onClick: BareMsg.SubqClickedSaveAndTest(),
+                          children: model.subqActionBusy ? "Testing…" : "Save & Test"
+                        }),
+                        Button(h, {
+                          color: "secondary",
+                          variant: "outline",
+                          size: "sm",
+                          disabled: model.subqActionBusy || !sq?.configured,
+                          attrs: { "data-testid": "bare-subq-test-btn" },
+                          onClick: BareMsg.SubqClickedTest(),
+                          children: "Test"
+                        }),
+                        sq?.configured
+                          ? Button(h, {
+                              color: "secondary",
+                              variant: "ghost",
+                              size: "sm",
+                              disabled: model.subqActionBusy,
+                              attrs: { "data-testid": "bare-subq-clear-btn" },
+                              onClick: BareMsg.SubqClickedClearKey(),
+                              children: "Clear"
+                            })
+                          : null
+                      ),
+                      metaParts.length > 0
+                        ? h.div
+                            .class("text-xs text-secondary")
+                            .attrs({ "data-testid": "bare-subq-meta" })
+                            .children(`Ready: ${metaParts.join(" · ")}`)
+                        : null,
+                      errLine
+                        ? h.div
+                            .class("text-xs text-danger")
+                            .attrs({ "data-testid": "bare-subq-error" })
                             .children(errLine)
                         : null
                     )
@@ -10689,6 +11025,10 @@ export const BareApp = Html.component({
       ergoApiKeyDraft: "",
       ergoActionBusy: false,
       ergoError: null,
+      subqStatus: null,
+      subqApiKeyDraft: "",
+      subqActionBusy: false,
+      subqError: null,
       draft: "",
       attachments: [],
       processingImages: false,
@@ -11568,7 +11908,7 @@ export const BareApp = Html.component({
       }
       // In signed-out Local Mode, never silently black-hole a prompt sent to a cloud model.
       // Keep the user's draft intact so the inline sign-in / switch-to-local banner handles it cleanly.
-      if ($.model.authState === "local_only" && !isAnyPsionicModel($.model.selectedModel)) {
+      if ($.model.authState === "local_only" && !isCloudAuthBypassModel($.model.selectedModel)) {
         return $.model
       }
       const workerPrompt =
@@ -12266,6 +12606,7 @@ export const BareApp = Html.component({
       writeStoredModelIds(MODEL_PICKER_RECENT_STORAGE_KEY, nextRecent)
       const selectingLocal = isLocalPsionicModel(next)
       const selectingErgo = isPsionicErgoModel(next)
+      const selectingSubq = isSubqModel(next)
       const selectingPsionic = selectingLocal || selectingErgo
       const lm = $.model.localModel
       const activeVariant = lm
@@ -12300,6 +12641,9 @@ export const BareApp = Html.component({
       })
       if (selectingErgo && isElectronLocalModelHost() && !$.model.ergoActionBusy) {
         return tr.run(probeErgoEndpointCmd.make())
+      }
+      if (selectingSubq && isElectronLocalModelHost() && !$.model.subqActionBusy) {
+        return tr.run(probeSubqEndpointCmd.make())
       }
       return tr
     },
@@ -12370,9 +12714,9 @@ export const BareApp = Html.component({
     IdePreferencesSynced: ($, msg) => {
       const keepLocalModel =
         $.model.authState === "local_only" &&
-        isAnyPsionicModel($.model.selectedModel) &&
+        isCloudAuthBypassModel($.model.selectedModel) &&
         msg.selectedModel.length > 0 &&
-        !isAnyPsionicModel(msg.selectedModel)
+        !isCloudAuthBypassModel(msg.selectedModel)
       return $.evolve({
         selectedModel: keepLocalModel
           ? $.model.selectedModel
@@ -12383,7 +12727,8 @@ export const BareApp = Html.component({
               availableModels: syncAvailableModelsWithLocalSnapshot(
                 msg.models,
                 $.model.localModel,
-                $.model.ergoStatus
+                $.model.ergoStatus,
+                $.model.subqStatus
               )
             }
           : {})
@@ -12398,7 +12743,8 @@ export const BareApp = Html.component({
         availableModels: syncAvailableModelsWithLocalSnapshot(
           models && models.length > 0 ? models : $.model.availableModels,
           $.model.localModel,
-          status
+          status,
+          $.model.subqStatus
         )
       }),
 
@@ -12446,7 +12792,8 @@ export const BareApp = Html.component({
               availableModels: syncAvailableModelsWithLocalSnapshot(
                 models && models.length > 0 ? models : $.model.availableModels,
                 $.model.localModel,
-                status
+                status,
+                $.model.subqStatus
               )
             }
           : {})
@@ -12456,6 +12803,78 @@ export const BareApp = Html.component({
       if (typeof document !== "undefined") {
         queueMicrotask(() => {
           const el = document.querySelector<HTMLElement>('[data-testid="bare-settings-ergo-server"]')
+          if (el && typeof el.scrollIntoView === "function") {
+            el.scrollIntoView({ behavior: "smooth", block: "nearest" })
+          }
+        })
+      }
+      return $.evolve({
+        settingsOpen: true,
+        modelPickerOpen: false
+      })
+    },
+
+    SubqStatusReceived: ($, { status, models }) =>
+      $.evolve({
+        subqStatus: status,
+        subqError: status.error,
+        availableModels: syncAvailableModelsWithLocalSnapshot(
+          models && models.length > 0 ? models : $.model.availableModels,
+          $.model.localModel,
+          $.model.ergoStatus,
+          status
+        )
+      }),
+
+    SubqApiKeyDraftChanged: ($, { value }) =>
+      $.evolve({
+        subqApiKeyDraft: value,
+        subqError: null
+      }),
+
+    SubqClickedSaveAndTest: ($) => {
+      const trimmed = $.model.subqApiKeyDraft.trim()
+      if (trimmed.length === 0) return $.model
+      return $.evolve({
+        subqActionBusy: true,
+        subqError: null
+      }).run(saveSubqConfigCmd.make({ apiKey: trimmed }))
+    },
+
+    SubqClickedClearKey: ($) =>
+      $.evolve({
+        subqActionBusy: true,
+        subqError: null
+      }).run(saveSubqConfigCmd.make({ apiKey: "" })),
+
+    SubqClickedTest: ($) =>
+      $.evolve({
+        subqActionBusy: true,
+        subqError: null
+      }).run(probeSubqEndpointCmd.make()),
+
+    SubqActionSettled: ($, { status, models, error, clearDraft }) =>
+      $.evolve({
+        subqActionBusy: false,
+        subqError: error,
+        ...(clearDraft ? { subqApiKeyDraft: "" } : {}),
+        ...(status !== null
+          ? {
+              subqStatus: status,
+              availableModels: syncAvailableModelsWithLocalSnapshot(
+                models && models.length > 0 ? models : $.model.availableModels,
+                $.model.localModel,
+                $.model.ergoStatus,
+                status
+              )
+            }
+          : {})
+      }),
+
+    RequestedOpenSubqSettings: ($) => {
+      if (typeof document !== "undefined") {
+        queueMicrotask(() => {
+          const el = document.querySelector<HTMLElement>('[data-testid="bare-settings-subq"]')
           if (el && typeof el.scrollIntoView === "function") {
             el.scrollIntoView({ behavior: "smooth", block: "nearest" })
           }
@@ -13917,7 +14336,8 @@ export const BareApp = Html.component({
         availableModels: syncAvailableModelsWithLocalSnapshot(
           $.model.availableModels,
           snapshot,
-          $.model.ergoStatus
+          $.model.ergoStatus,
+          $.model.subqStatus
         ),
         ...(activeVar?.installed ? { localModelHighlight: false } : {})
       })
@@ -13936,7 +14356,8 @@ export const BareApp = Html.component({
               availableModels: syncAvailableModelsWithLocalSnapshot(
                 $.model.availableModels,
                 snapshot,
-                $.model.ergoStatus
+                $.model.ergoStatus,
+                $.model.subqStatus
               )
             }
           : {}),
@@ -14201,11 +14622,13 @@ export const BareApp = Html.component({
     const isLocalOnly = model.authState === "local_only"
     const activeModelIsLocal = isLocalPsionicModel(model.selectedModel)
     const activeModelIsErgo = isPsionicErgoModel(model.selectedModel)
+    const activeModelIsSubq = isSubqModel(model.selectedModel)
     const activeModelIsPsionic = activeModelIsLocal || activeModelIsErgo
+    const activeModelBypassesCloudCredits = activeModelIsPsionic || activeModelIsSubq
     const shouldShowClaimGate =
       !isLocalOnly &&
       (model.creditsClaimModalOpen ||
-        (!activeModelIsPsionic &&
+        (!activeModelBypassesCloudCredits &&
           model.credits.loaded &&
           !model.credits.starterClaimed &&
           !model.credits.starterCapReached &&
@@ -14220,19 +14643,23 @@ export const BareApp = Html.component({
       ? "Local Mode"
       : model.authLabel.trim() || model.authEmail.trim() || "Account"
     const accountEmail = isLocalOnly
-      ? activeModelIsErgo
-        ? "Psionic · Amazon Ergo 1.1T ($0.00)"
-        : "Offline · Inkling 2 Mini ($0.00)"
+      ? activeModelIsSubq
+        ? "SubQ Savant · 4M Context (BYOK)"
+        : activeModelIsErgo
+          ? "Psionic · Amazon Ergo 1.1T ($0.00)"
+          : "Offline · Inkling 2 Mini ($0.00)"
       : model.authEmail.trim() || null
     const accountInitials = isLocalOnly ? "LO" : getBareAccountInitials(accountLabel)
     const sidebarCreditsBadge =
-      activeModelIsErgo
-        ? "$0.00 (Ergo)"
-        : activeModelIsLocal || isLocalOnly
-          ? "$0.00 (Local)"
-          : model.credits.loaded
-            ? formatUsdCredits(model.credits.balanceUsdMicros)
-            : null
+      activeModelIsSubq
+        ? "BYOK (SubQ)"
+        : activeModelIsErgo
+          ? "$0.00 (Ergo)"
+          : activeModelIsLocal || isLocalOnly
+            ? "$0.00 (Local)"
+            : model.credits.loaded
+              ? formatUsdCredits(model.credits.balanceUsdMicros)
+              : null
 
     const hasMessages = model.messages.length > 0
     const isLoadingConv = model.loadingConversationId.length > 0
@@ -14250,7 +14677,7 @@ export const BareApp = Html.component({
       !isLoadingConv &&
       !Boolean(localActiveVariant?.installed)
     const isBusy = model.submitting || model.streaming
-    const localCloudBlocked = isLocalOnly && !activeModelIsPsionic
+    const localCloudBlocked = isLocalOnly && !activeModelBypassesCloudCredits
     const canSubmit =
       !isBusy &&
       !isLoadingConv &&
@@ -15238,6 +15665,52 @@ export const BareApp = Html.component({
                                     attrs: { "data-testid": "bare-ergo-retry-btn" },
                                     onClick: BareMsg.ErgoClickedTest(),
                                     children: model.ergoActionBusy ? "Checking…" : "Retry"
+                                  })
+                                : null
+                            )
+                          )
+                      }
+                      return null
+                    }
+                    if (activeModelIsSubq && isElectronLocalModelHost()) {
+                      const sq = model.subqStatus
+                      if (!sq || !sq.configured || (sq.error && !sq.reachable)) {
+                        const titleText =
+                          sq && sq.configured
+                            ? `SubQ Savant check failed (${sq.error ?? "unreachable"}).`
+                            : "Add your SubQ API key in Settings to chat with SubQ Savant (4M context)."
+                        return h.div
+                          .key("bare-subq-setup-banner")
+                          .class("oa-bare-local-composer-banner")
+                          .attrs({
+                            role: "status",
+                            "data-testid": "bare-subq-setup-banner"
+                          })
+                          .children(
+                            h.div.class("oa-bare-local-composer-banner-copy").children(
+                              h.div.class("oa-bare-local-composer-banner-title").children(
+                                Icon(h, { name: "key", size: 13 }),
+                                h.span(titleText)
+                              )
+                            ),
+                            h.div.class("oa-bare-local-composer-banner-actions").children(
+                              Button(h, {
+                                color: "primary",
+                                variant: "solid",
+                                size: "xs",
+                                attrs: { "data-testid": "bare-subq-configure-btn" },
+                                onClick: BareMsg.RequestedOpenSubqSettings(),
+                                children: sq?.configured ? "Settings" : "Configure API Key"
+                              }),
+                              sq?.configured
+                                ? Button(h, {
+                                    color: "secondary",
+                                    variant: "outline",
+                                    size: "xs",
+                                    disabled: model.subqActionBusy,
+                                    attrs: { "data-testid": "bare-subq-retry-btn" },
+                                    onClick: BareMsg.SubqClickedTest(),
+                                    children: model.subqActionBusy ? "Checking…" : "Retry"
                                   })
                                 : null
                             )

@@ -43,6 +43,15 @@ import {
   type PsionicTurnTelemetry
 } from "./psionicProviderPlugin.ts"
 import {
+  createSubqProviderPlugin,
+  isOpaqueSubqReasoningToken,
+  isSubqModelId,
+  resolveSubqModelId,
+  SUBQ_CONTEXT_TOKENS,
+  SUBQ_PROVIDER_ID,
+  type SubqProviderPluginOptions
+} from "./subqProviderPlugin.ts"
+import {
   createEmptyHarnessDiagnostics,
   DEFAULT_NEON_CONTEXT_TOKENS,
   DEFAULT_PSIONIC_CONTEXT_TOKENS,
@@ -380,6 +389,8 @@ export interface OpenAgentsEngineOptions {
   readonly extraPlugins?: ReadonlyArray<Plugin.Plugin> | undefined
   /** Optional local Psionic inference provider plugin configuration (opt-in). */
   readonly psionic?: PsionicProviderPluginOptions | undefined
+  /** Optional SubQ Savant BYOK provider plugin configuration (opt-in). */
+  readonly subq?: SubqProviderPluginOptions | undefined
   /** Optional hillclimbed `oa-worker` harness feature flags (default: all validated mechanisms enabled). */
   readonly harness?: Partial<OaWorkerHarnessConfig> | undefined
   /** Optional FireLoop circuit-breaker configuration (`FireLoopMonitor`, enabled by default, `#14225`). */
@@ -714,7 +725,7 @@ export const parseSessionContextToSubagentTranscript = (
 
       if (pType === "reasoning") {
         const text = typeof part["text"] === "string" ? part["text"].trim() : ""
-        if (text.length === 0) continue
+        if (text.length === 0 || isOpaqueSubqReasoningToken(text)) continue
         promoteReplyIfNeeded()
         seq += 1
         activity.push({
@@ -1008,7 +1019,7 @@ export const parseSessionContextToAutonomousWakeups = (
 
       if (pType === "reasoning") {
         const text = typeof part["text"] === "string" ? part["text"].trim() : ""
-        if (text.length === 0) continue
+        if (text.length === 0 || isOpaqueSubqReasoningToken(text)) continue
         promoteReplyIfNeeded()
         seq += 1
         current.activity.push({
@@ -1193,6 +1204,12 @@ export const parseModelRef = (
 ): Model.Ref => {
   const clean = rawModel?.trim() ?? ""
   const lower = clean.toLowerCase()
+  if (isSubqModelId(lower)) {
+    return Model.Ref.make({
+      providerID: Provider.ID.make(SUBQ_PROVIDER_ID),
+      id: Model.ID.make(resolveSubqModelId(clean))
+    })
+  }
   if (isPsionicErgoModelId(lower) || lower === "ergo" || lower === "oa:ergo") {
     return Model.Ref.make({
       providerID: Provider.ID.make(PSIONIC_PROVIDER_ID),
@@ -1428,6 +1445,9 @@ export const makeOpenAgentsOpenCodeLayer = (
   const psionicPlugins = options.psionic
     ? [createPsionicProviderPlugin(options.psionic)]
     : []
+  const subqPlugins = options.subq
+    ? [createSubqProviderPlugin(options.subq)]
+    : []
 
   return OpenCode.layer({
     app: { name: "openagents", version: "1.0.0" },
@@ -1454,7 +1474,7 @@ export const makeOpenAgentsOpenCodeLayer = (
     },
     instructions: { claude: false },
     fs: { filewatcher: false, fff: false },
-    plugins: [neonPlugin, ...psionicPlugins, harnessPlugin, convexPlugin, ...(options.extraPlugins ?? [])]
+    plugins: [neonPlugin, ...psionicPlugins, ...subqPlugins, harnessPlugin, convexPlugin, ...(options.extraPlugins ?? [])]
   })
 }
 
@@ -1732,7 +1752,7 @@ export class OpenAgentsEngine {
       return { warmed: false, skippedReason: "closed", elapsedMs: 0 }
     }
     const active = this.resolveActiveProviderAndContext(this.activeSessionId ?? undefined)
-    if (active.providerID === PSIONIC_PROVIDER_ID) {
+    if (active.providerID !== OPENAGENTS_PROVIDER_ID) {
       return { warmed: false, skippedReason: "local_model", elapsedMs: 0 }
     }
     let authHeader = this.authHeader?.trim() ?? ""
@@ -1861,6 +1881,12 @@ export class OpenAgentsEngine {
         contextTokens
       }
     }
+    if (ref.providerID === SUBQ_PROVIDER_ID) {
+      return {
+        providerID: SUBQ_PROVIDER_ID,
+        contextTokens: SUBQ_CONTEXT_TOKENS
+      }
+    }
     return {
       providerID: String(ref.providerID),
       contextTokens: this.options.harness?.contextWindowTokens ?? DEFAULT_NEON_CONTEXT_TOKENS
@@ -1890,9 +1916,20 @@ export class OpenAgentsEngine {
           }
         : undefined
 
+      const subqOptions: SubqProviderPluginOptions | undefined = self.options.subq
+        ? {
+            ...self.options.subq,
+            onTelemetry: (telemetry) => {
+              self.recordHttpTurnTelemetry(telemetry)
+              self.options.subq?.onTelemetry?.(telemetry)
+            }
+          }
+        : undefined
+
       const layer = makeOpenAgentsOpenCodeLayer({
         ...self.options,
         ...(psionicOptions !== undefined ? { psionic: psionicOptions } : {}),
+        ...(subqOptions !== undefined ? { subq: subqOptions } : {}),
         onNeonTelemetry: (telemetry) => {
           self.recordHttpTurnTelemetry(telemetry)
           self.options.onNeonTelemetry?.(telemetry)
@@ -2025,7 +2062,9 @@ export class OpenAgentsEngine {
             const hasNeon = models.some((m) => m.providerID === OPENAGENTS_PROVIDER_ID)
             const hasPsionic =
               !self.options.psionic || models.some((m) => m.providerID === PSIONIC_PROVIDER_ID)
-            return hasNeon && hasPsionic
+            const hasSubq =
+              !self.options.subq || models.some((m) => m.providerID === SUBQ_PROVIDER_ID)
+            return hasNeon && hasPsionic && hasSubq
           }),
           Effect.catch(() => Effect.succeed(false))
         )
@@ -2586,7 +2625,7 @@ export class OpenAgentsEngine {
 
       case "session.reasoning.delta": {
         const delta = typeof data["delta"] === "string" ? data["delta"] : ""
-        if (delta.length === 0) break
+        if (delta.length === 0 || isOpaqueSubqReasoningToken(delta)) break
         if (sub.reply.length > 0) this.promoteSubagentInterimReply(sub)
         const tail = sub.activity[sub.activity.length - 1]
         if (tail && tail.kind === "thought" && tail.running === true) {
@@ -3181,7 +3220,7 @@ export class OpenAgentsEngine {
 
       case "session.reasoning.delta": {
         const delta = typeof data["delta"] === "string" ? data["delta"] : ""
-        if (delta.length > 0) {
+        if (delta.length > 0 && !isOpaqueSubqReasoningToken(delta)) {
           ensureActiveTurnStarted()
           this.recordTurnDeltaTiming(sessionID)
           this.emit({ kind: "thought", text: delta, ...convField })
@@ -3701,11 +3740,13 @@ export class OpenAgentsEngine {
             (this.lastRequestedModel || this.selectedModel)
         )
         const providerLabel =
-          activeRef.providerID === PSIONIC_PROVIDER_ID
-            ? isPsionicErgoModelId(String(activeRef.id))
-              ? "Psionic Ergo 1.1T"
-              : "Psionic Local"
-            : `${activeRef.providerID}/${activeRef.id}`
+          activeRef.providerID === SUBQ_PROVIDER_ID
+            ? "SubQ Savant"
+            : activeRef.providerID === PSIONIC_PROVIDER_ID
+              ? isPsionicErgoModelId(String(activeRef.id))
+                ? "Psionic Ergo 1.1T"
+                : "Psionic Local"
+              : `${activeRef.providerID}/${activeRef.id}`
         const message =
           typeof errObj?.["message"] === "string" && errObj["message"].trim().length > 0
             ? errObj["message"].trim()
@@ -3853,7 +3894,8 @@ export class OpenAgentsEngine {
       if (
         self.requireAuth &&
         !self.authHeader &&
-        targetRef.providerID !== PSIONIC_PROVIDER_ID
+        targetRef.providerID !== PSIONIC_PROVIDER_ID &&
+        targetRef.providerID !== SUBQ_PROVIDER_ID
       ) {
         self.emit({
           kind: "ended",
@@ -4299,7 +4341,8 @@ export class OpenAgentsEngine {
     if (
       this.requireAuth &&
       !this.authHeader &&
-      targetRef.providerID !== PSIONIC_PROVIDER_ID
+      targetRef.providerID !== PSIONIC_PROVIDER_ID &&
+      targetRef.providerID !== SUBQ_PROVIDER_ID
     ) {
       return { ok: false, answer: "", error: "Sign in to OpenAgents to ask side questions." }
     }

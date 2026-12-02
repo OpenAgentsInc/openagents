@@ -201,6 +201,16 @@ export interface ErgoEndpointStatus {
   readonly checkedAtMs: number
 }
 
+export interface SubqEndpointStatus {
+  readonly baseUrl: string
+  readonly configured: boolean
+  readonly reachable: boolean
+  readonly model: string
+  readonly latencyMs: number | null
+  readonly error: string | null
+  readonly checkedAtMs: number
+}
+
 export interface DesktopLocalModelIdeEvent {
   readonly kind: "local_model"
   readonly snapshot: LocalModelSnapshot

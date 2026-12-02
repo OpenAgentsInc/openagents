@@ -94,6 +94,8 @@ import { BareAuthManager, type BareAuthSession } from "./auth.ts"
 import {
   ERGO_MODEL_OPTION_ID,
   LOCAL_MODEL_OPTION_ID,
+  SUBQ_API_KEY_SECRET_NAME,
+  SUBQ_MODEL_OPTION_ID,
   buildDesktopModelsList,
   buildWorkingDirectoryConfirmDialogOptions,
   createLocalModelController,
@@ -102,7 +104,9 @@ import {
   evaluatePackagedPsionicSmoke,
   isErgoModelSelection,
   isLocalModelSelection,
+  isSubqModelSelection,
   probeErgoEndpoint,
+  probeSubqEndpoint,
   shouldBypassCloudAuthForSubmit,
   shouldEnterOfflineLocalOnlyMode
 } from "./desktop.ts"
@@ -2339,6 +2343,80 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       const store2 = createDesktopStore(dbPath)
       expect(store2.getPrefs().ergoEndpointUrl).toBe(endpointUrl)
       expect(store2.getPrefs().selectedModel).toBe(ERGO_MODEL_OPTION_ID)
+      store2.close()
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it("wires subq/subq-savant-latest into Desktop models, bypasses cloud auth, persists secret API key, and probes /v1/models", async () => {
+    expect(isSubqModelSelection(SUBQ_MODEL_OPTION_ID)).toBe(true)
+    expect(isLocalModelSelection(SUBQ_MODEL_OPTION_ID)).toBe(false)
+    expect(isErgoModelSelection(SUBQ_MODEL_OPTION_ID)).toBe(false)
+    expect(shouldBypassCloudAuthForSubmit(SUBQ_MODEL_OPTION_ID)).toBe(true)
+
+    let seenAuth = ""
+    const server = http.createServer((req, res) => {
+      if (req.url === "/v1/models") {
+        seenAuth = String(req.headers.authorization ?? "")
+        if (seenAuth !== "Bearer subq-test-key") {
+          res.writeHead(401, { "content-type": "application/json" })
+          res.end(JSON.stringify({ error: { message: "unauthorized" } }))
+          return
+        }
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(
+          JSON.stringify({
+            object: "list",
+            data: [
+              { id: "subq-savant-1.4", object: "model" },
+              { id: "subq-savant-latest", object: "model" }
+            ]
+          })
+        )
+        return
+      }
+      res.writeHead(404)
+      res.end()
+    })
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+    const addr = server.address() as net.AddressInfo
+    const baseUrl = `http://127.0.0.1:${addr.port}/v1`
+
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-desktop-subq-"))
+    try {
+      const unconfigured = await probeSubqEndpoint("", baseUrl)
+      expect(unconfigured.configured).toBe(false)
+      expect(unconfigured.reachable).toBe(false)
+
+      const rejected = await probeSubqEndpoint("bad-key", baseUrl)
+      expect(rejected.configured).toBe(true)
+      expect(rejected.reachable).toBe(false)
+      expect(rejected.error).toContain("401")
+
+      const okStatus = await probeSubqEndpoint("subq-test-key", baseUrl)
+      expect(seenAuth).toBe("Bearer subq-test-key")
+      expect(okStatus.configured).toBe(true)
+      expect(okStatus.reachable).toBe(true)
+      expect(okStatus.model).toBe("subq-savant-latest")
+
+      const models = buildDesktopModelsList(null, null, okStatus)
+      const subqOpt = models.find((m) => m.id === SUBQ_MODEL_OPTION_ID)
+      expect(subqOpt).toBeDefined()
+      expect(subqOpt?.ready).toBe(true)
+      expect(subqOpt?.contextLimit).toBe(4_000_000)
+      expect(subqOpt?.outputLimit).toBe(128_000)
+
+      const dbPath = path.join(tmp, "desktop.sqlite")
+      const store1 = createDesktopStore(dbPath)
+      store1.setSecret(SUBQ_API_KEY_SECRET_NAME, "subq-test-key")
+      store1.savePrefs({ selectedModel: SUBQ_MODEL_OPTION_ID })
+      store1.close()
+
+      const store2 = createDesktopStore(dbPath)
+      expect(store2.getSecret(SUBQ_API_KEY_SECRET_NAME)).toBe("subq-test-key")
+      expect(store2.getPrefs().selectedModel).toBe(SUBQ_MODEL_OPTION_ID)
       store2.close()
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()))

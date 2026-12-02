@@ -8,13 +8,21 @@ import {
   DEFAULT_ERGO_CONTEXT_TOKENS,
   DEFAULT_ERGO_OUTPUT_TOKENS,
   DEFAULT_PSIONIC_MODEL_ID,
+  DEFAULT_SUBQ_BASE_URL,
+  DEFAULT_SUBQ_MODEL_ID,
   OPENAGENTS_NEON_MODELS,
   OpenAgentsEngine,
   PSIONIC_ERGO_MODEL_ID,
   PSIONIC_PROVIDER_ID,
+  SUBQ_CONTEXT_TOKENS,
+  SUBQ_OUTPUT_TOKENS,
+  SUBQ_PROVIDER_ID,
   isPsionicErgoModelId,
+  isSubqModelId,
   parseModelRef,
   resolvePsionicErgoHealthUrl,
+  resolveSubqBaseUrl,
+  resolveSubqModelsUrl,
   type EngineImageAttachment,
   type PsionicTurnTelemetry
 } from "@openagentsinc/agent"
@@ -30,7 +38,8 @@ import {
   type LocalModelReasoningEffort,
   type LocalModelSnapshot,
   type LocalModelTelemetrySnapshot,
-  type LocalModelVariantSnapshot
+  type LocalModelVariantSnapshot,
+  type SubqEndpointStatus
 } from "../shared/ipc.ts"
 import { BareAuthManager, type BareAuthSession } from "./auth.ts"
 import { detectInstalledExternalApps, openPathInExternalApp } from "./files/apps.ts"
@@ -119,7 +128,9 @@ import { isTrustedIpcSender, type IpcSenderEventLike } from "./windows/scheme.ts
 
 export const LOCAL_MODEL_OPTION_ID = `${PSIONIC_PROVIDER_ID}/${DEFAULT_PSIONIC_MODEL_ID}`
 export const ERGO_MODEL_OPTION_ID = `${PSIONIC_PROVIDER_ID}/${PSIONIC_ERGO_MODEL_ID}`
+export const SUBQ_MODEL_OPTION_ID = `${SUBQ_PROVIDER_ID}/${DEFAULT_SUBQ_MODEL_ID}`
 const ERGO_API_KEY_SECRET_NAME = "psionic.ergo.apiKey"
+export const SUBQ_API_KEY_SECRET_NAME = "subq.apiKey"
 
 const ALLOWED_IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"])
 
@@ -149,6 +160,11 @@ function sanitizeImageAttachments(raw: unknown): ReadonlyArray<EngineImageAttach
   return out
 }
 
+export function isSubqModelSelection(modelId: string): boolean {
+  const ref = parseModelRef(modelId)
+  return ref.providerID === SUBQ_PROVIDER_ID || isSubqModelId(modelId)
+}
+
 export function isErgoModelSelection(modelId: string): boolean {
   const ref = parseModelRef(modelId)
   return ref.providerID === PSIONIC_PROVIDER_ID && isPsionicErgoModelId(String(ref.id))
@@ -160,7 +176,11 @@ export function isLocalModelSelection(modelId: string): boolean {
 }
 
 export function shouldBypassCloudAuthForSubmit(selectedModel: string): boolean {
-  return isLocalModelSelection(selectedModel) || isErgoModelSelection(selectedModel)
+  return (
+    isLocalModelSelection(selectedModel) ||
+    isErgoModelSelection(selectedModel) ||
+    isSubqModelSelection(selectedModel)
+  )
 }
 
 export function shouldEnterOfflineLocalOnlyMode(input: {
@@ -172,7 +192,8 @@ export function shouldEnterOfflineLocalOnlyMode(input: {
   return (
     input.hasInstalledLocalWeights ||
     isLocalModelSelection(input.selectedModel) ||
-    isErgoModelSelection(input.selectedModel)
+    isErgoModelSelection(input.selectedModel) ||
+    isSubqModelSelection(input.selectedModel)
   )
 }
 
@@ -305,9 +326,115 @@ export async function probeErgoEndpoint(
   }
 }
 
+export function makeDefaultSubqEndpointStatus(
+  configured: boolean,
+  baseUrl: string = DEFAULT_SUBQ_BASE_URL
+): SubqEndpointStatus {
+  return {
+    baseUrl: resolveSubqBaseUrl(baseUrl),
+    configured,
+    reachable: false,
+    model: DEFAULT_SUBQ_MODEL_ID,
+    latencyMs: null,
+    error: null,
+    checkedAtMs: 0
+  }
+}
+
+export async function probeSubqEndpoint(
+  rawApiKey: string | null | undefined,
+  rawBaseUrl?: string | null | undefined
+): Promise<SubqEndpointStatus> {
+  const baseUrl = resolveSubqBaseUrl(rawBaseUrl ?? process.env["SUBQ_BASE_URL"])
+  const key = rawApiKey?.trim() ?? ""
+  const checkedAtMs = Date.now()
+  if (key.length === 0) {
+    return {
+      baseUrl,
+      configured: false,
+      reachable: false,
+      model: DEFAULT_SUBQ_MODEL_ID,
+      latencyMs: null,
+      error: null,
+      checkedAtMs
+    }
+  }
+  const modelsUrl = resolveSubqModelsUrl(baseUrl)
+  const t0 = performance.now()
+  try {
+    const resp = await fetch(modelsUrl, {
+      method: "GET",
+      headers: {
+        accept: "application/json",
+        authorization: key.toLowerCase().startsWith("bearer ") ? key : `Bearer ${key}`
+      },
+      signal: AbortSignal.timeout(4000)
+    })
+    const latencyMs = Math.max(1, Math.round(performance.now() - t0))
+    if (!resp.ok) {
+      return {
+        baseUrl,
+        configured: true,
+        reachable: false,
+        model: DEFAULT_SUBQ_MODEL_ID,
+        latencyMs,
+        error: resp.status === 401 || resp.status === 403
+          ? `SubQ rejected the API key (HTTP ${resp.status}).`
+          : `HTTP ${resp.status} from ${modelsUrl}`,
+        checkedAtMs
+      }
+    }
+    let resolvedModel = DEFAULT_SUBQ_MODEL_ID
+    try {
+      const parsed = (await resp.json()) as unknown
+      if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+        const data = (parsed as Record<string, unknown>)["data"]
+        if (Array.isArray(data)) {
+          const ids = data
+            .map((item) =>
+              typeof item === "object" && item !== null && typeof (item as Record<string, unknown>)["id"] === "string"
+                ? String((item as Record<string, unknown>)["id"])
+                : ""
+            )
+            .filter(Boolean)
+          if (ids.includes(DEFAULT_SUBQ_MODEL_ID)) {
+            resolvedModel = DEFAULT_SUBQ_MODEL_ID
+          } else {
+            const firstSavant = ids.find((id) => id.startsWith("subq-savant"))
+            if (firstSavant) resolvedModel = firstSavant
+          }
+        }
+      }
+    } catch {
+      // Allow non-JSON 200 OK models responses.
+    }
+    return {
+      baseUrl,
+      configured: true,
+      reachable: true,
+      model: resolvedModel,
+      latencyMs,
+      error: null,
+      checkedAtMs
+    }
+  } catch (err) {
+    const latencyMs = Math.max(1, Math.round(performance.now() - t0))
+    return {
+      baseUrl,
+      configured: true,
+      reachable: false,
+      model: DEFAULT_SUBQ_MODEL_ID,
+      latencyMs,
+      error: err instanceof Error ? err.message : String(err),
+      checkedAtMs
+    }
+  }
+}
+
 export function buildDesktopModelsList(
   localSnapshot: LocalModelSnapshot | null,
-  ergoStatus?: ErgoEndpointStatus | null
+  ergoStatus?: ErgoEndpointStatus | null,
+  subqStatus?: SubqEndpointStatus | null
 ): ReadonlyArray<DesktopModelOption> {
   const cloud: Array<DesktopModelOption> = OPENAGENTS_NEON_MODELS.map((m) => ({
     id: m.id,
@@ -345,6 +472,14 @@ export function buildDesktopModelsList(
     outputLimit: Math.min(DEFAULT_ERGO_OUTPUT_TOKENS, Math.floor(ergoCtx / 2)),
     local: false,
     ready: Boolean(ergoStatus?.reachable)
+  })
+  cloud.push({
+    id: SUBQ_MODEL_OPTION_ID,
+    name: "SubQ Savant",
+    contextLimit: SUBQ_CONTEXT_TOKENS,
+    outputLimit: SUBQ_OUTPUT_TOKENS,
+    local: false,
+    ready: Boolean(subqStatus?.configured)
   })
   return cloud
 }
@@ -1559,6 +1694,7 @@ interface DesktopRuntime {
   readonly engine: OpenAgentsEngine
   prefs: DesktopPrefs
   ergoStatus: ErgoEndpointStatus
+  subqStatus: SubqEndpointStatus
   authVerified: boolean
   localOnlyMode: boolean
   authCheckInFlight: boolean
@@ -1725,6 +1861,16 @@ function ensureRuntime(): DesktopRuntime {
         pushIdeEventToWeb({ kind: "diagnostics", diagnostics: engine.getDiagnostics() })
       }
     },
+    subq: {
+      getApiKey: () =>
+        store.getSecret(SUBQ_API_KEY_SECRET_NAME, safeStorage) ??
+        process.env["SUBQ_API_KEY"]?.trim() ??
+        null,
+      getBaseUrl: () => process.env["SUBQ_BASE_URL"]?.trim() || DEFAULT_SUBQ_BASE_URL,
+      onTelemetry: () => {
+        pushIdeEventToWeb({ kind: "diagnostics", diagnostics: engine.getDiagnostics() })
+      }
+    },
     onEvent: (event) => {
       if (event.kind === "ready") {
         logger.info("engine", "OpenCode v2 Effect SDK engine ready")
@@ -1852,6 +1998,11 @@ function ensureRuntime(): DesktopRuntime {
       resolveEffectiveErgoEndpointUrl(initialPrefs),
       store.hasSecret(ERGO_API_KEY_SECRET_NAME) ||
         Boolean(process.env["OA_PSIONIC_ERGO_API_KEY"]?.trim())
+    ),
+    subqStatus: makeDefaultSubqEndpointStatus(
+      store.hasSecret(SUBQ_API_KEY_SECRET_NAME) ||
+        Boolean(process.env["SUBQ_API_KEY"]?.trim()),
+      process.env["SUBQ_BASE_URL"]?.trim() || DEFAULT_SUBQ_BASE_URL
     ),
     authVerified: false,
     localOnlyMode: initialPrefs.localOnlyMode,
@@ -2004,7 +2155,7 @@ async function verifyAuthStateAsync(): Promise<void> {
     } else if (rt.localOnlyMode) {
       rt.authVerified = false
       rt.engine.setAccessToken(null)
-      if (!isLocalModelSelection(rt.prefs.selectedModel)) {
+      if (!shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)) {
         const prevPrefs = rt.prefs
         rt.prefs = rt.store.savePrefs({ selectedModel: LOCAL_MODEL_OPTION_ID })
         rt.engine.setModel(rt.prefs.selectedModel)
@@ -2033,7 +2184,7 @@ async function verifyAuthStateAsync(): Promise<void> {
       rt.engine.setAccessToken(null)
       if (useLocalOffline) {
         rt.localOnlyMode = true
-        if (!isLocalModelSelection(rt.prefs.selectedModel)) {
+        if (!shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)) {
           const prevPrefs = rt.prefs
           rt.prefs = rt.store.savePrefs({ selectedModel: LOCAL_MODEL_OPTION_ID })
           rt.engine.setModel(rt.prefs.selectedModel)
@@ -2215,7 +2366,11 @@ export async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Rec
         rt.store.getSecret(ERGO_API_KEY_SECRET_NAME, safeStorage) ??
         process.env["OA_PSIONIC_ERGO_API_KEY"] ??
         null
-      const [git, worktreeInfo, localModel, ergoStatus] = await Promise.all([
+      const subqKey =
+        rt.store.getSecret(SUBQ_API_KEY_SECRET_NAME, safeStorage) ??
+        process.env["SUBQ_API_KEY"] ??
+        null
+      const [git, worktreeInfo, localModel, ergoStatus, subqStatus] = await Promise.all([
         refreshGitStatusAndPush(),
         listGitWorktreesAndBranches(rt.activeCwd),
         rt.localModels.getSnapshotAsync(),
@@ -2229,16 +2384,21 @@ export async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Rec
                 "",
                 Boolean(ergoKey && ergoKey.trim().length > 0)
               )
-            )
+            ),
+        subqKey && subqKey.trim().length > 0
+          ? probeSubqEndpoint(subqKey)
+          : Promise.resolve(makeDefaultSubqEndpointStatus(false))
       ])
       rt.ergoStatus = ergoStatus
+      rt.subqStatus = subqStatus
       return {
         platform: "electron",
         cwd: rt.activeCwd,
         recentCwds: rt.recentCwds,
         prefs: rt.prefs,
         ergoStatus,
-        models: buildDesktopModelsList(localModel, ergoStatus),
+        subqStatus,
+        models: buildDesktopModelsList(localModel, ergoStatus, subqStatus),
         localModel,
         git,
         worktrees: worktreeInfo.worktrees,
@@ -2279,7 +2439,7 @@ export async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Rec
       pushIdeEventToWeb({
         kind: "ergo_status",
         ergoStatus: status,
-        models: buildDesktopModelsList(rt.localModels.buildSnapshot(), status)
+        models: buildDesktopModelsList(rt.localModels.buildSnapshot(), status, rt.subqStatus)
       })
       return { ok: true, ergoStatus: status }
     }
@@ -2305,7 +2465,7 @@ export async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Rec
         hasApiKey: Boolean(ergoKey && ergoKey.trim().length > 0)
       })
       rt.ergoStatus = status
-      const models = buildDesktopModelsList(rt.localModels.buildSnapshot(), status)
+      const models = buildDesktopModelsList(rt.localModels.buildSnapshot(), status, rt.subqStatus)
       pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
       pushIdeEventToWeb({ kind: "ergo_status", ergoStatus: status, models })
       return {
@@ -2341,6 +2501,46 @@ export async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Rec
       rt.store.deleteSecret(VOICE_GEMINI_API_KEY_SECRET_NAME)
       const config = await getDesktopVoiceConfig(rt.store)
       return { ok: true, ...config }
+    }
+
+    case "subqGetStatus": {
+      const subqKey =
+        rt.store.getSecret(SUBQ_API_KEY_SECRET_NAME, safeStorage) ??
+        process.env["SUBQ_API_KEY"] ??
+        null
+      const status = await probeSubqEndpoint(subqKey)
+      rt.subqStatus = status
+      const models = buildDesktopModelsList(rt.localModels.buildSnapshot(), rt.ergoStatus, status)
+      pushIdeEventToWeb({
+        kind: "subq_status",
+        subqStatus: status,
+        models
+      })
+      return { ok: true, subqStatus: status, models }
+    }
+
+    case "subqSetConfig": {
+      if (typeof params["apiKey"] === "string") {
+        const trimmedKey = params["apiKey"].trim()
+        if (trimmedKey.length > 0) {
+          rt.store.setSecret(SUBQ_API_KEY_SECRET_NAME, trimmedKey, safeStorage)
+        } else {
+          rt.store.deleteSecret(SUBQ_API_KEY_SECRET_NAME)
+        }
+      }
+      const subqKey =
+        rt.store.getSecret(SUBQ_API_KEY_SECRET_NAME, safeStorage) ??
+        process.env["SUBQ_API_KEY"] ??
+        null
+      const status = await probeSubqEndpoint(subqKey)
+      rt.subqStatus = status
+      const models = buildDesktopModelsList(rt.localModels.buildSnapshot(), rt.ergoStatus, status)
+      pushIdeEventToWeb({ kind: "subq_status", subqStatus: status, models })
+      return {
+        ok: true,
+        subqStatus: status,
+        models
+      }
     }
 
     case "idePreviewTheme": {
@@ -2697,7 +2897,7 @@ export async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Rec
     }
 
     case "idePickFolder": {
-      if (rt.authVerified || rt.localOnlyMode || isLocalModelSelection(rt.prefs.selectedModel)) {
+      if (rt.authVerified || rt.localOnlyMode || shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)) {
         await pickWorkingDirectory()
       }
       return { ok: true, cwd: rt.activeCwd }
@@ -2708,7 +2908,7 @@ export async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Rec
       if (!target) {
         return { ok: false, error: "Folder path is required.", cwd: rt.activeCwd }
       }
-      if (!(rt.authVerified || rt.localOnlyMode || isLocalModelSelection(rt.prefs.selectedModel))) {
+      if (!(rt.authVerified || rt.localOnlyMode || shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel))) {
         return { ok: false, error: "Authentication required.", cwd: rt.activeCwd }
       }
       const res = await rt.cwdSwitcher.requestSwitch(target)
@@ -2772,7 +2972,7 @@ function handleDesktopMessage(raw: unknown): void {
     case "enterLocalOnly": {
       rt.localOnlyMode = true
       const prevPrefs = rt.prefs
-      const needsModel = !isLocalModelSelection(rt.prefs.selectedModel)
+      const needsModel = !shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)
       if (needsModel || !rt.prefs.localOnlyMode) {
         rt.prefs = rt.store.savePrefs({
           localOnlyMode: true,
@@ -2933,14 +3133,14 @@ function handleDesktopMessage(raw: unknown): void {
       return
 
     case "pickCwd":
-      if (rt.authVerified || rt.localOnlyMode || isLocalModelSelection(rt.prefs.selectedModel)) {
+      if (rt.authVerified || rt.localOnlyMode || shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)) {
         void pickWorkingDirectory()
       }
       return
 
     case "setCwd":
       if (
-        (rt.authVerified || rt.localOnlyMode || isLocalModelSelection(rt.prefs.selectedModel)) &&
+        (rt.authVerified || rt.localOnlyMode || shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)) &&
         typeof body["path"] === "string"
       ) {
         void rt.cwdSwitcher.requestSwitch(body["path"])
@@ -2948,7 +3148,7 @@ function handleDesktopMessage(raw: unknown): void {
       return
 
     case "setConversation":
-      if (rt.authVerified || rt.localOnlyMode || isLocalModelSelection(rt.prefs.selectedModel)) {
+      if (rt.authVerified || rt.localOnlyMode || shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)) {
         const conversationId = typeof body["conversationId"] === "string" ? body["conversationId"] : ""
         const knownChildIds = Array.isArray(body["knownChildIds"])
           ? body["knownChildIds"].filter((v): v is string => typeof v === "string" && v.trim().length > 0)
@@ -2984,7 +3184,7 @@ function handleDesktopMessage(raw: unknown): void {
     }
 
     case "getSubagents": {
-      if (!rt.authVerified && !rt.localOnlyMode && !isLocalModelSelection(rt.prefs.selectedModel)) {
+      if (!rt.authVerified && !rt.localOnlyMode && !shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)) {
         pushRpcReplyToWeb(id, { ok: false, subagents: [] })
         return
       }
@@ -3000,7 +3200,7 @@ function handleDesktopMessage(raw: unknown): void {
     }
 
     case "getSubagentDetail": {
-      if (!rt.authVerified && !rt.localOnlyMode && !isLocalModelSelection(rt.prefs.selectedModel)) {
+      if (!rt.authVerified && !rt.localOnlyMode && !shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)) {
         pushRpcReplyToWeb(id, { ok: false, subagent: null })
         return
       }
@@ -3013,7 +3213,7 @@ function handleDesktopMessage(raw: unknown): void {
     }
 
     case "stopSubagent": {
-      if (!rt.authVerified && !rt.localOnlyMode && !isLocalModelSelection(rt.prefs.selectedModel)) {
+      if (!rt.authVerified && !rt.localOnlyMode && !shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)) {
         pushRpcReplyToWeb(id, { ok: false, error: "Not signed in." })
         return
       }
@@ -3028,7 +3228,7 @@ function handleDesktopMessage(raw: unknown): void {
     }
 
     case "sendSubagentMessage": {
-      if (!rt.authVerified && !rt.localOnlyMode && !isLocalModelSelection(rt.prefs.selectedModel)) {
+      if (!rt.authVerified && !rt.localOnlyMode && !shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)) {
         pushRpcReplyToWeb(id, { ok: false, error: "Not signed in." })
         return
       }
@@ -3044,7 +3244,7 @@ function handleDesktopMessage(raw: unknown): void {
     }
 
     case "getJobs": {
-      if (!rt.authVerified && !rt.localOnlyMode && !isLocalModelSelection(rt.prefs.selectedModel)) {
+      if (!rt.authVerified && !rt.localOnlyMode && !shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)) {
         pushRpcReplyToWeb(id, { ok: false, jobs: [] })
         return
       }
@@ -3057,7 +3257,7 @@ function handleDesktopMessage(raw: unknown): void {
     }
 
     case "getJobDetail": {
-      if (!rt.authVerified && !rt.localOnlyMode && !isLocalModelSelection(rt.prefs.selectedModel)) {
+      if (!rt.authVerified && !rt.localOnlyMode && !shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)) {
         pushRpcReplyToWeb(id, { ok: false, job: null })
         return
       }
@@ -3070,7 +3270,7 @@ function handleDesktopMessage(raw: unknown): void {
     }
 
     case "stopJob": {
-      if (!rt.authVerified && !rt.localOnlyMode && !isLocalModelSelection(rt.prefs.selectedModel)) {
+      if (!rt.authVerified && !rt.localOnlyMode && !shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)) {
         pushRpcReplyToWeb(id, { ok: false, error: "Not signed in." })
         return
       }
@@ -3085,7 +3285,7 @@ function handleDesktopMessage(raw: unknown): void {
     }
 
     case "interrupt":
-      if (rt.authVerified || rt.localOnlyMode || isLocalModelSelection(rt.prefs.selectedModel)) {
+      if (rt.authVerified || rt.localOnlyMode || shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)) {
         const conversationId =
           typeof body["conversationId"] === "string" ? body["conversationId"].trim() : ""
         void rt.engine.interrupt(conversationId || undefined)
@@ -3093,13 +3293,13 @@ function handleDesktopMessage(raw: unknown): void {
       return
 
     case "submit": {
-      const localBypass = shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)
-      if (!localBypass && (!rt.authVerified || !rt.authManager.isAuthenticated)) {
+      const bypassCloudAuth = shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)
+      if (!bypassCloudAuth && (!rt.authVerified || !rt.authManager.isAuthenticated)) {
         if (rt.localOnlyMode) {
           pushEventToWeb({
             kind: "error",
             message:
-              "Sign in to run OpenAgents Cloud models, or switch back to Inkling 2 Mini (Local · $0)."
+              "Sign in to run OpenAgents Cloud models, or switch to Inkling 2 Mini (Local · $0) or SubQ Savant."
           })
         } else {
           pushAuthStateToWeb(null)
@@ -3110,7 +3310,10 @@ function handleDesktopMessage(raw: unknown): void {
       const conversationId =
         typeof body["conversationId"] === "string" ? body["conversationId"].trim() : ""
       const rawText = typeof body["text"] === "string" ? body["text"] : ""
-      const attachments = localBypass ? [] : sanitizeImageAttachments(body["attachments"])
+      const stripAttachments =
+        isLocalModelSelection(rt.prefs.selectedModel) ||
+        isErgoModelSelection(rt.prefs.selectedModel)
+      const attachments = stripAttachments ? [] : sanitizeImageAttachments(body["attachments"])
       const trimmed = rawText.trim()
       const candidateText =
         trimmed.length === 0 && attachments.length > 0
@@ -3233,7 +3436,7 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
     openPanelTab: (tab) => sendToFocusedRenderer(OA_IPC.SHORTCUT, `panel-${tab}`),
     openCommandPalette: () => sendToFocusedRenderer(OA_IPC.SHORTCUT, "command-palette"),
     pickFolder: () => {
-      if (rt.authVerified || isLocalModelSelection(rt.prefs.selectedModel)) {
+      if (rt.authVerified || shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)) {
         void pickWorkingDirectory()
       }
     },
@@ -3460,6 +3663,78 @@ async function runPackagedSmokeCheck(win: BrowserWindow): Promise<void> {
         const mcpRes = window.electron?.invokeIde ? await window.electron.invokeIde("ideMcpStatus") : null;
         const wtRes = window.electron?.invokeIde ? await window.electron.invokeIde("ideGitWorktrees") : null;
         const voiceRes = window.electron?.invokeIde ? await window.electron.invokeIde("voiceGetConfig") : null;
+        const subqRes = window.electron?.invokeIde ? await window.electron.invokeIde("subqGetStatus") : null;
+        let subqE2E = null;
+        if (${JSON.stringify(process.env["OA_SMOKE_SUBQ"] === "1")}) {
+          const waitFor = async (predicate, timeoutMs) => {
+            const until = Date.now() + timeoutMs;
+            while (Date.now() < until) {
+              const val = predicate();
+              if (val) return val;
+              await new Promise((r) => setTimeout(r, 80));
+            }
+            return null;
+          };
+          // Ensure interactive auth (signed_in or click local_only if signed out)
+          let trigger = await waitFor(() => document.querySelector('[data-testid="bare-model-trigger"]'), 6000);
+          if (!trigger) {
+            const localBtn = document.querySelector('[data-testid="bare-login-local-only-btn"]');
+            if (localBtn) localBtn.click();
+            trigger = await waitFor(() => document.querySelector('[data-testid="bare-model-trigger"]'), 6000);
+          }
+          let pickerRowFound = false;
+          let pickerRowText = null;
+          let selectedSubq = false;
+          let replyText = null;
+          let errorText = null;
+          if (trigger) {
+            trigger.click();
+            const row = await waitFor(() => document.querySelector('[data-testid="model-picker-row-subq/subq-savant-latest"]'), 5000);
+            if (row) {
+              pickerRowFound = true;
+              pickerRowText = row.textContent?.trim() || null;
+              row.click();
+              selectedSubq = true;
+            }
+            if (selectedSubq) {
+              const input = await waitFor(() => document.querySelector('[data-testid="bare-input"]'), 4000);
+              if (input) {
+                const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set;
+                if (setter) setter.call(input, "Reply with exactly: DESKTOP-SUBQ-VERIFIED");
+                else input.value = "Reply with exactly: DESKTOP-SUBQ-VERIFIED";
+                input.dispatchEvent(new Event("input", { bubbles: true }));
+                const submitBtn = await waitFor(() => {
+                  const btn = document.querySelector('[data-testid="bare-submit"]');
+                  return btn && !btn.disabled ? btn : null;
+                }, 4000);
+                if (submitBtn) {
+                  submitBtn.click();
+                  const msg = await waitFor(() => {
+                    const els = Array.from(document.querySelectorAll('[data-testid="bare-assistant-msg"]'));
+                    const last = els.at(-1);
+                    const txt = last?.textContent?.trim() || "";
+                    if (txt.includes("DESKTOP-SUBQ-VERIFIED")) return last;
+                    return null;
+                  }, 35000);
+                  replyText = msg?.textContent?.trim() || null;
+                } else {
+                  errorText = "submit button stayed disabled";
+                }
+              } else {
+                errorText = "bare-input not found";
+              }
+            }
+          } else {
+            errorText = "bare-model-trigger not visible";
+          }
+          subqE2E = {
+            pickerRowFound,
+            pickerRowText,
+            selectedSubq,
+            replyText,
+            errorText
+          };
+        }
         let voiceE2E = null;
         if (${JSON.stringify(process.env["OA_SMOKE_VOICE"] === "1")}) {
           const waitFor = async (selector, timeoutMs) => {
@@ -3524,6 +3799,10 @@ async function runPackagedSmokeCheck(win: BrowserWindow): Promise<void> {
           wtOk: Boolean(wtRes && wtRes.ok === true),
           voiceOk: Boolean(voiceRes && voiceRes.ok === true),
           voiceE2E,
+          subqOk: Boolean(subqRes && subqRes.ok === true),
+          subqStatus: subqRes?.subqStatus ?? ideState?.subqStatus ?? null,
+          subqInModels: models.some((m) => m && m.id === ${JSON.stringify(SUBQ_MODEL_OPTION_ID)}),
+          subqE2E,
           modelCount: models.length,
           localModelPresent: Boolean(localModel && localModel.hardware && Array.isArray(localModel.variants)),
           localModelInModels: models.some((m) => m && m.id === ${JSON.stringify(LOCAL_MODEL_OPTION_ID)}),
@@ -3546,6 +3825,10 @@ async function runPackagedSmokeCheck(win: BrowserWindow): Promise<void> {
       readonly wtOk: boolean
       readonly voiceOk: boolean
       readonly voiceE2E: Record<string, unknown> | null
+      readonly subqOk: boolean
+      readonly subqStatus: SubqEndpointStatus | null
+      readonly subqInModels: boolean
+      readonly subqE2E: Record<string, unknown> | null
       readonly modelCount: number
       readonly localModelPresent: boolean
       readonly localModelInModels: boolean
@@ -3586,6 +3869,8 @@ async function runPackagedSmokeCheck(win: BrowserWindow): Promise<void> {
       domCheck.mcpOk &&
       domCheck.wtOk &&
       domCheck.voiceOk &&
+      domCheck.subqOk &&
+      domCheck.subqInModels &&
       psionicSmoke.ok &&
       clientReady
 
@@ -3610,6 +3895,10 @@ async function runPackagedSmokeCheck(win: BrowserWindow): Promise<void> {
         wtOk: domCheck.wtOk,
         voiceOk: domCheck.voiceOk,
         voiceE2E: domCheck.voiceE2E,
+        subqOk: domCheck.subqOk,
+        subqInModels: domCheck.subqInModels,
+        subqStatus: domCheck.subqStatus,
+        subqE2E: domCheck.subqE2E,
         modelCount: domCheck.modelCount,
         localModelPresent: domCheck.localModelPresent,
         localModelInModels: domCheck.localModelInModels,

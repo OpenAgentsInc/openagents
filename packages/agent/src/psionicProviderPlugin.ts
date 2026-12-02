@@ -280,7 +280,10 @@ const extractSseGeneratedDelta = (payload: unknown): SseGeneratedDeltaInfo | nul
   if (typeof delta !== "object" || delta === null) return null
   const d = delta as Record<string, unknown>
 
-  if (typeof d["reasoning_content"] === "string" && d["reasoning_content"].length > 0) {
+  if (
+    (typeof d["reasoning_content"] === "string" && d["reasoning_content"].length > 0) ||
+    (typeof d["reasoning"] === "string" && d["reasoning"].length > 0)
+  ) {
     return { isReasoning: true }
   }
 

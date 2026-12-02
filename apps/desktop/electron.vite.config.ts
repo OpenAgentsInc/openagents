@@ -92,7 +92,9 @@ export default defineConfig(({ command }) => {
             chunkFileNames: "[name]-[hash].js"
           }
         },
-        externalizeDeps: true
+        externalizeDeps: {
+          exclude: ["@openagentsinc/agent", "@openagentsinc/shared", "@openagentsinc/voice"]
+        }
       },
       plugins: [
         {
