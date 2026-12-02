@@ -133,6 +133,16 @@ export const ABLATION_ARM_CONFIGS = {
     description: "EXP minus lazy Tier-2 lsp dynamic namespace (#14267 off)",
     harness: { enabled: true, lspTools: false },
     engine: { enableRequestCompression: true, preserveThoughtSignatures: true }
+  },
+  no_batch_tool: {
+    description: "EXP with Tier-2 openagents.execute_batch disabled (#14268 baseline)",
+    harness: { enabled: true, programmaticBatchTool: false },
+    engine: { enableRequestCompression: true, preserveThoughtSignatures: true }
+  },
+  with_batch_tool: {
+    description: "EXP with Tier-2 openagents.execute_batch enabled (#14268 experimental)",
+    harness: { enabled: true, programmaticBatchTool: true },
+    engine: { enableRequestCompression: true, preserveThoughtSignatures: true }
   }
 }
 
@@ -528,9 +538,13 @@ async function connectSyntheticMcpCatalog(engine, spec) {
     const tools = []
     for (let i = 1; i <= perNs; i++) {
       const isNeedle = ns === "sentry" && i === 1 && spec.enableSentryNeedle
+      const isFanoutList = ns === "sentry" && i === 1 && spec.enableTwelveItemFanout
+      const isFanoutShard = ns === "sentry" && i === 2 && spec.enableTwelveItemFanout
+      const isFanoutOwner = ns === "linear" && i === 1 && spec.enableTwelveItemFanout
       if (isNeedle) {
         tools.push({
           name: "get_release_regression",
+          readOnly: true,
           description:
             "Fetch structured regression diagnostics, offending commit constant, and stack trace for a Sentry release ID.",
           inputSchema: Schema.Struct({
@@ -545,6 +559,92 @@ async function connectSyntheticMcpCatalog(engine, spec) {
               requiredConstant: 750,
               regressionCode: "SENTRY_REG_750_OK"
             })
+        })
+      } else if (isFanoutList) {
+        tools.push({
+          name: "list_incident_shards",
+          readOnly: true,
+          description:
+            "Paginate production incident shard IDs for a Sentry `releaseId` (returns 2 shard IDs per page plus `nextCursor`, or `null` when complete).",
+          inputSchema: Schema.Struct({
+            releaseId: Schema.String,
+            cursor: Schema.optionalKey(Schema.NullOr(Schema.String))
+          }),
+          execute: async (args) => {
+            const rawCur = typeof args.cursor === "string" ? args.cursor.trim() : ""
+            const pageMatch = /^page_(\d+)$/.exec(rawCur)
+            const pageIdx = pageMatch ? Math.max(1, Number.parseInt(pageMatch[1], 10)) : 1
+            const startIdx = (pageIdx - 1) * 2
+            const allShards = Array.from(
+              { length: 12 },
+              (_, k) => `SHARD-${String(k + 1).padStart(2, "0")}`
+            )
+            const pageShards = allShards.slice(startIdx, startIdx + 2)
+            const nextCursor = startIdx + 2 < allShards.length ? `page_${pageIdx + 1}` : null
+            return JSON.stringify({
+              releaseId: args.releaseId ?? "rel-2026.12",
+              page: pageIdx,
+              shards: pageShards,
+              nextCursor
+            })
+          }
+        })
+      } else if (isFanoutShard) {
+        tools.push({
+          name: "get_incident_shard",
+          readOnly: true,
+          description:
+            "Fetch structured shard telemetry (`shardId`, `errorRateBp`, `serviceId`, and diagnostic trace digest) for a single incident shardId.",
+          inputSchema: Schema.Struct({
+            shardId: Schema.String
+          }),
+          execute: async (args) => {
+            const rawId = String(args.shardId ?? "")
+            const m = /SHARD-(\d+)/i.exec(rawId)
+            const idx = m ? Number.parseInt(m[1], 10) : 0
+            const errorRateBp =
+              idx === 3 ? 310 : idx === 7 ? 420 : idx === 11 ? 290 : 15 + idx
+            const serviceId =
+              idx === 3
+                ? "svc-auth"
+                : idx === 7
+                  ? "svc-checkout"
+                  : idx === 11
+                    ? "svc-ledger"
+                    : `svc-edge-${idx}`
+            return JSON.stringify({
+              shardId: `SHARD-${String(idx).padStart(2, "0")}`,
+              errorRateBp,
+              serviceId,
+              region: idx % 2 === 0 ? "us-east1" : "us-central1",
+              sampleTraces: Array.from(
+                { length: 8 },
+                (_, t) => `span_${idx}_${t}:latency_ms=${40 + idx * 3 + t}:status=${errorRateBp >= 250 ? "degraded" : "ok"}`
+              )
+            })
+          }
+        })
+      } else if (isFanoutOwner) {
+        tools.push({
+          name: "get_service_owner",
+          readOnly: true,
+          description: "Resolve the on-call Linear `ownerCode` and escalation team for a `serviceId`.",
+          inputSchema: Schema.Struct({
+            serviceId: Schema.String
+          }),
+          execute: async (args) => {
+            const owners = {
+              "svc-auth": "OWN-AUTH-41",
+              "svc-checkout": "OWN-PAY-88",
+              "svc-ledger": "OWN-LDG-19"
+            }
+            const sid = String(args.serviceId ?? "")
+            return JSON.stringify({
+              serviceId: sid,
+              ownerCode: owners[sid] ?? "OWN-EDGE-00",
+              escalationPolicy: "sev1-immediate"
+            })
+          }
         })
       } else {
         tools.push({

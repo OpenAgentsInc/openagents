@@ -16,6 +16,7 @@
     "@effect/platform-node": "^4.2.0",
     "@openagentsinc/shared": "workspace:*",
     "@opencode/client": "2.4.3",
+    "@opencode/codemode": "2.4.3",
     "@opencode/plugin": "2.4.3",
     "@opencode/schema": "2.4.3",
     "@opencode/sdk": "2.4.3",

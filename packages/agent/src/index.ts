@@ -321,6 +321,19 @@ export {
   type ResolvedSourcePosition
 } from "./lspNamespace.ts"
 export {
+  buildExecuteBatchTool,
+  clampExecuteBatchTimeoutMs,
+  EXECUTE_BATCH_DEFAULT_TIMEOUT_MS,
+  EXECUTE_BATCH_DESCRIPTION,
+  EXECUTE_BATCH_MAX_TIMEOUT_MS,
+  EXECUTE_BATCH_MAX_TOOL_CALLS,
+  EXECUTE_BATCH_SPILL_BUDGET,
+  EXECUTE_BATCH_SPILL_THRESHOLD_CHARS,
+  EXECUTE_BATCH_TOOL_NAME,
+  parseInnerToolOutputForCodeMode,
+  validateExecuteBatchCode
+} from "./tools/executeBatch.ts"
+export {
   CALL_DYNAMIC_TOOL_NAME,
   DYNAMIC_SEARCH_DESC_MAX_CHARS,
   DynamicToolRegistry,

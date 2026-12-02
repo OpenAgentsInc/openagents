@@ -13,6 +13,7 @@ export interface TrackedToolCall {
   readonly startedAtMs: number
   command: string
   filePath: string
+  fireLoopArgs?: string | undefined
   subagentInput?: {
     readonly agent: string
     readonly description: string

@@ -271,7 +271,10 @@ export class DynamicToolRegistry {
       const rawName = tool.name
       const explicitNs = tool.options?.namespace?.trim() ?? ""
       if (rawName === "execute") {
-        if (opts?.allowProgrammaticBatchTool === true) {
+        if (
+          opts?.allowProgrammaticBatchTool === true &&
+          !tools.some((t) => t.name === PROGRAMMATIC_BATCH_TOOL_NAME)
+        ) {
           const key = `${OPENAGENTS_DYNAMIC_NAMESPACE}:${PROGRAMMATIC_BATCH_TOOL_NAME}`
           this.openCodeEntries.set(key, {
             namespace: OPENAGENTS_DYNAMIC_NAMESPACE,
@@ -282,6 +285,9 @@ export class DynamicToolRegistry {
             source: "opencode"
           })
         }
+        continue
+      }
+      if (rawName === PROGRAMMATIC_BATCH_TOOL_NAME && opts?.allowProgrammaticBatchTool === false) {
         continue
       }
       if (explicitNs.length === 0 && TIER1_STATIC_CORE_TOOLS.has(rawName)) {
@@ -464,7 +470,7 @@ export class DynamicToolRegistry {
    * Builds the compact `<dynamic_tool_catalog>` block injected at session start (and inside
    * `<dynamic_tool_catalog_update>` tail deltas when MCP servers connect/disconnect mid-session).
    */
-  buildCatalogSection(): string {
+  buildCatalogSection(opts?: { readonly omitOnDemandBatchFromSystem?: boolean | undefined }): string {
     const namespaces = this.listNamespaces()
     if (namespaces.length === 0) return ""
     const lines: Array<string> = [
@@ -472,8 +478,15 @@ export class DynamicToolRegistry {
       "Secondary and MCP tools are offloaded from static tool declarations. Call `get_dynamic_tools` to inspect full JSON Schemas and `call_dynamic_tool` (`{ namespace, toolName, arguments }`) to invoke them:"
     ]
     for (const ns of namespaces) {
-      const names = ns.tools.map((t) => t.toolName).join(", ")
-      lines.push(`- namespace \`${ns.namespace}\`: ${ns.note} Tools (${ns.tools.length}): ${names}`)
+      const visibleTools =
+        opts?.omitOnDemandBatchFromSystem && ns.namespace === OPENAGENTS_DYNAMIC_NAMESPACE
+          ? ns.tools.filter((t) => t.toolName !== PROGRAMMATIC_BATCH_TOOL_NAME)
+          : ns.tools
+      if (visibleTools.length === 0) continue
+      const names = visibleTools.map((t) => t.toolName).join(", ")
+      lines.push(
+        `- namespace \`${ns.namespace}\`: ${ns.note} Tools (${visibleTools.length}): ${names}`
+      )
     }
     lines.push("</dynamic_tool_catalog>")
     return lines.join("\n")
@@ -508,6 +521,14 @@ export class DynamicToolRegistry {
     }
 
     const allEntries = this.listAllEntries()
+    const hasBatchTool = allEntries.some(
+      (e) =>
+        e.namespace === OPENAGENTS_DYNAMIC_NAMESPACE && e.toolName === PROGRAMMATIC_BATCH_TOOL_NAME
+    )
+    const buildBatchHintForNs = (targetNs: string): string | undefined =>
+      hasBatchTool && targetNs.length > 0 && targetNs !== OPENAGENTS_DYNAMIC_NAMESPACE && targetNs !== "lsp"
+        ? 'For >= 8 structured MCP calls (cursor pagination, multi-ID fan-out, or cross-namespace joins), prefer a single batch call `call_dynamic_tool({ namespace: "openagents", toolName: "execute_batch", arguments: { code } })` (plain JS, no fences): loop over `nextCursor` pages and run `await Promise.all(...)` over `tools.<namespace>.<tool>(args)` (structured JSON tools return already-parsed JS objects directly — do NOT call `JSON.parse`), then `return` a compact summary.'
+        : undefined
 
     // Mode 2: `{ namespace, toolName }` (or `{ toolName }` unique fallback) -> full schema & description
     if (toolName.length > 0) {
@@ -517,13 +538,15 @@ export class DynamicToolRegistry {
       const candidates = exact ? [exact] : allEntries.filter((e) => e.toolName === toolName)
       if (candidates.length === 1) {
         const hit = candidates[0]!
+        const singleBatchHint = buildBatchHintForNs(hit.namespace)
         return JSON.stringify(
           {
             mode: "single_tool",
             namespace: hit.namespace,
             toolName: hit.toolName,
             description: hit.description,
-            parameters: hit.inputSchema
+            parameters: hit.inputSchema,
+            ...(singleBatchHint ? { batchOrchestrationHint: singleBatchHint } : {})
           },
           null,
           2
@@ -543,11 +566,13 @@ export class DynamicToolRegistry {
         const availableNs = this.listNamespaces().map((n) => n.namespace)
         return `Unknown or empty dynamic namespace "${ns}". Available namespaces: ${availableNs.join(", ") || "(none)"}.`
       }
+      const nsBatchHint = buildBatchHintForNs(ns)
       return JSON.stringify(
         {
           mode: "namespace",
           namespace: ns,
           count: nsTools.length,
+          ...(nsBatchHint ? { batchOrchestrationHint: nsBatchHint } : {}),
           tools: nsTools.map((t) => ({
             toolName: t.toolName,
             description: t.description,
@@ -658,6 +683,12 @@ export class DynamicToolRegistry {
           resolvedArgs[k] = rec[k]
           flattenedRepaired = true
         }
+      }
+    }
+
+    for (const [k, v] of Object.entries(resolvedArgs)) {
+      if (v === null) {
+        delete resolvedArgs[k]
       }
     }
 

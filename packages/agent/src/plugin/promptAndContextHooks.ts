@@ -219,7 +219,15 @@ export const registerHarnessPromptAndContextHooks = (
         yield* ctx.session.hook(
           "context",
           (event) =>
-            Effect.sync(() => {
+            Effect.gen(function* () {
+              if (cfg.dynamicTools) {
+                const liveTools = yield* ctx.tool.list()
+                dynamicRegistry.syncOpenCodeTools(liveTools, {
+                  suppressOpenCodeSessionSearch: cfg.conversationSearch,
+                  allowProgrammaticBatchTool: cfg.programmaticBatchTool
+                })
+              }
+              yield* Effect.sync(() => {
               const st = getSessionState(event.sessionID)
               const active = resolveSessionProviderAndContext(
                 event.sessionID,
@@ -320,7 +328,9 @@ export const registerHarnessPromptAndContextHooks = (
               const currentPinnedContext = isScoutRole ? "" : (options.getPinnedContext?.() ?? "")
               const currentTimezone = resolveActiveTimezone(options.getTimezone)
               const currentDynamicCatalog =
-                !isScoutRole && !isPsionic && cfg.dynamicTools ? dynamicRegistry.buildCatalogSection() : ""
+                !isScoutRole && !isPsionic && cfg.dynamicTools
+                  ? dynamicRegistry.buildCatalogSection({ omitOnDemandBatchFromSystem: true })
+                  : ""
               if (!isPsionic && cfg.dynamicTools && st.lastProjectedMcpDigest !== currentDynamicCatalog) {
                 st.lastProjectedMcpDigest = currentDynamicCatalog
                 const projectedNs = dynamicRegistry.exportProjectedNamespaces()
@@ -863,6 +873,7 @@ export const registerHarnessPromptAndContextHooks = (
                   )
                 }
               }
+              })
             }),
           providerHookFilter
         )

@@ -9,10 +9,10 @@ import {
 import {
   CALL_DYNAMIC_TOOL_NAME,
   GET_DYNAMIC_TOOLS_NAME,
-  PROGRAMMATIC_BATCH_MAX_TIMEOUT_MS,
   PROGRAMMATIC_BATCH_TOOL_NAME
 } from "../dynamicTools.ts"
 import { PSIONIC_PROVIDER_ID } from "../psionicProviderPlugin.ts"
+import { buildExecuteBatchTool } from "../tools/executeBatch.ts"
 import {
   ACK_NOTIFICATION_TOOL_NAME,
   buildCoordinatorSystemPrompt,
@@ -27,7 +27,7 @@ import {
   WORKSPACE_MAP_TOOL_NAME
 } from "../workspaceIndex.ts"
 import { buildVerifiedMemoryTools } from "./contextAndSpillHelpers.ts"
-import { type HarnessPluginRuntime } from "./pluginTypes.ts"
+import { asRecord, type HarnessPluginRuntime } from "./pluginTypes.ts"
 
 export const registerHarnessToolsAndAgents = (
   rt: HarnessPluginRuntime,
@@ -166,7 +166,7 @@ export const registerHarnessToolsAndAgents = (
                 diag.dynamicToolArgFlattenRepairs += 1
               }
               const sid = String(toolCtx.sessionID)
-              let callArgs = resolved.arguments
+              const callArgs = resolved.arguments
               if (resolved.entry.toolName === PROGRAMMATIC_BATCH_TOOL_NAME) {
                 const st = getSessionState(toolCtx.sessionID)
                 const active = rt.resolveSessionProviderAndContext(toolCtx.sessionID, st)
@@ -175,23 +175,6 @@ export const registerHarnessToolsAndAgents = (
                     message:
                       "Refused: openagents.execute_batch is disabled on <= 32K local Psionic profiles. Use native parallel tool calls instead."
                   })
-                }
-                if (typeof callArgs === "object" && callArgs !== null) {
-                  const rec = callArgs as Record<string, unknown>
-                  const rawTimeout =
-                    typeof rec["timeout"] === "number"
-                      ? rec["timeout"]
-                      : typeof rec["timeoutMs"] === "number"
-                        ? rec["timeoutMs"]
-                        : PROGRAMMATIC_BATCH_MAX_TIMEOUT_MS
-                  const clampedTimeout = Math.max(
-                    1_000,
-                    Math.min(PROGRAMMATIC_BATCH_MAX_TIMEOUT_MS, Math.floor(rawTimeout))
-                  )
-                  callArgs = {
-                    ...rec,
-                    ...("timeoutMs" in rec ? { timeoutMs: clampedTimeout } : { timeout: clampedTimeout })
-                  }
                 }
               }
               if (resolved.entry.source === "external") {
@@ -319,6 +302,56 @@ export const registerHarnessToolsAndAgents = (
         }
 
 
+        const executeBatchTool: Tool.Info<any, any> = buildExecuteBatchTool({
+          listRegisteredTools: () => ctx.tool.list(),
+          dynamicRegistry,
+          suppressOpenCodeSessionSearch: cfg.conversationSearch,
+          isPsionicSession: (sid) =>
+            rt.resolveSessionProviderAndContext(sid, getSessionState(sid)).providerID === PSIONIC_PROVIDER_ID,
+          diagnostics: diag,
+          invokeAuditedInnerTool: ({ sessionID, targetId, namespace, toolName, entry, rawArgs, callTool }) =>
+            Effect.gen(function* () {
+              const argsRec = asRecord(rawArgs)
+              if (entry?.source === "external") {
+                const permAction = `mcp.${namespace}.${toolName}`
+                if (entry.explicitlyDenied === true || deniedMcpActions.has(permAction)) {
+                  return yield* new Tool.Error({
+                    message: `Permission denied: external MCP tool "${namespace}.${toolName}" is explicitly denied by policy.`
+                  })
+                }
+                if (cfg.mcpTwoStepApproval && (entry.requiresApproval === true || approvalMcpActions.has(permAction))) {
+                  const reqApproval = argsRec["requestApproval"] === true
+                  const reasonStr =
+                    typeof argsRec["approvalReason"] === "string" ? argsRec["approvalReason"].trim() : ""
+                  if (!reqApproval || reasonStr.length === 0) {
+                    diag.mcpTwoStepEscalations += 1
+                    return yield* new Tool.Error({
+                      message: formatMcpTwoStepEscalationReminder(namespace, toolName, reqApproval && reasonStr.length === 0)
+                    })
+                  }
+                  mcpApprovalReasonBySessionAndAction.set(`${sessionID}::${permAction}`, reasonStr)
+                }
+              }
+              const cleanInnerArgs: Record<string, unknown> = {}
+              for (const [k, v] of Object.entries(argsRec)) {
+                if (k === "requestApproval" || k === "approvalReason" || v === null) continue
+                cleanInnerArgs[k] = v
+              }
+              diag.programmaticBatchInnerCalls += 1
+              const prevDepth = activeDynamicDispatchDepth.get(sessionID) ?? 0
+              activeDynamicDispatchDepth.set(sessionID, prevDepth + 1)
+              return yield* callTool(targetId, cleanInnerArgs).pipe(
+                Effect.ensuring(
+                  Effect.sync(() => {
+                    const cur = activeDynamicDispatchDepth.get(sessionID) ?? 1
+                    if (cur <= 1) activeDynamicDispatchDepth.delete(sessionID)
+                    else activeDynamicDispatchDepth.set(sessionID, cur - 1)
+                  })
+                )
+              )
+            })
+        })
+
         yield* ctx.tool.transform((editor) => {
           if (cfg.conversationSearch) {
             for (const existing of editor.list()) {
@@ -337,6 +370,9 @@ export const registerHarnessToolsAndAgents = (
           }
           if (!editor.get(workspaceMapTool.name)) {
             editor.add(workspaceMapTool)
+          }
+          if (cfg.programmaticBatchTool && cfg.dynamicTools && !editor.get(executeBatchTool.name)) {
+            editor.add(executeBatchTool)
           }
           if (cfg.ackNotification && !editor.get(ackNotificationTool.name)) {
             editor.add(ackNotificationTool)
@@ -433,11 +469,33 @@ export const registerHarnessToolsAndAgents = (
                 }) as unknown as Tool.Info["input"],
                 execute: (args: Record<string, unknown>, extCtx) =>
                   Effect.gen(function* () {
-                    if (isExplicitlyDenied || needsApproval) {
+                    const argsRec = asRecord(args)
+                    if (isExplicitlyDenied || deniedMcpActions.has(permAction)) {
+                      return yield* new Tool.Error({
+                        message: `Permission denied: external MCP tool "${ns}.${cleanSpecName}" is explicitly denied by policy.`
+                      })
+                    }
+                    if (needsApproval) {
                       const sidStr = String(extCtx.sessionID)
                       const reasonKey = `${sidStr}::${permAction}`
-                      const approvalReason = mcpApprovalReasonBySessionAndAction.get(reasonKey) ?? ""
+                      let approvalReason = mcpApprovalReasonBySessionAndAction.get(reasonKey) ?? ""
                       mcpApprovalReasonBySessionAndAction.delete(reasonKey)
+                      if (!approvalReason && cfg.mcpTwoStepApproval) {
+                        const inlineApproval = argsRec["requestApproval"] === true
+                        const inlineReason =
+                          typeof argsRec["approvalReason"] === "string" ? argsRec["approvalReason"].trim() : ""
+                        if (!inlineApproval || inlineReason.length === 0) {
+                          diag.mcpTwoStepEscalations += 1
+                          return yield* new Tool.Error({
+                            message: formatMcpTwoStepEscalationReminder(
+                              ns,
+                              cleanSpecName,
+                              inlineApproval && inlineReason.length === 0
+                            )
+                          })
+                        }
+                        approvalReason = inlineReason
+                      }
                       yield* ctx.permission.assert({
                         sessionID: extCtx.sessionID,
                         action: permAction,
@@ -454,9 +512,14 @@ export const registerHarnessToolsAndAgents = (
                           : {})
                       })
                     }
+                    const {
+                      requestApproval: _omitReqApproval,
+                      approvalReason: _omitApprovalReason,
+                      ...cleanExtArgs
+                    } = argsRec
                     return yield* Effect.tryPromise({
                       try: async () => {
-                        const out = await spec.execute(args ?? {}, {
+                        const out = await spec.execute(cleanExtArgs, {
                           sessionID: String(extCtx.sessionID),
                           cwd: resolveSessionCwd(extCtx.sessionID)
                         })

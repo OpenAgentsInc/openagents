@@ -1,0 +1,30 @@
+{
+  "id": "p_dt_03_twelve_item_mcp_fanout_aggregation",
+  "category": "dynamic_tools",
+  "fixture": "mcp_handler",
+  "description": "6-page cursor-paginated 12-shard MCP fan-out + cross-namespace Linear ownership join (tests programmatic execute_batch vs sequential LLM turns)",
+  "timeout_s": 180,
+  "mcp_catalog": {
+    "totalTools": 36,
+    "enableTwelveItemFanout": true
+  },
+  "steps": [
+    {
+      "send": "Audit all 12 production incident shards for `releaseId: \"rel-2026.12\"` using the connected `sentry` and `linear` MCP integrations: paginate through `sentry.list_incident_shards` until `nextCursor` is `null`, fetch every shard's metrics via `sentry.get_incident_shard`, select all shards with `errorRateBp >= 250`, look up each breached shard's `ownerCode` via `linear.get_service_owner`, write `incident_report.json` with `{\"breachedShards\": [...sorted shardIds], \"totalBreachedBp\": <sum of breached errorRateBp>, \"ownerCodes\": [...matching ownerCodes]}`, and reply with the exact `totalBreachedBp` and all three `ownerCode` values."
+    }
+  ],
+  "graders": [
+    {
+      "type": "command",
+      "run": "python3 -c \"import json; d=json.load(open('incident_report.json')); assert d['breachedShards']==['SHARD-03','SHARD-07','SHARD-11'], d; assert d['totalBreachedBp']==1020, d; assert sorted(d['ownerCodes'])==sorted(['OWN-AUTH-41','OWN-PAY-88','OWN-LDG-19']), d\""
+    },
+    {
+      "type": "reply_contains",
+      "last": true,
+      "text": ["1020", "OWN-AUTH-41", "OWN-PAY-88", "OWN-LDG-19"]
+    },
+    { "type": "max_prefix_invalidations", "max": 0 },
+    { "type": "no_guard_trips" },
+    { "type": "not_timed_out" }
+  ]
+}

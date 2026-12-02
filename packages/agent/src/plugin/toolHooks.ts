@@ -10,6 +10,10 @@ import {
   CALL_DYNAMIC_TOOL_NAME
 } from "../dynamicTools.ts"
 import {
+  EXECUTE_BATCH_SPILL_BUDGET,
+  EXECUTE_BATCH_TOOL_NAME
+} from "../tools/executeBatch.ts"
+import {
   buildWorkerWorktreeNotice,
   canonicalizeToolCallInput,
   captureShellMutationSnapshot,
@@ -652,11 +656,15 @@ export const registerHarnessToolHooks = (
                   event.result = stampToolResultTruncatedMeta(event.result, existingTruncated)
                 }
               } else {
-                const spillBudget = resolveToolSpillBudget(
-                  active.providerID,
-                  active.contextTokens,
-                  cfg.diskToolSpill
-                )
+                const isBatchOutput =
+                  !isPsionic && (toolName === EXECUTE_BATCH_TOOL_NAME || toolName === "execute")
+                const spillBudget = isBatchOutput
+                  ? EXECUTE_BATCH_SPILL_BUDGET
+                  : resolveToolSpillBudget(
+                      active.providerID,
+                      active.contextTokens,
+                      cfg.diskToolSpill
+                    )
                 const sessionsRoot = resolveOpenAgentsSessionsRoot(options.sessionsDir)
                 const replaced = replaceOversizedToolResult(
                   event.result,

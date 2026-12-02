@@ -318,12 +318,18 @@ export function handleOpenCodeEvent(this: OpenAgentsEngineInternals, event: { re
           const innerFormatted = formatToolCommandLabel(dynToolName, dynArgs)
           tracked.command = dynNs ? `${dynNs}.${innerFormatted.command}` : innerFormatted.command
           tracked.filePath = innerFormatted.filePath
+          const argJson = Object.keys(dynArgs).length > 0 ? JSON.stringify(dynArgs).slice(0, 200) : ""
+          tracked.fireLoopArgs = argJson ? `${tracked.command} ${argJson}` : tracked.command
         }
       }
       if (tracked.name !== CALL_DYNAMIC_TOOL_NAME) {
         const formatted = formatToolCommandLabel(tracked.name, input)
         tracked.command = formatted.command
         tracked.filePath = formatted.filePath
+        if (tracked.name !== "shell" && tracked.name !== "bash") {
+          const argJson = Object.keys(input).length > 0 ? JSON.stringify(input).slice(0, 200) : ""
+          tracked.fireLoopArgs = argJson ? `${tracked.command} ${argJson}` : tracked.command
+        }
       }
       if (tracked.name === "subagent") {
         const agent = typeof input["agent"] === "string" ? input["agent"].trim() : "general"
@@ -531,7 +537,7 @@ export function handleOpenCodeEvent(this: OpenAgentsEngineInternals, event: { re
         this.evaluateEngineFireLoopToolOutcome(
           sessionID,
           name,
-          tracked?.command || tracked?.filePath || "",
+          tracked?.fireLoopArgs || tracked?.command || tracked?.filePath || "",
           output,
           exitCode !== 0 || timedOut,
           timedOut ? -1 : exitCode,
@@ -600,7 +606,7 @@ export function handleOpenCodeEvent(this: OpenAgentsEngineInternals, event: { re
       this.evaluateEngineFireLoopToolOutcome(
         sessionID,
         name,
-        tracked?.command || tracked?.filePath || "",
+        tracked?.fireLoopArgs || tracked?.command || tracked?.filePath || "",
         contentOut || errMsg,
         true,
         1,
