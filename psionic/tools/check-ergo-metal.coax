@@ -1,0 +1,71 @@
+// Build and verify Psionic's Apple Silicon Metal 4 Ergo Sub-MoE + Ergo-dspark engine.
+// Usage: ./coax/web/tool.sh psionic/tools/check-ergo-metal.coax [build | test]
+#import "Basic";
+#load "../../coax/lib/sys/tool.coax";
+#load "../../coax/lib/sys/fs.coax";
+#load "../../coax/lib/sys/proc.coax";
+
+em_run :: (args:[]string, seconds:int, out:[]u8) -> int {
+    err:[65536]u8;
+    r := proc_run(args, seconds * 1000, out, err[..]);
+    if r.status != 0 || r.timed_out || r.cut {
+        tool_errln(cast(string)err[0..<r.err_n]);
+        tool_errln(cast(string)out[0..<r.out_n]);
+        return -1;
+    }
+    return r.out_n;
+}
+
+tool_main :: () -> int #export_c #effects(all) {
+    a:[1]Args;
+    mode := "test";
+    if args_load(a[..]) && args_count(a[..]) >= 1 { mode = args_at(a[..], 0); }
+    if mode != "build" && mode != "test" {
+        tool_errln("usage: check-ergo-metal [build | test]");
+        return 2;
+    }
+
+    dir := "coax/web/build/tools/ergo-metal";
+    #assert fs_mkdir(dir);
+    out:[16777216]u8;
+
+    m_cmd := [4]string.["coax/bin/coax", "metal-compute", "psionic/lib/ergo/metal-kernels.coax", "--release"];
+    n := em_run(m_cmd[..], 180, out[..]);
+    if n < 0 { return 1; }
+    #assert fs_write("coax/web/build/tools/ergo-metal/ergo-kernels.metal", cast(string)out[0..<n]);
+
+    h_cmd := [5]string.["coax/bin/coax", "header", "psionic/lib/ergo/quant-recipe.coax", "-o", "coax/web/build/tools/ergo-metal/ergo-quant-recipe-gen.h"];
+    if em_run(h_cmd[..], 120, out[..]) < 0 { return 1; }
+
+    l_cmd := [6]string.["coax/bin/coax", "lib", "psionic/lib/ergo/quant-recipe.coax", "--release", "-o", "coax/web/build/tools/ergo-metal/quant-recipe.o"];
+    if em_run(l_cmd[..], 120, out[..]) < 0 { return 1; }
+
+    mh_cmd := [11]string.["clang", "-fobjc-arc", "-mmacosx-version-min=15.0", "-O3", "-Wall", "-Wextra", "-Werror", "-c", "psionic/platform/metal-host.m", "-o", "coax/web/build/tools/ergo-metal/metal-host.o"];
+    if em_run(mh_cmd[..], 120, out[..]) < 0 { return 1; }
+
+    gg_cmd := [11]string.["clang", "-std=c11", "-O3", "-Wall", "-Wextra", "-Werror", "-Ipsionic/platform", "-c", "psionic/platform/inkling-gguf.c", "-o", "coax/web/build/tools/ergo-metal/inkling-gguf.o"];
+    if em_run(gg_cmd[..], 120, out[..]) < 0 { return 1; }
+
+    em_cmd := [12]string.["clang", "-std=c11", "-O3", "-Wall", "-Wextra", "-Werror", "-Icoax/web/build/tools/ergo-metal", "-Ipsionic/platform", "-c", "psionic/platform/ergo-metal.c", "-o", "coax/web/build/tools/ergo-metal/ergo-metal.o"];
+    if em_run(em_cmd[..], 120, out[..]) < 0 { return 1; }
+
+    sv_cmd := [15]string.["clang++", "-x", "c++", "-std=c++17", "-O3", "-Wall", "-Wextra", "-Werror", "-DERGO_METAL_SERVE_ONLY", "-Icoax/web/build/tools/ergo-metal", "-Ipsionic/platform", "-c", "psionic/platform/ergo-metal.c", "-o", "coax/web/build/tools/ergo-metal/ergo-metal-main.o"];
+    if em_run(sv_cmd[..], 120, out[..]) < 0 { return 1; }
+
+    ln_cmd := [14]string.["clang++", "-O3", "coax/web/build/tools/ergo-metal/ergo-metal-main.o", "coax/web/build/tools/ergo-metal/ergo-metal.o", "coax/web/build/tools/ergo-metal/inkling-gguf.o", "coax/web/build/tools/ergo-metal/quant-recipe.o", "coax/web/build/tools/ergo-metal/metal-host.o", "-framework", "Metal", "-framework", "Foundation", "-lm", "-o", "coax/web/build/tools/ergo-metal/psionic-ergo-metal"];
+    if em_run(ln_cmd[..], 120, out[..]) < 0 { return 1; }
+
+    print("ergo-metal: built coax/web/build/tools/ergo-metal/psionic-ergo-metal\n");
+    if mode == "build" { return 0; }
+
+    mha_cmd := [12]string.["clang", "-fobjc-arc", "-mmacosx-version-min=15.0", "-O2", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-c", "psionic/platform/metal-host.m", "-o", "coax/web/build/tools/ergo-metal/metal-host-asan.o"];
+    if em_run(mha_cmd[..], 120, out[..]) < 0 { return 1; }
+
+    tc_cmd := [21]string.["clang", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-Icoax/web/build/tools/ergo-metal", "-Ipsionic/platform", "psionic/tests/ergo_metal_test.c", "psionic/platform/ergo-metal.c", "psionic/platform/inkling-gguf.c", "coax/web/build/tools/ergo-metal/quant-recipe.o", "coax/web/build/tools/ergo-metal/metal-host-asan.o", "-framework", "Metal", "-framework", "Foundation", "-lm", "-o", "coax/web/build/tools/ergo-metal/ergo_metal_test"];
+    if em_run(tc_cmd[..], 120, out[..]) < 0 { return 1; }
+
+    tr_cmd := [2]string.["coax/web/build/tools/ergo-metal/ergo_metal_test", "coax/web/build/tools/ergo-metal/ergo-kernels.metal"];
+    if em_run(tr_cmd[..], 120, out[..]) < 0 { return 1; }
+    print("ergo-metal: ASan/UBSan ergo_metal_test passed\n");
+    return 0;
+}
