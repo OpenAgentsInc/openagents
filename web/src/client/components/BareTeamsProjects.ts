@@ -326,7 +326,7 @@ export const parseBareTeamMemberItem = (raw: unknown): BareTeamMemberItem | null
 export const parseBareProjectItem = (raw: unknown): BareProjectItem | null => {
   const rec = asRecord(raw)
   if (!rec) return null
-  const id = str(rec, "id").trim()
+  const id = (str(rec, "id") || str(rec, "projectId")).trim()
   const name = str(rec, "name").trim()
   if (!id || !name) return null
   const repos: Array<string> = []
@@ -363,14 +363,18 @@ export const parseBareProjectItem = (raw: unknown): BareProjectItem | null => {
     pinned: bool(rec, "pinned", false),
     archived: bool(rec, "archived", false),
     coordinatorConversationId,
-    updatedAtMs: num(rec, "updatedAtMs", 0)
+    updatedAtMs: num(rec, "updatedAtMs", 0) || num(rec, "updatedMs", 0)
   }
 }
 
 export const parseBareProjectThreadItem = (raw: unknown): BareProjectThreadItem | null => {
   const rec = asRecord(raw)
   if (!rec) return null
-  const conversationId = (str(rec, "conversationId") || str(rec, "id")).trim()
+  const conversationId = (
+    str(rec, "conversationId") ||
+    str(rec, "externalId") ||
+    str(rec, "id")
+  ).trim()
   if (!conversationId) return null
   return {
     conversationId,
@@ -380,7 +384,7 @@ export const parseBareProjectThreadItem = (raw: unknown): BareProjectThreadItem 
     branchName: str(rec, "branchName"),
     model: str(rec, "model"),
     pendingQuestion: str(rec, "pendingQuestion"),
-    updatedAtMs: num(rec, "updatedAtMs", 0)
+    updatedAtMs: num(rec, "updatedAtMs", 0) || num(rec, "updatedMs", 0)
   }
 }
 
@@ -396,15 +400,20 @@ export const parseBareProjectWorkspace = (raw: unknown): BareProjectWorkspaceDat
         .filter((t): t is BareProjectThreadItem => t !== null)
     : []
   const usage = asRecord(ws["usage"])
+  const workingCount = threads.filter(
+    (t) => t.triageState === "working" || t.status === "running"
+  ).length
+  const waitingCount = threads.filter((t) => t.triageState === "waiting_for_user").length
+  const reviewCount = threads.filter((t) => t.triageState === "needs_review").length
   return {
     project,
     coordinatorConversationId:
       str(ws, "coordinatorConversationId").trim() || project.coordinatorConversationId || "",
     threads,
     totalThreads: usage ? num(usage, "totalThreads", threads.length) : threads.length,
-    workingThreads: usage ? num(usage, "workingThreads", 0) : 0,
-    waitingThreads: usage ? num(usage, "waitingThreads", 0) : 0,
-    reviewThreads: usage ? num(usage, "reviewThreads", 0) : 0
+    workingThreads: usage ? num(usage, "workingThreads", workingCount) : workingCount,
+    waitingThreads: usage ? num(usage, "waitingThreads", waitingCount) : waitingCount,
+    reviewThreads: usage ? num(usage, "reviewThreads", reviewCount) : reviewCount
   }
 }
 

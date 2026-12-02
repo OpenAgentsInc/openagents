@@ -13,9 +13,16 @@ import {
   type BareMessage,
   BareMsg,
   CheckBareUpdate,
+  dispatchBareLiveAccountProfile,
+  dispatchBareLiveCachedRepos,
   dispatchBareLiveConversations,
   dispatchBareLiveCredits,
+  dispatchBareLiveGitHubStatus,
+  dispatchBareLiveProjects,
+  dispatchBareLiveProjectWorkspace,
   dispatchBareLiveSnapshot,
+  dispatchBareLiveTeamDetails,
+  dispatchBareLiveTeams,
   dispatchBareNewChat,
   dispatchBareOpenModelPicker,
   dispatchBareWorkerEvent,
@@ -5189,5 +5196,265 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
         githubLogin: "AtlantisPleb"
       }
     ])
+  })
+
+  it.effect(
+    "live-syncs teams, projects, project workspace, team details, GitHub status, and account profile",
+    () => {
+      const testLayer = makeBareTestLayer([])
+      return Effect.gen(function* () {
+        resetBareNativeBridgeForTests()
+        const play = yield* HtmlPlay.make(BareApp, {})
+        yield* TestHost.settle
+
+        dispatchBareWorkerEvent({
+          kind: "auth",
+          state: "signed_in",
+          accountId: "acct_live_all",
+          email: "chris@openagents.com",
+          label: "Chris"
+        })
+        yield* TestHost.settle
+
+        // Live account profile update updates sidebar label
+        dispatchBareLiveAccountProfile("acct_live_all", {
+          accountId: "acct_live_all",
+          email: "chris@openagents.com",
+          displayName: "Christopher David"
+        })
+        yield* TestHost.settle
+        yield* play.expect(Locator.text("Christopher David")).toExist()
+
+        // Live teams + projects + cached repos update sidebar projects without HTTP fetch
+        dispatchBareLiveTeams("acct_live_all", {
+          teams: [
+            {
+              id: "team_core",
+              name: "OpenAgents Core",
+              slug: "openagents-core",
+              description: "",
+              plan: "pro",
+              status: "active",
+              role: "owner",
+              memberCount: 3,
+              projectCount: 1,
+              updatedAtMs: 1_796_235_000_000
+            }
+          ],
+          pendingInvitations: []
+        })
+        yield* TestHost.settle
+        dispatchBareLiveProjects("acct_live_all", "team_core", [
+          {
+            projectId: "proj_live_1",
+            teamId: "team_core",
+            name: "Live Sync Project",
+            githubRepo: "OpenAgentsInc/openagents",
+            instructions: "",
+            updatedMs: 1_796_235_100_000
+          }
+        ])
+        dispatchBareLiveCachedRepos("acct_live_all", ["OpenAgentsInc/openagents"])
+        yield* TestHost.settle
+        yield* play.expect(Locator.text("Live Sync Project")).toExist()
+
+        // Live GitHub status update flips connected state
+        dispatchBareLiveGitHubStatus("acct_live_all", {
+          connected: true,
+          login: "AtlantisPleb",
+          needsReauth: false
+        })
+        // Live team details & project workspace updates don't throw and respect account isolation
+        dispatchBareLiveTeamDetails("acct_live_all", {
+          teamId: "team_core",
+          members: [
+            {
+              teamId: "team_core",
+              accountId: "acct_live_all",
+              role: "owner",
+              email: "chris@openagents.com",
+              displayName: "Christopher David",
+              joinedAtMs: 1_796_000_000_000
+            }
+          ],
+          invitations: []
+        })
+        dispatchBareLiveProjectWorkspace("acct_live_all", "proj_live_1", {
+          project: {
+            projectId: "proj_live_1",
+            teamId: "team_core",
+            name: "Live Sync Project",
+            githubRepo: "OpenAgentsInc/openagents",
+            instructions: "",
+            updatedMs: 1_796_235_200_000
+          },
+          coordinatorConversationId: "conv_coord_1",
+          threads: [
+            {
+              externalId: "conv_thread_1",
+              title: "Sync thread",
+              status: "running",
+              triageState: "working",
+              updatedMs: 1_796_235_200_000
+            }
+          ]
+        })
+        yield* TestHost.settle
+
+        // Account isolation: profile update for another account is ignored
+        dispatchBareLiveAccountProfile("acct_other", {
+          accountId: "acct_other",
+          email: "other@example.com",
+          displayName: "Wrong User"
+        })
+        yield* TestHost.settle
+        yield* play.expect(Locator.text("Christopher David")).toExist()
+        yield* play.expect(Locator.text("Wrong User")).toBeAbsent()
+      }).pipe(Effect.provide(testLayer))
+    }
+  )
+
+  it("BareConvexLiveConnection.refreshNow fetches teams, projects, environments, workspace, team details, GitHub status, and profile", async () => {
+    const { BareConvexLiveConnection, BareConvexSyncClient } = await import(
+      "../client/services/BareConvexSync.ts"
+    )
+    const calledPaths: Array<string> = []
+    const syncClient = new BareConvexSyncClient({
+      getSyncToken: async () => ({
+        token: "tok_test",
+        expiresAtMs: Date.now() + 300_000,
+        accountId: "acct_live_all",
+        convexUrl: "https://convex.example.test"
+      }),
+      fetchImpl: (async (_url, init) => {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { path?: string }
+        calledPaths.push(String(body.path ?? ""))
+        switch (body.path) {
+          case "teams:list":
+            return new Response(
+              JSON.stringify({
+                status: "success",
+                value: { teams: [{ id: "team_1", name: "Core" }], pendingInvitations: [] }
+              }),
+              { status: 200 }
+            )
+          case "teams:get":
+            return new Response(
+              JSON.stringify({
+                status: "success",
+                value: { members: [{ accountId: "acct_live_all" }], invitations: [] }
+              }),
+              { status: 200 }
+            )
+          case "projects:list":
+            return new Response(
+              JSON.stringify({
+                status: "success",
+                value: [{ projectId: "proj_1", name: "Core Product" }]
+              }),
+              { status: 200 }
+            )
+          case "environments:list":
+            return new Response(
+              JSON.stringify({
+                status: "success",
+                value: [{ repos: [{ repo: "OpenAgentsInc/openagents" }] }]
+              }),
+              { status: 200 }
+            )
+          case "projectWorkspace:getWorkspace":
+            return new Response(
+              JSON.stringify({
+                status: "success",
+                value: {
+                  project: { projectId: "proj_1", name: "Core Product" },
+                  coordinatorConversationId: "conv_c",
+                  threads: []
+                }
+              }),
+              { status: 200 }
+            )
+          case "github:getStatus":
+            return new Response(
+              JSON.stringify({
+                status: "success",
+                value: { connected: true, login: "AtlantisPleb", needsReauth: false }
+              }),
+              { status: 200 }
+            )
+          case "accounts:me":
+            return new Response(
+              JSON.stringify({
+                status: "success",
+                value: {
+                  accountId: "acct_live_all",
+                  email: "chris@openagents.com",
+                  profile: { displayName: "Christopher David", email: "chris@openagents.com" }
+                }
+              }),
+              { status: 200 }
+            )
+          default:
+            return new Response(JSON.stringify({ status: "success", value: [] }), { status: 200 })
+        }
+      }) as typeof fetch,
+      retryDelaysMs: []
+    })
+
+    let teamsCount = 0
+    let teamMembersCount = 0
+    let projectsCount = 0
+    let reposOut: ReadonlyArray<string> = []
+    let workspaceProjectId = ""
+    let ghLogin: string | null = null
+    let displayName: string | null = null
+
+    const conn = new BareConvexLiveConnection({
+      syncClient,
+      onConversations: () => {},
+      onSnapshot: () => {},
+      onTeams: (_acct, bundle) => {
+        teamsCount = bundle.teams.length
+      },
+      onTeamDetails: (_acct, details) => {
+        teamMembersCount = details.members.length
+      },
+      onProjects: (_acct, _teamId, projects) => {
+        projectsCount = projects.length
+      },
+      onCachedRepos: (_acct, repos) => {
+        reposOut = repos
+      },
+      onProjectWorkspace: (_acct, projectId) => {
+        workspaceProjectId = projectId
+      },
+      onGitHubStatus: (_acct, status) => {
+        ghLogin = status.login
+      },
+      onAccountProfile: (_acct, profile) => {
+        displayName = profile.displayName
+      }
+    })
+    conn.start("acct_live_all")
+    conn.watchProjectsTeam("team_1")
+    conn.watchTeamDetails("team_1")
+    conn.watchProjectWorkspace("proj_1")
+    await conn.refreshNow()
+    conn.stop()
+
+    assert.ok(calledPaths.includes("teams:list"))
+    assert.ok(calledPaths.includes("teams:get"))
+    assert.ok(calledPaths.includes("projects:list"))
+    assert.ok(calledPaths.includes("environments:list"))
+    assert.ok(calledPaths.includes("projectWorkspace:getWorkspace"))
+    assert.ok(calledPaths.includes("github:getStatus"))
+    assert.ok(calledPaths.includes("accounts:me"))
+    assert.strictEqual(teamsCount, 1)
+    assert.strictEqual(teamMembersCount, 1)
+    assert.strictEqual(projectsCount, 1)
+    assert.deepStrictEqual(reposOut, ["OpenAgentsInc/openagents"])
+    assert.strictEqual(workspaceProjectId, "proj_1")
+    assert.strictEqual(ghLogin, "AtlantisPleb")
+    assert.strictEqual(displayName, "Christopher David")
   })
 })

@@ -155,6 +155,153 @@ const CREDIT_STATUS_QUERY = makeFunctionReference<
   ConvexCreditStatusWire
 >("accounts:getCreditStatus")
 
+export interface BareLiveGitHubStatus {
+  readonly connected: boolean
+  readonly login: string | null
+  readonly needsReauth: boolean
+}
+
+export interface BareLiveAccountProfile {
+  readonly accountId: string
+  readonly email: string | null
+  readonly displayName: string | null
+}
+
+export interface BareLiveTeamsBundle {
+  readonly teams: ReadonlyArray<unknown>
+  readonly pendingInvitations: ReadonlyArray<unknown>
+}
+
+export interface BareLiveTeamDetails {
+  readonly teamId: string
+  readonly members: ReadonlyArray<unknown>
+  readonly invitations: ReadonlyArray<unknown>
+}
+
+const TEAMS_LIST_QUERY = makeFunctionReference<
+  "query",
+  Record<string, never>,
+  unknown
+>("teams:list")
+
+const TEAM_GET_QUERY = makeFunctionReference<
+  "query",
+  { readonly teamId: string },
+  unknown
+>("teams:get")
+
+const PROJECTS_LIST_QUERY = makeFunctionReference<
+  "query",
+  { readonly teamId?: string; readonly includeArchived?: boolean },
+  ReadonlyArray<unknown>
+>("projects:list")
+
+const ENVIRONMENTS_LIST_QUERY = makeFunctionReference<
+  "query",
+  Record<string, never>,
+  ReadonlyArray<unknown>
+>("environments:list")
+
+const PROJECT_WORKSPACE_QUERY = makeFunctionReference<
+  "query",
+  { readonly projectId: string },
+  unknown
+>("projectWorkspace:getWorkspace")
+
+const GITHUB_STATUS_QUERY = makeFunctionReference<
+  "query",
+  Record<string, never>,
+  unknown
+>("github:getStatus")
+
+const ACCOUNT_ME_QUERY = makeFunctionReference<
+  "query",
+  Record<string, never>,
+  unknown
+>("accounts:me")
+
+export const normalizeConvexTeamsBundle = (raw: unknown): BareLiveTeamsBundle | null => {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
+  const rec = raw as Record<string, unknown>
+  return {
+    teams: Array.isArray(rec["teams"]) ? rec["teams"] : [],
+    pendingInvitations: Array.isArray(rec["pendingInvitations"]) ? rec["pendingInvitations"] : []
+  }
+}
+
+export const normalizeConvexTeamDetails = (
+  teamId: string,
+  raw: unknown
+): BareLiveTeamDetails | null => {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
+  const rec = raw as Record<string, unknown>
+  return {
+    teamId,
+    members: Array.isArray(rec["members"]) ? rec["members"] : [],
+    invitations: Array.isArray(rec["invitations"]) ? rec["invitations"] : []
+  }
+}
+
+export const extractConvexEnvironmentRepos = (raw: unknown): ReadonlyArray<string> => {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set<string>()
+  const out: Array<string> = []
+  for (const env of raw) {
+    if (typeof env !== "object" || env === null || Array.isArray(env)) continue
+    const repos = (env as Record<string, unknown>)["repos"]
+    if (!Array.isArray(repos)) continue
+    for (const entry of repos) {
+      let slug = ""
+      if (typeof entry === "string") {
+        slug = entry.trim()
+      } else if (typeof entry === "object" && entry !== null && !Array.isArray(entry)) {
+        const candidate = (entry as Record<string, unknown>)["repo"]
+        if (typeof candidate === "string") slug = candidate.trim()
+      }
+      if (slug.length > 0 && !seen.has(slug)) {
+        seen.add(slug)
+        out.push(slug)
+      }
+    }
+  }
+  return out
+}
+
+export const normalizeConvexGitHubStatus = (raw: unknown): BareLiveGitHubStatus => {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return { connected: false, login: null, needsReauth: false }
+  }
+  const rec = raw as Record<string, unknown>
+  const loginRaw = typeof rec["login"] === "string" ? rec["login"].trim() : ""
+  return {
+    connected: rec["connected"] === true,
+    login: loginRaw.length > 0 ? loginRaw : null,
+    needsReauth: rec["needsReauth"] === true
+  }
+}
+
+export const normalizeConvexAccountProfile = (raw: unknown): BareLiveAccountProfile | null => {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
+  const rec = raw as Record<string, unknown>
+  const accountId = typeof rec["accountId"] === "string" ? rec["accountId"].trim() : ""
+  if (accountId.length === 0) return null
+  const profile =
+    typeof rec["profile"] === "object" && rec["profile"] !== null && !Array.isArray(rec["profile"])
+      ? (rec["profile"] as Record<string, unknown>)
+      : null
+  const emailRaw =
+    (typeof profile?.["email"] === "string" && profile["email"].trim()) ||
+    (typeof rec["email"] === "string" && rec["email"].trim()) ||
+    ""
+  const displayNameRaw =
+    (typeof profile?.["displayName"] === "string" && profile["displayName"].trim()) || ""
+  return {
+    accountId,
+    email: emailRaw.length > 0 ? emailRaw : null,
+    displayName: displayNameRaw.length > 0 ? displayNameRaw : null
+  }
+}
+
 export const normalizeConvexCreditStatus = (raw: unknown): BareLiveCreditStatus | null => {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
   const rec = raw as Record<string, unknown>
@@ -1406,6 +1553,50 @@ export class BareConvexSyncClient {
     return normalizeConvexCreditStatus(raw)
   }
 
+  async listTeams(): Promise<BareLiveTeamsBundle | null> {
+    const raw = await this.callConvex<unknown>("query", "teams:list", {})
+    return normalizeConvexTeamsBundle(raw)
+  }
+
+  async getTeamDetails(teamId: string): Promise<BareLiveTeamDetails | null> {
+    const clean = teamId.trim()
+    if (clean.length === 0) return null
+    const raw = await this.callConvex<unknown>("query", "teams:get", { teamId: clean })
+    return normalizeConvexTeamDetails(clean, raw)
+  }
+
+  async listProjects(teamId: string | null): Promise<ReadonlyArray<unknown> | null> {
+    const clean = teamId?.trim() ?? ""
+    const args: Record<string, unknown> =
+      clean.length > 0 ? { teamId: clean, includeArchived: true } : { includeArchived: true }
+    const raw = await this.callConvex<unknown>("query", "projects:list", args)
+    return Array.isArray(raw) ? raw : null
+  }
+
+  async listEnvironmentRepos(): Promise<ReadonlyArray<string> | null> {
+    const raw = await this.callConvex<unknown>("query", "environments:list", {})
+    return Array.isArray(raw) ? extractConvexEnvironmentRepos(raw) : null
+  }
+
+  async getProjectWorkspace(projectId: string): Promise<unknown> {
+    const clean = projectId.trim()
+    if (clean.length === 0) return null
+    return await this.callConvex<unknown>("query", "projectWorkspace:getWorkspace", {
+      projectId: clean
+    })
+  }
+
+  async getGitHubStatus(): Promise<BareLiveGitHubStatus | null> {
+    const raw = await this.callConvex<unknown>("query", "github:getStatus", {})
+    if (raw === null) return { connected: false, login: null, needsReauth: false }
+    return normalizeConvexGitHubStatus(raw)
+  }
+
+  async getAccountProfile(): Promise<BareLiveAccountProfile | null> {
+    const raw = await this.callConvex<unknown>("query", "accounts:me", {})
+    return normalizeConvexAccountProfile(raw)
+  }
+
   async loadLatestConversation(): Promise<{
     readonly conversations: ReadonlyArray<BareConversationSummary>
     readonly conversationId: string
@@ -1446,12 +1637,43 @@ export class BareConvexLiveConnection {
   private readonly onCreditsStatus:
     | ((accountId: string, credits: BareLiveCreditStatus) => void)
     | undefined
+  private readonly onTeams:
+    | ((accountId: string, bundle: BareLiveTeamsBundle) => void)
+    | undefined
+  private readonly onTeamDetails:
+    | ((accountId: string, details: BareLiveTeamDetails) => void)
+    | undefined
+  private readonly onProjects:
+    | ((accountId: string, teamId: string | null, projects: ReadonlyArray<unknown>) => void)
+    | undefined
+  private readonly onCachedRepos:
+    | ((accountId: string, repos: ReadonlyArray<string>) => void)
+    | undefined
+  private readonly onProjectWorkspace:
+    | ((accountId: string, projectId: string, rawWorkspace: unknown) => void)
+    | undefined
+  private readonly onGitHubStatus:
+    | ((accountId: string, status: BareLiveGitHubStatus) => void)
+    | undefined
+  private readonly onAccountProfile:
+    | ((accountId: string, profile: BareLiveAccountProfile) => void)
+    | undefined
   private accountId = ""
   private watchedConversationId = ""
+  private watchedProjectsTeamId: string | null = null
+  private watchedTeamDetailsId = ""
+  private watchedProjectWorkspaceId = ""
   private client: ConvexClient | null = null
   private unsubConversations: (() => void) | null = null
   private unsubSnapshot: (() => void) | null = null
   private unsubCredits: (() => void) | null = null
+  private unsubTeams: (() => void) | null = null
+  private unsubTeamDetails: (() => void) | null = null
+  private unsubProjects: (() => void) | null = null
+  private unsubEnvironments: (() => void) | null = null
+  private unsubProjectWorkspace: (() => void) | null = null
+  private unsubGitHubStatus: (() => void) | null = null
+  private unsubAccountProfile: (() => void) | null = null
   private unsubWriteSettled: (() => void) | null = null
   private pollTimer: ReturnType<typeof setInterval> | null = null
   private startGen = 0
@@ -1473,11 +1695,39 @@ export class BareConvexLiveConnection {
     readonly onCreditsStatus?:
       | ((accountId: string, credits: BareLiveCreditStatus) => void)
       | undefined
+    readonly onTeams?:
+      | ((accountId: string, bundle: BareLiveTeamsBundle) => void)
+      | undefined
+    readonly onTeamDetails?:
+      | ((accountId: string, details: BareLiveTeamDetails) => void)
+      | undefined
+    readonly onProjects?:
+      | ((accountId: string, teamId: string | null, projects: ReadonlyArray<unknown>) => void)
+      | undefined
+    readonly onCachedRepos?:
+      | ((accountId: string, repos: ReadonlyArray<string>) => void)
+      | undefined
+    readonly onProjectWorkspace?:
+      | ((accountId: string, projectId: string, rawWorkspace: unknown) => void)
+      | undefined
+    readonly onGitHubStatus?:
+      | ((accountId: string, status: BareLiveGitHubStatus) => void)
+      | undefined
+    readonly onAccountProfile?:
+      | ((accountId: string, profile: BareLiveAccountProfile) => void)
+      | undefined
   }) {
     this.syncClient = opts.syncClient
     this.onConversations = opts.onConversations
     this.onSnapshot = opts.onSnapshot
     this.onCreditsStatus = opts.onCreditsStatus
+    this.onTeams = opts.onTeams
+    this.onTeamDetails = opts.onTeamDetails
+    this.onProjects = opts.onProjects
+    this.onCachedRepos = opts.onCachedRepos
+    this.onProjectWorkspace = opts.onProjectWorkspace
+    this.onGitHubStatus = opts.onGitHubStatus
+    this.onAccountProfile = opts.onAccountProfile
   }
 
   start(accountId: string): void {
@@ -1535,15 +1785,107 @@ export class BareConvexLiveConnection {
     }
   }
 
+  watchProjectsTeam(teamId: string | null): void {
+    const next = teamId && teamId.trim().length > 0 ? teamId.trim() : null
+    if (next === this.watchedProjectsTeamId) return
+    this.watchedProjectsTeamId = next
+    if (this.unsubProjects !== null) {
+      try {
+        this.unsubProjects()
+      } catch {
+        // ignore
+      }
+      this.unsubProjects = null
+    }
+    if (this.client !== null && this.accountId.length > 0 && this.onProjects) {
+      this.subscribeToProjects(this.client, this.accountId, next)
+    }
+  }
+
+  watchTeamDetails(teamId: string | null): void {
+    const next = teamId ? teamId.trim() : ""
+    if (next === this.watchedTeamDetailsId) return
+    this.watchedTeamDetailsId = next
+    if (this.unsubTeamDetails !== null) {
+      try {
+        this.unsubTeamDetails()
+      } catch {
+        // ignore
+      }
+      this.unsubTeamDetails = null
+    }
+    if (this.client !== null && this.accountId.length > 0 && next.length > 0 && this.onTeamDetails) {
+      this.subscribeToTeamDetails(this.client, this.accountId, next)
+    }
+  }
+
+  unwatchTeamDetails(teamId: string): void {
+    if (this.watchedTeamDetailsId === teamId.trim()) {
+      this.watchTeamDetails(null)
+    }
+  }
+
+  watchProjectWorkspace(projectId: string | null): void {
+    const next = projectId ? projectId.trim() : ""
+    if (next === this.watchedProjectWorkspaceId) return
+    this.watchedProjectWorkspaceId = next
+    if (this.unsubProjectWorkspace !== null) {
+      try {
+        this.unsubProjectWorkspace()
+      } catch {
+        // ignore
+      }
+      this.unsubProjectWorkspace = null
+    }
+    if (
+      this.client !== null &&
+      this.accountId.length > 0 &&
+      next.length > 0 &&
+      this.onProjectWorkspace
+    ) {
+      this.subscribeToProjectWorkspace(this.client, this.accountId, next)
+    }
+  }
+
+  unwatchProjectWorkspace(projectId: string): void {
+    if (this.watchedProjectWorkspaceId === projectId.trim()) {
+      this.watchProjectWorkspace(null)
+    }
+  }
+
   async refreshNow(): Promise<void> {
     const accountId = this.accountId
     if (accountId.length === 0) return
     if (this.client === null && typeof WebSocket !== "undefined") {
       void this.connectWebSocket(accountId, ++this.startGen)
     }
-    const [conversations, credits] = await Promise.all([
+    const projectsTeamId = this.watchedProjectsTeamId
+    const teamDetailsId = this.watchedTeamDetailsId
+    const projectWorkspaceId = this.watchedProjectWorkspaceId
+    const [
+      conversations,
+      credits,
+      teams,
+      teamDetails,
+      projects,
+      cachedRepos,
+      projectWorkspace,
+      githubStatus,
+      accountProfile
+    ] = await Promise.all([
       this.syncClient.listConversations(50),
-      this.onCreditsStatus ? this.syncClient.getCreditStatus() : Promise.resolve(null)
+      this.onCreditsStatus ? this.syncClient.getCreditStatus() : Promise.resolve(null),
+      this.onTeams ? this.syncClient.listTeams() : Promise.resolve(null),
+      this.onTeamDetails && teamDetailsId.length > 0
+        ? this.syncClient.getTeamDetails(teamDetailsId)
+        : Promise.resolve(null),
+      this.onProjects ? this.syncClient.listProjects(projectsTeamId) : Promise.resolve(null),
+      this.onCachedRepos ? this.syncClient.listEnvironmentRepos() : Promise.resolve(null),
+      this.onProjectWorkspace && projectWorkspaceId.length > 0
+        ? this.syncClient.getProjectWorkspace(projectWorkspaceId)
+        : Promise.resolve(null),
+      this.onGitHubStatus ? this.syncClient.getGitHubStatus() : Promise.resolve(null),
+      this.onAccountProfile ? this.syncClient.getAccountProfile() : Promise.resolve(null)
     ])
     if (this.accountId !== accountId) return
     if (conversations !== null) {
@@ -1551,6 +1893,31 @@ export class BareConvexLiveConnection {
     }
     if (credits !== null && this.onCreditsStatus) {
       this.onCreditsStatus(accountId, credits)
+    }
+    if (teams !== null && this.onTeams) {
+      this.onTeams(accountId, teams)
+    }
+    if (teamDetails !== null && this.onTeamDetails && this.watchedTeamDetailsId === teamDetailsId) {
+      this.onTeamDetails(accountId, teamDetails)
+    }
+    if (projects !== null && this.onProjects && this.watchedProjectsTeamId === projectsTeamId) {
+      this.onProjects(accountId, projectsTeamId, projects)
+    }
+    if (cachedRepos !== null && this.onCachedRepos) {
+      this.onCachedRepos(accountId, cachedRepos)
+    }
+    if (
+      projectWorkspace !== null &&
+      this.onProjectWorkspace &&
+      this.watchedProjectWorkspaceId === projectWorkspaceId
+    ) {
+      this.onProjectWorkspace(accountId, projectWorkspaceId, projectWorkspace)
+    }
+    if (githubStatus !== null && this.onGitHubStatus) {
+      this.onGitHubStatus(accountId, githubStatus)
+    }
+    if (accountProfile !== null && this.onAccountProfile) {
+      this.onAccountProfile(accountId, accountProfile)
     }
     const convId = this.watchedConversationId
     if (convId.length > 0) {
@@ -1563,6 +1930,9 @@ export class BareConvexLiveConnection {
     this.snapshotFetchGen += 1
     this.accountId = ""
     this.watchedConversationId = ""
+    this.watchedProjectsTeamId = null
+    this.watchedTeamDetailsId = ""
+    this.watchedProjectWorkspaceId = ""
     this.wsConnected = false
     this.lastDeliveredSeqByConv.clear()
     this.pendingResyncAfterWrite.clear()
@@ -1571,29 +1941,36 @@ export class BareConvexLiveConnection {
       clearInterval(this.pollTimer)
       this.pollTimer = null
     }
-    if (this.unsubSnapshot !== null) {
-      try {
-        this.unsubSnapshot()
-      } catch {
-        // ignore
+    const unsubs = [
+      this.unsubSnapshot,
+      this.unsubConversations,
+      this.unsubCredits,
+      this.unsubTeams,
+      this.unsubTeamDetails,
+      this.unsubProjects,
+      this.unsubEnvironments,
+      this.unsubProjectWorkspace,
+      this.unsubGitHubStatus,
+      this.unsubAccountProfile
+    ]
+    this.unsubSnapshot = null
+    this.unsubConversations = null
+    this.unsubCredits = null
+    this.unsubTeams = null
+    this.unsubTeamDetails = null
+    this.unsubProjects = null
+    this.unsubEnvironments = null
+    this.unsubProjectWorkspace = null
+    this.unsubGitHubStatus = null
+    this.unsubAccountProfile = null
+    for (const unsub of unsubs) {
+      if (unsub !== null) {
+        try {
+          unsub()
+        } catch {
+          // ignore
+        }
       }
-      this.unsubSnapshot = null
-    }
-    if (this.unsubConversations !== null) {
-      try {
-        this.unsubConversations()
-      } catch {
-        // ignore
-      }
-      this.unsubConversations = null
-    }
-    if (this.unsubCredits !== null) {
-      try {
-        this.unsubCredits()
-      } catch {
-        // ignore
-      }
-      this.unsubCredits = null
     }
     if (this.unsubWriteSettled !== null) {
       this.unsubWriteSettled()
@@ -1704,9 +2081,158 @@ export class BareConvexLiveConnection {
       )
     }
 
+    if (this.onTeams) {
+      this.unsubTeams = client.onUpdate(
+        TEAMS_LIST_QUERY,
+        {},
+        (rawTeams) => {
+          if (this.accountId !== accountId) return
+          const normalized = normalizeConvexTeamsBundle(rawTeams)
+          if (!normalized) return
+          this.wsConnected = true
+          this.onTeams?.(accountId, normalized)
+        },
+        () => {
+          // Recovered by ConvexClient + focus refresh.
+        }
+      )
+    }
+
+    if (this.onProjects) {
+      this.subscribeToProjects(client, accountId, this.watchedProjectsTeamId)
+    }
+
+    if (this.onCachedRepos) {
+      this.unsubEnvironments = client.onUpdate(
+        ENVIRONMENTS_LIST_QUERY,
+        {},
+        (rawEnvs) => {
+          if (this.accountId !== accountId || !Array.isArray(rawEnvs)) return
+          this.wsConnected = true
+          this.onCachedRepos?.(accountId, extractConvexEnvironmentRepos(rawEnvs))
+        },
+        () => {
+          // Recovered by ConvexClient + focus refresh.
+        }
+      )
+    }
+
+    if (this.onGitHubStatus) {
+      this.unsubGitHubStatus = client.onUpdate(
+        GITHUB_STATUS_QUERY,
+        {},
+        (rawStatus) => {
+          if (this.accountId !== accountId) return
+          this.wsConnected = true
+          this.onGitHubStatus?.(accountId, normalizeConvexGitHubStatus(rawStatus))
+        },
+        () => {
+          // Recovered by ConvexClient + focus refresh.
+        }
+      )
+    }
+
+    if (this.onAccountProfile) {
+      this.unsubAccountProfile = client.onUpdate(
+        ACCOUNT_ME_QUERY,
+        {},
+        (rawMe) => {
+          if (this.accountId !== accountId) return
+          const normalized = normalizeConvexAccountProfile(rawMe)
+          if (!normalized) return
+          this.wsConnected = true
+          this.onAccountProfile?.(accountId, normalized)
+        },
+        () => {
+          // Recovered by ConvexClient + focus refresh.
+        }
+      )
+    }
+
+    if (this.watchedTeamDetailsId.length > 0 && this.onTeamDetails) {
+      this.subscribeToTeamDetails(client, accountId, this.watchedTeamDetailsId)
+    }
+
+    if (this.watchedProjectWorkspaceId.length > 0 && this.onProjectWorkspace) {
+      this.subscribeToProjectWorkspace(client, accountId, this.watchedProjectWorkspaceId)
+    }
+
     if (this.watchedConversationId.length > 0) {
       this.subscribeToSnapshot(client, accountId, this.watchedConversationId)
     }
+  }
+
+  private subscribeToProjects(
+    client: ConvexClient,
+    accountId: string,
+    teamId: string | null
+  ): void {
+    const args: { readonly teamId?: string; readonly includeArchived: boolean } =
+      teamId !== null ? { teamId, includeArchived: true } : { includeArchived: true }
+    this.unsubProjects = client.onUpdate(
+      PROJECTS_LIST_QUERY,
+      args,
+      (rawProjects) => {
+        if (
+          this.accountId !== accountId ||
+          this.watchedProjectsTeamId !== teamId ||
+          !Array.isArray(rawProjects)
+        ) {
+          return
+        }
+        this.wsConnected = true
+        this.onProjects?.(accountId, teamId, rawProjects)
+      },
+      () => {
+        // Recovered by ConvexClient + focus refresh.
+      }
+    )
+  }
+
+  private subscribeToTeamDetails(
+    client: ConvexClient,
+    accountId: string,
+    teamId: string
+  ): void {
+    this.unsubTeamDetails = client.onUpdate(
+      TEAM_GET_QUERY,
+      { teamId },
+      (rawDetails) => {
+        if (this.accountId !== accountId || this.watchedTeamDetailsId !== teamId) return
+        const normalized = normalizeConvexTeamDetails(teamId, rawDetails)
+        if (!normalized) return
+        this.wsConnected = true
+        this.onTeamDetails?.(accountId, normalized)
+      },
+      () => {
+        // Recovered by ConvexClient + focus refresh.
+      }
+    )
+  }
+
+  private subscribeToProjectWorkspace(
+    client: ConvexClient,
+    accountId: string,
+    projectId: string
+  ): void {
+    this.unsubProjectWorkspace = client.onUpdate(
+      PROJECT_WORKSPACE_QUERY,
+      { projectId },
+      (rawWorkspace) => {
+        if (
+          this.accountId !== accountId ||
+          this.watchedProjectWorkspaceId !== projectId ||
+          !rawWorkspace
+        ) {
+          return
+        }
+        this.wsConnected = true
+        this.onProjectWorkspace?.(accountId, projectId, rawWorkspace)
+      },
+      () => {
+        // Recovered by ConvexClient + focus refresh.
+      }
+    )
   }
 
   private subscribeToSnapshot(

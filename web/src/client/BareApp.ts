@@ -121,7 +121,11 @@ import {
   BareConvexLiveConnection,
   BareConvexSyncClient,
   type BareConvexSyncToken,
+  type BareLiveAccountProfile,
   type BareLiveCreditStatus,
+  type BareLiveGitHubStatus,
+  type BareLiveTeamDetails,
+  type BareLiveTeamsBundle,
   DEFAULT_CONVEX_URL,
   deriveBareTitle,
   detectBareSourceDevice,
@@ -198,6 +202,27 @@ const liveConversationsListeners = new Set<
 const liveSnapshotListeners = new Set<(snapshot: BareConversationSyncPayload) => void>()
 const liveCreditsListeners = new Set<
   (accountId: string, credits: BareLiveCreditStatus) => void
+>()
+const liveTeamsListeners = new Set<
+  (accountId: string, bundle: BareLiveTeamsBundle) => void
+>()
+const liveTeamDetailsListeners = new Set<
+  (accountId: string, details: BareLiveTeamDetails) => void
+>()
+const liveProjectsListeners = new Set<
+  (accountId: string, teamId: string | null, projects: ReadonlyArray<unknown>) => void
+>()
+const liveCachedReposListeners = new Set<
+  (accountId: string, repos: ReadonlyArray<string>) => void
+>()
+const liveProjectWorkspaceListeners = new Set<
+  (accountId: string, projectId: string, rawWorkspace: unknown) => void
+>()
+const liveGitHubStatusListeners = new Set<
+  (accountId: string, status: BareLiveGitHubStatus) => void
+>()
+const liveAccountProfileListeners = new Set<
+  (accountId: string, profile: BareLiveAccountProfile) => void
 >()
 const scanByMessageId = new Map<string, AssistantTextScan>()
 
@@ -353,6 +378,71 @@ export const dispatchBareLiveCredits = (
   }
 }
 
+export const dispatchBareLiveTeams = (
+  accountId: string,
+  bundle: BareLiveTeamsBundle
+): void => {
+  for (const listener of liveTeamsListeners) {
+    listener(accountId, bundle)
+  }
+}
+
+export const dispatchBareLiveTeamDetails = (
+  accountId: string,
+  details: BareLiveTeamDetails
+): void => {
+  for (const listener of liveTeamDetailsListeners) {
+    listener(accountId, details)
+  }
+}
+
+export const dispatchBareLiveProjects = (
+  accountId: string,
+  teamId: string | null,
+  projects: ReadonlyArray<unknown>
+): void => {
+  for (const listener of liveProjectsListeners) {
+    listener(accountId, teamId, projects)
+  }
+}
+
+export const dispatchBareLiveCachedRepos = (
+  accountId: string,
+  repos: ReadonlyArray<string>
+): void => {
+  for (const listener of liveCachedReposListeners) {
+    listener(accountId, repos)
+  }
+}
+
+export const dispatchBareLiveProjectWorkspace = (
+  accountId: string,
+  projectId: string,
+  rawWorkspace: unknown
+): void => {
+  for (const listener of liveProjectWorkspaceListeners) {
+    listener(accountId, projectId, rawWorkspace)
+  }
+}
+
+export const dispatchBareLiveGitHubStatus = (
+  accountId: string,
+  status: BareLiveGitHubStatus
+): void => {
+  for (const listener of liveGitHubStatusListeners) {
+    listener(accountId, status)
+  }
+}
+
+export const dispatchBareLiveAccountProfile = (
+  accountId: string,
+  profile: BareLiveAccountProfile
+): void => {
+  for (const listener of liveAccountProfileListeners) {
+    listener(accountId, profile)
+  }
+}
+
 export const requestBareLiveRefresh = (force = false): void => {
   if (liveConvexConnection === null) return
   const now = Date.now()
@@ -388,6 +478,27 @@ export const enableBareLiveConvexSync = (opts?: {
     },
     onCreditsStatus: (accountId, credits) => {
       dispatchBareLiveCredits(accountId, credits)
+    },
+    onTeams: (accountId, bundle) => {
+      dispatchBareLiveTeams(accountId, bundle)
+    },
+    onTeamDetails: (accountId, details) => {
+      dispatchBareLiveTeamDetails(accountId, details)
+    },
+    onProjects: (accountId, teamId, projects) => {
+      dispatchBareLiveProjects(accountId, teamId, projects)
+    },
+    onCachedRepos: (accountId, repos) => {
+      dispatchBareLiveCachedRepos(accountId, repos)
+    },
+    onProjectWorkspace: (accountId, projectId, rawWorkspace) => {
+      dispatchBareLiveProjectWorkspace(accountId, projectId, rawWorkspace)
+    },
+    onGitHubStatus: (accountId, status) => {
+      dispatchBareLiveGitHubStatus(accountId, status)
+    },
+    onAccountProfile: (accountId, profile) => {
+      dispatchBareLiveAccountProfile(accountId, profile)
     }
   })
 }
@@ -2505,6 +2616,40 @@ export const BareMsg = UiSchema.TaggedEnum({
     accountId: Schema.String,
     credits: BareLiveCreditsPayload
   },
+  GitHubStatusLiveSynced: {
+    accountId: Schema.String,
+    connected: Schema.Boolean,
+    login: Schema.NullOr(Schema.String),
+    needsReauth: Schema.Boolean
+  },
+  AccountProfileLiveSynced: {
+    accountId: Schema.String,
+    email: Schema.NullOr(Schema.String),
+    displayName: Schema.NullOr(Schema.String)
+  },
+  TpTeamsLiveSynced: {
+    accountId: Schema.String,
+    teams: Schema.Array(BareTeamItem),
+    pendingInvitations: Schema.Array(BareTeamInvitationItem)
+  },
+  TpTeamDetailsLiveSynced: {
+    accountId: Schema.String,
+    details: BareTeamDetails
+  },
+  TpProjectsLiveSynced: {
+    accountId: Schema.String,
+    teamId: Schema.NullOr(Schema.String),
+    projects: Schema.Array(BareProjectItem)
+  },
+  TpCachedReposLiveSynced: {
+    accountId: Schema.String,
+    cachedRepos: Schema.Array(Schema.String)
+  },
+  TpProjectWorkspaceLiveSynced: {
+    accountId: Schema.String,
+    projectId: Schema.String,
+    workspace: BareProjectWorkspaceData
+  },
   CreditsClickedConnectGitHub: {},
   CreditsGitHubConnectSettled: {
     ok: Schema.Boolean,
@@ -3943,6 +4088,84 @@ const bareWorkerEventsSubscription = Subscription.make(
         const onLiveCredits = (accountId: string, credits: BareLiveCreditStatus) => {
           Queue.offerUnsafe(queue, BareMsg.CreditsLiveSynced({ accountId, credits }))
         }
+        const onLiveTeams = (accountId: string, bundle: BareLiveTeamsBundle) => {
+          const teams = bundle.teams
+            .map(parseBareTeamItem)
+            .filter((t): t is BareTeamItem => t !== null)
+          const pendingInvitations = bundle.pendingInvitations
+            .map(parseBareInvitationItem)
+            .filter((i): i is BareTeamInvitationItem => i !== null)
+          Queue.offerUnsafe(
+            queue,
+            BareMsg.TpTeamsLiveSynced({ accountId, teams, pendingInvitations })
+          )
+        }
+        const onLiveTeamDetails = (accountId: string, details: BareLiveTeamDetails) => {
+          const members = details.members
+            .map(parseBareTeamMemberItem)
+            .filter(
+              (m): m is NonNullable<ReturnType<typeof parseBareTeamMemberItem>> => m !== null
+            )
+          const invitations = details.invitations
+            .map(parseBareInvitationItem)
+            .filter((i): i is BareTeamInvitationItem => i !== null)
+          Queue.offerUnsafe(
+            queue,
+            BareMsg.TpTeamDetailsLiveSynced({
+              accountId,
+              details: { teamId: details.teamId, members, invitations }
+            })
+          )
+        }
+        const onLiveProjects = (
+          accountId: string,
+          teamId: string | null,
+          rawProjects: ReadonlyArray<unknown>
+        ) => {
+          const projects = rawProjects
+            .map(parseBareProjectItem)
+            .filter((p): p is BareProjectItem => p !== null)
+          Queue.offerUnsafe(queue, BareMsg.TpProjectsLiveSynced({ accountId, teamId, projects }))
+        }
+        const onLiveCachedRepos = (accountId: string, repos: ReadonlyArray<string>) => {
+          Queue.offerUnsafe(
+            queue,
+            BareMsg.TpCachedReposLiveSynced({ accountId, cachedRepos: [...repos] })
+          )
+        }
+        const onLiveProjectWorkspace = (
+          accountId: string,
+          projectId: string,
+          rawWorkspace: unknown
+        ) => {
+          const workspace = parseBareProjectWorkspace(rawWorkspace)
+          if (!workspace) return
+          Queue.offerUnsafe(
+            queue,
+            BareMsg.TpProjectWorkspaceLiveSynced({ accountId, projectId, workspace })
+          )
+        }
+        const onLiveGitHubStatus = (accountId: string, status: BareLiveGitHubStatus) => {
+          Queue.offerUnsafe(
+            queue,
+            BareMsg.GitHubStatusLiveSynced({
+              accountId,
+              connected: status.connected,
+              login: status.login,
+              needsReauth: status.needsReauth
+            })
+          )
+        }
+        const onLiveAccountProfile = (accountId: string, profile: BareLiveAccountProfile) => {
+          Queue.offerUnsafe(
+            queue,
+            BareMsg.AccountProfileLiveSynced({
+              accountId,
+              email: profile.email,
+              displayName: profile.displayName
+            })
+          )
+        }
         eventListeners.add(listener)
         sidebarToggleListeners.add(onToggleSidebar)
         newChatListeners.add(onNewChat)
@@ -3950,6 +4173,13 @@ const bareWorkerEventsSubscription = Subscription.make(
         liveConversationsListeners.add(onLiveConversations)
         liveSnapshotListeners.add(onLiveSnapshot)
         liveCreditsListeners.add(onLiveCredits)
+        liveTeamsListeners.add(onLiveTeams)
+        liveTeamDetailsListeners.add(onLiveTeamDetails)
+        liveProjectsListeners.add(onLiveProjects)
+        liveCachedReposListeners.add(onLiveCachedRepos)
+        liveProjectWorkspaceListeners.add(onLiveProjectWorkspace)
+        liveGitHubStatusListeners.add(onLiveGitHubStatus)
+        liveAccountProfileListeners.add(onLiveAccountProfile)
         if (typeof window !== "undefined") {
           window.addEventListener("keydown", onWindowKeyDown)
         }
@@ -3994,7 +4224,14 @@ const bareWorkerEventsSubscription = Subscription.make(
           onWindowKeyDown,
           onLiveConversations,
           onLiveSnapshot,
-          onLiveCredits
+          onLiveCredits,
+          onLiveTeams,
+          onLiveTeamDetails,
+          onLiveProjects,
+          onLiveCachedRepos,
+          onLiveProjectWorkspace,
+          onLiveGitHubStatus,
+          onLiveAccountProfile
         }
       }),
       ({
@@ -4005,7 +4242,14 @@ const bareWorkerEventsSubscription = Subscription.make(
         onWindowKeyDown,
         onLiveConversations,
         onLiveSnapshot,
-        onLiveCredits
+        onLiveCredits,
+        onLiveTeams,
+        onLiveTeamDetails,
+        onLiveProjects,
+        onLiveCachedRepos,
+        onLiveProjectWorkspace,
+        onLiveGitHubStatus,
+        onLiveAccountProfile
       }) =>
         Effect.sync(() => {
           eventListeners.delete(listener)
@@ -4015,6 +4259,13 @@ const bareWorkerEventsSubscription = Subscription.make(
           liveConversationsListeners.delete(onLiveConversations)
           liveSnapshotListeners.delete(onLiveSnapshot)
           liveCreditsListeners.delete(onLiveCredits)
+          liveTeamsListeners.delete(onLiveTeams)
+          liveTeamDetailsListeners.delete(onLiveTeamDetails)
+          liveProjectsListeners.delete(onLiveProjects)
+          liveCachedReposListeners.delete(onLiveCachedRepos)
+          liveProjectWorkspaceListeners.delete(onLiveProjectWorkspace)
+          liveGitHubStatusListeners.delete(onLiveGitHubStatus)
+          liveAccountProfileListeners.delete(onLiveAccountProfile)
           if (typeof window !== "undefined") {
             window.removeEventListener("keydown", onWindowKeyDown)
           }
@@ -4086,6 +4337,59 @@ const makeBareConvexConversationLiveSubscription = (accountId: string, conversat
           return () => {
             if (liveConvexConnection !== null) {
               liveConvexConnection.unwatchConversation(convId)
+            }
+          }
+        }),
+        (cleanup) => Effect.sync(cleanup)
+      )
+    )
+  )
+
+const makeBareConvexProjectsTeamLiveSubscription = (accountId: string, teamId: string | null) =>
+  Subscription.make("openagents/BareConvexProjectsTeamLive", [accountId, teamId] as const, ([, activeTeam]) =>
+    Stream.callback<BareMsg>(() =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          if (liveConvexConnection !== null) {
+            liveConvexConnection.watchProjectsTeam(activeTeam)
+          }
+          return () => undefined
+        }),
+        (cleanup) => Effect.sync(cleanup)
+      )
+    )
+  )
+
+const makeBareConvexTeamDetailsLiveSubscription = (accountId: string, teamId: string) =>
+  Subscription.make("openagents/BareConvexTeamDetailsLive", [accountId, teamId] as const, ([, tid]) =>
+    Stream.callback<BareMsg>(() =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          if (liveConvexConnection !== null) {
+            liveConvexConnection.watchTeamDetails(tid)
+          }
+          return () => {
+            if (liveConvexConnection !== null) {
+              liveConvexConnection.unwatchTeamDetails(tid)
+            }
+          }
+        }),
+        (cleanup) => Effect.sync(cleanup)
+      )
+    )
+  )
+
+const makeBareConvexProjectWorkspaceLiveSubscription = (accountId: string, projectId: string) =>
+  Subscription.make("openagents/BareConvexProjectWorkspaceLive", [accountId, projectId] as const, ([, pid]) =>
+    Stream.callback<BareMsg>(() =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          if (liveConvexConnection !== null) {
+            liveConvexConnection.watchProjectWorkspace(pid)
+          }
+          return () => {
+            if (liveConvexConnection !== null) {
+              liveConvexConnection.unwatchProjectWorkspace(pid)
             }
           }
         }),
@@ -10010,8 +10314,20 @@ export const BareApp = Html.component({
       ...(model.authState === "signed_in" && model.authAccountId.length > 0
         ? [
             makeBareConvexAccountLiveSubscription(model.authAccountId),
+            makeBareConvexProjectsTeamLiveSubscription(model.authAccountId, model.tp.activeTeamId),
             ...(model.conversationId.length > 0
               ? [makeBareConvexConversationLiveSubscription(model.authAccountId, model.conversationId)]
+              : []),
+            ...(model.tp.inspectedTeamId && model.tp.inspectedTeamId.length > 0
+              ? [makeBareConvexTeamDetailsLiveSubscription(model.authAccountId, model.tp.inspectedTeamId)]
+              : []),
+            ...(model.tp.activeProjectId && model.tp.activeProjectId.length > 0
+              ? [
+                  makeBareConvexProjectWorkspaceLiveSubscription(
+                    model.authAccountId,
+                    model.tp.activeProjectId
+                  )
+                ]
               : [])
           ]
         : [])
@@ -11076,6 +11392,143 @@ export const BareApp = Html.component({
         ...(nextCredits.starterClaimed && nextCredits.balanceUsdMicros > 0
           ? { creditsClaimModalOpen: false }
           : {})
+      })
+    },
+
+    GitHubStatusLiveSynced: ($, { accountId, connected, login }) => {
+      if ($.model.authState !== "signed_in") return $.model
+      if ($.model.authAccountId && $.model.authAccountId !== accountId) return $.model
+      const prev = $.model.credits
+      const becameConnected = !prev.githubConnected && connected
+      const nextCredits: BareCreditsSnapshot = {
+        ...prev,
+        githubConnected: connected,
+        githubLogin: connected ? login ?? prev.githubLogin : null,
+        ...(!connected ? { eligibleToClaim: false } : {})
+      }
+      const next = $.evolve({ credits: nextCredits })
+      if (becameConnected && !nextCredits.starterClaimed) {
+        return next.run(fetchBareCreditsCmd.make({ autoClaim: false }))
+      }
+      return next
+    },
+
+    AccountProfileLiveSynced: ($, { accountId, displayName, email }) => {
+      if ($.model.authState !== "signed_in") return $.model
+      if ($.model.authAccountId && $.model.authAccountId !== accountId) return $.model
+      const nextEmail = email ?? $.model.authEmail
+      const nextLabel =
+        displayName ??
+        ($.model.authLabel.length === 0 || $.model.authLabel === $.model.authEmail
+          ? nextEmail
+          : $.model.authLabel)
+      if (nextEmail === $.model.authEmail && nextLabel === $.model.authLabel) {
+        return $.model
+      }
+      return $.evolve({
+        authEmail: nextEmail,
+        authLabel: nextLabel
+      })
+    },
+
+    TpTeamsLiveSynced: ($, { accountId, pendingInvitations, teams }) => {
+      if ($.model.authState !== "signed_in") return $.model
+      if ($.model.authAccountId && $.model.authAccountId !== accountId) return $.model
+      const activeTeams = teams.filter((t) => t.status !== "archived")
+      let nextActiveTeamId = $.model.tp.activeTeamId
+      if (nextActiveTeamId !== null && !activeTeams.some((t) => t.id === nextActiveTeamId)) {
+        nextActiveTeamId = null
+        persistBareTeamId(null)
+      } else if (($.model.tp.teams.length === 0 || !$.model.tp.loaded) && nextActiveTeamId === null) {
+        const stored = readStoredBareTeamId()
+        if (stored && activeTeams.some((t) => t.id === stored)) {
+          nextActiveTeamId = stored
+        } else {
+          const teamWithProjects = activeTeams.find((t) => t.projectCount > 0)
+          if (teamWithProjects) nextActiveTeamId = teamWithProjects.id
+        }
+      }
+      const nextInspected =
+        $.model.tp.inspectedTeamId &&
+        activeTeams.some((t) => t.id === $.model.tp.inspectedTeamId)
+          ? $.model.tp.inspectedTeamId
+          : nextActiveTeamId ?? activeTeams[0]?.id ?? null
+      return $.evolve({
+        tp: {
+          ...$.model.tp,
+          loaded: true,
+          loading: false,
+          teams: [...teams],
+          pendingInvitations: [...pendingInvitations],
+          activeTeamId: nextActiveTeamId,
+          inspectedTeamId: nextInspected
+        }
+      })
+    },
+
+    TpTeamDetailsLiveSynced: ($, { accountId, details }) => {
+      if ($.model.authState !== "signed_in") return $.model
+      if ($.model.authAccountId && $.model.authAccountId !== accountId) return $.model
+      if ($.model.tp.inspectedTeamId && $.model.tp.inspectedTeamId !== details.teamId) {
+        return $.model
+      }
+      return $.evolve({
+        tp: {
+          ...$.model.tp,
+          teamDetails: details
+        }
+      })
+    },
+
+    TpProjectsLiveSynced: ($, { accountId, projects, teamId }) => {
+      if ($.model.authState !== "signed_in") return $.model
+      if ($.model.authAccountId && $.model.authAccountId !== accountId) return $.model
+      if (teamId !== $.model.tp.activeTeamId) return $.model
+      return $.evolve({
+        tp: {
+          ...$.model.tp,
+          loaded: true,
+          loading: false,
+          projects: [...projects]
+        }
+      })
+    },
+
+    TpCachedReposLiveSynced: ($, { accountId, cachedRepos }) => {
+      if ($.model.authState !== "signed_in") return $.model
+      if ($.model.authAccountId && $.model.authAccountId !== accountId) return $.model
+      return $.evolve({
+        tp: {
+          ...$.model.tp,
+          cachedRepos: [...cachedRepos]
+        }
+      })
+    },
+
+    TpProjectWorkspaceLiveSynced: ($, { accountId, projectId, workspace }) => {
+      if ($.model.authState !== "signed_in") return $.model
+      if ($.model.authAccountId && $.model.authAccountId !== accountId) return $.model
+      if ($.model.tp.activeProjectId !== projectId) return $.model
+      const proj = workspace.project
+      const preserveDrafts = $.model.tp.projectFormMode === "edit"
+      return $.evolve({
+        tp: {
+          ...$.model.tp,
+          workspaceLoading: false,
+          workspace,
+          ...(!preserveDrafts
+            ? {
+                projectEditingId: proj.id,
+                projectDraftName: proj.name,
+                projectDraftGoal: proj.goal,
+                projectDraftDescription: proj.description,
+                projectDraftInstructions: proj.instructions,
+                projectDraftRepos: [...proj.repos],
+                projectDraftVisibility: proj.visibility,
+                projectDraftPinned: proj.pinned
+              }
+            : {})
+        }
       })
     },
 
