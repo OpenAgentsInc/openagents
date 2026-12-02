@@ -271,8 +271,23 @@ export const resolveHarnessModelIdentity = (
   providerID: string,
   modelID?: string | undefined
 ): string => {
-  if (providerID === "psionic") return PSIONIC_MODEL_IDENTITY
   const cleanModel = modelID?.trim() ?? ""
+  const lowerModel = cleanModel.toLowerCase()
+  if (providerID === "psionic") {
+    if (
+      lowerModel.startsWith("ergo-e32") ||
+      lowerModel.startsWith("ergo-32l") ||
+      lowerModel.startsWith("ergo-e48") ||
+      lowerModel === "ergo-small" ||
+      lowerModel === "ergo-local"
+    ) {
+      return "Ergo E32 Maya-S (Local · Psionic)"
+    }
+    if (lowerModel.startsWith("ergo")) {
+      return "Amazon Ergo 1.1T (Psionic)"
+    }
+    return PSIONIC_MODEL_IDENTITY
+  }
   if (providerID === "fireworks") {
     if (
       cleanModel.length === 0 ||

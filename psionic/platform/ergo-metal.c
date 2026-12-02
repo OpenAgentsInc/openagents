@@ -2317,6 +2317,9 @@ static int run_metal_http_server(ErgoMetalEngine *eng, ErgoTokenizer &tok, const
 
             char rid[64];
             snprintf(rid, sizeof(rid), "chatcmpl-ergo-metal-%lu", ++req_seq);
+            fprintf(stderr, "[ergo-metal] req#%lu starting (prompt=%d, stream=%d, think=%d)\n",
+                    req_seq, n_prompt, is_stream ? 1 : 0, enable_thinking ? 1 : 0);
+            fflush(stderr);
             long created = (long)time(NULL);
             ErgoStreamState sse;
             sse.init(cfd, is_stream, rid, created, model_id, enable_thinking, stops);
@@ -2330,6 +2333,7 @@ static int run_metal_http_server(ErgoMetalEngine *eng, ErgoTokenizer &tok, const
 
             if (ergo_metal_generate(eng, prompt_ids.data(), n_prompt, req_max, out_ids.data(), &n_gen, &stats, on_tok_cb, &cb_ctx, err, sizeof(err)) != 0) {
                 fprintf(stderr, "[ergo-metal] req#%lu error: %s\n", req_seq, err);
+                fflush(stderr);
                 close(cfd);
                 continue;
             }
@@ -2341,9 +2345,10 @@ static int run_metal_http_server(ErgoMetalEngine *eng, ErgoTokenizer &tok, const
             sse.finish(fin_reason, stats.n_prompt, stats.cached_prefix,
                        stats.prefill_ms, stats.decode_ms, stats.decode_tok_s, stats.avg_accept);
             fprintf(stderr,
-                    "[ergo-metal] req#%lu prompt=%d (cached=%d, ttft=%.1f ms) gen=%d tok (%.2f tok/s, avg_acc=%.2f)\n",
+                    "[ergo-metal] req#%lu prompt=%d (cached=%d, ttft=%.1f ms) gen=%d tok (%.2f tok/s, avg_acc=%.2f) finish=%s\n",
                     req_seq, stats.n_prompt, stats.cached_prefix, stats.prefill_ms,
-                    stats.generated, stats.decode_tok_s, stats.avg_accept);
+                    stats.generated, stats.decode_tok_s, stats.avg_accept, fin_reason);
+            fflush(stderr);
             close(cfd);
             continue;
         }

@@ -315,8 +315,14 @@ function ensureRuntime(): DesktopRuntime {
     initialAuthHeader: null,
     refreshAuthHeader: ({ force }) => authManager.getFreshAuthHeader({ force }),
     psionic: {
-      ensureServerBaseUrl: () => localModels.ensureServerBaseUrl(),
-      restartServer: () => localModels.restartServerBaseUrl(),
+      ensureServerBaseUrl: async () => {
+        await ergoLocal.dispose().catch(() => undefined)
+        return await localModels.ensureServerBaseUrl()
+      },
+      restartServer: async () => {
+        await ergoLocal.dispose().catch(() => undefined)
+        return await localModels.restartServerBaseUrl()
+      },
       getContextLimit: () => localModels.getEffectiveContextTokens(),
       getReasoningEffort: () => getCurrentPrefs().localModelReasoningEffort,
       getModelDisplayName: () => localModels.getModelDisplayName(),
@@ -327,8 +333,14 @@ function ensureRuntime(): DesktopRuntime {
         process.env["OA_PSIONIC_ERGO_API_KEY"] ??
         null,
       getErgoContextLimit: () => rt?.ergoStatus.maxCtx ?? DEFAULT_ERGO_CONTEXT_TOKENS,
-      ensureErgoLocalServerBaseUrl: () => ergoLocal.ensureServerBaseUrl(),
-      restartErgoLocalServer: () => ergoLocal.restartServerBaseUrl(),
+      ensureErgoLocalServerBaseUrl: async () => {
+        await psionic.stopServer().catch(() => undefined)
+        return await ergoLocal.ensureServerBaseUrl()
+      },
+      restartErgoLocalServer: async () => {
+        await psionic.stopServer().catch(() => undefined)
+        return await ergoLocal.restartServerBaseUrl()
+      },
       getErgoLocalContextLimit: () => DEFAULT_ERGO_LOCAL_CONTEXT_TOKENS,
       onTelemetry: (telemetry) => {
         localModels.recordTelemetry(telemetry)

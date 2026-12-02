@@ -85,7 +85,9 @@ export function handleDesktopMessageWithContext(ctx: DesktopMessageContext, raw:
           `Local-only warm start failed: ${err instanceof Error ? err.message : String(err)}`
         )
       })
-      void rt.localModels.probeAndPrewarmIfConfigured().catch(() => undefined)
+      if (process.env["OA_SMOKE_EXIT"] !== "1" && isLocalModelSelection(rt.prefs.selectedModel)) {
+        void rt.localModels.probeAndPrewarmIfConfigured().catch(() => undefined)
+      }
       ctx.pushAuthLocalOnlyToWeb()
       if (id) ctx.pushRpcReplyToWeb(id, { ok: true, selectedModel: rt.prefs.selectedModel })
       return

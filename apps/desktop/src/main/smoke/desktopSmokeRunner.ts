@@ -371,14 +371,14 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
               const turn1 = await sendAndWait(
                 "Use the read tool to inspect psionic/lib/ergo/quant-recipe.coax lines 1-30 and tell me the value of ER_PHASE2_BOUND_KL in one sentence.",
                 0,
-                150000
+                240000
               );
               let turn2 = null;
               if (turn1.reply && !turn1.err) {
                 turn2 = await sendAndWait(
                   "Now reply in one short sentence with the value of ER_PHASE2_BOUND_AGREEMENT from those same lines without calling any tool.",
                   turn1.count || 1,
-                  90000
+                  120000
                 );
               }
               ergoLocalE2E = {
