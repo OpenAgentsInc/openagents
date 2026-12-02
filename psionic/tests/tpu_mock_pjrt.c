@@ -1,16 +1,18 @@
 /* Firm reason: 5 (minimal mock OpenXLA PJRT C API shared library used solely by
    psionic/tests/tpu_host_test.c to test dlopen -> GetPjrtApi -> Compile ->
-   Serialize -> DeserializeAndLoad -> Execute without Cloud TPU hardware). */
+   Serialize -> DeserializeAndLoad -> Execute (sync + async) -> MemoryStats
+   against the vendored official OpenXLA pjrt_c_api.h without Cloud TPU hardware). */
 #include "tpu-host.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-struct PJRT_Error {
+typedef struct MockError {
+    PJRT_Error base;
     PJRT_Error_Code code;
     char message[256];
-};
+} MockError;
 
 struct PJRT_Event {
     int ready;
@@ -28,8 +30,8 @@ struct PJRT_Device {
 };
 
 struct PJRT_Client {
-    struct PJRT_Device devices[4];
-    PJRT_Device *device_ptrs[4];
+    struct PJRT_Device devices[8];
+    PJRT_Device *device_ptrs[8];
     size_t num_devices;
 };
 
@@ -58,11 +60,11 @@ struct PJRT_SerializedExecutable {
 };
 
 static PJRT_Error *mock_err(PJRT_Error_Code code, const char *msg) {
-    PJRT_Error *e = (PJRT_Error *)calloc(1, sizeof *e);
+    MockError *e = (MockError *)calloc(1, sizeof *e);
     if (!e) return NULL;
     e->code = code;
     snprintf(e->message, sizeof e->message, "%s", msg ? msg : "error");
-    return e;
+    return &e->base;
 }
 
 static size_t dtype_bytes(PJRT_Buffer_Type t) {
@@ -95,15 +97,17 @@ static void mock_error_destroy(PJRT_Error_Destroy_Args *a) {
 
 static void mock_error_message(PJRT_Error_Message_Args *a) {
     if (!a || a->struct_size < PJRT_Error_Message_Args_STRUCT_SIZE || !a->error) return;
-    a->message = a->error->message;
-    a->message_size = strlen(a->error->message);
+    const MockError *e = (const MockError *)a->error;
+    a->message = e->message;
+    a->message_size = strlen(e->message);
 }
 
 static PJRT_Error *mock_error_get_code(PJRT_Error_GetCode_Args *a) {
     if (!a || a->struct_size < PJRT_Error_GetCode_Args_STRUCT_SIZE || !a->error) {
         return mock_err(PJRT_Error_Code_INVALID_ARGUMENT, "bad Error_GetCode args");
     }
-    a->code = a->error->code;
+    const MockError *e = (const MockError *)a->error;
+    a->code = e->code;
     return NULL;
 }
 
@@ -122,6 +126,14 @@ static PJRT_Error *mock_event_destroy(PJRT_Event_Destroy_Args *a) {
     return NULL;
 }
 
+static PJRT_Error *mock_event_is_ready(PJRT_Event_IsReady_Args *a) {
+    if (!a || a->struct_size < PJRT_Event_IsReady_Args_STRUCT_SIZE || !a->event) {
+        return mock_err(PJRT_Error_Code_INVALID_ARGUMENT, "bad Event_IsReady args");
+    }
+    a->is_ready = a->event->ready != 0;
+    return NULL;
+}
+
 static PJRT_Error *mock_event_await(PJRT_Event_Await_Args *a) {
     if (!a || a->struct_size < PJRT_Event_Await_Args_STRUCT_SIZE || !a->event) {
         return mock_err(PJRT_Error_Code_INVALID_ARGUMENT, "bad Event_Await args");
@@ -137,12 +149,14 @@ static PJRT_Error *mock_client_create(PJRT_Client_Create_Args *a) {
     PJRT_Client *c = (PJRT_Client *)calloc(1, sizeof *c);
     if (!c) return mock_err(PJRT_Error_Code_RESOURCE_EXHAUSTED, "oom");
     const char *mode = getenv("OA_MOCK_PJRT_BAD_ABI");
-    c->num_devices = (mode && strcmp(mode, "no_devices") == 0) ? 0 : 4;
-    for (size_t i = 0; i < 4; i++) {
+    /* v7x-4 exposes 8 PJRT addressable devices (2 per chip, 96 GiB HBM each). */
+    c->num_devices = (mode && strcmp(mode, "no_devices") == 0) ? 0 : 8;
+    for (size_t i = 0; i < 8; i++) {
         c->devices[i].desc.id = (int)i;
         snprintf(c->devices[i].desc.kind, sizeof c->devices[i].desc.kind, "TPU v7x (mock)");
         c->devices[i].bytes_in_use = 0;
-        c->devices[i].bytes_limit = 206158430208LL;
+        /* Realistic allocatable HBM slightly below 96 GiB (94 GiB usable). */
+        c->devices[i].bytes_limit = 94LL * 1024LL * 1024LL * 1024LL;
         c->device_ptrs[i] = &c->devices[i];
     }
     a->client = c;
@@ -230,9 +244,15 @@ static PJRT_Error *mock_device_memory_stats(PJRT_Device_MemoryStats_Args *a) {
     if (!a || a->struct_size < PJRT_Device_MemoryStats_Args_STRUCT_SIZE || !a->device) {
         return mock_err(PJRT_Error_Code_INVALID_ARGUMENT, "bad Device_MemoryStats args");
     }
+    const char *mode = getenv("OA_MOCK_PJRT_BAD_ABI");
+    if (mode && strcmp(mode, "memstats_unimpl") == 0) {
+        return mock_err(PJRT_Error_Code_UNIMPLEMENTED, "Device_MemoryStats unimplemented");
+    }
     a->bytes_in_use = a->device->bytes_in_use;
     a->bytes_limit = a->device->bytes_limit;
     a->bytes_limit_is_set = true;
+    a->peak_bytes_in_use = a->device->bytes_in_use;
+    a->peak_bytes_in_use_is_set = true;
     return NULL;
 }
 
@@ -339,6 +359,11 @@ static PJRT_Error *mock_client_compile(PJRT_Client_Compile_Args *a) {
     }
     if (!a->program->format || a->program->format_size != 4 || memcmp(a->program->format, "mlir", 4) != 0) {
         return mock_err(PJRT_Error_Code_INVALID_ARGUMENT, "expected program format \"mlir\"");
+    }
+    /* Require a non-empty serialized CompileOptionsProto starting with field 3 (0x1a). */
+    if (!a->compile_options || a->compile_options_size < 6 ||
+        (uint8_t)a->compile_options[0] != 0x1au) {
+        return mock_err(PJRT_Error_Code_INVALID_ARGUMENT, "missing or invalid CompileOptionsProto");
     }
     if (!a->program->code || a->program->code_size < 8 || memcmp(a->program->code, "module @", 8) != 0) {
         return mock_err(PJRT_Error_Code_INVALID_ARGUMENT, "invalid StableHLO MLIR: expected module @");
@@ -476,7 +501,7 @@ static PJRT_Error *mock_loaded_exec_execute(PJRT_LoadedExecutable_Execute_Args *
         if (a->device_complete_events) {
             PJRT_Event *ev = (PJRT_Event *)calloc(1, sizeof *ev);
             if (!ev) return mock_err(PJRT_Error_Code_RESOURCE_EXHAUSTED, "oom");
-            ev->ready = 1;
+            ev->ready = 0; /* becomes ready on PJRT_Event_Await to test async lifecycle */
             a->device_complete_events[d] = ev;
         }
     }
@@ -484,19 +509,20 @@ static PJRT_Error *mock_loaded_exec_execute(PJRT_LoadedExecutable_Execute_Args *
 }
 
 static PJRT_Api g_mock_api = {
-    .struct_size = PJRT_Api_MIN_STRUCT_SIZE,
+    .struct_size = PJRT_Api_STRUCT_SIZE,
     .extension_start = NULL,
     .pjrt_api_version = {
         .struct_size = PJRT_Api_Version_STRUCT_SIZE,
         .extension_start = NULL,
-        .major_version = 0,
-        .minor_version = 120
+        .major_version = PJRT_API_MAJOR,
+        .minor_version = PJRT_API_MINOR
     },
     .PJRT_Error_Destroy = mock_error_destroy,
     .PJRT_Error_Message = mock_error_message,
     .PJRT_Error_GetCode = mock_error_get_code,
     .PJRT_Plugin_Initialize = mock_plugin_init,
     .PJRT_Event_Destroy = mock_event_destroy,
+    .PJRT_Event_IsReady = mock_event_is_ready,
     .PJRT_Event_Await = mock_event_await,
     .PJRT_Client_Create = mock_client_create,
     .PJRT_Client_Destroy = mock_client_destroy,

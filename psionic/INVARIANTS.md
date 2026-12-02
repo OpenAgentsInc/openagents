@@ -5,14 +5,21 @@
 ## Cloud TPU admission, StableHLO emission, and PJRT host refuse cleanly without CPU fallback
 
 `psionic/lib/tpu/` owns Cloud TPU hardware specs (`v5e`, `v5p`, `v6e`, `v7x`),
-`#authority` slice admission (`admit.coax`), and deterministic textual
-StableHLO MLIR emission (`stablehlo.coax`). `tpu_admit` proves before any
-device allocation that per-chip sharded weights, KV cache (sharded across
+`#authority` slice admission (`admit.coax`), and deterministic pmap-style textual
+StableHLO MLIR emission (`stablehlo.coax`). All meshes, collectives
+(`replica_groups`), sharding, and admission budgets are modeled in terms of
+**PJRT addressable devices** (1 device/chip for `v5e`/`v5p`/`v6e`, 2 devices/chip
+at 96 GiB/device for Ironwood `v7x` with 256×256 MXU, so `v7x-4` = 8 devices and
+`TP=8`). `tpu_admit` accepts live user-allocatable HBM from
+`PJRT_Device_MemoryStats` when provided (falling back to nominal per-device HBM:
+16 GiB `v5e`, 95 GiB `v5p`, 32 GiB `v6e`, 96 GiB `v7x`), proves before any
+device allocation that per-device sharded weights, KV cache (sharded across
 `min(tp_ways, kv_heads)` and replicated cleanly when `tp_ways > kv_heads`),
-optional DSpark drafter bytes, and per-chip XLA scratch fit within 90%
-(`9/10`) of per-chip HBM, and that `tp_ways` divides Q heads, hidden width,
-MoE intermediate width, and vocabulary cleanly; every refusal returns a typed
-`TpuAdmitStatus` and a zeroed plan.
+optional DSpark drafter bytes, and per-device XLA scratch fit within 90%
+(`9/10`) of per-device HBM, enforces whole-chip alignment and host device limits,
+and proves `tp_ways` divides Q heads, hidden width, MoE intermediate width, and
+vocabulary cleanly; every refusal returns a typed `TpuAdmitStatus` and a zeroed
+plan.
 
 `TdDevice.tpu`, `TiPlacement.tpu`, and `CpBackend.tpu` register TPU explicitly
 across placement, IR, and capability enums while keeping legacy imperative
@@ -20,17 +27,19 @@ CUDA/Metal C runtimes (`tensor-device-runtime.c`, `tensor-ir-runtime.c`,
 `operator-runtime.c`) returning `absent` for TPU until whole-program PJRT
 execution is qualified. `psionic/platform/tpu-host.{h,c}` is a thin C11
 `dlopen("libtpu.so")` wrapper (`OA_LIBTPU_PATH` -> `TPU_LIBRARY_PATH` ->
-`/lib/libtpu.so` -> `libtpu.so`) over OpenXLA's PJRT C API (`major_version == 0`,
-strict `struct_size` checks): there is no silent CPU fallback — missing
-`libtpu.so`, missing `GetPjrtApi`, or zero addressable devices returns
-`PT_ABSENT`, and ABI mismatches return `PT_ABI`. Live multi-chip Cloud TPU
-hardware execution and numerical parity against `psionic/lib/ergo/layer.coax`
-remain Milestone 1–2 hardware gates.
+`/lib/libtpu.so` -> `libtpu.so`) compiled directly against the vendored official
+OpenXLA `psionic/platform/third_party/pjrt_c_api.h` (`major_version == 0`, strict
+`struct_size` checks, real protobuf `xla::CompileOptionsProto` pmap encoding,
+graceful `PT_UNIMPLEMENTED` handling for `PJRT_Device_MemoryStats`, and
+non-blocking `pt_execute_async` / `pt_event_await`): there is no silent CPU
+fallback — missing `libtpu.so`, missing `GetPjrtApi`, or zero addressable
+devices returns `PT_ABSENT`, and ABI mismatches return `PT_ABI`.
 
 Check: `./coax/bin/coax test psionic/lib/tpu/{types,admit,stablehlo}.coax --library`,
 `./coax/bin/coax mutate psionic/lib/tpu/admit.coax --changed origin/main`
-(zero surviving mutants), and `psionic/tests/tpu_host_test.c` with
-`psionic/tests/tpu_mock_pjrt.c` (plain + ASan/UBSan).
+(zero surviving mutants), `psionic/tests/tpu_host_test.c` with
+`psionic/tests/tpu_mock_pjrt.c` (plain + ASan/UBSan), and live Cloud TPU
+execution via `psionic/tests/tpu_live_m1_gate.c`.
 
 ## Inverse physics differentiates the owned solver and exposes ambiguity
 

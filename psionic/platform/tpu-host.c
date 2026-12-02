@@ -55,7 +55,9 @@ static void pt_copy_str(char *dst, size_t cap, const char *src, size_t len) {
     dst[n] = '\0';
 }
 
-static PtStatus pt_consume_error(PJRT_Error *err, const char *what, PtStatus fail_status) {
+static PtStatus pt_consume_error_code(PJRT_Error *err, const char *what,
+                                      PtStatus fail_status, PJRT_Error_Code *out_code) {
+    if (out_code) *out_code = PJRT_Error_Code_OK;
     if (!err) return PT_OK;
     char msg[1024] = "unknown PJRT error";
     int code = -1;
@@ -77,6 +79,7 @@ static PtStatus pt_consume_error(PJRT_Error *err, const char *what, PtStatus fai
         PJRT_Error *ce = g_tpu.api->PJRT_Error_GetCode(&ca);
         if (!ce) {
             code = (int)ca.code;
+            if (out_code) *out_code = ca.code;
         } else if (PT_API_HAS(g_tpu.api, PJRT_Error_Destroy)) {
             PJRT_Error_Destroy_Args da;
             memset(&da, 0, sizeof da);
@@ -94,6 +97,10 @@ static PtStatus pt_consume_error(PJRT_Error *err, const char *what, PtStatus fai
     }
     pt_note("%s failed (pjrt code %d): %s", what, code, msg);
     return fail_status;
+}
+
+static PtStatus pt_consume_error(PJRT_Error *err, const char *what, PtStatus fail_status) {
+    return pt_consume_error_code(err, what, fail_status, NULL);
 }
 
 static PtStatus pt_await_and_destroy_event(PJRT_Event *ev, const char *what) {
@@ -118,6 +125,129 @@ static PtStatus pt_await_and_destroy_event(PJRT_Event *ev, const char *what) {
         }
     }
     return st;
+}
+
+/* ---- Minimal Protobuf Wire Encoder for xla::CompileOptionsProto ----
+   Matches xla/pjrt/proto/compile_options.proto and xla/xla_data.proto:
+     CompileOptionsProto:
+       field 3 (wire 2): ExecutableBuildOptionsProto executable_build_options
+     ExecutableBuildOptionsProto:
+       field 1 (wire 0): int64 device_ordinal (-1 = unset)
+       field 4 (wire 0): int64 num_replicas
+       field 5 (wire 0): int64 num_partitions
+       field 6 (wire 0): bool  use_spmd_partitioning
+       field 9 (wire 2): DeviceAssignmentProto device_assignment
+     DeviceAssignmentProto:
+       field 1 (wire 0): int32 replica_count
+       field 2 (wire 0): int32 computation_count
+       field 3 (wire 2): repeated ComputationDevice computation_devices
+     ComputationDevice:
+       field 1 (wire 2, packed): repeated int64 replica_device_ids */
+
+typedef struct {
+    uint8_t *buf;
+    size_t cap;
+    size_t pos;
+    int overflow;
+} PtPbWriter;
+
+static void pb_put_byte(PtPbWriter *w, uint8_t b) {
+    if (w->overflow) return;
+    if (w->pos >= w->cap) { w->overflow = 1; return; }
+    w->buf[w->pos++] = b;
+}
+
+static void pb_put_bytes(PtPbWriter *w, const uint8_t *data, size_t n) {
+    if (w->overflow || n == 0) return;
+    if (w->pos + n > w->cap) { w->overflow = 1; return; }
+    memcpy(w->buf + w->pos, data, n);
+    w->pos += n;
+}
+
+static void pb_put_varint(PtPbWriter *w, uint64_t v) {
+    do {
+        uint8_t b = (uint8_t)(v & 0x7fu);
+        v >>= 7;
+        if (v != 0) b |= 0x80u;
+        pb_put_byte(w, b);
+    } while (v != 0);
+}
+
+static void pb_put_tag(PtPbWriter *w, uint32_t field_num, uint32_t wire_type) {
+    pb_put_varint(w, ((uint64_t)field_num << 3) | (uint64_t)(wire_type & 7u));
+}
+
+static void pb_put_int64(PtPbWriter *w, uint32_t field_num, int64_t val) {
+    pb_put_tag(w, field_num, 0);
+    pb_put_varint(w, (uint64_t)val);
+}
+
+static void pb_put_len_delim(PtPbWriter *w, uint32_t field_num, const uint8_t *data, size_t n) {
+    pb_put_tag(w, field_num, 2);
+    pb_put_varint(w, (uint64_t)n);
+    pb_put_bytes(w, data, n);
+}
+
+PtStatus pt_serialize_compile_options(const PtCompileOptions *opts,
+                                      uint8_t *out, size_t cap, size_t *out_len) {
+    if (!out || !out_len || cap == 0) return PT_ARGUMENT;
+    *out_len = 0;
+
+    int num_replicas = (opts && opts->num_replicas > 0) ? opts->num_replicas : 1;
+    int num_partitions = (opts && opts->num_partitions > 0) ? opts->num_partitions : 1;
+    bool use_spmd = opts ? opts->use_spmd_partitioning : false;
+    const int64_t *dev_ids = opts ? opts->device_ids : NULL;
+    size_t num_dev_ids = opts ? opts->num_device_ids : 0;
+
+    if (num_replicas > 4096 || num_partitions > 4096) return PT_ARGUMENT;
+    size_t expected_devs = (size_t)num_replicas * (size_t)num_partitions;
+    if (num_dev_ids > 0 && (!dev_ids || num_dev_ids != expected_devs)) {
+        return PT_ARGUMENT;
+    }
+
+    /* Optional DeviceAssignmentProto */
+    uint8_t da_buf[4096];
+    PtPbWriter da = {da_buf, sizeof da_buf, 0, 0};
+    if (num_dev_ids > 0) {
+        pb_put_int64(&da, 1, (int64_t)num_replicas);   /* replica_count */
+        pb_put_int64(&da, 2, (int64_t)num_partitions); /* computation_count */
+        for (int p = 0; p < num_partitions; p++) {
+            uint8_t ids_packed[2048];
+            PtPbWriter ip = {ids_packed, sizeof ids_packed, 0, 0};
+            for (int r = 0; r < num_replicas; r++) {
+                pb_put_varint(&ip, (uint64_t)dev_ids[(size_t)r * (size_t)num_partitions + (size_t)p]);
+            }
+            if (ip.overflow) return PT_MEMORY;
+            uint8_t comp_buf[2064];
+            PtPbWriter cb = {comp_buf, sizeof comp_buf, 0, 0};
+            pb_put_len_delim(&cb, 1, ip.buf, ip.pos); /* packed replica_device_ids */
+            if (cb.overflow) return PT_MEMORY;
+            pb_put_len_delim(&da, 3, cb.buf, cb.pos); /* computation_devices */
+        }
+        if (da.overflow) return PT_MEMORY;
+    }
+
+    /* ExecutableBuildOptionsProto */
+    uint8_t ebo_buf[4224];
+    PtPbWriter ebo = {ebo_buf, sizeof ebo_buf, 0, 0};
+    pb_put_int64(&ebo, 1, -1);                     /* device_ordinal = -1 (unset) */
+    pb_put_int64(&ebo, 4, (int64_t)num_replicas);  /* num_replicas */
+    pb_put_int64(&ebo, 5, (int64_t)num_partitions);/* num_partitions */
+    if (use_spmd) {
+        pb_put_int64(&ebo, 6, 1);                  /* use_spmd_partitioning = true */
+    }
+    if (da.pos > 0) {
+        pb_put_len_delim(&ebo, 9, da.buf, da.pos); /* device_assignment */
+    }
+    if (ebo.overflow) return PT_MEMORY;
+
+    /* CompileOptionsProto */
+    PtPbWriter co = {out, cap, 0, 0};
+    pb_put_len_delim(&co, 3, ebo.buf, ebo.pos);    /* executable_build_options */
+    if (co.overflow) return PT_MEMORY;
+
+    *out_len = co.pos;
+    return PT_OK;
 }
 
 static void pt_reset_unlocked(void) {
@@ -230,6 +360,15 @@ static void pt_fill_info(PtDeviceInfo *info) {
             (void)pt_consume_error(e, "PJRT_Device_GetDescription", PT_DEVICE);
         }
     }
+    if (g_tpu.num_addressable_devices > 0) {
+        PtMemoryStats ms;
+        if (pt_device_memory_stats_full(0, &ms) == PT_OK && ms.available) {
+            info->memory_stats_available = true;
+            if (ms.bytes_limit_is_set && ms.bytes_limit > 0) {
+                info->hbm_allocatable_bytes = ms.bytes_limit;
+            }
+        }
+    }
 }
 
 PtStatus pt_open(PtDeviceInfo *info) {
@@ -256,14 +395,14 @@ PtStatus pt_open(PtDeviceInfo *info) {
         pt_reset_unlocked();
         return PT_ABI;
     }
-    if (api->struct_size < PJRT_Api_MIN_STRUCT_SIZE) {
-        pt_note("PJRT_Api struct_size too small (%zu < %zu)", api->struct_size, (size_t)PJRT_Api_MIN_STRUCT_SIZE);
+    if (api->struct_size < PT_API_MIN_STRUCT_SIZE) {
+        pt_note("PJRT_Api struct_size too small (%zu < %zu)", api->struct_size, (size_t)PT_API_MIN_STRUCT_SIZE);
         pt_reset_unlocked();
         return PT_ABI;
     }
-    if (api->pjrt_api_version.major_version != PJRT_API_MAJOR_EXPECTED) {
+    if (api->pjrt_api_version.major_version != PT_API_MAJOR_EXPECTED) {
         pt_note("unsupported PJRT API major version %d (expected %d)",
-                api->pjrt_api_version.major_version, PJRT_API_MAJOR_EXPECTED);
+                api->pjrt_api_version.major_version, PT_API_MAJOR_EXPECTED);
         pt_reset_unlocked();
         return PT_ABI;
     }
@@ -348,21 +487,81 @@ int pt_addressable_device_count(void) {
     return g_tpu.ready ? (int)g_tpu.num_addressable_devices : 0;
 }
 
-PtStatus pt_device_memory_stats(int device_index, int64_t *bytes_in_use, int64_t *bytes_limit) {
+PtStatus pt_device_id(int device_index, int *out_id) {
     if (!g_tpu.ready) return PT_ABSENT;
-    if (device_index < 0 || (size_t)device_index >= g_tpu.num_addressable_devices) return PT_ARGUMENT;
+    if (!out_id || device_index < 0 || (size_t)device_index >= g_tpu.num_addressable_devices) {
+        return PT_ARGUMENT;
+    }
+    if (!PT_API_HAS(g_tpu.api, PJRT_Device_GetDescription) ||
+        !PT_API_HAS(g_tpu.api, PJRT_DeviceDescription_Id)) {
+        *out_id = device_index;
+        return PT_OK;
+    }
+    PJRT_Device_GetDescription_Args da;
+    memset(&da, 0, sizeof da);
+    da.struct_size = PJRT_Device_GetDescription_Args_STRUCT_SIZE;
+    da.device = g_tpu.addressable_devices[device_index];
+    PtStatus st = pt_consume_error(g_tpu.api->PJRT_Device_GetDescription(&da),
+                                   "PJRT_Device_GetDescription", PT_DEVICE);
+    if (st != PT_OK || !da.device_description) return st != PT_OK ? st : PT_DEVICE;
+
+    PJRT_DeviceDescription_Id_Args ia;
+    memset(&ia, 0, sizeof ia);
+    ia.struct_size = PJRT_DeviceDescription_Id_Args_STRUCT_SIZE;
+    ia.device_description = da.device_description;
+    st = pt_consume_error(g_tpu.api->PJRT_DeviceDescription_Id(&ia),
+                          "PJRT_DeviceDescription_Id", PT_DEVICE);
+    if (st != PT_OK) return st;
+    *out_id = ia.id;
+    return PT_OK;
+}
+
+PtStatus pt_device_memory_stats_full(int device_index, PtMemoryStats *out_stats) {
+    if (!g_tpu.ready) return PT_ABSENT;
+    if (!out_stats || device_index < 0 || (size_t)device_index >= g_tpu.num_addressable_devices) {
+        return PT_ARGUMENT;
+    }
+    memset(out_stats, 0, sizeof *out_stats);
     if (!PT_API_HAS(g_tpu.api, PJRT_Device_MemoryStats)) {
-        pt_note("PJRT_Device_MemoryStats not supported by plugin");
-        return PT_ABI;
+        pt_note("PJRT_Device_MemoryStats not exported by plugin");
+        return PT_UNIMPLEMENTED;
     }
     PJRT_Device_MemoryStats_Args sa;
     memset(&sa, 0, sizeof sa);
     sa.struct_size = PJRT_Device_MemoryStats_Args_STRUCT_SIZE;
     sa.device = g_tpu.addressable_devices[device_index];
-    PtStatus st = pt_consume_error(g_tpu.api->PJRT_Device_MemoryStats(&sa), "PJRT_Device_MemoryStats", PT_DEVICE);
-    if (st != PT_OK) return st;
-    if (bytes_in_use) *bytes_in_use = sa.bytes_in_use;
-    if (bytes_limit) *bytes_limit = sa.bytes_limit_is_set ? sa.bytes_limit : 0;
+    PJRT_Error_Code code = PJRT_Error_Code_OK;
+    PtStatus st = pt_consume_error_code(g_tpu.api->PJRT_Device_MemoryStats(&sa),
+                                        "PJRT_Device_MemoryStats", PT_DEVICE, &code);
+    if (st != PT_OK) {
+        if (code == PJRT_Error_Code_UNIMPLEMENTED) {
+            return PT_UNIMPLEMENTED;
+        }
+        return st;
+    }
+    out_stats->available = true;
+    out_stats->bytes_in_use = sa.bytes_in_use;
+    out_stats->bytes_limit_is_set = sa.bytes_limit_is_set;
+    if (sa.bytes_limit_is_set) out_stats->bytes_limit = sa.bytes_limit;
+    out_stats->peak_bytes_in_use_is_set = sa.peak_bytes_in_use_is_set;
+    if (sa.peak_bytes_in_use_is_set) out_stats->peak_bytes_in_use = sa.peak_bytes_in_use;
+    out_stats->bytes_reserved_is_set = sa.bytes_reserved_is_set;
+    if (sa.bytes_reserved_is_set) out_stats->bytes_reserved = sa.bytes_reserved;
+    out_stats->largest_free_block_bytes_is_set = sa.largest_free_block_bytes_is_set;
+    if (sa.largest_free_block_bytes_is_set) out_stats->largest_free_block_bytes = sa.largest_free_block_bytes;
+    return PT_OK;
+}
+
+PtStatus pt_device_memory_stats(int device_index, int64_t *bytes_in_use, int64_t *bytes_limit) {
+    PtMemoryStats ms;
+    PtStatus st = pt_device_memory_stats_full(device_index, &ms);
+    if (st != PT_OK) {
+        if (bytes_in_use) *bytes_in_use = 0;
+        if (bytes_limit) *bytes_limit = 0;
+        return st;
+    }
+    if (bytes_in_use) *bytes_in_use = ms.bytes_in_use;
+    if (bytes_limit) *bytes_limit = ms.bytes_limit_is_set ? ms.bytes_limit : 0;
     return PT_OK;
 }
 
@@ -454,6 +653,23 @@ PtStatus pt_compile_mlir(const char *mlir_code, size_t mlir_len,
         return PT_ARGUMENT;
     }
     *out_exec = NULL;
+
+    uint8_t default_opts[64];
+    size_t default_opts_len = 0;
+    if (!compile_options || compile_options_len == 0) {
+        PtCompileOptions d = {
+            .num_replicas = 1,
+            .num_partitions = 1,
+            .use_spmd_partitioning = false,
+            .device_ids = NULL,
+            .num_device_ids = 0
+        };
+        PtStatus os = pt_serialize_compile_options(&d, default_opts, sizeof default_opts, &default_opts_len);
+        if (os != PT_OK) return os;
+        compile_options = default_opts;
+        compile_options_len = default_opts_len;
+    }
+
     double began = pt_seconds();
 
     /* PJRT_Program.code is non-const char* in the C API struct; copy safely so
@@ -491,6 +707,36 @@ PtStatus pt_compile_mlir(const char *mlir_code, size_t mlir_len,
     return PT_OK;
 }
 
+PtStatus pt_compile_mlir_pmap(const char *mlir_code, size_t mlir_len,
+                              int num_replicas, PtExecutable *out_exec, double *seconds) {
+    if (!g_tpu.ready) return PT_ABSENT;
+    if (num_replicas < 1 || num_replicas > 4096) return PT_ARGUMENT;
+
+    int64_t dev_ids[64];
+    size_t num_dev_ids = 0;
+    if ((size_t)num_replicas <= g_tpu.num_addressable_devices && (size_t)num_replicas <= 64) {
+        for (int i = 0; i < num_replicas; i++) {
+            int did = i;
+            if (pt_device_id(i, &did) == PT_OK) dev_ids[i] = (int64_t)did;
+            else dev_ids[i] = (int64_t)i;
+        }
+        num_dev_ids = (size_t)num_replicas;
+    }
+
+    PtCompileOptions opts = {
+        .num_replicas = num_replicas,
+        .num_partitions = 1,
+        .use_spmd_partitioning = false,
+        .device_ids = num_dev_ids > 0 ? dev_ids : NULL,
+        .num_device_ids = num_dev_ids
+    };
+    uint8_t pb[4352];
+    size_t pb_len = 0;
+    PtStatus st = pt_serialize_compile_options(&opts, pb, sizeof pb, &pb_len);
+    if (st != PT_OK) return st;
+    return pt_compile_mlir(mlir_code, mlir_len, pb, pb_len, out_exec, seconds);
+}
+
 PtStatus pt_executable_serialize(PtExecutable exec, uint8_t **out_bytes, size_t *out_len) {
     if (!g_tpu.ready) return PT_ABSENT;
     if (!exec || !out_bytes || !out_len) return PT_ARGUMENT;
@@ -501,7 +747,7 @@ PtStatus pt_executable_serialize(PtExecutable exec, uint8_t **out_bytes, size_t 
         !PT_API_HAS(g_tpu.api, PJRT_Executable_Serialize) ||
         !PT_API_HAS(g_tpu.api, PJRT_Executable_Destroy)) {
         pt_note("PJRT executable serialization not supported by plugin");
-        return PT_ABI;
+        return PT_UNIMPLEMENTED;
     }
 
     PJRT_LoadedExecutable_GetExecutable_Args ga;
@@ -518,7 +764,12 @@ PtStatus pt_executable_serialize(PtExecutable exec, uint8_t **out_bytes, size_t 
     memset(&sa, 0, sizeof sa);
     sa.struct_size = PJRT_Executable_Serialize_Args_STRUCT_SIZE;
     sa.executable = ga.executable;
-    st = pt_consume_error(g_tpu.api->PJRT_Executable_Serialize(&sa), "PJRT_Executable_Serialize", PT_DEVICE);
+    PJRT_Error_Code code = PJRT_Error_Code_OK;
+    st = pt_consume_error_code(g_tpu.api->PJRT_Executable_Serialize(&sa),
+                               "PJRT_Executable_Serialize", PT_DEVICE, &code);
+    if (st != PT_OK && code == PJRT_Error_Code_UNIMPLEMENTED) {
+        st = PT_UNIMPLEMENTED;
+    }
 
     if (st == PT_OK) {
         if (sa.serialized_bytes_size > 0 && sa.serialized_bytes) {
@@ -559,7 +810,7 @@ PtStatus pt_executable_deserialize_and_load(const uint8_t *bytes, size_t len,
 
     if (!PT_API_HAS(g_tpu.api, PJRT_Executable_DeserializeAndLoad)) {
         pt_note("PJRT_Executable_DeserializeAndLoad not supported by plugin");
-        return PT_ABI;
+        return PT_UNIMPLEMENTED;
     }
 
     double began = pt_seconds();
@@ -570,10 +821,13 @@ PtStatus pt_executable_deserialize_and_load(const uint8_t *bytes, size_t len,
     da.serialized_executable = (const char *)bytes;
     da.serialized_executable_size = len;
 
-    PtStatus st = pt_consume_error(g_tpu.api->PJRT_Executable_DeserializeAndLoad(&da),
-                                   "PJRT_Executable_DeserializeAndLoad", PT_COMPILE);
+    PJRT_Error_Code code = PJRT_Error_Code_OK;
+    PtStatus st = pt_consume_error_code(g_tpu.api->PJRT_Executable_DeserializeAndLoad(&da),
+                                        "PJRT_Executable_DeserializeAndLoad", PT_COMPILE, &code);
     if (seconds) *seconds = pt_seconds() - began;
-    if (st != PT_OK) return st;
+    if (st != PT_OK) {
+        return code == PJRT_Error_Code_UNIMPLEMENTED ? PT_UNIMPLEMENTED : st;
+    }
     if (!da.loaded_executable) {
         pt_note("PJRT_Executable_DeserializeAndLoad returned NULL executable");
         return PT_COMPILE;
@@ -593,18 +847,19 @@ PtStatus pt_executable_destroy(PtExecutable exec) {
                             "PJRT_LoadedExecutable_Destroy", PT_DEVICE);
 }
 
-PtStatus pt_execute(PtExecutable exec, size_t num_devices, size_t num_args,
-                    PtBuffer const *const *argument_lists, size_t num_outputs,
-                    PtBuffer *const *output_lists,
-                    const int64_t *non_donatable_indices, size_t num_non_donatable,
-                    int launch_id, double *seconds) {
+PtStatus pt_execute_async(PtExecutable exec, size_t num_devices, size_t num_args,
+                          PtBuffer const *const *argument_lists, size_t num_outputs,
+                          PtBuffer *const *output_lists,
+                          const int64_t *non_donatable_indices, size_t num_non_donatable,
+                          int launch_id, PtEvent *out_events) {
     if (!g_tpu.ready) return PT_ABSENT;
     if (!exec || num_devices == 0 || num_devices > g_tpu.num_addressable_devices) return PT_ARGUMENT;
     if ((num_args > 0 && !argument_lists) || (num_outputs > 0 && !output_lists)) return PT_ARGUMENT;
     if (num_non_donatable > 0 && !non_donatable_indices) return PT_ARGUMENT;
 
-    PJRT_Event **events = (PJRT_Event **)calloc(num_devices, sizeof *events);
-    if (!events) return PT_MEMORY;
+    if (out_events) {
+        for (size_t d = 0; d < num_devices; d++) out_events[d] = NULL;
+    }
 
     PJRT_ExecuteOptions opts;
     memset(&opts, 0, sizeof opts);
@@ -622,11 +877,70 @@ PtStatus pt_execute(PtExecutable exec, size_t num_devices, size_t num_args,
     ea.num_devices = num_devices;
     ea.num_args = num_args;
     ea.output_lists = output_lists;
-    ea.device_complete_events = events;
+    ea.device_complete_events = out_events;
+
+    return pt_consume_error(g_tpu.api->PJRT_LoadedExecutable_Execute(&ea),
+                            "PJRT_LoadedExecutable_Execute", PT_DEVICE);
+}
+
+PtStatus pt_event_is_ready(PtEvent event, bool *out_ready) {
+    if (!g_tpu.ready) return PT_ABSENT;
+    if (!out_ready) return PT_ARGUMENT;
+    if (!event) {
+        *out_ready = true;
+        return PT_OK;
+    }
+    if (!PT_API_HAS(g_tpu.api, PJRT_Event_IsReady)) {
+        return PT_UNIMPLEMENTED;
+    }
+    PJRT_Event_IsReady_Args ra;
+    memset(&ra, 0, sizeof ra);
+    ra.struct_size = PJRT_Event_IsReady_Args_STRUCT_SIZE;
+    ra.event = event;
+    PtStatus st = pt_consume_error(g_tpu.api->PJRT_Event_IsReady(&ra), "PJRT_Event_IsReady", PT_DEVICE);
+    if (st != PT_OK) return st;
+    *out_ready = ra.is_ready;
+    return PT_OK;
+}
+
+PtStatus pt_event_await(PtEvent event) {
+    if (!g_tpu.ready) return PT_ABSENT;
+    if (!event) return PT_OK;
+    if (!PT_API_HAS(g_tpu.api, PJRT_Event_Await)) return PT_ABI;
+    PJRT_Event_Await_Args aa;
+    memset(&aa, 0, sizeof aa);
+    aa.struct_size = PJRT_Event_Await_Args_STRUCT_SIZE;
+    aa.event = event;
+    return pt_consume_error(g_tpu.api->PJRT_Event_Await(&aa), "PJRT_Event_Await", PT_DEVICE);
+}
+
+PtStatus pt_event_destroy(PtEvent event) {
+    if (!g_tpu.ready) return PT_ABSENT;
+    if (!event) return PT_OK;
+    if (!PT_API_HAS(g_tpu.api, PJRT_Event_Destroy)) return PT_ABI;
+    PJRT_Event_Destroy_Args da;
+    memset(&da, 0, sizeof da);
+    da.struct_size = PJRT_Event_Destroy_Args_STRUCT_SIZE;
+    da.event = event;
+    return pt_consume_error(g_tpu.api->PJRT_Event_Destroy(&da), "PJRT_Event_Destroy", PT_DEVICE);
+}
+
+PtStatus pt_execute(PtExecutable exec, size_t num_devices, size_t num_args,
+                    PtBuffer const *const *argument_lists, size_t num_outputs,
+                    PtBuffer *const *output_lists,
+                    const int64_t *non_donatable_indices, size_t num_non_donatable,
+                    int launch_id, double *seconds) {
+    if (!g_tpu.ready) return PT_ABSENT;
+    if (!exec || num_devices == 0 || num_devices > g_tpu.num_addressable_devices) return PT_ARGUMENT;
+
+    PtEvent *events = (PtEvent *)calloc(num_devices, sizeof *events);
+    if (!events) return PT_MEMORY;
 
     double began = pt_seconds();
-    PtStatus st = pt_consume_error(g_tpu.api->PJRT_LoadedExecutable_Execute(&ea),
-                                   "PJRT_LoadedExecutable_Execute", PT_DEVICE);
+    PtStatus st = pt_execute_async(exec, num_devices, num_args, argument_lists,
+                                   num_outputs, output_lists,
+                                   non_donatable_indices, num_non_donatable,
+                                   launch_id, events);
     if (st == PT_OK) {
         for (size_t d = 0; d < num_devices; d++) {
             PtStatus ev_st = pt_await_and_destroy_event(events[d], "Execute complete event");
