@@ -4,11 +4,12 @@ allowBuilds:
   "@parcel/watcher": false
   electron-winstaller: false
 overrides:
-  effect: 4.1.7
-  "@effect/platform-node": 4.1.7
-  "@effect/platform-node-shared": 4.1.7
-  "@effect/sql-sqlite-node": 4.1.7
-  "@effect/sql-sqlite-bun": 4.1.7
+  effect: 4.2.0
+  "@effect/platform-node": 4.2.0
+  "@effect/platform-node-shared": 4.2.0
+  "@effect/sql-sqlite-node": 4.2.0
+  "@effect/sql-sqlite-bun": 4.2.0
+  # Stay on 4.1.7 while @opencode/util@2.4.3 uses OpenTelemetry JS SDK 2.x (@effect/opentelemetry@4.2.0 requires OTel 3.x).
   "@effect/opentelemetry": 4.1.7
 minimumReleaseAgeExclude:
   - "@opencode/ai@2.4.3"
@@ -23,3 +24,8 @@ minimumReleaseAgeExclude:
   - "@opencode/server@2.4.3"
   - "@opencode/simulation@2.4.3"
   - "@opencode/util@2.4.3"
+  - "@effect/platform-node-shared@4.2.0"
+  - "@effect/platform-node@4.2.0"
+  - "@effect/sql-sqlite-bun@4.2.0"
+  - "@effect/sql-sqlite-node@4.2.0"
+  - effect@4.2.0

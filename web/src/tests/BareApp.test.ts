@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
-import { BrowserHost } from "@effect/ui/html"
-import { HtmlLocator, HtmlPlay } from "@effect/ui/html/testing"
-import { Locator, TestHost } from "@effect/ui/testing"
+import { BrowserHost } from "effect/ui/html"
+import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
+import { Locator, TestHost } from "effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
 import { TestClock } from "effect/testing"

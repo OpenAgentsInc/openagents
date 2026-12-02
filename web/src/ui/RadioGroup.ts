@@ -1,5 +1,5 @@
-import { RadioGroup as KitRadioGroup } from "@effect/ui-kit"
-import type { Html } from "@effect/ui/html"
+import { RadioGroup as KitRadioGroup } from "effect/ui/kit"
+import type { Html } from "effect/ui/html"
 
 export interface RadioGroupOption {
   readonly value: string

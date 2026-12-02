@@ -1,5 +1,5 @@
-import { ContextMenu as KitContextMenu } from "@effect/ui-kit"
-import type { Html } from "@effect/ui/html"
+import { ContextMenu as KitContextMenu } from "effect/ui/kit"
+import type { Html } from "effect/ui/html"
 import { Icon, type IconName } from "./Icon.ts"
 import type { UiSlot } from "./types.ts"
 

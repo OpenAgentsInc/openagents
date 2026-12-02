@@ -29,7 +29,7 @@
     "@opencode/plugin": "2.4.3",
     "@opencode/schema": "2.4.3",
     "@opencode/sdk": "2.4.3",
-    "effect": "^4.1.7",
+    "effect": "^4.2.0",
     "electron-updater": "^6.8.11",
     "redis": "^6.4.0"
   },

@@ -1,4 +1,4 @@
-import { Component } from "@effect/ui"
+import { Component } from "effect/ui"
 
 export type {
   TerminalSplitDirection,

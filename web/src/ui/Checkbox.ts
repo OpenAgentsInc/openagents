@@ -1,5 +1,5 @@
-import { Checkbox as KitCheckbox } from "@effect/ui-kit"
-import type { Html } from "@effect/ui/html"
+import { Checkbox as KitCheckbox } from "effect/ui/kit"
+import type { Html } from "effect/ui/html"
 import { Icon } from "./Icon.ts"
 
 export interface CheckboxOptions<Msg> {

@@ -50,7 +50,7 @@
     "./package.json": "./package.json"
   },
   "peerDependencies": {
-    "effect": "^4.1.7"
+    "effect": "^4.2.0"
   },
   "engines": {
     "node": ">=22.0.0"

@@ -1,4 +1,4 @@
-import { Query } from "@effect/ui"
+import { Query } from "effect/ui"
 import { Effect, Layer, Queue, Schema, Stream } from "effect"
 import refs from "../../../confect/_generated/refs.ts"
 import type { SessionSnapshotPayload } from "../../../confect/snapshots.spec.ts"

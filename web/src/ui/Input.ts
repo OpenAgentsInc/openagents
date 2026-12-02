@@ -1,4 +1,4 @@
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 import { Button } from "./Button.ts"
 import { Icon } from "./Icon.ts"
 import type { ControlSize, InputVariant, UiSlot } from "./types.ts"

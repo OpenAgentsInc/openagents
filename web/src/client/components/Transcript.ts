@@ -1,5 +1,5 @@
-import { VirtualList, VirtualListScrollTarget } from "@effect/ui-kit"
-import type { Html } from "@effect/ui/html"
+import { VirtualList, VirtualListScrollTarget } from "effect/ui/kit"
+import type { Html } from "effect/ui/html"
 import { stripInternalCoordinatorPreamble } from "../../shared/project-chats.ts"
 import type { ActivityLogDisplayMode } from "../../shared/thread-hygiene.ts"
 import type { ChatMessage, InferenceStats } from "../../shared/wire.ts"

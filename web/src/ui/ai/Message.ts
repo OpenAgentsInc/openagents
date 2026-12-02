@@ -1,5 +1,5 @@
-import { UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
 import { Schema } from "effect"
 import { GoalVerificationReport } from "../../shared/goal-verification.ts"
 import type { InferenceStats } from "../../shared/wire.ts"

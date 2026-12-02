@@ -1,5 +1,5 @@
-import { ToggleGroup as KitToggleGroup } from "@effect/ui-kit"
-import type { Html } from "@effect/ui/html"
+import { ToggleGroup as KitToggleGroup } from "effect/ui/kit"
+import type { Html } from "effect/ui/html"
 import { Icon, type IconName } from "./Icon.ts"
 
 export interface SegmentedOption {

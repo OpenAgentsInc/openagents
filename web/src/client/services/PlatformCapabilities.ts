@@ -1,4 +1,4 @@
-import { Query } from "@effect/ui"
+import { Query } from "effect/ui"
 import { Context, Effect, Layer, Schema } from "effect"
 import {
   ALL_CLOUD_CAPABILITIES,

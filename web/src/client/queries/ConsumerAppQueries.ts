@@ -1,4 +1,4 @@
-import { Command, Query, UiSchema } from "@effect/ui"
+import { Command, Query, UiSchema } from "effect/ui"
 import { Effect, Layer, Schema } from "effect"
 import {
   ConsumerAppsListResponseSchema,

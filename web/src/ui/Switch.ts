@@ -1,5 +1,5 @@
-import { Switch as KitSwitch } from "@effect/ui-kit"
-import type { Html } from "@effect/ui/html"
+import { Switch as KitSwitch } from "effect/ui/kit"
+import type { Html } from "effect/ui/html"
 
 export interface SwitchOptions<Msg> {
   readonly checked: boolean

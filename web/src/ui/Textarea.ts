@@ -1,5 +1,5 @@
-import type { Renderer } from "@effect/ui"
-import type { Html } from "@effect/ui/html"
+import type { Renderer } from "effect/ui"
+import type { Html } from "effect/ui/html"
 import { AttachAutoResizeTextarea, autosizeValueSignature } from "./autoResizeTextarea.ts"
 import type { InputVariant } from "./types.ts"
 

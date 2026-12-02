@@ -1,4 +1,4 @@
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 import type { BadgeColor, BadgeSize, BadgeVariant, UiChild } from "./types.ts"
 
 export interface BadgeOptions<Msg, C extends UiChild<Msg>> {

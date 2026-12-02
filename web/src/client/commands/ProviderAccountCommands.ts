@@ -1,4 +1,4 @@
-import { Command, Component } from "@effect/ui"
+import { Command, Component } from "effect/ui"
 import { Effect, Layer, Redacted, Schema } from "effect"
 import {
   DisconnectProviderAccountAck,

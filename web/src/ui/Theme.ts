@@ -1,5 +1,5 @@
-import { Command, Component } from "@effect/ui"
-import type { Html } from "@effect/ui/html"
+import { Command, Component } from "effect/ui"
+import type { Html } from "effect/ui/html"
 import { Effect } from "effect"
 import { Button } from "./Button.ts"
 import { Icon } from "./Icon.ts"

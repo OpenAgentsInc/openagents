@@ -1,4 +1,4 @@
-import { Command, UiSchema } from "@effect/ui"
+import { Command, UiSchema } from "effect/ui"
 import { Effect, Layer, Schema } from "effect"
 import { RuntimeHealthCheckResult } from "../../shared/agent-runtimes.ts"
 import { RuntimesTag } from "../queries/RuntimeQueries.ts"

@@ -1,6 +1,6 @@
-import { Router } from "@effect/ui"
+import { Router } from "effect/ui"
 import { DevTools } from "@effect/ui-devtools"
-import { BrowserHost, BrowserRouter, HtmlHydrate } from "@effect/ui/html"
+import { BrowserHost, BrowserRouter, HtmlHydrate } from "effect/ui/html"
 import { Effect, Layer } from "effect"
 import { App } from "./App.ts"
 import { makeWebClientLayers } from "./services/SharedCloudLayers.ts"

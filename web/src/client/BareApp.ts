@@ -1,5 +1,5 @@
-import { Command, type Component, Mount, Subscription, UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { Command, type Component, Mount, Subscription, UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
 import { Duration, Effect, Option, Queue, Schema, Stream } from "effect"
 import {
   clampInferenceViewerWidthPx,

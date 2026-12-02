@@ -1,4 +1,4 @@
-import { Command, Query, UiSchema } from "@effect/ui"
+import { Command, Query, UiSchema } from "effect/ui"
 import { Effect, Layer, Schema } from "effect"
 import {
   EMPTY_SOVEREIGN_IDENTITY_STATUS,

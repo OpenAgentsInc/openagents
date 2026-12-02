@@ -1,5 +1,5 @@
-import { UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
 import { Schema } from "effect"
 import { ProjectThreadSummary } from "../../shared/teams-projects.ts"
 import { Badge, Button, Icon, Input } from "../../ui/index.ts"

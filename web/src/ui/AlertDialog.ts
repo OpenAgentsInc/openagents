@@ -1,5 +1,5 @@
-import { AlertDialog as KitAlertDialog } from "@effect/ui-kit"
-import type { Html } from "@effect/ui/html"
+import { AlertDialog as KitAlertDialog } from "effect/ui/kit"
+import type { Html } from "effect/ui/html"
 import type { UiSlot } from "./types.ts"
 
 export interface AlertDialogOptions<Msg, R = never> {

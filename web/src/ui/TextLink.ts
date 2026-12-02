@@ -1,4 +1,4 @@
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 import { Icon } from "./Icon.ts"
 import type { UiChild } from "./types.ts"
 

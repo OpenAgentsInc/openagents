@@ -1,6 +1,6 @@
 import type { WebSocketClient } from "@confect/js"
 import { TestConfect as TestConfect_ } from "@confect/test"
-import { Query } from "@effect/ui"
+import { Query } from "effect/ui"
 import { assert, describe, expect, it } from "@effect/vitest"
 import { Effect, Fiber, Layer, PubSub, Redacted, Stream } from "effect"
 import convexSchema from "../../confect/_generated/convexSchema"

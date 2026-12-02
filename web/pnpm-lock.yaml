@@ -163,11 +163,11 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
-  effect: 4.1.7
-  '@effect/platform-node': 4.1.7
-  '@effect/platform-node-shared': 4.1.7
-  '@effect/sql-sqlite-node': 4.1.7
-  '@effect/sql-sqlite-bun': 4.1.7
+  effect: 4.2.0
+  '@effect/platform-node': 4.2.0
+  '@effect/platform-node-shared': 4.2.0
+  '@effect/sql-sqlite-node': 4.2.0
+  '@effect/sql-sqlite-bun': 4.2.0
   '@effect/opentelemetry': 4.1.7
 
 importers:
@@ -176,16 +176,16 @@ importers:
     dependencies:
       '@confect/cli':
         specifier: 10.6.0
-        version: 10.6.0(@confect/core@10.6.0(convex@1.51.0(react@19.3.1))(effect@4.1.7))(@confect/server@10.6.0(@confect/core@10.6.0(convex@1.51.0(react@19.3.1))(effect@4.1.7))(@effect/platform-node@4.1.7(effect@4.1.7)(redis@6.4.0(@opentelemetry/api@1.9.0)))(convex@1.51.0(react@19.3.1))(effect@4.1.7))(effect@4.1.7)(redis@6.4.0(@opentelemetry/api@1.9.0))
+        version: 10.6.0(@confect/core@10.6.0(convex@1.51.0(react@19.3.1))(effect@4.2.0))(@confect/server@10.6.0(@confect/core@10.6.0(convex@1.51.0(react@19.3.1))(effect@4.2.0))(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.4.0(@opentelemetry/api@1.9.0)))(convex@1.51.0(react@19.3.1))(effect@4.2.0))(effect@4.2.0)(redis@6.4.0(@opentelemetry/api@1.9.0))
       '@confect/core':
         specifier: 10.6.0
-        version: 10.6.0(convex@1.51.0(react@19.3.1))(effect@4.1.7)
+        version: 10.6.0(convex@1.51.0(react@19.3.1))(effect@4.2.0)
       '@confect/js':
         specifier: 10.6.0
-        version: 10.6.0(@confect/core@10.6.0(convex@1.51.0(react@19.3.1))(effect@4.1.7))(convex@1.51.0(react@19.3.1))(effect@4.1.7)
+        version: 10.6.0(@confect/core@10.6.0(convex@1.51.0(react@19.3.1))(effect@4.2.0))(convex@1.51.0(react@19.3.1))(effect@4.2.0)
       '@confect/server':
         specifier: 10.6.0
-        version: 10.6.0(@confect/core@10.6.0(convex@1.51.0(react@19.3.1))(effect@4.1.7))(@effect/platform-node@4.1.7(effect@4.1.7)(redis@6.4.0(@opentelemetry/api@1.9.0)))(convex@1.51.0(react@19.3.1))(effect@4.1.7)
+        version: 10.6.0(@confect/core@10.6.0(convex@1.51.0(react@19.3.1))(effect@4.2.0))(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.4.0(@opentelemetry/api@1.9.0)))(convex@1.51.0(react@19.3.1))(effect@4.2.0)
       '@convex-dev/migrations':
         specifier: ^0.3.9
         version: 0.3.9(convex-helpers@0.1.137(@standard-schema/spec@1.1.0)(convex@1.51.0(react@19.3.1))(prettier@3.10.1)(react@19.3.1)(typescript@5.9.3)(zod@3.25.76))(convex@1.51.0(react@19.3.1))
@@ -196,20 +196,14 @@ importers:
         specifier: ^0.5.0
         version: 0.5.0(@standard-schema/spec@1.1.0)(convex-helpers@0.1.137(@standard-schema/spec@1.1.0)(convex@1.51.0(react@19.3.1))(prettier@3.10.1)(react@19.3.1)(typescript@5.9.3)(zod@3.25.76))(convex@1.51.0(react@19.3.1))(prettier@3.10.1)(react@19.3.1)(typescript@5.9.3)(zod@3.25.76)
       '@effect/platform-node':
-        specifier: 4.1.7
-        version: 4.1.7(effect@4.1.7)(redis@6.4.0(@opentelemetry/api@1.9.0))
-      '@effect/ui':
-        specifier: https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c827
-        version: https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c827(effect@4.1.7)
+        specifier: 4.2.0
+        version: 4.2.0(effect@4.2.0)(redis@6.4.0(@opentelemetry/api@1.9.0))
       '@effect/ui-devtools':
-        specifier: https://pkg.pr.new/Effect-TS/ui/@effect/ui-devtools@9a74c827
-        version: https://pkg.pr.new/Effect-TS/ui/@effect/ui-devtools@9a74c827(@effect/platform-node@4.1.7(effect@4.1.7)(redis@6.4.0(@opentelemetry/api@1.9.0)))(@effect/ui-kit@https://pkg.pr.new/Effect-TS/ui/@effect/ui-kit@9a74c827(@effect/ui@https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c827(effect@4.1.7))(effect@4.1.7))(@effect/ui@https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c827(effect@4.1.7))(effect@4.1.7)
-      '@effect/ui-kit':
-        specifier: https://pkg.pr.new/Effect-TS/ui/@effect/ui-kit@9a74c827
-        version: https://pkg.pr.new/Effect-TS/ui/@effect/ui-kit@9a74c827(@effect/ui@https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c827(effect@4.1.7))(effect@4.1.7)
+        specifier: ^4.2.0
+        version: 4.2.0(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.4.0(@opentelemetry/api@1.9.0)))(effect@4.2.0)
       '@opencode/client':
         specifier: 2.4.3
-        version: 2.4.3(effect@4.1.7)
+        version: 2.4.3(effect@4.2.0)
       '@opencode/plugin':
         specifier: 2.4.3
         version: 2.4.3(@opentelemetry/semantic-conventions@1.45.0)(@opentui/core@0.9.9(typescript@5.9.3)(web-tree-sitter@0.25.10))(redis@6.4.0(@opentelemetry/api@1.9.0))(vite@8.4.0(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0))
@@ -226,15 +220,15 @@ importers:
         specifier: ^0.1.137
         version: 0.1.137(@standard-schema/spec@1.1.0)(convex@1.51.0(react@19.3.1))(prettier@3.10.1)(react@19.3.1)(typescript@5.9.3)(zod@3.25.76)
       effect:
-        specifier: 4.1.7
-        version: 4.1.7
+        specifier: 4.2.0
+        version: 4.2.0
     devDependencies:
       '@confect/test':
         specifier: 10.6.0
-        version: 10.6.0(@confect/core@10.6.0(convex@1.51.0(react@19.3.1))(effect@4.1.7))(@confect/server@10.6.0(@confect/core@10.6.0(convex@1.51.0(react@19.3.1))(effect@4.1.7))(@effect/platform-node@4.1.7(effect@4.1.7)(redis@6.4.0(@opentelemetry/api@1.9.0)))(convex@1.51.0(react@19.3.1))(effect@4.1.7))(convex-test@0.0.75(convex@1.51.0(react@19.3.1)))(convex@1.51.0(react@19.3.1))(effect@4.1.7)
+        version: 10.6.0(@confect/core@10.6.0(convex@1.51.0(react@19.3.1))(effect@4.2.0))(@confect/server@10.6.0(@confect/core@10.6.0(convex@1.51.0(react@19.3.1))(effect@4.2.0))(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.4.0(@opentelemetry/api@1.9.0)))(convex@1.51.0(react@19.3.1))(effect@4.2.0))(convex-test@0.0.75(convex@1.51.0(react@19.3.1)))(convex@1.51.0(react@19.3.1))(effect@4.2.0)
       '@effect/vitest':
-        specifier: ^4.1.7
-        version: 4.1.7(effect@4.1.7)(vitest@4.1.12(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(happy-dom@21.0.4)(vite@8.4.0(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)))
+        specifier: ^4.2.0
+        version: 4.2.0(effect@4.2.0)(vitest@4.1.12(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(happy-dom@21.0.4)(vite@8.4.0(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)))
       '@tailwindcss/vite':
         specifier: ^4.1.0
         version: 4.3.5(vite@8.4.0(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0))
@@ -263,14 +257,14 @@ importers:
   packages/effect-3d:
     dependencies:
       effect:
-        specifier: 4.1.7
-        version: 4.1.7
+        specifier: 4.2.0
+        version: 4.2.0
 
   packages/effect-acp:
     dependencies:
       effect:
-        specifier: 4.1.7
-        version: 4.1.7
+        specifier: 4.2.0
+        version: 4.2.0
 
 packages:
 
@@ -409,14 +403,14 @@ packages:
     peerDependencies:
       '@confect/core': ^10.6.0
       '@confect/server': ^10.6.0
-      effect: 4.1.7
+      effect: 4.2.0
 
   '@confect/core@10.6.0':
     resolution: {integrity: sha512-jhxo1gcrgbUQZgorzhitYG85F7ZUs5sc1mwdY84COKzZQfmMjXqblKVWPeucMhCIdZ7odL0D8oxPSRGIh9AQYg==}
     engines: {node: '>=24'}
     peerDependencies:
       convex: ^1.32.0
-      effect: 4.1.7
+      effect: 4.2.0
 
   '@confect/js@10.6.0':
     resolution: {integrity: sha512-bvW9VdMVZ8oEZHpQQuzhlLVtVi3ch3rEVvt8dIVH2rY7ven43uaOqLHItIU9d5CvXGtH7a5vuifkysyyTAAuAg==}
@@ -424,16 +418,16 @@ packages:
     peerDependencies:
       '@confect/core': ^10.6.0
       convex: ^1.32.0
-      effect: 4.1.7
+      effect: 4.2.0
 
   '@confect/server@10.6.0':
     resolution: {integrity: sha512-hrRBTl6pqUo1bR58M6GXycX1JdfXecoXBmRIXCWHhZ8tnsHQXCMZ0thX4343BxYI0GhxWH0DS2Q9h4Hwzd8eKQ==}
     engines: {node: '>=24'}
     peerDependencies:
       '@confect/core': ^10.6.0
-      '@effect/platform-node': 4.1.7
+      '@effect/platform-node': 4.2.0
       convex: ^1.48.0
-      effect: 4.1.7
+      effect: 4.2.0
     peerDependenciesMeta:
       '@effect/platform-node':
         optional: true
@@ -446,7 +440,7 @@ packages:
       '@confect/server': ^10.6.0
       convex: ^1.32.0
       convex-test: '>=0.0.67 <0.1.0'
-      effect: 4.1.7
+      effect: 4.2.0
 
   '@convex-dev/batch-worker@0.2.2':
     resolution: {integrity: sha512-3knigElzTVhWw1sN28EYkGBTdrJZ03vMj2PJPuFq3V0Tg41i7tcv/EWDBFQWcUaKzBWWVw693hcJtxCF3CRtEw==}
@@ -488,12 +482,12 @@ packages:
   '@effect/ai-openai-compat@4.1.0':
     resolution: {integrity: sha512-PD9z2CD1zdLel8qEQUG4NAw+HHvXhy5yRF2pwSN44YiB5iGohrRe5AOTb1VYflJVUjlqyjFzTU3g5JtvAKyLMQ==}
     peerDependencies:
-      effect: 4.1.7
+      effect: 4.2.0
 
   '@effect/ai-openrouter@4.1.0':
     resolution: {integrity: sha512-nukERW2MOXbaEtQIBQPsEHlbEdSiDP8aOhx7IS+jBZiNofTj1sn9rrquW9PANbb1G6fLMN5bt1IQws/T3KjE3g==}
     peerDependencies:
-      effect: 4.1.7
+      effect: 4.2.0
 
   '@effect/opentelemetry@4.1.7':
     resolution: {integrity: sha512-DrUjhfxDBShaH4DZ/bT4gzh1/+dWtefLaHUC/MbpkWP/J9GweGRzlQDVdf0CVb08aZ4ms2GoAnbv9/SjVgYr4g==}
@@ -508,7 +502,7 @@ packages:
       '@opentelemetry/sdk-trace-node': '>=2.0.0 <3.0.0'
       '@opentelemetry/sdk-trace-web': '>=2.0.0 <3.0.0'
       '@opentelemetry/semantic-conventions': '>=1.33.0 <2.0.0'
-      effect: 4.1.7
+      effect: 4.2.0
     peerDependenciesMeta:
       '@opentelemetry/api':
         optional: true
@@ -527,59 +521,43 @@ packages:
       '@opentelemetry/sdk-trace-web':
         optional: true
 
-  '@effect/platform-node-shared@4.1.7':
-    resolution: {integrity: sha512-EDnlB5zL6EW0ahVAeQAUtpuMHc/0yruMLKBsX3nC4Zn3PuG4McWv2A6Rvdk2OUSFM/OFTCclt3sKWNCvk3pEUw==}
+  '@effect/platform-node-shared@4.2.0':
+    resolution: {integrity: sha512-jDUwIMXXv+K0cGVg/3P/rFeDNbmPZw1gMwLBXIl8YWo4tExNtE2BI6fSpiFG2ivF8vQ80ee9IZZ0D2YMoTXIEg==}
     engines: {node: '>=22.19.0'}
     peerDependencies:
-      effect: 4.1.7
+      effect: 4.2.0
 
-  '@effect/platform-node@4.1.7':
-    resolution: {integrity: sha512-+hWmfkd5QtfeDKdCnyf+Vs/XK6lnNCfwXWMXWb6YOAyhAQC6qBvHNR5Tx6Lkk8l33eL8xAalHexXF64jL8ABiQ==}
+  '@effect/platform-node@4.2.0':
+    resolution: {integrity: sha512-WkG7WrPHMqwt4qEZJ7areQD3jrCqErPsfcwpi/qqgC2aw5ylkIf5iabNxKxzVyyqkkrM6Dmp5BKwZZ+9SXQKHw==}
     engines: {node: '>=22.19.0'}
     peerDependencies:
-      effect: 4.1.7
+      effect: 4.2.0
       redis: '>=5.1.0 <7.0.0'
 
-  '@effect/sql-sqlite-bun@4.1.7':
-    resolution: {integrity: sha512-bnJAUku+uZy/CWdIwoI9ua89dSPl1sFh0HkZ8qGa6rcEtrSwM1Vw1gi7qJ7DhNsHpiuaqYHo8/IA9nu1qnJIgg==}
+  '@effect/sql-sqlite-bun@4.2.0':
+    resolution: {integrity: sha512-f7xiJa0w5nz7bWCd0fgbHhDjf6Pa9Hd+BCJg9j4J5KPVZR9uk4hgyPVFlyJk6OJeIwRT9Ao/XieF0Xpi6nfMqg==}
     peerDependencies:
-      effect: 4.1.7
+      effect: 4.2.0
 
-  '@effect/sql-sqlite-node@4.1.7':
-    resolution: {integrity: sha512-xefsa1OXteTe4zJBFt0ze0B0lE7kHq6OYtyqqgACv8CzwEhuGw/0HDLrms3FbEr2ZDJn8t+HGtUQAjO5dvfcpA==}
+  '@effect/sql-sqlite-node@4.2.0':
+    resolution: {integrity: sha512-nfhXkslZZESO7jrLhMCxkZLcY1ebfzOsfUL/Jv0Us9Vctw/qmSGhHEuV2ZfZqJzogHpdDnACa2berUdblZdOMw==}
     peerDependencies:
-      effect: 4.1.7
+      effect: 4.2.0
 
-  '@effect/ui-devtools@https://pkg.pr.new/Effect-TS/ui/@effect/ui-devtools@9a74c827':
-    resolution: {integrity: sha512-Xwwh/MiYzZbt+DZQ0Kgc0rl6Eqw8dGd1AHLK+j+Hj5HE1Q976FIAlyg96BVfh2ByQhho/Y7JNmCGpCpgTqmDbg==, tarball: https://pkg.pr.new/Effect-TS/ui/@effect/ui-devtools@9a74c827}
-    version: 0.0.0
+  '@effect/ui-devtools@4.2.0':
+    resolution: {integrity: sha512-E830ux0P0YtfYFI/GgDSc3jY4J+QECp1WRvcCPzGYjxnLCIkxTJlgwuNM9V72WQOsn1L8TCLjuxEpI+c/l1BLw==}
     hasBin: true
     peerDependencies:
-      '@effect/platform-node': 4.1.7
-      '@effect/ui': ^0.0.0
-      '@effect/ui-kit': ^0.0.0
-      effect: 4.1.7
+      '@effect/platform-node': 4.2.0
+      effect: 4.2.0
     peerDependenciesMeta:
       '@effect/platform-node':
         optional: true
 
-  '@effect/ui-kit@https://pkg.pr.new/Effect-TS/ui/@effect/ui-kit@9a74c827':
-    resolution: {integrity: sha512-Kl8+x6zhnYh47dsz+74TpyFOIloYq073ssR+9yjTv8ZBW38c8VoyrxluT8YSejRK8Rb08HkDNsIum4HqFfqxSQ==, tarball: https://pkg.pr.new/Effect-TS/ui/@effect/ui-kit@9a74c827}
-    version: 0.0.0
+  '@effect/vitest@4.2.0':
+    resolution: {integrity: sha512-Aifs7PrGY+6tSYrUjHsnWsdA/DY3RmPiwom0kIbF4U7pf3KwVPe5OllrBhUTQabdFiS4+trc76rPbPEwQBWIfA==}
     peerDependencies:
-      '@effect/ui': ^0.0.0
-      effect: 4.1.7
-
-  '@effect/ui@https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c827':
-    resolution: {integrity: sha512-NWpUOSgnBrGWucyyeeN10r/F8CuUrTZjkt6h518n++mvXsNNBkvVKx79VgTYmpD5DbsN2J5M42Yug7NpJtD5YA==, tarball: https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c827}
-    version: 0.0.0
-    peerDependencies:
-      effect: 4.1.7
-
-  '@effect/vitest@4.1.7':
-    resolution: {integrity: sha512-4Rj7db3Zol7HtCkuQ2KZ26KrbIWIKAS2rpvH5s3drB1sMZh93nSaK6zXZ6EOtMtWl2CM/flz7tJ8ADaMCRHUWw==}
-    peerDependencies:
-      effect: 4.1.7
+      effect: 4.2.0
       vitest: '>=5.0.0 <6.0.0'
 
   '@esbuild/aix-ppc64@0.27.0':
@@ -1178,7 +1156,7 @@ packages:
   '@opencode/client@2.4.3':
     resolution: {integrity: sha512-R3hec2CO9EyRbOZM4xvbCetp2lmbCb7+I3AgmjSqOeKBF7xj7pRL3lTamEHwiyMGdk2vFzzily3SgsOVk8sghg==}
     peerDependencies:
-      effect: 4.1.7
+      effect: 4.2.0
       solid-js: '>=1.9.0'
     peerDependenciesMeta:
       effect:
@@ -2218,9 +2196,9 @@ packages:
       '@effect/sql-mysql2': '>=4.0.0-beta.105 || >=4.0.0'
       '@effect/sql-pg': '>=4.0.0-beta.105 || >=4.0.0'
       '@effect/sql-pglite': '>=4.0.0-beta.105 || >=4.0.0'
-      '@effect/sql-sqlite-bun': 4.1.7
+      '@effect/sql-sqlite-bun': 4.2.0
       '@effect/sql-sqlite-do': '>=4.0.0-beta.105 || >=4.0.0'
-      '@effect/sql-sqlite-node': 4.1.7
+      '@effect/sql-sqlite-node': 4.2.0
       '@effect/sql-sqlite-wasm': '>=4.0.0-beta.105 || >=4.0.0'
       '@electric-sql/pglite': '>=0.2.0'
       '@libsql/client': '>=0.10.0'
@@ -2247,7 +2225,7 @@ packages:
       arktype: '>=2.0.0'
       better-sqlite3: '>=9.3.0'
       bun-types: '*'
-      effect: 4.1.7
+      effect: 4.2.0
       expo-sqlite: '>=14.0.0'
       mssql: ^11.0.1
       mysql2: '>=2'
@@ -2362,8 +2340,8 @@ packages:
   ecdsa-sig-formatter@1.0.11:
     resolution: {integrity: sha512-nagl3RYrbNv6kQkeJIpt6NJZy8twLB/2vtz6yN9Z4vRKHN4/QZJIEbqohALSgwKdnksuY3k5Addp5lg8sVoVcQ==}
 
-  effect@4.1.7:
-    resolution: {integrity: sha512-8QUe2XO3auHF5r7+bfIDWxyXlLA0sso4Sia1QYP+vrYA7qb3sq1u2eJmhyXGmKc8yZ+TY2SNxPozeMdyKmWing==}
+  effect@4.2.0:
+    resolution: {integrity: sha512-F5lnrhVrAME4UWzeguo4Wi7PEKzWB9hLWa23FU1ZN5j3mY0EgJkLw0Oi+7Xu06IS+ek6Lyhop1lT3mN0+f6yvQ==}
 
   emoji-regex@10.6.0:
     resolution: {integrity: sha512-toUI84YS5YmxW219erniWD0CIVOo46xGKColeNQRgOzDorgBi1v4D71/OFzgD9GO2UGKIv1C3Sp8DAn0+j5w7A==}
@@ -3034,7 +3012,7 @@ packages:
     resolution: {integrity: sha512-S4VohBlR6aXJtitKUZaYJ0OYs7AHjdKqBGYEL+6YoMU0oBFiVTFw8vTPrFujKBRuhjtj5kNu69CCJ/MBk4eM2g==}
     engines: {bun: '>=1.4', node: '>=24'}
     peerDependencies:
-      effect: 4.1.7
+      effect: 4.2.0
     peerDependenciesMeta:
       effect:
         optional: true
@@ -3688,14 +3666,14 @@ snapshots:
 
   '@babel/runtime@7.29.16': {}
 
-  '@confect/cli@10.6.0(@confect/core@10.6.0(convex@1.51.0(react@19.3.1))(effect@4.1.7))(@confect/server@10.6.0(@confect/core@10.6.0(convex@1.51.0(react@19.3.1))(effect@4.1.7))(@effect/platform-node@4.1.7(effect@4.1.7)(redis@6.4.0(@opentelemetry/api@1.9.0)))(convex@1.51.0(react@19.3.1))(effect@4.1.7))(effect@4.1.7)(redis@6.4.0(@opentelemetry/api@1.9.0))':
+  '@confect/cli@10.6.0(@confect/core@10.6.0(convex@1.51.0(react@19.3.1))(effect@4.2.0))(@confect/server@10.6.0(@confect/core@10.6.0(convex@1.51.0(react@19.3.1))(effect@4.2.0))(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.4.0(@opentelemetry/api@1.9.0)))(convex@1.51.0(react@19.3.1))(effect@4.2.0))(effect@4.2.0)(redis@6.4.0(@opentelemetry/api@1.9.0))':
     dependencies:
-      '@confect/core': 10.6.0(convex@1.51.0(react@19.3.1))(effect@4.1.7)
-      '@confect/server': 10.6.0(@confect/core@10.6.0(convex@1.51.0(react@19.3.1))(effect@4.1.7))(@effect/platform-node@4.1.7(effect@4.1.7)(redis@6.4.0(@opentelemetry/api@1.9.0)))(convex@1.51.0(react@19.3.1))(effect@4.1.7)
-      '@effect/platform-node': 4.1.7(effect@4.1.7)(redis@6.4.0(@opentelemetry/api@1.9.0))
+      '@confect/core': 10.6.0(convex@1.51.0(react@19.3.1))(effect@4.2.0)
+      '@confect/server': 10.6.0(@confect/core@10.6.0(convex@1.51.0(react@19.3.1))(effect@4.2.0))(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.4.0(@opentelemetry/api@1.9.0)))(convex@1.51.0(react@19.3.1))(effect@4.2.0)
+      '@effect/platform-node': 4.2.0(effect@4.2.0)(redis@6.4.0(@opentelemetry/api@1.9.0))
       bundle-require: 5.1.0(esbuild@0.28.2)
       code-block-writer: 13.0.3
-      effect: 4.1.7
+      effect: 4.2.0
       esbuild: 0.28.2
       exsolve: 1.2.0
       jsonc-parser: 3.3.1
@@ -3704,34 +3682,34 @@ snapshots:
       - redis
       - utf-8-validate
 
-  '@confect/core@10.6.0(convex@1.51.0(react@19.3.1))(effect@4.1.7)':
+  '@confect/core@10.6.0(convex@1.51.0(react@19.3.1))(effect@4.2.0)':
     dependencies:
       convex: 1.51.0(react@19.3.1)
-      effect: 4.1.7
+      effect: 4.2.0
 
-  '@confect/js@10.6.0(@confect/core@10.6.0(convex@1.51.0(react@19.3.1))(effect@4.1.7))(convex@1.51.0(react@19.3.1))(effect@4.1.7)':
+  '@confect/js@10.6.0(@confect/core@10.6.0(convex@1.51.0(react@19.3.1))(effect@4.2.0))(convex@1.51.0(react@19.3.1))(effect@4.2.0)':
     dependencies:
-      '@confect/core': 10.6.0(convex@1.51.0(react@19.3.1))(effect@4.1.7)
+      '@confect/core': 10.6.0(convex@1.51.0(react@19.3.1))(effect@4.2.0)
       convex: 1.51.0(react@19.3.1)
-      effect: 4.1.7
+      effect: 4.2.0
 
-  '@confect/server@10.6.0(@confect/core@10.6.0(convex@1.51.0(react@19.3.1))(effect@4.1.7))(@effect/platform-node@4.1.7(effect@4.1.7)(redis@6.4.0(@opentelemetry/api@1.9.0)))(convex@1.51.0(react@19.3.1))(effect@4.1.7)':
+  '@confect/server@10.6.0(@confect/core@10.6.0(convex@1.51.0(react@19.3.1))(effect@4.2.0))(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.4.0(@opentelemetry/api@1.9.0)))(convex@1.51.0(react@19.3.1))(effect@4.2.0)':
     dependencies:
-      '@confect/core': 10.6.0(convex@1.51.0(react@19.3.1))(effect@4.1.7)
-      '@effect/ai-openai-compat': 4.1.0(effect@4.1.7)
-      '@effect/ai-openrouter': 4.1.0(effect@4.1.7)
+      '@confect/core': 10.6.0(convex@1.51.0(react@19.3.1))(effect@4.2.0)
+      '@effect/ai-openai-compat': 4.1.0(effect@4.2.0)
+      '@effect/ai-openrouter': 4.1.0(effect@4.2.0)
       convex: 1.51.0(react@19.3.1)
-      effect: 4.1.7
+      effect: 4.2.0
     optionalDependencies:
-      '@effect/platform-node': 4.1.7(effect@4.1.7)(redis@6.4.0(@opentelemetry/api@1.9.0))
+      '@effect/platform-node': 4.2.0(effect@4.2.0)(redis@6.4.0(@opentelemetry/api@1.9.0))
 
-  '@confect/test@10.6.0(@confect/core@10.6.0(convex@1.51.0(react@19.3.1))(effect@4.1.7))(@confect/server@10.6.0(@confect/core@10.6.0(convex@1.51.0(react@19.3.1))(effect@4.1.7))(@effect/platform-node@4.1.7(effect@4.1.7)(redis@6.4.0(@opentelemetry/api@1.9.0)))(convex@1.51.0(react@19.3.1))(effect@4.1.7))(convex-test@0.0.75(convex@1.51.0(react@19.3.1)))(convex@1.51.0(react@19.3.1))(effect@4.1.7)':
+  '@confect/test@10.6.0(@confect/core@10.6.0(convex@1.51.0(react@19.3.1))(effect@4.2.0))(@confect/server@10.6.0(@confect/core@10.6.0(convex@1.51.0(react@19.3.1))(effect@4.2.0))(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.4.0(@opentelemetry/api@1.9.0)))(convex@1.51.0(react@19.3.1))(effect@4.2.0))(convex-test@0.0.75(convex@1.51.0(react@19.3.1)))(convex@1.51.0(react@19.3.1))(effect@4.2.0)':
     dependencies:
-      '@confect/core': 10.6.0(convex@1.51.0(react@19.3.1))(effect@4.1.7)
-      '@confect/server': 10.6.0(@confect/core@10.6.0(convex@1.51.0(react@19.3.1))(effect@4.1.7))(@effect/platform-node@4.1.7(effect@4.1.7)(redis@6.4.0(@opentelemetry/api@1.9.0)))(convex@1.51.0(react@19.3.1))(effect@4.1.7)
+      '@confect/core': 10.6.0(convex@1.51.0(react@19.3.1))(effect@4.2.0)
+      '@confect/server': 10.6.0(@confect/core@10.6.0(convex@1.51.0(react@19.3.1))(effect@4.2.0))(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.4.0(@opentelemetry/api@1.9.0)))(convex@1.51.0(react@19.3.1))(effect@4.2.0)
       convex: 1.51.0(react@19.3.1)
       convex-test: 0.0.75(convex@1.51.0(react@19.3.1))
-      effect: 4.1.7
+      effect: 4.2.0
 
   '@convex-dev/batch-worker@0.2.2(convex@1.51.0(react@19.3.1))(react@19.3.1)':
     dependencies:
@@ -3775,18 +3753,18 @@ snapshots:
       - typescript
       - zod
 
-  '@effect/ai-openai-compat@4.1.0(effect@4.1.7)':
+  '@effect/ai-openai-compat@4.1.0(effect@4.2.0)':
     dependencies:
-      effect: 4.1.7
+      effect: 4.2.0
 
-  '@effect/ai-openrouter@4.1.0(effect@4.1.7)':
+  '@effect/ai-openrouter@4.1.0(effect@4.2.0)':
     dependencies:
-      effect: 4.1.7
+      effect: 4.2.0
 
-  '@effect/opentelemetry@4.1.7(@opentelemetry/api-logs@0.219.0)(@opentelemetry/api@1.9.0)(@opentelemetry/resources@2.8.0(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-logs@0.219.0(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-metrics@2.8.0(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-trace-base@2.8.0(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-trace-node@2.8.0(@opentelemetry/api@1.9.0))(@opentelemetry/semantic-conventions@1.45.0)(effect@4.1.7)':
+  '@effect/opentelemetry@4.1.7(@opentelemetry/api-logs@0.219.0)(@opentelemetry/api@1.9.0)(@opentelemetry/resources@2.8.0(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-logs@0.219.0(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-metrics@2.8.0(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-trace-base@2.8.0(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-trace-node@2.8.0(@opentelemetry/api@1.9.0))(@opentelemetry/semantic-conventions@1.45.0)(effect@4.2.0)':
     dependencies:
       '@opentelemetry/semantic-conventions': 1.45.0
-      effect: 4.1.7
+      effect: 4.2.0
     optionalDependencies:
       '@opentelemetry/api': 1.9.0
       '@opentelemetry/api-logs': 0.219.0
@@ -3796,53 +3774,42 @@ snapshots:
       '@opentelemetry/sdk-trace-base': 2.8.0(@opentelemetry/api@1.9.0)
       '@opentelemetry/sdk-trace-node': 2.8.0(@opentelemetry/api@1.9.0)
 
-  '@effect/platform-node-shared@4.1.7(effect@4.1.7)':
+  '@effect/platform-node-shared@4.2.0(effect@4.2.0)':
     dependencies:
       '@types/ws': 8.18.2
-      effect: 4.1.7
+      effect: 4.2.0
       ws: 8.23.1
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
 
-  '@effect/platform-node@4.1.7(effect@4.1.7)(redis@6.4.0(@opentelemetry/api@1.9.0))':
+  '@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.4.0(@opentelemetry/api@1.9.0))':
     dependencies:
-      '@effect/platform-node-shared': 4.1.7(effect@4.1.7)
-      effect: 4.1.7
+      '@effect/platform-node-shared': 4.2.0(effect@4.2.0)
+      effect: 4.2.0
       redis: 6.4.0(@opentelemetry/api@1.9.0)
       undici: 8.14.0
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
 
-  '@effect/sql-sqlite-bun@4.1.7(effect@4.1.7)':
+  '@effect/sql-sqlite-bun@4.2.0(effect@4.2.0)':
     dependencies:
-      effect: 4.1.7
+      effect: 4.2.0
 
-  '@effect/sql-sqlite-node@4.1.7(effect@4.1.7)':
+  '@effect/sql-sqlite-node@4.2.0(effect@4.2.0)':
     dependencies:
-      effect: 4.1.7
+      effect: 4.2.0
 
-  '@effect/ui-devtools@https://pkg.pr.new/Effect-TS/ui/@effect/ui-devtools@9a74c827(@effect/platform-node@4.1.7(effect@4.1.7)(redis@6.4.0(@opentelemetry/api@1.9.0)))(@effect/ui-kit@https://pkg.pr.new/Effect-TS/ui/@effect/ui-kit@9a74c827(@effect/ui@https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c827(effect@4.1.7))(effect@4.1.7))(@effect/ui@https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c827(effect@4.1.7))(effect@4.1.7)':
+  '@effect/ui-devtools@4.2.0(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.4.0(@opentelemetry/api@1.9.0)))(effect@4.2.0)':
     dependencies:
-      '@effect/ui': https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c827(effect@4.1.7)
-      '@effect/ui-kit': https://pkg.pr.new/Effect-TS/ui/@effect/ui-kit@9a74c827(@effect/ui@https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c827(effect@4.1.7))(effect@4.1.7)
-      effect: 4.1.7
+      effect: 4.2.0
     optionalDependencies:
-      '@effect/platform-node': 4.1.7(effect@4.1.7)(redis@6.4.0(@opentelemetry/api@1.9.0))
+      '@effect/platform-node': 4.2.0(effect@4.2.0)(redis@6.4.0(@opentelemetry/api@1.9.0))
 
-  '@effect/ui-kit@https://pkg.pr.new/Effect-TS/ui/@effect/ui-kit@9a74c827(@effect/ui@https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c827(effect@4.1.7))(effect@4.1.7)':
+  '@effect/vitest@4.2.0(effect@4.2.0)(vitest@4.1.12(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(happy-dom@21.0.4)(vite@8.4.0(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)))':
     dependencies:
-      '@effect/ui': https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c827(effect@4.1.7)
-      effect: 4.1.7
-
-  '@effect/ui@https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c827(effect@4.1.7)':
-    dependencies:
-      effect: 4.1.7
-
-  '@effect/vitest@4.1.7(effect@4.1.7)(vitest@4.1.12(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(happy-dom@21.0.4)(vite@8.4.0(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)))':
-    dependencies:
-      effect: 4.1.7
+      effect: 4.2.0
       vitest: 4.1.12(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(happy-dom@21.0.4)(vite@8.4.0(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0))
 
   '@esbuild/aix-ppc64@0.27.0':
@@ -4323,31 +4290,31 @@ snapshots:
       '@smithy/eventstream-codec': 4.2.14
       '@smithy/util-utf8': 4.2.2
       aws4fetch: 1.0.20
-      effect: 4.1.7
+      effect: 4.2.0
       google-auth-library: 10.5.0
     transitivePeerDependencies:
       - supports-color
 
-  '@opencode/client@2.4.3(effect@4.1.7)':
+  '@opencode/client@2.4.3(effect@4.2.0)':
     dependencies:
       '@opencode/protocol': 2.4.3
       '@opencode/schema': 2.4.3
     optionalDependencies:
-      effect: 4.1.7
+      effect: 4.2.0
 
   '@opencode/codemode@2.4.3':
     dependencies:
       acorn: 8.15.0
-      effect: 4.1.7
-      psychoscript: 0.3.0(effect@4.1.7)
+      effect: 4.2.0
+      psychoscript: 0.3.0(effect@4.2.0)
 
   '@opencode/core@2.4.3(@ai-sdk/provider-utils@5.0.85(zod@3.25.76))(@aws-sdk/credential-provider-node@3.972.99)(@opentelemetry/api@1.9.0)(@opentelemetry/semantic-conventions@1.45.0)(@opentui/core@0.9.9(typescript@5.9.3)(web-tree-sitter@0.25.10))(@smithy/signature-v4@5.7.5)(graphql@16.15.0)(redis@6.4.0(@opentelemetry/api@1.9.0))(vite@8.4.0(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0))(ws@8.21.0)':
     dependencies:
       '@ai-sdk/provider': 3.0.19
-      '@effect/platform-node': 4.1.7(effect@4.1.7)(redis@6.4.0(@opentelemetry/api@1.9.0))
-      '@effect/platform-node-shared': 4.1.7(effect@4.1.7)
-      '@effect/sql-sqlite-bun': 4.1.7(effect@4.1.7)
-      '@effect/sql-sqlite-node': 4.1.7(effect@4.1.7)
+      '@effect/platform-node': 4.2.0(effect@4.2.0)(redis@6.4.0(@opentelemetry/api@1.9.0))
+      '@effect/platform-node-shared': 4.2.0(effect@4.2.0)
+      '@effect/sql-sqlite-bun': 4.2.0(effect@4.2.0)
+      '@effect/sql-sqlite-node': 4.2.0(effect@4.2.0)
       '@ff-labs/fff-bun': 0.10.5
       '@ff-labs/fff-node': 0.10.5
       '@lydell/node-pty': 1.2.0-beta.12
@@ -4366,8 +4333,8 @@ snapshots:
       '@standard-schema/spec': 1.1.0
       bun-pty: 0.4.11
       diff: 8.0.4
-      drizzle-orm: 1.0.0-rc.5-169397b(@effect/sql-sqlite-bun@4.1.7(effect@4.1.7))(@effect/sql-sqlite-node@4.1.7(effect@4.1.7))(@opentelemetry/api@1.9.0)(effect@4.1.7)(zod@4.6.7)
-      effect: 4.1.7
+      drizzle-orm: 1.0.0-rc.5-169397b(@effect/sql-sqlite-bun@4.2.0(effect@4.2.0))(@effect/sql-sqlite-node@4.2.0(effect@4.2.0))(@opentelemetry/api@1.9.0)(effect@4.2.0)(zod@4.6.7)
+      effect: 4.2.0
       fuzzysort: 3.1.0
       gitlab-ai-provider: 6.24.0(@ai-sdk/provider-utils@5.0.85(zod@3.25.76))(@ai-sdk/provider@3.0.19)(@aws-sdk/credential-provider-node@3.972.99)(@smithy/signature-v4@5.7.5)(graphql@16.15.0)(ws@8.21.0)
       gray-matter: 4.0.3
@@ -4452,10 +4419,10 @@ snapshots:
   '@opencode/core@2.4.3(@ai-sdk/provider-utils@5.0.85(zod@3.25.76))(@aws-sdk/credential-provider-node@3.972.99)(@opentelemetry/api@1.9.0)(@opentelemetry/semantic-conventions@1.45.0)(@opentui/core@0.9.9(typescript@5.9.3)(web-tree-sitter@0.25.10))(@smithy/signature-v4@5.7.5)(graphql@16.15.0)(redis@6.4.0(@opentelemetry/api@1.9.0))(vite@8.4.0(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0))(ws@8.23.1)':
     dependencies:
       '@ai-sdk/provider': 3.0.19
-      '@effect/platform-node': 4.1.7(effect@4.1.7)(redis@6.4.0(@opentelemetry/api@1.9.0))
-      '@effect/platform-node-shared': 4.1.7(effect@4.1.7)
-      '@effect/sql-sqlite-bun': 4.1.7(effect@4.1.7)
-      '@effect/sql-sqlite-node': 4.1.7(effect@4.1.7)
+      '@effect/platform-node': 4.2.0(effect@4.2.0)(redis@6.4.0(@opentelemetry/api@1.9.0))
+      '@effect/platform-node-shared': 4.2.0(effect@4.2.0)
+      '@effect/sql-sqlite-bun': 4.2.0(effect@4.2.0)
+      '@effect/sql-sqlite-node': 4.2.0(effect@4.2.0)
       '@ff-labs/fff-bun': 0.10.5
       '@ff-labs/fff-node': 0.10.5
       '@lydell/node-pty': 1.2.0-beta.12
@@ -4474,8 +4441,8 @@ snapshots:
       '@standard-schema/spec': 1.1.0
       bun-pty: 0.4.11
       diff: 8.0.4
-      drizzle-orm: 1.0.0-rc.5-169397b(@effect/sql-sqlite-bun@4.1.7(effect@4.1.7))(@effect/sql-sqlite-node@4.1.7(effect@4.1.7))(@opentelemetry/api@1.9.0)(effect@4.1.7)(zod@4.6.7)
-      effect: 4.1.7
+      drizzle-orm: 1.0.0-rc.5-169397b(@effect/sql-sqlite-bun@4.2.0(effect@4.2.0))(@effect/sql-sqlite-node@4.2.0(effect@4.2.0))(@opentelemetry/api@1.9.0)(effect@4.2.0)(zod@4.6.7)
+      effect: 4.2.0
       fuzzysort: 3.1.0
       gitlab-ai-provider: 6.24.0(@ai-sdk/provider-utils@5.0.85(zod@3.25.76))(@ai-sdk/provider@3.0.19)(@aws-sdk/credential-provider-node@3.972.99)(@smithy/signature-v4@5.7.5)(graphql@16.15.0)(ws@8.23.1)
       gray-matter: 4.0.3
@@ -4562,7 +4529,7 @@ snapshots:
       '@opencode/plugin': 2.4.3(@opentelemetry/semantic-conventions@1.45.0)(@opentui/core@0.9.9(typescript@5.9.3)(web-tree-sitter@0.25.10))(redis@6.4.0(@opentelemetry/api@1.9.0))(vite@8.4.0(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0))
       '@opencode/schema': 2.4.3
       '@opencode/util': 2.4.3(@opentelemetry/semantic-conventions@1.45.0)(redis@6.4.0(@opentelemetry/api@1.9.0))
-      effect: 4.1.7
+      effect: 4.2.0
     transitivePeerDependencies:
       - '@opencode/theme'
       - '@opentelemetry/sdk-trace-web'
@@ -4582,11 +4549,11 @@ snapshots:
     dependencies:
       '@ai-sdk/provider': 3.0.8
       '@opencode/ai': 2.4.3
-      '@opencode/client': 2.4.3(effect@4.1.7)
+      '@opencode/client': 2.4.3(effect@4.2.0)
       '@opencode/protocol': 2.4.3
       '@opencode/schema': 2.4.3
       '@opencode/util': 2.4.3(@opentelemetry/semantic-conventions@1.45.0)(redis@6.4.0(@opentelemetry/api@1.9.0))
-      effect: 4.1.7
+      effect: 4.2.0
     optionalDependencies:
       '@opentui/core': 0.9.9(typescript@5.9.3)(web-tree-sitter@0.25.10)
       vite: 8.4.0(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)
@@ -4601,7 +4568,7 @@ snapshots:
   '@opencode/protocol@2.4.3':
     dependencies:
       '@opencode/schema': 2.4.3
-      effect: 4.1.7
+      effect: 4.2.0
 
   '@opencode/pty-darwin-arm64@0.6.0':
     optional: true
@@ -4641,17 +4608,17 @@ snapshots:
   '@opencode/schema@2.4.3':
     dependencies:
       '@standard-schema/spec': 1.1.0
-      effect: 4.1.7
+      effect: 4.2.0
 
   '@opencode/sdk@2.4.3(@ai-sdk/provider-utils@5.0.85(zod@3.25.76))(@aws-sdk/credential-provider-node@3.972.99)(@opentelemetry/api@1.9.0)(@opentelemetry/semantic-conventions@1.45.0)(@opentui/core@0.9.9(typescript@5.9.3)(web-tree-sitter@0.25.10))(@smithy/signature-v4@5.7.5)(graphql@16.15.0)(redis@6.4.0(@opentelemetry/api@1.9.0))(typescript@5.9.3)(vite@8.4.0(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0))(web-tree-sitter@0.25.10)(ws@8.23.1)':
     dependencies:
-      '@opencode/client': 2.4.3(effect@4.1.7)
+      '@opencode/client': 2.4.3(effect@4.2.0)
       '@opencode/core': 2.4.3(@ai-sdk/provider-utils@5.0.85(zod@3.25.76))(@aws-sdk/credential-provider-node@3.972.99)(@opentelemetry/api@1.9.0)(@opentelemetry/semantic-conventions@1.45.0)(@opentui/core@0.9.9(typescript@5.9.3)(web-tree-sitter@0.25.10))(@smithy/signature-v4@5.7.5)(graphql@16.15.0)(redis@6.4.0(@opentelemetry/api@1.9.0))(vite@8.4.0(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0))(ws@8.23.1)
       '@opencode/plugin': 2.4.3(@opentelemetry/semantic-conventions@1.45.0)(@opentui/core@0.9.9(typescript@5.9.3)(web-tree-sitter@0.25.10))(redis@6.4.0(@opentelemetry/api@1.9.0))(vite@8.4.0(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0))
       '@opencode/schema': 2.4.3
       '@opencode/server': 2.4.3(@ai-sdk/provider-utils@5.0.85(zod@3.25.76))(@aws-sdk/credential-provider-node@3.972.99)(@opentelemetry/api@1.9.0)(@opentelemetry/semantic-conventions@1.45.0)(@opentui/core@0.9.9(typescript@5.9.3)(web-tree-sitter@0.25.10))(@smithy/signature-v4@5.7.5)(graphql@16.15.0)(redis@6.4.0(@opentelemetry/api@1.9.0))(typescript@5.9.3)(vite@8.4.0(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0))(web-tree-sitter@0.25.10)(ws@8.23.1)
       '@opencode/util': 2.4.3(@opentelemetry/semantic-conventions@1.45.0)(redis@6.4.0(@opentelemetry/api@1.9.0))
-      effect: 4.1.7
+      effect: 4.2.0
     transitivePeerDependencies:
       - '@ai-sdk/provider-utils'
       - '@anthropic-ai/claude-agent-sdk'
@@ -4723,14 +4690,14 @@ snapshots:
 
   '@opencode/server@2.4.3(@ai-sdk/provider-utils@5.0.85(zod@3.25.76))(@aws-sdk/credential-provider-node@3.972.99)(@opentelemetry/api@1.9.0)(@opentelemetry/semantic-conventions@1.45.0)(@opentui/core@0.9.9(typescript@5.9.3)(web-tree-sitter@0.25.10))(@smithy/signature-v4@5.7.5)(graphql@16.15.0)(redis@6.4.0(@opentelemetry/api@1.9.0))(typescript@5.9.3)(vite@8.4.0(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0))(web-tree-sitter@0.25.10)(ws@8.23.1)':
     dependencies:
-      '@effect/platform-node': 4.1.7(effect@4.1.7)(redis@6.4.0(@opentelemetry/api@1.9.0))
-      '@effect/platform-node-shared': 4.1.7(effect@4.1.7)
+      '@effect/platform-node': 4.2.0(effect@4.2.0)(redis@6.4.0(@opentelemetry/api@1.9.0))
+      '@effect/platform-node-shared': 4.2.0(effect@4.2.0)
       '@opencode/core': 2.4.3(@ai-sdk/provider-utils@5.0.85(zod@3.25.76))(@aws-sdk/credential-provider-node@3.972.99)(@opentelemetry/api@1.9.0)(@opentelemetry/semantic-conventions@1.45.0)(@opentui/core@0.9.9(typescript@5.9.3)(web-tree-sitter@0.25.10))(@smithy/signature-v4@5.7.5)(graphql@16.15.0)(redis@6.4.0(@opentelemetry/api@1.9.0))(vite@8.4.0(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0))(ws@8.23.1)
       '@opencode/protocol': 2.4.3
       '@opencode/schema': 2.4.3
       '@opencode/simulation': 2.4.3(@ai-sdk/provider-utils@5.0.85(zod@3.25.76))(@aws-sdk/credential-provider-node@3.972.99)(@opentelemetry/api@1.9.0)(@opentelemetry/semantic-conventions@1.45.0)(@smithy/signature-v4@5.7.5)(graphql@16.15.0)(redis@6.4.0(@opentelemetry/api@1.9.0))(typescript@5.9.3)(vite@8.4.0(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0))(web-tree-sitter@0.25.10)
       '@opencode/util': 2.4.3(@opentelemetry/semantic-conventions@1.45.0)(redis@6.4.0(@opentelemetry/api@1.9.0))
-      effect: 4.1.7
+      effect: 4.2.0
     transitivePeerDependencies:
       - '@ai-sdk/provider-utils'
       - '@anthropic-ai/claude-agent-sdk'
@@ -4808,7 +4775,7 @@ snapshots:
       '@opencode/protocol': 2.4.3
       '@opencode/util': 2.4.3(@opentelemetry/semantic-conventions@1.45.0)(redis@6.4.0(@opentelemetry/api@1.9.0))
       '@opentui/core': 0.9.9(typescript@5.9.3)(web-tree-sitter@0.25.10)
-      effect: 4.1.7
+      effect: 4.2.0
       ws: 8.21.0
     transitivePeerDependencies:
       - '@ai-sdk/provider-utils'
@@ -4879,9 +4846,9 @@ snapshots:
 
   '@opencode/util@2.4.3(@opentelemetry/semantic-conventions@1.45.0)(redis@6.4.0(@opentelemetry/api@1.9.0))':
     dependencies:
-      '@effect/opentelemetry': 4.1.7(@opentelemetry/api-logs@0.219.0)(@opentelemetry/api@1.9.0)(@opentelemetry/resources@2.8.0(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-logs@0.219.0(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-metrics@2.8.0(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-trace-base@2.8.0(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-trace-node@2.8.0(@opentelemetry/api@1.9.0))(@opentelemetry/semantic-conventions@1.45.0)(effect@4.1.7)
-      '@effect/platform-node': 4.1.7(effect@4.1.7)(redis@6.4.0(@opentelemetry/api@1.9.0))
-      '@effect/platform-node-shared': 4.1.7(effect@4.1.7)
+      '@effect/opentelemetry': 4.1.7(@opentelemetry/api-logs@0.219.0)(@opentelemetry/api@1.9.0)(@opentelemetry/resources@2.8.0(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-logs@0.219.0(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-metrics@2.8.0(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-trace-base@2.8.0(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-trace-node@2.8.0(@opentelemetry/api@1.9.0))(@opentelemetry/semantic-conventions@1.45.0)(effect@4.2.0)
+      '@effect/platform-node': 4.2.0(effect@4.2.0)(redis@6.4.0(@opentelemetry/api@1.9.0))
+      '@effect/platform-node-shared': 4.2.0(effect@4.2.0)
       '@npmcli/arborist': 9.4.0
       '@npmcli/config': 10.8.1
       '@opentelemetry/api': 1.9.0
@@ -4894,7 +4861,7 @@ snapshots:
       '@opentelemetry/sdk-trace-base': 2.8.0(@opentelemetry/api@1.9.0)
       '@opentelemetry/sdk-trace-node': 2.8.0(@opentelemetry/api@1.9.0)
       cross-spawn: 7.0.6
-      effect: 4.1.7
+      effect: 4.2.0
       glob: 13.0.5
       mime-types: 3.0.2
       minimatch: 10.2.5
@@ -5635,12 +5602,12 @@ snapshots:
       domelementtype: 2.3.0
       domhandler: 5.0.3
 
-  drizzle-orm@1.0.0-rc.5-169397b(@effect/sql-sqlite-bun@4.1.7(effect@4.1.7))(@effect/sql-sqlite-node@4.1.7(effect@4.1.7))(@opentelemetry/api@1.9.0)(effect@4.1.7)(zod@4.6.7):
+  drizzle-orm@1.0.0-rc.5-169397b(@effect/sql-sqlite-bun@4.2.0(effect@4.2.0))(@effect/sql-sqlite-node@4.2.0(effect@4.2.0))(@opentelemetry/api@1.9.0)(effect@4.2.0)(zod@4.6.7):
     optionalDependencies:
-      '@effect/sql-sqlite-bun': 4.1.7(effect@4.1.7)
-      '@effect/sql-sqlite-node': 4.1.7(effect@4.1.7)
+      '@effect/sql-sqlite-bun': 4.2.0(effect@4.2.0)
+      '@effect/sql-sqlite-node': 4.2.0(effect@4.2.0)
       '@opentelemetry/api': 1.9.0
-      effect: 4.1.7
+      effect: 4.2.0
       zod: 4.6.7
 
   eastasianwidth@0.2.0: {}
@@ -5649,7 +5616,7 @@ snapshots:
     dependencies:
       safe-buffer: 5.2.1
 
-  effect@4.1.7: {}
+  effect@4.2.0: {}
 
   emoji-regex@10.6.0: {}
 
@@ -6413,11 +6380,11 @@ snapshots:
       retry: 0.12.0
       signal-exit: 3.0.7
 
-  psychoscript@0.3.0(effect@4.1.7):
+  psychoscript@0.3.0(effect@4.2.0):
     dependencies:
       acorn: 8.15.0
     optionalDependencies:
-      effect: 4.1.7
+      effect: 4.2.0
 
   react-dom@19.3.1(react@19.3.1):
     dependencies:

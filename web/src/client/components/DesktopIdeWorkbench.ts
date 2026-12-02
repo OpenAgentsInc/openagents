@@ -18,8 +18,8 @@
  *   - Command Palette (`⌘K`): fuzzy commands + workspace file quick-open
  *   - Resizable right dock persisted to SQLite `desktop.db`
  */
-import { Command, Subscription, UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { Command, Subscription, UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { Badge } from "../../ui/Badge.ts"
 import { Button } from "../../ui/Button.ts"

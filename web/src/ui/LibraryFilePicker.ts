@@ -1,4 +1,4 @@
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 import { inferLibraryMimeType } from "../shared/project-library-files.ts"
 import { Icon } from "./Icon.ts"
 import type { ButtonVariant, ControlSize, SemanticColor } from "./types.ts"

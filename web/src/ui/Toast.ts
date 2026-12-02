@@ -5,8 +5,8 @@ import {
   ToasterRelay,
   ToastProvider as KitToastProvider,
   type ToastRequest
-} from "@effect/ui-kit"
-import type { Html } from "@effect/ui/html"
+} from "effect/ui/kit"
+import type { Html } from "effect/ui/html"
 import { Icon } from "./Icon.ts"
 import type { UiSlot } from "./types.ts"
 

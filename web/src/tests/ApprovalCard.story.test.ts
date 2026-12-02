@@ -1,4 +1,4 @@
-import { Story } from "@effect/ui/testing"
+import { Story } from "effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { ApproveCommand, CommandAck } from "../client/commands/SessionCommands.ts"

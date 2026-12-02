@@ -1,4 +1,4 @@
-import { Query } from "@effect/ui"
+import { Query } from "effect/ui"
 import { Cause, Deferred, Effect, Exit, Layer, Option, Schema, Scope, Stream } from "effect"
 import refs from "../../../confect/_generated/refs.ts"
 import { isAdminEmail } from "../../shared/admin.ts"

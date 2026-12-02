@@ -1,5 +1,5 @@
-import { Avatar as KitAvatar } from "@effect/ui-kit"
-import type { Html } from "@effect/ui/html"
+import { Avatar as KitAvatar } from "effect/ui/kit"
+import type { Html } from "effect/ui/html"
 import { Icon, type IconName } from "./Icon.ts"
 import type { UiChild } from "./types.ts"
 

@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
-import { UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
-import { HtmlPlay } from "@effect/ui/html/testing"
-import { Locator, TestHost } from "@effect/ui/testing"
+import { UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
+import { HtmlPlay } from "effect/ui/html/testing"
+import { Locator, TestHost } from "effect/ui/testing"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Layer, Redacted, Schema } from "effect"
 import { TestClock } from "effect/testing"

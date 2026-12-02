@@ -1,5 +1,5 @@
 import { DevToolsVite } from "@effect/ui-devtools/node"
-import { plugin as htmlServer } from "@effect/ui/html/HtmlServerVite"
+import { plugin as htmlServer } from "effect/ui/html/HtmlServerVite"
 import tailwindcss from "@tailwindcss/vite"
 import { execFileSync } from "node:child_process"
 import { readFileSync } from "node:fs"

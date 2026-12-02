@@ -1,5 +1,5 @@
-import { UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
 import { Schema } from "effect"
 import { EmailDraftRecord, type EmailPriority } from "../../shared/consumer-oauth.ts"
 import { Alert } from "../Alert.ts"

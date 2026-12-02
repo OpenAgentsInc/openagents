@@ -1,5 +1,5 @@
-import { ScrollArea as KitScrollArea } from "@effect/ui-kit"
-import type { Html } from "@effect/ui/html"
+import { ScrollArea as KitScrollArea } from "effect/ui/kit"
+import type { Html } from "effect/ui/html"
 import type { UiSlot } from "./types.ts"
 
 export interface ScrollAreaOptions<Msg, R = never> {

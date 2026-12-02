@@ -1,4 +1,4 @@
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 import { Schema } from "effect"
 import { parseRepoSpec } from "../../shared/environments.ts"
 import { Alert } from "../../ui/Alert.ts"

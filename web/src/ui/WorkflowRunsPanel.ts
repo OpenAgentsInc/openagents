@@ -6,8 +6,8 @@
  * OpenAgents' black-and-white semantic design system (zero React, zero JSX,
  * zero raw Tailwind palettes, zero third-party branding).
  */
-import { UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
 import { Schema } from "effect"
 import {
   formatWorkflowDuration,

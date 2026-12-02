@@ -1,5 +1,5 @@
-import { Command, Mount, UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { Command, Mount, UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
 import {
   buildMcpAppInitializeResponse,

@@ -1,4 +1,4 @@
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 import { stashEntrySnippet, type PromptStashEntry } from "../../shared/composer.ts"
 import { Icon } from "../Icon.ts"
 

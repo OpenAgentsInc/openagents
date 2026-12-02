@@ -1,4 +1,4 @@
-import type { View } from "@effect/ui"
+import type { View } from "effect/ui"
 import { Schema } from "effect"
 
 export type UiChild<Msg> = View.Input<Msg, any>

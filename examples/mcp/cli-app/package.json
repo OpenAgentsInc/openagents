@@ -13,7 +13,7 @@
     "start": "node --experimental-strip-types src/cli.ts"
   },
   "dependencies": {
-    "effect": "^4.1.7"
+    "effect": "^4.2.0"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

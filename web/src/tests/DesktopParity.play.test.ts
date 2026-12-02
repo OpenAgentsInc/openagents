@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
 import type { WebSocketClient } from "@confect/js"
-import { Query, Renderer, Router } from "@effect/ui"
-import { Html } from "@effect/ui/html"
-import { HtmlPlay } from "@effect/ui/html/testing"
-import { Locator, TestHost } from "@effect/ui/testing"
+import { Query, Renderer, Router } from "effect/ui"
+import { Html } from "effect/ui/html"
+import { HtmlPlay } from "effect/ui/html/testing"
+import { Locator, TestHost } from "effect/ui/testing"
 import { assert, describe, expect, it } from "@effect/vitest"
 import { Cause, Deferred, Effect, Exit, Fiber, Layer, Option, Scope, Stream } from "effect"
 import { TestClock } from "effect/testing"

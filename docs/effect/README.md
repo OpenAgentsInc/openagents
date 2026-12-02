@@ -17,9 +17,9 @@ Design and execution specs for building OpenAgents' web frontend and cloud contr
 3. **Keep native Desktop (`apps/openagents-desktop/`) and iOS (`apps/openagents-ios/`).** Do not replace shipped native clients with `@effect/ui-native` (too early) or `expo/exact` (pre-1.0 with daily breaking changes). Web, Desktop, and iOS converge on the same cloud session protocol and event log.
 4. **Defer Coax Core → WASM until earned.** A coding agent needs a Linux sandbox for `Bash`, `git`, and file edits anyway. Only extract `oa-worker`'s turn loop into a sans-I/O `wasm32` kernel if we later need zero-sandbox serverless turns.
 
-## Pinned Baseline (as of 2026-12-01)
+## Pinned Baseline (as of 2026-12-02)
 
-- **Effect:** `effect` `^4.1.7`
-- **Effect UI:** [`Effect-TS/ui`](https://github.com/Effect-TS/ui) snapshot pinned to commit **`9a74c827`** via `pkg.pr.new` (not yet published to npm; never track floating `@main` outside throwaway spikes).
+- **Effect:** `effect` `^4.2.0` (`effect/ui`, `effect/ui/html`, `effect/ui/kit`, `effect/ui/testing`, `effect/ui/html/testing`)
+- **Effect UI DevTools:** `@effect/ui-devtools` `^4.2.0` (published on npm; `Effect-TS/ui` was archived and merged into core `effect` in v4.2.0).
 - **Build & Styling:** Vite `^8`, Tailwind CSS v4 (`@tailwindcss/vite`), TypeScript `strict: true` + `exactOptionalPropertyTypes: true`.
 - **Coax Coder Runtime:** `openagents/runtime/oa-worker.coax` (`mcworker-wire.coax` + `openagents.session.v1`) and `coax/web/api/account-chat-cloud-wire.coax` (`openagents.chat.event.v2`).

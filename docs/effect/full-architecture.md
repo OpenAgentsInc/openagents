@@ -187,6 +187,6 @@ Execute [`half-day-sprint.md`](half-day-sprint.md). Pass all Hard Gates before c
 
 1. **No Coax-to-TS rewrite of coder policy:** Permissions, compaction, prompt-cache rules, sandboxing, and provider wire formats stay owned by Coax.
 2. **No replacement of native Desktop or iOS with `@effect/ui-native` or `expo/exact`:** `@effect/ui-native` is nascent (Fabric primitives only) and `expo/exact` is pre-1.0 with daily breaking changes. Revisit only after stable 1.0 releases.
-3. **No floating `pkg.pr.new/@main` in production:** Always pin exact `Effect-TS/ui` commit SHAs and mirror tarballs/lockfiles in CI until `Effect-TS/ui` merges into `Effect-TS/effect` and ships versioned npm releases.
+3. **Use versioned npm releases only (no `pkg.pr.new` snapshots):** `Effect-TS/ui` merged into core `effect` in v4.2.0 (`effect/ui`, `effect/ui/html`, `effect/ui/kit`) alongside `@effect/ui-devtools@4.2.0` on npm. Keep dependencies pinned to published npm releases and lockfiles.
 4. **No raw secrets in browser or sandbox disk:** Provider keys stay in the Cloud Control Plane / retail gateway; sandbox env files remain `0600` and are unlinked before `oa-worker` executes user commands.
 5. **Repo boundary hygiene:** When adding TypeScript packages inside this monorepo, keep them cleanly scoped under a dedicated workspace root (e.g., `apps/openagents-effect/` or a dedicated repo) with explicit `tools-check` compliance (`Firm reason:` headers where required) and zero impact on `apps/openagents-desktop/build.sh` or `coax/remote/` green-main gates.

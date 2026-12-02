@@ -1,4 +1,4 @@
-import { VirtualKeyboard } from "@effect/ui-kit"
+import { VirtualKeyboard } from "effect/ui/kit"
 
 export interface MobileViewportUpdate {
   readonly state: VirtualKeyboard.State

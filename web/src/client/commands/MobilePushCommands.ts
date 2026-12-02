@@ -1,4 +1,4 @@
-import { Command, UiSchema } from "@effect/ui"
+import { Command, UiSchema } from "effect/ui"
 import { Effect, Layer, Schema } from "effect"
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,

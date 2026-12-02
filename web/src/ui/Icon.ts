@@ -1,4 +1,4 @@
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 import { Schema } from "effect"
 
 export const IconName = Schema.Literals([

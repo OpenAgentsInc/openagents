@@ -1,5 +1,5 @@
-import { FileDrop as KitFileDrop, type FileDropRejectReason } from "@effect/ui-kit"
-import type { Html } from "@effect/ui/html"
+import { FileDrop as KitFileDrop, type FileDropRejectReason } from "effect/ui/kit"
+import type { Html } from "effect/ui/html"
 import type { ByteSize } from "effect"
 import { Icon } from "./Icon.ts"
 

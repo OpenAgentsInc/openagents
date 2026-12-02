@@ -1,4 +1,4 @@
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 import {
   formatUsdCredits,
   STARTER_CREDIT_DOLLARS

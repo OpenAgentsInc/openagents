@@ -1,5 +1,5 @@
-import { Mount, Subscription, UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { Mount, Subscription, UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { MAX_CITATION_TEXT_LENGTH } from "../../shared/composer.ts"
 import { Icon } from "../Icon.ts"

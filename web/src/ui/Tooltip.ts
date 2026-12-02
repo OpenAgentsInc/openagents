@@ -1,6 +1,6 @@
-import { UiSchema } from "@effect/ui"
-import { Tooltip as KitTooltip } from "@effect/ui-kit"
-import { Html } from "@effect/ui/html"
+import { UiSchema } from "effect/ui"
+import { Tooltip as KitTooltip } from "effect/ui/kit"
+import { Html } from "effect/ui/html"
 import { Schema } from "effect"
 import { ButtonVariant, ControlSize, SemanticColor } from "./types.ts"
 

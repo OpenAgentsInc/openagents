@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
-import { Router } from "@effect/ui"
-import { ssr } from "@effect/ui/html/testing"
-import { TestHost } from "@effect/ui/testing"
+import { Router } from "effect/ui"
+import { ssr } from "effect/ui/html/testing"
+import { TestHost } from "effect/ui/testing"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
 import { HttpRouter, HttpServer } from "effect/http"

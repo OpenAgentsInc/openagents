@@ -1,5 +1,5 @@
-import { Slider as KitSlider } from "@effect/ui-kit"
-import type { Html } from "@effect/ui/html"
+import { Slider as KitSlider } from "effect/ui/kit"
+import type { Html } from "effect/ui/html"
 
 export interface SliderOptions<Msg> {
   readonly key?: string | undefined

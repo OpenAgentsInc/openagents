@@ -1,4 +1,4 @@
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 import type { TodoItem } from "../../shared/wire.ts"
 import { TaskList } from "../../ui/index.ts"
 

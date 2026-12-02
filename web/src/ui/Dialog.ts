@@ -1,5 +1,5 @@
-import { Dialog as KitDialog } from "@effect/ui-kit"
-import type { Html } from "@effect/ui/html"
+import { Dialog as KitDialog } from "effect/ui/kit"
+import type { Html } from "effect/ui/html"
 import { Icon } from "./Icon.ts"
 import type { UiSlot } from "./types.ts"
 

@@ -1,5 +1,5 @@
-import { Command, Component, Mount, Router, Subscription, UiSchema } from "@effect/ui"
-import { Html, HtmlSubscription } from "@effect/ui/html"
+import { Command, Component, Mount, Router, Subscription, UiSchema } from "effect/ui"
+import { Html, HtmlSubscription } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { isAdminEmail } from "../shared/admin.ts"

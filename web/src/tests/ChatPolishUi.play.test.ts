@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
-import { Router } from "@effect/ui"
-import { HtmlPlay } from "@effect/ui/html/testing"
-import { Locator, TestHost } from "@effect/ui/testing"
+import { Router } from "effect/ui"
+import { HtmlPlay } from "effect/ui/html/testing"
+import { Locator, TestHost } from "effect/ui/testing"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Layer, Stream } from "effect"
 import { TestClock } from "effect/testing"
@@ -587,7 +587,7 @@ describe("Stream B Polish: Sidebar Shelves, Minimap, Find Highlights, Composer &
       })
       yield* closedPlay.expect(Locator.testId("thread-details-card")).toBeAbsent()
 
-      const { Html } = yield* Effect.promise(() => import("@effect/ui/html"))
+      const { Html } = yield* Effect.promise(() => import("effect/ui/html"))
       const { Schema } = yield* Effect.promise(() => import("effect"))
       const SwitchHost = Html.component({
         name: "SwitchHost",

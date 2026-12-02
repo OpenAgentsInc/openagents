@@ -8,9 +8,9 @@ import { createRequire } from "node:module"
 import { assert, describe, expect, it } from "@effect/vitest"
 import { Effect, Layer, Schema } from "effect"
 import { HttpRouter, HttpServer } from "effect/http"
-import { Component, UiSchema } from "@effect/ui"
-import { Html, HtmlServer } from "@effect/ui/html"
-import { Story } from "@effect/ui/testing"
+import { Component, UiSchema } from "effect/ui"
+import { Html, HtmlServer } from "effect/ui/html"
+import { Story } from "effect/ui/testing"
 import {
   CoordinatorMessageAck,
   FocusComposerCommand,

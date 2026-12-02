@@ -1,8 +1,8 @@
-/// <reference types="@effect/ui/html/HtmlServerViteDocument" />
-import { layerHttp } from "@effect/ui/html/HtmlServerHttp"
+/// <reference types="effect/ui/html/HtmlServerViteDocument" />
+import { layerHttp } from "effect/ui/html/HtmlServerHttp"
 import { Effect, Layer, Stream } from "effect"
 import { HttpServer } from "effect/http"
-import { document } from "virtual:@effect/ui/document"
+import { document } from "virtual:effect/ui/document"
 import { App } from "../client/App.ts"
 import { SessionCommandsNoop } from "../client/commands/SessionCommands.ts"
 import { BriefingsQueriesSsr } from "../client/queries/BriefingQueries.ts"

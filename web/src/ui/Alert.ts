@@ -1,4 +1,4 @@
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 import { Icon, type IconName } from "./Icon.ts"
 import type { AlertColor, AlertVariant, UiSlot } from "./types.ts"
 

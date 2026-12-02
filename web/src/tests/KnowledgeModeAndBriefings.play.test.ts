@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 import { TestConfect as TestConfect_ } from "@confect/test"
-import { Router } from "@effect/ui"
-import { HtmlPlay } from "@effect/ui/html/testing"
-import { Locator, TestHost } from "@effect/ui/testing"
+import { Router } from "effect/ui"
+import { HtmlPlay } from "effect/ui/html/testing"
+import { Locator, TestHost } from "effect/ui/testing"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Layer, Result, Stream } from "effect"
 import { McpProtocol, McpServer, McpTest } from "effect/ai"

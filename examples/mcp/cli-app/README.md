@@ -1,6 +1,6 @@
 # OpenAgents MCP `2026-07-28` TypeScript / Effect v4 CLI Example App
 
-Installable TypeScript CLI (`openagents-mcp-cli`) built with **Effect v4 (`effect@4.1.7`)** consuming OpenAgents' MCP `2026-07-28` Streamable HTTP & Stdio endpoints.
+Installable TypeScript CLI (`openagents-mcp-cli`) built with **Effect v4 (`effect@4.2.0`)** consuming OpenAgents' MCP `2026-07-28` Streamable HTTP & Stdio endpoints.
 
 ## Commands
 

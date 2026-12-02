@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
-import { Router, UiSchema } from "@effect/ui"
-import { BrowserHost, Html } from "@effect/ui/html"
-import { HtmlLocator, HtmlPlay } from "@effect/ui/html/testing"
-import { Locator, Story, TestHost } from "@effect/ui/testing"
+import { Router, UiSchema } from "effect/ui"
+import { BrowserHost, Html } from "effect/ui/html"
+import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
+import { Locator, Story, TestHost } from "effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer, PubSub, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"

@@ -1,5 +1,5 @@
-import type { View } from "@effect/ui"
-import { type Html, Markdown, MarkdownParser } from "@effect/ui/html"
+import type { View } from "effect/ui"
+import { type Html, Markdown, MarkdownParser } from "effect/ui/html"
 import { splitMarkdownBlocks } from "./streamingMarkdown.ts"
 
 export interface MarkdownViewOptions {

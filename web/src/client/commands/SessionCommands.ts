@@ -1,4 +1,4 @@
-import { Command, Component, UiSchema } from "@effect/ui"
+import { Command, Component, UiSchema } from "effect/ui"
 import { Effect, Layer, Schema } from "effect"
 import { AgentRuntimeKind } from "../../shared/agent-runtimes.ts"
 import { ProposedPlanTask } from "../../shared/coordinator-planning.ts"

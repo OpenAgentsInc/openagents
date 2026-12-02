@@ -1,4 +1,4 @@
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 import type { UiChild } from "./types.ts"
 
 export interface ShimmerTextOptions<Msg, C extends UiChild<Msg>> {
