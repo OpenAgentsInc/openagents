@@ -279,6 +279,32 @@ export {
   type SpeculativeStepOutcome
 } from "./speculativeCompaction.ts"
 export {
+  captureCacheStableWorkspaceLandmarks,
+  computeSimHash256FromDigests,
+  computeWorkspaceIndexId,
+  DEFAULT_WORKSPACE_INDEX_TIMEOUT_MS,
+  formatWorkspaceLandmarkSection,
+  hammingDistance256,
+  indexWorkspace,
+  MAX_SIMHASH_SEED_HAMMING_DISTANCE,
+  MAX_WORKSPACE_LANDMARK_SECTION_BYTES,
+  MAX_WORKSPACE_LANDMARKS,
+  parseGitignoreContent,
+  rankWorkspaceLandmarks,
+  resolveGitWorkspaceLayout,
+  resolveOpenAgentsIndexRoot,
+  scoreWorkspaceLandmark,
+  STANDARD_IGNORED_INDEX_DIRS,
+  validateWorkspaceIndexRoot,
+  WORKSPACE_INDEX_SCHEMA_VERSION,
+  type IndexWorkspaceOptions,
+  type WorkspaceIndexManifest,
+  type WorkspaceIndexMode,
+  type WorkspaceIndexResult,
+  type WorkspaceLandmark,
+  type WorkspaceLandmarkCategory
+} from "./workspaceIndex.ts"
+export {
   DEFAULT_INFERENCE_PREWARM_COOLDOWN_MS,
   makeOpenAgentsOpenCodeLayer,
   OpenAgentsEngine,

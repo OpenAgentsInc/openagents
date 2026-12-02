@@ -421,6 +421,8 @@ export interface OpenAgentsEngineOptions {
   readonly searchDbPath?: string | undefined
   /** Optional base directory for sanitized `.jsonl` project transcript mirrors (default: `~/.openagents/projects`, #14256). */
   readonly projectsDir?: string | undefined
+  /** Optional base directory for Merkle + 256-bit SimHash workspace structural indexes (default: `~/.openagents/index`, #14258). */
+  readonly indexDir?: string | undefined
   /** Compress outbound `/api/v1/inference` JSON requests `>= minCompressBytes` with Zstd level 3 (default: true, #14257). */
   readonly enableRequestCompression?: boolean | undefined
   /** Minimum UTF-8 payload byte threshold before compressing `/api/v1/inference` requests (default: `32 KiB`, #14257). */
@@ -1299,6 +1301,7 @@ export const makeOpenAgentsOpenCodeLayer = (
     readonly getActiveProviderAndContext?: ((sessionID?: string) => ActiveProviderAndContext) | undefined
     readonly harnessDiagnostics?: OaHarnessDiagnostics | undefined
     readonly isManualCompactionInFlight?: ((sessionID?: string) => boolean) | undefined
+    readonly onCompactionCompleted?: ((sessionID: string) => void) | undefined
     readonly onFireLoopHalt?: ((event: FireLoopHaltEvent) => void) | undefined
     readonly onSamplingRepeatBumpChange?: ((sessionID: string, active: boolean, level?: 0 | 1 | 2) => void) | undefined
     readonly registerTurnHaltReset?: ((resetFn: (sessionID: string) => void) => void) | undefined
@@ -1352,6 +1355,9 @@ export const makeOpenAgentsOpenCodeLayer = (
     ...(options.isManualCompactionInFlight !== undefined
       ? { isManualCompactionInFlight: options.isManualCompactionInFlight }
       : {}),
+    ...(options.onCompactionCompleted !== undefined
+      ? { onCompactionCompleted: options.onCompactionCompleted }
+      : {}),
     ...(options.onFireLoopHalt !== undefined ? { onFireLoopHalt: options.onFireLoopHalt } : {}),
     ...(options.onSamplingRepeatBumpChange !== undefined
       ? { onSamplingRepeatBumpChange: options.onSamplingRepeatBumpChange }
@@ -1376,6 +1382,7 @@ export const makeOpenAgentsOpenCodeLayer = (
     ...(options.storeQuotaBytes !== undefined ? { storeQuotaBytes: options.storeQuotaBytes } : {}),
     ...(options.searchDbPath !== undefined ? { searchDbPath: options.searchDbPath } : {}),
     ...(options.projectsDir !== undefined ? { projectsDir: options.projectsDir } : {}),
+    ...(options.indexDir !== undefined ? { indexDir: options.indexDir } : {}),
     resolveConversationId: options.resolveConversationId
   })
 
@@ -1464,6 +1471,7 @@ export class OpenAgentsEngine {
   private readonly harnessDiagnostics: OaHarnessDiagnostics = createEmptyHarnessDiagnostics()
   private readonly dynamicToolRegistry = new DynamicToolRegistry()
   private readonly manualCompactionSessions = new Set<string>()
+  private readonly manualCompactionWaiters = new Map<string, () => void>()
   private readonly fireLoopMonitor: FireLoopMonitorApi
   private readonly fireLoopHaltedSessions = new Set<string>()
   private readonly fireLoopHaltReasonBySession = new Map<string, string>()
@@ -1939,6 +1947,13 @@ export class OpenAgentsEngine {
         getActiveProviderAndContext: (sessionID) => self.resolveActiveProviderAndContext(sessionID),
         harnessDiagnostics: self.harnessDiagnostics,
         isManualCompactionInFlight: (sessionID) => !!sessionID && self.manualCompactionSessions.has(sessionID),
+        onCompactionCompleted: (sessionID) => {
+          const waiter = self.manualCompactionWaiters.get(sessionID)
+          if (waiter) {
+            self.manualCompactionWaiters.delete(sessionID)
+            waiter()
+          }
+        },
         onFireLoopHalt: (halt) => {
           self.triggerFireLoopHalt(halt.sessionId, halt.triggerKind, halt.reason, halt.summary)
         },
@@ -4004,13 +4019,25 @@ export class OpenAgentsEngine {
     }
     const sid = this.activeSessionId
     this.manualCompactionSessions.add(sid)
+    const hookDone = new Promise<void>((resolve) => {
+      const timer = setTimeout(() => {
+        this.manualCompactionWaiters.delete(sid)
+        resolve()
+      }, 2_500)
+      this.manualCompactionWaiters.set(sid, () => {
+        clearTimeout(timer)
+        resolve()
+      })
+    })
     try {
       await Effect.runPromise(oc.sessions.compact({ sessionID: sid }))
+      await hookDone
       await Effect.runPromise(oc.sessions.wait({ sessionID: sid }).pipe(Effect.ignore))
       return { ok: true }
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) }
     } finally {
+      this.manualCompactionWaiters.delete(sid)
       this.manualCompactionSessions.delete(sid)
     }
   }

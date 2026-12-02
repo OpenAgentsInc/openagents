@@ -39,6 +39,7 @@ import {
   SEARCH_CONVERSATIONS_TOOL_NAME,
   writeSanitizedTranscriptMirror
 } from "./conversationSearch.ts"
+import { captureCacheStableWorkspaceLandmarks } from "./workspaceIndex.ts"
 import {
   CALL_DYNAMIC_TOOL_NAME,
   DynamicToolRegistry,
@@ -178,6 +179,8 @@ export interface OaWorkerHarnessPluginOptions {
   readonly onHarnessMetrics?: ((metrics: OaHarnessMetricsEvent) => void) | undefined
   /** Optional predicate identifying explicit manual compactions so auto-compaction cooldown does not apply. */
   readonly isManualCompactionInFlight?: ((sessionID?: string) => boolean) | undefined
+  /** Optional reactive callback invoked when `session.hook("compaction")` completes for `sessionID`. */
+  readonly onCompactionCompleted?: ((sessionID: string) => void) | undefined
   /** Optional circuit-breaker callback invoked when the sliding-window loop breaker or step cap trips `FireLoop` (#14225). */
   readonly onFireLoopHalt?: ((event: FireLoopHaltEvent) => void) | undefined
   /** Optional callback notifying the Psionic provider when repeat/reasoning duplication warrants bumping sampling (`#14226`). */
@@ -208,6 +211,8 @@ export interface OaWorkerHarnessPluginOptions {
   readonly searchDbPath?: string | undefined
   /** Optional base directory for sanitized `.jsonl` project transcript mirrors (default: `~/.openagents/projects`, #14256). */
   readonly projectsDir?: string | undefined
+  /** Optional base directory for Merkle + 256-bit SimHash workspace structural indexes (default: `~/.openagents/index`, #14258). */
+  readonly indexDir?: string | undefined
   /** Optional resolver mapping an OpenCode `sessionID` to its OpenAgents `conversationId` (#14256). */
   readonly resolveConversationId?: ((sessionID: string) => string | null) | undefined
 }
@@ -218,6 +223,7 @@ interface SessionHarnessState {
   lastContextTokens: number
   staticMultiRepoSection: string | null
   staticGitSnapshotSection: string | null
+  staticLandmarkSection: string | null
   initialDirtyPaths: ReadonlySet<string> | null
   contextTurnCount: number
   lastCompactionTurn: number
@@ -295,6 +301,7 @@ const createSessionState = (cwd: string): SessionHarnessState => ({
   lastContextTokens: 0,
   staticMultiRepoSection: null,
   staticGitSnapshotSection: null,
+  staticLandmarkSection: null,
   initialDirtyPaths: null,
   contextTurnCount: 0,
   lastCompactionTurn: -100,
@@ -1142,6 +1149,7 @@ export const createOaWorkerHarnessPlugin = (
       st.cwd = cwd
       st.staticMultiRepoSection = null
       st.staticGitSnapshotSection = null
+      st.staticLandmarkSection = null
       st.initialDirtyPaths = null
       st.frozenPrefixBaseline = null
       st.lastEmittedContextState = null
@@ -2305,6 +2313,12 @@ export const createOaWorkerHarnessPlugin = (
               if (includeWorkspaceDumps && cfg.gitSnapshot && st.staticGitSnapshotSection === null) {
                 st.staticGitSnapshotSection = captureCacheStableGitSnapshot(st.cwd)
               }
+              if (!isPsionic && cfg.workspaceIndex && st.staticLandmarkSection === null) {
+                st.staticLandmarkSection = captureCacheStableWorkspaceLandmarks(
+                  st.cwd,
+                  options.indexDir ? { indexRootDir: options.indexDir } : undefined
+                )
+              }
 
               const activeMemorySection = cfg.memoryTools
                 ? ledger.buildActiveMemorySection({
@@ -2364,6 +2378,7 @@ export const createOaWorkerHarnessPlugin = (
                       cloudSandbox: process.env["OA_CLOUD_SANDBOX"] === "1",
                       multiRepoSection: st.staticMultiRepoSection ?? "",
                       gitSnapshotSection: st.staticGitSnapshotSection ?? "",
+                      landmarkSection: st.staticLandmarkSection ?? "",
                       pinnedContext: currentPinnedContext,
                       activeMemorySection,
                       terminalsDir: sessionTerminalsDir,
@@ -2791,6 +2806,11 @@ export const createOaWorkerHarnessPlugin = (
               event.result = {
                 summary: built.summary,
                 ...(cooldownGuarded ? { metadata: { keepID: undefined, cooldownGuarded: true } } : {})
+              }
+              try {
+                options.onCompactionCompleted?.(event.sessionID)
+              } catch {
+                // Ignore listener errors.
               }
               if (options.onHarnessMetrics) {
                 const summaryTokens = estimateTextTokens(built.summary.length)

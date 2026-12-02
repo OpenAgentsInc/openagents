@@ -59,6 +59,8 @@ export interface OaWorkerHarnessConfig {
   readonly multiRepoDiscovery: boolean
   /** Capture a one-time cache-stable git snapshot at session start (default: true). */
   readonly gitSnapshot: boolean
+  /** Capture a one-time cache-stable structural landmark map (`<= 1.5 KiB`) via Merkle+SimHash workspace index (#14258, default: true). */
+  readonly workspaceIndex: boolean
   /** Effective context window for working-set restoration budget scaling (default: 200_000). */
   readonly contextWindowTokens: number
   /** Hard per-turn LLM tool-calling step cap unless `/goal` mode is active (parallel tool calls in one assistant message count as 1 step; default: 80; 0 disables). */
@@ -193,6 +195,7 @@ export const resolveOaWorkerHarnessConfig = (
     tccGuard: override?.tccGuard ?? envBool(env, "OA_TCC_GUARD", true),
     multiRepoDiscovery: override?.multiRepoDiscovery ?? true,
     gitSnapshot: override?.gitSnapshot ?? true,
+    workspaceIndex: override?.workspaceIndex ?? envBool(env, "OA_WORKSPACE_INDEX", true),
     contextWindowTokens: override?.contextWindowTokens ?? DEFAULT_NEON_CONTEXT_TOKENS,
     maxTurnSteps: override?.maxTurnSteps ?? envInt(env, "OA_HARNESS_MAX_TURN_STEPS", TURN_STEP_HARD_CAP),
     dynamicTools: override?.dynamicTools ?? envBool(env, "OA_DYNAMIC_TOOLS", true)
@@ -451,6 +454,7 @@ export interface CompactLocalCodingSystemPromptOptions {
   readonly contextTokens?: number | undefined
   readonly multiRepoSection?: string | undefined
   readonly gitSnapshotSection?: string | undefined
+  readonly landmarkSection?: string | undefined
   readonly pinnedContext?: string | undefined
   readonly activeMemorySection?: string | undefined
   readonly terminalsDir?: string | undefined
@@ -653,6 +657,7 @@ export const buildHillclimbedCodingSystemPrompt = (opts: {
   readonly cloudSandbox?: boolean | undefined
   readonly multiRepoSection?: string | undefined
   readonly gitSnapshotSection?: string | undefined
+  readonly landmarkSection?: string | undefined
   readonly pinnedContext?: string | undefined
   readonly activeMemorySection?: string | undefined
   readonly terminalsDir?: string | undefined
@@ -713,6 +718,7 @@ export const buildHillclimbedCodingSystemPrompt = (opts: {
   if (opts.dynamicCatalogSection?.trim()) sections.push(opts.dynamicCatalogSection.trim())
   if (opts.multiRepoSection?.trim()) sections.push(opts.multiRepoSection.trim())
   if (opts.gitSnapshotSection?.trim()) sections.push(opts.gitSnapshotSection.trim())
+  if (opts.landmarkSection?.trim()) sections.push(opts.landmarkSection.trim())
   if (opts.pinnedContext?.trim()) {
     sections.push(`# Pinned Workspace Context\n${opts.pinnedContext.trim()}`)
   }
