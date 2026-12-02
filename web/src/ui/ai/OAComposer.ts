@@ -1,23 +1,15 @@
 import { Command, Mount, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
-import { AttachAutoResizeTextarea, autosizeValueSignature } from "../autoResizeTextarea.ts"
 import {
   formatTerminalContextChipBlock,
-  formatTerminalContextChipLabel,
   type TerminalContextChip
 } from "../../shared/pty-protocol.ts"
 import { PreviewContextChipSchema } from "../../shared/preview-schema.ts"
-import { ENABLE_WEB_EXTENDED_WORKSPACE_UI } from "../../shared/workspace-flags.ts"
 import {
   buildMentionPopoverItems,
   classifyAttachmentFile,
-  COMPOSER_FILE_ACCEPT_ATTR,
   ComposerDispatchMode,
-  ComposerMentionFile,
-  ComposerMentionPr,
-  ComposerMentionThread,
-  ComposerSlashCommandName,
   detectComposerTrigger,
   formatByteSize,
   MAX_COMPOSER_FILE_ATTACHMENTS,
@@ -30,29 +22,10 @@ import {
   stepPromptHistory,
   utf8ByteSize,
   writeLocalDispatchMode,
-  writeLocalPromptStash,
-  type ComposerPopoverItem
+  writeLocalPromptStash
 } from "../../shared/composer.ts"
-import {
-  AgentRuntimeHostScope,
-  AgentRuntimeKind,
-  AgentRuntimeStatus,
-  type AgentRuntimeRecord
-} from "../../shared/agent-runtimes.ts"
-import {
-  DEFAULT_PROVIDER_MODELS,
-  defaultHarnessForProvider,
-  formatShortModelName,
-  MANAGED_PROVIDER_ACCOUNT_ID,
-  ProviderAccountPublic,
-  ProviderAccountStatus,
-  ProviderAuthKind,
-  ProviderExecutionScope,
-  ProviderKind,
-  providerDisplayName
-} from "../../shared/provider-accounts.ts"
-import { ProviderHarnessSchema, type ProviderHarness } from "../../shared/provider-adapter.ts"
-import { formatVoiceStateLabel } from "../../shared/voice.ts"
+import { AgentRuntimeKind } from "../../shared/agent-runtimes.ts"
+import { ProviderHarnessSchema } from "../../shared/provider-adapter.ts"
 import {
   detectPasteableWebUrl,
   WebDocumentResultSchema,
@@ -62,539 +35,94 @@ import {
   ContextChipRecord,
   FileAttachmentRef,
   ImageAttachment,
-  MAX_IMAGE_ATTACHMENTS,
-  QueuedTurnItem
+  MAX_IMAGE_ATTACHMENTS
 } from "../../shared/wire.ts"
 import { DiffReviewCommentChip } from "../../shared/workspace.ts"
-import { Icon, IconName } from "../Icon.ts"
 import {
   subscribeComposerCitations,
   type ComposerCitationPayload
 } from "./AssistantSelectionToolbar.ts"
-import { renderComposerStashMenu } from "./ComposerStashMenu.ts"
-import {
-  contextChipIconName,
-  diffReviewCommentToContextChip,
-  renderContextChip,
-  renderFileAttachmentChip
-} from "./ContextChip.ts"
+import { diffReviewCommentToContextChip } from "./ContextChip.ts"
 import { attachmentPreviewUrl, processImageFiles } from "./ImageAttachments.ts"
 import { QueuedRunsBar } from "./QueuedRunsBar.ts"
+import { renderAttachmentsTray } from "./composer/attachmentsTray.ts"
+import { renderComposerFooter, renderComposerSubbar } from "./composer/controlsBar.ts"
+import {
+  getComposerHandle,
+  type ComposerEditorEvent,
+  type ComposerInlineChipSpec
+} from "./composer/editorPort.ts"
+import { renderMentionPopover } from "./composer/mentionPopover.ts"
+import {
+  extractSupportedFilesFromDataTransfer,
+  stripHiddenCharacters
+} from "./composer/pasteSanitizer.ts"
+import { renderProseMirrorEditor } from "./composer/prosemirror/mount.ts"
+import { renderTextareaEditor } from "./composer/textareaAdapter.ts"
+import {
+  EFFORT_LEVELS,
+  HistoryPositionSchema,
+  MAX_MULTI_MODEL_SELECTION,
+  OA_DEFAULT_MODELS,
+  OAComposerEvents,
+  OAComposerProps,
+  OAComposerRuntimeOptionSchema,
+  OAContextChipSchema,
+  OAControlSize,
+  OAEditorEngine,
+  OAEffortLevel,
+  OAHandoffHostOption,
+  OAModelOptionSchema,
+  OARuntimeMode,
+  OASelectedModelTarget,
+  OAVoiceState,
+  RUNTIME_MODES,
+  SavedDraftSchema,
+  agentRuntimeToComposerOption,
+  buildComposerModelOptions,
+  filterModelCatalog,
+  findActiveModelOption,
+  isModelOptionDisabled,
+  modelTargetKey,
+  normalizeEffort,
+  optionToModelTarget,
+  parseLeadingSlashCommand,
+  providerKindIcon,
+  resolveModelsCatalog,
+  runtimeKindIcon,
+  type OAComposerRuntimeOption,
+  type OAContextChip,
+  type OAModelOption
+} from "./composer/types.ts"
 
-export const OAVoiceState = Schema.Literals([
-  "off",
-  "dictating",
-  "listening",
-  "thinking",
-  "speaking",
-  "error"
-])
-export type OAVoiceState = typeof OAVoiceState.Type
-
-export const OAControlSize = Schema.Literals(["sm", "xs"])
-export type OAControlSize = typeof OAControlSize.Type
-
-export const OARuntimeMode = Schema.Literals(["approval-required", "plan", "full-access"])
-export type OARuntimeMode = typeof OARuntimeMode.Type
-
-export const OAEffortLevel = Schema.Literals(["low", "medium", "high", "max"])
-export type OAEffortLevel = typeof OAEffortLevel.Type
-
-export const OAComposerRuntimeOptionSchema = Schema.Struct({
-  runtimeId: Schema.String,
-  displayName: Schema.String,
-  kind: AgentRuntimeKind,
-  hostScope: AgentRuntimeHostScope,
-  status: AgentRuntimeStatus,
-  model: Schema.optional(Schema.String),
-  providerAccountId: Schema.optional(Schema.String),
-  desktopHostId: Schema.optional(Schema.String),
-  desktopHostLabel: Schema.optional(Schema.String),
-  registryAgentId: Schema.optional(Schema.String),
-  supportsEffort: Schema.optional(Schema.Boolean)
-})
-export type OAComposerRuntimeOption = typeof OAComposerRuntimeOptionSchema.Type
-
-export const agentRuntimeToComposerOption = (
-  rt: AgentRuntimeRecord
-): OAComposerRuntimeOption => {
-  const tc = rt.transportConfig
-  const transportModel =
-    tc.kind === "remote_api" ||
-    tc.kind === "remote_ws" ||
-    tc.kind === "openai_compat" ||
-    tc.kind === "a2a"
-      ? tc.model
-      : undefined
-  return {
-    runtimeId: rt.runtimeId,
-    displayName: rt.displayName,
-    kind: rt.kind,
-    hostScope: rt.hostScope,
-    status: rt.status,
-    ...(transportModel !== undefined && transportModel.length > 0 ? { model: transportModel } : {}),
-    ...(rt.providerAccountId !== undefined ? { providerAccountId: rt.providerAccountId } : {}),
-    ...(rt.desktopHostId !== undefined ? { desktopHostId: rt.desktopHostId } : {}),
-    ...(rt.registryAgentId !== undefined ? { registryAgentId: rt.registryAgentId } : {}),
-    supportsEffort: rt.kind === "native"
-  }
+// Re-export every public symbol from composer/types & editorPort so external callers are unchanged
+export {
+  OA_DEFAULT_MODELS,
+  OAComposerEvents,
+  OAComposerProps,
+  OAComposerRuntimeOptionSchema,
+  OAContextChipSchema,
+  OAControlSize,
+  OAEditorEngine,
+  OAEffortLevel,
+  OAHandoffHostOption,
+  OAModelOptionSchema,
+  OARuntimeMode,
+  OASelectedModelTarget,
+  OAVoiceState,
+  agentRuntimeToComposerOption,
+  buildComposerModelOptions,
+  getComposerHandle,
+  providerKindIcon,
+  runtimeKindIcon,
+  type OAComposerRuntimeOption,
+  type OAContextChip,
+  type OAModelOption
 }
-
-export const OAModelOptionSchema = Schema.Struct({
-  id: Schema.String,
-  label: Schema.String,
-  provider: Schema.String,
-  providerIcon: IconName,
-  badge: Schema.optional(Schema.String),
-  providerAccountId: Schema.optional(Schema.String),
-  providerKind: Schema.optional(ProviderKind),
-  authKind: Schema.optional(ProviderAuthKind),
-  executionScope: Schema.optional(ProviderExecutionScope),
-  desktopHostLabel: Schema.optional(Schema.String),
-  hostOnline: Schema.optional(Schema.Boolean),
-  status: Schema.optional(ProviderAccountStatus),
-  supportsEffort: Schema.optional(Schema.Boolean),
-  harness: Schema.optional(ProviderHarnessSchema),
-  runtimeId: Schema.optional(Schema.String),
-  runtimeKind: Schema.optional(AgentRuntimeKind),
-  runtimeLabel: Schema.optional(Schema.String),
-  hostScope: Schema.optional(AgentRuntimeHostScope),
-  desktopHostId: Schema.optional(Schema.String)
-})
-export type OAModelOption = typeof OAModelOptionSchema.Type
-
-export const OASelectedModelTarget = Schema.Struct({
-  model: Schema.String,
-  label: Schema.String,
-  providerAccountId: Schema.optional(Schema.String),
-  harness: Schema.optional(ProviderHarnessSchema),
-  executionScope: Schema.optional(ProviderExecutionScope),
-  desktopHostLabel: Schema.optional(Schema.String),
-  runtimeId: Schema.optional(Schema.String),
-  runtimeKind: Schema.optional(AgentRuntimeKind),
-  runtimeLabel: Schema.optional(Schema.String),
-  desktopHostId: Schema.optional(Schema.String)
-})
-export type OASelectedModelTarget = typeof OASelectedModelTarget.Type
-
-export const OAHandoffHostOption = Schema.Struct({
-  id: Schema.String,
-  label: Schema.String,
-  platform: Schema.optional(Schema.String),
-  online: Schema.Boolean
-})
-export type OAHandoffHostOption = typeof OAHandoffHostOption.Type
-
-const MAX_MULTI_MODEL_SELECTION = 6
-
-const modelTargetKey = (
-  modelId: string,
-  providerAccountId?: string | null | undefined,
-  runtimeId?: string | null | undefined
-): string =>
-  runtimeId && runtimeId.length > 0
-    ? `rt::${runtimeId}::${modelId}`
-    : `${providerAccountId ?? ""}::${modelId}`
-
-const optionToModelTarget = (opt: OAModelOption): OASelectedModelTarget => ({
-  model: opt.id,
-  label: opt.label,
-  ...(opt.providerAccountId !== undefined ? { providerAccountId: opt.providerAccountId } : {}),
-  ...(opt.harness !== undefined ? { harness: opt.harness } : {}),
-  ...(opt.executionScope !== undefined ? { executionScope: opt.executionScope } : {}),
-  ...(opt.desktopHostLabel !== undefined ? { desktopHostLabel: opt.desktopHostLabel } : {}),
-  ...(opt.runtimeId !== undefined ? { runtimeId: opt.runtimeId } : {}),
-  ...(opt.runtimeKind !== undefined ? { runtimeKind: opt.runtimeKind } : {}),
-  ...(opt.runtimeLabel !== undefined ? { runtimeLabel: opt.runtimeLabel } : {}),
-  ...(opt.desktopHostId !== undefined ? { desktopHostId: opt.desktopHostId } : {})
-})
-
-export const runtimeKindIcon = (kind: AgentRuntimeKind): IconName => {
-  switch (kind) {
-    case "remote_api":
-    case "remote_ws":
-    case "acp_remote":
-    case "a2a":
-      return "cloud"
-    case "openai_compat":
-      return "zap"
-    case "acp_registry":
-    case "acp_local":
-      return "bot"
-    case "native":
-      return "sparkles"
-  }
-}
-
-export const providerKindIcon = (provider: ProviderKind): IconName => {
-  switch (provider) {
-    case "anthropic":
-      return "bot"
-    case "openai":
-      return "terminal"
-    case "google":
-      return "brain"
-    case "openagents":
-      return "sparkles"
-  }
-}
-
-export const OA_DEFAULT_MODELS: ReadonlyArray<OAModelOption> =
-  DEFAULT_PROVIDER_MODELS.openagents.map((m, idx) => ({
-    id: m.id,
-    label: m.label,
-    provider: "OpenAgents Managed",
-    providerIcon: "sparkles" as const,
-    ...(idx === 0 ? { badge: "Default" } : {}),
-    providerAccountId: MANAGED_PROVIDER_ACCOUNT_ID,
-    providerKind: "openagents" as const,
-    authKind: "managed_credits" as const,
-    executionScope: "cloud_and_local" as const,
-    status: "connected" as const,
-    supportsEffort: m.supportsEffort,
-    harness: "oa-worker" as const
-  }))
-
-const buildConnectedRuntimeOptions = (
-  runtimes: ReadonlyArray<OAComposerRuntimeOption> | undefined,
-  seenAccountIds: ReadonlySet<string>
-): ReadonlyArray<OAModelOption> => {
-  if (!runtimes || runtimes.length === 0) return []
-  const out: Array<OAModelOption> = []
-  const seenRuntimeIds = new Set<string>()
-  const sorted = [...runtimes].sort((a, b) => {
-    const aConn = a.status === "connected" ? 0 : 1
-    const bConn = b.status === "connected" ? 0 : 1
-    if (aConn !== bConn) return aConn - bConn
-    return a.displayName.localeCompare(b.displayName)
-  })
-  for (const rt of sorted) {
-    if (rt.status === "disabled") continue
-    if (seenRuntimeIds.has(rt.runtimeId)) continue
-    // Skip projected native runtimes already represented by OpenAgents Managed / provider accounts
-    if (
-      rt.kind === "native" &&
-      (rt.runtimeId.startsWith("native:") ||
-        (rt.providerAccountId !== undefined && seenAccountIds.has(rt.providerAccountId)))
-    ) {
-      continue
-    }
-    seenRuntimeIds.add(rt.runtimeId)
-    const statusMapped: ProviderAccountStatus =
-      rt.status === "auth_required"
-        ? "needs_reauth"
-        : rt.status === "offline"
-          ? "error"
-          : "connected"
-    const badge =
-      rt.status === "auth_required"
-        ? "Auth required"
-        : rt.status === "offline"
-          ? "Offline"
-          : rt.status === "degraded"
-            ? "Degraded"
-            : rt.hostScope === "desktop"
-              ? "Local"
-              : rt.hostScope === "remote"
-                ? "Remote"
-                : undefined
-    const executionScope: ProviderExecutionScope =
-      rt.hostScope === "desktop" ? "local_only" : "cloud_and_local"
-    const modelId = rt.model?.trim() || rt.registryAgentId?.trim() || rt.runtimeId
-    out.push({
-      id: modelId,
-      label: rt.displayName,
-      provider: "Connected Runtimes",
-      providerIcon: runtimeKindIcon(rt.kind),
-      ...(badge !== undefined ? { badge } : {}),
-      ...(rt.providerAccountId !== undefined ? { providerAccountId: rt.providerAccountId } : {}),
-      executionScope,
-      ...(rt.desktopHostLabel !== undefined ? { desktopHostLabel: rt.desktopHostLabel } : {}),
-      ...(rt.desktopHostId !== undefined ? { desktopHostId: rt.desktopHostId } : {}),
-      hostOnline: rt.status !== "offline",
-      status: statusMapped,
-      supportsEffort: rt.supportsEffort ?? false,
-      runtimeId: rt.runtimeId,
-      runtimeKind: rt.kind,
-      runtimeLabel: rt.displayName,
-      hostScope: rt.hostScope
-    })
-  }
-  return out
-}
-
-export const buildComposerModelOptions = (
-  accounts: ReadonlyArray<ProviderAccountPublic> | undefined,
-  runtimes?: ReadonlyArray<OAComposerRuntimeOption> | undefined
-): ReadonlyArray<OAModelOption> => {
-  const seenAccountIds = new Set<string>()
-  const baseModels: Array<OAModelOption> = []
-
-  if (!accounts || accounts.length === 0) {
-    baseModels.push(...OA_DEFAULT_MODELS)
-    seenAccountIds.add(MANAGED_PROVIDER_ACCOUNT_ID)
-  } else {
-    const out: Array<OAModelOption> = []
-    let hasManaged = false
-
-    // Sort OpenAgents Managed first, then connected BYO accounts, then accounts needing attention
-    const sorted = [...accounts].sort((a, b) => {
-      const aManaged = a.provider === "openagents" || a.providerAccountId === MANAGED_PROVIDER_ACCOUNT_ID ? 0 : 1
-      const bManaged = b.provider === "openagents" || b.providerAccountId === MANAGED_PROVIDER_ACCOUNT_ID ? 0 : 1
-      if (aManaged !== bManaged) return aManaged - bManaged
-      const aConn = a.status === "connected" ? 0 : 1
-      const bConn = b.status === "connected" ? 0 : 1
-      if (aConn !== bConn) return aConn - bConn
-      return a.label.localeCompare(b.label)
-    })
-
-    for (const acct of sorted) {
-      if (acct.status === "disconnected") continue
-      if (seenAccountIds.has(acct.providerAccountId)) continue
-      seenAccountIds.add(acct.providerAccountId)
-      if (acct.provider === "openagents" || acct.providerAccountId === MANAGED_PROVIDER_ACCOUNT_ID) {
-        hasManaged = true
-      }
-
-      const models =
-        acct.availableModels.length > 0
-          ? acct.availableModels
-          : DEFAULT_PROVIDER_MODELS[acct.provider]
-      const providerGroupLabel =
-        acct.provider === "openagents"
-          ? "OpenAgents Managed"
-          : acct.label.trim().length > 0
-            ? acct.label.trim()
-            : providerDisplayName(acct.provider)
-      const icon = providerKindIcon(acct.provider)
-      const harness: ProviderHarness = defaultHarnessForProvider(acct.provider)
-      const scopeOrStatusBadge =
-        acct.status === "needs_reauth"
-          ? "Reconnect"
-          : acct.status === "rate_limited"
-            ? "Rate limited"
-            : acct.status === "error"
-              ? "Error"
-              : acct.executionScope === "local_only"
-                ? acct.hostOnline === false
-                  ? "Local · offline"
-                  : "Local"
-                : undefined
-
-      for (const m of models) {
-        out.push({
-          id: m.id,
-          label: m.label,
-          provider: providerGroupLabel,
-          providerIcon: icon,
-          ...(scopeOrStatusBadge !== undefined ? { badge: scopeOrStatusBadge } : {}),
-          providerAccountId: acct.providerAccountId,
-          providerKind: acct.provider,
-          authKind: acct.authKind,
-          executionScope: acct.executionScope,
-          ...(acct.desktopHostLabel !== undefined ? { desktopHostLabel: acct.desktopHostLabel } : {}),
-          ...(acct.hostOnline !== undefined ? { hostOnline: acct.hostOnline } : {}),
-          status: acct.status,
-          supportsEffort: m.supportsEffort,
-          harness
-        })
-      }
-    }
-
-    if (!hasManaged) {
-      baseModels.push(...OA_DEFAULT_MODELS, ...out)
-    } else {
-      baseModels.push(...(out.length > 0 ? out : OA_DEFAULT_MODELS))
-    }
-  }
-
-  const runtimeOptions = buildConnectedRuntimeOptions(runtimes, seenAccountIds)
-  return runtimeOptions.length > 0 ? [...baseModels, ...runtimeOptions] : baseModels
-}
-
-interface RuntimeModeMeta {
-  readonly mode: OARuntimeMode
-  readonly label: string
-  readonly description: string
-  readonly icon: IconName
-}
-
-const RUNTIME_MODES: ReadonlyArray<RuntimeModeMeta> = [
-  {
-    mode: "approval-required",
-    label: "Ask before edits",
-    description: "Prompts for confirmation before modifying files or running shell commands.",
-    icon: "shield"
-  },
-  {
-    mode: "plan",
-    label: "Plan mode",
-    description: "Read-only exploration and step-by-step planning before making any changes.",
-    icon: "list-checks"
-  },
-  {
-    mode: "full-access",
-    label: "Full access",
-    description: "Runs tools, edits files, and executes commands autonomously without asking.",
-    icon: "terminal"
-  }
-]
-
-const normalizeEffort = (raw: string | undefined): OAEffortLevel => {
-  if (raw === "low" || raw === "medium" || raw === "high" || raw === "max") {
-    return raw
-  }
-  return "low"
-}
-
-const ComposerHistoryItemSchema = Schema.Struct({
-  id: Schema.String,
-  prompt: Schema.String,
-  chips: Schema.Array(ContextChipRecord)
-})
-
-const HistoryPositionSchema = Schema.Struct({
-  entryId: Schema.String,
-  recalled: Schema.String
-})
-
-const SavedDraftSchema = Schema.Struct({
-  prompt: Schema.String,
-  chips: Schema.Array(ContextChipRecord),
-  attachments: Schema.Array(ImageAttachment),
-  fileAttachments: Schema.Array(FileAttachmentRef)
-})
-
-export const OAComposerProps = Schema.Struct({
-  sessionId: Schema.optional(Schema.String),
-  models: Schema.optional(Schema.Array(OAModelOptionSchema)),
-  providerAccounts: Schema.optional(Schema.Array(ProviderAccountPublic)),
-  providerAccountId: Schema.optional(Schema.NullOr(Schema.String)),
-  runtimes: Schema.optional(Schema.Array(OAComposerRuntimeOptionSchema)),
-  selectedRuntimeId: Schema.optional(Schema.NullOr(Schema.String)),
-  model: Schema.optional(Schema.String),
-  effort: Schema.optional(Schema.String),
-  runtimeMode: Schema.optional(OARuntimeMode),
-  dispatchMode: Schema.optional(ComposerDispatchMode),
-  queuedTurns: Schema.optional(Schema.Array(QueuedTurnItem)),
-  mentionFiles: Schema.optional(Schema.Array(ComposerMentionFile)),
-  mentionPrs: Schema.optional(Schema.Array(ComposerMentionPr)),
-  mentionThreads: Schema.optional(Schema.Array(ComposerMentionThread)),
-  promptHistory: Schema.optional(Schema.Array(ComposerHistoryItemSchema)),
-  promptSuggestions: Schema.optional(Schema.Array(Schema.String)),
-  initialStashEntries: Schema.optional(Schema.Array(PromptStashEntry)),
-  placeholder: Schema.optional(Schema.String),
-  controlSize: Schema.optional(OAControlSize),
-  showContextStrip: Schema.optional(Schema.Boolean),
-  running: Schema.optional(Schema.Boolean),
-  submitting: Schema.optional(Schema.Boolean),
-  autoFocus: Schema.optional(Schema.Boolean),
-  ariaLabel: Schema.optional(Schema.String),
-  textareaTestId: Schema.optional(Schema.String),
-  sendAriaLabel: Schema.optional(Schema.String),
-  stopAriaLabel: Schema.optional(Schema.String),
-  sendTestId: Schema.optional(Schema.String),
-  stopTestId: Schema.optional(Schema.String),
-  envTestId: Schema.optional(Schema.String),
-  environmentLabel: Schema.optional(Schema.String),
-  branchLabel: Schema.optional(Schema.String),
-  voiceState: Schema.optional(OAVoiceState),
-  voiceDuplexActive: Schema.optional(Schema.Boolean),
-  voiceLevel: Schema.optional(Schema.Number),
-  voicePartial: Schema.optional(Schema.String),
-  voiceError: Schema.optional(Schema.NullOr(Schema.String)),
-  allowMultiModel: Schema.optional(Schema.Boolean),
-  allowTargetHandoff: Schema.optional(Schema.Boolean),
-  executionTarget: Schema.optional(Schema.Literals(["cloud", "desktop"])),
-  desktopHostId: Schema.optional(Schema.NullOr(Schema.String)),
-  desktopHosts: Schema.optional(Schema.Array(OAHandoffHostOption)),
-  draftKey: Schema.optional(Schema.String),
-  testId: Schema.optional(Schema.String)
-})
-export type OAComposerProps = typeof OAComposerProps.Type
-
-export const OAComposerEvents = UiSchema.TaggedEnum({
-  Submitted: {
-    prompt: Schema.String,
-    attachments: Schema.Array(ImageAttachment),
-    fileAttachments: Schema.optional(Schema.Array(FileAttachmentRef)),
-    chips: Schema.optional(Schema.Array(ContextChipRecord)),
-    action: Schema.optional(ComposerDispatchMode),
-    model: Schema.String,
-    providerAccountId: Schema.optional(Schema.String),
-    harness: Schema.optional(ProviderHarnessSchema),
-    runtimeId: Schema.optional(Schema.String),
-    runtimeKind: Schema.optional(AgentRuntimeKind),
-    runtimeLabel: Schema.optional(Schema.String),
-    effort: OAEffortLevel,
-    runtimeMode: OARuntimeMode
-  },
-  SubmittedMultiModel: {
-    prompt: Schema.String,
-    attachments: Schema.Array(ImageAttachment),
-    fileAttachments: Schema.optional(Schema.Array(FileAttachmentRef)),
-    chips: Schema.optional(Schema.Array(ContextChipRecord)),
-    effort: OAEffortLevel,
-    runtimeMode: OARuntimeMode,
-    targets: Schema.Array(OASelectedModelTarget)
-  },
-  RequestedTargetHandoff: {
-    target: Schema.Literals(["cloud", "desktop"]),
-    desktopHostId: Schema.optional(Schema.String)
-  },
-  ChangedDraft: {
-    prompt: Schema.String,
-    attachments: Schema.Array(ImageAttachment)
-  },
-  Stopped: {},
-  ChangedModel: {
-    model: Schema.String,
-    providerAccountId: Schema.optional(Schema.String),
-    harness: Schema.optional(ProviderHarnessSchema),
-    runtimeId: Schema.optional(Schema.String),
-    runtimeKind: Schema.optional(AgentRuntimeKind),
-    runtimeLabel: Schema.optional(Schema.String)
-  },
-  ChangedEffort: { effort: OAEffortLevel },
-  ChangedRuntimeMode: { mode: OARuntimeMode },
-  ChangedDispatchMode: { mode: ComposerDispatchMode },
-  RequestedSendQueuedNow: { id: Schema.String },
-  RequestedRemoveQueued: { id: Schema.String },
-  SavedQueuedEdit: {
-    id: Schema.String,
-    prompt: Schema.String,
-    attachments: Schema.Array(ImageAttachment),
-    fileAttachments: Schema.Array(FileAttachmentRef),
-    chips: Schema.Array(ContextChipRecord),
-    sendNow: Schema.Boolean
-  },
-  ExecutedSlashCommand: {
-    command: ComposerSlashCommandName,
-    args: Schema.String
-  },
-  UpdatedStashEntries: {
-    entries: Schema.Array(PromptStashEntry)
-  },
-  RequestedOpenEnvironments: {},
-  RequestedIngestUrl: { url: Schema.String },
-  ToggledDictation: {},
-  ToggledLiveVoice: {},
-  StoppedVoice: {}
-})
-export type OAComposerEvents = typeof OAComposerEvents.Type
-
-export const OAContextChipSchema = Schema.Struct({
-  id: Schema.String,
-  terminalId: Schema.String,
-  terminalLabel: Schema.String,
-  lineStart: Schema.Number,
-  lineEnd: Schema.Number,
-  text: Schema.String
-})
-export type OAContextChip = typeof OAContextChipSchema.Type
 
 const OAComposerModel = Schema.Struct({
   prompt: Schema.String,
+  promptSyncVersion: Schema.Number,
   chips: Schema.Array(ContextChipRecord),
   attachments: Schema.Array(ImageAttachment),
   contextChips: Schema.Array(OAContextChipSchema),
@@ -623,6 +151,7 @@ const OAComposerModel = Schema.Struct({
   highlightedModelIndex: Schema.Number,
   previewMode: Schema.NullOr(OARuntimeMode),
   mentionDismissedForPrompt: Schema.NullOr(Schema.String),
+  dismissedTriggerFrom: Schema.NullOr(Schema.Number),
   mentionIndex: Schema.Number,
   historyPosition: Schema.NullOr(HistoryPositionSchema),
   editingQueuedId: Schema.NullOr(Schema.String),
@@ -635,6 +164,7 @@ const OAComposerModel = Schema.Struct({
 })
 
 const OAComposerMessage = UiSchema.TaggedEnum({
+  Noop: {},
   UpdatedPrompt: { value: Schema.String },
   AppliedExternalPrefill: { text: Schema.String, append: Schema.Boolean },
   AddedContextChip: { chip: OAContextChipSchema },
@@ -663,6 +193,7 @@ const OAComposerMessage = UiSchema.TaggedEnum({
   DismissedPasteNotice: {},
   ChangedDraggingImages: { dragging: Schema.Boolean },
   HandledLargePaste: { text: Schema.String, bypassInline: Schema.Boolean },
+  NoticedHiddenCharsStripped: { count: Schema.Number },
   ArmedInlinePasteBypass: {},
   ToggledModelPicker: {},
   ToggledPermissions: {},
@@ -679,12 +210,8 @@ const OAComposerMessage = UiSchema.TaggedEnum({
     runtimeKind: Schema.optional(AgentRuntimeKind),
     runtimeLabel: Schema.optional(Schema.String)
   },
-  ToggledMultiModel: {
-    target: OASelectedModelTarget
-  },
-  RemovedMultiModel: {
-    key: Schema.String
-  },
+  ToggledMultiModel: { target: OASelectedModelTarget },
+  RemovedMultiModel: { key: Schema.String },
   ClearedMultiModels: {},
   PickedHandoffTarget: {
     target: Schema.Literals(["cloud", "desktop"]),
@@ -696,7 +223,7 @@ const OAComposerMessage = UiSchema.TaggedEnum({
   HoveredRuntimeMode: { mode: Schema.NullOr(OARuntimeMode) },
   MovedMentionHighlight: { delta: Schema.Number, count: Schema.Number },
   PickedMentionIndex: { index: Schema.Number },
-  DismissedMentionPopover: {},
+  DismissedMentionPopover: { triggerFrom: Schema.optional(Schema.Number) },
   SteppedHistory: { direction: Schema.Literals(["backward", "forward"]) },
   TriggeredStashShortcut: {},
   RestoredStashEntry: { id: Schema.String },
@@ -723,11 +250,51 @@ const OAComposerMessage = UiSchema.TaggedEnum({
 })
 
 const nextLocalId = (prefix: string): string => {
-  if (typeof globalThis.crypto !== "undefined" && typeof globalThis.crypto.randomUUID === "function") {
+  if (
+    typeof globalThis.crypto !== "undefined" &&
+    typeof globalThis.crypto.randomUUID === "function"
+  ) {
     return `${prefix}_${globalThis.crypto.randomUUID().replace(/-/g, "").slice(0, 14)}`
   }
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
 }
+
+const InsertInlineChipCommand = Command.make(
+  "oa-composer/InsertInlineChip",
+  {
+    args: {
+      handleKey: Schema.String,
+      nodeKind: Schema.Literals(["mentionChip", "skillChip", "toolChip", "contextChip"]),
+      id: Schema.String,
+      label: Schema.String,
+      refId: Schema.optional(Schema.String),
+      detail: Schema.optional(Schema.String),
+      chipKind: Schema.optional(Schema.String),
+      renderedText: Schema.optional(Schema.String),
+      rangeFrom: Schema.Number,
+      rangeTo: Schema.Number
+    },
+    mode: "queue"
+  },
+  (args) =>
+    Effect.sync(() => {
+      const handle = getComposerHandle(args.handleKey)
+      if (handle && handle.engine === "prosemirror") {
+        const spec: ComposerInlineChipSpec = {
+          nodeKind: args.nodeKind,
+          id: args.id,
+          label: args.label,
+          ...(args.refId !== undefined ? { refId: args.refId } : {}),
+          ...(args.detail !== undefined ? { detail: args.detail } : {}),
+          ...(args.chipKind !== undefined ? { chipKind: args.chipKind } : {}),
+          ...(args.renderedText !== undefined ? { renderedText: args.renderedText } : {})
+        }
+        // ProseMirror text positions are 1-based inside the first paragraph
+        handle.insertChip(spec, { from: args.rangeFrom + 1, to: args.rangeTo + 1 })
+      }
+      return OAComposerMessage.Noop()
+    })
+)
 
 const ProcessComposerImages = Command.make(
   "oa-composer/ProcessImages",
@@ -765,7 +332,6 @@ const uploadOrReadSingleDocument = async (
     )
   }
 
-  // Try live server upload + isolated extraction endpoint when in an HTTP browser session
   const canUploadToServer =
     typeof sessionId === "string" &&
     sessionId.trim().length > 0 &&
@@ -795,14 +361,12 @@ const uploadOrReadSingleDocument = async (
         }
       }
     } catch (err) {
-      // Only rethrow explicit server validation errors; fall back to local text read in offline/test envs
       if (err instanceof Error && !err.message.toLowerCase().includes("fetch")) {
         throw err
       }
     }
   }
 
-  // Local client-side fallback for text/code/csv/ipynb files (and headless DOM tests)
   let extractedText: string | undefined = undefined
   if (
     classified.category === "text" ||
@@ -935,6 +499,7 @@ type PasteDropEvent =
   | { readonly _tag: "Files"; readonly files: ReadonlyArray<File> }
   | { readonly _tag: "Dragging"; readonly dragging: boolean }
   | { readonly _tag: "LargePaste"; readonly text: string; readonly bypassInline: boolean }
+  | { readonly _tag: "HiddenCharsStripped"; readonly count: number }
 
 export type ComposerContextChipInput = TerminalContextChip | DiffReviewCommentChip
 
@@ -1064,30 +629,6 @@ const composerCitationSubscription = subscribeComposerCitations(
     })
 )
 
-const extractSupportedFilesFromDataTransfer = (dt: DataTransfer | null): ReadonlyArray<File> => {
-  if (!dt) return []
-  const out: Array<File> = []
-  if (dt.items && dt.items.length > 0) {
-    for (let i = 0; i < dt.items.length; i += 1) {
-      const item = dt.items[i]
-      if (!item || item.kind !== "file") continue
-      const f = item.getAsFile()
-      if (f && classifyAttachmentFile(f.name, f.type).supported) {
-        out.push(f)
-      }
-    }
-  }
-  if (out.length === 0 && dt.files && dt.files.length > 0) {
-    for (let i = 0; i < dt.files.length; i += 1) {
-      const f = dt.files[i]
-      if (f && classifyAttachmentFile(f.name, f.type).supported) {
-        out.push(f)
-      }
-    }
-  }
-  return out
-}
-
 const AttachComposerPasteDrop = Mount.makeStream(
   "oa-composer/PasteDrop",
   {},
@@ -1114,20 +655,28 @@ const AttachComposerPasteDrop = Mount.makeStream(
           }
 
           const onPaste = (ev: ClipboardEvent) => {
+            if (ev.defaultPrevented) return
             const files = extractSupportedFilesFromDataTransfer(ev.clipboardData)
             if (files.length > 0) {
               ev.preventDefault()
               Queue.offerUnsafe(queue, { _tag: "Files", files })
               return
             }
-            const plainText = ev.clipboardData?.getData("text/plain") ?? ""
+            const rawPlain = ev.clipboardData?.getData("text/plain") ?? ""
+            const sanitized = stripHiddenCharacters(rawPlain)
+            if (sanitized.removedCount > 0) {
+              Queue.offerUnsafe(queue, {
+                _tag: "HiddenCharsStripped",
+                count: sanitized.removedCount
+              })
+            }
             const bypass = Date.now() <= bypassInlineUntil
             bypassInlineUntil = 0
-            if (plainText.length > 0 && shouldAutoAttachPastedText(plainText, false)) {
+            if (sanitized.text.length > 0 && shouldAutoAttachPastedText(sanitized.text, false)) {
               ev.preventDefault()
               Queue.offerUnsafe(queue, {
                 _tag: "LargePaste",
-                text: plainText,
+                text: sanitized.text,
                 bypassInline: bypass
               })
             }
@@ -1161,6 +710,7 @@ const AttachComposerPasteDrop = Mount.makeStream(
           const onDrop = (ev: DragEvent) => {
             dragDepth = 0
             Queue.offerUnsafe(queue, { _tag: "Dragging", dragging: false })
+            if (ev.defaultPrevented) return
             const files = extractSupportedFilesFromDataTransfer(ev.dataTransfer)
             if (files.length > 0) {
               ev.preventDefault()
@@ -1189,578 +739,6 @@ const AttachComposerPasteDrop = Mount.makeStream(
     )
 )
 
-const parseLeadingSlashCommand = (
-  prompt: string
-): { readonly command: ComposerSlashCommandName; readonly args: string } | null => {
-  const m = /^\/(plan|compact|side|btw|clear|model)(?:\s+([\s\S]*))?$/i.exec(prompt.trim())
-  if (!m) return null
-  return {
-    command: m[1]!.toLowerCase() as ComposerSlashCommandName,
-    args: (m[2] ?? "").trim()
-  }
-}
-
-const EFFORT_LEVELS: ReadonlyArray<{
-  readonly value: OAEffortLevel
-  readonly label: string
-  readonly bars: number
-  readonly isDefault?: boolean
-}> = [
-  { value: "low", label: "Low", bars: 1, isDefault: true },
-  { value: "medium", label: "Medium", bars: 2 },
-  { value: "high", label: "High", bars: 3 },
-  { value: "max", label: "Max", bars: 4 }
-]
-
-const renderEffortGlyph = <Msg>(h: Html.H<Msg>, bars: number) =>
-  h.span
-    .class("oa-effort-glyph")
-    .attrs({ "aria-hidden": "true" })
-    .children(
-      ...[1, 2, 3, 4].map((idx) =>
-        h.span
-          .class("oa-effort-glyph-bar")
-          .attrs({ "data-filled": idx <= bars ? "true" : "false" })
-          .style({ height: `${4 + idx * 2}px` })
-      )
-    )
-
-const isModelOptionDisabled = (opt: OAModelOption): boolean =>
-  opt.status === "needs_reauth" || opt.status === "disconnected" || opt.status === "error"
-
-const resolveModelsCatalog = (props: OAComposerProps): ReadonlyArray<OAModelOption> => {
-  if (props.models && props.models.length > 0) {
-    if (props.runtimes && props.runtimes.length > 0) {
-      const seenAccounts = new Set<string>(
-        props.models.map((m) => m.providerAccountId).filter((v): v is string => Boolean(v))
-      )
-      return [...props.models, ...buildConnectedRuntimeOptions(props.runtimes, seenAccounts)]
-    }
-    return props.models
-  }
-  if (
-    (props.providerAccounts && props.providerAccounts.length > 0) ||
-    (props.runtimes && props.runtimes.length > 0)
-  ) {
-    return buildComposerModelOptions(props.providerAccounts, props.runtimes)
-  }
-  return OA_DEFAULT_MODELS
-}
-
-const findActiveModelOption = (
-  catalog: ReadonlyArray<OAModelOption>,
-  modelId: string,
-  providerAccountId: string | null | undefined,
-  runtimeId?: string | null | undefined
-): OAModelOption => {
-  if (runtimeId && runtimeId.length > 0) {
-    const byRuntime = catalog.find((m) => m.runtimeId === runtimeId)
-    if (byRuntime) return byRuntime
-  }
-  if (providerAccountId) {
-    const exactBoth = catalog.find(
-      (m) => m.id === modelId && m.providerAccountId === providerAccountId && !m.runtimeId
-    )
-    if (exactBoth) return exactBoth
-  }
-  const byId = catalog.find((m) => m.id === modelId && !m.runtimeId) ?? catalog.find((m) => m.id === modelId)
-  if (byId) return byId
-  const short = formatShortModelName(modelId).toLowerCase()
-  const byShort = catalog.find(
-    (m) =>
-      formatShortModelName(m.id).toLowerCase() === short &&
-      (!providerAccountId || m.providerAccountId === providerAccountId)
-  )
-  if (byShort) return byShort
-  return catalog[0] ?? OA_DEFAULT_MODELS[0]!
-}
-
-const filterModelCatalog = (
-  catalog: ReadonlyArray<OAModelOption>,
-  rawQuery: string
-): ReadonlyArray<OAModelOption> => {
-  const q = rawQuery.trim().toLowerCase()
-  if (q.length === 0) return catalog
-  return catalog.filter(
-    (m) =>
-      m.label.toLowerCase().includes(q) ||
-      m.id.toLowerCase().includes(q) ||
-      m.provider.toLowerCase().includes(q) ||
-      (m.runtimeId?.toLowerCase().includes(q) ?? false) ||
-      (m.runtimeLabel?.toLowerCase().includes(q) ?? false) ||
-      (m.badge?.toLowerCase().includes(q) ?? false)
-  )
-}
-
-interface ModelPickerGroup {
-  readonly key: string
-  readonly label: string
-  readonly icon: IconName
-  readonly badge?: string | undefined
-  readonly items: ReadonlyArray<{ readonly option: OAModelOption; readonly flatIndex: number }>
-}
-
-const groupFilteredModels = (
-  items: ReadonlyArray<OAModelOption>
-): ReadonlyArray<ModelPickerGroup> => {
-  const groups: Array<{
-    readonly key: string
-    readonly label: string
-    readonly icon: IconName
-    readonly badge?: string | undefined
-    readonly items: Array<{ readonly option: OAModelOption; readonly flatIndex: number }>
-  }> = []
-  const byKey = new Map<string, (typeof groups)[number]>()
-
-  items.forEach((option, flatIndex) => {
-    const isConnectedRuntimeGroup =
-      option.runtimeId !== undefined && option.provider === "Connected Runtimes"
-    const key = isConnectedRuntimeGroup
-      ? "connected-runtimes"
-      : (option.providerAccountId ?? option.provider)
-    let group = byKey.get(key)
-    if (!group) {
-      group = {
-        key,
-        label: isConnectedRuntimeGroup ? "Connected Runtimes" : option.provider,
-        icon: isConnectedRuntimeGroup ? "bot" : option.providerIcon,
-        ...(!isConnectedRuntimeGroup && option.executionScope === "local_only"
-          ? { badge: option.hostOnline === false ? "Local · offline" : "Local" }
-          : !isConnectedRuntimeGroup && option.status === "needs_reauth"
-            ? { badge: "Needs reconnect" }
-            : !isConnectedRuntimeGroup && option.status === "rate_limited"
-              ? { badge: "Rate limited" }
-              : {}),
-        items: []
-      }
-      byKey.set(key, group)
-      groups.push(group)
-    }
-    group.items.push({ option, flatIndex })
-  })
-
-  return groups
-}
-
-const renderModelEffortPopover = <Msg>(
-  h: Html.H<Msg>,
-  opts: {
-    readonly visibleModels: ReadonlyArray<OAModelOption>
-    readonly activeOption: OAModelOption
-    readonly activeEffort: OAEffortLevel
-    readonly activeRuntimeMode: OARuntimeMode
-    readonly allowMultiModel: boolean
-    readonly selectedModels: ReadonlyArray<OASelectedModelTarget>
-    readonly search: string
-    readonly highlightedIndex: number
-    readonly onSearch: (value: string) => Msg
-    readonly onMoveHighlight: (delta: number, count: number) => Msg
-    readonly onSelectModel: (opt: OAModelOption) => Msg
-    readonly onToggleMultiModel: (opt: OAModelOption) => Msg
-    readonly onClearMultiModels: () => Msg
-    readonly onSelectEffort: (effort: OAEffortLevel) => Msg
-    readonly onSelectRuntimeMode: (mode: OARuntimeMode) => Msg
-    readonly onClose: () => Msg
-  }
-) => {
-  const groups = groupFilteredModels(opts.visibleModels)
-  const supportsEffort = opts.activeOption.supportsEffort !== false
-  const selectableCount = opts.visibleModels.length
-  const multiSelectedKeys = new Set(
-    opts.selectedModels.map((m) => modelTargetKey(m.model, m.providerAccountId, m.runtimeId))
-  )
-  const isMultiActive = opts.allowMultiModel && opts.selectedModels.length > 1
-
-  const handlePickerKeydown = (ev: {
-    readonly key: string
-    readonly shift: boolean
-    readonly composing: boolean
-  }): Msg | undefined => {
-    if (ev.composing) return undefined
-    if (ev.key === "Escape") return opts.onClose()
-    if (ev.key === "ArrowDown" && selectableCount > 0) {
-      return opts.onMoveHighlight(1, selectableCount)
-    }
-    if (ev.key === "ArrowUp" && selectableCount > 0) {
-      return opts.onMoveHighlight(-1, selectableCount)
-    }
-    if (ev.key === "Enter" && selectableCount > 0) {
-      const idx = Math.max(0, Math.min(selectableCount - 1, opts.highlightedIndex))
-      const target = opts.visibleModels[idx]
-      if (target && !isModelOptionDisabled(target)) {
-        return ev.shift && opts.allowMultiModel
-          ? opts.onToggleMultiModel(target)
-          : opts.onSelectModel(target)
-      }
-      return undefined
-    }
-    if (opts.search.trim().length === 0 && /^[1-9]$/.test(ev.key)) {
-      const jumpIdx = Number(ev.key) - 1
-      const target = opts.visibleModels[jumpIdx]
-      if (target && !isModelOptionDisabled(target)) {
-        return ev.shift && opts.allowMultiModel
-          ? opts.onToggleMultiModel(target)
-          : opts.onSelectModel(target)
-      }
-    }
-    return undefined
-  }
-
-  return h.div
-    .class("oa-composer-popover oa-model-picker-popover")
-    .attrs({
-      role: "dialog",
-      "aria-label": "Select model and reasoning effort",
-      "data-testid": "oa-model-picker-popover"
-    })
-    .children(
-      // Left pane: search + grouped accounts & models with 1..9 quick jump & Shift-click multi-select
-      h.div.class("oa-model-picker-list-pane").children(
-        h.div.class("oa-model-picker-search-wrap").children(
-          Icon(h, { name: "search", size: 13, className: "shrink-0 text-tertiary" }),
-          h.input
-            .class("oa-composer-popover-search")
-            .attrs({
-              type: "text",
-              placeholder: "Search models or accounts…",
-              "aria-label": "Search models",
-              "data-testid": "oa-model-picker-search",
-              autofocus: ""
-            })
-            .value(opts.search)
-            .on("input", ({ value }) => opts.onSearch(value))
-            .on("keydown", handlePickerKeydown, { preventDefault: true })
-        ),
-        h.div
-          .class("oa-model-picker-scroll")
-          .attrs({
-            role: "listbox",
-            "aria-label": "Available models",
-            ...(opts.allowMultiModel ? { "aria-multiselectable": "true" } : {})
-          })
-          .children(
-            groups.length === 0
-              ? h.div
-                  .class("px-3 py-4 text-center text-xs text-tertiary")
-                  .attrs({ "data-testid": "oa-model-picker-empty" })
-                  .children("No matching models")
-              : h.div.class("flex flex-col gap-2 p-1.5").children(
-                  ...groups.map((group) =>
-                    h.div
-                      .key(group.key)
-                      .class("flex flex-col gap-0.5")
-                      .attrs({ "data-testid": `oa-model-group-${group.key}` })
-                      .children(
-                        h.div.class("oa-model-picker-group-header").children(
-                          h.span.class("inline-flex min-w-0 items-center gap-1.5 truncate").children(
-                            Icon(h, { name: group.icon, size: 12, className: "shrink-0 opacity-75" }),
-                            h.span.class("truncate").children(group.label)
-                          ),
-                          group.badge
-                            ? h.span.class("oa-model-picker-scope-tag").children(group.badge)
-                            : null
-                        ),
-                        ...group.items.map(({ option, flatIndex }) => {
-                          const disabled = isModelOptionDisabled(option)
-                          const optKey = modelTargetKey(
-                            option.id,
-                            option.providerAccountId,
-                            option.runtimeId
-                          )
-                          const isSingleSelected =
-                            option.runtimeId !== undefined || opts.activeOption.runtimeId !== undefined
-                              ? option.runtimeId === opts.activeOption.runtimeId &&
-                                option.id === opts.activeOption.id
-                              : option.id === opts.activeOption.id &&
-                                (option.providerAccountId ?? "") ===
-                                  (opts.activeOption.providerAccountId ?? "")
-                          const isSelected = isMultiActive
-                            ? multiSelectedKeys.has(optKey)
-                            : isSingleSelected
-                          const isHighlighted = flatIndex === opts.highlightedIndex
-                          const jumpKey = flatIndex < 9 ? String(flatIndex + 1) : null
-                          return h.div
-                            .key(`${option.runtimeId ?? option.providerAccountId ?? option.provider}:${option.id}`)
-                            .class("oa-composer-model-row-wrap")
-                            .children(
-                              h.button
-                                .class("oa-composer-model-row")
-                                .attrs({
-                                  type: "button",
-                                  role: "option",
-                                  "aria-selected": isSelected ? "true" : "false",
-                                  "data-selected": isSelected ? "true" : "false",
-                                  "data-multi-selected":
-                                    isMultiActive && isSelected ? "true" : undefined,
-                                  "data-highlighted": isHighlighted ? "true" : undefined,
-                                  "data-model-id": option.id,
-                                  "data-provider-account-id": option.providerAccountId,
-                                  "data-runtime-id": option.runtimeId,
-                                  "data-testid": `oa-model-option-${flatIndex + 1}`
-                                })
-                                .prop("disabled", disabled)
-                                .on("click", (ev) =>
-                                  ev.shift && opts.allowMultiModel
-                                    ? opts.onToggleMultiModel(option)
-                                    : opts.onSelectModel(option)
-                                )
-                                .children(
-                                  h.span.class("inline-flex min-w-0 flex-1 items-center gap-1.5").children(
-                                    h.span
-                                      .class("inline-flex w-3.5 shrink-0 items-center justify-center")
-                                      .children(
-                                        isSelected ? Icon(h, { name: "check", size: 12 }) : null
-                                      ),
-                                    h.span.class("truncate font-medium").children(option.label)
-                                  ),
-                                  h.span.class("inline-flex shrink-0 items-center gap-1.5").children(
-                                    option.badge && option.badge !== group.badge
-                                      ? h.span.class("oa-model-picker-scope-tag").children(option.badge)
-                                      : null,
-                                    jumpKey !== null && !disabled
-                                      ? h.kbd
-                                          .class("oa-model-picker-kbd")
-                                          .attrs({ "aria-hidden": "true" })
-                                          .children(jumpKey)
-                                      : null
-                                  )
-                                ),
-                              opts.allowMultiModel && !disabled
-                                ? h.button
-                                    .class("oa-composer-model-compare-btn")
-                                    .attrs({
-                                      type: "button",
-                                      "aria-label": isMultiActive && isSelected
-                                        ? `Remove ${option.label} from comparison`
-                                        : `Add ${option.label} to comparison`,
-                                      "aria-pressed": isMultiActive && isSelected ? "true" : "false",
-                                      "data-selected": isMultiActive && isSelected ? "true" : "false",
-                                      title: "Shift-click or press + to compare models in parallel",
-                                      "data-testid": `oa-model-compare-toggle-${flatIndex + 1}`
-                                    })
-                                    .on("click", () => opts.onToggleMultiModel(option))
-                                    .children(
-                                      Icon(h, {
-                                        name: isMultiActive && isSelected ? "check" : "plus",
-                                        size: 11
-                                      })
-                                    )
-                                : null
-                            )
-                        })
-                      )
-                  )
-                )
-          ),
-        opts.allowMultiModel
-          ? h.div
-              .class("oa-model-picker-multi-footer")
-              .attrs({ "data-testid": "oa-model-picker-multi-footer" })
-              .children(
-                h.span.class("truncate text-[11px] text-tertiary").children(
-                  isMultiActive
-                    ? `Comparing ${opts.selectedModels.length} models in parallel`
-                    : "Shift-click to compare models"
-                ),
-                isMultiActive
-                  ? h.button
-                      .class("oa-model-picker-clear-btn")
-                      .attrs({
-                        type: "button",
-                        "data-testid": "oa-model-picker-clear-multi"
-                      })
-                      .on("click", () => opts.onClearMultiModels())
-                      .children("Clear")
-                  : null
-              )
-          : null
-      ),
-
-      // Right docked pane: Effort selector for active model
-      h.div
-        .class("oa-model-picker-effort-pane")
-        .attrs({ "data-testid": "oa-effort-picker-pane" })
-        .children(
-          h.div.class("oa-model-picker-effort-header").children(
-            h.span.class("text-[11px] font-semibold uppercase tracking-wide text-secondary").children("Effort"),
-            h.span.class("truncate text-[11px] text-tertiary").children(opts.activeOption.label)
-          ),
-          supportsEffort
-            ? h.div
-                .class("flex flex-col gap-0.5")
-                .attrs({ role: "radiogroup", "aria-label": "Reasoning effort" })
-                .children(
-                  ...EFFORT_LEVELS.map((lvl) => {
-                    const checked = opts.activeEffort === lvl.value
-                    return h.button
-                      .key(lvl.value)
-                      .class("oa-effort-option-row")
-                      .attrs({
-                        type: "button",
-                        role: "menuitemradio",
-                        "aria-checked": checked ? "true" : "false",
-                        "data-checked": checked ? "true" : "false",
-                        "data-testid": `oa-effort-option-${lvl.value}`
-                      })
-                      .on("click", () => opts.onSelectEffort(lvl.value))
-                      .children(
-                        h.span.class("inline-flex items-center gap-2").children(
-                          renderEffortGlyph(h, lvl.bars),
-                          h.span.class("text-xs font-medium").children(lvl.label)
-                        ),
-                        h.span.class("inline-flex items-center gap-1").children(
-                          lvl.isDefault && !checked
-                            ? h.span.class("text-[10px] text-tertiary").children("Default")
-                            : null,
-                          checked ? Icon(h, { name: "check", size: 12 }) : null
-                        )
-                      )
-                  })
-                )
-            : h.div
-                .class("px-2 py-3 text-[11px] leading-4 text-tertiary")
-                .children("Effort levels are not configurable for this model."),
-
-          // Quiet monochrome Permissions quick-switcher tucked at the bottom of the Effort pane
-          h.div
-            .class("oa-model-picker-permissions-footer")
-            .attrs({ "data-testid": "oa-model-popover-permissions" })
-            .children(
-              h.span.class("text-[10px] font-semibold uppercase tracking-wide text-tertiary").children(
-                "Permissions"
-              ),
-              h.div
-                .class("oa-permissions-track")
-                .attrs({ role: "radiogroup", "aria-label": "Permissions quick selector" })
-                .children(
-                  ...RUNTIME_MODES.map((opt) =>
-                    h.button
-                      .key(`pop-perm-${opt.mode}`)
-                      .attrs({
-                        type: "button",
-                        role: "menuitemradio",
-                        "aria-checked": opt.mode === opts.activeRuntimeMode ? "true" : "false",
-                        "aria-label": opt.label,
-                        title: `${opt.label}: ${opt.description}`,
-                        "data-checked": opt.mode === opts.activeRuntimeMode ? "true" : "false",
-                        "data-testid": `oa-model-popover-perm-${opt.mode}`
-                      })
-                      .class("oa-permissions-segment")
-                      .on("click", () => opts.onSelectRuntimeMode(opt.mode))
-                      .children(Icon(h, { name: opt.icon, size: 12 }))
-                  )
-                ),
-              h.span.class("truncate text-[11px] text-secondary").children(
-                (RUNTIME_MODES.find((m) => m.mode === opts.activeRuntimeMode) ?? RUNTIME_MODES[0]!).label
-              )
-            )
-        )
-    )
-}
-
-const renderPermissionsSection = <Msg>(
-  h: Html.H<Msg>,
-  activeMode: OARuntimeMode,
-  previewMode: OARuntimeMode | null,
-  dispatchMode: ComposerDispatchMode,
-  onSelect: (mode: OARuntimeMode) => Msg,
-  onHover: (mode: OARuntimeMode | null) => Msg,
-  onSelectDispatchMode: (mode: ComposerDispatchMode) => Msg
-) => {
-  const shownMode = previewMode ?? activeMode
-  const shown = RUNTIME_MODES.find((m) => m.mode === shownMode) ?? RUNTIME_MODES[0]!
-  return h.div.class("grid w-72 max-w-[calc(100vw-2rem)] gap-2 px-2.5 py-2").children(
-    h.div.class("grid gap-1.5").children(
-      h.div.class("text-xs font-medium text-secondary").children("Permissions"),
-      h.div
-        .class("oa-permissions-track")
-        .attrs({ role: "radiogroup", "aria-label": "Permissions" })
-        .children(
-          ...RUNTIME_MODES.map((opt) =>
-            h.button
-              .attrs({
-                type: "button",
-                role: "menuitemradio",
-                "aria-checked": opt.mode === activeMode ? "true" : "false",
-                "aria-label": opt.label,
-                "data-checked": opt.mode === activeMode ? "true" : "false"
-              })
-              .class("oa-permissions-segment")
-              .on("click", () => onSelect(opt.mode))
-              .on("pointerenter", () => onHover(opt.mode))
-              .on("pointerleave", () => onHover(null))
-              .children(Icon(h, { name: opt.icon, size: 14 }))
-          )
-        ),
-      h.div.class("grid gap-0.5").children(
-        h.span
-          .class(
-            shownMode === activeMode
-              ? "text-xs font-medium text-primary"
-              : "text-xs font-medium text-secondary"
-          )
-          .children(shown.label),
-        h.span.class("min-h-8 text-xs leading-4 text-secondary").children(shown.description)
-      )
-    ),
-    h.div.class("oa-permissions-divider").attrs({ "aria-hidden": "true" }),
-    h.div.class("grid gap-1.5").children(
-      h.div.class("text-xs font-medium text-secondary").children("While running (Enter)"),
-      h.div
-        .class("oa-permissions-track")
-        .attrs({ role: "radiogroup", "aria-label": "While running default action" })
-        .children(
-          h.button
-            .attrs({
-              type: "button",
-              role: "menuitemradio",
-              "aria-checked": dispatchMode === "queue" ? "true" : "false",
-              "aria-label": "Queue while running",
-              "data-checked": dispatchMode === "queue" ? "true" : "false",
-              "data-testid": "oa-dispatch-mode-queue"
-            })
-            .class("oa-permissions-segment text-xs font-medium")
-            .on("click", () => onSelectDispatchMode("queue"))
-            .children("Queue"),
-          h.button
-            .attrs({
-              type: "button",
-              role: "menuitemradio",
-              "aria-checked": dispatchMode === "steer" ? "true" : "false",
-              "aria-label": "Steer while running",
-              "data-checked": dispatchMode === "steer" ? "true" : "false",
-              "data-testid": "oa-dispatch-mode-steer"
-            })
-            .class("oa-permissions-segment text-xs font-medium")
-            .on("click", () => onSelectDispatchMode("steer"))
-            .children("Steer")
-        ),
-      h.span.class("text-[11px] leading-4 text-tertiary").children(
-        dispatchMode === "queue"
-          ? "Enter queues a follow-up; ⌘Enter steers the active turn immediately."
-          : "Enter steers immediately; ⌘Enter queues a follow-up for when the turn ends."
-      )
-    )
-  )
-}
-
-const popoverItemIcon = (item: ComposerPopoverItem): IconName => {
-  switch (item.kind) {
-    case "file":
-      return contextChipIconName("file")
-    case "pr":
-      return contextChipIconName("pr")
-    case "thread":
-      return contextChipIconName("thread")
-    case "session":
-      return contextChipIconName("session")
-    case "model":
-      return contextChipIconName("model")
-    case "slash":
-      return contextChipIconName("slash")
-  }
-}
-
 export const OAComposer = Html.component({
   name: "OAComposer",
   props: OAComposerProps,
@@ -1783,6 +761,7 @@ export const OAComposer = Html.component({
       $.props.providerAccountId ?? initialOption.providerAccountId ?? null
     return {
       prompt: "",
+      promptSyncVersion: 0,
       chips: [],
       attachments: [],
       contextChips: [],
@@ -1811,6 +790,7 @@ export const OAComposer = Html.component({
       highlightedModelIndex: 0,
       previewMode: null,
       mentionDismissedForPrompt: null,
+      dismissedTriggerFrom: null,
       mentionIndex: 0,
       historyPosition: null,
       editingQueuedId: null,
@@ -1824,12 +804,22 @@ export const OAComposer = Html.component({
   },
   subscriptions: () => [composerExternalPrefillSubscription, composerCitationSubscription],
   update: {
-    UpdatedPrompt: ($, { value }) =>
-      $.evolve({
+    Noop: ($) => $.model,
+
+    UpdatedPrompt: ($, { value }) => {
+      const nextTrigger = detectComposerTrigger(value)
+      const keepDismissedTriggerFrom =
+        $.model.dismissedTriggerFrom !== null &&
+        nextTrigger !== null &&
+        nextTrigger.rangeStart === $.model.dismissedTriggerFrom
+          ? $.model.dismissedTriggerFrom
+          : null
+      return $.evolve({
         prompt: value,
         mentionIndex: 0,
         mentionDismissedForPrompt:
           $.model.mentionDismissedForPrompt === value ? value : null,
+        dismissedTriggerFrom: keepDismissedTriggerFrom,
         historyPosition: null,
         pasteNotice: null,
         inlinePasteBypassActive: false
@@ -1838,7 +828,8 @@ export const OAComposer = Html.component({
           prompt: value,
           attachments: [...$.model.attachments]
         })
-      ),
+      )
+    },
 
     AppliedExternalPrefill: ($, { text, append }) => {
       const next =
@@ -1847,8 +838,10 @@ export const OAComposer = Html.component({
           : text
       return $.evolve({
         prompt: next,
+        promptSyncVersion: $.model.promptSyncVersion + 1,
         historyPosition: null,
-        mentionDismissedForPrompt: null
+        mentionDismissedForPrompt: null,
+        dismissedTriggerFrom: null
       }).emit(
         OAComposerEvents.ChangedDraft({
           prompt: next,
@@ -1870,6 +863,7 @@ export const OAComposer = Html.component({
       }
       return $.evolve({
         prompt,
+        promptSyncVersion: $.model.promptSyncVersion + 1,
         attachments: [...attachments].slice(0, MAX_IMAGE_ATTACHMENTS)
       })
     },
@@ -1958,6 +952,7 @@ export const OAComposer = Html.component({
         chips: [...$.model.chips, chip]
       })
     },
+
     ChoseFiles: ($, { files }) => {
       if (files.length === 0) return $.model
       const imageFiles: Array<File> = []
@@ -1995,6 +990,7 @@ export const OAComposer = Html.component({
         draggingImages: false
       }).run(...cmds)
     },
+
     CompletedProcessImages: ($, { attachments, error }) => {
       const nextAttachments = [...$.model.attachments, ...attachments].slice(
         0,
@@ -2059,19 +1055,26 @@ export const OAComposer = Html.component({
         })
       )
     },
+
     DismissedAttachmentError: ($) => $.evolve({ attachmentError: null }),
     DismissedPasteNotice: ($) => $.evolve({ pasteNotice: null }),
     ChangedDraggingImages: ($, { dragging }) => $.evolve({ draggingImages: dragging }),
-
     ArmedInlinePasteBypass: ($) => $.evolve({ inlinePasteBypassActive: true }),
+
+    NoticedHiddenCharsStripped: ($, { count }) =>
+      count > 0
+        ? $.evolve({
+            pasteNotice: `Stripped ${count} hidden/invisible character${count === 1 ? "" : "s"} from paste`
+          })
+        : $.model,
 
     HandledLargePaste: ($, { text, bypassInline }) => {
       const effectiveBypass = bypassInline || $.model.inlinePasteBypassActive
       if (!shouldAutoAttachPastedText(text, effectiveBypass)) {
-        const nextPrompt =
-          $.model.prompt.length > 0 ? `${$.model.prompt}${text}` : text
+        const nextPrompt = $.model.prompt.length > 0 ? `${$.model.prompt}${text}` : text
         return $.evolve({
           prompt: nextPrompt,
+          promptSyncVersion: $.model.promptSyncVersion + 1,
           inlinePasteBypassActive: false,
           pasteNotice: null
         })
@@ -2146,6 +1149,7 @@ export const OAComposer = Html.component({
         stashOpen: false,
         previewMode: null
       }),
+
     UpdatedModelSearch: ($, { value }) =>
       $.evolve({ modelSearch: value, highlightedModelIndex: 0 }),
 
@@ -2194,7 +1198,6 @@ export const OAComposer = Html.component({
       )
       const activeTarget = optionToModelTarget(activeOption)
       const clickedKey = modelTargetKey(target.model, target.providerAccountId, target.runtimeId)
-
       const current: ReadonlyArray<OASelectedModelTarget> =
         $.model.selectedModels.length > 0 ? $.model.selectedModels : [activeTarget]
       const exists = current.some(
@@ -2218,13 +1221,9 @@ export const OAComposer = Html.component({
         }
         return $.evolve({ selectedModels: [...remaining] })
       }
-      if (current.length >= MAX_MULTI_MODEL_SELECTION) {
-        return $.model
-      }
+      if (current.length >= MAX_MULTI_MODEL_SELECTION) return $.model
       const nextList = [...current, target]
-      return $.evolve({
-        selectedModels: nextList.length > 1 ? nextList : []
-      })
+      return $.evolve({ selectedModels: nextList.length > 1 ? nextList : [] })
     },
 
     RemovedMultiModel: ($, { key }) => {
@@ -2264,6 +1263,7 @@ export const OAComposer = Html.component({
           ...(desktopHostId !== undefined ? { desktopHostId } : {})
         })
       ),
+
     SelectedEffort: ($, { effort }) =>
       $.evolve({ effort }).emit(OAComposerEvents.ChangedEffort({ effort })),
 
@@ -2290,8 +1290,14 @@ export const OAComposer = Html.component({
       return $.evolve({ mentionIndex: next })
     },
 
-    DismissedMentionPopover: ($) =>
-      $.evolve({ mentionDismissedForPrompt: $.model.prompt, mentionIndex: 0 }),
+    DismissedMentionPopover: ($, { triggerFrom }) => {
+      const detected = detectComposerTrigger($.model.prompt)
+      return $.evolve({
+        mentionDismissedForPrompt: $.model.prompt,
+        dismissedTriggerFrom: triggerFrom ?? detected?.rangeStart ?? null,
+        mentionIndex: 0
+      })
+    },
 
     PickedMentionIndex: ($, { index }) => {
       const trigger = detectComposerTrigger($.model.prompt)
@@ -2320,9 +1326,11 @@ export const OAComposer = Html.component({
         if (picked.command === "plan") {
           return $.evolve({
             prompt: cleanedPrompt,
+            promptSyncVersion: $.model.promptSyncVersion + 1,
             runtimeMode: "plan",
             mentionIndex: 0,
-            mentionDismissedForPrompt: null
+            mentionDismissedForPrompt: null,
+            dismissedTriggerFrom: null
           }).emit(
             OAComposerEvents.ChangedRuntimeMode({ mode: "plan" }),
             OAComposerEvents.ExecutedSlashCommand({ command: "plan", args: cleanedPrompt.trim() })
@@ -2331,28 +1339,36 @@ export const OAComposer = Html.component({
         if (picked.command === "clear") {
           return $.evolve({
             prompt: "",
+            promptSyncVersion: $.model.promptSyncVersion + 1,
             chips: [],
             attachments: [],
             fileAttachments: [],
             mentionIndex: 0,
             mentionDismissedForPrompt: null,
+            dismissedTriggerFrom: null,
             pasteNotice: null
           }).emit(OAComposerEvents.ExecutedSlashCommand({ command: "clear", args: "" }))
         }
         if (picked.command === "model") {
           return $.evolve({
             prompt: cleanedPrompt,
+            promptSyncVersion: $.model.promptSyncVersion + 1,
             modelPickerOpen: true,
             permissionsOpen: false,
             stashOpen: false,
             mentionIndex: 0,
-            mentionDismissedForPrompt: null
-          }).emit(OAComposerEvents.ExecutedSlashCommand({ command: "model", args: cleanedPrompt.trim() }))
+            mentionDismissedForPrompt: null,
+            dismissedTriggerFrom: null
+          }).emit(
+            OAComposerEvents.ExecutedSlashCommand({ command: "model", args: cleanedPrompt.trim() })
+          )
         }
         return $.evolve({
           prompt: "",
+          promptSyncVersion: $.model.promptSyncVersion + 1,
           mentionIndex: 0,
-          mentionDismissedForPrompt: null
+          mentionDismissedForPrompt: null,
+          dismissedTriggerFrom: null
         }).emit(
           OAComposerEvents.ExecutedSlashCommand({
             command: picked.command,
@@ -2405,11 +1421,41 @@ export const OAComposer = Html.component({
 
       const exists = $.model.chips.some((c) => c.id === newChip.id)
       const nextChips = exists ? $.model.chips : [...$.model.chips, newChip]
+      const handleKey = $.props.textareaTestId ?? "oa-composer-textarea"
+      const activeHandle = getComposerHandle(handleKey)
+      const useInlinePmChip =
+        ($.props.editorEngine ?? "prosemirror") === "prosemirror" &&
+        activeHandle?.engine === "prosemirror"
+
+      if (useInlinePmChip) {
+        return $.evolve({
+          chips: nextChips,
+          mentionIndex: 0,
+          mentionDismissedForPrompt: null,
+          dismissedTriggerFrom: null
+        }).run(
+          InsertInlineChipCommand.make({
+            handleKey,
+            nodeKind: "mentionChip",
+            id: newChip.id,
+            label: newChip.label,
+            chipKind: newChip.kind,
+            ...(newChip.refId !== undefined ? { refId: newChip.refId } : {}),
+            ...(newChip.detail !== undefined ? { detail: newChip.detail } : {}),
+            ...(picked.kind === "session" ? { renderedText: `@session:${picked.refId}` } : {}),
+            rangeFrom: trigger.rangeStart,
+            rangeTo: trigger.rangeEnd
+          })
+        )
+      }
+
       return $.evolve({
         prompt: replaced.nextText,
+        promptSyncVersion: $.model.promptSyncVersion + 1,
         chips: nextChips,
         mentionIndex: 0,
-        mentionDismissedForPrompt: null
+        mentionDismissedForPrompt: null,
+        dismissedTriggerFrom: null
       })
     },
 
@@ -2424,6 +1470,7 @@ export const OAComposer = Html.component({
       if (!step) return $.model
       return $.evolve({
         prompt: step.prompt,
+        promptSyncVersion: $.model.promptSyncVersion + 1,
         chips: [...step.chips],
         historyPosition: step.position,
         mentionDismissedForPrompt: step.prompt
@@ -2450,6 +1497,7 @@ export const OAComposer = Html.component({
         writeLocalPromptStash(nextEntries)
         return $.evolve({
           prompt: "",
+          promptSyncVersion: $.model.promptSyncVersion + 1,
           chips: [],
           attachments: [],
           fileAttachments: [],
@@ -2466,6 +1514,7 @@ export const OAComposer = Html.component({
       writeLocalPromptStash(rest)
       return $.evolve({
         prompt: latest.prompt,
+        promptSyncVersion: $.model.promptSyncVersion + 1,
         chips: [...latest.chips],
         attachments: [...latest.attachments],
         fileAttachments: [...latest.fileAttachments],
@@ -2482,6 +1531,7 @@ export const OAComposer = Html.component({
       writeLocalPromptStash(rest)
       return $.evolve({
         prompt: target.prompt,
+        promptSyncVersion: $.model.promptSyncVersion + 1,
         chips: [...target.chips],
         attachments: [...target.attachments],
         fileAttachments: [...target.fileAttachments],
@@ -2517,6 +1567,7 @@ export const OAComposer = Html.component({
         editingQueuedId: target.id,
         savedDraftBeforeEdit: savedDraft,
         prompt: target.text,
+        promptSyncVersion: $.model.promptSyncVersion + 1,
         chips: target.contextChips ? [...target.contextChips] : [],
         attachments: target.attachments ? [...target.attachments] : [],
         fileAttachments: target.fileAttachments ? [...target.fileAttachments] : [],
@@ -2535,10 +1586,12 @@ export const OAComposer = Html.component({
         editingQueuedId: null,
         savedDraftBeforeEdit: null,
         prompt: restore?.prompt ?? "",
+        promptSyncVersion: $.model.promptSyncVersion + 1,
         chips: restore ? [...restore.chips] : [],
         attachments: restore ? [...restore.attachments] : [],
         fileAttachments: restore ? [...restore.fileAttachments] : [],
-        mentionDismissedForPrompt: null
+        mentionDismissedForPrompt: null,
+        dismissedTriggerFrom: null
       })
     },
 
@@ -2551,6 +1604,7 @@ export const OAComposer = Html.component({
               editingQueuedId: null,
               savedDraftBeforeEdit: null,
               prompt: restore?.prompt ?? "",
+              promptSyncVersion: $.model.promptSyncVersion + 1,
               chips: restore ? [...restore.chips] : [],
               attachments: restore ? [...restore.attachments] : [],
               fileAttachments: restore ? [...restore.fileAttachments] : []
@@ -2568,6 +1622,7 @@ export const OAComposer = Html.component({
               editingQueuedId: null,
               savedDraftBeforeEdit: null,
               prompt: restore?.prompt ?? "",
+              promptSyncVersion: $.model.promptSyncVersion + 1,
               chips: restore ? [...restore.chips] : [],
               attachments: restore ? [...restore.attachments] : [],
               fileAttachments: restore ? [...restore.fileAttachments] : []
@@ -2582,7 +1637,7 @@ export const OAComposer = Html.component({
       const termPrefix = termChips.map((c) => formatTerminalContextChipBlock(c)).join("\n\n")
       const chips = [...$.model.chips]
       const diffReviewPrefix = chips
-        .map((c) => (c.meta?.["source"] === "diff-review" ? c.meta["promptBlock"] ?? "" : ""))
+        .map((c) => (c.meta?.["source"] === "diff-review" ? (c.meta["promptBlock"] ?? "") : ""))
         .filter((s) => s.length > 0)
         .join("\n\n")
       const chipPrefix = [termPrefix, diffReviewPrefix].filter((s) => s.length > 0).join("\n\n")
@@ -2595,7 +1650,6 @@ export const OAComposer = Html.component({
       const fileAttachments = [...$.model.fileAttachments]
       const attachments = [...$.model.attachments]
 
-      // If currently editing a queued item, Enter saves edit and mod+Enter saves + sends now!
       if ($.model.editingQueuedId !== null) {
         const hasEditedContent =
           trimmed.length > 0 ||
@@ -2610,6 +1664,7 @@ export const OAComposer = Html.component({
           editingQueuedId: null,
           savedDraftBeforeEdit: null,
           prompt: restore?.prompt ?? "",
+          promptSyncVersion: $.model.promptSyncVersion + 1,
           chips: restore ? [...restore.chips] : [],
           attachments: restore ? [...restore.attachments] : [],
           fileAttachments: restore ? [...restore.fileAttachments] : [],
@@ -2627,12 +1682,12 @@ export const OAComposer = Html.component({
         )
       }
 
-      // Direct slash command execution on Enter (e.g. `/plan`, `/compact`, `/side`, `/clear`, `/model`)
       const slash = parseLeadingSlashCommand(trimmed)
       if (slash !== null) {
         if (slash.command === "clear") {
           return $.evolve({
             prompt: "",
+            promptSyncVersion: $.model.promptSyncVersion + 1,
             chips: [],
             contextChips: [],
             attachments: [],
@@ -2645,6 +1700,7 @@ export const OAComposer = Html.component({
           if (slash.args.length === 0) {
             return $.evolve({
               prompt: "",
+              promptSyncVersion: $.model.promptSyncVersion + 1,
               runtimeMode: "plan"
             }).emit(
               OAComposerEvents.ChangedRuntimeMode({ mode: "plan" }),
@@ -2657,6 +1713,7 @@ export const OAComposer = Html.component({
             chipPrefix.length > 0 ? `${chipPrefix}\n\n${slash.args}` : slash.args
           return $.evolve({
             prompt: "",
+            promptSyncVersion: $.model.promptSyncVersion + 1,
             chips: [],
             contextChips: [],
             attachments: [],
@@ -2693,6 +1750,7 @@ export const OAComposer = Html.component({
             if (matched) {
               return $.evolve({
                 prompt: "",
+                promptSyncVersion: $.model.promptSyncVersion + 1,
                 selectedModelId: matched.id,
                 selectedProviderAccountId: matched.providerAccountId ?? null,
                 selectedHarness: matched.harness ?? null,
@@ -2710,7 +1768,9 @@ export const OAComposer = Html.component({
                     : {}),
                   ...(matched.harness !== undefined ? { harness: matched.harness } : {}),
                   ...(matched.runtimeId !== undefined ? { runtimeId: matched.runtimeId } : {}),
-                  ...(matched.runtimeKind !== undefined ? { runtimeKind: matched.runtimeKind } : {}),
+                  ...(matched.runtimeKind !== undefined
+                    ? { runtimeKind: matched.runtimeKind }
+                    : {}),
                   ...(matched.runtimeLabel !== undefined
                     ? { runtimeLabel: matched.runtimeLabel }
                     : {})
@@ -2721,6 +1781,7 @@ export const OAComposer = Html.component({
           }
           return $.evolve({
             prompt: "",
+            promptSyncVersion: $.model.promptSyncVersion + 1,
             modelPickerOpen: true,
             permissionsOpen: false,
             stashOpen: false,
@@ -2730,6 +1791,7 @@ export const OAComposer = Html.component({
         }
         return $.evolve({
           prompt: "",
+          promptSyncVersion: $.model.promptSyncVersion + 1,
           attachmentError: null,
           pasteNotice: null
         }).emit(OAComposerEvents.ExecutedSlashCommand(slash))
@@ -2737,7 +1799,7 @@ export const OAComposer = Html.component({
 
       const running = Boolean($.props.running)
       const effectiveAction: ComposerDispatchMode | undefined = running
-        ? overrideAction ?? $.model.dispatchModeOverride ?? $.props.dispatchMode ?? "queue"
+        ? (overrideAction ?? $.model.dispatchModeOverride ?? $.props.dispatchMode ?? "queue")
         : undefined
       const isSteer = running && effectiveAction === "steer"
       const canSubmit = isSteer
@@ -2746,9 +1808,15 @@ export const OAComposer = Html.component({
           attachments.length > 0 ||
           fileAttachments.length > 0 ||
           chips.length > 0
-      if (!canSubmit || $.props.submitting || $.model.processingImages || $.model.processingDocuments) {
+      if (
+        !canSubmit ||
+        $.props.submitting ||
+        $.model.processingImages ||
+        $.model.processingDocuments
+      ) {
         return $
       }
+
       const catalog = resolveModelsCatalog($.props)
       const delegatedModelChip = chips.find((c) => c.kind === "model" && c.refId)
       const resolvedModel =
@@ -2777,6 +1845,7 @@ export const OAComposer = Html.component({
         const targets = [...$.model.selectedModels]
         return $.evolve({
           prompt: "",
+          promptSyncVersion: $.model.promptSyncVersion + 1,
           chips: [],
           contextChips: [],
           attachments: [],
@@ -2804,6 +1873,7 @@ export const OAComposer = Html.component({
 
       return $.evolve({
         prompt: "",
+        promptSyncVersion: $.model.promptSyncVersion + 1,
         chips: [],
         contextChips: [],
         attachments: isSteer ? $.model.attachments : [],
@@ -2847,9 +1917,11 @@ export const OAComposer = Html.component({
     AcceptedPromptSuggestion: ($, { text }) =>
       $.evolve({
         prompt: text,
+        promptSyncVersion: $.model.promptSyncVersion + 1,
         suggestionIndex: 0,
         mentionIndex: 0,
         mentionDismissedForPrompt: null,
+        dismissedTriggerFrom: null,
         historyPosition: null
       }).emit(
         OAComposerEvents.ChangedDraft({
@@ -2908,6 +1980,8 @@ export const OAComposer = Html.component({
   },
   view: (h, model) => {
     const props = h.props
+    const editorEngine = props.editorEngine ?? "prosemirror"
+    const handleKey = props.textareaTestId ?? "oa-composer-textarea"
     const size = props.controlSize ?? "sm"
     const running = Boolean(props.running)
     const submitting = Boolean(props.submitting)
@@ -2928,7 +2002,8 @@ export const OAComposer = Html.component({
     )
     const visibleModels = filterModelCatalog(catalog, model.modelSearch)
     const allowMultiModel = props.allowMultiModel !== false && !running && catalog.length > 1
-    const multiModels = allowMultiModel && model.selectedModels.length > 1 ? model.selectedModels : []
+    const multiModels =
+      allowMultiModel && model.selectedModels.length > 1 ? model.selectedModels : []
     const isMultiModelMode = multiModels.length > 1
     const modelTriggerLabel = isMultiModelMode
       ? multiModels.length === 2
@@ -2967,7 +2042,6 @@ export const OAComposer = Html.component({
     const voiceError = props.voiceError ?? null
     const showVoiceBar = voiceState !== "off" || voiceError !== null
     const isDictating = voiceState === "dictating"
-    const isSpeaking = voiceState === "speaking"
     const voiceBarHeights = [0.45, 0.9, 0.65, 1.0].map((w) => {
       const activeAmp =
         voiceState === "dictating" || voiceState === "listening" || voiceState === "speaking"
@@ -2976,10 +2050,13 @@ export const OAComposer = Html.component({
       return `${Math.round(3 + activeAmp * w * 10)}px`
     })
 
-    const activeTrigger =
-      model.mentionDismissedForPrompt === model.prompt
-        ? null
-        : detectComposerTrigger(model.prompt)
+    const rawTrigger = detectComposerTrigger(model.prompt)
+    const triggerDismissed =
+      model.mentionDismissedForPrompt === model.prompt ||
+      (rawTrigger !== null &&
+        model.dismissedTriggerFrom !== null &&
+        rawTrigger.rangeStart === model.dismissedTriggerFrom)
+    const activeTrigger = triggerDismissed ? null : rawTrigger
     const popoverItems =
       activeTrigger !== null
         ? buildMentionPopoverItems({
@@ -3019,8 +2096,7 @@ export const OAComposer = Html.component({
       detectedPasteableUrl !== null &&
       model.chips.some(
         (c) =>
-          c.meta?.["url"] === detectedPasteableUrl.url ||
-          c.refId === detectedPasteableUrl.url
+          c.meta?.["url"] === detectedPasteableUrl.url || c.refId === detectedPasteableUrl.url
       )
     const showUrlIngestChip =
       detectedPasteableUrl !== null &&
@@ -3032,23 +2108,218 @@ export const OAComposer = Html.component({
     const placeholder =
       activeSuggestion !== null
         ? ""
-        : props.placeholder ??
+        : (props.placeholder ??
           (isEditingQueued
             ? "Edit queued follow-up…"
             : running
               ? dispatchMode === "queue"
                 ? "Queue a follow-up (⌘Enter to steer)…"
                 : "Steer the active turn (⌘Enter to queue)…"
-              : "Message OpenAgents")
+              : "Message OpenAgents"))
+
+    const handleSharedKeyDown = (ev: {
+      readonly key: string
+      readonly shift: boolean
+      readonly ctrl: boolean
+      readonly alt: boolean
+      readonly meta: boolean
+      readonly composing: boolean
+    }) => {
+      if (ev.composing) return undefined
+      const mod = ev.meta || ev.ctrl
+
+      if (activeSuggestion !== null && !showMentionPopover) {
+        if (!mod && !ev.alt && !ev.shift && ev.key === "Tab") {
+          return OAComposerMessage.AcceptedPromptSuggestion({ text: activeSuggestion })
+        }
+        if (
+          ev.alt &&
+          !mod &&
+          rawSuggestions.length > 1 &&
+          (ev.key === "]" || ev.key === "\u2018")
+        ) {
+          return OAComposerMessage.CycledPromptSuggestion({ count: rawSuggestions.length })
+        }
+      }
+
+      if (mod && ev.shift && ev.key.toLowerCase() === "v") {
+        return OAComposerMessage.ArmedInlinePasteBypass()
+      }
+
+      if (mod && !ev.alt && !ev.shift && ev.key.toLowerCase() === "s") {
+        return OAComposerMessage.TriggeredStashShortcut()
+      }
+
+      if (ev.alt && !mod && ev.key === "ArrowUp" && queuedTurns.length > 0) {
+        const latestQueued = queuedTurns[queuedTurns.length - 1]
+        if (latestQueued) {
+          return OAComposerMessage.StartedEditingQueued({ id: latestQueued.id })
+        }
+      }
+
+      if (showMentionPopover) {
+        if (ev.key === "ArrowDown") {
+          return OAComposerMessage.MovedMentionHighlight({
+            delta: 1,
+            count: popoverItems.length
+          })
+        }
+        if (ev.key === "ArrowUp") {
+          return OAComposerMessage.MovedMentionHighlight({
+            delta: -1,
+            count: popoverItems.length
+          })
+        }
+        if ((ev.key === "Enter" && !ev.shift) || ev.key === "Tab") {
+          return OAComposerMessage.PickedMentionIndex({ index: clampedMentionIdx })
+        }
+        if (ev.key === "Escape") {
+          return OAComposerMessage.DismissedMentionPopover({
+            ...(activeTrigger !== null ? { triggerFrom: activeTrigger.rangeStart } : {})
+          })
+        }
+      }
+
+      if (
+        !mod &&
+        !ev.alt &&
+        !ev.shift &&
+        !model.stashOpen &&
+        !model.permissionsOpen &&
+        !model.modelPickerOpen
+      ) {
+        if (
+          ev.key === "ArrowUp" &&
+          (model.prompt.trim().length === 0 || model.historyPosition !== null) &&
+          (props.promptHistory?.length ?? 0) > 0
+        ) {
+          return OAComposerMessage.SteppedHistory({ direction: "backward" })
+        }
+        if (ev.key === "ArrowDown" && model.historyPosition !== null) {
+          return OAComposerMessage.SteppedHistory({ direction: "forward" })
+        }
+      }
+
+      if (ev.key === "Enter" && !ev.shift) {
+        if (isEditingQueued) {
+          return OAComposerMessage.RequestedSubmit({
+            ...(mod ? { overrideAction: "steer" as const } : {})
+          })
+        }
+        if (running) {
+          const opposite: ComposerDispatchMode = dispatchMode === "queue" ? "steer" : "queue"
+          return OAComposerMessage.RequestedSubmit({
+            overrideAction: mod ? opposite : dispatchMode
+          })
+        }
+        return OAComposerMessage.RequestedSubmit({})
+      }
+
+      if (ev.key === "Escape") {
+        if (isEditingQueued) return OAComposerMessage.CancelledEditingQueued()
+        if (
+          model.modelPickerOpen ||
+          model.permissionsOpen ||
+          model.handoffMenuOpen ||
+          model.stashOpen
+        ) {
+          return OAComposerMessage.ClosedPopovers()
+        }
+        if (activeSuggestion !== null) {
+          return OAComposerMessage.DismissedPromptSuggestion({ key: suggestionsKey })
+        }
+        if (running) return OAComposerMessage.RequestedStop()
+      }
+      return undefined
+    }
+
+    const handlePortEvent = (ev: ComposerEditorEvent): typeof OAComposerMessage.Type => {
+      switch (ev._tag) {
+        case "DocChanged":
+          return OAComposerMessage.UpdatedPrompt({ value: ev.value })
+        case "SubmitRequested":
+          return OAComposerMessage.RequestedSubmit({
+            ...(ev.overrideAction !== undefined ? { overrideAction: ev.overrideAction } : {})
+          })
+        case "PasteFiles":
+          return OAComposerMessage.ChoseFiles({ files: [...ev.files] })
+        case "LargePaste":
+          return OAComposerMessage.HandledLargePaste({
+            text: ev.text,
+            bypassInline: ev.bypassInline
+          })
+        case "HiddenCharsStripped":
+          return OAComposerMessage.NoticedHiddenCharsStripped({ count: ev.count })
+        case "DraggingChanged":
+          return OAComposerMessage.ChangedDraggingImages({ dragging: ev.dragging })
+        case "ArmedInlinePasteBypass":
+          return OAComposerMessage.ArmedInlinePasteBypass()
+        case "TriggerNav":
+          if (ev.direction === "down") {
+            return OAComposerMessage.MovedMentionHighlight({
+              delta: 1,
+              count: popoverItems.length
+            })
+          }
+          if (ev.direction === "up") {
+            return OAComposerMessage.MovedMentionHighlight({
+              delta: -1,
+              count: popoverItems.length
+            })
+          }
+          if (ev.direction === "pick") {
+            return OAComposerMessage.PickedMentionIndex({ index: clampedMentionIdx })
+          }
+          return OAComposerMessage.DismissedMentionPopover({
+            ...(activeTrigger !== null ? { triggerFrom: activeTrigger.rangeStart } : {})
+          })
+        case "TriggerDismissed":
+          return OAComposerMessage.DismissedMentionPopover({ triggerFrom: ev.triggerFrom })
+        case "GhostAccept":
+          return OAComposerMessage.AcceptedPromptSuggestion({ text: ev.text })
+        case "GhostCycle":
+          return OAComposerMessage.CycledPromptSuggestion({ count: rawSuggestions.length })
+        case "GhostDismiss":
+          return OAComposerMessage.DismissedPromptSuggestion({ key: suggestionsKey })
+        case "HistoryStep":
+          return OAComposerMessage.SteppedHistory({ direction: ev.direction })
+        case "StashShortcut":
+          return OAComposerMessage.TriggeredStashShortcut()
+        case "EditLatestQueued": {
+          const latest = queuedTurns[queuedTurns.length - 1]
+          return latest
+            ? OAComposerMessage.StartedEditingQueued({ id: latest.id })
+            : OAComposerMessage.Noop()
+        }
+        case "EscapePressed":
+          if (isEditingQueued) return OAComposerMessage.CancelledEditingQueued()
+          if (
+            model.modelPickerOpen ||
+            model.permissionsOpen ||
+            model.handoffMenuOpen ||
+            model.stashOpen
+          ) {
+            return OAComposerMessage.ClosedPopovers()
+          }
+          if (activeSuggestion !== null) {
+            return OAComposerMessage.DismissedPromptSuggestion({ key: suggestionsKey })
+          }
+          if (running) return OAComposerMessage.RequestedStop()
+          return OAComposerMessage.Noop()
+        case "InlineChipRemoved":
+          return OAComposerMessage.RemovedChip({ id: ev.chipId })
+      }
+    }
 
     return h.div
       .class("oa-composer-shell")
       .attrs({
         "data-slot": "composer-shell",
+        "data-composer-engine": editorEngine,
+        "data-text-notch": props.compactNotch ? "true" : undefined,
         "data-testid": props.testId ?? "oa-composer"
       })
       .children(
-        // Queued follow-up turns bar (rendered only when queue is non-empty)
         queuedTurns.length > 0
           ? QueuedRunsBar(h, {
               key: "queued-runs-bar",
@@ -3066,8 +2337,8 @@ export const OAComposer = Html.component({
             })
           : null,
 
-        // ComposerSurface.Host
         h.div
+          .key("composer-host")
           .class("oa-composer-host")
           .attrs({
             "data-slot": "composer-host",
@@ -3083,1003 +2354,223 @@ export const OAComposer = Html.component({
                         text: ev.text,
                         bypassInline: ev.bypassInline
                       })
-                    : OAComposerMessage.ChangedDraggingImages({ dragging: ev.dragging })
+                    : ev._tag === "HiddenCharsStripped"
+                      ? OAComposerMessage.NoticedHiddenCharsStripped({ count: ev.count })
+                      : OAComposerMessage.ChangedDraggingImages({ dragging: ev.dragging })
               )
             )
           )
           .children(
-            // Fuzzy Mention (@file, #PR, @thread, @model) & Slash Command (/) Popover
             showMentionPopover && activeTrigger !== null
-              ? h.div
-                  .class("oa-mention-popover")
-                  .attrs({
-                    role: "listbox",
-                    "aria-label":
-                      activeTrigger.kind === "slash-command"
-                        ? "Slash commands"
-                        : activeTrigger.kind === "pull-request"
-                          ? "Pull requests"
-                          : "Mentions",
-                    "data-testid": "composer-mention-popover",
-                    "data-trigger-kind": activeTrigger.kind
-                  })
-                  .children(
-                    h.div.class("oa-mention-popover-header").children(
-                      h.span(
-                        activeTrigger.kind === "slash-command"
-                          ? "Commands"
-                          : activeTrigger.kind === "pull-request"
-                            ? "Pull requests (#PR)"
-                            : "Files, threads & models (@)"
-                      ),
-                      h.span("↑↓ navigate · Enter select · Esc close")
-                    ),
-                    ...popoverItems.map((item, idx) =>
-                      h.button
-                        .class("oa-mention-row")
-                        .key(item.id)
-                        .attrs({
-                          type: "button",
-                          role: "option",
-                          "aria-selected": idx === clampedMentionIdx ? "true" : "false",
-                          "data-highlighted": idx === clampedMentionIdx ? "true" : "false",
-                          "data-mention-kind": item.kind,
-                          "data-testid": "composer-mention-option"
-                        })
-                        .on("click", () => OAComposerMessage.PickedMentionIndex({ index: idx }))
-                        .children(
-                          h.span.class("oa-mention-row-main").children(
-                            Icon(h, {
-                              name: popoverItemIcon(item),
-                              size: 13,
-                              className: "shrink-0 opacity-75"
-                            }),
-                            h.span.class("oa-mention-row-label").children(item.label)
-                          ),
-                          h.span.class("oa-mention-row-detail").children(item.detail)
-                        )
-                    )
-                  )
+              ? renderMentionPopover(h, {
+                  handleKey,
+                  activeTrigger,
+                  items: popoverItems,
+                  highlightedIndex: clampedMentionIdx,
+                  onPick: (index) => OAComposerMessage.PickedMentionIndex({ index })
+                })
               : null,
 
-            // ComposerSurface.Main
             h.div
+              .key("composer-main")
               .class("oa-composer-main")
               .attrs({ "data-chat-composer-main-surface": "true" })
               .children(
-                h.div.class("oa-composer-surface").children(
-                  // Editing queued item banner
-                  isEditingQueued
-                    ? h.div
-                        .key("composer-editing-banner")
-                        .class("oa-composer-editing-banner")
-                        .attrs({ "data-testid": "composer-editing-queued-banner" })
-                        .children(
-                          h.span("Editing queued follow-up · Enter to save · ⌘Enter to send now · Esc to cancel"),
-                          h.div.class("flex items-center gap-1.5").children(
-                            h.button
-                              .class("oa-queued-action-btn")
-                              .attrs({
-                                type: "button",
-                                "data-testid": "composer-cancel-queued-edit-btn"
-                              })
-                              .on("click", () => OAComposerMessage.CancelledEditingQueued())
-                              .children("Cancel"),
-                            h.button
-                              .class("oa-queued-action-btn oa-queued-action-btn--primary")
-                              .attrs({
-                                type: "button",
-                                "data-testid": "composer-save-queued-edit-btn"
-                              })
-                              .on("click", () => OAComposerMessage.RequestedSubmit({}))
-                              .children("Save")
-                          )
-                        )
-                    : null,
+                h.div.key("composer-surface").class("oa-composer-surface").children(
+                  ...renderAttachmentsTray(h, {
+                    isEditingQueued,
+                    showVoiceBar,
+                    voiceState,
+                    voiceDuplexActive,
+                    voiceError,
+                    voicePartial,
+                    voiceBarHeights,
+                    chips: model.chips,
+                    fileAttachments: model.fileAttachments,
+                    processingDocuments: model.processingDocuments,
+                    pasteNotice: model.pasteNotice,
+                    contextChips: model.contextChips,
+                    attachments: model.attachments,
+                    processingImages: model.processingImages,
+                    attachmentError: model.attachmentError,
+                    isMultiModelMode,
+                    multiModels,
+                    showUrlIngestChip,
+                    detectedPasteableUrl,
+                    isIngestingDetectedUrl,
+                    onCancelEditQueued: () => OAComposerMessage.CancelledEditingQueued(),
+                    onSaveEditQueued: () => OAComposerMessage.RequestedSubmit({}),
+                    onStopVoice: () => OAComposerMessage.ClickedStopVoice(),
+                    onRemoveChip: (id) => OAComposerMessage.RemovedChip({ id }),
+                    onRemoveFileAttachment: (id) =>
+                      OAComposerMessage.RemovedFileAttachment({ id }),
+                    onDismissPasteNotice: () => OAComposerMessage.DismissedPasteNotice(),
+                    onRemoveContextChip: (id) => OAComposerMessage.RemovedContextChip({ id }),
+                    onRemoveAttachment: (id) => OAComposerMessage.RemovedAttachment({ id }),
+                    onDismissAttachmentError: () =>
+                      OAComposerMessage.DismissedAttachmentError(),
+                    onRemoveMultiModel: (key) => OAComposerMessage.RemovedMultiModel({ key }),
+                    onClearMultiModels: () => OAComposerMessage.ClearedMultiModels(),
+                    onIngestUrl: (url) => OAComposerMessage.ClickedIngestUrl({ url })
+                  }),
 
-                  // Live Voice / Dictation status & waveform bar
-                  showVoiceBar
-                    ? h.div
-                        .key("composer-voice-bar")
-                        .class("oa-composer-voice-bar")
-                        .attrs({
-                          role: "status",
-                          "aria-live": "polite",
-                          "data-testid": "composer-voice-bar",
-                          "data-voice-state": voiceState
-                        })
-                        .children(
-                          h.div.class("flex min-w-0 flex-1 items-center gap-2").children(
-                            voiceState !== "error"
-                              ? h.span
-                                  .class("oa-composer-voice-meter")
-                                  .attrs({ "aria-hidden": "true" })
-                                  .children(
-                                    ...voiceBarHeights.map((height) =>
-                                      h.span
-                                        .class("oa-composer-voice-meter-bar")
-                                        .style({ height })
-                                    )
-                                  )
-                              : Icon(h, { name: "alert-circle", size: 13 }),
-                            h.span
-                              .class("shrink-0 font-medium text-primary")
-                              .attrs({ "data-testid": "composer-voice-status" })
-                              .children(
-                                voiceError ?? formatVoiceStateLabel(voiceState, voiceDuplexActive)
-                              ),
-                            voicePartial.length > 0
-                              ? h.span
-                                  .class("truncate italic text-secondary")
-                                  .attrs({ "data-testid": "composer-voice-partial" })
-                                  .children(`“${voicePartial}”`)
-                              : null
-                          ),
-                          h.button
-                            .class("oa-composer-voice-stop")
+                  // Prompt editor (ProseMirror Mount on Desktop/Web; <textarea> adapter for Mobile/Bare)
+                  h.div
+                    .key("composer-editor-wrap")
+                    .class("oa-composer-editor-wrap")
+                    .attrs({
+                      "data-text-notch": props.compactNotch ? "true" : undefined
+                    })
+                    .children(
+                      activeSuggestion !== null
+                        ? h.div
+                            .key("composer-ghost-overlay")
+                            .class("oa-composer-ghost-overlay text-tertiary")
                             .attrs({
-                              type: "button",
-                              "aria-label": isSpeaking ? "Interrupt voice" : "Stop voice",
-                              "data-testid": "composer-voice-stop-btn"
+                              "aria-hidden": "true",
+                              "data-prompt-suggestion-ghost": "true",
+                              "data-testid": "oa-prompt-suggestion-ghost",
+                              "data-suggestion-index": String(activeSuggestionIndex),
+                              "data-suggestion-count": String(rawSuggestions.length)
                             })
-                            .on("click", () => OAComposerMessage.ClickedStopVoice())
-                            .children(
-                              Icon(h, { name: isSpeaking ? "volume-x" : "x", size: 11 }),
-                              h.span(isSpeaking ? "Interrupt" : "Stop")
-                            )
-                        )
-                    : null,
-
-                  // Unified inline context chips & file attachment strip
-                  hasChips || hasFileAttachments || model.processingDocuments
-                    ? h.div
-                        .key("composer-context-chip-strip")
-                        .class("oa-context-chip-strip")
-                        .attrs({ "data-testid": "oa-composer-context-chips" })
-                        .children(
-                          ...model.chips.map((chip) =>
-                            renderContextChip(h, {
-                              chip,
-                              removable: true,
-                              onRemove: (id) => OAComposerMessage.RemovedChip({ id })
-                            })
-                          ),
-                          ...model.fileAttachments.map((file) =>
-                            renderFileAttachmentChip(h, {
-                              file,
-                              removable: true,
-                              onRemove: (id) => OAComposerMessage.RemovedFileAttachment({ id })
-                            })
-                          ),
-                          model.processingDocuments
-                            ? h.span
-                                .class("oa-context-chip")
-                                .attrs({ role: "status" })
-                                .children(
-                                  Icon(h, {
-                                    name: "loader",
-                                    size: 12,
-                                    className: "animate-spin opacity-75"
-                                  }),
-                                  h.span.class("oa-context-chip-label").children("Extracting file…")
-                                )
-                            : null
-                        )
-                    : null,
-
-                  // Quiet large-paste notice
-                  model.pasteNotice !== null
-                    ? h.div
-                        .key("composer-paste-notice")
-                        .class("oa-composer-paste-notice")
-                        .attrs({ role: "status", "data-testid": "composer-paste-notice" })
-                        .children(
-                          h.span(model.pasteNotice),
-                          h.button
-                            .class("oa-composer-attach-error-dismiss")
-                            .attrs({ type: "button", "aria-label": "Dismiss paste notice" })
-                            .on("click", () => OAComposerMessage.DismissedPasteNotice())
-                            .children(Icon(h, { name: "x", size: 12 }))
-                        )
-                    : null,
-
-                  // Attached terminal selection ContextChips (strictly monochrome)
-                  hasContextChips
-                    ? h.div
-                        .key("composer-terminal-context-chips")
-                        .class("oa-composer-context-chips")
-                        .attrs({ "data-testid": "composer-context-chips" })
-                        .children(
-                          ...model.contextChips.map((chip) =>
-                            h.span
-                              .key(chip.id)
-                              .class("oa-composer-context-chip")
-                              .attrs({
-                                title: chip.text.slice(0, 240),
-                                "data-testid": `composer-context-chip-${chip.id}`
-                              })
-                              .children(
-                                Icon(h, { name: "terminal", size: 11, className: "shrink-0 opacity-80" }),
-                                h.span
-                                  .class("truncate max-w-52 font-mono text-2xs")
-                                  .children(formatTerminalContextChipLabel(chip)),
-                                h.button
-                                  .class("oa-composer-context-chip-remove")
-                                  .attrs({
-                                    type: "button",
-                                    "aria-label": `Remove ${formatTerminalContextChipLabel(chip)}`,
-                                    "data-testid": `composer-context-chip-remove-${chip.id}`
-                                  })
-                                  .on("click", () =>
-                                    OAComposerMessage.RemovedContextChip({ id: chip.id })
-                                  )
-                                  .children(Icon(h, { name: "x", size: 10 }))
-                              )
-                          )
-                        )
-                    : null,
-
-                  // Attached image thumbnail strip (visible only when images or status exist)
-                  hasAttachments || model.processingImages || model.attachmentError !== null
-                    ? h.div
-                        .key("composer-attachments")
-                        .class("oa-composer-attachments")
-                        .attrs({ "data-testid": "oa-composer-attachments" })
-                        .children(
-                          ...model.attachments.map((att) =>
-                            h.div
-                              .class("oa-composer-thumb")
-                              .attrs({ "data-testid": "oa-attachment-preview" })
-                              .children(
-                                h.img
-                                  .attrs({
-                                    src: attachmentPreviewUrl(att),
-                                    alt: att.name
-                                  })
-                                  .class("oa-composer-thumb-img"),
-                                h.button
-                                  .class("oa-composer-thumb-remove")
-                                  .attrs({
-                                    type: "button",
-                                    "aria-label": `Remove ${att.name}`,
-                                    title: `Remove ${att.name}`,
-                                    "data-testid": "oa-remove-attachment-btn"
-                                  })
-                                  .on("click", () =>
-                                    OAComposerMessage.RemovedAttachment({ id: att.id })
-                                  )
-                                  .children(Icon(h, { name: "x", size: 11 }))
-                              )
-                          ),
-                          model.processingImages
-                            ? h.div
-                                .class("oa-composer-thumb-loading")
-                                .attrs({ role: "status" })
-                                .children(
-                                  Icon(h, {
-                                    name: "loader",
-                                    size: 14,
-                                    className: "animate-spin text-tertiary"
-                                  })
-                                )
-                            : null,
-                          model.attachmentError !== null
-                            ? h.div
-                                .class("oa-composer-attach-error")
-                                .attrs({ role: "alert", "data-testid": "oa-attachment-error" })
-                                .children(
-                                  h.span(model.attachmentError),
-                                  h.button
-                                    .class("oa-composer-attach-error-dismiss")
-                                    .attrs({
-                                      type: "button",
-                                      "aria-label": "Dismiss image error"
-                                    })
-                                    .on("click", () =>
-                                      OAComposerMessage.DismissedAttachmentError()
-                                    )
-                                    .children(Icon(h, { name: "x", size: 12 }))
-                                )
-                            : null
-                        )
-                    : null,
-
-                  // Monochrome multi-model parallel run selection bar (only when >= 2 models picked)
-                  isMultiModelMode
-                    ? h.div
-                        .key("composer-multi-model-strip")
-                        .class("oa-multi-model-strip")
-                        .attrs({
-                          role: "region",
-                          "aria-label": "Parallel model comparison targets",
-                          "data-testid": "oa-multi-model-strip"
-                        })
-                        .children(
-                          h.span.class("oa-multi-model-label").children(`Compare (${multiModels.length})`),
-                          ...multiModels.map((target, idx) => {
-                            const key = modelTargetKey(
-                              target.model,
-                              target.providerAccountId,
-                              target.runtimeId
-                            )
-                            return h.span
-                              .key(key)
-                              .class("oa-multi-model-chip")
-                              .attrs({ "data-testid": `oa-multi-model-chip-${idx + 1}` })
-                              .children(
-                                h.span.class("truncate max-w-36").children(target.label),
-                                target.executionScope === "local_only"
-                                  ? h.span.class("text-[10px] text-tertiary").children("Local")
-                                  : null,
-                                h.button
-                                  .class("oa-multi-model-chip-remove")
-                                  .attrs({
-                                    type: "button",
-                                    "aria-label": `Remove ${target.label}`,
-                                    "data-testid": `oa-multi-model-remove-${idx + 1}`
-                                  })
-                                  .on("click", () => OAComposerMessage.RemovedMultiModel({ key }))
-                                  .children(Icon(h, { name: "x", size: 10 }))
-                              )
-                          }),
-                          h.button
-                            .class("oa-multi-model-clear")
-                            .attrs({
-                              type: "button",
-                              "data-testid": "oa-multi-model-clear-btn"
-                            })
-                            .on("click", () => OAComposerMessage.ClearedMultiModels())
-                            .children("Clear")
-                        )
-                    : null,
-
-                  // Quiet monochrome URL attach chip (only when draft contains an unattached public https:// URL)
-                  showUrlIngestChip && detectedPasteableUrl !== null
-                    ? h.div.key("composer-url-ingest-strip").class("oa-url-ingest-strip").children(
-                        h.button
-                          .class("oa-context-chip oa-url-ingest-chip")
-                          .attrs({
-                            type: "button",
-                            "data-testid": "oa-url-ingest-chip",
-                            "data-url": detectedPasteableUrl.url,
-                            "data-loading": isIngestingDetectedUrl ? "true" : undefined,
-                            title: `Fetch clean text and attach ${detectedPasteableUrl.url}`
+                            .children(activeSuggestion)
+                        : null,
+                      editorEngine === "textarea"
+                        ? renderTextareaEditor(h, {
+                            prompt: model.prompt,
+                            computedRows,
+                            placeholder,
+                            ariaLabel: props.ariaLabel ?? "Prompt input",
+                            testId: handleKey,
+                            autoFocus: Boolean(props.autoFocus),
+                            readOnly: submitting,
+                            onInput: (value) => OAComposerMessage.UpdatedPrompt({ value }),
+                            onKeyDown: handleSharedKeyDown,
+                            onPortEvent: handlePortEvent
                           })
-                          .prop("disabled", isIngestingDetectedUrl)
-                          .on("click", () =>
-                            OAComposerMessage.ClickedIngestUrl({ url: detectedPasteableUrl.url })
-                          )
-                          .children(
-                            Icon(h, {
-                              name: isIngestingDetectedUrl ? "loader" : "globe",
-                              size: 12,
-                              className: isIngestingDetectedUrl
-                                ? "shrink-0 animate-spin opacity-75"
-                                : "shrink-0 opacity-75"
-                            }),
-                            h.span.class("oa-context-chip-label").children(
-                              isIngestingDetectedUrl
-                                ? `Reading ${detectedPasteableUrl.displayPath}…`
-                                : detectedPasteableUrl.label
-                            )
-                          )
-                      )
-                    : null,
-
-                  // Prompt editor (with quiet monochrome ghost-text prediction overlay when empty)
-                  h.div.key("composer-editor-wrap").class("oa-composer-editor-wrap").children(
-                    activeSuggestion !== null
-                      ? h.div
-                          .key("composer-ghost-overlay")
-                          .class("oa-composer-ghost-overlay text-tertiary")
-                          .attrs({
-                            "aria-hidden": "true",
-                            "data-testid": "oa-prompt-suggestion-ghost",
-                            "data-suggestion-index": String(activeSuggestionIndex),
-                            "data-suggestion-count": String(rawSuggestions.length)
+                        : renderProseMirrorEditor(h, {
+                            prompt: model.prompt,
+                            promptSyncVersion: model.promptSyncVersion,
+                            placeholder,
+                            ariaLabel: props.ariaLabel ?? "Prompt input",
+                            testId: handleKey,
+                            autoFocus: Boolean(props.autoFocus),
+                            readOnly: submitting,
+                            running,
+                            dispatchMode,
+                            isEditingQueued,
+                            mentionPopoverOpen: showMentionPopover,
+                            hasPromptHistory: (props.promptHistory?.length ?? 0) > 0,
+                            historyActive: model.historyPosition !== null,
+                            activeGhostSuggestion: activeSuggestion,
+                            ghostSuggestionCount: rawSuggestions.length,
+                            isDictating,
+                            voicePartial,
+                            onFallbackInput: (value) =>
+                              OAComposerMessage.UpdatedPrompt({ value }),
+                            onFallbackKeyDown: handleSharedKeyDown,
+                            onPortEvent: handlePortEvent
                           })
-                          .children(activeSuggestion)
-                      : null,
-                    h.textarea
-                      .key("composer-textarea")
-                      .class("oa-composer-textarea")
-                      .attrs({
-                        rows: String(computedRows),
-                        placeholder,
-                        "aria-label": props.ariaLabel ?? "Prompt input",
-                        "data-testid": props.textareaTestId ?? "oa-composer-textarea",
-                        "data-autosize-sig": autosizeValueSignature(model.prompt),
-                        "data-autosize-min-rows": "1",
-                        "data-autosize-max-rows": "8",
-                        autofocus: props.autoFocus ? "" : undefined
-                      })
-                      .value(model.prompt)
-                      .onMount(AttachAutoResizeTextarea())
-                      .on("input", ({ value }) => OAComposerMessage.UpdatedPrompt({ value }))
-                      .on(
-                        "keydown",
-                        (ev) => {
-                          if (ev.composing) return undefined
-                          const mod = ev.meta || ev.ctrl
-
-                          // Ghost-text prompt suggestion shortcuts: Tab accepts, Alt+] cycles, Esc dismisses
-                          if (activeSuggestion !== null && !showMentionPopover) {
-                            if (!mod && !ev.alt && !ev.shift && ev.key === "Tab") {
-                              return OAComposerMessage.AcceptedPromptSuggestion({
-                                text: activeSuggestion
-                              })
-                            }
-                            if (
-                              ev.alt &&
-                              !mod &&
-                              rawSuggestions.length > 1 &&
-                              (ev.key === "]" || ev.key === "\u2018")
-                            ) {
-                              return OAComposerMessage.CycledPromptSuggestion({
-                                count: rawSuggestions.length
-                              })
-                            }
-                          }
-
-                          // mod+Shift+V arms inline paste bypass for large text
-                          if (mod && ev.shift && ev.key.toLowerCase() === "v") {
-                            return OAComposerMessage.ArmedInlinePasteBypass()
-                          }
-
-                          // mod+S: Prompt Stash (stash current draft or restore latest in empty composer)
-                          if (mod && !ev.alt && !ev.shift && ev.key.toLowerCase() === "s") {
-                            return OAComposerMessage.TriggeredStashShortcut()
-                          }
-
-                          // Alt+ArrowUp: edit most-recently-queued item without clobbering current draft
-                          if (ev.alt && !mod && ev.key === "ArrowUp" && queuedTurns.length > 0) {
-                            const latestQueued = queuedTurns[queuedTurns.length - 1]
-                            if (latestQueued) {
-                              return OAComposerMessage.StartedEditingQueued({ id: latestQueued.id })
-                            }
-                          }
-
-                          // Mention / slash popover keyboard navigation
-                          if (showMentionPopover) {
-                            if (ev.key === "ArrowDown") {
-                              return OAComposerMessage.MovedMentionHighlight({
-                                delta: 1,
-                                count: popoverItems.length
-                              })
-                            }
-                            if (ev.key === "ArrowUp") {
-                              return OAComposerMessage.MovedMentionHighlight({
-                                delta: -1,
-                                count: popoverItems.length
-                              })
-                            }
-                            if ((ev.key === "Enter" && !ev.shift) || ev.key === "Tab") {
-                              return OAComposerMessage.PickedMentionIndex({
-                                index: clampedMentionIdx
-                              })
-                            }
-                            if (ev.key === "Escape") {
-                              return OAComposerMessage.DismissedMentionPopover()
-                            }
-                          }
-
-                          // Empty-composer ArrowUp / ArrowDown prompt history recall
-                          if (
-                            !mod &&
-                            !ev.alt &&
-                            !ev.shift &&
-                            !model.stashOpen &&
-                            !model.permissionsOpen &&
-                            !model.modelPickerOpen
-                          ) {
-                            if (
-                              ev.key === "ArrowUp" &&
-                              (model.prompt.trim().length === 0 || model.historyPosition !== null) &&
-                              (props.promptHistory?.length ?? 0) > 0
-                            ) {
-                              return OAComposerMessage.SteppedHistory({ direction: "backward" })
-                            }
-                            if (ev.key === "ArrowDown" && model.historyPosition !== null) {
-                              return OAComposerMessage.SteppedHistory({ direction: "forward" })
-                            }
-                          }
-
-                          // Submit: Enter performs default action; mod+Enter performs opposite action while running
-                          if (ev.key === "Enter" && !ev.shift) {
-                            if (isEditingQueued) {
-                              return OAComposerMessage.RequestedSubmit({
-                                ...(mod ? { overrideAction: "steer" as const } : {})
-                              })
-                            }
-                            if (running) {
-                              const opposite: ComposerDispatchMode =
-                                dispatchMode === "queue" ? "steer" : "queue"
-                              return OAComposerMessage.RequestedSubmit({
-                                overrideAction: mod ? opposite : dispatchMode
-                              })
-                            }
-                            return OAComposerMessage.RequestedSubmit({})
-                          }
-
-                          if (ev.key === "Escape") {
-                            if (isEditingQueued) {
-                              return OAComposerMessage.CancelledEditingQueued()
-                            }
-                            if (
-                              model.modelPickerOpen ||
-                              model.permissionsOpen ||
-                              model.handoffMenuOpen ||
-                              model.stashOpen
-                            ) {
-                              return OAComposerMessage.ClosedPopovers()
-                            }
-                            if (activeSuggestion !== null) {
-                              return OAComposerMessage.DismissedPromptSuggestion({
-                                key: suggestionsKey
-                              })
-                            }
-                            if (running) {
-                              return OAComposerMessage.RequestedStop()
-                            }
-                          }
-                          return undefined
-                        },
-                        { preventDefault: true }
-                      )
-                  ),
-
-                  // Inside composer footer: ultra-clean [Attach] + [Model & Effort] on left, [Mic] [Live Voice] [Send] on right
-                  h.div.key("composer-footer").class("oa-composer-footer").children(
-                    h.div.class("oa-composer-footer-left").children(
-                      h.label
-                        .class("oa-composer-attach-btn")
-                        .attrs({
-                          "data-disabled": submitting || atAttachmentLimit ? "true" : undefined,
-                          title: atAttachmentLimit
-                            ? "Attachment limit reached"
-                            : "Attach images, documents, or code files",
-                          "data-testid": "oa-attach-image-btn"
-                        })
-                        .children(
-                          h.span.class("oa-composer-file-input").children("Attach image"),
-                          Icon(h, { name: "paperclip", size: 15 }),
-                          h.input
-                            .class("oa-composer-file-input")
-                            .attrs({
-                              type: "file",
-                              accept: COMPOSER_FILE_ACCEPT_ATTR,
-                              multiple: "",
-                              "aria-label": "Attach image",
-                              "data-testid": "oa-attach-image-input"
-                            })
-                            .prop("disabled", submitting || atAttachmentLimit)
-                            .value("")
-                            .on("change", ({ files }) => OAComposerMessage.ChoseFiles({ files }))
-                        ),
-
-                      // Unified Model & Effort trigger (spacious — never crowds or truncates)
-                      h.button
-                        .class("oa-composer-control")
-                        .attrs({
-                          type: "button",
-                          "data-size": size,
-                          "data-shrinkable": "true",
-                          "data-popup-open": model.modelPickerOpen ? "true" : "false",
-                          "aria-haspopup": "dialog",
-                          "aria-expanded": model.modelPickerOpen ? "true" : "false",
-                          "aria-label": `Model: ${activeModelOption.label}, effort: ${activeEffortMeta.label}`,
-                          title: `${activeModelOption.provider} · ${activeModelOption.label}${activeModelOption.supportsEffort !== false ? ` · ${activeEffortMeta.label} effort` : ""}${activeModelOption.executionScope === "local_only" ? " · Local" : ""}`,
-                          "data-testid": "oa-model-picker-trigger"
-                        })
-                        .on("click", () => OAComposerMessage.ToggledModelPicker())
-                        .children(
-                          Icon(h, {
-                            name: activeModelOption.providerIcon,
-                            size: size === "xs" ? 13 : 14,
-                            className: "shrink-0 opacity-80"
-                          }),
-                          h.span
-                            .class("truncate max-w-52 text-primary/90")
-                            .attrs({ "data-testid": "oa-model-picker-label" })
-                            .children(modelTriggerLabel),
-                          ENABLE_WEB_EXTENDED_WORKSPACE_UI &&
-                          !isMultiModelMode &&
-                          activeModelOption.supportsEffort !== false
-                            ? h.span
-                                .class("inline-flex shrink-0 items-center gap-1 text-tertiary")
-                                .attrs({ "data-testid": "oa-model-picker-effort-badge" })
-                                .children(
-                                  renderEffortGlyph(h, activeEffortMeta.bars),
-                                  h.span
-                                    .class("oa-effort-trigger-text text-[11px]")
-                                    .children(activeEffortMeta.label)
-                                )
-                            : null,
-                          Icon(h, { name: "chevron-down", size: 11, className: "shrink-0 opacity-55" })
-                        )
                     ),
 
-                    // Unified Model & Effort Popover (opened via trigger button OR `/model` slash command)
-                    model.modelPickerOpen
-                      ? renderModelEffortPopover(h, {
-                          visibleModels,
-                          activeOption: activeModelOption,
-                          activeEffort,
-                          activeRuntimeMode: resolvedMode,
-                          allowMultiModel,
-                          selectedModels: model.selectedModels,
-                          search: model.modelSearch,
-                          highlightedIndex: model.highlightedModelIndex,
-                          onSearch: (value) => OAComposerMessage.UpdatedModelSearch({ value }),
-                          onMoveHighlight: (delta, count) =>
-                            OAComposerMessage.MovedModelHighlight({ delta, count }),
-                          onSelectModel: (opt) =>
-                            OAComposerMessage.SelectedModel({
-                              id: opt.id,
-                              ...(opt.providerAccountId !== undefined
-                                ? { providerAccountId: opt.providerAccountId }
-                                : {}),
-                              ...(opt.harness !== undefined ? { harness: opt.harness } : {}),
-                              ...(opt.runtimeId !== undefined ? { runtimeId: opt.runtimeId } : {}),
-                              ...(opt.runtimeKind !== undefined
-                                ? { runtimeKind: opt.runtimeKind }
-                                : {}),
-                              ...(opt.runtimeLabel !== undefined
-                                ? { runtimeLabel: opt.runtimeLabel }
-                                : {})
-                            }),
-                          onToggleMultiModel: (opt) =>
-                            OAComposerMessage.ToggledMultiModel({
-                              target: optionToModelTarget(opt)
-                            }),
-                          onClearMultiModels: () => OAComposerMessage.ClearedMultiModels(),
-                          onSelectEffort: (effort) => OAComposerMessage.SelectedEffort({ effort }),
-                          onSelectRuntimeMode: (mode) =>
-                            OAComposerMessage.SelectedRuntimeMode({ mode }),
-                          onClose: () => OAComposerMessage.ClosedPopovers()
-                        })
-                      : null,
-
-                    // Prompt Stash Drawer
-                    model.stashOpen
-                      ? renderComposerStashMenu(h, {
-                          entries: model.stashEntries,
-                          onRestore: (id) => OAComposerMessage.RestoredStashEntry({ id }),
-                          onDelete: (id) => OAComposerMessage.DeletedStashEntry({ id }),
-                          onClose: () => OAComposerMessage.ClosedPopovers()
-                        })
-                      : null,
-
-                    // Right: Stash badge (only when stashed entries exist) + Mic + Live Voice + Queue/Steer + Stop/Send
-                    h.div.class("oa-composer-footer-right").children(
-                      model.stashEntries.length > 0
-                        ? h.button
-                            .class("oa-composer-control")
-                            .attrs({
-                              type: "button",
-                              "data-size": "xs",
-                              "data-popup-open": model.stashOpen ? "true" : "false",
-                              "aria-label": `Stashed prompts (${model.stashEntries.length})`,
-                              title: `Stashed prompts (${model.stashEntries.length}) · ⌘S`,
-                              "data-testid": "composer-stash-trigger"
-                            })
-                            .on("click", () => OAComposerMessage.ToggledStashMenu())
-                            .children(
-                              Icon(h, { name: "bookmark", size: 13 }),
-                              h.span(String(model.stashEntries.length))
-                            )
-                        : null,
-                      ENABLE_WEB_EXTENDED_WORKSPACE_UI
-                        ? h.button
-                            .class("oa-composer-voice-btn")
-                            .attrs({
-                              type: "button",
-                              "data-active": isDictating ? "true" : undefined,
-                              "data-state": isDictating ? "dictating" : undefined,
-                              "aria-pressed": isDictating ? "true" : "false",
-                              "aria-label": isDictating ? "Stop voice dictation" : "Voice dictation",
-                              title: isDictating ? "Stop dictation (⌥Space)" : "Voice dictation (⌥Space)",
-                              "data-testid": "composer-mic-btn"
-                            })
-                            .on("click", () => OAComposerMessage.ClickedDictation())
-                            .children(Icon(h, { name: isDictating ? "mic-off" : "mic", size: 15 }))
-                        : null,
-                      ENABLE_WEB_EXTENDED_WORKSPACE_UI
-                        ? h.button
-                            .class("oa-composer-voice-btn")
-                            .attrs({
-                              type: "button",
-                              "data-active": voiceDuplexActive ? "true" : undefined,
-                              "data-state": voiceDuplexActive
-                                ? voiceState === "speaking"
-                                  ? "speaking"
-                                  : "listening"
-                                : undefined,
-                              "aria-pressed": voiceDuplexActive ? "true" : "false",
-                              "aria-label": voiceDuplexActive
-                                ? "End Live Voice conversation"
-                                : "Start Live Voice conversation",
-                              title: voiceDuplexActive
-                                ? "End Live Voice duplex (⌥⇧Space)"
-                                : "Live Voice duplex (⌥⇧Space)",
-                              "data-testid": "composer-live-voice-btn"
-                            })
-                            .on("click", () => OAComposerMessage.ClickedLiveVoice())
-                            .children(Icon(h, { name: "radio", size: 15 }))
-                        : null,
-                      // While running with a draft (and not editing a queued item): show both Queue and Steer
-                      running && hasDraft && !isEditingQueued
-                        ? h.div.class("flex items-center gap-1.5").children(
-                            h.button
-                              .class(
-                                dispatchMode === "queue"
-                                  ? "oa-composer-steer-btn"
-                                  : "oa-composer-queue-btn"
-                              )
-                              .attrs({
-                                type: "button",
-                                "aria-label": "Queue",
-                                title:
-                                  dispatchMode === "queue"
-                                    ? "Queue follow-up (Enter)"
-                                    : "Queue follow-up (⌘Enter)",
-                                "data-testid": "composer-queue",
-                                "data-default": dispatchMode === "queue" ? "true" : "false"
-                              })
-                              .prop("disabled", submitting || isProcessing)
-                              .on("click", () =>
-                                OAComposerMessage.RequestedSubmit({ overrideAction: "queue" })
-                              )
-                              .children(
-                                Icon(h, { name: "corner-down-left", size: 12 }),
-                                h.span("Queue")
-                              ),
-                            h.button
-                              .class(
-                                dispatchMode === "steer"
-                                  ? "oa-composer-steer-btn"
-                                  : "oa-composer-queue-btn"
-                              )
-                              .attrs({
-                                type: "button",
-                                "aria-label": "Steer",
-                                title:
-                                  dispatchMode === "steer"
-                                    ? "Steer active turn immediately (Enter)"
-                                    : "Steer active turn immediately (⌘Enter)",
-                                "data-testid": "composer-steer",
-                                "data-default": dispatchMode === "steer" ? "true" : "false"
-                              })
-                              .prop("disabled", submitting || isProcessing)
-                              .on("click", () =>
-                                OAComposerMessage.RequestedSubmit({ overrideAction: "steer" })
-                              )
-                              .children(
-                                Icon(h, { name: "arrow-up", size: 12 }),
-                                h.span("Steer")
-                              )
-                          )
-                        : null,
-                      running
-                        ? h.button
-                            .class("oa-composer-send-btn")
-                            .attrs({
-                              type: "button",
-                              "data-running": "true",
-                              "aria-label": props.stopAriaLabel ?? "Stop run",
-                              title: "Stop turn (Esc)",
-                              "data-testid": props.stopTestId ?? "oa-stop-btn"
-                            })
-                            .on("click", () => OAComposerMessage.RequestedStop())
-                            .children(
-                              h.span
-                                .class("oa-composer-stop-square")
-                                .attrs({ "aria-hidden": "true" })
-                            )
-                        : h.button
-                            .class("oa-composer-send-btn")
-                            .attrs({
-                              type: "button",
-                              "data-active": canSend ? "true" : "false",
-                              "aria-label": props.sendAriaLabel ?? "Send message",
-                              title: isEditingQueued
-                                ? "Save queued edit (Enter)"
-                                : `Send (${defaultRunningActionLabel} while running)`,
-                              "data-testid": props.sendTestId ?? "oa-send-btn"
-                            })
-                            .prop("disabled", !canSend)
-                            .on("click", () => OAComposerMessage.RequestedSubmit({}))
-                            .children(Icon(h, { name: "arrow-up", size: 15 }))
-                    )
-                  )
+                  renderComposerFooter(h, {
+                    size,
+                    submitting,
+                    isProcessing,
+                    atAttachmentLimit,
+                    running,
+                    hasDraft,
+                    canSend,
+                    isEditingQueued,
+                    dispatchMode,
+                    defaultRunningActionLabel,
+                    activeModelOption,
+                    activeEffort,
+                    activeEffortMeta,
+                    resolvedMode,
+                    modelTriggerLabel,
+                    isMultiModelMode,
+                    allowMultiModel,
+                    selectedModels: model.selectedModels,
+                    visibleModels,
+                    modelPickerOpen: model.modelPickerOpen,
+                    modelSearch: model.modelSearch,
+                    highlightedModelIndex: model.highlightedModelIndex,
+                    stashOpen: model.stashOpen,
+                    stashEntries: model.stashEntries,
+                    voiceState,
+                    voiceDuplexActive,
+                    sendAriaLabel: props.sendAriaLabel,
+                    stopAriaLabel: props.stopAriaLabel,
+                    sendTestId: props.sendTestId,
+                    stopTestId: props.stopTestId,
+                    onChoseFiles: (files) => OAComposerMessage.ChoseFiles({ files: [...files] }),
+                    onToggleModelPicker: () => OAComposerMessage.ToggledModelPicker(),
+                    onModelSearch: (value) => OAComposerMessage.UpdatedModelSearch({ value }),
+                    onMoveModelHighlight: (delta, count) =>
+                      OAComposerMessage.MovedModelHighlight({ delta, count }),
+                    onSelectModel: (opt) =>
+                      OAComposerMessage.SelectedModel({
+                        id: opt.id,
+                        ...(opt.providerAccountId !== undefined
+                          ? { providerAccountId: opt.providerAccountId }
+                          : {}),
+                        ...(opt.harness !== undefined ? { harness: opt.harness } : {}),
+                        ...(opt.runtimeId !== undefined ? { runtimeId: opt.runtimeId } : {}),
+                        ...(opt.runtimeKind !== undefined ? { runtimeKind: opt.runtimeKind } : {}),
+                        ...(opt.runtimeLabel !== undefined
+                          ? { runtimeLabel: opt.runtimeLabel }
+                          : {})
+                      }),
+                    onToggleMultiModel: (opt) =>
+                      OAComposerMessage.ToggledMultiModel({ target: optionToModelTarget(opt) }),
+                    onClearMultiModels: () => OAComposerMessage.ClearedMultiModels(),
+                    onSelectEffort: (effort) => OAComposerMessage.SelectedEffort({ effort }),
+                    onSelectRuntimeMode: (mode) =>
+                      OAComposerMessage.SelectedRuntimeMode({ mode }),
+                    onClosePopovers: () => OAComposerMessage.ClosedPopovers(),
+                    onToggleStashMenu: () => OAComposerMessage.ToggledStashMenu(),
+                    onRestoreStash: (id) => OAComposerMessage.RestoredStashEntry({ id }),
+                    onDeleteStash: (id) => OAComposerMessage.DeletedStashEntry({ id }),
+                    onClickDictation: () => OAComposerMessage.ClickedDictation(),
+                    onClickLiveVoice: () => OAComposerMessage.ClickedLiveVoice(),
+                    onSubmit: (overrideAction) =>
+                      OAComposerMessage.RequestedSubmit({
+                        ...(overrideAction !== undefined ? { overrideAction } : {})
+                      }),
+                    onStop: () => OAComposerMessage.RequestedStop()
+                  })
                 )
               )
           ),
 
-        // Quiet monochrome sub-bar outside and directly below the composer card:
-        // Environment / Repo / Branch + Cloud↔Local Target on left, Permissions on right.
-        h.div
-          .class("oa-composer-subbar")
-              .attrs({
-                "data-slot": "composer-subbar",
-                "data-testid": "oa-composer-subbar"
-              })
-              .children(
-                // Cloud ↔ Local Target Handoff Popover anchored above the sub-bar
-                props.allowTargetHandoff && model.handoffMenuOpen
-                  ? h.div
-                      .class("oa-composer-popover oa-handoff-popover")
-                      .attrs({
-                        role: "menu",
-                        "aria-label": "Hand off execution target",
-                        "data-testid": "oa-handoff-target-popover"
-                      })
-                      .children(
-                        h.div.class("px-2.5 pb-1.5 pt-2 text-[11px] font-medium text-secondary").children(
-                          "Move thread & git branch"
-                        ),
-                        h.button
-                          .class("oa-composer-model-row")
-                          .attrs({
-                            type: "button",
-                            role: "menuitemradio",
-                            "aria-checked": props.executionTarget !== "desktop" ? "true" : "false",
-                            "data-selected": props.executionTarget !== "desktop" ? "true" : "false",
-                            "data-testid": "oa-handoff-option-cloud"
-                          })
-                          .on("click", () =>
-                            OAComposerMessage.PickedHandoffTarget({ target: "cloud" })
-                          )
-                          .children(
-                            h.span.class("inline-flex min-w-0 flex-1 items-center gap-2").children(
-                              Icon(h, { name: "cloud", size: 13, className: "shrink-0 opacity-75" }),
-                              h.span.class("truncate font-medium").children("Cloud Sandbox")
-                            ),
-                            props.executionTarget !== "desktop"
-                              ? Icon(h, { name: "check", size: 12 })
-                              : null
-                          ),
-                        ...(onlineDesktopHosts.length > 0
-                          ? onlineDesktopHosts.map((host) => {
-                              const isCurrent =
-                                props.executionTarget === "desktop" &&
-                                props.desktopHostId === host.id
-                              return h.button
-                                .key(host.id)
-                                .class("oa-composer-model-row")
-                                .attrs({
-                                  type: "button",
-                                  role: "menuitemradio",
-                                  "aria-checked": isCurrent ? "true" : "false",
-                                  "data-selected": isCurrent ? "true" : "false",
-                                  "data-testid": `oa-handoff-option-desktop-${host.id}`
-                                })
-                                .on("click", () =>
-                                  OAComposerMessage.PickedHandoffTarget({
-                                    target: "desktop",
-                                    desktopHostId: host.id
-                                  })
-                                )
-                                .children(
-                                  h.span.class("inline-flex min-w-0 flex-1 items-center gap-2").children(
-                                    Icon(h, { name: "laptop", size: 13, className: "shrink-0 opacity-75" }),
-                                    h.span.class("truncate font-medium").children(host.label)
-                                  ),
-                                  isCurrent ? Icon(h, { name: "check", size: 12 }) : null
-                                )
-                            })
-                          : [
-                              h.div
-                                .class("px-2.5 py-2 text-[11px] text-tertiary")
-                                .attrs({ "data-testid": "oa-handoff-no-desktop" })
-                                .children("No desktop workstation online")
-                            ])
-                      )
-                  : null,
-
-                // Permissions + Dispatch Mode Popover anchored right above the sub-bar
-                model.permissionsOpen
-                  ? h.div
-                      .class("oa-composer-popover oa-permissions-popover-right")
-                      .attrs({
-                        role: "menu",
-                        "aria-label": "Permissions menu",
-                        "data-testid": "oa-permissions-popover"
-                      })
-                      .children(
-                        renderPermissionsSection(
-                          h,
-                          resolvedMode,
-                          model.previewMode,
-                          dispatchMode,
-                          (mode) => OAComposerMessage.SelectedRuntimeMode({ mode }),
-                          (mode) => OAComposerMessage.HoveredRuntimeMode({ mode }),
-                          (mode) => OAComposerMessage.SelectedDispatchMode({ mode })
-                        )
-                      )
-                  : null,
-
-                h.div.class("oa-composer-subbar-left").children(
-                  h.button
-                    .class("oa-composer-subbar-btn")
-                    .attrs({
-                      type: "button",
-                      title: "Configure sandbox environment & repositories",
-                      "data-testid": props.envTestId ?? "oa-context-env-btn"
-                    })
-                    .on("click", () => OAComposerMessage.ClickedEnvironments())
-                    .children(
-                      Icon(h, {
-                        name: "cloud",
-                        size: 12,
-                        className: "shrink-0 opacity-70"
-                      }),
-                      h.span
-                        .class("truncate max-w-48")
-                        .children(props.environmentLabel ?? "Local workspace"),
-                      props.branchLabel
-                        ? h.span
-                            .class(
-                              "oa-composer-branch inline-flex shrink-0 items-center gap-1 truncate font-mono text-[11px] text-tertiary"
-                            )
-                            .children(
-                              Icon(h, { name: "git-branch", size: 11 }),
-                              h.span(props.branchLabel)
-                            )
-                        : null
-                    ),
-
-                  props.allowTargetHandoff
-                    ? h.span.class("oa-composer-subbar-dot").attrs({ "aria-hidden": "true" }).children("·")
-                    : null,
-
-                  props.allowTargetHandoff
-                    ? h.button
-                        .class("oa-composer-subbar-btn")
-                        .attrs({
-                          type: "button",
-                          "data-popup-open": model.handoffMenuOpen ? "true" : "false",
-                          "aria-haspopup": "menu",
-                          "aria-expanded": model.handoffMenuOpen ? "true" : "false",
-                          title: "Hand off thread between Cloud Sandbox and Desktop workstation",
-                          "data-testid": "oa-handoff-target-trigger"
-                        })
-                        .on("click", () => OAComposerMessage.ToggledHandoffMenu())
-                        .children(
-                          Icon(h, {
-                            name: props.executionTarget === "desktop" ? "laptop" : "cloud",
-                            size: 12,
-                            className: "shrink-0 opacity-70"
-                          }),
-                          h.span.class("truncate max-w-36").children(activeTargetLabel),
-                          Icon(h, { name: "chevron-down", size: 10, className: "shrink-0 opacity-55" })
-                        )
-                    : null
-                ),
-
-                h.div.class("oa-composer-subbar-right").children(
-                  h.button
-                    .class("oa-composer-subbar-btn")
-                    .attrs({
-                      type: "button",
-                      "data-popup-open": model.permissionsOpen ? "true" : "false",
-                      "aria-haspopup": "menu",
-                      "aria-expanded": model.permissionsOpen ? "true" : "false",
-                      title: "Permissions & running dispatch mode",
-                      "data-testid": "oa-permissions-trigger"
-                    })
-                    .on("click", () => OAComposerMessage.ToggledPermissions())
-                    .children(
-                      Icon(h, {
-                        name: activeMode.icon,
-                        size: 12,
-                        className: "shrink-0 opacity-75"
-                      }),
-                      h.span.class("truncate").children(activeMode.label),
-                      Icon(h, { name: "chevron-down", size: 10, className: "shrink-0 opacity-55" })
-                    )
-                )
-              )
+        renderComposerSubbar(h, {
+          environmentLabel: props.environmentLabel,
+          branchLabel: props.branchLabel,
+          envTestId: props.envTestId,
+          allowTargetHandoff: Boolean(props.allowTargetHandoff),
+          executionTarget: props.executionTarget,
+          desktopHostId: props.desktopHostId,
+          activeTargetLabel,
+          onlineDesktopHosts,
+          handoffMenuOpen: model.handoffMenuOpen,
+          permissionsOpen: model.permissionsOpen,
+          resolvedMode,
+          activeMode,
+          previewMode: model.previewMode,
+          dispatchMode,
+          onClickEnvironments: () => OAComposerMessage.ClickedEnvironments(),
+          onToggleHandoffMenu: () => OAComposerMessage.ToggledHandoffMenu(),
+          onPickHandoffTarget: (target, desktopHostId) =>
+            OAComposerMessage.PickedHandoffTarget({
+              target,
+              ...(desktopHostId !== undefined ? { desktopHostId } : {})
+            }),
+          onTogglePermissions: () => OAComposerMessage.ToggledPermissions(),
+          onSelectRuntimeMode: (mode) => OAComposerMessage.SelectedRuntimeMode({ mode }),
+          onHoverRuntimeMode: (mode) => OAComposerMessage.HoveredRuntimeMode({ mode }),
+          onSelectDispatchMode: (mode) => OAComposerMessage.SelectedDispatchMode({ mode })
+        })
       )
   }
 })

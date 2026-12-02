@@ -10,6 +10,7 @@ import {
   Switch,
   OAComposer,
   OAControlSize,
+  OAEditorEngine,
   OAEffortLevel,
   OARuntimeMode,
   ThemeToggle,
@@ -35,6 +36,8 @@ const SubmittedEntry = Schema.Struct({
 
 const UiComposerPageModel = Schema.Struct({
   controlSize: OAControlSize,
+  editorEngine: OAEditorEngine,
+  compactNotch: Schema.Boolean,
   showContextStrip: Schema.Boolean,
   running: Schema.Boolean,
   submissions: Schema.Array(SubmittedEntry)
@@ -43,6 +46,8 @@ const UiComposerPageModel = Schema.Struct({
 const UiComposerPageMessage = UiSchema.TaggedEnum({
   ClickedToggleTheme: {},
   ToggledControlSize: {},
+  ToggledEditorEngine: {},
+  ToggledCompactNotch: { checked: Schema.Boolean },
   ToggledContextStrip: { checked: Schema.Boolean },
   ToggledRunning: { checked: Schema.Boolean },
   ComposerSubmitted: {
@@ -55,6 +60,17 @@ const UiComposerPageMessage = UiSchema.TaggedEnum({
   ClearedLog: {}
 })
 
+const DEMO_MENTION_FILES = [
+  { path: "web/src/ui/ai/OAComposer.ts", name: "OAComposer.ts", kind: "file" as const, size: 32000 },
+  { path: "web/src/shared/composer.ts", name: "composer.ts", kind: "file" as const, size: 28000 },
+  { path: "web/src/styles/oa-composer.css", name: "oa-composer.css", kind: "file" as const, size: 42000 }
+]
+
+const DEMO_PROMPT_SUGGESTIONS = [
+  "Refactor OAComposer to use headless ProseMirror in effect/ui",
+  "Audit paste security and atomic inline chip two-stage Backspace"
+]
+
 export const UiComposerPage = Html.component({
   name: "UiComposerPage",
   props: UiComposerPageProps,
@@ -65,6 +81,8 @@ export const UiComposerPage = Html.component({
 }).make({
   init: () => ({
     controlSize: "sm" as const,
+    editorEngine: "prosemirror" as const,
+    compactNotch: false,
     showContextStrip: true,
     running: false,
     submissions: []
@@ -73,6 +91,11 @@ export const UiComposerPage = Html.component({
     ClickedToggleTheme: ($) => $.emit(UiComposerPageEvents.RequestedToggleTheme()),
     ToggledControlSize: ($) =>
       $.evolve({ controlSize: $.model.controlSize === "sm" ? "xs" : "sm" }),
+    ToggledEditorEngine: ($) =>
+      $.evolve({
+        editorEngine: $.model.editorEngine === "prosemirror" ? "textarea" : "prosemirror"
+      }),
+    ToggledCompactNotch: ($, { checked }) => $.evolve({ compactNotch: checked }),
     ToggledContextStrip: ($, { checked }) => $.evolve({ showContextStrip: checked }),
     ToggledRunning: ($, { checked }) => $.evolve({ running: checked }),
     ComposerSubmitted: ($, payload) =>
@@ -133,6 +156,12 @@ export const UiComposerPage = Html.component({
             ),
             h.div.class("flex flex-wrap items-center gap-4").children(
               Switch(h, {
+                checked: model.compactNotch,
+                label: "Text notch",
+                testId: "oa-toggle-text-notch",
+                onCheckedChange: (checked) => UiComposerPageMessage.ToggledCompactNotch({ checked })
+              }),
+              Switch(h, {
                 checked: model.showContextStrip,
                 label: "Context strip",
                 testId: "oa-toggle-context-strip",
@@ -148,6 +177,14 @@ export const UiComposerPage = Html.component({
                 size: "xs",
                 variant: "outline",
                 color: "secondary",
+                attrs: { "data-testid": "oa-toggle-engine-btn" },
+                onClick: UiComposerPageMessage.ToggledEditorEngine(),
+                children: `Engine: ${model.editorEngine}`
+              }),
+              Button(h, {
+                size: "xs",
+                variant: "outline",
+                color: "secondary",
                 onClick: UiComposerPageMessage.ToggledControlSize(),
                 children: `Controls: ${model.controlSize}`
               })
@@ -157,9 +194,13 @@ export const UiComposerPage = Html.component({
           // Stage surface showing frosted glass over subtle background
           h.div.class("relative rounded-xl border border-subtle bg-surface px-4 py-12 sm:px-8").children(
             OAComposer(h, {
-              key: "oa-composer-demo",
+              key: `oa-composer-demo-${model.editorEngine}`,
               props: {
-                placeholder: "Ask anything...",
+                editorEngine: model.editorEngine,
+                compactNotch: model.compactNotch,
+                placeholder: "Ask anything… (@file, /plan, !bash, **bold**, ```ts)",
+                mentionFiles: DEMO_MENTION_FILES,
+                promptSuggestions: DEMO_PROMPT_SUGGESTIONS,
                 controlSize: model.controlSize,
                 showContextStrip: model.showContextStrip,
                 running: model.running,
