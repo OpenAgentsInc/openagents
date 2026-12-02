@@ -369,14 +369,18 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
                 return { reply: null, metrics: null, err: "timeout" };
               };
               const turn1 = await sendAndWait(
-                "Call read on filePath=\"/Users/christopherdavid/work/oa-ergo-main/psionic/lib/ergo/quant-recipe.coax\" with offset=1 and limit=30, then reply in one short sentence with the value of ER_PHASE2_BOUND_KL.",
+                ${JSON.stringify(
+                  "Call read on psionic/lib/ergo/quant-recipe.coax with offset=1 and limit=30, then reply in one short sentence with the value of ER_PHASE2_BOUND_KL."
+                )},
                 0,
                 300000
               );
               let turn2 = null;
               if (turn1.reply && !turn1.err) {
                 turn2 = await sendAndWait(
-                  "Now reply in one short sentence with the value of ER_PHASE2_BOUND_AGREEMENT from those same lines without calling any tool.",
+                  ${JSON.stringify(
+                    "Now reply in one short sentence with the value of ER_PHASE2_BOUND_AGREEMENT from those same lines without calling any tool."
+                  )},
                   turn1.count || 1,
                   150000
                 );
