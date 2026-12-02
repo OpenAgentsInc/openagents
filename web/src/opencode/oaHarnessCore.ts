@@ -276,8 +276,26 @@ export interface ToolSpillBudget {
   readonly targetChars: number
 }
 
-export const resolveHarnessModelIdentity = (providerID: string): string =>
-  providerID === "psionic" ? PSIONIC_MODEL_IDENTITY : NEON_MODEL_IDENTITY
+export const isPatchEditingModel = (modelId: string): boolean => {
+  const lower = modelId.trim().toLowerCase()
+  return lower.includes("gpt-") && !lower.includes("oss") && !lower.includes("gpt-4")
+}
+
+export const resolveHarnessModelIdentity = (
+  providerID: string,
+  modelID?: string | undefined
+): string => {
+  if (providerID === "psionic") return PSIONIC_MODEL_IDENTITY
+  const cleanModel = modelID?.trim() ?? ""
+  if (
+    providerID === "openagents" ||
+    cleanModel.length === 0 ||
+    cleanModel.toLowerCase().includes("gemini")
+  ) {
+    return NEON_MODEL_IDENTITY
+  }
+  return cleanModel
+}
 
 export const resolveToolSpillBudget = (
   providerID: string,
@@ -1481,9 +1499,11 @@ export const canonicalizeToolCallInput = (toolName: string, input: unknown): str
 
 export const computeToolCallSig = (toolName: string, input: unknown): string => {
   const canonical = canonicalizeToolCallInput(toolName, input)
+  const lower = toolName.trim().toLowerCase()
+  const normTool = lower === "bash" ? "shell" : lower
   return crypto
     .createHash("sha256")
-    .update(`${toolName.trim().toLowerCase()}|${canonical}`)
+    .update(`${normTool}|${canonical}`)
     .digest("hex")
     .slice(0, 16)
 }

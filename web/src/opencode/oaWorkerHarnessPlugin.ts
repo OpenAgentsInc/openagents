@@ -96,6 +96,7 @@ import {
   hashFileOnDisk,
   isAllowedExtraPrefix,
   isGoalModePrompt,
+  isPatchEditingModel,
   isPotentiallyMutatingShellCommand,
   LOOP_WINDOW_SIZE,
   obsMaskBreakEven,
@@ -1087,7 +1088,7 @@ const resolveAllowedProviders = (
     const clean = options.providerID.trim()
     return clean.length > 0 ? new Set([clean]) : new Set()
   }
-  return new Set([OPENAGENTS_PROVIDER_ID, PSIONIC_PROVIDER_ID])
+  return null
 }
 
 export const createOaWorkerHarnessPlugin = (
@@ -1263,7 +1264,9 @@ export const createOaWorkerHarnessPlugin = (
           ) =>
             Effect.gen(function* () {
               const allTools = yield* ctx.tool.list()
-              dynamicRegistry.syncOpenCodeTools(allTools)
+              dynamicRegistry.syncOpenCodeTools(allTools, {
+                suppressOpenCodeSessionSearch: cfg.conversationSearch
+              })
               diag.dynamicToolLookups += 1
               const rendered = dynamicRegistry.lookup(input)
               return {
@@ -1302,7 +1305,9 @@ export const createOaWorkerHarnessPlugin = (
           execute: (rawInput: unknown, toolCtx) =>
             Effect.gen(function* () {
               const allTools = yield* ctx.tool.list()
-              dynamicRegistry.syncOpenCodeTools(allTools)
+              dynamicRegistry.syncOpenCodeTools(allTools, {
+                suppressOpenCodeSessionSearch: cfg.conversationSearch
+              })
               const resolved = dynamicRegistry.resolveCall(rawInput)
               if (!resolved.ok) {
                 return yield* new Tool.Error({ message: resolved.error })
@@ -1455,7 +1460,16 @@ export const createOaWorkerHarnessPlugin = (
           return paths
         }
 
+        let hasRegisteredShellTool = false
+
         yield* ctx.tool.transform((editor) => {
+          if (cfg.conversationSearch) {
+            for (const existing of editor.list()) {
+              if ((existing.options?.namespace?.trim() ?? "") === "opencode.session") {
+                editor.remove(existing.id)
+              }
+            }
+          }
           for (const tool of memoryTools) {
             if (!editor.get(tool.name)) {
               editor.add(tool)
@@ -1520,17 +1534,33 @@ export const createOaWorkerHarnessPlugin = (
               editor.add(extTool)
             }
           }
-          dynamicRegistry.syncOpenCodeTools(editor.list())
+          const finalTools = editor.list()
+          hasRegisteredShellTool = finalTools.some(
+            (t) => t.name === "shell" && (t.options?.namespace?.trim() ?? "") === ""
+          )
+          dynamicRegistry.syncOpenCodeTools(finalTools, {
+            suppressOpenCodeSessionSearch: cfg.conversationSearch
+          })
         })
 
         const initialRegisteredTools = yield* ctx.tool.list()
-        dynamicRegistry.syncOpenCodeTools(initialRegisteredTools)
+        hasRegisteredShellTool = initialRegisteredTools.some(
+          (t) => t.name === "shell" && (t.options?.namespace?.trim() ?? "") === ""
+        )
+        dynamicRegistry.syncOpenCodeTools(initialRegisteredTools, {
+          suppressOpenCodeSessionSearch: cfg.conversationSearch
+        })
         dynamicRegistry.setReloadHook(async () => {
           await Effect.runPromise(
             Effect.gen(function* () {
               yield* ctx.tool.reload()
               const refreshed = yield* ctx.tool.list()
-              dynamicRegistry.syncOpenCodeTools(refreshed)
+              hasRegisteredShellTool = refreshed.some(
+                (t) => t.name === "shell" && (t.options?.namespace?.trim() ?? "") === ""
+              )
+              dynamicRegistry.syncOpenCodeTools(refreshed, {
+                suppressOpenCodeSessionSearch: cfg.conversationSearch
+              })
             })
           )
         })
@@ -1708,6 +1738,12 @@ export const createOaWorkerHarnessPlugin = (
           const dispatchDepth = activeDynamicDispatchDepth.get(sid) ?? 0
           const active = resolveSessionProviderAndContext(event.sessionID, st)
           const isPsionic = active.providerID === PSIONIC_PROVIDER_ID
+
+          // Normalize `bash` calls onto OpenCode's canonical `shell` tool so models trained on
+          // `bash` execute seamlessly while `event.tools` serializes only one shell schema (#14261).
+          if (event.tool === "bash" && hasRegisteredShellTool) {
+            event.tool = "shell"
+          }
 
           // Transparent self-healing shim: if a cloud model invokes an offloaded Tier 2 tool directly
           // instead of wrapping in `call_dynamic_tool`, rewrite into `call_dynamic_tool` seamlessly.
@@ -2459,7 +2495,8 @@ export const createOaWorkerHarnessPlugin = (
                 }
               }
 
-              const modelIdentity = resolveHarnessModelIdentity(active.providerID)
+              const modelIdentity = resolveHarnessModelIdentity(active.providerID, modelRefId)
+              const usePatchTool = isPatchEditingModel(modelRefId)
 
               // Freeze OpenCode's `Today's date:` system line once per session across ALL
               // providers (local Psionic AND cloud Vertex/Anthropic/OpenAI) so midnight
@@ -2560,8 +2597,12 @@ export const createOaWorkerHarnessPlugin = (
                 })
                 // Prune Code Mode / subagent / skill schemas that rely on omitted default docs or
                 // concurrent GPU sessions, keeping all direct coding tools intact in sorted order.
+                const hasShellInTools = Object.prototype.hasOwnProperty.call(event.tools, "shell")
                 const filteredTools: typeof event.tools = {}
                 for (const name of Object.keys(event.tools).sort()) {
+                  if (name === "bash" && hasShellInTools) continue
+                  if (usePatchTool && (name === "edit" || name === "write")) continue
+                  if (!usePatchTool && name === "patch") continue
                   if (
                     name === ACK_NOTIFICATION_TOOL_NAME ||
                     name === GET_DYNAMIC_TOOLS_NAME ||
@@ -2593,10 +2634,14 @@ export const createOaWorkerHarnessPlugin = (
                   cfg.ackNotification &&
                   (active.providerID === OPENAGENTS_PROVIDER_ID ||
                     modelRefId.toLowerCase().includes("gemini"))
+                const hasShellInTools = Object.prototype.hasOwnProperty.call(event.tools, "shell")
                 // Canonicalize tool declaration ordering across steps/turns and keep Tier 1 static core
-                // <= 5,500 tokens when dynamic tool partitioning is enabled (#14252).
+                // <= 5,000 tokens when dynamic tool partitioning is enabled (#14252, #14261).
                 const sortedTools: typeof event.tools = {}
                 for (const name of Object.keys(event.tools).sort()) {
+                  if (name === "bash" && hasShellInTools) continue
+                  if (usePatchTool && (name === "edit" || name === "write")) continue
+                  if (!usePatchTool && name === "patch") continue
                   if (name === ACK_NOTIFICATION_TOOL_NAME && !includeAckTool) continue
                   if (cfg.dynamicTools) {
                     if (!TIER1_STATIC_CORE_TOOLS.has(name)) continue

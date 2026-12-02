@@ -107,6 +107,7 @@ export {
   isGoalModePrompt,
   isHighValueAnchorToken,
   isIgnoredWorkspaceDir,
+  isPatchEditingModel,
   isPotentiallyMutatingShellCommand,
   isTransientNeonError,
   LOOP_CYCLE_LOOKBACK,

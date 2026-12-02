@@ -5,6 +5,8 @@ import type { AddressInfo } from "node:net"
 import os from "node:os"
 import path from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
+import { Model, Plugin, Provider } from "@opencode/plugin/effect"
+import { Effect } from "effect"
 import {
   ACK_NOTIFICATION_ACCEPTED_TEXT,
   ACK_NOTIFICATION_REFUSAL_TEXT,
@@ -42,7 +44,9 @@ import {
   findDepSyncConsumerHint,
   hashFileOnDisk,
   isGoalModePrompt,
+  isPatchEditingModel,
   isPotentiallyMutatingShellCommand,
+  estimateTextTokens,
   obsMaskBreakEven,
   OpenAgentsEngine,
   type OpenAgentsEngineEvent,
@@ -57,6 +61,7 @@ import {
   shrinkHeadTail,
   SpeculativeCompactionOrchestrator,
   spillOversizedToolOutput,
+  TIER1_STATIC_CORE_TOOLS,
   unwrapConversationCheckpoint,
   VerifiedMemoryLedger,
   writeTerminalMirror,
@@ -3352,4 +3357,324 @@ describe("OpenAgentsEngine live @opencode/sdk/effect harness integration", () =>
       await new Promise<void>((resolve) => mockServer.close(() => resolve()))
     }
   })
+
+  it("restores static patch for GPT-5/Codex models, omits patch on Gemini/Claude/Psionic, deduplicates opencode.session search, and normalizes bash->shell alias (#14261)", async () => {
+    expect(TIER1_STATIC_CORE_TOOLS.has("patch")).toBe(true)
+    expect(isPatchEditingModel("gpt-5-codex")).toBe(true)
+    expect(isPatchEditingModel("openai/gpt-5.2")).toBe(true)
+    expect(isPatchEditingModel("gpt-4o")).toBe(false)
+    expect(isPatchEditingModel("openai/gpt-oss-120b")).toBe(false)
+    expect(isPatchEditingModel("google/gemini-4-neon")).toBe(false)
+    expect(isPatchEditingModel("claude-sonnet-5-5")).toBe(false)
+
+    // `bash` and `shell` calls share identical loop-detection signatures
+    expect(computeToolCallSig("bash", { command: "pnpm test" })).toBe(
+      computeToolCallSig("shell", { command: "pnpm test" })
+    )
+
+    // Registry-level opencode.session deduplication vs preservation when conversationSearch=false
+    const regDedup = new DynamicToolRegistry()
+    regDedup.syncOpenCodeTools(
+      [
+        {
+          id: "opencode_session_search",
+          name: "search",
+          description: "Local opencode session search",
+          options: { namespace: "opencode.session" },
+          input: { type: "object", properties: {} },
+          execute: () => Effect.succeed({ content: [] })
+        } as any,
+        {
+          id: "opencode_session_read",
+          name: "read",
+          description: "Local opencode session read",
+          options: { namespace: "opencode.session" },
+          input: { type: "object", properties: {} },
+          execute: () => Effect.succeed({ content: [] })
+        } as any,
+        {
+          id: "search_conversations",
+          name: "search_conversations",
+          description: "Cross-surface FTS5 conversation search",
+          input: { type: "object", properties: {} },
+          execute: () => Effect.succeed({ content: [] })
+        } as any,
+        {
+          id: "patch",
+          name: "patch",
+          description: "Apply patch",
+          input: { type: "object", properties: {} },
+          execute: () => Effect.succeed({ content: [] })
+        } as any
+      ],
+      { suppressOpenCodeSessionSearch: true }
+    )
+    const dedupCat = regDedup.buildCatalogSection()
+    expect(dedupCat).toContain("search_conversations")
+    expect(dedupCat).not.toContain("opencode.session")
+    expect(dedupCat).not.toContain("patch")
+
+    const regFallback = new DynamicToolRegistry()
+    regFallback.syncOpenCodeTools(
+      [
+        {
+          id: "opencode_session_search",
+          name: "search",
+          description: "Local opencode session search",
+          options: { namespace: "opencode.session" },
+          input: { type: "object", properties: {} },
+          execute: () => Effect.succeed({ content: [] })
+        } as any,
+        {
+          id: "opencode_session_read",
+          name: "read",
+          description: "Local opencode session read",
+          options: { namespace: "opencode.session" },
+          input: { type: "object", properties: {} },
+          execute: () => Effect.succeed({ content: [] })
+        } as any
+      ],
+      { suppressOpenCodeSessionSearch: false }
+    )
+    const fallbackCat = regFallback.buildCatalogSection()
+    expect(fallbackCat).toContain("namespace `opencode.session`")
+    expect(fallbackCat).toContain("read, search")
+
+    // Live end-to-end OpenAgentsEngine verification across `openai/gpt-5-codex` AND `openagents/gemini-4-neon`
+    const ws = makeTempDir("oa-gpt5-patch-ws-")
+    fs.writeFileSync(path.join(ws, "target.ts"), "export const count = 1\n", "utf8")
+
+    const capturedByModel = new Map<string, Array<Record<string, unknown>>>()
+    let gptStep = 0
+    let neonStep = 0
+
+    const mockServer = http.createServer((req, res) => {
+      const chunks: Array<Buffer> = []
+      req.on("data", (c: Buffer) => chunks.push(c))
+      req.on("end", () => {
+        const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>
+        const tools = Array.isArray(body["tools"]) ? (body["tools"] as Array<Record<string, unknown>>) : []
+        const modelStr = String(body["model"] ?? "")
+        res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" })
+        const writeSse = (payload: unknown) => res.write(`data: ${JSON.stringify(payload)}\n\n`)
+
+        if (tools.length === 0) {
+          writeSse({
+            id: "title-1",
+            object: "chat.completion.chunk",
+            choices: [{ index: 0, delta: { role: "assistant", content: "Patch Roster Test" }, finish_reason: null }]
+          })
+          writeSse({
+            id: "title-1",
+            object: "chat.completion.chunk",
+            choices: [{ index: 0, delta: {}, finish_reason: "stop" }]
+          })
+          res.write("data: [DONE]\n\n")
+          res.end()
+          return
+        }
+
+        const list = capturedByModel.get(modelStr) ?? []
+        list.push(body)
+        capturedByModel.set(modelStr, list)
+
+        if (modelStr.includes("gpt-5")) {
+          gptStep += 1
+          if (gptStep === 1) {
+            // Execute two concurrent `patch` calls on the same file + a `bash` alias call!
+            const patch1 = [
+              "*** Begin Patch",
+              "*** Update File: target.ts",
+              "@@",
+              "-export const count = 1",
+              "+export const count = 2",
+              "*** End Patch"
+            ].join("\n")
+            const patch2 = [
+              "*** Begin Patch",
+              "*** Update File: target.ts",
+              "@@",
+              "-export const count = 2",
+              "+export const count = 3",
+              "*** End Patch"
+            ].join("\n")
+            writeSse({
+              id: "gpt5-1",
+              object: "chat.completion.chunk",
+              choices: [
+                {
+                  index: 0,
+                  delta: {
+                    role: "assistant",
+                    tool_calls: [
+                      {
+                        index: 0,
+                        id: "call_patch_1",
+                        type: "function",
+                        function: { name: "patch", arguments: JSON.stringify({ patchText: patch1 }) }
+                      },
+                      {
+                        index: 1,
+                        id: "call_patch_2",
+                        type: "function",
+                        function: { name: "patch", arguments: JSON.stringify({ patchText: patch2 }) }
+                      },
+                      {
+                        index: 2,
+                        id: "call_bash_alias",
+                        type: "function",
+                        function: { name: "bash", arguments: JSON.stringify({ command: "echo BASH_ALIAS_OK" }) }
+                      }
+                    ]
+                  },
+                  finish_reason: null
+                }
+              ]
+            })
+            writeSse({
+              id: "gpt5-1",
+              object: "chat.completion.chunk",
+              choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }]
+            })
+          } else {
+            writeSse({
+              id: "gpt5-2",
+              object: "chat.completion.chunk",
+              choices: [{ index: 0, delta: { role: "assistant", content: "GPT-5 patch complete." }, finish_reason: null }]
+            })
+            writeSse({
+              id: "gpt5-2",
+              object: "chat.completion.chunk",
+              choices: [{ index: 0, delta: {}, finish_reason: "stop" }]
+            })
+          }
+        } else {
+          neonStep += 1
+          writeSse({
+            id: `neon-${neonStep}`,
+            object: "chat.completion.chunk",
+            choices: [{ index: 0, delta: { role: "assistant", content: "Neon roster verified." }, finish_reason: null }]
+          })
+          writeSse({
+            id: `neon-${neonStep}`,
+            object: "chat.completion.chunk",
+            choices: [{ index: 0, delta: {}, finish_reason: "stop" }]
+          })
+        }
+
+        res.write("data: [DONE]\n\n")
+        res.end()
+      })
+    })
+    await new Promise<void>((resolve) => mockServer.listen(0, "127.0.0.1", () => resolve()))
+    const port = (mockServer.address() as AddressInfo).port
+
+    const mockOpenAiPlugin = Plugin.define({
+      id: "test.provider.openai-gpt5",
+      effect: (ctx) =>
+        Effect.gen(function* () {
+          const providerID = Provider.ID.make("openai")
+          const base = Model.Info.default(providerID, Model.ID.make("gpt-5-codex"))
+          yield* ctx.provider.transform((editor) => {
+            editor.add({
+              info: {
+                ...Provider.Info.empty(providerID),
+                name: "OpenAI Test",
+                activation: "enabled",
+                package: "@opencode/ai/providers/openai-compatible",
+                settings: {
+                  baseURL: `http://127.0.0.1:${port}/v1`,
+                  apiKey: "test-openai-key"
+                }
+              },
+              models: [
+                {
+                  ...base,
+                  name: "GPT-5 Codex",
+                  enabled: true,
+                  capabilities: {
+                    ...base.capabilities,
+                    tools: true,
+                    input: ["text"] as const,
+                    output: ["text"] as const
+                  },
+                  limit: { context: 272_000, output: 32_768 }
+                }
+              ]
+            })
+          })
+        })
+    })
+
+    const engine = new OpenAgentsEngine({
+      cwd: ws,
+      apiOrigin: `http://127.0.0.1:${port}`,
+      databasePath: ":memory:",
+      configDir: path.join(ws, ".opencode-cfg"),
+      requireAuth: false,
+      extraPlugins: [mockOpenAiPlugin],
+      harness: {
+        gitSnapshot: false,
+        faithCheck: false
+      }
+    })
+
+    try {
+      engine.setConversation("conv-gpt5")
+      await engine.sendPrompt("Update target.ts twice with patch and run bash echo", {
+        conversationId: "conv-gpt5",
+        model: "openai/gpt-5-codex"
+      })
+      await engine.waitForIdle()
+
+      engine.setConversation("conv-neon")
+      await engine.sendPrompt("Verify Neon tools", {
+        conversationId: "conv-neon",
+        model: "openagents/google/gemini-4-neon"
+      })
+      await engine.waitForIdle()
+
+      const gptBodies = capturedByModel.get("gpt-5-codex") ?? []
+      expect(gptBodies.length).toBe(2)
+      const gptToolNames = ((gptBodies[0]!["tools"] as Array<Record<string, unknown>>) ?? []).map((t) =>
+        String((t["function"] as Record<string, unknown> | undefined)?.["name"] ?? t["name"] ?? "")
+      )
+      expect(gptToolNames).toContain("patch")
+      expect(gptToolNames).not.toContain("edit")
+      expect(gptToolNames).not.toContain("write")
+      expect(gptToolNames).toContain("shell")
+      expect(gptToolNames).not.toContain("bash")
+      expect(gptToolNames).not.toContain("ack_notification")
+      expect(estimateTextTokens(JSON.stringify(gptBodies[0]!["tools"]).length)).toBeLessThanOrEqual(5_000)
+
+      // Both sequentialized `patch` hunks landed cleanly on disk (1 -> 2 -> 3) AND `bash` alias ran via `shell`!
+      expect(fs.readFileSync(path.join(ws, "target.ts"), "utf8")).toContain("export const count = 3")
+      const gptStep2Str = JSON.stringify(gptBodies[1])
+      expect(gptStep2Str).toContain("BASH_ALIAS_OK")
+      expect(gptStep2Str).not.toContain("opencode.session")
+      expect(gptStep2Str).toContain("search_conversations")
+
+      const neonBodies = capturedByModel.get("google/gemini-4-neon") ?? []
+      expect(neonBodies.length).toBe(1)
+      const neonToolNames = ((neonBodies[0]!["tools"] as Array<Record<string, unknown>>) ?? []).map((t) =>
+        String((t["function"] as Record<string, unknown> | undefined)?.["name"] ?? t["name"] ?? "")
+      )
+      expect(neonToolNames).toContain("edit")
+      expect(neonToolNames).toContain("write")
+      expect(neonToolNames).not.toContain("patch")
+      expect(neonToolNames).toContain("shell")
+      expect(neonToolNames).not.toContain("bash")
+      expect(neonToolNames).toContain("ack_notification")
+      expect(estimateTextTokens(JSON.stringify(neonBodies[0]!["tools"]).length)).toBeLessThanOrEqual(5_000)
+
+      const neonSysStr = JSON.stringify(neonBodies[0]!["messages"] ?? [])
+      expect(neonSysStr).toContain("search_conversations")
+      expect(neonSysStr).not.toContain("opencode.session")
+
+      expect(engine.getHarnessDiagnostics().prefixInvalidations).toBe(0)
+    } finally {
+      await engine.close()
+      await new Promise<void>((resolve) => mockServer.close(() => resolve()))
+    }
+  }, 30_000)
 })

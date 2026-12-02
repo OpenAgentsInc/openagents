@@ -15,11 +15,14 @@ import { Schema } from "effect"
 export const GET_DYNAMIC_TOOLS_NAME = "get_dynamic_tools"
 export const CALL_DYNAMIC_TOOL_NAME = "call_dynamic_tool"
 export const OPENAGENTS_DYNAMIC_NAMESPACE = "openagents"
-export const TIER1_STATIC_MAX_TOKENS = 5_500
+export const TIER1_STATIC_MAX_TOKENS = 5_000
 export const DYNAMIC_SEARCH_DESC_MAX_CHARS = 160
 
 /**
  * Tier 1 static core coding & control primitives kept permanently in `event.tools`.
+ * Model-family policy (`isPatchEditingModel` / OpenCode `modelTools`) exposes `patch` on
+ * GPT-5/Codex models and `edit` + `write` on Gemini/Claude/Grok/Psionic models, while keeping
+ * `"shell"` as the sole serialized shell schema (`"bash"` is normalized as an execution alias).
  */
 export const TIER1_STATIC_CORE_TOOLS: ReadonlySet<string> = new Set([
   "ack_notification",
@@ -29,6 +32,7 @@ export const TIER1_STATIC_CORE_TOOLS: ReadonlySet<string> = new Set([
   "get_dynamic_tools",
   "glob",
   "grep",
+  "patch",
   "question",
   "read",
   "shell",
@@ -197,16 +201,21 @@ export const stripOpenCodeCodeModeSection = (
   for (let i = 0; i < systemParts.length; i++) {
     const part = systemParts[i]!
     if (typeof part.text !== "string") continue
-    const markerIdx = part.text.indexOf("\n# Code Mode\n")
+    let nextText = part.text
+    const markerIdx = nextText.indexOf("\n# Code Mode\n")
     if (markerIdx >= 0) {
+      nextText = nextText.slice(0, markerIdx).trimEnd()
+    } else if (nextText.startsWith("# Code Mode\n")) {
+      nextText = ""
+    }
+    nextText = nextText.replace(
+      /\n*When you create a worktree outside the current working directory[^\n]*`execute`[^\n]*/g,
+      ""
+    )
+    if (nextText !== part.text) {
       systemParts[i] = {
         ...part,
-        text: part.text.slice(0, markerIdx).trimEnd()
-      }
-    } else if (part.text.startsWith("# Code Mode\n")) {
-      systemParts[i] = {
-        ...part,
-        text: ""
+        text: nextText.trimEnd()
       }
     }
   }
@@ -226,14 +235,20 @@ export class DynamicToolRegistry {
   /**
    * Synchronizes Tier 2 tools from OpenCode's live `ctx.tool.list()` snapshot.
    */
-  syncOpenCodeTools(tools: ReadonlyArray<Tool.Info & { readonly id: string }>): void {
+  syncOpenCodeTools(
+    tools: ReadonlyArray<Tool.Info & { readonly id: string }>,
+    opts?: { readonly suppressOpenCodeSessionSearch?: boolean | undefined }
+  ): void {
     this.openCodeEntries.clear()
     for (const tool of tools) {
       const rawName = tool.name
-      if (TIER1_STATIC_CORE_TOOLS.has(rawName) || rawName === "execute") {
+      const explicitNs = tool.options?.namespace?.trim() ?? ""
+      if ((explicitNs.length === 0 && TIER1_STATIC_CORE_TOOLS.has(rawName)) || rawName === "execute") {
         continue
       }
-      const explicitNs = tool.options?.namespace?.trim() ?? ""
+      if (opts?.suppressOpenCodeSessionSearch && explicitNs === "opencode.session") {
+        continue
+      }
       // Skip externally managed tool registrations so `externalEntries` stays authoritative for them.
       if (explicitNs.length > 0 && this.externalNamespaces.has(explicitNs)) {
         continue
