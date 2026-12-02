@@ -37,8 +37,6 @@ export * from "./catalog.ts";
 export * from "./hardware.ts";
 export * from "./store.ts";
 export * from "./supervisor.ts";
-export * from "./telemetry-hub.ts";
-export * from "./tensor-probe-client.ts";
 
 export interface PsionicManagerOptions {
   store?: PsionicStoreOptions;

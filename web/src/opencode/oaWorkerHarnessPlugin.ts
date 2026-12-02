@@ -148,17 +148,6 @@ export interface ActiveProviderAndContext {
   readonly contextTokens: number
 }
 
-export interface OaHarnessMetricsEvent {
-  readonly sessionId: string
-  readonly providerId: string
-  readonly contextTokens: number
-  readonly estimatedPromptTokens: number
-  readonly harnessCtxFraction: number
-  readonly harnessObsMaskTriggered: boolean
-  readonly maskedCount: number
-  readonly atMs: number
-}
-
 export interface FireLoopHaltEvent {
   readonly sessionId: string
   readonly triggerKind: "duplicate_hard_block" | "circular_actions" | "step_cap"
@@ -186,8 +175,6 @@ export interface OaWorkerHarnessPluginOptions {
   readonly providerIDs?: ReadonlyArray<string> | null | undefined
   /** Dynamic active provider & context window lookup per session (used by `execute.after`, `context`, and `compaction`). */
   readonly getActiveProviderAndContext?: ((sessionID?: string) => ActiveProviderAndContext) | undefined
-  /** Optional lightweight harness context/obs-mask telemetry callback (zero overhead when unset). */
-  readonly onHarnessMetrics?: ((metrics: OaHarnessMetricsEvent) => void) | undefined
   /** Optional predicate identifying explicit manual compactions so auto-compaction cooldown does not apply. */
   readonly isManualCompactionInFlight?: ((sessionID?: string) => boolean) | undefined
   /** Optional reactive callback invoked when `session.hook("compaction")` completes for `sessionID`. */
@@ -2896,34 +2883,6 @@ export const createOaWorkerHarnessPlugin = (
                   )
                 }
               }
-
-              if (options.onHarnessMetrics) {
-                const harnessCtxFraction =
-                  active.contextTokens > 0
-                    ? Math.max(
-                        0,
-                        Math.min(1, Math.round((estimatedPromptTokens / active.contextTokens) * 10_000) / 10_000)
-                      )
-                    : 0
-                const harnessObsMaskTriggered =
-                  maskedCount > 0 ||
-                  st.maskedCallStubs.size > 0 ||
-                  (isPsionic && shouldTriggerPsionicObsMask(estimatedPromptTokens, active.contextTokens))
-                try {
-                  options.onHarnessMetrics({
-                    sessionId: event.sessionID,
-                    providerId: active.providerID,
-                    contextTokens: active.contextTokens,
-                    estimatedPromptTokens,
-                    harnessCtxFraction,
-                    harnessObsMaskTriggered,
-                    maskedCount,
-                    atMs: Date.now()
-                  })
-                } catch {
-                  // Harness metrics listeners must never break context preparation.
-                }
-              }
             }),
           providerHookFilter
         )
@@ -3017,30 +2976,6 @@ export const createOaWorkerHarnessPlugin = (
                 options.onCompactionCompleted?.(event.sessionID)
               } catch {
                 // Ignore listener errors.
-              }
-              if (options.onHarnessMetrics) {
-                const summaryTokens = estimateTextTokens(built.summary.length)
-                const harnessCtxFraction =
-                  active.contextTokens > 0
-                    ? Math.max(
-                        0,
-                        Math.min(1, Math.round((summaryTokens / active.contextTokens) * 10_000) / 10_000)
-                      )
-                    : 0
-                try {
-                  options.onHarnessMetrics({
-                    sessionId: event.sessionID,
-                    providerId: active.providerID,
-                    contextTokens: active.contextTokens,
-                    estimatedPromptTokens: summaryTokens,
-                    harnessCtxFraction,
-                    harnessObsMaskTriggered: false,
-                    maskedCount: 0,
-                    atMs: Date.now()
-                  })
-                } catch {
-                  // Ignore telemetry listener errors.
-                }
               }
             }),
           providerHookFilter

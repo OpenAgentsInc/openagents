@@ -98,24 +98,14 @@ export function revealInFileManager(targetPath: string): boolean {
   }
 }
 
-export interface ExportDiagnosticsInferenceTraceSidecar {
-  readonly json: string
-  readonly frameCount: number
-  readonly bytes: number
-}
-
 export interface ExportDiagnosticsBundleOptions {
   readonly outputPath?: string | undefined
-  readonly inferenceTrace?: ExportDiagnosticsInferenceTraceSidecar | null | undefined
   readonly reveal?: boolean | undefined
 }
 
 export interface ExportDiagnosticsBundleResult {
   readonly ok: boolean
   readonly path?: string | undefined
-  readonly inferenceTracePath?: string | undefined
-  readonly inferenceTraceFrames?: number | undefined
-  readonly inferenceTraceBytes?: number | undefined
   readonly canceled?: boolean | undefined
   readonly error?: string | undefined
 }
@@ -150,16 +140,6 @@ export async function exportDiagnosticsBundle(
   }
 
   try {
-    const trace =
-      options?.inferenceTrace && options.inferenceTrace.frameCount > 0
-        ? options.inferenceTrace
-        : null
-    let inferenceTracePath: string | undefined
-    if (trace) {
-      inferenceTracePath = path.join(path.dirname(targetFilePath), "inference-trace.oa-trace.json")
-      fs.writeFileSync(inferenceTracePath, `${trace.json}\n`, { mode: 0o600 })
-    }
-
     const report = buildReport()
     const payload = {
       exportedAt: new Date().toISOString(),
@@ -177,17 +157,7 @@ export async function exportDiagnosticsBundle(
         node: process.versions.node,
         chrome: process.versions.chrome
       },
-      ...report,
-      ...(inferenceTracePath && trace
-        ? {
-            inferenceTraceFile: {
-              fileName: path.basename(inferenceTracePath),
-              path: inferenceTracePath,
-              frameCount: trace.frameCount,
-              bytes: trace.bytes
-            }
-          }
-        : {})
+      ...report
     }
     fs.writeFileSync(targetFilePath, `${JSON.stringify(payload, null, 2)}\n`, { mode: 0o600 })
     if (options?.reveal ?? interactive) {
@@ -195,14 +165,7 @@ export async function exportDiagnosticsBundle(
     }
     return {
       ok: true,
-      path: targetFilePath,
-      ...(inferenceTracePath && trace
-        ? {
-            inferenceTracePath,
-            inferenceTraceFrames: trace.frameCount,
-            inferenceTraceBytes: trace.bytes
-          }
-        : {})
+      path: targetFilePath
     }
   } catch (err) {
     return {

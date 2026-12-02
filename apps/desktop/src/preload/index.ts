@@ -4,8 +4,7 @@ import {
   OA_IPC,
   type DesktopAckPayload,
   type DesktopInitialState,
-  type DesktopRpcPayload,
-  type InferenceTelemetryFrame
+  type DesktopRpcPayload
 } from "../shared/ipc.ts"
 
 const initialStatePromise: Promise<DesktopInitialState> = ipcRenderer
@@ -32,11 +31,6 @@ const desktopApi = {
     const wrapped = (_ev: Electron.IpcRendererEvent, data: unknown) => listener(data)
     ipcRenderer.on(OA_IPC.IDE_EVENT, wrapped)
     return () => ipcRenderer.removeListener(OA_IPC.IDE_EVENT, wrapped)
-  },
-  onInferenceTelemetry: (listener: (frame: InferenceTelemetryFrame) => void): (() => void) => {
-    const wrapped = (_ev: Electron.IpcRendererEvent, data: InferenceTelemetryFrame) => listener(data)
-    ipcRenderer.on(OA_IPC.INFERENCE_TELEMETRY, wrapped)
-    return () => ipcRenderer.removeListener(OA_IPC.INFERENCE_TELEMETRY, wrapped)
   },
   onEvent: (listener: (event: unknown) => void): (() => void) => {
     const wrapped = (_ev: Electron.IpcRendererEvent, data: unknown) => listener(data)

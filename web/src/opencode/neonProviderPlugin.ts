@@ -723,7 +723,6 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
                     clearCanceller()
                     options.onTelemetry?.(t)
                   },
-                  emitInitialPrefill: false,
                   emitFallbackWithoutUsage: true,
                   ...(timingMeta?.modelId ? { modelId: timingMeta.modelId } : {}),
                   ...(timingMeta?.sessionId ? { sessionId: timingMeta.sessionId } : {}),

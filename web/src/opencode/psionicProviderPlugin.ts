@@ -9,10 +9,6 @@
 import { Model, Plugin, Provider } from "@opencode/plugin/effect"
 import { Money } from "@opencode/schema"
 import { Effect } from "effect"
-import {
-  truncateTokenPreview,
-  type InferenceActiveChannel
-} from "../shared/inference-telemetry.ts"
 import { stripForeignGoogleThoughtSignatures } from "../shared/vertex-thoughts.ts"
 import {
   detectReasoningRepeatSeverity,
@@ -89,22 +85,6 @@ export interface PsionicRawUsage {
   readonly reasoningTokens: number
 }
 
-export type PsionicStreamPhase = "prefill" | "reasoning" | "tool_call" | "streaming" | "idle"
-export type PsionicStreamChannel = InferenceActiveChannel
-
-export interface PsionicStreamTick {
-  readonly phase: PsionicStreamPhase
-  readonly activeChannel: PsionicStreamChannel
-  readonly instantTokPerSec: number
-  readonly lastItlMs: number
-  readonly completionTokensSoFar: number
-  readonly reasoningTokensSoFar: number
-  readonly prefillMs: number
-  readonly lastTokenPreview: string
-  readonly dsparkActive: boolean
-  readonly atMs: number
-}
-
 export interface PsionicProviderPluginOptions {
   readonly ensureServerBaseUrl: () => Promise<string>
   readonly restartServer?: (() => Promise<string>) | undefined
@@ -118,7 +98,6 @@ export interface PsionicProviderPluginOptions {
   readonly getErgoApiKey?: (() => string | null | undefined) | undefined
   readonly getErgoContextLimit?: (() => number) | undefined
   readonly onTelemetry?: ((telemetry: PsionicTurnTelemetry) => void) | undefined
-  readonly onStreamTick?: ((tick: PsionicStreamTick) => void) | undefined
   /** Optional predicate signaling that the harness detected a repeat/loop on this session (`#14226`). Returns boolean or severity level `0 | 1 | 2`. */
   readonly shouldBumpSampling?: ((sessionID?: string) => boolean | 0 | 1 | 2) | undefined
 }
@@ -288,9 +267,6 @@ export const computePsionicTurnTelemetry = (input: {
 }
 
 interface SseGeneratedDeltaInfo {
-  readonly phase: "reasoning" | "tool_call" | "streaming"
-  readonly activeChannel: PsionicStreamChannel
-  readonly preview: string
   readonly isReasoning: boolean
 }
 
@@ -305,59 +281,25 @@ const extractSseGeneratedDelta = (payload: unknown): SseGeneratedDeltaInfo | nul
   const d = delta as Record<string, unknown>
 
   if (typeof d["reasoning_content"] === "string" && d["reasoning_content"].length > 0) {
-    return {
-      phase: "reasoning",
-      activeChannel: "thinking",
-      preview: d["reasoning_content"],
-      isReasoning: true
-    }
+    return { isReasoning: true }
   }
 
   if (Array.isArray(d["tool_calls"]) && d["tool_calls"].length > 0) {
-    let activeChannel: PsionicStreamChannel = "tool_json"
-    let preview = ""
-    const firstTc = d["tool_calls"][0]
-    if (typeof firstTc === "object" && firstTc !== null) {
-      const fn = (firstTc as Record<string, unknown>)["function"]
-      if (typeof fn === "object" && fn !== null) {
-        const fnRec = fn as Record<string, unknown>
-        if (typeof fnRec["arguments"] === "string" && fnRec["arguments"].length > 0) {
-          activeChannel = "tool_json"
-          preview = fnRec["arguments"]
-        } else if (typeof fnRec["name"] === "string" && fnRec["name"].length > 0) {
-          activeChannel = "tool_text"
-          preview = fnRec["name"]
-        }
-      }
-    }
-    return {
-      phase: "tool_call",
-      activeChannel,
-      preview,
-      isReasoning: false
-    }
+    return { isReasoning: false }
   }
 
   if (typeof d["content"] === "string" && d["content"].length > 0) {
-    return {
-      phase: "streaming",
-      activeChannel: "text",
-      preview: d["content"],
-      isReasoning: false
-    }
+    return { isReasoning: false }
   }
 
   return null
 }
 
 const MAX_NON_STREAM_TELEMETRY_CHARS = 4 * 1024 * 1024
-const DEFAULT_STREAM_TICK_THROTTLE_MS = 33
-const INSTANT_TOK_WINDOW_MS = 500
 
 /**
  * Wraps a Psionic HTTP response stream in a zero-copy passthrough TransformStream that captures
- * SSE/JSON usage, prefill/decode wall times, KV prefix cache hit rate, decode tok/s, and
- * optional 30 Hz live stream ticks for the 3D Inference HUD.
+ * SSE/JSON usage, prefill/decode wall times, KV prefix cache hit rate, and decode tok/s.
  */
 export const wrapPsionicResponseForTelemetry = (
   response: Response,
@@ -365,10 +307,7 @@ export const wrapPsionicResponseForTelemetry = (
     readonly startPerfMs: number
     readonly isDsparkActive: () => boolean
     readonly onTelemetry?: ((telemetry: PsionicTurnTelemetry) => void) | undefined
-    readonly onStreamTick?: ((tick: PsionicStreamTick) => void) | undefined
-    readonly tickThrottleMs?: number | undefined
     readonly nowPerfMs?: (() => number) | undefined
-    readonly emitInitialPrefill?: boolean | undefined
     readonly emitFallbackWithoutUsage?: boolean | undefined
     readonly modelId?: string | undefined
     readonly sessionId?: string | undefined
@@ -383,7 +322,6 @@ export const wrapPsionicResponseForTelemetry = (
   const isSse = contentType.includes("text/event-stream")
   const decoder = new TextDecoder("utf-8")
   const nowPerf = opts.nowPerfMs ?? (() => performance.now())
-  const tickThrottleMs = Math.max(0, opts.tickThrottleMs ?? DEFAULT_STREAM_TICK_THROTTLE_MS)
 
   let lineBuf = ""
   let jsonBuf = ""
@@ -393,83 +331,8 @@ export const wrapPsionicResponseForTelemetry = (
   let lastUsage: PsionicRawUsage | null = null
   let lastServerMetrics: PsionicServerMetrics | null = null
   let reportedTelemetry = false
-  let emittedIdleTick = false
-
-  let currentPhase: PsionicStreamPhase = "prefill"
-  let activeChannel: PsionicStreamChannel = "none"
-  let lastTickEmitPerfMs: number | null = null
-  let lastItlMs = 0
   let completionTokensSoFar = 0
   let reasoningTokensSoFar = 0
-  let lastTokenPreview = ""
-  const tokenWindow: Array<number> = []
-
-  const safeEmitStreamTick = (tick: PsionicStreamTick): void => {
-    if (!opts.onStreamTick) return
-    try {
-      opts.onStreamTick(tick)
-    } catch {
-      // Telemetry listeners must never break streaming inference.
-    }
-  }
-
-  const computePrefillMs = (): number =>
-    firstTokenPerfMs !== null ? Math.max(0, Math.round(firstTokenPerfMs - opts.startPerfMs)) : 0
-
-  const computeInstantTokPerSec = (now: number): number => {
-    while (tokenWindow.length > 0 && now - tokenWindow[0]! > INSTANT_TOK_WINDOW_MS) {
-      tokenWindow.shift()
-    }
-    if (tokenWindow.length >= 2) {
-      const spanMs = now - tokenWindow[0]!
-      if (spanMs > 0) {
-        return Math.round(((tokenWindow.length - 1) / (spanMs / 1000)) * 10) / 10
-      }
-      return 0
-    }
-    if (lastItlMs > 0) {
-      return Math.round((1000 / Math.max(1, lastItlMs)) * 10) / 10
-    }
-    return 0
-  }
-
-  if (opts.onStreamTick && opts.emitInitialPrefill !== false) {
-    safeEmitStreamTick({
-      phase: "prefill",
-      activeChannel: "none",
-      instantTokPerSec: 0,
-      lastItlMs: 0,
-      completionTokensSoFar: 0,
-      reasoningTokensSoFar: 0,
-      prefillMs: 0,
-      lastTokenPreview: "",
-      dsparkActive: opts.isDsparkActive(),
-      atMs: Date.now()
-    })
-  }
-
-  const emitIdleTickOnce = (): void => {
-    if (!opts.onStreamTick || emittedIdleTick) return
-    emittedIdleTick = true
-    if (lastUsage !== null) {
-      completionTokensSoFar = Math.max(completionTokensSoFar, lastUsage.completionTokens)
-      reasoningTokensSoFar = Math.max(reasoningTokensSoFar, lastUsage.reasoningTokens)
-    }
-    currentPhase = "idle"
-    activeChannel = "none"
-    safeEmitStreamTick({
-      phase: "idle",
-      activeChannel: "none",
-      instantTokPerSec: 0,
-      lastItlMs,
-      completionTokensSoFar,
-      reasoningTokensSoFar,
-      prefillMs: computePrefillMs(),
-      lastTokenPreview,
-      dsparkActive: opts.isDsparkActive(),
-      atMs: Date.now()
-    })
-  }
 
   const processSseLine = (rawLine: string) => {
     const trimmed = rawLine.trim()
@@ -495,46 +358,11 @@ export const wrapPsionicResponseForTelemetry = (
       const deltaInfo = extractSseGeneratedDelta(parsed)
       if (deltaInfo !== null) {
         const now = nowPerf()
-        const prevTokenPerf = lastTokenPerfMs
         if (firstTokenPerfMs === null) firstTokenPerfMs = now
         lastTokenPerfMs = now
         completionTokensSoFar += 1
         if (deltaInfo.isReasoning) {
           reasoningTokensSoFar += 1
-        }
-
-        if (opts.onStreamTick) {
-          if (prevTokenPerf !== null) {
-            lastItlMs = Math.max(0, Math.round((now - prevTokenPerf) * 100) / 100)
-          }
-          if (deltaInfo.preview.length > 0) {
-            lastTokenPreview = truncateTokenPreview(deltaInfo.preview)
-          }
-          tokenWindow.push(now)
-          const instantTokPerSec = computeInstantTokPerSec(now)
-
-          const phaseChanged =
-            deltaInfo.phase !== currentPhase || deltaInfo.activeChannel !== activeChannel
-          currentPhase = deltaInfo.phase
-          activeChannel = deltaInfo.activeChannel
-
-          const throttleElapsed =
-            lastTickEmitPerfMs === null || now - lastTickEmitPerfMs >= tickThrottleMs
-          if (phaseChanged || throttleElapsed) {
-            lastTickEmitPerfMs = now
-            safeEmitStreamTick({
-              phase: currentPhase,
-              activeChannel,
-              instantTokPerSec,
-              lastItlMs,
-              completionTokensSoFar,
-              reasoningTokensSoFar,
-              prefillMs: computePrefillMs(),
-              lastTokenPreview,
-              dsparkActive: lastServerMetrics?.dsparkActive ?? opts.isDsparkActive(),
-              atMs: Date.now()
-            })
-          }
         }
       }
     } catch {
@@ -576,7 +404,6 @@ export const wrapPsionicResponseForTelemetry = (
         // Telemetry listeners must never break streaming inference.
       }
     }
-    emitIdleTickOnce()
   }
 
   const reader = response.body.getReader()
@@ -920,7 +747,6 @@ export const createPsionicProviderPlugin = (
           Request,
           { readonly isErgo: boolean; readonly modelId: string; readonly sessionId?: string | undefined }
         >()
-        const prefillEmittedRequests = new WeakSet<Request>()
         const lastRequestWasErgoBySession = new Map<string, boolean>()
 
         yield* ctx.provider.transform((editor) => {
@@ -1092,25 +918,6 @@ export const createPsionicProviderPlugin = (
                   : `${PSIONIC_PROVIDER_ID}/${DEFAULT_PSIONIC_MODEL_ID}`,
                 ...(event.sessionID ? { sessionId: event.sessionID } : {})
               })
-              if (options.onStreamTick) {
-                prefillEmittedRequests.add(nextRequest)
-                try {
-                  options.onStreamTick({
-                    phase: "prefill",
-                    activeChannel: "none",
-                    instantTokPerSec: 0,
-                    lastItlMs: 0,
-                    completionTokensSoFar: 0,
-                    reasoningTokensSoFar: 0,
-                    prefillMs: 0,
-                    lastTokenPreview: "",
-                    dsparkActive: isErgo ? true : options.isDsparkActive?.() === true,
-                    atMs: Date.now()
-                  })
-                } catch {
-                  // Telemetry listeners must never break streaming inference.
-                }
-              }
               event.request = nextRequest
             }),
           { providerID: PSIONIC_PROVIDER_ID }
@@ -1120,36 +927,14 @@ export const createPsionicProviderPlugin = (
           "http.response",
           (event) =>
             Effect.sync(() => {
-              if (!options.onTelemetry && !options.onStreamTick) return
+              if (!options.onTelemetry) return
               const startPerfMs = requestStartPerf.get(event.request) ?? performance.now()
               const meta = requestMeta.get(event.request)
               const isErgo = meta?.isErgo === true
-              const prefillAlreadyEmitted = prefillEmittedRequests.has(event.request)
-              if ((!event.response.ok || !event.response.body) && prefillAlreadyEmitted && options.onStreamTick) {
-                try {
-                  options.onStreamTick({
-                    phase: "idle",
-                    activeChannel: "none",
-                    instantTokPerSec: 0,
-                    lastItlMs: 0,
-                    completionTokensSoFar: 0,
-                    reasoningTokensSoFar: 0,
-                    prefillMs: 0,
-                    lastTokenPreview: "",
-                    dsparkActive: isErgo ? true : options.isDsparkActive?.() === true,
-                    atMs: Date.now()
-                  })
-                } catch {
-                  // Ignore telemetry listener errors.
-                }
-                return
-              }
               event.response = wrapPsionicResponseForTelemetry(event.response, {
                 startPerfMs,
                 isDsparkActive: () => (isErgo ? true : options.isDsparkActive?.() === true),
-                ...(options.onTelemetry ? { onTelemetry: options.onTelemetry } : {}),
-                ...(options.onStreamTick ? { onStreamTick: options.onStreamTick } : {}),
-                emitInitialPrefill: !prefillAlreadyEmitted,
+                onTelemetry: options.onTelemetry,
                 ...(isErgo ? { emitFallbackWithoutUsage: true } : {}),
                 ...(meta?.modelId ? { modelId: meta.modelId } : {}),
                 ...(meta?.sessionId ? { sessionId: meta.sessionId } : {})

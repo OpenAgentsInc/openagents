@@ -5,7 +5,6 @@ import {
   BareApp,
   CheckBareUpdate,
   dispatchBareNewChat,
-  dispatchBareToggleInferenceHud,
   dispatchBareToggleSidebar,
   enableBareLiveConvexSync,
   ensureNativeDispatchers,
@@ -74,17 +73,6 @@ const installKeyboardShortcuts = () => {
     "keydown",
     (event) => {
       if (event.isComposing) return
-      if (
-        (event.metaKey || event.ctrlKey) &&
-        event.shiftKey &&
-        !event.altKey &&
-        event.key.toLowerCase() === "i" &&
-        document.documentElement?.getAttribute("data-desktop-host") === "electron"
-      ) {
-        event.preventDefault()
-        dispatchBareToggleInferenceHud()
-        return
-      }
       if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey) {
         const lower = event.key.toLowerCase()
         if (lower === "b") {

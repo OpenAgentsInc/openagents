@@ -1,23 +1,6 @@
 import { Command, type Component, Mount, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { Duration, Effect, Option, Queue, Schema, Stream } from "effect"
-import {
-  clampInferenceViewerWidthPx,
-  DEFAULT_INFERENCE_VIEWER_PREFS,
-  decodeInferenceTelemetryFrameOption,
-  INFERENCE_VIEWER_MIN_WIDTH_PX,
-  InferencePhase,
-  type InferenceTelemetryFrame,
-  InferenceViewerAccent,
-  InferenceViewerMode,
-  InferenceViewerPrefs,
-  InferenceViewerTier,
-  parseInferenceViewerPrefs
-} from "../shared/inference-telemetry.ts"
-import type {
-  InferenceHudBridge,
-  MountedInferenceHud
-} from "./inference-hud/index.ts"
+import { Duration, Effect, Queue, Schema, Stream } from "effect"
 import {
   ActivityItem,
   defaultImagePrompt,
@@ -198,44 +181,24 @@ const eventListeners = new Set<(event: BareWorkerEvent, at: number) => void>()
 const sidebarToggleListeners = new Set<() => void>()
 const newChatListeners = new Set<() => void>()
 const modelPickerListeners = new Set<() => void>()
-const inferenceHudToggleListeners = new Set<() => void>()
-const inferenceFrameListeners = new Set<(frame: InferenceTelemetryFrame) => void>()
-const inferenceHeaderListeners = new Set<
-  (summary: {
-    readonly phase: InferencePhase
-    readonly tokPerSec: number
-    readonly active: boolean
-  }) => void
->()
 const liveConversationsListeners = new Set<
   (accountId: string, conversations: ReadonlyArray<BareConversationItem>) => void
 >()
 const liveSnapshotListeners = new Set<(snapshot: BareConversationSyncPayload) => void>()
 const scanByMessageId = new Map<string, AssistantTextScan>()
 
-let latestInferenceTelemetryFrame: InferenceTelemetryFrame | null = null
-let currentInferenceViewerPrefsMirror: InferenceViewerPrefs = DEFAULT_INFERENCE_VIEWER_PREFS
-let lastInferenceHeaderEmitAt = 0
-let lastInferenceHeaderPhase: InferencePhase = "idle"
-let lastInferenceHeaderTokRounded = -1
+const RIGHT_PANE_MIN_WIDTH_PX = 340
+const RIGHT_PANE_DEFAULT_WIDTH_PX = 460
+const RIGHT_PANE_MAX_WIDTH_PX = 900
 
-type InferenceHudModule = {
-  readonly mountInferenceHud: (
-    container: HTMLElement,
-    bridge: InferenceHudBridge
-  ) => Promise<MountedInferenceHud>
-}
-
-// Strict dynamic import: keeps inference-hud / effect-3d completely out of the initial renderer chunk.
-const defaultLoadInferenceHudModule = (): Promise<InferenceHudModule> =>
-  import("./inference-hud/index.ts")
-let activeLoadInferenceHudModule: () => Promise<InferenceHudModule> = defaultLoadInferenceHudModule
-
-/** Test-only hook to wrap or inspect dynamic Inference HUD module mounts/disposals. */
-export const __setInferenceHudLoaderForTests = (
-  loader: (() => Promise<InferenceHudModule>) | null
-): void => {
-  activeLoadInferenceHudModule = loader ?? defaultLoadInferenceHudModule
+const clampRightPaneWidthPx = (widthPx: number, viewportWidthPx = 0): number => {
+  const maxByViewport =
+    viewportWidthPx > 0
+      ? Math.max(RIGHT_PANE_MIN_WIDTH_PX, Math.floor(viewportWidthPx * 0.6))
+      : RIGHT_PANE_MAX_WIDTH_PX
+  const upper = Math.min(RIGHT_PANE_MAX_WIDTH_PX, maxByViewport)
+  const raw = Number.isFinite(widthPx) ? Math.round(widthPx) : RIGHT_PANE_DEFAULT_WIDTH_PX
+  return Math.max(RIGHT_PANE_MIN_WIDTH_PX, Math.min(upper, raw))
 }
 
 let liveConvexConnection: BareConvexLiveConnection | null = null
@@ -421,31 +384,6 @@ export const dispatchBareOpenModelPicker = (): void => {
   }
 }
 
-export const dispatchBareToggleInferenceHud = (): void => {
-  for (const listener of inferenceHudToggleListeners) {
-    listener()
-  }
-}
-
-export const dispatchBareInferenceTelemetry = (frame: InferenceTelemetryFrame): void => {
-  latestInferenceTelemetryFrame = frame
-  for (const listener of inferenceFrameListeners) {
-    listener(frame)
-  }
-  const now = Date.now()
-  const tokRounded = Math.round(Math.max(0, frame.runtime.instantTokPerSec) * 10) / 10
-  const active = frame.phase !== "idle" && frame.phase !== "aborted"
-  const phaseChanged = frame.phase !== lastInferenceHeaderPhase
-  const tokChanged = tokRounded !== lastInferenceHeaderTokRounded
-  if (phaseChanged || (tokChanged && now - lastInferenceHeaderEmitAt >= 200)) {
-    lastInferenceHeaderEmitAt = now
-    lastInferenceHeaderPhase = frame.phase
-    lastInferenceHeaderTokRounded = tokRounded
-    for (const listener of inferenceHeaderListeners) {
-      listener({ phase: frame.phase, tokPerSec: tokRounded, active })
-    }
-  }
-}
 type BareAuthEvent = Extract<BareWorkerEvent, { readonly kind: "auth" }>
 type BareCwdEvent = Extract<BareWorkerEvent, { readonly kind: "cwd" }>
 type BareUpdateEvent = Extract<BareWorkerEvent, { readonly kind: "update" }>
@@ -1340,12 +1278,6 @@ export const resetBareNativeBridgeForTests = (): void => {
   lastCwdEvent = null
   lastUpdateEvent = null
   lastAppVersionEvent = null
-  latestInferenceTelemetryFrame = null
-  currentInferenceViewerPrefsMirror = DEFAULT_INFERENCE_VIEWER_PREFS
-  lastInferenceHeaderEmitAt = 0
-  lastInferenceHeaderPhase = "idle"
-  lastInferenceHeaderTokRounded = -1
-  activeLoadInferenceHudModule = defaultLoadInferenceHudModule
   pendingAcks.clear()
   pendingRpcs.clear()
   clearBareStreamDeltaBuffer()
@@ -1357,12 +1289,9 @@ export const resetBareNativeBridgeForTests = (): void => {
   liveStreamSyncClient = null
   lastFocusRefreshAt = 0
   if (typeof window !== "undefined") {
-    const win = window as unknown as NativeDesktopWindow & {
-      __oaInferenceTelemetryWired?: boolean | undefined
-    }
+    const win = window as unknown as NativeDesktopWindow
     delete win.__oaBareInitialCwd
     delete win.__oaBareInitialAppVersion
-    delete win.__oaInferenceTelemetryWired
   }
 }
 
@@ -1865,7 +1794,6 @@ interface BareIdeBridgeApi {
     params?: Record<string, unknown>
   ) => Promise<T>
   readonly onIdeEvent?: (listener: (event: unknown) => void) => () => void
-  readonly onInferenceTelemetry?: (listener: (frame: InferenceTelemetryFrame) => void) => () => void
 }
 
 const getBareIdeBridge = (): BareIdeBridgeApi | null => {
@@ -1905,8 +1833,6 @@ const isElectronLocalModelHost = (): boolean => {
   if (w.electron && bridge === w.electron) return true
   return false
 }
-
-const isElectronInferenceHudHost = (): boolean => isElectronLocalModelHost()
 
 const BareLocalModelHardware = Schema.Struct({
   probed: Schema.Boolean,
@@ -2742,27 +2668,10 @@ export const BareMsg = UiSchema.TaggedEnum({
   LocalModelClickedClearHfToken: {},
   LocalModelDismissedError: {},
 
-  // Unified right split pane & Electron-only 3D Inference HUD
-  ToggledInferenceHud: {},
-  ClosedInferenceHud: {},
-  SwitchedRightPaneMode: { mode: Schema.Literals(["inference", "subagent", "jobs"]) },
+  // Unified right split pane
+  SwitchedRightPaneMode: { mode: Schema.Literals(["subagent", "jobs"]) },
   ToggledRightPaneExpanded: {},
-  RightPaneResized: { widthPx: Schema.Number, commit: Schema.Boolean },
-  InferenceViewerPrefsReceived: { prefs: InferenceViewerPrefs },
-  InferenceViewerPrefsSettled: { prefs: Schema.NullOr(InferenceViewerPrefs) },
-  InferenceHudPrefsPatched: {
-    mode: Schema.optional(InferenceViewerMode),
-    widthPx: Schema.optional(Schema.Number),
-    accentMode: Schema.optional(InferenceViewerAccent),
-    defaultTier: Schema.optional(InferenceViewerTier)
-  },
-  SettingsSelectedInferenceViewerMode: { mode: Schema.String },
-  InferenceHudPopoutChanged: { poppedOut: Schema.Boolean, redock: Schema.Boolean },
-  InferenceHeaderTelemetryUpdated: {
-    phase: InferencePhase,
-    tokPerSec: Schema.Number,
-    active: Schema.Boolean
-  }
+  RightPaneResized: { widthPx: Schema.Number, commit: Schema.Boolean }
 })
 export type BareMsg = typeof BareMsg.Type
 
@@ -3036,68 +2945,6 @@ const runLocalModelActionCmd = Command.make(
           snapshot: null,
           error: err instanceof Error ? err.message : String(err)
         })
-      }
-    })
-)
-
-const saveInferenceViewerPrefsCmd = Command.make(
-  "openagents/SaveInferenceViewerPrefs",
-  { args: { paramsJson: Schema.String } },
-  ({ paramsJson }) =>
-    Effect.promise<BareMsg>(async () => {
-      if (!isElectronInferenceHudHost()) {
-        return BareMsg.InferenceViewerPrefsSettled({ prefs: null })
-      }
-      const bridge = getBareIdeBridge()
-      if (!bridge?.invokeIde) {
-        return BareMsg.InferenceViewerPrefsSettled({ prefs: null })
-      }
-      try {
-        const parsedParams =
-          paramsJson.trim().length > 0
-            ? (JSON.parse(paramsJson) as Record<string, unknown>)
-            : {}
-        const res = await bridge.invokeIde<Record<string, unknown>>(
-          "inferenceViewerSetPrefs",
-          parsedParams
-        )
-        const parsed =
-          parseInferenceViewerPrefs(res?.["inferenceViewer"], currentInferenceViewerPrefsMirror) ??
-          parseInferenceViewerPrefs(res?.["prefs"], currentInferenceViewerPrefsMirror)
-        if (parsed) {
-          currentInferenceViewerPrefsMirror = parsed
-        }
-        return BareMsg.InferenceViewerPrefsSettled({ prefs: parsed })
-      } catch {
-        return BareMsg.InferenceViewerPrefsSettled({ prefs: null })
-      }
-    })
-)
-
-const setInferenceHudPopoutCmd = Command.make(
-  "openagents/SetInferenceHudPopout",
-  { args: { poppedOut: Schema.Boolean, redock: Schema.Boolean } },
-  ({ poppedOut, redock }) =>
-    Effect.promise<BareMsg>(async () => {
-      if (!isElectronInferenceHudHost()) {
-        return BareMsg.InferenceHudPopoutChanged({ poppedOut: false, redock: false })
-      }
-      const bridge = getBareIdeBridge()
-      if (!bridge?.invokeIde) {
-        return BareMsg.InferenceHudPopoutChanged({ poppedOut: false, redock: false })
-      }
-      try {
-        const res = await bridge.invokeIde<Record<string, unknown>>(
-          "inferenceViewerSetPopout",
-          { poppedOut, redock }
-        )
-        const nextPopped = res?.["poppedOut"] === true
-        return BareMsg.InferenceHudPopoutChanged({
-          poppedOut: nextPopped,
-          redock: !nextPopped && (res?.["redock"] === true || redock)
-        })
-      } catch {
-        return BareMsg.InferenceHudPopoutChanged({ poppedOut: false, redock: false })
       }
     })
 )
@@ -4353,128 +4200,6 @@ const bareLocalModelSubscription = Subscription.make(
   )
 )
 
-const bareInferenceHudSubscription = Subscription.make(
-  "openagents/BareInferenceHudEvents",
-  Stream.callback<BareMsg>((queue) =>
-    Effect.gen(function* () {
-      if (!isElectronInferenceHudHost()) return
-      const bridge = getBareIdeBridge()
-      if (!bridge) return
-
-      let disposed = false
-      yield* Effect.acquireRelease(
-        Effect.sync(() => {
-          const onToggle = () => {
-            if (!disposed) {
-              Queue.offerUnsafe(queue, BareMsg.ToggledInferenceHud())
-            }
-          }
-          const onHeaderSummary = (summary: {
-            readonly phase: InferencePhase
-            readonly tokPerSec: number
-            readonly active: boolean
-          }) => {
-            if (!disposed) {
-              Queue.offerUnsafe(queue, BareMsg.InferenceHeaderTelemetryUpdated(summary))
-            }
-          }
-          inferenceHudToggleListeners.add(onToggle)
-          inferenceHeaderListeners.add(onHeaderSummary)
-
-          const unsubIde = bridge.onIdeEvent?.((raw) => {
-            if (disposed || typeof raw !== "object" || raw === null) return
-            const ev = raw as Record<string, unknown>
-            if (ev["kind"] === "inference_viewer_prefs") {
-              const parsed = parseInferenceViewerPrefs(
-                ev["inferenceViewer"],
-                currentInferenceViewerPrefsMirror
-              )
-              if (parsed) {
-                currentInferenceViewerPrefsMirror = parsed
-                Queue.offerUnsafe(queue, BareMsg.InferenceViewerPrefsReceived({ prefs: parsed }))
-              }
-              return
-            }
-            if (ev["kind"] === "inferenceHudPopout") {
-              Queue.offerUnsafe(
-                queue,
-                BareMsg.InferenceHudPopoutChanged({
-                  poppedOut: ev["poppedOut"] === true,
-                  redock: ev["redock"] === true
-                })
-              )
-              return
-            }
-            if (ev["kind"] === "prefs") {
-              const parsed = parseInferenceViewerPrefs(
-                ev["prefs"],
-                currentInferenceViewerPrefsMirror
-              )
-              if (parsed) {
-                currentInferenceViewerPrefsMirror = parsed
-                Queue.offerUnsafe(queue, BareMsg.InferenceViewerPrefsReceived({ prefs: parsed }))
-              }
-            }
-          })
-
-          // Avoid duplicate frame subscription when apps/desktop/src/renderer/main.ts already wired it.
-          const win =
-            typeof window !== "undefined"
-              ? (window as unknown as { __oaInferenceTelemetryWired?: boolean | undefined })
-              : null
-          const unsubTelemetry =
-            !win?.__oaInferenceTelemetryWired && typeof bridge.onInferenceTelemetry === "function"
-              ? bridge.onInferenceTelemetry((frame) => {
-                  if (!disposed) {
-                    dispatchBareInferenceTelemetry(frame)
-                  }
-                })
-              : undefined
-
-          return () => {
-            disposed = true
-            inferenceHudToggleListeners.delete(onToggle)
-            inferenceHeaderListeners.delete(onHeaderSummary)
-            unsubIde?.()
-            unsubTelemetry?.()
-          }
-        }),
-        (cleanup) => Effect.sync(cleanup)
-      )
-
-      if (bridge.invokeIde) {
-        const invokeIde = bridge.invokeIde
-        yield* Effect.forkScoped(
-          Effect.promise(async () => {
-            try {
-              const ideRes = await invokeIde<Record<string, unknown>>("ideGetState")
-              if (disposed || !ideRes) return
-              const parsed =
-                parseInferenceViewerPrefs(
-                  ideRes["inferenceViewer"],
-                  currentInferenceViewerPrefsMirror
-                ) ??
-                parseInferenceViewerPrefs(ideRes["prefs"], currentInferenceViewerPrefsMirror)
-              if (parsed) {
-                currentInferenceViewerPrefsMirror = parsed
-                Queue.offerUnsafe(queue, BareMsg.InferenceViewerPrefsReceived({ prefs: parsed }))
-              }
-              if (ideRes["inferenceHudPoppedOut"] === true) {
-                Queue.offerUnsafe(
-                  queue,
-                  BareMsg.InferenceHudPopoutChanged({ poppedOut: true, redock: false })
-                )
-              }
-            } catch {
-              // Ignore probe errors; live events or Settings updates will populate prefs.
-            }
-          })
-        )
-      }
-    })
-  )
-)
-
 type RightPaneResizeSignal = {
   readonly widthPx: number
   readonly commit: boolean
@@ -4496,7 +4221,7 @@ const AttachRightPaneResize = Mount.makeStream(
             const attrWidth = Number.parseFloat(el.getAttribute("data-width-px") ?? "")
             return Number.isFinite(attrWidth) && attrWidth > 0
               ? attrWidth
-              : currentInferenceViewerPrefsMirror.widthPx
+              : RIGHT_PANE_DEFAULT_WIDTH_PX
           }
 
           const onPointerDown = (down: PointerEvent) => {
@@ -4515,7 +4240,7 @@ const AttachRightPaneResize = Mount.makeStream(
             const onMove = (move: PointerEvent) => {
               const viewportW = typeof window !== "undefined" ? window.innerWidth : 0
               const delta = startX - move.clientX
-              const next = clampInferenceViewerWidthPx(startWidth + delta, viewportW)
+              const next = clampRightPaneWidthPx(startWidth + delta, viewportW)
               lastWidth = next
               Queue.offerUnsafe(queue, { widthPx: next, commit: false })
             }
@@ -4549,7 +4274,7 @@ const AttachRightPaneResize = Mount.makeStream(
             ev.preventDefault()
             const viewportW = typeof window !== "undefined" ? window.innerWidth : 0
             const step = ev.key === "ArrowLeft" ? 24 : -24
-            const next = clampInferenceViewerWidthPx(readCurrentWidth() + step, viewportW)
+            const next = clampRightPaneWidthPx(readCurrentWidth() + step, viewportW)
             Queue.offerUnsafe(queue, { widthPx: next, commit: true })
           }
 
@@ -4563,123 +4288,6 @@ const AttachRightPaneResize = Mount.makeStream(
             activeDragCleanup?.()
             el.removeEventListener("pointerdown", onPointerDown)
             el.removeEventListener("keydown", onKeyDown)
-          }
-        }),
-        (cleanup) => Effect.sync(cleanup)
-      )
-    )
-)
-
-type InferenceHudMountSignal =
-  | { readonly _tag: "UpdatePrefs"; readonly patch: Partial<InferenceViewerPrefs> }
-  | { readonly _tag: "OpenSubagent"; readonly subagentId: string }
-  | { readonly _tag: "ToggleExpand" }
-  | { readonly _tag: "Close" }
-
-const AttachInferenceHudHost = Mount.makeStream(
-  "openagents/AttachInferenceHudHost",
-  {},
-  (container: HTMLElement) =>
-    Stream.callback<InferenceHudMountSignal>((queue) =>
-      Effect.acquireRelease(
-        Effect.sync(() => {
-          let disposed = false
-          let activeMounted: MountedInferenceHud | null = null
-          const bridge = isElectronInferenceHudHost() ? getBareIdeBridge() : null
-
-          if (bridge?.invokeIde) {
-            void bridge
-              .invokeIde<Record<string, unknown>>("inferenceViewerSetSubscribed", {
-                subscribed: true,
-                wantTensorProbe: true,
-                owner: "docked"
-              })
-              .then((res) => {
-                if (disposed || !res) return
-                const decoded = decodeInferenceTelemetryFrameOption(res["frame"])
-                if (Option.isSome(decoded)) {
-                  dispatchBareInferenceTelemetry(decoded.value)
-                }
-              })
-              .catch(() => undefined)
-          }
-
-          const invokeIde = bridge?.invokeIde
-          const hudBridge: InferenceHudBridge = {
-            getLatestFrame: () => latestInferenceTelemetryFrame,
-            subscribeFrames: (listener) => {
-              inferenceFrameListeners.add(listener)
-              return () => {
-                inferenceFrameListeners.delete(listener)
-              }
-            },
-            getPrefs: () => currentInferenceViewerPrefsMirror,
-            updatePrefs: (patch) => {
-              if (!disposed) {
-                Queue.offerUnsafe(queue, { _tag: "UpdatePrefs", patch })
-              }
-            },
-            onOpenSubagentTranscript: (subagentId) => {
-              if (!disposed) {
-                Queue.offerUnsafe(queue, { _tag: "OpenSubagent", subagentId })
-              }
-            },
-            onToggleExpand: () => {
-              if (!disposed) {
-                Queue.offerUnsafe(queue, { _tag: "ToggleExpand" })
-              }
-            },
-            onClose: () => {
-              if (!disposed) {
-                Queue.offerUnsafe(queue, { _tag: "Close" })
-              }
-            },
-            ...(invokeIde
-              ? {
-                  onExportTrace: async (frames) => {
-                    await invokeIde("inferenceViewerExportTrace", { frames })
-                  },
-                  onTogglePopout: async () => {
-                    await invokeIde("inferenceViewerSetPopout", { poppedOut: true })
-                  },
-                  isPoppedOut: () => false
-                }
-              : {})
-          }
-
-          if (container && typeof container.appendChild === "function") {
-            void activeLoadInferenceHudModule()
-              .then((mod) => {
-                if (disposed) return null
-                return mod.mountInferenceHud(container, hudBridge)
-              })
-              .then((mounted) => {
-                if (!mounted) return
-                if (disposed) {
-                  void mounted.dispose()
-                  return
-                }
-                activeMounted = mounted
-              })
-              .catch(() => undefined)
-          }
-
-          return () => {
-            disposed = true
-            if (activeMounted !== null) {
-              const toDispose = activeMounted
-              activeMounted = null
-              void toDispose.dispose()
-            }
-            if (bridge?.invokeIde) {
-              void bridge
-                .invokeIde("inferenceViewerSetSubscribed", {
-                  subscribed: false,
-                  wantTensorProbe: false,
-                  owner: "docked"
-                })
-                .catch(() => undefined)
-            }
           }
         }),
         (cleanup) => Effect.sync(cleanup)
@@ -4783,14 +4391,9 @@ export const BareModel = Schema.Struct({
   jobsStripExpanded: Schema.NullOr(Schema.Boolean),
   jobStoppingId: Schema.NullOr(Schema.String),
   jobLoadingId: Schema.NullOr(Schema.String),
-  rightPaneMode: Schema.Literals(["closed", "inference", "subagent", "jobs"]),
+  rightPaneMode: Schema.Literals(["closed", "subagent", "jobs"]),
   rightPaneExpanded: Schema.Boolean,
-  inferenceViewerPrefs: InferenceViewerPrefs,
-  inferenceHudPoppedOut: Schema.Boolean,
-  inferenceDismissedTurnId: Schema.NullOr(Schema.String),
-  inferenceLivePhase: InferencePhase,
-  inferenceLiveTokPerSec: Schema.Number,
-  inferenceLiveActive: Schema.Boolean,
+  rightPaneWidthPx: Schema.Number,
   subagentsStripExpanded: Schema.NullOr(Schema.Boolean),
   subagentDraft: Schema.String,
   subagentSubmitting: Schema.Boolean,
@@ -6008,13 +5611,6 @@ const reconcileAutonomousWakeups = (
   }
 }
 
-const shouldAutoOpenInferenceHud = (model: BareModel): boolean =>
-  isElectronInferenceHudHost() &&
-  model.inferenceViewerPrefs.mode === "auto_on_stream" &&
-  !model.inferenceHudPoppedOut &&
-  model.activeView === "chat" &&
-  model.rightPaneMode !== "subagent"
-
 const openAutonomousAssistantTurn = (model: BareModel, at: number): BareModel => {
   const assistantSeq = model.nextSeq + 1
   const turnId = generateBareUuid()
@@ -6034,7 +5630,6 @@ const openAutonomousAssistantTurn = (model: BareModel, at: number): BareModel =>
     }
   ]
   scrollThreadToBottom(false, true)
-  const autoOpenInference = shouldAutoOpenInferenceHud(model)
   return {
     ...model,
     activeTurnId: turnId,
@@ -6044,9 +5639,7 @@ const openAutonomousAssistantTurn = (model: BareModel, at: number): BareModel =>
     idleTimerArmed: false,
     idleFlushDueAt: 0,
     flushGen: model.flushGen + 1,
-    messages: nextMessages,
-    inferenceDismissedTurnId: null,
-    ...(autoOpenInference ? { rightPaneMode: "inference" as const } : {})
+    messages: nextMessages
   }
 }
 const applyWorkerEvent = (
@@ -6200,11 +5793,6 @@ const applyWorkerEvent = (
         jobLoadingId: null,
         rightPaneMode: "closed" as const,
         rightPaneExpanded: false,
-        inferenceHudPoppedOut: false,
-        inferenceDismissedTurnId: null,
-        inferenceLivePhase: "idle" as const,
-        inferenceLiveTokPerSec: 0,
-        inferenceLiveActive: false,
         subagentsStripExpanded: null,
         subagentDraft: "",
         subagentSubmitting: false,
@@ -6454,17 +6042,6 @@ const applyWorkerEvent = (
 
   if (event.kind === "turn_started") {
     if (model.streaming) {
-      const currentTurnKey = model.activeTurnId || "__active__"
-      const dismissedThisTurn = model.inferenceDismissedTurnId === currentTurnKey
-      if (!dismissedThisTurn && shouldAutoOpenInferenceHud(model) && model.rightPaneMode === "closed") {
-        return {
-          model: {
-            ...model,
-            rightPaneMode: "inference" as const
-          },
-          commands: []
-        }
-      }
       return { model, commands: [] }
     }
     return {
@@ -9047,46 +8624,6 @@ const renderBareSettingsPane = (
               })()
             : null,
 
-          // 3c. 3D Inference HUD — strictly Electron-only
-          isElectronInferenceHudHost()
-            ? Item(h, { variant: "outline" })
-                .attrs({ "data-testid": "bare-settings-inference-viewer" })
-                .children(
-                  ItemContent(h, [
-                    ItemTitle(h, "3D Inference HUD"),
-                    ItemDescription(
-                      h,
-                      model.inferenceViewerPrefs.mode === "auto_on_stream"
-                        ? "Automatically open the live 3D Inference HUD right pane while turns stream."
-                        : model.inferenceViewerPrefs.mode === "off"
-                          ? "Hide the header toggle pill and disable desktop inference telemetry streaming."
-                          : "Show the header toggle pill and open the 3D Inference HUD on demand (⌘⇧I / Ctrl+Shift+I)."
-                    )
-                  ]),
-                  ItemActions(h, [
-                    Select(h, {
-                      key: "bare-settings-inference-viewer-mode",
-                      props: {
-                        value: model.inferenceViewerPrefs.mode,
-                        items: [
-                          { value: "manual", label: "Manual" },
-                          { value: "auto_on_stream", label: "Auto-open while talking" },
-                          { value: "off", label: "Off" }
-                        ],
-                        size: "sm",
-                        variant: "outline",
-                        ariaLabel: "3D Inference HUD",
-                        testId: "bare-settings-inference-viewer-mode"
-                      },
-                      onEmit: {
-                        Picked: ({ value }) =>
-                          BareMsg.SettingsSelectedInferenceViewerMode({ mode: value })
-                      }
-                    })
-                  ])
-                )
-            : null,
-
           // 4. Tool Approvals
           Item(h, { variant: "outline" }).children(
             ItemContent(h, [
@@ -9609,87 +9146,6 @@ const renderSubagentTranscriptPane = (
     )
 }
 
-const formatInferenceHeaderReadout = (model: BareModel): string | null => {
-  const tok = model.inferenceLiveTokPerSec
-  if (model.inferenceLiveActive || model.inferenceLivePhase !== "idle") {
-    switch (model.inferenceLivePhase) {
-      case "prefill":
-        return "PREFILL"
-      case "booting":
-        return "BOOTING"
-      case "tool_exec":
-        return "TOOL EXEC"
-      case "tool_call":
-        return tok > 0 ? `TOOL · ${tok.toFixed(1)} t/s` : "TOOL CALL"
-      case "reasoning":
-        return tok > 0 ? `THINKING · ${tok.toFixed(1)} t/s` : "THINKING"
-      case "streaming":
-        return tok > 0 ? `${tok.toFixed(1)} t/s` : "STREAMING"
-      case "verifying":
-        return "VERIFYING"
-      case "error":
-        return "ERROR"
-      case "aborted":
-      case "idle":
-        break
-    }
-  }
-  if (!model.streaming) return null
-  const last = model.messages[model.messages.length - 1]
-  if (last && last.role === "assistant") {
-    if (last.activity.some((a) => a.running === true && (a.kind === "command" || a.kind === "view"))) {
-      return "TOOL EXEC"
-    }
-    if (last.activity.some((a) => a.running === true && a.kind === "thought")) {
-      return "THINKING"
-    }
-    if (last.text.length > 0) {
-      return "STREAMING"
-    }
-  }
-  return "PREFILL"
-}
-
-const renderInferenceHudPaneBody = (h: Html.H<BareMsg>) =>
-  h.div
-    .key("bare-inference-hud-pane")
-    .class("oa-inference-hud-pane")
-    .attrs({
-      "data-testid": "bare-inference-hud-pane",
-      "aria-label": "3D Inference HUD viewport"
-    })
-    .children(
-      h.div
-        .key("bare-inference-hud-canvas-host")
-        .class("oa-inference-hud-canvas-host")
-        .attrs({ "data-testid": "bare-inference-hud-canvas-host" })
-        .onMount(
-          AttachInferenceHudHost({}).pipe(
-            Mount.map((sig): BareMsg => {
-              switch (sig._tag) {
-                case "UpdatePrefs":
-                  return BareMsg.InferenceHudPrefsPatched({
-                    ...(sig.patch.mode !== undefined ? { mode: sig.patch.mode } : {}),
-                    ...(sig.patch.widthPx !== undefined ? { widthPx: sig.patch.widthPx } : {}),
-                    ...(sig.patch.accentMode !== undefined
-                      ? { accentMode: sig.patch.accentMode }
-                      : {}),
-                    ...(sig.patch.defaultTier !== undefined
-                      ? { defaultTier: sig.patch.defaultTier }
-                      : {})
-                  })
-                case "OpenSubagent":
-                  return BareMsg.OpenedSubagent({ id: sig.subagentId })
-                case "ToggleExpand":
-                  return BareMsg.ToggledRightPaneExpanded()
-                case "Close":
-                  return BareMsg.ClosedInferenceHud()
-              }
-            })
-          )
-        )
-    )
-
 const formatBackgroundJobElapsed = (job: BareBackgroundJobState, nowMs: number): string => {
   if (job.startedAtMs <= 0) return ""
   const end =
@@ -10185,22 +9641,20 @@ const renderRightSplitPane = (
   h: Html.H<BareMsg>,
   model: BareModel,
   opts: {
-    readonly effectiveMode: "inference" | "subagent" | "jobs"
+    readonly effectiveMode: "subagent" | "jobs"
     readonly activeSubagent: BareSubagentState | null
     readonly activeJob: BareBackgroundJobState | null
-    readonly showInferenceHudControl: boolean
   }
 ) => {
-  const { activeJob, activeSubagent, effectiveMode, showInferenceHudControl } = opts
+  const { activeJob, activeSubagent, effectiveMode } = opts
   const viewportW = typeof window !== "undefined" ? window.innerWidth : 0
-  const clampedWidthPx = clampInferenceViewerWidthPx(model.inferenceViewerPrefs.widthPx, viewportW)
+  const clampedWidthPx = clampRightPaneWidthPx(model.rightPaneWidthPx, viewportW)
   const paneStyle = model.rightPaneExpanded
     ? { flexBasis: "75%", width: "75%", maxWidth: "75%" }
     : { flexBasis: `${clampedWidthPx}px`, width: `${clampedWidthPx}px` }
   const hasJobs = model.jobs.length > 0
   const hasSubagents = model.subagents.length > 0
-  const availableModesCount =
-    (showInferenceHudControl ? 1 : 0) + (hasJobs ? 1 : 0) + (hasSubagents ? 1 : 0)
+  const availableModesCount = (hasJobs ? 1 : 0) + (hasSubagents ? 1 : 0)
   const showModeStrip = availableModesCount >= 2
 
   const expandButton = Button(h, {
@@ -10223,22 +9677,6 @@ const renderRightSplitPane = (
     })
   })
 
-  const closeInferenceButton = Button(h, {
-    key: "bare-inference-pane-close",
-    size: "xs",
-    variant: "ghost",
-    color: "secondary",
-    uniform: true,
-    className: "oa-right-pane-strip-btn",
-    attrs: {
-      "aria-label": "Close 3D Inference HUD",
-      title: "Close 3D Inference HUD",
-      "data-testid": "bare-inference-pane-close"
-    },
-    onClick: BareMsg.ClosedInferenceHud(),
-    children: Icon(h, { name: "x", size: 13 })
-  })
-
   return h.aside
     .key("bare-right-pane")
     .class("oa-right-pane")
@@ -10248,12 +9686,7 @@ const renderRightSplitPane = (
       "data-pane-mode": effectiveMode,
       "data-expanded": model.rightPaneExpanded ? "true" : "false",
       "data-width-px": String(clampedWidthPx),
-      "aria-label":
-        effectiveMode === "inference"
-          ? "3D Inference HUD"
-          : effectiveMode === "jobs"
-            ? "Background jobs"
-            : "Subagent transcript"
+      "aria-label": effectiveMode === "jobs" ? "Background jobs" : "Subagent transcript"
     })
     .children(
       h.div
@@ -10263,7 +9696,7 @@ const renderRightSplitPane = (
           role: "separator",
           "aria-orientation": "vertical",
           "aria-label": "Resize right pane",
-          "aria-valuemin": String(INFERENCE_VIEWER_MIN_WIDTH_PX),
+          "aria-valuemin": String(RIGHT_PANE_MIN_WIDTH_PX),
           "aria-valuenow": String(clampedWidthPx),
           tabindex: "0",
           "data-width-px": String(clampedWidthPx),
@@ -10285,24 +9718,6 @@ const renderRightSplitPane = (
             })
             .children(
               h.div.class("oa-right-pane-mode-tabs").children(
-                showInferenceHudControl
-                  ? Button(h, {
-                      key: "right-pane-tab-inference",
-                      color: "secondary",
-                      variant: "ghost",
-                      size: "xs",
-                      selected: effectiveMode === "inference",
-                      className: "oa-right-pane-mode-tab",
-                      attrs: {
-                        role: "tab",
-                        "aria-selected": String(effectiveMode === "inference"),
-                        "data-active": effectiveMode === "inference" ? "true" : undefined,
-                        "data-testid": "bare-right-pane-tab-inference"
-                      },
-                      onClick: BareMsg.SwitchedRightPaneMode({ mode: "inference" }),
-                      children: [Icon(h, { name: "box", size: 11 }), h.span("Inference HUD")]
-                    })
-                  : null,
                 hasJobs
                   ? Button(h, {
                       key: "right-pane-tab-jobs",
@@ -10346,34 +9761,14 @@ const renderRightSplitPane = (
                     })
                   : null
               ),
-              h.div.class("oa-right-pane-strip-actions").children(
-                expandButton,
-                effectiveMode === "inference" ? closeInferenceButton : null
-              )
+              h.div.class("oa-right-pane-strip-actions").children(expandButton)
             )
-        : effectiveMode === "inference"
-          ? h.div
-              .key("bare-inference-pane-bar")
-              .class("oa-right-pane-mode-strip")
-              .attrs({ "data-testid": "bare-inference-pane-bar" })
-              .children(
-                h.div.class("oa-right-pane-bar-title").children(
-                  Icon(h, { name: "box", size: 11 }),
-                  h.span("3D Inference HUD")
-                ),
-                h.div.class("oa-right-pane-strip-actions").children(
-                  expandButton,
-                  closeInferenceButton
-                )
-              )
-          : null,
-      effectiveMode === "inference"
-        ? renderInferenceHudPaneBody(h)
-        : effectiveMode === "jobs" && activeJob !== null
-          ? renderBackgroundJobPane(h, model, activeJob, !showModeStrip)
-          : activeSubagent !== null
-            ? renderSubagentTranscriptPane(h, model, activeSubagent, !showModeStrip)
-            : null
+        : null,
+      effectiveMode === "jobs" && activeJob !== null
+        ? renderBackgroundJobPane(h, model, activeJob, !showModeStrip)
+        : activeSubagent !== null
+          ? renderSubagentTranscriptPane(h, model, activeSubagent, !showModeStrip)
+          : null
     )
 }
 
@@ -10462,12 +9857,7 @@ export const BareApp = Html.component({
       jobLoadingId: null,
       rightPaneMode: "closed" as const,
       rightPaneExpanded: false,
-      inferenceViewerPrefs: { ...DEFAULT_INFERENCE_VIEWER_PREFS },
-      inferenceHudPoppedOut: false,
-      inferenceDismissedTurnId: null,
-      inferenceLivePhase: "idle" as const,
-      inferenceLiveTokPerSec: 0,
-      inferenceLiveActive: false,
+      rightPaneWidthPx: RIGHT_PANE_DEFAULT_WIDTH_PX,
       subagentsStripExpanded: null,
       subagentDraft: "",
       subagentSubmitting: false,
@@ -10489,9 +9879,7 @@ export const BareApp = Html.component({
         ? [bareSubagentClockSubscription]
         : []),
       ...(activeRunningJob !== null ? [makeBareJobPollSubscription(activeRunningJob.id)] : []),
-      ...(isElectronLocalModelHost()
-        ? [bareLocalModelSubscription, bareInferenceHudSubscription]
-        : []),
+      ...(isElectronLocalModelHost() ? [bareLocalModelSubscription] : []),
       ...(model.authState === "signed_in" && model.authAccountId.length > 0
         ? [
             makeBareConvexAccountLiveSubscription(model.authAccountId),
@@ -10945,7 +10333,6 @@ export const BareApp = Html.component({
           activeSubagentId: null,
           rightPaneMode:
             $.model.rightPaneMode === "subagent" ? ("closed" as const) : $.model.rightPaneMode,
-          inferenceDismissedTurnId: null,
           subagentsStripExpanded: null,
           subagentDraft: "",
           subagentSubmitting: false,
@@ -10996,7 +10383,6 @@ export const BareApp = Html.component({
           activeSubagentId: null,
           rightPaneMode:
             $.model.rightPaneMode === "subagent" ? ("closed" as const) : $.model.rightPaneMode,
-          inferenceDismissedTurnId: null,
           subagentsStripExpanded: null,
           subagentDraft: "",
           subagentSubmitting: false,
@@ -11030,7 +10416,6 @@ export const BareApp = Html.component({
         activeSubagentId: null,
         rightPaneMode:
           $.model.rightPaneMode === "subagent" ? ("closed" as const) : $.model.rightPaneMode,
-        inferenceDismissedTurnId: null,
         subagentsStripExpanded: null,
         subagentDraft: "",
         subagentSubmitting: false,
@@ -11160,7 +10545,6 @@ export const BareApp = Html.component({
         activeSubagentId: null,
         rightPaneMode:
           $.model.rightPaneMode === "subagent" ? ("closed" as const) : $.model.rightPaneMode,
-        inferenceDismissedTurnId: null,
         subagentsStripExpanded: null,
         subagentDraft: "",
         subagentSubmitting: false,
@@ -11355,7 +10739,6 @@ export const BareApp = Html.component({
         text: workerPrompt,
         ...(stagedAttachments.length > 0 ? { attachments: [...stagedAttachments] } : {})
       })
-      const autoOpenInference = shouldAutoOpenInferenceHud($.model)
       const nextTransition = $.evolve({
         conversationId,
         conversations: nextConversations,
@@ -11374,9 +10757,7 @@ export const BareApp = Html.component({
         idleFlushDueAt: 0,
         flushGen: $.model.flushGen + 1,
         messages: nextMessages,
-        backgroundThreads: omitBackgroundThread($.model.backgroundThreads, conversationId),
-        inferenceDismissedTurnId: null,
-        ...(autoOpenInference ? { rightPaneMode: "inference" as const } : {})
+        backgroundThreads: omitBackgroundThread($.model.backgroundThreads, conversationId)
       })
       if ($.model.authState === "signed_in") {
         return nextTransition.run(
@@ -12760,17 +12141,13 @@ export const BareApp = Html.component({
             reply: "",
             errorText: ""
           })
-      const leavingInferenceDuringTurn =
-        $.model.rightPaneMode === "inference" && ($.model.streaming || $.model.submitting)
-      const currentTurnKey = $.model.activeTurnId || "__active__"
       return $.evolve({
         activeView: "chat" as const,
         settingsOpen: false,
         activeSubagentId: cleanId,
         rightPaneMode: "subagent" as const,
         subagents: nextSubagents,
-        subagentDraft: "",
-        ...(leavingInferenceDuringTurn ? { inferenceDismissedTurnId: currentTurnKey } : {})
+        subagentDraft: ""
       }).run(fetchBareSubagentDetailCmd.make({ subagentId: cleanId }))
     },
 
@@ -12798,16 +12175,12 @@ export const BareApp = Html.component({
         $.model.subagents.find((s) => s.status === "running") ??
         $.model.subagents[$.model.subagents.length - 1]
       if (!target) return $.model
-      const leavingInferenceDuringTurn =
-        $.model.rightPaneMode === "inference" && ($.model.streaming || $.model.submitting)
-      const currentTurnKey = $.model.activeTurnId || "__active__"
       return $.evolve({
         activeView: "chat" as const,
         settingsOpen: false,
         activeSubagentId: target.id,
         rightPaneMode: "subagent" as const,
-        subagentDraft: "",
-        ...(leavingInferenceDuringTurn ? { inferenceDismissedTurnId: currentTurnKey } : {})
+        subagentDraft: ""
       }).run(fetchBareSubagentDetailCmd.make({ subagentId: target.id }))
     },
 
@@ -12885,16 +12258,12 @@ export const BareApp = Html.component({
     OpenedJob: ($, { id }) => {
       const cleanId = id.trim()
       if (cleanId.length === 0) return $.model
-      const leavingInferenceDuringTurn =
-        $.model.rightPaneMode === "inference" && ($.model.streaming || $.model.submitting)
-      const currentTurnKey = $.model.activeTurnId || "__active__"
       return $.evolve({
         activeView: "chat" as const,
         settingsOpen: false,
         activeJobId: cleanId,
         rightPaneMode: "jobs" as const,
-        jobLoadingId: cleanId,
-        ...(leavingInferenceDuringTurn ? { inferenceDismissedTurnId: currentTurnKey } : {})
+        jobLoadingId: cleanId
       }).run(fetchBareJobDetailCmd.make({ jobId: cleanId }))
     },
 
@@ -12920,16 +12289,12 @@ export const BareApp = Html.component({
         $.model.jobs.find((j) => j.status === "running") ??
         $.model.jobs[0]
       if (!target) return $.model
-      const leavingInferenceDuringTurn =
-        $.model.rightPaneMode === "inference" && ($.model.streaming || $.model.submitting)
-      const currentTurnKey = $.model.activeTurnId || "__active__"
       return $.evolve({
         activeView: "chat" as const,
         settingsOpen: false,
         activeJobId: target.id,
         rightPaneMode: "jobs" as const,
-        jobLoadingId: target.id,
-        ...(leavingInferenceDuringTurn ? { inferenceDismissedTurnId: currentTurnKey } : {})
+        jobLoadingId: target.id
       }).run(fetchBareJobDetailCmd.make({ jobId: target.id }))
     },
 
@@ -13232,87 +12597,8 @@ export const BareApp = Html.component({
 
     LocalModelDismissedError: ($) => $.evolve({ localModelError: null }),
 
-    // Unified right split pane & Electron-only 3D Inference HUD update handlers
-    ToggledInferenceHud: ($) => {
-      if (!isBareInteractiveAuth($.model.authState)) return $.model
-      if (!isElectronInferenceHudHost() || $.model.inferenceViewerPrefs.mode === "off") {
-        return $.model
-      }
-      if ($.model.inferenceHudPoppedOut) {
-        return $.evolve({
-          activeView: "chat" as const,
-          settingsOpen: false
-        }).run(setInferenceHudPopoutCmd.make({ poppedOut: false, redock: true }))
-      }
-      if ($.model.activeView === "chat" && $.model.rightPaneMode === "inference") {
-        const currentTurnKey =
-          $.model.streaming || $.model.submitting ? $.model.activeTurnId || "__active__" : null
-        return $.evolve({
-          rightPaneMode: "closed" as const,
-          ...(currentTurnKey !== null ? { inferenceDismissedTurnId: currentTurnKey } : {})
-        })
-      }
-      return $.evolve({
-        activeView: "chat" as const,
-        settingsOpen: false,
-        rightPaneMode: "inference" as const,
-        inferenceDismissedTurnId: null
-      })
-    },
-
-    InferenceHudPopoutChanged: ($, { poppedOut, redock }) => {
-      if (poppedOut) {
-        return $.evolve({
-          inferenceHudPoppedOut: true,
-          ...( $.model.rightPaneMode === "inference" ? { rightPaneMode: "closed" as const } : {} )
-        })
-      }
-      const canRedock =
-        redock &&
-        isElectronInferenceHudHost() &&
-        $.model.inferenceViewerPrefs.mode !== "off" &&
-        isBareInteractiveAuth($.model.authState)
-      return $.evolve({
-        inferenceHudPoppedOut: false,
-        ...(canRedock
-          ? {
-              activeView: "chat" as const,
-              settingsOpen: false,
-              rightPaneMode: "inference" as const,
-              inferenceDismissedTurnId: null
-            }
-          : {})
-      })
-    },
-
-    ClosedInferenceHud: ($) => {
-      if ($.model.rightPaneMode !== "inference") return $.model
-      const currentTurnKey =
-        $.model.streaming || $.model.submitting ? $.model.activeTurnId || "__active__" : null
-      return $.evolve({
-        rightPaneMode: "closed" as const,
-        ...(currentTurnKey !== null ? { inferenceDismissedTurnId: currentTurnKey } : {})
-      })
-    },
-
+    // Unified right split pane update handlers
     SwitchedRightPaneMode: ($, { mode }) => {
-      if (mode === "inference") {
-        if (!isElectronInferenceHudHost() || $.model.inferenceViewerPrefs.mode === "off") {
-          return $.model
-        }
-        if ($.model.inferenceHudPoppedOut) {
-          return $.evolve({
-            activeView: "chat" as const,
-            settingsOpen: false
-          }).run(setInferenceHudPopoutCmd.make({ poppedOut: false, redock: true }))
-        }
-        return $.evolve({
-          activeView: "chat" as const,
-          settingsOpen: false,
-          rightPaneMode: "inference" as const,
-          inferenceDismissedTurnId: null
-        })
-      }
       if (mode === "jobs") {
         const target =
           ($.model.activeJobId !== null
@@ -13321,16 +12607,12 @@ export const BareApp = Html.component({
           $.model.jobs.find((j) => j.status === "running") ??
           $.model.jobs[0]
         if (!target) return $.model
-        const leavingInferenceDuringTurn =
-          $.model.rightPaneMode === "inference" && ($.model.streaming || $.model.submitting)
-        const currentTurnKey = $.model.activeTurnId || "__active__"
         return $.evolve({
           activeView: "chat" as const,
           settingsOpen: false,
           activeJobId: target.id,
           rightPaneMode: "jobs" as const,
-          jobLoadingId: target.id,
-          ...(leavingInferenceDuringTurn ? { inferenceDismissedTurnId: currentTurnKey } : {})
+          jobLoadingId: target.id
         }).run(fetchBareJobDetailCmd.make({ jobId: target.id }))
       }
       const target =
@@ -13340,139 +12622,24 @@ export const BareApp = Html.component({
         $.model.subagents.find((s) => s.status === "running") ??
         $.model.subagents[$.model.subagents.length - 1]
       if (!target) return $.model
-      const leavingInferenceDuringTurn =
-        $.model.rightPaneMode === "inference" && ($.model.streaming || $.model.submitting)
-      const currentTurnKey = $.model.activeTurnId || "__active__"
       return $.evolve({
         activeView: "chat" as const,
         settingsOpen: false,
         activeSubagentId: target.id,
         rightPaneMode: "subagent" as const,
-        subagentDraft: "",
-        ...(leavingInferenceDuringTurn ? { inferenceDismissedTurnId: currentTurnKey } : {})
+        subagentDraft: ""
       }).run(fetchBareSubagentDetailCmd.make({ subagentId: target.id }))
     },
 
     ToggledRightPaneExpanded: ($) =>
       $.evolve({ rightPaneExpanded: !$.model.rightPaneExpanded }),
 
-    RightPaneResized: ($, { commit, widthPx }) => {
+    RightPaneResized: ($, { widthPx }) => {
       const viewportW = typeof window !== "undefined" ? window.innerWidth : 0
-      const clamped = clampInferenceViewerWidthPx(widthPx, viewportW)
-      const nextPrefs: InferenceViewerPrefs = {
-        ...$.model.inferenceViewerPrefs,
-        widthPx: clamped
-      }
-      currentInferenceViewerPrefsMirror = nextPrefs
-      const tr = $.evolve({
-        inferenceViewerPrefs: nextPrefs,
-        ...( $.model.rightPaneExpanded ? { rightPaneExpanded: false } : {} )
-      })
-      if (!commit || !isElectronInferenceHudHost()) return tr
-      return tr.run(
-        saveInferenceViewerPrefsCmd.make({
-          paramsJson: JSON.stringify({ widthPx: clamped })
-        })
-      )
-    },
-
-    InferenceViewerPrefsReceived: ($, { prefs }) => {
-      currentInferenceViewerPrefsMirror = prefs
-      const closeInference = prefs.mode === "off" && $.model.rightPaneMode === "inference"
+      const clamped = clampRightPaneWidthPx(widthPx, viewportW)
       return $.evolve({
-        inferenceViewerPrefs: prefs,
-        ...(closeInference ? { rightPaneMode: "closed" as const } : {}),
-        ...(prefs.mode === "off"
-          ? {
-              inferenceLiveActive: false,
-              inferenceLivePhase: "idle" as const,
-              inferenceLiveTokPerSec: 0
-            }
-          : {})
-      })
-    },
-
-    InferenceViewerPrefsSettled: ($, { prefs }) => {
-      if (!prefs) return $.model
-      currentInferenceViewerPrefsMirror = prefs
-      const closeInference = prefs.mode === "off" && $.model.rightPaneMode === "inference"
-      return $.evolve({
-        inferenceViewerPrefs: prefs,
-        ...(closeInference ? { rightPaneMode: "closed" as const } : {})
-      })
-    },
-
-    InferenceHudPrefsPatched: ($, msg) => {
-      const viewportW = typeof window !== "undefined" ? window.innerWidth : 0
-      const nextPrefs: InferenceViewerPrefs = {
-        mode: msg.mode ?? $.model.inferenceViewerPrefs.mode,
-        widthPx:
-          msg.widthPx !== undefined
-            ? clampInferenceViewerWidthPx(msg.widthPx, viewportW)
-            : $.model.inferenceViewerPrefs.widthPx,
-        accentMode: msg.accentMode ?? $.model.inferenceViewerPrefs.accentMode,
-        defaultTier: msg.defaultTier ?? $.model.inferenceViewerPrefs.defaultTier
-      }
-      currentInferenceViewerPrefsMirror = nextPrefs
-      const patchObj: Record<string, unknown> = {
-        ...(msg.mode !== undefined ? { mode: nextPrefs.mode } : {}),
-        ...(msg.widthPx !== undefined ? { widthPx: nextPrefs.widthPx } : {}),
-        ...(msg.accentMode !== undefined ? { accentMode: nextPrefs.accentMode } : {}),
-        ...(msg.defaultTier !== undefined ? { defaultTier: nextPrefs.defaultTier } : {})
-      }
-      const closeInference = nextPrefs.mode === "off" && $.model.rightPaneMode === "inference"
-      const tr = $.evolve({
-        inferenceViewerPrefs: nextPrefs,
-        ...(closeInference ? { rightPaneMode: "closed" as const } : {})
-      })
-      if (!isElectronInferenceHudHost() || Object.keys(patchObj).length === 0) return tr
-      return tr.run(
-        saveInferenceViewerPrefsCmd.make({
-          paramsJson: JSON.stringify(patchObj)
-        })
-      )
-    },
-
-    SettingsSelectedInferenceViewerMode: ($, { mode }) => {
-      if (!isElectronInferenceHudHost()) return $.model
-      const nextMode: InferenceViewerMode =
-        mode === "auto_on_stream" || mode === "off" ? mode : "manual"
-      const nextPrefs: InferenceViewerPrefs = {
-        ...$.model.inferenceViewerPrefs,
-        mode: nextMode
-      }
-      currentInferenceViewerPrefsMirror = nextPrefs
-      return $.evolve({
-        inferenceViewerPrefs: nextPrefs,
-        ...(nextMode === "off"
-          ? {
-              ...( $.model.rightPaneMode === "inference"
-                ? { rightPaneMode: "closed" as const }
-                : {} ),
-              inferenceLiveActive: false,
-              inferenceLivePhase: "idle" as const,
-              inferenceLiveTokPerSec: 0
-            }
-          : {})
-      }).run(
-        saveInferenceViewerPrefsCmd.make({
-          paramsJson: JSON.stringify({ mode: nextMode })
-        })
-      )
-    },
-
-    InferenceHeaderTelemetryUpdated: ($, { active, phase, tokPerSec }) => {
-      if (
-        $.model.inferenceLivePhase === phase &&
-        $.model.inferenceLiveTokPerSec === tokPerSec &&
-        $.model.inferenceLiveActive === active
-      ) {
-        return $.model
-      }
-      return $.evolve({
-        inferenceLivePhase: phase,
-        inferenceLiveTokPerSec: tokPerSec,
-        inferenceLiveActive: active
+        rightPaneWidthPx: clamped,
+        ...($.model.rightPaneExpanded ? { rightPaneExpanded: false } : {})
       })
     }
   },
@@ -13555,15 +12722,6 @@ export const BareApp = Html.component({
     const hasSubagents = model.subagents.length > 0
     const runningJobs = model.jobs.filter((j) => j.status === "running").length
     const hasJobs = model.jobs.length > 0
-    const showInferenceHudControl =
-      isElectronInferenceHudHost() && model.inferenceViewerPrefs.mode !== "off"
-    const inferenceHeaderReadout = showInferenceHudControl
-      ? formatInferenceHeaderReadout(model)
-      : null
-    const isMacOs =
-      typeof document !== "undefined" &&
-      document.documentElement?.getAttribute("data-desktop-os") === "macos"
-    const inferenceShortcutHint = isMacOs ? "⌘⇧I" : "Ctrl+Shift+I"
 
     return h.div
       .class("oa-bare-workspace")
@@ -13615,7 +12773,7 @@ export const BareApp = Html.component({
                     })
                   : null
             ),
-            model.activeView === "chat" && (hasJobs || hasSubagents || showInferenceHudControl)
+            model.activeView === "chat" && (hasJobs || hasSubagents)
               ? h.div.class("oa-bare-header-right").children(
                   hasJobs
                     ? Button(h, {
@@ -13680,41 +12838,6 @@ export const BareApp = Html.component({
                               ? `${runningSubagents} ${runningSubagents === 1 ? "subagent" : "subagents"} running`
                               : `${model.subagents.length} ${model.subagents.length === 1 ? "subagent" : "subagents"}`
                           )
-                        ]
-                      })
-                    : null,
-                  showInferenceHudControl
-                    ? Button(h, {
-                        key: "bare-header-inference-btn",
-                        color: "secondary",
-                        variant: "outline",
-                        size: "xs",
-                        pill: true,
-                        selected:
-                          model.rightPaneMode === "inference" || model.inferenceHudPoppedOut,
-                        className: "oa-inference-header-pill",
-                        attrs: {
-                          "data-active":
-                            model.rightPaneMode === "inference" ? "true" : undefined,
-                          "data-popped-out": model.inferenceHudPoppedOut ? "true" : undefined,
-                          "data-streaming":
-                            inferenceHeaderReadout !== null ? "true" : undefined,
-                          "data-phase": model.inferenceLivePhase,
-                          "data-testid": "bare-header-inference-btn",
-                          title: model.inferenceHudPoppedOut
-                            ? "3D Inference HUD is popped out — click to re-dock"
-                            : `Toggle 3D Inference HUD (${inferenceShortcutHint})`
-                        },
-                        onClick: BareMsg.ToggledInferenceHud(),
-                        children: [
-                          Icon(h, { name: "box", size: 12 }),
-                          h.span(model.inferenceHudPoppedOut ? "HUD Popped Out" : "Inference"),
-                          inferenceHeaderReadout !== null
-                            ? h.span
-                                .class("oa-inference-header-readout")
-                                .attrs({ "data-testid": "bare-header-inference-readout" })
-                                .children(inferenceHeaderReadout)
-                            : null
                         ]
                       })
                     : null
@@ -14268,8 +13391,6 @@ export const BareApp = Html.component({
                       onDeleteProject: (projectId) => BareMsg.TpDeletedProject({ projectId })
                     })
                   : (() => {
-                      const showInferenceHudControl =
-                        isElectronInferenceHudHost() && model.inferenceViewerPrefs.mode !== "off"
                       const activeSubagent =
                         model.activeSubagentId !== null
                           ? (model.subagents.find((s) => s.id === model.activeSubagentId) ?? null)
@@ -14278,14 +13399,12 @@ export const BareApp = Html.component({
                         model.activeJobId !== null
                           ? (model.jobs.find((j) => j.id === model.activeJobId) ?? null)
                           : null
-                      const effectiveRightPaneMode: "closed" | "inference" | "subagent" | "jobs" =
+                      const effectiveRightPaneMode: "closed" | "subagent" | "jobs" =
                         model.rightPaneMode === "jobs" && activeJob !== null
                           ? "jobs"
                           : model.rightPaneMode === "subagent" && activeSubagent !== null
                             ? "subagent"
-                            : model.rightPaneMode === "inference" && showInferenceHudControl
-                              ? "inference"
-                              : "closed"
+                            : "closed"
                       return h.div
                         .class("oa-bare-content-split")
                         .attrs({
@@ -14407,13 +13526,7 @@ export const BareApp = Html.component({
                                     : null,
                                   msg.streaming
                                     ? WorkingRow(h, {
-                                        label: workingLabel,
-                                        ...(model.inferenceLiveActive &&
-                                        model.inferenceLiveTokPerSec > 0
-                                          ? {
-                                              detail: `${model.inferenceLiveTokPerSec.toFixed(1)} tok/s`
-                                            }
-                                          : {})
+                                        label: workingLabel
                                       })
                                     : (() => {
                                         const metricsText = formatBareMessageMetricsText(msg)
@@ -14934,8 +14047,7 @@ export const BareApp = Html.component({
               ? renderRightSplitPane(h, model, {
                   effectiveMode: effectiveRightPaneMode,
                   activeSubagent,
-                  activeJob,
-                  showInferenceHudControl
+                  activeJob
                 })
               : null
           )

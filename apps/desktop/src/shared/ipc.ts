@@ -1,20 +1,4 @@
 // Firm reason: 6 (Electron IPC channel definitions shared across main, preload, and renderer).
-import type {
-  InferenceTelemetryFrame,
-  InferenceViewerAccent,
-  InferenceViewerMode,
-  InferenceViewerPrefs,
-  InferenceViewerTier
-} from "../../../../web/src/shared/inference-telemetry.ts"
-
-export type {
-  InferenceTelemetryFrame,
-  InferenceViewerAccent,
-  InferenceViewerMode,
-  InferenceViewerPrefs,
-  InferenceViewerTier
-}
-
 export const OA_IPC = {
   MESSAGE: "oa:desktop:message",
   EVENT: "oa:desktop:event",
@@ -24,8 +8,7 @@ export const OA_IPC = {
   SHORTCUT: "oa:desktop:shortcut",
   GET_INITIAL_STATE: "oa:desktop:initial-state",
   IDE_INVOKE: "oa:desktop:ide-invoke",
-  IDE_EVENT: "oa:desktop:ide-event",
-  INFERENCE_TELEMETRY: "oa:desktop:inference-telemetry"
+  IDE_EVENT: "oa:desktop:ide-event"
 } as const
 
 export type DesktopOsName = "macos" | "linux" | "windows"
@@ -220,28 +203,4 @@ export interface ErgoEndpointStatus {
 export interface DesktopLocalModelIdeEvent {
   readonly kind: "local_model"
   readonly snapshot: LocalModelSnapshot
-}
-
-export interface InferenceViewerSubscribeParams {
-  readonly subscribed: boolean
-  readonly wantTensorProbe?: boolean | undefined
-  readonly owner?: "docked" | "popout" | undefined
-}
-
-export interface InferenceViewerSetPrefsParams {
-  readonly mode?: InferenceViewerMode | undefined
-  readonly widthPx?: number | undefined
-  readonly accentMode?: InferenceViewerAccent | undefined
-  readonly defaultTier?: InferenceViewerTier | undefined
-}
-
-export interface InferenceViewerPopoutParams {
-  readonly poppedOut?: boolean | undefined
-  readonly redock?: boolean | undefined
-  readonly toggle?: boolean | undefined
-}
-
-export interface InferenceViewerExportTraceParams {
-  readonly outputPath?: string | undefined
-  readonly frames?: ReadonlyArray<InferenceTelemetryFrame> | undefined
 }

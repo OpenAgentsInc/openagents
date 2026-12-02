@@ -1188,7 +1188,6 @@ describe("Phase 1c Psionic live @opencode/sdk/effect harness integration (#14197
       res.end()
     })
 
-    const metrics: Array<{ readonly estimatedPromptTokens: number }> = []
     const engine = new OpenAgentsEngine({
       cwd: ws,
       configDir: cfgDir,
@@ -1198,8 +1197,7 @@ describe("Phase 1c Psionic live @opencode/sdk/effect harness integration (#14197
         ensureServerBaseUrl: async () => mock.baseUrl,
         getContextLimit: () => 32_768
       },
-      harness: { gitSnapshot: false },
-      onHarnessMetrics: (m) => metrics.push({ estimatedPromptTokens: m.estimatedPromptTokens })
+      harness: { gitSnapshot: false }
     })
 
     try {

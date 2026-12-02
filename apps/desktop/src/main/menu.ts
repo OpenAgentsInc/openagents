@@ -8,8 +8,6 @@ export interface DesktopMenuCallbacks {
   readonly openSettings: () => void
   readonly openBtw: () => void
   readonly toggleSidebar: () => void
-  readonly toggleInferenceHud: () => void
-  readonly popOutInferenceHud?: (() => void) | undefined
   readonly togglePanel: () => void
   readonly openPanelTab: (tab: "files" | "review" | "terminal" | "context") => void
   readonly openCommandPalette: () => void
@@ -148,16 +146,6 @@ export function installApplicationMenu(callbacks: DesktopMenuCallbacks): void {
           accelerator: "CmdOrCtrl+B",
           click: () => callbacks.toggleSidebar()
         },
-        {
-          label: "Toggle 3D Inference HUD",
-          accelerator: "CmdOrCtrl+Shift+I",
-          click: () => callbacks.toggleInferenceHud()
-        },
-        {
-          label: "Pop Out 3D Inference HUD",
-          accelerator: "CmdOrCtrl+Shift+Alt+I",
-          click: () => callbacks.popOutInferenceHud?.()
-        },
         ...(ENABLE_IDE_WORKBENCH_MENU
           ? [
               {
@@ -194,7 +182,7 @@ export function installApplicationMenu(callbacks: DesktopMenuCallbacks): void {
         { role: "zoomOut" },
         { type: "separator" },
         { role: "reload" },
-        { role: "toggleDevTools", ...(isMac ? {} : { accelerator: "F12" }) },
+        { role: "toggleDevTools" },
         { type: "separator" },
         { role: "togglefullscreen" }
       ]

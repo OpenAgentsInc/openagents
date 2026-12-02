@@ -1,6 +1,5 @@
 // Firm reason: 6 (Electron main desktop controller wiring WorkOS Auth, OpenCode v2 Effect SDK, Psionic local inference, SQLite store, multi-window, and full IDE panels).
 import { app, BrowserWindow, clipboard, dialog, ipcMain, safeStorage, shell } from "electron"
-import { Option } from "effect"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -21,21 +20,11 @@ import {
 } from "../../../../web/src/opencode/index.ts"
 import type { LocalPsionicEndpointInfo } from "../../../../web/src/shared/hybrid-offload.ts"
 import {
-  decodeInferenceTelemetryFrameOption,
-  sanitizeInferenceTelemetryFrame,
-  serializeSanitizedInferenceTrace,
-  type InferenceTelemetryFrame
-} from "../../../../web/src/shared/inference-telemetry.ts"
-import {
   OA_IPC,
   type DesktopIdeInvokeRequest,
   type DesktopInitialState,
   type DesktopModelOption,
   type ErgoEndpointStatus,
-  type InferenceViewerAccent,
-  type InferenceViewerMode,
-  type InferenceViewerPrefs,
-  type InferenceViewerTier,
   type LocalModelDownloadSnapshot,
   type LocalModelHardwareSnapshot,
   type LocalModelReasoningEffort,
@@ -73,14 +62,11 @@ import { installApplicationMenu } from "./menu.ts"
 import {
   exportDiagnosticsBundle,
   revealInFileManager,
-  showBackgroundNotification,
-  type ExportDiagnosticsInferenceTraceSidecar
+  showBackgroundNotification
 } from "./native.ts"
 import {
   INKLING_2_MINI_CUSTOM,
-  InferenceTelemetryHub,
   PsionicLocalModelManager,
-  createPsionicTensorProbeSourceFactory,
   evaluateHardwarePolicy,
   getVariantById,
   psionicExeName,
@@ -99,7 +85,6 @@ import {
 } from "./state.ts"
 import {
   createDesktopSecretStorage,
-  extractInferenceViewerPrefs,
   getSharedDesktopStore,
   type DesktopPanelTab,
   type DesktopPrefs
@@ -120,12 +105,6 @@ import {
   createEarlyWindow,
   getEarlyWindow
 } from "./windows/early.ts"
-import {
-  InferenceHudWindowManager,
-  createElectronInferenceHudPopoutWindow,
-  type InferenceHudPopoutChangeEvent,
-  type InferenceHudPopoutWindowLike
-} from "./windows/inference-hud-window.ts"
 import { DesktopWindowRegistry } from "./windows/registry.ts"
 import { isTrustedIpcSender, type IpcSenderEventLike } from "./windows/scheme.ts"
 
@@ -1411,316 +1390,6 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
   }
 }
 
-export interface InferenceViewerControllerDeps {
-  readonly hub: InferenceTelemetryHub
-  readonly getPrefs: () => DesktopPrefs
-  readonly savePrefs: (patch: Partial<DesktopPrefs>) => DesktopPrefs
-  readonly broadcastPrefs?: ((prefs: DesktopPrefs) => void) | undefined
-  readonly broadcastInferenceViewerPrefs?: ((prefs: InferenceViewerPrefs) => void) | undefined
-  readonly createPopoutWindow?: (() => InferenceHudPopoutWindowLike) | undefined
-  readonly broadcastPopoutState?: ((ev: InferenceHudPopoutChangeEvent) => void) | undefined
-  readonly pickTraceSavePath?: ((defaultFileName: string) => Promise<string | null>) | undefined
-  readonly revealFile?: ((filePath: string) => void) | undefined
-  readonly getAppVersion?: (() => string) | undefined
-}
-
-export interface InferenceViewerController {
-  readonly hub: InferenceTelemetryHub
-  readonly popout: InferenceHudWindowManager | null
-  readonly getPrefs: () => InferenceViewerPrefs
-  readonly isPoppedOut: () => boolean
-  readonly getActiveSubscriberCount: () => number
-  readonly handleInvoke: (
-    method: string,
-    params: Record<string, unknown>
-  ) => Record<string, unknown> | null
-  readonly handleInvokeAsync: (
-    method: string,
-    params: Record<string, unknown>
-  ) => Promise<Record<string, unknown> | null>
-  readonly exportTrace: (params?: Record<string, unknown>) => Promise<Record<string, unknown>>
-  readonly dispose: () => void
-}
-
-export function buildDiagnosticsInferenceTraceSidecar(
-  hub: InferenceTelemetryHub,
-  appVersion: string,
-  selectedModel: string
-): ExportDiagnosticsInferenceTraceSidecar | null {
-  const snapshot = hub.getReplaySnapshot()
-  if (snapshot.length === 0) return null
-  const serialized = serializeSanitizedInferenceTrace({
-    frames: snapshot,
-    appVersion,
-    modelId: selectedModel
-  })
-  return {
-    json: serialized.json,
-    frameCount: serialized.capture.frames.length,
-    bytes: serialized.bytes
-  }
-}
-
-function parseInferenceViewerPrefsPatch(params: Record<string, unknown>): Partial<DesktopPrefs> {
-  const rawMode = params["mode"] ?? params["inferenceViewerMode"]
-  const rawWidth = params["widthPx"] ?? params["inferenceViewerWidthPx"]
-  const rawAccent = params["accentMode"] ?? params["inferenceViewerAccent"]
-  const rawTier = params["defaultTier"] ?? params["inferenceViewerDefaultTier"]
-  return {
-    ...(rawMode === "manual" || rawMode === "auto_on_stream" || rawMode === "off"
-      ? { inferenceViewerMode: rawMode as InferenceViewerMode }
-      : {}),
-    ...(typeof rawWidth === "number" && Number.isFinite(rawWidth)
-      ? { inferenceViewerWidthPx: rawWidth }
-      : {}),
-    ...(rawAccent === "mono" || rawAccent === "cyan"
-      ? { inferenceViewerAccent: rawAccent as InferenceViewerAccent }
-      : {}),
-    ...(typeof rawTier === "number" && Number.isFinite(rawTier)
-      ? { inferenceViewerDefaultTier: Math.max(1, Math.min(5, Math.round(rawTier))) as InferenceViewerTier }
-      : {})
-  }
-}
-
-export function createInferenceViewerController(
-  deps: InferenceViewerControllerDeps
-): InferenceViewerController {
-  const getPrefs = (): InferenceViewerPrefs => extractInferenceViewerPrefs(deps.getPrefs())
-
-  let dockedSubscribed = false
-  let dockedWantProbe = false
-  let popoutSubscribed = false
-  let popoutWantProbe = false
-
-  const reconcileSubscription = () => {
-    if (deps.getPrefs().inferenceViewerMode === "off") {
-      dockedSubscribed = false
-      dockedWantProbe = false
-      popoutSubscribed = false
-      popoutWantProbe = false
-      return deps.hub.setSubscribed({ subscribed: false, wantTensorProbe: false })
-    }
-    const activeSubscribed = dockedSubscribed || popoutSubscribed
-    const activeProbe = (dockedSubscribed && dockedWantProbe) || (popoutSubscribed && popoutWantProbe)
-    return deps.hub.setSubscribed({
-      subscribed: activeSubscribed,
-      wantTensorProbe: activeProbe
-    })
-  }
-
-  const popout: InferenceHudWindowManager | null = deps.createPopoutWindow
-    ? new InferenceHudWindowManager({
-        createWindow: deps.createPopoutWindow,
-        onPopoutStateChanged: (ev) => {
-          if (ev.poppedOut) {
-            // Single Active WebGPU Canvas Invariant: docked pane immediately releases ownership.
-            dockedSubscribed = false
-            dockedWantProbe = false
-            popoutSubscribed = true
-            popoutWantProbe = true
-            reconcileSubscription()
-            deps.broadcastPopoutState?.({ poppedOut: true, redock: false })
-          } else {
-            popoutSubscribed = false
-            popoutWantProbe = false
-            reconcileSubscription()
-            deps.broadcastPopoutState?.({ poppedOut: false, redock: ev.redock })
-          }
-        }
-      })
-    : null
-
-  const decodeProvidedFrames = (raw: unknown): ReadonlyArray<InferenceTelemetryFrame> => {
-    if (!Array.isArray(raw)) return []
-    const valid: Array<InferenceTelemetryFrame> = []
-    for (const item of raw) {
-      const parsed = decodeInferenceTelemetryFrameOption(item)
-      if (Option.isSome(parsed)) {
-        valid.push(parsed.value)
-      }
-    }
-    return valid
-  }
-
-  const exportTrace = async (
-    params: Record<string, unknown> = {}
-  ): Promise<Record<string, unknown>> => {
-    const provided = decodeProvidedFrames(params["frames"])
-    const sourceFrames = provided.length > 0 ? provided : deps.hub.getReplaySnapshot()
-    const serialized = serializeSanitizedInferenceTrace({
-      frames: sourceFrames,
-      appVersion: deps.getAppVersion?.() ?? "1.0.0",
-      modelId: deps.getPrefs().selectedModel
-    })
-
-    const explicitOutput =
-      typeof params["outputPath"] === "string" && params["outputPath"].trim().length > 0
-        ? params["outputPath"].trim()
-        : null
-
-    let targetPath = explicitOutput
-    if (!targetPath) {
-      const stamp = new Date().toISOString().replace(/[:.]/g, "-")
-      const defaultName = `openagents-inference-${stamp}.oa-trace.json`
-      if (!deps.pickTraceSavePath) {
-        return { ok: false, error: "No save dialog configured for inference trace export" }
-      }
-      targetPath = await deps.pickTraceSavePath(defaultName)
-      if (!targetPath) {
-        return { ok: false, canceled: true }
-      }
-    }
-
-    try {
-      fs.mkdirSync(path.dirname(targetPath), { recursive: true })
-      fs.writeFileSync(targetPath, `${serialized.json}\n`, { mode: 0o600 })
-      if (!explicitOutput) {
-        deps.revealFile?.(targetPath)
-      }
-      return {
-        ok: true,
-        path: targetPath,
-        frameCount: serialized.capture.frames.length,
-        bytes: serialized.bytes,
-        trimmedCount: serialized.trimmedCount
-      }
-    } catch (err) {
-      return {
-        ok: false,
-        error: err instanceof Error ? err.message : String(err)
-      }
-    }
-  }
-
-  const handleInvoke = (
-    method: string,
-    params: Record<string, unknown>
-  ): Record<string, unknown> | null => {
-    switch (method) {
-      case "inferenceViewerSetSubscribed": {
-        const requested = params["subscribed"] === true
-        const wantTensorProbe = params["wantTensorProbe"] === true
-        const owner = params["owner"] === "popout" ? "popout" : "docked"
-        const disabledByMode = requested && deps.getPrefs().inferenceViewerMode === "off"
-        if (disabledByMode) {
-          if (owner === "popout") {
-            popoutSubscribed = false
-            popoutWantProbe = false
-          } else {
-            dockedSubscribed = false
-            dockedWantProbe = false
-          }
-        } else if (owner === "popout") {
-          popoutSubscribed = requested
-          popoutWantProbe = requested && wantTensorProbe
-        } else {
-          dockedSubscribed = requested
-          dockedWantProbe = requested && wantTensorProbe
-        }
-        const state = reconcileSubscription()
-        return {
-          ok: true,
-          subscribed: state.subscribed,
-          wantTensorProbe: state.wantTensorProbe,
-          poppedOut: popout?.isPoppedOut() ?? false,
-          ...(disabledByMode ? { disabledByMode: true } : {}),
-          frame: deps.hub.getLatestFrame()
-        }
-      }
-
-      case "inferenceViewerSetPrefs": {
-        const patch = parseInferenceViewerPrefsPatch(params)
-        const nextPrefs = deps.savePrefs(patch)
-        if (nextPrefs.inferenceViewerMode === "off") {
-          popout?.closePopout({ redock: false })
-          dockedSubscribed = false
-          dockedWantProbe = false
-          popoutSubscribed = false
-          popoutWantProbe = false
-          deps.hub.setSubscribed({ subscribed: false, wantTensorProbe: false })
-        }
-        const inferenceViewer = extractInferenceViewerPrefs(nextPrefs)
-        deps.broadcastPrefs?.(nextPrefs)
-        deps.broadcastInferenceViewerPrefs?.(inferenceViewer)
-        return {
-          ok: true,
-          inferenceViewer,
-          prefs: nextPrefs
-        }
-      }
-
-      case "inferenceViewerSetPopout": {
-        if (!popout) {
-          return { ok: false, error: "Pop-out HUD window is not available on this host" }
-        }
-        if (deps.getPrefs().inferenceViewerMode === "off") {
-          popout.closePopout({ redock: false })
-          return { ok: true, poppedOut: false, disabledByMode: true }
-        }
-        if (params["toggle"] === true) {
-          const toggled = popout.togglePopout()
-          return {
-            ok: true,
-            poppedOut: toggled.poppedOut,
-            redock: toggled.redock,
-            subscribed: deps.hub.isSubscribed()
-          }
-        }
-        const wantPopout = params["poppedOut"] === true
-        if (wantPopout) {
-          const opened = popout.openPopout()
-          return {
-            ok: true,
-            poppedOut: opened.poppedOut,
-            alreadyOpen: opened.alreadyOpen,
-            subscribed: deps.hub.isSubscribed()
-          }
-        }
-        const redock = params["redock"] === true
-        const closed = popout.closePopout({ redock })
-        return {
-          ok: true,
-          poppedOut: closed.poppedOut,
-          redock: closed.redock,
-          subscribed: deps.hub.isSubscribed()
-        }
-      }
-
-      default:
-        return null
-    }
-  }
-
-  const handleInvokeAsync = async (
-    method: string,
-    params: Record<string, unknown>
-  ): Promise<Record<string, unknown> | null> => {
-    if (method === "inferenceViewerExportTrace") {
-      return exportTrace(params)
-    }
-    return handleInvoke(method, params)
-  }
-
-  return {
-    hub: deps.hub,
-    popout,
-    getPrefs,
-    isPoppedOut: () => popout?.isPoppedOut() ?? false,
-    getActiveSubscriberCount: () => (dockedSubscribed ? 1 : 0) + (popoutSubscribed ? 1 : 0),
-    handleInvoke,
-    handleInvokeAsync,
-    exportTrace,
-    dispose: () => {
-      dockedSubscribed = false
-      dockedWantProbe = false
-      popoutSubscribed = false
-      popoutWantProbe = false
-      popout?.dispose()
-      deps.hub.dispose()
-    }
-  }
-}
-
 function resolveDevRepoRoot(): string {
   try {
     const here = path.dirname(fileURLToPath(import.meta.url))
@@ -1878,7 +1547,6 @@ interface DesktopRuntime {
   readonly terminalManager: DesktopTerminalManager
   readonly psionic: PsionicLocalModelManager
   readonly localModels: LocalModelController
-  readonly inferenceViewer: InferenceViewerController
   readonly engine: OpenAgentsEngine
   prefs: DesktopPrefs
   ergoStatus: ErgoEndpointStatus
@@ -1902,14 +1570,6 @@ let runtime: DesktopRuntime | null = null
  */
 export function getLocalPsionicEndpoint(): LocalPsionicEndpointInfo | null {
   return runtime ? runtime.localModels.getLocalPsionicEndpoint() : null
-}
-
-/**
- * Returns the main-process `InferenceTelemetryHub` when the desktop runtime is initialized
- * (used by Phase 3 `/v1/telemetry/stream` tensor probe wiring and HybridOffloadRouter hooks).
- */
-export function getInferenceTelemetryHub(): InferenceTelemetryHub | null {
-  return runtime ? runtime.inferenceViewer.hub : null
 }
 
 function ensureRuntime(): DesktopRuntime {
@@ -1949,7 +1609,6 @@ function ensureRuntime(): DesktopRuntime {
 
   let rt: DesktopRuntime | null = null
   let engineRef: OpenAgentsEngine | null = null
-  let telemetryHubRef: InferenceTelemetryHub | null = null
 
   const getCurrentPrefs = (): DesktopPrefs => (rt ? rt.prefs : initialPrefs)
 
@@ -1982,7 +1641,6 @@ function ensureRuntime(): DesktopRuntime {
     },
     isTurnActive: () => engineRef?.isTurnActive() ?? false,
     broadcastLocalModel: (snapshot) => {
-      telemetryHubRef?.ingestLocalModelSnapshot(snapshot)
       pushIdeEventToWeb({ kind: "local_model", snapshot })
     },
     broadcastPrefs: (nextPrefs) => {
@@ -2010,71 +1668,6 @@ function ensureRuntime(): DesktopRuntime {
     logInfo: (msg) => logger.info("psionic", msg),
     logWarn: (msg) => logger.warn("psionic", msg)
   })
-
-  let inferenceViewerRef: InferenceViewerController | null = null
-
-  const inferenceTelemetryHub = new InferenceTelemetryHub({
-    emitFrame: (frame) => {
-      sendToAllRenderers(OA_IPC.INFERENCE_TELEMETRY, frame)
-      inferenceViewerRef?.popout?.sendTelemetry(OA_IPC.INFERENCE_TELEMETRY, frame)
-    },
-    getLocalModelSnapshot: () => localModels.buildSnapshot(),
-    getSelectedModel: () => getCurrentPrefs().selectedModel,
-    getConversationId: () => {
-      const conv = engineRef?.getDiagnostics().activeConversationId ?? ""
-      return conv.length > 0 ? conv : null
-    },
-    getPipelineTelemetry: () => engineRef?.getPipelineTelemetry() ?? null,
-    tensorProbeSourceFactory: createPsionicTensorProbeSourceFactory({
-      logWarn: (msg) => logger.warn("psionic-telemetry", msg)
-    })
-  })
-  telemetryHubRef = inferenceTelemetryHub
-
-  const inferenceViewer = createInferenceViewerController({
-    hub: inferenceTelemetryHub,
-    getPrefs: () => getCurrentPrefs(),
-    savePrefs: (patch) => {
-      const next = store.savePrefs(patch)
-      if (rt) rt.prefs = next
-      return next
-    },
-    broadcastPrefs: (nextPrefs) => {
-      pushIdeEventToWeb({ kind: "prefs", prefs: nextPrefs })
-    },
-    broadcastInferenceViewerPrefs: (prefs) => {
-      const payload = { kind: "inference_viewer_prefs", inferenceViewer: prefs }
-      pushIdeEventToWeb(payload)
-      inferenceViewerRef?.popout?.sendTelemetry(OA_IPC.IDE_EVENT, payload)
-    },
-    createPopoutWindow: () => createElectronInferenceHudPopoutWindow(),
-    broadcastPopoutState: (ev) => {
-      pushIdeEventToWeb({
-        kind: "inferenceHudPopout",
-        poppedOut: ev.poppedOut,
-        redock: ev.redock
-      })
-    },
-    pickTraceSavePath: async (defaultFileName) => {
-      const win = primaryWindow()
-      const opts: Electron.SaveDialogOptions = {
-        title: "Export OpenAgents Inference Trace",
-        defaultPath: path.join(os.homedir(), defaultFileName),
-        filters: [{ name: "OpenAgents Inference Trace", extensions: ["oa-trace.json", "json"] }]
-      }
-      const res =
-        win && !win.isDestroyed()
-          ? await dialog.showSaveDialog(win, opts)
-          : await dialog.showSaveDialog(opts)
-      if (res.canceled || !res.filePath) return null
-      return res.filePath
-    },
-    revealFile: (filePath) => {
-      revealInFileManager(filePath)
-    },
-    getAppVersion: () => getBuildIdentity().version
-  })
-  inferenceViewerRef = inferenceViewer
 
   const terminalManager = new DesktopTerminalManager(
     persistedCwd.cwd,
@@ -2118,20 +1711,12 @@ function ensureRuntime(): DesktopRuntime {
         process.env["OA_PSIONIC_ERGO_API_KEY"] ??
         null,
       getErgoContextLimit: () => rt?.ergoStatus.maxCtx ?? DEFAULT_ERGO_CONTEXT_TOKENS,
-      onStreamTick: (tick) => {
-        inferenceTelemetryHub.ingestStreamTick(tick)
-      },
       onTelemetry: (telemetry) => {
         localModels.recordTelemetry(telemetry)
-        inferenceTelemetryHub.ingestTurnTelemetry(telemetry)
         pushIdeEventToWeb({ kind: "diagnostics", diagnostics: engine.getDiagnostics() })
       }
     },
-    onPipelineTelemetry: (snapshot) => {
-      inferenceTelemetryHub.ingestPipelineTelemetry(snapshot)
-    },
     onEvent: (event) => {
-      inferenceTelemetryHub.ingestEngineEvent(event)
       if (event.kind === "ready") {
         logger.info("engine", "OpenCode v2 Effect SDK engine ready")
         return
@@ -2252,7 +1837,6 @@ function ensureRuntime(): DesktopRuntime {
     terminalManager,
     psionic,
     localModels,
-    inferenceViewer,
     engine,
     prefs: initialPrefs,
     ergoStatus: makeDefaultErgoEndpointStatus(
@@ -2273,7 +1857,6 @@ function ensureRuntime(): DesktopRuntime {
   }
 
   engine.setModel(rt.prefs.selectedModel)
-  inferenceTelemetryHub.setSelectedModel(rt.prefs.selectedModel)
   runtime = rt
   return rt
 }
@@ -2416,7 +1999,6 @@ async function verifyAuthStateAsync(): Promise<void> {
         const prevPrefs = rt.prefs
         rt.prefs = rt.store.savePrefs({ selectedModel: LOCAL_MODEL_OPTION_ID })
         rt.engine.setModel(rt.prefs.selectedModel)
-        rt.inferenceViewer.hub.setSelectedModel(rt.prefs.selectedModel)
         rt.localModels.handlePrefsChanged(prevPrefs, rt.prefs)
         pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
       }
@@ -2446,7 +2028,6 @@ async function verifyAuthStateAsync(): Promise<void> {
           const prevPrefs = rt.prefs
           rt.prefs = rt.store.savePrefs({ selectedModel: LOCAL_MODEL_OPTION_ID })
           rt.engine.setModel(rt.prefs.selectedModel)
-          rt.inferenceViewer.hub.setSelectedModel(rt.prefs.selectedModel)
           rt.localModels.handlePrefsChanged(prevPrefs, rt.prefs)
           pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
         }
@@ -2577,11 +2158,6 @@ async function handleExportDiagnostics(
       error: err instanceof Error ? err.message : String(err)
     }))
   ])
-  const inferenceTrace = buildDiagnosticsInferenceTraceSidecar(
-    rt.inferenceViewer.hub,
-    getBuildIdentity().version,
-    rt.prefs.selectedModel
-  )
   const outputPath =
     typeof params?.["outputPath"] === "string" && params["outputPath"].trim().length > 0
       ? params["outputPath"].trim()
@@ -2598,15 +2174,6 @@ async function handleExportDiagnostics(
       prefs: rt.prefs,
       engine: rt.engine.getDiagnostics(),
       psionic: psionicDiag,
-      inferenceViewer: {
-        prefs: rt.inferenceViewer.getPrefs(),
-        subscription: rt.inferenceViewer.hub.getSubscriptionState(),
-        poppedOut: rt.inferenceViewer.isPoppedOut(),
-        recentFrames: rt.inferenceViewer.hub
-          .getReplaySnapshot()
-          .slice(-60)
-          .map(sanitizeInferenceTelemetryFrame)
-      },
       updater: getUpdateSnapshot(),
       terminalTabs: rt.terminalManager.listTabs().map((t) => ({
         id: t.id,
@@ -2617,10 +2184,7 @@ async function handleExportDiagnostics(
       })),
       logs: rt.logger.getRecentEntries()
     }),
-    {
-      ...(outputPath ? { outputPath, reveal: false } : {}),
-      inferenceTrace
-    }
+    outputPath ? { outputPath, reveal: false } : undefined
   )
   return result as unknown as Record<string, unknown>
 }
@@ -2633,11 +2197,6 @@ export async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Rec
   const localResult = await rt.localModels.handleInvoke(method, params)
   if (localResult !== null) {
     return localResult
-  }
-
-  const viewerResult = await rt.inferenceViewer.handleInvokeAsync(method, params)
-  if (viewerResult !== null) {
-    return viewerResult
   }
 
   switch (method) {
@@ -2670,8 +2229,6 @@ export async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Rec
         recentCwds: rt.recentCwds,
         prefs: rt.prefs,
         ergoStatus,
-        inferenceViewer: rt.inferenceViewer.getPrefs(),
-        inferenceHudPoppedOut: rt.inferenceViewer.isPoppedOut(),
         models: buildDesktopModelsList(localModel, ergoStatus),
         localModel,
         git,
@@ -2796,22 +2353,15 @@ export async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Rec
           : {}),
         ...(typeof params["localModelDsparkEnabled"] === "boolean"
           ? { localModelDsparkEnabled: params["localModelDsparkEnabled"] }
-          : {}),
-        ...parseInferenceViewerPrefsPatch(params)
+          : {})
       }
       rt.prefs = rt.store.savePrefs(patch)
       rt.engine.setModel(rt.prefs.selectedModel)
-      rt.inferenceViewer.hub.setSelectedModel(rt.prefs.selectedModel)
-      if (rt.prefs.inferenceViewerMode === "off") {
-        rt.inferenceViewer.popout?.closePopout({ redock: false })
-        rt.inferenceViewer.hub.setSubscribed({ subscribed: false, wantTensorProbe: false })
-      }
       rt.localModels.handlePrefsChanged(prevPrefs, rt.prefs)
       pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
       return {
         ok: true,
         prefs: rt.prefs,
-        inferenceViewer: rt.inferenceViewer.getPrefs(),
         localModel: rt.localModels.buildSnapshot()
       }
     }
@@ -3181,7 +2731,6 @@ function handleDesktopMessage(raw: unknown): void {
         })
         if (needsModel) {
           rt.engine.setModel(rt.prefs.selectedModel)
-          rt.inferenceViewer.hub.setSelectedModel(rt.prefs.selectedModel)
           rt.localModels.handlePrefsChanged(prevPrefs, rt.prefs)
         }
         pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
@@ -3356,7 +2905,6 @@ function handleDesktopMessage(raw: unknown): void {
           ? body["knownChildIds"].filter((v): v is string => typeof v === "string" && v.trim().length > 0)
           : undefined
         rt.engine.setConversation(conversationId)
-        rt.inferenceViewer.hub.setConversationId(conversationId || null)
         if (rt.authVerified && !rt.localOnlyMode && process.env["OA_SMOKE_EXIT"] !== "1") {
           void rt.engine.prewarmInferenceConnection().catch(() => undefined)
         }
@@ -3379,7 +2927,6 @@ function handleDesktopMessage(raw: unknown): void {
         const prevPrefs = rt.prefs
         rt.prefs = rt.store.savePrefs({ selectedModel: nextModel })
         rt.engine.setModel(rt.prefs.selectedModel)
-        rt.inferenceViewer.hub.setSelectedModel(rt.prefs.selectedModel)
         rt.localModels.handlePrefsChanged(prevPrefs, rt.prefs)
         pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
       }
@@ -3544,12 +3091,6 @@ function handleDesktopMessage(raw: unknown): void {
 function attachWindowListeners(win: BrowserWindow): void {
   const rt = ensureRuntime()
   rt.windows.register(win)
-  win.once("closed", () => {
-    if (rt.windows.all().length === 0) {
-      rt.inferenceViewer.popout?.closePopout({ redock: false })
-      rt.inferenceViewer.hub.setSubscribed({ subscribed: false, wantTensorProbe: false })
-    }
-  })
   win.on("focus", () => {
     focusWebInput()
     void refreshGitStatusAndPush().catch(() => undefined)
@@ -3638,10 +3179,6 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
     openSettings: () => sendToFocusedRenderer(OA_IPC.SHORTCUT, "open-settings"),
     openBtw: () => sendToFocusedRenderer(OA_IPC.SHORTCUT, "open-btw"),
     toggleSidebar: () => sendToFocusedRenderer(OA_IPC.SHORTCUT, "toggle-sidebar"),
-    toggleInferenceHud: () => sendToFocusedRenderer(OA_IPC.SHORTCUT, "toggle-inference-hud"),
-    popOutInferenceHud: () => {
-      rt.inferenceViewer.handleInvoke("inferenceViewerSetPopout", { toggle: true })
-    },
     togglePanel: () => sendToFocusedRenderer(OA_IPC.SHORTCUT, "toggle-panel"),
     openPanelTab: (tab) => sendToFocusedRenderer(OA_IPC.SHORTCUT, `panel-${tab}`),
     openCommandPalette: () => sendToFocusedRenderer(OA_IPC.SHORTCUT, "command-palette"),
@@ -3713,7 +3250,6 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
     if (quitCleanupInFlight) return
     quitCleanupInFlight = true
     setDesktopBadgeCount(0)
-    rt.inferenceViewer.dispose()
     rt.terminalManager.kill()
     void Promise.allSettled([rt.localModels.dispose(), rt.engine.close()]).finally(() => {
       rt.store.close()
@@ -3995,7 +3531,6 @@ async function runPackagedSmokeCheck(win: BrowserWindow): Promise<void> {
         clientReady
       })}`
     )
-    rt.inferenceViewer.dispose()
     rt.terminalManager.kill()
     await rt.localModels.dispose().catch(() => undefined)
     await rt.engine.close()
@@ -4003,7 +3538,6 @@ async function runPackagedSmokeCheck(win: BrowserWindow): Promise<void> {
     app.exit(ok ? 0 : 1)
   } catch (err) {
     console.error("OA_SMOKE_ERROR", err instanceof Error ? err.stack ?? err.message : String(err))
-    rt.inferenceViewer.dispose()
     rt.terminalManager.kill()
     await rt.localModels.dispose().catch(() => undefined)
     await rt.engine.close().catch(() => undefined)
