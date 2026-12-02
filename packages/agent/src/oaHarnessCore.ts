@@ -548,6 +548,15 @@ export const resolveHarnessModelIdentity = (
 ): string => {
   if (providerID === "psionic") return PSIONIC_MODEL_IDENTITY
   const cleanModel = modelID?.trim() ?? ""
+  if (providerID === "fireworks") {
+    if (
+      cleanModel.length === 0 ||
+      cleanModel.toLowerCase().includes("deepseek-v4p1-flash")
+    ) {
+      return "DeepSeek V4.1 Flash Ultra-fast (Fireworks AI)"
+    }
+    return `${cleanModel} (Fireworks AI)`
+  }
   if (
     providerID === "openagents" ||
     cleanModel.length === 0 ||

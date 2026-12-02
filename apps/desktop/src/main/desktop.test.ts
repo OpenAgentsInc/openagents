@@ -93,6 +93,8 @@ import { app, session, type BrowserWindow } from "electron"
 import { BareAuthManager, type BareAuthSession } from "./auth.ts"
 import {
   ERGO_MODEL_OPTION_ID,
+  FIREWORKS_API_KEY_SECRET_NAME,
+  FIREWORKS_MODEL_OPTION_ID,
   LOCAL_MODEL_OPTION_ID,
   SUBQ_API_KEY_SECRET_NAME,
   SUBQ_MODEL_OPTION_ID,
@@ -103,10 +105,14 @@ import {
   createWorkingDirectorySwitcher,
   evaluatePackagedPsionicSmoke,
   isErgoModelSelection,
+  isFireworksModelSelection,
   isLocalModelSelection,
   isSubqModelSelection,
+  isTextOnlyModelSelection,
   probeErgoEndpoint,
+  probeFireworksEndpoint,
   probeSubqEndpoint,
+  resolveFireworksApiKey,
   shouldBypassCloudAuthForSubmit,
   shouldEnterOfflineLocalOnlyMode
 } from "./desktop.ts"
@@ -2419,6 +2425,85 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       const store2 = createDesktopStore(dbPath)
       expect(store2.getSecret(SUBQ_API_KEY_SECRET_NAME)).toBe("subq-test-key")
       expect(store2.getPrefs().selectedModel).toBe(SUBQ_MODEL_OPTION_ID)
+      store2.close()
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it("wires fireworks/deepseek-v4p1-flash-1017-ultrafast into Desktop models, bypasses cloud auth, keeps image support, persists secret, and probes /models", async () => {
+    expect(isFireworksModelSelection(FIREWORKS_MODEL_OPTION_ID)).toBe(true)
+    expect(isLocalModelSelection(FIREWORKS_MODEL_OPTION_ID)).toBe(false)
+    expect(isErgoModelSelection(FIREWORKS_MODEL_OPTION_ID)).toBe(false)
+    expect(isTextOnlyModelSelection(FIREWORKS_MODEL_OPTION_ID)).toBe(false)
+    expect(shouldBypassCloudAuthForSubmit(FIREWORKS_MODEL_OPTION_ID)).toBe(true)
+
+    const server = http.createServer((req, res) => {
+      if (req.url === "/inference/v1/models") {
+        if (req.headers["authorization"] === "Bearer fw_test_valid_key") {
+          res.writeHead(200, { "content-type": "application/json" })
+          res.end(
+            JSON.stringify({
+              data: [
+                {
+                  id: "accounts/fireworks/models/deepseek-v4p1-flash",
+                  context_length: 1_048_576
+                }
+              ]
+            })
+          )
+          return
+        }
+        res.writeHead(401, { "content-type": "application/json" })
+        res.end(JSON.stringify({ error: { message: "Unauthorized" } }))
+        return
+      }
+      res.writeHead(404)
+      res.end()
+    })
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+    const addr = server.address() as net.AddressInfo
+    const baseUrl = `http://127.0.0.1:${addr.port}/inference/v1`
+
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-desktop-fireworks-"))
+    try {
+      const okStatus = await probeFireworksEndpoint({
+        baseUrl,
+        apiKey: "fw_test_valid_key",
+        keySource: "desktop_secret"
+      })
+      expect(okStatus.configured).toBe(true)
+      expect(okStatus.reachable).toBe(true)
+      expect(okStatus.maxCtx).toBe(1_048_576)
+      expect(okStatus.error).toBeNull()
+
+      const badStatus = await probeFireworksEndpoint({
+        baseUrl,
+        apiKey: "fw_test_invalid_key",
+        keySource: "desktop_secret"
+      })
+      expect(badStatus.configured).toBe(true)
+      expect(badStatus.reachable).toBe(false)
+      expect(badStatus.error).toContain("401")
+
+      const models = buildDesktopModelsList(null, null, null, okStatus)
+      const fwOpt = models.find((m) => m.id === FIREWORKS_MODEL_OPTION_ID)
+      expect(fwOpt).toBeDefined()
+      expect(fwOpt?.ready).toBe(true)
+      expect(fwOpt?.contextLimit).toBe(1_048_576)
+      expect(fwOpt?.outputLimit).toBe(16_000)
+
+      const dbPath = path.join(tmp, "desktop.sqlite")
+      const store1 = createDesktopStore(dbPath)
+      store1.setSecret(FIREWORKS_API_KEY_SECRET_NAME, "fw_test_valid_key")
+      store1.savePrefs({ selectedModel: FIREWORKS_MODEL_OPTION_ID })
+      store1.close()
+
+      const store2 = createDesktopStore(dbPath)
+      const resolved = resolveFireworksApiKey(store2, undefined, {})
+      expect(resolved).toEqual({ apiKey: "fw_test_valid_key", source: "desktop_secret" })
+      expect(store2.getPrefs().selectedModel).toBe(FIREWORKS_MODEL_OPTION_ID)
       store2.close()
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()))

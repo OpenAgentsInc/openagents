@@ -118,6 +118,13 @@ export const inferModelProvider = (
       chipLabel: inferredId === "google" ? "Google" : "OpenAgents"
     }
   }
+  if (inferredId === "fireworks") {
+    return {
+      id: "fireworks",
+      name: option.providerName ?? "Fireworks AI",
+      chipLabel: "Fireworks"
+    }
+  }
   const capitalized = inferredId.length > 0
     ? inferredId[0]!.toUpperCase() + inferredId.slice(1)
     : "Model"
@@ -131,6 +138,7 @@ export const inferModelProvider = (
 export const cleanModelDisplayName = (rawName: string): string =>
   rawName
     .replace(/\s*\(Local\s*·\s*\$0\)\s*/gi, "")
+    .replace(/\s*\(Fireworks\)\s*/gi, "")
     .replace(/\s*\(latest\)\s*/gi, "")
     .trim()
 
@@ -177,13 +185,15 @@ export const formatContextCompact = (contextLimit: number | undefined): string =
 
 const providerRank = (providerId: string): number => {
   if (providerId === "google" || providerId === "openagents") return 0
-  if (providerId === "psionic") return 1
-  return 2
+  if (providerId === "fireworks") return 1
+  if (providerId === "psionic") return 2
+  return 3
 }
 
 const modelSearchFields = (option: ModelPickerOption): ReadonlyArray<string> => {
   const provider = inferModelProvider(option)
   const isLocal = option.local === true || provider.id === "psionic"
+  const isFireworks = provider.id === "fireworks"
   return [
     option.name,
     cleanModelDisplayName(option.name),
@@ -194,7 +204,11 @@ const modelSearchFields = (option: ModelPickerOption): ReadonlyArray<string> => 
     ...(option.costBadge ? [option.costBadge] : []),
     ...(option.detailNote ? [option.detailNote] : []),
     ...(option.hardwareSummary ? [option.hardwareSummary] : []),
-    ...(isLocal ? ["local", "psionic", "offline", "free", "$0", "on-device"] : ["cloud", "openagents"]),
+    ...(isLocal
+      ? ["local", "psionic", "offline", "free", "$0", "on-device"]
+      : isFireworks
+        ? ["fireworks", "byok", "ultrafast", "deepseek"]
+        : ["cloud", "openagents"]),
     ...(option.searchTokens ?? [])
   ]
 }

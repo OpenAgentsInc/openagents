@@ -7,9 +7,15 @@ import { fileURLToPath } from "node:url"
 import {
   DEFAULT_ERGO_CONTEXT_TOKENS,
   DEFAULT_ERGO_OUTPUT_TOKENS,
+  DEFAULT_FIREWORKS_CONTEXT_TOKENS,
+  DEFAULT_FIREWORKS_OUTPUT_TOKENS,
   DEFAULT_PSIONIC_MODEL_ID,
   DEFAULT_SUBQ_BASE_URL,
   DEFAULT_SUBQ_MODEL_ID,
+  FIREWORKS_DEEPSEEK_V4P1_FLASH_ULTRAFAST_MODEL_ID,
+  FIREWORKS_DEEPSEEK_V4P1_FLASH_ULTRAFAST_WIRE_MODEL,
+  FIREWORKS_DEFAULT_BASE_URL,
+  FIREWORKS_PROVIDER_ID,
   OPENAGENTS_NEON_MODELS,
   OpenAgentsEngine,
   PSIONIC_ERGO_MODEL_ID,
@@ -17,9 +23,11 @@ import {
   SUBQ_CONTEXT_TOKENS,
   SUBQ_OUTPUT_TOKENS,
   SUBQ_PROVIDER_ID,
+  isFireworksModelId,
   isPsionicErgoModelId,
   isSubqModelId,
   parseModelRef,
+  resolveFireworksModelsUrl,
   resolvePsionicErgoHealthUrl,
   resolveSubqBaseUrl,
   resolveSubqModelsUrl,
@@ -33,6 +41,8 @@ import {
   type DesktopInitialState,
   type DesktopModelOption,
   type ErgoEndpointStatus,
+  type FireworksApiKeySource,
+  type FireworksEndpointStatus,
   type LocalModelDownloadSnapshot,
   type LocalModelHardwareSnapshot,
   type LocalModelReasoningEffort,
@@ -129,8 +139,10 @@ import { isTrustedIpcSender, type IpcSenderEventLike } from "./windows/scheme.ts
 export const LOCAL_MODEL_OPTION_ID = `${PSIONIC_PROVIDER_ID}/${DEFAULT_PSIONIC_MODEL_ID}`
 export const ERGO_MODEL_OPTION_ID = `${PSIONIC_PROVIDER_ID}/${PSIONIC_ERGO_MODEL_ID}`
 export const SUBQ_MODEL_OPTION_ID = `${SUBQ_PROVIDER_ID}/${DEFAULT_SUBQ_MODEL_ID}`
+export const FIREWORKS_MODEL_OPTION_ID = `${FIREWORKS_PROVIDER_ID}/${FIREWORKS_DEEPSEEK_V4P1_FLASH_ULTRAFAST_MODEL_ID}`
 const ERGO_API_KEY_SECRET_NAME = "psionic.ergo.apiKey"
 export const SUBQ_API_KEY_SECRET_NAME = "subq.apiKey"
+export const FIREWORKS_API_KEY_SECRET_NAME = "fireworks.apiKey"
 
 const ALLOWED_IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"])
 
@@ -175,12 +187,201 @@ export function isLocalModelSelection(modelId: string): boolean {
   return ref.providerID === PSIONIC_PROVIDER_ID && !isPsionicErgoModelId(String(ref.id))
 }
 
+export function isFireworksModelSelection(modelId: string): boolean {
+  const ref = parseModelRef(modelId)
+  return ref.providerID === FIREWORKS_PROVIDER_ID || isFireworksModelId(modelId)
+}
+
+export function isTextOnlyModelSelection(modelId: string): boolean {
+  return isLocalModelSelection(modelId) || isErgoModelSelection(modelId)
+}
+
 export function shouldBypassCloudAuthForSubmit(selectedModel: string): boolean {
   return (
     isLocalModelSelection(selectedModel) ||
     isErgoModelSelection(selectedModel) ||
-    isSubqModelSelection(selectedModel)
+    isSubqModelSelection(selectedModel) ||
+    isFireworksModelSelection(selectedModel)
   )
+}
+
+function readOpenCodeFireworksApiKey(
+  env: Record<string, string | undefined> = process.env
+): string | null {
+  const candidates: Array<string> = []
+  const xdgData = env["XDG_DATA_HOME"]?.trim()
+  if (xdgData) {
+    candidates.push(path.join(xdgData, "opencode", "auth.json"))
+  }
+  candidates.push(path.join(os.homedir(), ".local", "share", "opencode", "auth.json"))
+  for (const filePath of candidates) {
+    try {
+      if (!fs.existsSync(filePath)) continue
+      const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as Record<string, unknown>
+      const fw = parsed["fireworks"]
+      if (fw && typeof fw === "object" && !Array.isArray(fw)) {
+        const key = (fw as Record<string, unknown>)["key"]
+        if (typeof key === "string" && key.trim().length > 0) {
+          return key.trim()
+        }
+      }
+    } catch {
+      // ignore unreadable auth files
+    }
+  }
+  return null
+}
+
+export function resolveFireworksApiKey(
+  store: Pick<ReturnType<typeof getSharedDesktopStore>, "getSecret">,
+  cipher?: {
+    readonly isEncryptionAvailable: () => boolean
+    readonly encryptString: (plainText: string) => Buffer
+    readonly decryptString: (encrypted: Buffer) => string
+  },
+  env: Record<string, string | undefined> = process.env
+): { readonly apiKey: string | null; readonly source: FireworksApiKeySource } {
+  const stored = store.getSecret(FIREWORKS_API_KEY_SECRET_NAME, cipher)?.trim()
+  if (stored && stored.length > 0) {
+    return { apiKey: stored, source: "desktop_secret" }
+  }
+  const envKey = (env["FIREWORKS_API_KEY"] ?? "").trim()
+  if (envKey.length > 0) {
+    return { apiKey: envKey, source: "env" }
+  }
+  const openCodeKey = readOpenCodeFireworksApiKey(env)
+  if (openCodeKey && openCodeKey.length > 0) {
+    return { apiKey: openCodeKey, source: "opencode_auth" }
+  }
+  return { apiKey: null, source: "none" }
+}
+
+export function makeDefaultFireworksEndpointStatus(
+  hasApiKey: boolean,
+  keySource: FireworksApiKeySource = hasApiKey ? "desktop_secret" : "none",
+  baseUrl: string = FIREWORKS_DEFAULT_BASE_URL
+): FireworksEndpointStatus {
+  const trimmedBase = baseUrl.trim() || FIREWORKS_DEFAULT_BASE_URL
+  return {
+    baseUrl: trimmedBase,
+    configured: hasApiKey,
+    reachable: false,
+    model: FIREWORKS_DEEPSEEK_V4P1_FLASH_ULTRAFAST_MODEL_ID,
+    wireModel: FIREWORKS_DEEPSEEK_V4P1_FLASH_ULTRAFAST_WIRE_MODEL,
+    maxCtx: DEFAULT_FIREWORKS_CONTEXT_TOKENS,
+    latencyMs: null,
+    error: null,
+    hasApiKey,
+    keySource,
+    checkedAtMs: 0
+  }
+}
+
+export async function probeFireworksEndpoint(opts?: {
+  readonly baseUrl?: string | null | undefined
+  readonly apiKey?: string | null | undefined
+  readonly keySource?: FireworksApiKeySource | undefined
+}): Promise<FireworksEndpointStatus> {
+  const baseUrl = (opts?.baseUrl?.trim() || FIREWORKS_DEFAULT_BASE_URL).replace(/\/+$/, "")
+  const key = opts?.apiKey?.trim() ?? ""
+  const hasApiKey = key.length > 0
+  const keySource: FireworksApiKeySource = opts?.keySource ?? (hasApiKey ? "desktop_secret" : "none")
+  const checkedAtMs = Date.now()
+  if (!hasApiKey) {
+    return {
+      ...makeDefaultFireworksEndpointStatus(false, "none", baseUrl),
+      checkedAtMs
+    }
+  }
+  let modelsUrl: string
+  try {
+    modelsUrl = resolveFireworksModelsUrl(baseUrl)
+  } catch (err) {
+    return {
+      ...makeDefaultFireworksEndpointStatus(true, keySource, baseUrl),
+      error: err instanceof Error ? err.message : String(err),
+      checkedAtMs
+    }
+  }
+  const t0 = performance.now()
+  try {
+    const resp = await fetch(modelsUrl, {
+      method: "GET",
+      headers: {
+        accept: "application/json",
+        authorization: key.toLowerCase().startsWith("bearer ") ? key : `Bearer ${key}`
+      },
+      signal: AbortSignal.timeout(4000)
+    })
+    const latencyMs = Math.max(1, Math.round(performance.now() - t0))
+    if (!resp.ok) {
+      const errorMsg =
+        resp.status === 401 || resp.status === 403
+          ? "Invalid Fireworks API key (HTTP " + resp.status + ")."
+          : `HTTP ${resp.status} from ${modelsUrl}`
+      return {
+        baseUrl,
+        configured: true,
+        reachable: false,
+        model: FIREWORKS_DEEPSEEK_V4P1_FLASH_ULTRAFAST_MODEL_ID,
+        wireModel: FIREWORKS_DEEPSEEK_V4P1_FLASH_ULTRAFAST_WIRE_MODEL,
+        maxCtx: DEFAULT_FIREWORKS_CONTEXT_TOKENS,
+        latencyMs,
+        error: errorMsg,
+        hasApiKey: true,
+        keySource,
+        checkedAtMs
+      }
+    }
+    let maxCtx = DEFAULT_FIREWORKS_CONTEXT_TOKENS
+    try {
+      const parsed = (await resp.json()) as { readonly data?: unknown }
+      if (Array.isArray(parsed?.data)) {
+        for (const entry of parsed.data) {
+          if (typeof entry !== "object" || entry === null) continue
+          const rec = entry as Record<string, unknown>
+          const id = String(rec["id"] ?? "").toLowerCase()
+          if (id.includes("deepseek-v4p1-flash")) {
+            const ctx = Number(rec["context_length"])
+            if (Number.isFinite(ctx) && ctx >= 4096) {
+              maxCtx = Math.floor(ctx)
+              break
+            }
+          }
+        }
+      }
+    } catch {
+      // Non-JSON or unexpected payload still means the key authenticated cleanly.
+    }
+    return {
+      baseUrl,
+      configured: true,
+      reachable: true,
+      model: FIREWORKS_DEEPSEEK_V4P1_FLASH_ULTRAFAST_MODEL_ID,
+      wireModel: FIREWORKS_DEEPSEEK_V4P1_FLASH_ULTRAFAST_WIRE_MODEL,
+      maxCtx,
+      latencyMs,
+      error: null,
+      hasApiKey: true,
+      keySource,
+      checkedAtMs
+    }
+  } catch (err) {
+    const latencyMs = Math.max(1, Math.round(performance.now() - t0))
+    return {
+      baseUrl,
+      configured: true,
+      reachable: false,
+      model: FIREWORKS_DEEPSEEK_V4P1_FLASH_ULTRAFAST_MODEL_ID,
+      wireModel: FIREWORKS_DEEPSEEK_V4P1_FLASH_ULTRAFAST_WIRE_MODEL,
+      maxCtx: DEFAULT_FIREWORKS_CONTEXT_TOKENS,
+      latencyMs,
+      error: err instanceof Error ? err.message : String(err),
+      hasApiKey: true,
+      keySource,
+      checkedAtMs
+    }
+  }
 }
 
 export function shouldEnterOfflineLocalOnlyMode(input: {
@@ -193,7 +394,8 @@ export function shouldEnterOfflineLocalOnlyMode(input: {
     input.hasInstalledLocalWeights ||
     isLocalModelSelection(input.selectedModel) ||
     isErgoModelSelection(input.selectedModel) ||
-    isSubqModelSelection(input.selectedModel)
+    isSubqModelSelection(input.selectedModel) ||
+    isFireworksModelSelection(input.selectedModel)
   )
 }
 
@@ -439,7 +641,8 @@ const HIDDEN_DESKTOP_PICKER_MODEL_IDS = new Set([
 export function buildDesktopModelsList(
   localSnapshot: LocalModelSnapshot | null,
   ergoStatus?: ErgoEndpointStatus | null,
-  subqStatus?: SubqEndpointStatus | null
+  subqStatus?: SubqEndpointStatus | null,
+  fireworksStatus?: FireworksEndpointStatus | null
 ): ReadonlyArray<DesktopModelOption> {
   const cloud: Array<DesktopModelOption> = OPENAGENTS_NEON_MODELS.filter(
     (m) => !HIDDEN_DESKTOP_PICKER_MODEL_IDS.has(m.id)
@@ -449,6 +652,22 @@ export function buildDesktopModelsList(
     contextLimit: m.contextLimit,
     outputLimit: m.outputLimit
   }))
+  const fwCtx =
+    fireworksStatus?.maxCtx && fireworksStatus.maxCtx >= 4096
+      ? fireworksStatus.maxCtx
+      : DEFAULT_FIREWORKS_CONTEXT_TOKENS
+  const fwReady = Boolean(
+    fireworksStatus?.reachable ||
+      (fireworksStatus?.hasApiKey && fireworksStatus.checkedAtMs === 0)
+  )
+  cloud.push({
+    id: FIREWORKS_MODEL_OPTION_ID,
+    name: "DeepSeek V4.1 Flash Ultra-fast (Fireworks)",
+    contextLimit: fwCtx,
+    outputLimit: DEFAULT_FIREWORKS_OUTPUT_TOKENS,
+    local: false,
+    ready: fwReady
+  })
   const activeCtx = Math.max(4096, localSnapshot?.effectiveContextTokens ?? 32768)
   const activeVariant = localSnapshot
     ? localSnapshot.variants.find((v) => v.id === localSnapshot.activeVariantId) ?? null
@@ -1702,6 +1921,7 @@ interface DesktopRuntime {
   prefs: DesktopPrefs
   ergoStatus: ErgoEndpointStatus
   subqStatus: SubqEndpointStatus
+  fireworksStatus: FireworksEndpointStatus
   authVerified: boolean
   localOnlyMode: boolean
   authCheckInFlight: boolean
@@ -1878,6 +2098,13 @@ function ensureRuntime(): DesktopRuntime {
         pushIdeEventToWeb({ kind: "diagnostics", diagnostics: engine.getDiagnostics() })
       }
     },
+    fireworks: {
+      getApiKey: () => resolveFireworksApiKey(store, safeStorage).apiKey,
+      getBaseUrl: () => FIREWORKS_DEFAULT_BASE_URL,
+      onTelemetry: () => {
+        pushIdeEventToWeb({ kind: "diagnostics", diagnostics: engine.getDiagnostics() })
+      }
+    },
     onEvent: (event) => {
       if (event.kind === "ready") {
         logger.info("engine", "OpenCode v2 Effect SDK engine ready")
@@ -2011,6 +2238,10 @@ function ensureRuntime(): DesktopRuntime {
         Boolean(process.env["SUBQ_API_KEY"]?.trim()),
       process.env["SUBQ_BASE_URL"]?.trim() || DEFAULT_SUBQ_BASE_URL
     ),
+    fireworksStatus: (() => {
+      const resolved = resolveFireworksApiKey(store, safeStorage)
+      return makeDefaultFireworksEndpointStatus(Boolean(resolved.apiKey), resolved.source)
+    })(),
     authVerified: false,
     localOnlyMode: initialPrefs.localOnlyMode,
     authCheckInFlight: false,
@@ -2377,27 +2608,36 @@ export async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Rec
         rt.store.getSecret(SUBQ_API_KEY_SECRET_NAME, safeStorage) ??
         process.env["SUBQ_API_KEY"] ??
         null
-      const [git, worktreeInfo, localModel, ergoStatus, subqStatus] = await Promise.all([
-        refreshGitStatusAndPush(),
-        listGitWorktreesAndBranches(rt.activeCwd),
-        rt.localModels.getSnapshotAsync(),
-        ergoUrl.length > 0
-          ? probeErgoEndpoint(ergoUrl, {
-              apiKey: ergoKey,
-              hasApiKey: Boolean(ergoKey && ergoKey.trim().length > 0)
-            })
-          : Promise.resolve(
-              makeDefaultErgoEndpointStatus(
-                "",
-                Boolean(ergoKey && ergoKey.trim().length > 0)
-              )
-            ),
-        subqKey && subqKey.trim().length > 0
-          ? probeSubqEndpoint(subqKey)
-          : Promise.resolve(makeDefaultSubqEndpointStatus(false))
-      ])
+      const fwKey = resolveFireworksApiKey(rt.store, safeStorage)
+      const [git, worktreeInfo, localModel, ergoStatus, subqStatus, fireworksStatus] =
+        await Promise.all([
+          refreshGitStatusAndPush(),
+          listGitWorktreesAndBranches(rt.activeCwd),
+          rt.localModels.getSnapshotAsync(),
+          ergoUrl.length > 0
+            ? probeErgoEndpoint(ergoUrl, {
+                apiKey: ergoKey,
+                hasApiKey: Boolean(ergoKey && ergoKey.trim().length > 0)
+              })
+            : Promise.resolve(
+                makeDefaultErgoEndpointStatus(
+                  "",
+                  Boolean(ergoKey && ergoKey.trim().length > 0)
+                )
+              ),
+          subqKey && subqKey.trim().length > 0
+            ? probeSubqEndpoint(subqKey)
+            : Promise.resolve(makeDefaultSubqEndpointStatus(false)),
+          fwKey.apiKey
+            ? probeFireworksEndpoint({
+                apiKey: fwKey.apiKey,
+                keySource: fwKey.source
+              })
+            : Promise.resolve(makeDefaultFireworksEndpointStatus(false, "none"))
+        ])
       rt.ergoStatus = ergoStatus
       rt.subqStatus = subqStatus
+      rt.fireworksStatus = fireworksStatus
       return {
         platform: "electron",
         cwd: rt.activeCwd,
@@ -2405,7 +2645,8 @@ export async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Rec
         prefs: rt.prefs,
         ergoStatus,
         subqStatus,
-        models: buildDesktopModelsList(localModel, ergoStatus, subqStatus),
+        fireworksStatus,
+        models: buildDesktopModelsList(localModel, ergoStatus, subqStatus, fireworksStatus),
         localModel,
         git,
         worktrees: worktreeInfo.worktrees,
@@ -2446,7 +2687,12 @@ export async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Rec
       pushIdeEventToWeb({
         kind: "ergo_status",
         ergoStatus: status,
-        models: buildDesktopModelsList(rt.localModels.buildSnapshot(), status, rt.subqStatus)
+        models: buildDesktopModelsList(
+          rt.localModels.buildSnapshot(),
+          status,
+          rt.subqStatus,
+          rt.fireworksStatus
+        )
       })
       return { ok: true, ergoStatus: status }
     }
@@ -2472,7 +2718,12 @@ export async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Rec
         hasApiKey: Boolean(ergoKey && ergoKey.trim().length > 0)
       })
       rt.ergoStatus = status
-      const models = buildDesktopModelsList(rt.localModels.buildSnapshot(), status, rt.subqStatus)
+      const models = buildDesktopModelsList(
+        rt.localModels.buildSnapshot(),
+        status,
+        rt.subqStatus,
+        rt.fireworksStatus
+      )
       pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
       pushIdeEventToWeb({ kind: "ergo_status", ergoStatus: status, models })
       return {
@@ -2481,6 +2732,73 @@ export async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Rec
         ergoStatus: status,
         models
       }
+    }
+
+    case "fireworksGetStatus": {
+      const fwKey = resolveFireworksApiKey(rt.store, safeStorage)
+      const status = fwKey.apiKey
+        ? await probeFireworksEndpoint({ apiKey: fwKey.apiKey, keySource: fwKey.source })
+        : { ...makeDefaultFireworksEndpointStatus(false, "none"), checkedAtMs: Date.now() }
+      rt.fireworksStatus = status
+      const models = buildDesktopModelsList(
+        rt.localModels.buildSnapshot(),
+        rt.ergoStatus,
+        rt.subqStatus,
+        status
+      )
+      pushIdeEventToWeb({
+        kind: "fireworks_status",
+        fireworksStatus: status,
+        models
+      })
+      return { ok: true, fireworksStatus: status, models }
+    }
+
+    case "fireworksSetApiKey": {
+      const trimmedKey = typeof params["apiKey"] === "string" ? params["apiKey"].trim() : ""
+      if (trimmedKey.length > 0) {
+        rt.store.setSecret(FIREWORKS_API_KEY_SECRET_NAME, trimmedKey, safeStorage)
+      } else {
+        rt.store.deleteSecret(FIREWORKS_API_KEY_SECRET_NAME)
+      }
+      const fwKey = resolveFireworksApiKey(rt.store, safeStorage)
+      const status = fwKey.apiKey
+        ? await probeFireworksEndpoint({ apiKey: fwKey.apiKey, keySource: fwKey.source })
+        : { ...makeDefaultFireworksEndpointStatus(false, "none"), checkedAtMs: Date.now() }
+      rt.fireworksStatus = status
+      const models = buildDesktopModelsList(
+        rt.localModels.buildSnapshot(),
+        rt.ergoStatus,
+        rt.subqStatus,
+        status
+      )
+      pushIdeEventToWeb({
+        kind: "fireworks_status",
+        fireworksStatus: status,
+        models
+      })
+      return { ok: true, fireworksStatus: status, models }
+    }
+
+    case "fireworksClearApiKey": {
+      rt.store.deleteSecret(FIREWORKS_API_KEY_SECRET_NAME)
+      const fwKey = resolveFireworksApiKey(rt.store, safeStorage)
+      const status = fwKey.apiKey
+        ? await probeFireworksEndpoint({ apiKey: fwKey.apiKey, keySource: fwKey.source })
+        : { ...makeDefaultFireworksEndpointStatus(false, "none"), checkedAtMs: Date.now() }
+      rt.fireworksStatus = status
+      const models = buildDesktopModelsList(
+        rt.localModels.buildSnapshot(),
+        rt.ergoStatus,
+        rt.subqStatus,
+        status
+      )
+      pushIdeEventToWeb({
+        kind: "fireworks_status",
+        fireworksStatus: status,
+        models
+      })
+      return { ok: true, fireworksStatus: status, models }
     }
 
     case "voiceGetConfig": {
@@ -2517,7 +2835,12 @@ export async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Rec
         null
       const status = await probeSubqEndpoint(subqKey)
       rt.subqStatus = status
-      const models = buildDesktopModelsList(rt.localModels.buildSnapshot(), rt.ergoStatus, status)
+      const models = buildDesktopModelsList(
+        rt.localModels.buildSnapshot(),
+        rt.ergoStatus,
+        status,
+        rt.fireworksStatus
+      )
       pushIdeEventToWeb({
         kind: "subq_status",
         subqStatus: status,
@@ -2541,7 +2864,12 @@ export async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Rec
         null
       const status = await probeSubqEndpoint(subqKey)
       rt.subqStatus = status
-      const models = buildDesktopModelsList(rt.localModels.buildSnapshot(), rt.ergoStatus, status)
+      const models = buildDesktopModelsList(
+        rt.localModels.buildSnapshot(),
+        rt.ergoStatus,
+        status,
+        rt.fireworksStatus
+      )
       pushIdeEventToWeb({ kind: "subq_status", subqStatus: status, models })
       return {
         ok: true,
@@ -3306,7 +3634,7 @@ function handleDesktopMessage(raw: unknown): void {
           pushEventToWeb({
             kind: "error",
             message:
-              "Sign in to run OpenAgents Cloud models, or switch to Inkling 2 Mini (Local · $0) or SubQ Savant."
+              "Sign in to run OpenAgents Cloud models, or switch to Inkling 2 Mini (Local · $0), Fireworks AI, or SubQ Savant."
           })
         } else {
           pushAuthStateToWeb(null)
@@ -3317,10 +3645,9 @@ function handleDesktopMessage(raw: unknown): void {
       const conversationId =
         typeof body["conversationId"] === "string" ? body["conversationId"].trim() : ""
       const rawText = typeof body["text"] === "string" ? body["text"] : ""
-      const stripAttachments =
-        isLocalModelSelection(rt.prefs.selectedModel) ||
-        isErgoModelSelection(rt.prefs.selectedModel)
-      const attachments = stripAttachments ? [] : sanitizeImageAttachments(body["attachments"])
+      const attachments = isTextOnlyModelSelection(rt.prefs.selectedModel)
+        ? []
+        : sanitizeImageAttachments(body["attachments"])
       const trimmed = rawText.trim()
       const candidateText =
         trimmed.length === 0 && attachments.length > 0
@@ -3742,6 +4069,79 @@ async function runPackagedSmokeCheck(win: BrowserWindow): Promise<void> {
             errorText
           };
         }
+        const fwRes = window.electron?.invokeIde ? await window.electron.invokeIde("fireworksGetStatus") : null;
+        let fireworksE2E = null;
+        if (${JSON.stringify(process.env["OA_SMOKE_FIREWORKS"] === "1")}) {
+          const waitForSelector = async (selector, timeoutMs) => {
+            const until = Date.now() + timeoutMs;
+            while (Date.now() < until) {
+              const el = document.querySelector(selector);
+              if (el) return el;
+              await new Promise((r) => setTimeout(r, 80));
+            }
+            return null;
+          };
+          let trigger = await waitForSelector('[data-testid="bare-model-trigger"]', 5000);
+          if (!trigger) {
+            const localBtn = document.querySelector('[data-testid="bare-login-local-only-btn"]');
+            if (localBtn) localBtn.click();
+            trigger = await waitForSelector('[data-testid="bare-model-trigger"]', 5000);
+          }
+          if (trigger) {
+            trigger.click();
+            const fwRow = await waitForSelector('[data-testid="model-picker-row-fireworks/deepseek-v4p1-flash-1017-ultrafast"]', 5000);
+            if (fwRow) {
+              const rowText = fwRow.textContent?.trim() || "";
+              fwRow.click();
+              await new Promise((r) => setTimeout(r, 250));
+              const triggerTextAfter = document.querySelector('[data-testid="bare-model-trigger"]')?.textContent?.trim() || "";
+              const textarea = await waitForSelector('[data-testid="bare-input"]', 3000);
+              let replyText = null;
+              let footerText = null;
+              if (textarea) {
+                const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set;
+                if (setter) setter.call(textarea, "Reply with exactly: FIREWORKS_DESKTOP_OK");
+                else textarea.value = "Reply with exactly: FIREWORKS_DESKTOP_OK";
+                textarea.dispatchEvent(new Event("input", { bubbles: true }));
+                await new Promise((r) => setTimeout(r, 150));
+                const submitBtn = document.querySelector('[data-testid="bare-submit"]');
+                if (submitBtn && !submitBtn.disabled) submitBtn.click();
+                else textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
+                const until = Date.now() + 25000;
+                while (Date.now() < until) {
+                  const replies = Array.from(document.querySelectorAll('[data-testid="bare-reply"]'));
+                  const metrics = Array.from(document.querySelectorAll('[data-testid="bare-msg-metrics"]'));
+                  const errs = Array.from(document.querySelectorAll('[data-testid="bare-error"]'));
+                  const lastReply = replies[replies.length - 1]?.textContent?.trim() || "";
+                  const lastMetrics = metrics[metrics.length - 1]?.textContent?.trim() || "";
+                  const lastErr = errs[errs.length - 1]?.textContent?.trim() || "";
+                  if (lastErr.length > 0) {
+                    replyText = "ERROR: " + lastErr;
+                    break;
+                  }
+                  if (lastReply.length > 0 && lastMetrics.length > 0) {
+                    replyText = lastReply.slice(0, 240);
+                    footerText = lastMetrics;
+                    break;
+                  }
+                  await new Promise((r) => setTimeout(r, 150));
+                }
+              }
+              fireworksE2E = {
+                pickerFound: true,
+                rowFound: true,
+                rowText: rowText.slice(0, 140),
+                triggerTextAfter,
+                replyText,
+                footerText
+              };
+            } else {
+              fireworksE2E = { pickerFound: true, rowFound: false, rowText: null, triggerTextAfter: null, replyText: null, footerText: null };
+            }
+          } else {
+            fireworksE2E = { pickerFound: false, rowFound: false, rowText: null, triggerTextAfter: null, replyText: null, footerText: null };
+          }
+        }
         let voiceE2E = null;
         if (${JSON.stringify(process.env["OA_SMOKE_VOICE"] === "1")}) {
           const waitFor = async (selector, timeoutMs) => {
@@ -3810,6 +4210,10 @@ async function runPackagedSmokeCheck(win: BrowserWindow): Promise<void> {
           subqStatus: subqRes?.subqStatus ?? ideState?.subqStatus ?? null,
           subqInModels: models.some((m) => m && m.id === ${JSON.stringify(SUBQ_MODEL_OPTION_ID)}),
           subqE2E,
+          fireworksOk: Boolean(fwRes && fwRes.ok === true),
+          fireworksReachable: Boolean(fwRes?.fireworksStatus?.reachable === true),
+          fireworksModelInModels: models.some((m) => m && m.id === ${JSON.stringify(FIREWORKS_MODEL_OPTION_ID)}),
+          fireworksE2E,
           modelCount: models.length,
           localModelPresent: Boolean(localModel && localModel.hardware && Array.isArray(localModel.variants)),
           localModelInModels: models.some((m) => m && m.id === ${JSON.stringify(LOCAL_MODEL_OPTION_ID)}),
@@ -3836,6 +4240,10 @@ async function runPackagedSmokeCheck(win: BrowserWindow): Promise<void> {
       readonly subqStatus: SubqEndpointStatus | null
       readonly subqInModels: boolean
       readonly subqE2E: Record<string, unknown> | null
+      readonly fireworksOk: boolean
+      readonly fireworksReachable: boolean
+      readonly fireworksModelInModels: boolean
+      readonly fireworksE2E: Record<string, unknown> | null
       readonly modelCount: number
       readonly localModelPresent: boolean
       readonly localModelInModels: boolean
@@ -3878,6 +4286,8 @@ async function runPackagedSmokeCheck(win: BrowserWindow): Promise<void> {
       domCheck.voiceOk &&
       domCheck.subqOk &&
       domCheck.subqInModels &&
+      domCheck.fireworksOk &&
+      domCheck.fireworksModelInModels &&
       psionicSmoke.ok &&
       clientReady
 
@@ -3906,6 +4316,10 @@ async function runPackagedSmokeCheck(win: BrowserWindow): Promise<void> {
         subqInModels: domCheck.subqInModels,
         subqStatus: domCheck.subqStatus,
         subqE2E: domCheck.subqE2E,
+        fireworksOk: domCheck.fireworksOk,
+        fireworksReachable: domCheck.fireworksReachable,
+        fireworksModelInModels: domCheck.fireworksModelInModels,
+        fireworksE2E: domCheck.fireworksE2E,
         modelCount: domCheck.modelCount,
         localModelPresent: domCheck.localModelPresent,
         localModelInModels: domCheck.localModelInModels,

@@ -52,6 +52,15 @@ import {
   type SubqProviderPluginOptions
 } from "./subqProviderPlugin.ts"
 import {
+  createFireworksProviderPlugin,
+  DEFAULT_FIREWORKS_CONTEXT_TOKENS,
+  FIREWORKS_DEEPSEEK_V4P1_FLASH_ULTRAFAST_MODEL_ID,
+  FIREWORKS_PROVIDER_ID,
+  isFireworksDeepSeekUltrafastModelId,
+  isFireworksModelId,
+  type FireworksProviderPluginOptions
+} from "./fireworksProviderPlugin.ts"
+import {
   createEmptyHarnessDiagnostics,
   DEFAULT_NEON_CONTEXT_TOKENS,
   DEFAULT_PSIONIC_CONTEXT_TOKENS,
@@ -391,6 +400,8 @@ export interface OpenAgentsEngineOptions {
   readonly psionic?: PsionicProviderPluginOptions | undefined
   /** Optional SubQ Savant BYOK provider plugin configuration (opt-in). */
   readonly subq?: SubqProviderPluginOptions | undefined
+  /** Optional Fireworks AI BYOK provider plugin configuration (opt-in). */
+  readonly fireworks?: FireworksProviderPluginOptions | undefined
   /** Optional hillclimbed `oa-worker` harness feature flags (default: all validated mechanisms enabled). */
   readonly harness?: Partial<OaWorkerHarnessConfig> | undefined
   /** Optional FireLoop circuit-breaker configuration (`FireLoopMonitor`, enabled by default, `#14225`). */
@@ -1210,6 +1221,21 @@ export const parseModelRef = (
       id: Model.ID.make(resolveSubqModelId(clean))
     })
   }
+  if (isFireworksModelId(lower)) {
+    if (isFireworksDeepSeekUltrafastModelId(lower)) {
+      return Model.Ref.make({
+        providerID: Provider.ID.make(FIREWORKS_PROVIDER_ID),
+        id: Model.ID.make(FIREWORKS_DEEPSEEK_V4P1_FLASH_ULTRAFAST_MODEL_ID)
+      })
+    }
+    const stripped = lower.startsWith(`${FIREWORKS_PROVIDER_ID}/`)
+      ? clean.slice(FIREWORKS_PROVIDER_ID.length + 1).trim()
+      : clean
+    return Model.Ref.make({
+      providerID: Provider.ID.make(FIREWORKS_PROVIDER_ID),
+      id: Model.ID.make(stripped || FIREWORKS_DEEPSEEK_V4P1_FLASH_ULTRAFAST_MODEL_ID)
+    })
+  }
   if (isPsionicErgoModelId(lower) || lower === "ergo" || lower === "oa:ergo") {
     return Model.Ref.make({
       providerID: Provider.ID.make(PSIONIC_PROVIDER_ID),
@@ -1449,6 +1475,10 @@ export const makeOpenAgentsOpenCodeLayer = (
     ? [createSubqProviderPlugin(options.subq)]
     : []
 
+  const fireworksPlugins = options.fireworks
+    ? [createFireworksProviderPlugin(options.fireworks)]
+    : []
+
   return OpenCode.layer({
     app: { name: "openagents", version: "1.0.0" },
     database: { path: databasePath },
@@ -1474,7 +1504,15 @@ export const makeOpenAgentsOpenCodeLayer = (
     },
     instructions: { claude: false },
     fs: { filewatcher: false, fff: false },
-    plugins: [neonPlugin, ...psionicPlugins, ...subqPlugins, harnessPlugin, convexPlugin, ...(options.extraPlugins ?? [])]
+    plugins: [
+      neonPlugin,
+      ...psionicPlugins,
+      ...subqPlugins,
+      ...fireworksPlugins,
+      harnessPlugin,
+      convexPlugin,
+      ...(options.extraPlugins ?? [])
+    ]
   })
 }
 
@@ -1859,6 +1897,12 @@ export class OpenAgentsEngine {
       (sessionID ? this.sessionModel.get(sessionID) : undefined) ??
       (this.lastRequestedModel || this.selectedModel)
     const ref = parseModelRef(rawModel)
+    if (ref.providerID === FIREWORKS_PROVIDER_ID) {
+      return {
+        providerID: FIREWORKS_PROVIDER_ID,
+        contextTokens: DEFAULT_FIREWORKS_CONTEXT_TOKENS
+      }
+    }
     if (ref.providerID === PSIONIC_PROVIDER_ID) {
       if (isPsionicErgoModelId(String(ref.id))) {
         const rawErgo = this.options.psionic?.getErgoContextLimit?.()
@@ -1926,10 +1970,21 @@ export class OpenAgentsEngine {
           }
         : undefined
 
+      const fireworksOptions: FireworksProviderPluginOptions | undefined = self.options.fireworks
+        ? {
+            ...self.options.fireworks,
+            onTelemetry: (telemetry) => {
+              self.recordHttpTurnTelemetry(telemetry)
+              self.options.fireworks?.onTelemetry?.(telemetry)
+            }
+          }
+        : undefined
+
       const layer = makeOpenAgentsOpenCodeLayer({
         ...self.options,
         ...(psionicOptions !== undefined ? { psionic: psionicOptions } : {}),
         ...(subqOptions !== undefined ? { subq: subqOptions } : {}),
+        ...(fireworksOptions !== undefined ? { fireworks: fireworksOptions } : {}),
         onNeonTelemetry: (telemetry) => {
           self.recordHttpTurnTelemetry(telemetry)
           self.options.onNeonTelemetry?.(telemetry)
@@ -2064,7 +2119,9 @@ export class OpenAgentsEngine {
               !self.options.psionic || models.some((m) => m.providerID === PSIONIC_PROVIDER_ID)
             const hasSubq =
               !self.options.subq || models.some((m) => m.providerID === SUBQ_PROVIDER_ID)
-            return hasNeon && hasPsionic && hasSubq
+            const hasFireworks =
+              !self.options.fireworks || models.some((m) => m.providerID === FIREWORKS_PROVIDER_ID)
+            return hasNeon && hasPsionic && hasSubq && hasFireworks
           }),
           Effect.catch(() => Effect.succeed(false))
         )
@@ -3742,11 +3799,13 @@ export class OpenAgentsEngine {
         const providerLabel =
           activeRef.providerID === SUBQ_PROVIDER_ID
             ? "SubQ Savant"
-            : activeRef.providerID === PSIONIC_PROVIDER_ID
-              ? isPsionicErgoModelId(String(activeRef.id))
-                ? "Psionic Ergo 1.1T"
-                : "Psionic Local"
-              : `${activeRef.providerID}/${activeRef.id}`
+            : activeRef.providerID === FIREWORKS_PROVIDER_ID
+              ? "Fireworks AI"
+              : activeRef.providerID === PSIONIC_PROVIDER_ID
+                ? isPsionicErgoModelId(String(activeRef.id))
+                  ? "Psionic Ergo 1.1T"
+                  : "Psionic Local"
+                : `${activeRef.providerID}/${activeRef.id}`
         const message =
           typeof errObj?.["message"] === "string" && errObj["message"].trim().length > 0
             ? errObj["message"].trim()
@@ -3895,7 +3954,8 @@ export class OpenAgentsEngine {
         self.requireAuth &&
         !self.authHeader &&
         targetRef.providerID !== PSIONIC_PROVIDER_ID &&
-        targetRef.providerID !== SUBQ_PROVIDER_ID
+        targetRef.providerID !== SUBQ_PROVIDER_ID &&
+        targetRef.providerID !== FIREWORKS_PROVIDER_ID
       ) {
         self.emit({
           kind: "ended",
@@ -4097,11 +4157,12 @@ export class OpenAgentsEngine {
     try {
       fs.mkdirSync(this.configDir, { recursive: true })
       if (!fs.existsSync(file)) {
+        const ref = parseModelRef(this.selectedModel)
         fs.writeFileSync(
           file,
           `${JSON.stringify(
             {
-              model: `${OPENAGENTS_PROVIDER_ID}/${this.selectedModel}`,
+              model: `${ref.providerID}/${ref.id}`,
               mcp: {}
             },
             null,
@@ -4342,7 +4403,8 @@ export class OpenAgentsEngine {
       this.requireAuth &&
       !this.authHeader &&
       targetRef.providerID !== PSIONIC_PROVIDER_ID &&
-      targetRef.providerID !== SUBQ_PROVIDER_ID
+      targetRef.providerID !== SUBQ_PROVIDER_ID &&
+      targetRef.providerID !== FIREWORKS_PROVIDER_ID
     ) {
       return { ok: false, answer: "", error: "Sign in to OpenAgents to ask side questions." }
     }

@@ -57,6 +57,26 @@ export {
   type SubqProviderPluginOptions
 } from "./subqProviderPlugin.ts"
 export {
+  createFireworksProviderPlugin,
+  DEFAULT_FIREWORKS_CONTEXT_TOKENS,
+  DEFAULT_FIREWORKS_OUTPUT_TOKENS,
+  DEFAULT_FIREWORKS_TOP_K,
+  FIREWORKS_DEEPSEEK_V4P1_FLASH_ULTRAFAST_DISPLAY_NAME,
+  FIREWORKS_DEEPSEEK_V4P1_FLASH_ULTRAFAST_MODEL_ID,
+  FIREWORKS_DEEPSEEK_V4P1_FLASH_ULTRAFAST_WIRE_MODEL,
+  FIREWORKS_DEFAULT_BASE_URL,
+  FIREWORKS_MODELS,
+  FIREWORKS_PROVIDER_ID,
+  isFireworksDeepSeekUltrafastModelId,
+  isFireworksModelId,
+  normalizeFireworksRequestBody,
+  resolveFireworksChatCompletionsUrl,
+  resolveFireworksModelsUrl,
+  resolveFireworksWireModelId,
+  type FireworksModelSpec,
+  type FireworksProviderPluginOptions
+} from "./fireworksProviderPlugin.ts"
+export {
   createConvexSyncPlugin,
   type ConvexSyncPluginOptions,
   type ConvexTurnProjection

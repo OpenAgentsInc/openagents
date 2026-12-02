@@ -211,6 +211,22 @@ export interface SubqEndpointStatus {
   readonly checkedAtMs: number
 }
 
+export type FireworksApiKeySource = "desktop_secret" | "env" | "opencode_auth" | "none"
+
+export interface FireworksEndpointStatus {
+  readonly baseUrl: string
+  readonly configured: boolean
+  readonly reachable: boolean
+  readonly model: string
+  readonly wireModel: string
+  readonly maxCtx: number
+  readonly latencyMs: number | null
+  readonly error: string | null
+  readonly hasApiKey: boolean
+  readonly keySource: FireworksApiKeySource
+  readonly checkedAtMs: number
+}
+
 export interface DesktopLocalModelIdeEvent {
   readonly kind: "local_model"
   readonly snapshot: LocalModelSnapshot

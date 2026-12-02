@@ -65,7 +65,15 @@ describe("ModelPicker helpers (OpenCode-adapted)", () => {
 
   it("formats concise Provider / Model composer chip labels", () => {
     expect(cleanModelDisplayName("Inkling 2 Mini (Local · $0)")).toBe("Inkling 2 Mini")
+    expect(cleanModelDisplayName("DeepSeek V4.1 Flash Ultra-fast (Fireworks)")).toBe(
+      "DeepSeek V4.1 Flash Ultra-fast"
+    )
     expect(cleanModelDisplayName("Gemini 4 Neon (latest)")).toBe("Gemini 4 Neon")
+    expect(inferModelProvider({ id: "fireworks/deepseek-v4p1-flash-1017-ultrafast" })).toEqual({
+      id: "fireworks",
+      name: "Fireworks AI",
+      chipLabel: "Fireworks"
+    })
     expect(formatComposerModelLabel(SAMPLE_MODELS[0], "google/gemini-4-neon")).toEqual({
       provider: "Google",
       model: "Gemini 4 Neon"

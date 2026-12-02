@@ -1791,6 +1791,9 @@ const ERGO_MODEL_TEXT_ONLY_TOOLTIP =
 const ERGO_MODEL_ID = "psionic/ergo-1.1t"
 const SUBQ_MODEL_ID = "subq/subq-savant-latest"
 const DEFAULT_ERGO_URL_PLACEHOLDER = "http://127.0.0.1:8091/v1"
+const FIREWORKS_DEEPSEEK_MODEL_ID = "fireworks/deepseek-v4p1-flash-1017-ultrafast"
+const FIREWORKS_DEEPSEEK_WIRE_MODEL =
+  "accounts/fireworks/routers/deepseek-v4p1-flash-1017-ultrafast"
 const BARE_MSG_STATS_STORAGE_KEY = "oa.bare.msgStats.v1"
 
 const isSubqModel = (modelId: string): boolean => {
@@ -1804,6 +1807,17 @@ const isSubqModel = (modelId: string): boolean => {
     lower === "subq-savant-1.4" ||
     lower.startsWith("subq/") ||
     lower.startsWith("subq-savant-")
+  )
+}
+
+const isFireworksModel = (modelId: string): boolean => {
+  const lower = modelId.trim().toLowerCase()
+  return (
+    lower === FIREWORKS_DEEPSEEK_MODEL_ID ||
+    lower === "deepseek-v4p1-flash-1017-ultrafast" ||
+    lower === FIREWORKS_DEEPSEEK_WIRE_MODEL ||
+    lower.startsWith("fireworks/") ||
+    lower.startsWith("accounts/fireworks/")
   )
 }
 
@@ -1835,12 +1849,18 @@ const isAnyPsionicModel = (modelId: string): boolean =>
   isLocalPsionicModel(modelId) || isPsionicErgoModel(modelId)
 
 const isCloudAuthBypassModel = (modelId: string): boolean =>
-  isAnyPsionicModel(modelId) || isSubqModel(modelId)
+  isAnyPsionicModel(modelId) || isSubqModel(modelId) || isFireworksModel(modelId)
 
 const formatBareModelDisplayName = (rawModel: string | undefined): string | undefined => {
   const clean = rawModel?.trim() ?? ""
   if (clean.length === 0) return undefined
   if (isSubqModel(clean)) return "SubQ Savant"
+  if (isFireworksModel(clean)) {
+    const lowerFw = clean.toLowerCase()
+    if (lowerFw.includes("deepseek-v4p1-flash")) return "DeepSeek V4.1 Flash Ultra-fast"
+    const slashFw = clean.lastIndexOf("/")
+    return slashFw >= 0 ? clean.slice(slashFw + 1) : clean
+  }
   if (isPsionicErgoModel(clean)) return "Ergo 1.1T"
   if (isLocalPsionicModel(clean)) return "Inkling 2 Mini"
   const lower = clean.toLowerCase()
@@ -1914,11 +1934,13 @@ export const formatBareMessageMetricsText = (msg: BareMessage): string | undefin
   const providerLabel =
     rawModel && isSubqModel(rawModel)
       ? "SubQ"
-      : rawModel && isPsionicErgoModel(rawModel)
-        ? "Psionic"
-        : rawModel && isLocalPsionicModel(rawModel)
-          ? "Psionic Local"
-          : undefined
+      : rawModel && isFireworksModel(rawModel)
+        ? "Fireworks"
+        : rawModel && isPsionicErgoModel(rawModel)
+          ? "Psionic"
+          : rawModel && isLocalPsionicModel(rawModel)
+            ? "Psionic Local"
+            : undefined
 
   if (!stats) return undefined
 
@@ -2037,6 +2059,49 @@ const parseSubqEndpointStatus = (raw: unknown): BareSubqEndpointStatus | null =>
     model: asString(r["model"], "subq-savant-latest").trim() || "subq-savant-latest",
     latencyMs: numOrNull(r["latencyMs"]),
     error: strOrNull(r["error"]),
+    checkedAtMs: asNumber(r["checkedAtMs"], 0)
+  }
+}
+
+const BareFireworksEndpointStatus = Schema.Struct({
+  baseUrl: Schema.String,
+  configured: Schema.Boolean,
+  reachable: Schema.Boolean,
+  model: Schema.String,
+  wireModel: Schema.String,
+  maxCtx: Schema.Number,
+  latencyMs: Schema.NullOr(Schema.Number),
+  error: Schema.NullOr(Schema.String),
+  hasApiKey: Schema.Boolean,
+  keySource: Schema.Literals(["desktop_secret", "env", "opencode_auth", "none"]),
+  checkedAtMs: Schema.Number
+})
+type BareFireworksEndpointStatus = typeof BareFireworksEndpointStatus.Type
+
+const parseFireworksEndpointStatus = (raw: unknown): BareFireworksEndpointStatus | null => {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
+  const r = raw as Record<string, unknown>
+  if (typeof r["configured"] !== "boolean" && typeof r["hasApiKey"] !== "boolean") return null
+  const strOrNull = (v: unknown): string | null =>
+    typeof v === "string" && v.trim().length > 0 ? v.trim() : null
+  const numOrNull = (v: unknown): number | null =>
+    typeof v === "number" && Number.isFinite(v) ? v : null
+  const rawSource = asString(r["keySource"]).trim()
+  const keySource: BareFireworksEndpointStatus["keySource"] =
+    rawSource === "desktop_secret" || rawSource === "env" || rawSource === "opencode_auth"
+      ? rawSource
+      : "none"
+  return {
+    baseUrl: asString(r["baseUrl"], "https://api.fireworks.ai/inference/v1").trim(),
+    configured: asBool(r["configured"]),
+    reachable: asBool(r["reachable"]),
+    model: asString(r["model"], "deepseek-v4p1-flash-1017-ultrafast").trim(),
+    wireModel: asString(r["wireModel"], FIREWORKS_DEEPSEEK_WIRE_MODEL).trim(),
+    maxCtx: asNumber(r["maxCtx"], 1_048_576),
+    latencyMs: numOrNull(r["latencyMs"]),
+    error: strOrNull(r["error"]),
+    hasApiKey: asBool(r["hasApiKey"]),
+    keySource,
     checkedAtMs: asNumber(r["checkedAtMs"], 0)
   }
 }
@@ -2479,9 +2544,33 @@ const syncAvailableModelsWithLocalSnapshot = (
   models: ReadonlyArray<BareModelOption>,
   lm: BareLocalModelSnapshot | null,
   ergoStatus?: BareErgoEndpointStatus | null,
-  subqStatus?: BareSubqEndpointStatus | null
+  subqStatus?: BareSubqEndpointStatus | null,
+  fireworksStatus?: BareFireworksEndpointStatus | null
 ): Array<BareModelOption> => {
   const base = models.length > 0 ? [...models] : [...DEFAULT_BARE_MODELS]
+  if (fireworksStatus !== undefined && fireworksStatus !== null) {
+    const fwCtx =
+      fireworksStatus.maxCtx && fireworksStatus.maxCtx >= 4096
+        ? fireworksStatus.maxCtx
+        : 1_048_576
+    const fwEntry: BareModelOption = {
+      id: FIREWORKS_DEEPSEEK_MODEL_ID,
+      name: "DeepSeek V4.1 Flash Ultra-fast (Fireworks)",
+      contextLimit: fwCtx,
+      outputLimit: 16_000,
+      local: false,
+      ready: Boolean(
+        fireworksStatus.reachable ||
+          (fireworksStatus.hasApiKey && fireworksStatus.checkedAtMs === 0)
+      )
+    }
+    const existingFwIdx = base.findIndex((m) => isFireworksModel(m.id))
+    if (existingFwIdx >= 0) {
+      base[existingFwIdx] = { ...base[existingFwIdx]!, ...fwEntry }
+    } else {
+      base.push(fwEntry)
+    }
+  }
   if (lm !== null) {
     const activeVariant = lm.variants.find((v) => v.id === lm.activeVariantId) ?? null
     const ready = Boolean(
@@ -2545,11 +2634,13 @@ const buildBareModelPickerOptions = (model: BareModel): Array<ModelPickerOption>
     model.availableModels.length > 0 ? model.availableModels : DEFAULT_BARE_MODELS,
     model.localModel,
     model.ergoStatus,
-    model.subqStatus
+    model.subqStatus,
+    model.fireworksStatus
   )
   const lm = model.localModel
   const ergo = model.ergoStatus
   const subq = model.subqStatus
+  const fw = model.fireworksStatus
   const activeVariant = lm
     ? lm.variants.find((v) => v.id === lm.activeVariantId) ?? lm.variants[0] ?? null
     : null
@@ -2586,6 +2677,55 @@ const buildBareModelPickerOptions = (model: BareModel): Array<ModelPickerOption>
         supportsTools: true,
         supportsReasoning: true,
         searchTokens: ["subq", "savant", "4m", "byok", "openai-compatible"]
+      }
+    }
+    if (isFireworksModel(m.id)) {
+      const reachable = Boolean(fw?.reachable ?? m.ready)
+      const configured = Boolean(fw?.hasApiKey || fw?.configured)
+      const statusBadge = reachable
+        ? "Connected · 1,200+ tok/s"
+        : configured
+          ? fw?.error
+            ? "Auth error"
+            : "Checking"
+          : "Add API key"
+      const statusTone: ModelPickerOption["statusTone"] = reachable
+        ? "success"
+        : configured
+          ? "warning"
+          : "info"
+      const detailParts = ["DeepSeek V4.1 Flash Ultra-fast"]
+      if (configured) detailParts.push("Fireworks API · BYOK")
+      else detailParts.push("Add Fireworks API key in Settings")
+      return {
+        id: m.id,
+        name: m.name,
+        providerId: "fireworks",
+        providerName: "Fireworks AI",
+        contextLimit: m.contextLimit ?? fw?.maxCtx ?? 1_048_576,
+        outputLimit: m.outputLimit ?? 16_000,
+        local: false,
+        ready: reachable,
+        supported: true,
+        costBadge: "BYOK",
+        statusBadge,
+        statusTone,
+        detailNote: detailParts.join(" · "),
+        supportsImages: true,
+        supportsTools: true,
+        supportsReasoning: true,
+        searchTokens: [
+          "fireworks",
+          "deepseek",
+          "v4.1",
+          "v4p1",
+          "flash",
+          "1017",
+          "ultrafast",
+          "ultra-fast",
+          "byok",
+          "fast"
+        ]
       }
     }
     if (isPsionicErgoModel(m.id)) {
@@ -2868,6 +3008,22 @@ export const BareMsg = UiSchema.TaggedEnum({
     clearDraft: Schema.optional(Schema.Boolean)
   },
   RequestedOpenSubqSettings: {},
+  FireworksStatusReceived: {
+    status: BareFireworksEndpointStatus,
+    models: Schema.optional(Schema.Array(BareModelOption))
+  },
+  FireworksApiKeyDraftChanged: { value: Schema.String },
+  FireworksClickedSaveAndTest: {},
+  FireworksClickedTest: {},
+  FireworksClickedClearApiKey: {},
+  FireworksActionSettled: {
+    ok: Schema.Boolean,
+    status: Schema.NullOr(BareFireworksEndpointStatus),
+    models: Schema.optional(Schema.Array(BareModelOption)),
+    clearDraft: Schema.optional(Schema.Boolean),
+    error: Schema.NullOr(Schema.String)
+  },
+  RequestedOpenFireworksSettings: {},
   RequestedLogout: {},
   InsertedMentionText: { text: Schema.String },
 
@@ -3291,6 +3447,28 @@ const probeErgoEndpointCmd = Command.make("openagents/ProbeErgoEndpoint", {}, ()
   })
 )
 
+const parseBareModelOptionsArray = (raw: unknown): Array<BareModelOption> => {
+  const rawModels = Array.isArray(raw) ? raw : []
+  const models: Array<BareModelOption> = []
+  for (const item of rawModels) {
+    if (typeof item === "object" && item !== null && !Array.isArray(item)) {
+      const m = item as Record<string, unknown>
+      const id = asString(m["id"]).trim()
+      if (id.length > 0) {
+        models.push({
+          id,
+          name: asString(m["name"], id),
+          ...(typeof m["contextLimit"] === "number" ? { contextLimit: m["contextLimit"] } : {}),
+          ...(typeof m["outputLimit"] === "number" ? { outputLimit: m["outputLimit"] } : {}),
+          ...(typeof m["local"] === "boolean" ? { local: m["local"] } : {}),
+          ...(typeof m["ready"] === "boolean" ? { ready: m["ready"] } : {})
+        })
+      }
+    }
+  }
+  return models
+}
+
 const saveSubqConfigCmd = Command.make(
   "openagents/SaveSubqConfig",
   {
@@ -3313,24 +3491,7 @@ const saveSubqConfigCmd = Command.make(
           apiKey
         })
         const status = parseSubqEndpointStatus(res?.["subqStatus"])
-        const rawModels = Array.isArray(res?.["models"]) ? res["models"] : []
-        const models: Array<BareModelOption> = []
-        for (const item of rawModels) {
-          if (typeof item === "object" && item !== null && !Array.isArray(item)) {
-            const m = item as Record<string, unknown>
-            const id = asString(m["id"]).trim()
-            if (id.length > 0) {
-              models.push({
-                id,
-                name: asString(m["name"], id),
-                ...(typeof m["contextLimit"] === "number" ? { contextLimit: m["contextLimit"] } : {}),
-                ...(typeof m["outputLimit"] === "number" ? { outputLimit: m["outputLimit"] } : {}),
-                ...(typeof m["local"] === "boolean" ? { local: m["local"] } : {}),
-                ...(typeof m["ready"] === "boolean" ? { ready: m["ready"] } : {})
-              })
-            }
-          }
-        }
+        const models = parseBareModelOptionsArray(res?.["models"])
         return BareMsg.SubqActionSettled({
           ok: res?.["ok"] !== false,
           status,
@@ -3368,6 +3529,107 @@ const probeSubqEndpointCmd = Command.make("openagents/ProbeSubqEndpoint", {}, ()
       })
     } catch (err) {
       return BareMsg.SubqActionSettled({
+        ok: false,
+        status: null,
+        error: err instanceof Error ? err.message : String(err)
+      })
+    }
+  })
+)
+
+const saveFireworksApiKeyCmd = Command.make(
+  "openagents/SaveFireworksApiKey",
+  {
+    args: {
+      apiKey: Schema.String
+    }
+  },
+  ({ apiKey }) =>
+    Effect.promise<BareMsg>(async () => {
+      const bridge = getBareIdeBridge()
+      if (!bridge?.invokeIde) {
+        return BareMsg.FireworksActionSettled({
+          ok: false,
+          status: null,
+          error: "Electron desktop bridge is not available."
+        })
+      }
+      try {
+        const res = await bridge.invokeIde<Record<string, unknown>>("fireworksSetApiKey", {
+          apiKey
+        })
+        const status = parseFireworksEndpointStatus(res?.["fireworksStatus"])
+        const models = parseBareModelOptionsArray(res?.["models"])
+        return BareMsg.FireworksActionSettled({
+          ok: res?.["ok"] !== false,
+          status,
+          ...(models.length > 0 ? { models } : {}),
+          clearDraft: Boolean(status?.hasApiKey),
+          error: status?.error ?? null
+        })
+      } catch (err) {
+        return BareMsg.FireworksActionSettled({
+          ok: false,
+          status: null,
+          error: err instanceof Error ? err.message : String(err)
+        })
+      }
+    })
+)
+
+const clearFireworksApiKeyCmd = Command.make("openagents/ClearFireworksApiKey", {}, () =>
+  Effect.promise<BareMsg>(async () => {
+    const bridge = getBareIdeBridge()
+    if (!bridge?.invokeIde) {
+      return BareMsg.FireworksActionSettled({
+        ok: false,
+        status: null,
+        error: "Electron desktop bridge is not available."
+      })
+    }
+    try {
+      const res = await bridge.invokeIde<Record<string, unknown>>("fireworksClearApiKey")
+      const status = parseFireworksEndpointStatus(res?.["fireworksStatus"])
+      const models = parseBareModelOptionsArray(res?.["models"])
+      return BareMsg.FireworksActionSettled({
+        ok: res?.["ok"] !== false,
+        status,
+        ...(models.length > 0 ? { models } : {}),
+        clearDraft: true,
+        error: status?.error ?? null
+      })
+    } catch (err) {
+      return BareMsg.FireworksActionSettled({
+        ok: false,
+        status: null,
+        error: err instanceof Error ? err.message : String(err)
+      })
+    }
+  })
+)
+
+const probeFireworksEndpointCmd = Command.make("openagents/ProbeFireworksEndpoint", {}, () =>
+  Effect.promise<BareMsg>(async () => {
+    const bridge = getBareIdeBridge()
+    if (!bridge?.invokeIde) {
+      return BareMsg.FireworksActionSettled({
+        ok: false,
+        status: null,
+        error: "Electron desktop bridge is not available."
+      })
+    }
+    try {
+      const res = await bridge.invokeIde<Record<string, unknown>>("fireworksGetStatus")
+      const status = parseFireworksEndpointStatus(res?.["fireworksStatus"])
+      const models = parseBareModelOptionsArray(res?.["models"])
+      return BareMsg.FireworksActionSettled({
+        ok: res?.["ok"] !== false,
+        status,
+        ...(models.length > 0 ? { models } : {}),
+        error: status?.error ?? null
+      })
+    } catch (err) {
+      return BareMsg.FireworksActionSettled({
         ok: false,
         status: null,
         error: err instanceof Error ? err.message : String(err)
@@ -5185,7 +5447,27 @@ const bareLocalModelSubscription = Subscription.make(
             if (ev["kind"] === "ergo_status") {
               const parsedErgo = parseErgoEndpointStatus(ev["ergoStatus"])
               if (parsedErgo) {
-                Queue.offerUnsafe(queue, BareMsg.ErgoStatusReceived({ status: parsedErgo }))
+                const parsedModels = parseBareModelOptionsArray(ev["models"])
+                Queue.offerUnsafe(
+                  queue,
+                  BareMsg.ErgoStatusReceived({
+                    status: parsedErgo,
+                    ...(parsedModels.length > 0 ? { models: parsedModels } : {})
+                  })
+                )
+              }
+            }
+            if (ev["kind"] === "fireworks_status") {
+              const parsedFw = parseFireworksEndpointStatus(ev["fireworksStatus"])
+              if (parsedFw) {
+                const parsedModels = parseBareModelOptionsArray(ev["models"])
+                Queue.offerUnsafe(
+                  queue,
+                  BareMsg.FireworksStatusReceived({
+                    status: parsedFw,
+                    ...(parsedModels.length > 0 ? { models: parsedModels } : {})
+                  })
+                )
               }
             }
             if (ev["kind"] === "subq_status") {
@@ -5225,6 +5507,10 @@ const bareLocalModelSubscription = Subscription.make(
               const parsedSubq = parseSubqEndpointStatus(ideRes?.["subqStatus"])
               if (parsedSubq) {
                 Queue.offerUnsafe(queue, BareMsg.SubqStatusReceived({ status: parsedSubq }))
+              }
+              const parsedFw = parseFireworksEndpointStatus(ideRes?.["fireworksStatus"])
+              if (parsedFw) {
+                Queue.offerUnsafe(queue, BareMsg.FireworksStatusReceived({ status: parsedFw }))
               }
             } catch {
               // Ignore probe errors; live events or manual settings refresh will populate state.
@@ -5409,6 +5695,10 @@ export const BareModel = Schema.Struct({
   subqApiKeyDraft: Schema.String,
   subqActionBusy: Schema.Boolean,
   subqError: Schema.NullOr(Schema.String),
+  fireworksStatus: Schema.NullOr(BareFireworksEndpointStatus),
+  fireworksApiKeyDraft: Schema.String,
+  fireworksActionBusy: Schema.Boolean,
+  fireworksError: Schema.NullOr(Schema.String),
   draft: Schema.String,
   attachments: Schema.Array(ImageAttachment),
   processingImages: Schema.Boolean,
@@ -9417,21 +9707,25 @@ const renderBareSettingsPane = (
   const activeModelIsLocal = isLocalPsionicModel(model.selectedModel)
   const activeModelIsErgo = isPsionicErgoModel(model.selectedModel)
   const activeModelIsSubq = isSubqModel(model.selectedModel)
+  const activeModelIsFireworks = isFireworksModel(model.selectedModel)
   const activeModelIsPsionic = activeModelIsLocal || activeModelIsErgo
-  const activeModelBypassesCloudCredits = activeModelIsPsionic || activeModelIsSubq
+  const activeModelBypassesCloudCredits =
+    activeModelIsPsionic || activeModelIsSubq || activeModelIsFireworks
   const showLocalModelsCard = isElectronLocalModelHost() && model.localModel !== null
   const showErgoServerCard = isElectronLocalModelHost()
   const showSubqCard = isElectronLocalModelHost()
+  const showFireworksCard = isElectronLocalModelHost()
   const credits = model.credits
+  const byokOrLocalBadge = activeModelIsSubq
+    ? "BYOK (SubQ)"
+    : activeModelIsFireworks
+      ? "BYOK (Fireworks)"
+      : `$0.00 (${activeModelIsErgo ? "Ergo" : "Local"})`
   const balanceText =
     activeModelBypassesCloudCredits || isLocalOnly
       ? !isLocalOnly && credits.loaded && credits.balanceUsdMicros > 0
-        ? `${formatUsdCredits(credits.balanceUsdMicros)} · ${activeModelIsSubq ? "BYOK (SubQ)" : `$0.00 (${activeModelIsErgo ? "Ergo" : "Local"})`}`
-        : activeModelIsSubq
-          ? "BYOK (SubQ)"
-          : activeModelIsErgo
-            ? "$0.00 (Ergo)"
-            : "$0.00 (Local)"
+        ? `${formatUsdCredits(credits.balanceUsdMicros)} · ${byokOrLocalBadge}`
+        : byokOrLocalBadge
       : credits.loaded
         ? formatUsdCredits(credits.balanceUsdMicros)
         : "—"
@@ -9449,6 +9743,8 @@ const renderBareSettingsPane = (
   const creditsDescription =
     activeModelIsSubq
       ? "SubQ Savant uses your own SubQ API key directly (https://api.subq.ai/v1) and does not consume OpenAgents cloud credits."
+      : activeModelIsFireworks
+        ? "DeepSeek V4.1 Flash Ultra-fast runs directly via your Fireworks AI API key at $0.00 OpenAgents cloud credit cost."
       : activeModelIsErgo
         ? "Amazon Ergo 1.1T runs on your configured Psionic GPU/TPU server at $0.00 OpenAgents cloud credit cost."
         : activeModelIsLocal || isLocalOnly
@@ -9599,6 +9895,125 @@ const renderBareSettingsPane = (
           // 3b. Local Models (Psionic) — strictly Electron-only
           showLocalModelsCard && model.localModel !== null
             ? renderLocalModelsSettingsCard(h, model, model.localModel)
+            : null,
+
+          // 3b-i. Fireworks AI (DeepSeek V4.1 Flash Ultra-fast) — Electron-only
+          showFireworksCard
+            ? (() => {
+                const fw = model.fireworksStatus
+                const statusBadge: {
+                  readonly label: string
+                  readonly color: "secondary" | "success" | "warning" | "danger" | "info"
+                } = model.fireworksActionBusy
+                  ? { label: "Checking…", color: "info" }
+                  : fw?.reachable
+                    ? { label: "Connected", color: "success" }
+                    : fw?.hasApiKey
+                      ? { label: fw.error ? "Auth Error" : "Saved", color: "warning" }
+                      : { label: "Not configured", color: "secondary" }
+                const connectedMetaParts: Array<string> = []
+                if (fw?.reachable) {
+                  connectedMetaParts.push(fw.wireModel)
+                  if (fw.maxCtx) {
+                    const mCtx = fw.maxCtx / 1_048_576
+                    connectedMetaParts.push(
+                      mCtx >= 1 ? `${Number.isInteger(mCtx) ? mCtx : mCtx.toFixed(1)}M ctx` : `${Math.round(fw.maxCtx / 1024)}K ctx`
+                    )
+                  }
+                  if (fw.latencyMs !== null) connectedMetaParts.push(`${fw.latencyMs}ms`)
+                  if (fw.keySource === "env") connectedMetaParts.push("via FIREWORKS_API_KEY")
+                  else if (fw.keySource === "opencode_auth") connectedMetaParts.push("via OpenCode auth")
+                }
+                const errLine = model.fireworksError ?? fw?.error ?? null
+                return h.section
+                  .key("bare-settings-fireworks")
+                  .class("oa-bare-local-card")
+                  .attrs({ "data-testid": "bare-settings-fireworks" })
+                  .children(
+                    h.div.class("oa-bare-local-header").children(
+                      h.div.class("flex flex-col gap-0.5 min-w-0").children(
+                        h.div.class("flex items-center gap-2").children(
+                          h.h3
+                            .class("text-sm font-semibold text-primary")
+                            .children("Fireworks AI (DeepSeek V4.1 Flash Ultra-fast)"),
+                          Badge(h, {
+                            color: statusBadge.color,
+                            variant: "soft",
+                            size: "sm",
+                            pill: true,
+                            attrs: { "data-testid": "bare-fireworks-status-badge" },
+                            children: statusBadge.label
+                          })
+                        ),
+                        h.p
+                          .class("text-xs text-secondary")
+                          .children(
+                            "Stream DeepSeek V4.1 Flash 1017 Ultra-fast (1,200+ tok/s · 1M ctx) directly through Fireworks AI using your API key."
+                          )
+                      )
+                    ),
+                    h.div.class("flex flex-col gap-2 pt-1").children(
+                      h.div.class("flex items-center gap-2").children(
+                        h.div.class("flex-1 min-w-0").children(
+                          Input(h, {
+                            value: model.fireworksApiKeyDraft,
+                            placeholder: fw?.hasApiKey
+                              ? "API key saved — paste a new key to replace"
+                              : "fw_...",
+                            type: "password",
+                            size: "sm",
+                            variant: "outline",
+                            ariaLabel: "Fireworks AI API key",
+                            testId: "bare-fireworks-key-input",
+                            onInput: (value) => BareMsg.FireworksApiKeyDraftChanged({ value })
+                          })
+                        ),
+                        Button(h, {
+                          color: "primary",
+                          variant: "solid",
+                          size: "sm",
+                          disabled:
+                            model.fireworksActionBusy || model.fireworksApiKeyDraft.trim().length === 0,
+                          attrs: { "data-testid": "bare-fireworks-save-btn" },
+                          onClick: BareMsg.FireworksClickedSaveAndTest(),
+                          children: model.fireworksActionBusy ? "Testing…" : "Save & Test"
+                        }),
+                        Button(h, {
+                          color: "secondary",
+                          variant: "outline",
+                          size: "sm",
+                          disabled: model.fireworksActionBusy || !fw?.hasApiKey,
+                          attrs: { "data-testid": "bare-fireworks-test-btn" },
+                          onClick: BareMsg.FireworksClickedTest(),
+                          children: "Test"
+                        }),
+                        fw?.keySource === "desktop_secret"
+                          ? Button(h, {
+                              color: "secondary",
+                              variant: "ghost",
+                              size: "sm",
+                              disabled: model.fireworksActionBusy,
+                              attrs: { "data-testid": "bare-fireworks-clear-btn" },
+                              onClick: BareMsg.FireworksClickedClearApiKey(),
+                              children: "Clear"
+                            })
+                          : null
+                      ),
+                      connectedMetaParts.length > 0
+                        ? h.div
+                            .class("text-xs text-secondary")
+                            .attrs({ "data-testid": "bare-fireworks-meta" })
+                            .children(`Ready: ${connectedMetaParts.join(" · ")}`)
+                        : null,
+                      errLine
+                        ? h.div
+                            .class("text-xs text-danger")
+                            .attrs({ "data-testid": "bare-fireworks-error" })
+                            .children(errLine)
+                        : null
+                    )
+                  )
+              })()
             : null,
 
           // 3b-ii. Amazon Ergo 1.1T (Psionic GPU/TPU Server) — Electron-only
@@ -11027,6 +11442,10 @@ export const BareApp = Html.component({
       subqApiKeyDraft: "",
       subqActionBusy: false,
       subqError: null,
+      fireworksStatus: null,
+      fireworksApiKeyDraft: "",
+      fireworksActionBusy: false,
+      fireworksError: null,
       draft: "",
       attachments: [],
       processingImages: false,
@@ -12605,6 +13024,7 @@ export const BareApp = Html.component({
       const selectingLocal = isLocalPsionicModel(next)
       const selectingErgo = isPsionicErgoModel(next)
       const selectingSubq = isSubqModel(next)
+      const selectingFireworks = isFireworksModel(next)
       const selectingPsionic = selectingLocal || selectingErgo
       const lm = $.model.localModel
       const activeVariant = lm
@@ -12642,6 +13062,9 @@ export const BareApp = Html.component({
       }
       if (selectingSubq && isElectronLocalModelHost() && !$.model.subqActionBusy) {
         return tr.run(probeSubqEndpointCmd.make())
+      }
+      if (selectingFireworks && isElectronLocalModelHost() && !$.model.fireworksActionBusy) {
+        return tr.run(probeFireworksEndpointCmd.make())
       }
       return tr
     },
@@ -12726,7 +13149,8 @@ export const BareApp = Html.component({
                 msg.models,
                 $.model.localModel,
                 $.model.ergoStatus,
-                $.model.subqStatus
+                $.model.subqStatus,
+                $.model.fireworksStatus
               )
             }
           : {})
@@ -12742,7 +13166,8 @@ export const BareApp = Html.component({
           models && models.length > 0 ? models : $.model.availableModels,
           $.model.localModel,
           status,
-          $.model.subqStatus
+          $.model.subqStatus,
+          $.model.fireworksStatus
         )
       }),
 
@@ -12791,7 +13216,8 @@ export const BareApp = Html.component({
                 models && models.length > 0 ? models : $.model.availableModels,
                 $.model.localModel,
                 status,
-                $.model.subqStatus
+                $.model.subqStatus,
+                $.model.fireworksStatus
               )
             }
           : {})
@@ -12820,7 +13246,8 @@ export const BareApp = Html.component({
           models && models.length > 0 ? models : $.model.availableModels,
           $.model.localModel,
           $.model.ergoStatus,
-          status
+          status,
+          $.model.fireworksStatus
         )
       }),
 
@@ -12863,7 +13290,8 @@ export const BareApp = Html.component({
                 models && models.length > 0 ? models : $.model.availableModels,
                 $.model.localModel,
                 $.model.ergoStatus,
-                status
+                status,
+                $.model.fireworksStatus
               )
             }
           : {})
@@ -12873,6 +13301,80 @@ export const BareApp = Html.component({
       if (typeof document !== "undefined") {
         queueMicrotask(() => {
           const el = document.querySelector<HTMLElement>('[data-testid="bare-settings-subq"]')
+          if (el && typeof el.scrollIntoView === "function") {
+            el.scrollIntoView({ behavior: "smooth", block: "nearest" })
+          }
+        })
+      }
+      return $.evolve({
+        settingsOpen: true,
+        modelPickerOpen: false
+      })
+    },
+
+    FireworksStatusReceived: ($, { status, models }) =>
+      $.evolve({
+        fireworksStatus: status,
+        fireworksError: status.error,
+        availableModels: syncAvailableModelsWithLocalSnapshot(
+          models && models.length > 0 ? models : $.model.availableModels,
+          $.model.localModel,
+          $.model.ergoStatus,
+          $.model.subqStatus,
+          status
+        )
+      }),
+
+    FireworksApiKeyDraftChanged: ($, { value }) =>
+      $.evolve({
+        fireworksApiKeyDraft: value,
+        fireworksError: null
+      }),
+
+    FireworksClickedSaveAndTest: ($) => {
+      const apiKey = $.model.fireworksApiKeyDraft.trim()
+      if (apiKey.length === 0) return $.model
+      return $.evolve({
+        fireworksActionBusy: true,
+        fireworksError: null
+      }).run(saveFireworksApiKeyCmd.make({ apiKey }))
+    },
+
+    FireworksClickedTest: ($) =>
+      $.evolve({
+        fireworksActionBusy: true,
+        fireworksError: null
+      }).run(probeFireworksEndpointCmd.make()),
+
+    FireworksClickedClearApiKey: ($) =>
+      $.evolve({
+        fireworksActionBusy: true,
+        fireworksError: null
+      }).run(clearFireworksApiKeyCmd.make()),
+
+    FireworksActionSettled: ($, { status, models, clearDraft, error }) =>
+      $.evolve({
+        fireworksActionBusy: false,
+        fireworksError: error,
+        ...(clearDraft ? { fireworksApiKeyDraft: "" } : {}),
+        ...(status !== null
+          ? {
+              fireworksStatus: status,
+              availableModels: syncAvailableModelsWithLocalSnapshot(
+                models && models.length > 0 ? models : $.model.availableModels,
+                $.model.localModel,
+                $.model.ergoStatus,
+                $.model.subqStatus,
+                status
+              )
+            }
+          : {})
+      }),
+
+    RequestedOpenFireworksSettings: ($) => {
+      if (typeof document !== "undefined") {
+        queueMicrotask(() => {
+          const el = document.querySelector<HTMLElement>('[data-testid="bare-settings-fireworks"]')
           if (el && typeof el.scrollIntoView === "function") {
             el.scrollIntoView({ behavior: "smooth", block: "nearest" })
           }
@@ -14335,7 +14837,8 @@ export const BareApp = Html.component({
           $.model.availableModels,
           snapshot,
           $.model.ergoStatus,
-          $.model.subqStatus
+          $.model.subqStatus,
+          $.model.fireworksStatus
         ),
         ...(activeVar?.installed ? { localModelHighlight: false } : {})
       })
@@ -14355,7 +14858,8 @@ export const BareApp = Html.component({
                 $.model.availableModels,
                 snapshot,
                 $.model.ergoStatus,
-                $.model.subqStatus
+                $.model.subqStatus,
+                $.model.fireworksStatus
               )
             }
           : {}),
@@ -14621,8 +15125,10 @@ export const BareApp = Html.component({
     const activeModelIsLocal = isLocalPsionicModel(model.selectedModel)
     const activeModelIsErgo = isPsionicErgoModel(model.selectedModel)
     const activeModelIsSubq = isSubqModel(model.selectedModel)
+    const activeModelIsFireworks = isFireworksModel(model.selectedModel)
     const activeModelIsPsionic = activeModelIsLocal || activeModelIsErgo
-    const activeModelBypassesCloudCredits = activeModelIsPsionic || activeModelIsSubq
+    const activeModelBypassesCloudCredits =
+      activeModelIsPsionic || activeModelIsSubq || activeModelIsFireworks
     const shouldShowClaimGate =
       !isLocalOnly &&
       (model.creditsClaimModalOpen ||
@@ -14643,21 +15149,25 @@ export const BareApp = Html.component({
     const accountEmail = isLocalOnly
       ? activeModelIsSubq
         ? "SubQ Savant · 4M Context (BYOK)"
-        : activeModelIsErgo
-          ? "Psionic · Amazon Ergo 1.1T ($0.00)"
-          : "Offline · Inkling 2 Mini ($0.00)"
+        : activeModelIsFireworks
+          ? "Fireworks AI · DeepSeek V4.1 Flash Ultra-fast"
+          : activeModelIsErgo
+            ? "Psionic · Amazon Ergo 1.1T ($0.00)"
+            : "Offline · Inkling 2 Mini ($0.00)"
       : model.authEmail.trim() || null
     const accountInitials = isLocalOnly ? "LO" : getBareAccountInitials(accountLabel)
     const sidebarCreditsBadge =
       activeModelIsSubq
         ? "BYOK (SubQ)"
-        : activeModelIsErgo
-          ? "$0.00 (Ergo)"
-          : activeModelIsLocal || isLocalOnly
-            ? "$0.00 (Local)"
-            : model.credits.loaded
-              ? formatUsdCredits(model.credits.balanceUsdMicros)
-              : null
+        : activeModelIsFireworks
+          ? "BYOK (Fireworks)"
+          : activeModelIsErgo
+            ? "$0.00 (Ergo)"
+            : activeModelIsLocal || isLocalOnly
+              ? "$0.00 (Local)"
+              : model.credits.loaded
+                ? formatUsdCredits(model.credits.balanceUsdMicros)
+                : null
 
     const hasMessages = model.messages.length > 0
     const isLoadingConv = model.loadingConversationId.length > 0
@@ -15623,6 +16133,55 @@ export const BareApp = Html.component({
                             })
                           )
                         )
+                    }
+                    if (activeModelIsFireworks && isElectronLocalModelHost()) {
+                      const fw = model.fireworksStatus
+                      const readyOrPending = Boolean(
+                        fw?.reachable || (fw?.hasApiKey && fw.checkedAtMs === 0)
+                      )
+                      if (!readyOrPending && !model.fireworksActionBusy) {
+                        const titleText =
+                          fw && fw.hasApiKey
+                            ? `Fireworks AI authentication failed${fw.error ? ` (${fw.error})` : ""}.`
+                            : "Add your Fireworks AI API key in Settings to chat with DeepSeek V4.1 Flash Ultra-fast."
+                        return h.div
+                          .key("bare-fireworks-setup-banner")
+                          .class("oa-bare-local-composer-banner")
+                          .attrs({
+                            role: "status",
+                            "data-testid": "bare-fireworks-setup-banner"
+                          })
+                          .children(
+                            h.div.class("oa-bare-local-composer-banner-copy").children(
+                              h.div.class("oa-bare-local-composer-banner-title").children(
+                                Icon(h, { name: "sparkles", size: 13 }),
+                                h.span(titleText)
+                              )
+                            ),
+                            h.div.class("oa-bare-local-composer-banner-actions").children(
+                              Button(h, {
+                                color: "primary",
+                                variant: "solid",
+                                size: "xs",
+                                attrs: { "data-testid": "bare-fireworks-configure-btn" },
+                                onClick: BareMsg.RequestedOpenFireworksSettings(),
+                                children: fw?.hasApiKey ? "Settings" : "Add API Key"
+                              }),
+                              fw?.hasApiKey
+                                ? Button(h, {
+                                    color: "secondary",
+                                    variant: "outline",
+                                    size: "xs",
+                                    disabled: model.fireworksActionBusy,
+                                    attrs: { "data-testid": "bare-fireworks-retry-btn" },
+                                    onClick: BareMsg.FireworksClickedTest(),
+                                    children: model.fireworksActionBusy ? "Checking…" : "Retry"
+                                  })
+                                : null
+                            )
+                          )
+                      }
+                      return null
                     }
                     if (activeModelIsErgo && isElectronLocalModelHost()) {
                       const es = model.ergoStatus
