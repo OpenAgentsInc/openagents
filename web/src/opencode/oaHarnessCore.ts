@@ -59,7 +59,7 @@ export interface OaWorkerHarnessConfig {
   readonly multiRepoDiscovery: boolean
   /** Capture a one-time cache-stable git snapshot at session start (default: true). */
   readonly gitSnapshot: boolean
-  /** Capture a one-time cache-stable structural landmark map (`<= 1.5 KiB`) via Merkle+SimHash workspace index (#14258, default: true). */
+  /** Inject one-time structural landmark map (`<= 1.5 KiB`) into session-start system prompt (opt-in via `OA_WORKSPACE_INDEX=1`; on-demand `openagents.workspace_map` dynamic tool is available at zero per-turn token cost, #14258, default: false). */
   readonly workspaceIndex: boolean
   /** Effective context window for working-set restoration budget scaling (default: 200_000). */
   readonly contextWindowTokens: number
@@ -67,6 +67,16 @@ export interface OaWorkerHarnessConfig {
   readonly maxTurnSteps: number
   /** Partition cloud tools into lean Tier 1 static core (`<= 5,500` tok) + lazy `get_dynamic_tools` / `call_dynamic_tool` (#14252, default: true). */
   readonly dynamicTools: boolean
+  /** Freeze session-start `event.system` prefix and emit mid-session memory/pinned/timezone/catalog updates as `<context_delta>` tail blocks (#14250, default: true). */
+  readonly prefixFreeze: boolean
+  /** Expose static `ack_notification` tool for quiet autonomous `<background-result>` wakeup turns (#14251, default: true). */
+  readonly ackNotification: boolean
+  /** Spill oversized tool outputs (`> thresholdChars`) to session files (`tool-outputs/<callId>.txt`) instead of dropping the middle inline (#14255, default: true). */
+  readonly diskToolSpill: boolean
+  /** Mount quota-enforced persistent session & personal file stores (#14256, default: true). */
+  readonly persistentStores: boolean
+  /** Expose SQLite FTS5 `search_conversations` tool across local & cloud sessions (#14256, default: true). */
+  readonly conversationSearch: boolean
 }
 
 export type PromptPrefixInvalidationCause =
@@ -195,10 +205,15 @@ export const resolveOaWorkerHarnessConfig = (
     tccGuard: override?.tccGuard ?? envBool(env, "OA_TCC_GUARD", true),
     multiRepoDiscovery: override?.multiRepoDiscovery ?? true,
     gitSnapshot: override?.gitSnapshot ?? true,
-    workspaceIndex: override?.workspaceIndex ?? envBool(env, "OA_WORKSPACE_INDEX", true),
+    workspaceIndex: override?.workspaceIndex ?? envBool(env, "OA_WORKSPACE_INDEX", false),
     contextWindowTokens: override?.contextWindowTokens ?? DEFAULT_NEON_CONTEXT_TOKENS,
     maxTurnSteps: override?.maxTurnSteps ?? envInt(env, "OA_HARNESS_MAX_TURN_STEPS", TURN_STEP_HARD_CAP),
-    dynamicTools: override?.dynamicTools ?? envBool(env, "OA_DYNAMIC_TOOLS", true)
+    dynamicTools: override?.dynamicTools ?? envBool(env, "OA_DYNAMIC_TOOLS", true),
+    prefixFreeze: override?.prefixFreeze ?? envBool(env, "OA_PREFIX_FREEZE", true),
+    ackNotification: override?.ackNotification ?? envBool(env, "OA_ACK_NOTIFICATION", true),
+    diskToolSpill: override?.diskToolSpill ?? envBool(env, "OA_DISK_TOOL_SPILL", true),
+    persistentStores: override?.persistentStores ?? envBool(env, "OA_PERSISTENT_STORES", true),
+    conversationSearch: override?.conversationSearch ?? envBool(env, "OA_CONVERSATION_SEARCH", true)
   }
 }
 
@@ -237,10 +252,11 @@ export const resolveHarnessModelIdentity = (providerID: string): string =>
 
 export const resolveToolSpillBudget = (
   providerID: string,
-  contextWindowTokens: number
+  contextWindowTokens: number,
+  diskBacked = false
 ): ToolSpillBudget => {
   if (providerID !== "psionic") {
-    return { thresholdChars: 40_000, targetChars: 36_000 }
+    return { thresholdChars: 40_000, targetChars: diskBacked ? 12_000 : 36_000 }
   }
   if (contextWindowTokens <= 8_192) {
     return { thresholdChars: 2_500, targetChars: 1_800 }
@@ -653,6 +669,7 @@ export const buildHillclimbedCodingSystemPrompt = (opts: {
   readonly platform?: string | undefined
   readonly modelIdentity?: string | undefined
   readonly memoryToolsEnabled?: boolean | undefined
+  readonly ackNotificationEnabled?: boolean | undefined
   readonly dynamicCatalogSection?: string | undefined
   readonly cloudSandbox?: boolean | undefined
   readonly multiRepoSection?: string | undefined
@@ -709,7 +726,11 @@ export const buildHillclimbedCodingSystemPrompt = (opts: {
             "- Persistent verified memory: use `memory_remember` (with short key and `user`/`project`/`session` scope), `memory_revise` (with reason `correction`|`update`|`resolve`), `memory_forget`, and `memory_search` for durable facts across sessions; never store API keys, tokens, or private keys."
           ]
         : []),
-      "- Background wakeups: when woken autonomously by a `<background-result>` notification that completed cleanly and requires no user-facing report or follow-up tool calls, call `ack_notification` alone to conclude quietly; never call `ack_notification` on user-initiated turns or unhandled background failures.",
+      ...(opts.ackNotificationEnabled !== false
+        ? [
+            "- Background wakeups: when woken autonomously by a `<background-result>` notification that completed cleanly and requires no user-facing report or follow-up tool calls, call `ack_notification` alone to conclude quietly; never call `ack_notification` on user-initiated turns or unhandled background failures."
+          ]
+        : []),
       "- Never display third-party or retired product branding; refer to the workspace as OpenAgents.",
       "- Report outcomes faithfully based on observed tool output, using concise, well-structured Markdown."
     ].join("\n")
@@ -2144,19 +2165,25 @@ export const buildMemTraceReport = (
   const lines: Array<string> = [
     "[MemTrace Live State-Consistency Report — validated against current workspace]"
   ]
+  const staleLines: Array<string> = []
+  const editedLines: Array<string> = []
+  const alignedLines: Array<string> = []
   let driftCount = 0
   for (const tf of trackedFiles) {
     const cur = hashFileOnDisk(tf.absPath)
     const drifted = cur.exists !== tf.existsAtLastTouch || (cur.exists && cur.hash !== tf.diskHash)
     if (drifted) {
       driftCount++
-      lines.push(`- FILE STALE / MODIFIED ON DISK (MUST RE-READ before trusting old values): ${tf.relPath}`)
+      staleLines.push(
+        `- FILE STALE / MODIFIED ON DISK (MUST RE-READ before trusting old values): ${tf.relPath}`
+      )
     } else if (tf.edited) {
-      lines.push(`- FILE EDITED & ALIGNED ON DISK (DONE — do not redo): ${tf.relPath}`)
+      editedLines.push(`- FILE EDITED & ALIGNED ON DISK (DONE — do not redo): ${tf.relPath}`)
     } else {
-      lines.push(`- FILE ALIGNED (unchanged since read): ${tf.relPath}`)
+      alignedLines.push(`- FILE ALIGNED (unchanged since read): ${tf.relPath}`)
     }
   }
+  lines.push(...staleLines, ...editedLines, ...alignedLines)
   const liveRepoHash = computeTrackedRepoHash(trackedFiles)
   for (const tc of trackedCmds.slice(-10)) {
     if (isExternalOrReadOnlyShellCommand(tc.command)) {

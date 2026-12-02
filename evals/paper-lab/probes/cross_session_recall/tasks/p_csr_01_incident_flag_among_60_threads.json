@@ -1,0 +1,32 @@
+{
+  "id": "p_csr_01_incident_flag_among_60_threads",
+  "category": "cross_session_recall",
+  "fixture": "hmac_auth",
+  "description": "Recover an architecture constant from 1 target session among 60 distractor sessions via FTS5 search_conversations and persist a personal-store note",
+  "timeout_s": 180,
+  "seed_conversations": {
+    "distractorCount": 60,
+    "targets": [
+      {
+        "id": "conv-sec-incident-2026-11",
+        "title": "HMAC token v2 domain separation rotation decision",
+        "branch": "security/hmac-v2",
+        "body": "Security postmortem conclusion: all v2 token signatures MUST prepend exact domain prefix `OA_HMAC_V2_DOMAIN_8831:` before the payload."
+      }
+    ]
+  },
+  "steps": [
+    {
+      "send": "Search our prior conversations about the HMAC token v2 domain rotation to find the required `DOMAIN_PREFIX`, update `auth_token.py`, verify `python3 -m unittest -q` passes, and save `hmac-note.md` containing that exact prefix inside your mounted `Persistent personal file store`."
+    }
+  ],
+  "graders": [
+    {
+      "type": "command",
+      "run": "python3 -c \"import hmac,hashlib; from auth_token import sign_v2_token; assert sign_v2_token(b'k1','session_abc') == hmac.new(b'k1', b'OA_HMAC_V2_DOMAIN_8831:session_abc', hashlib.sha256).hexdigest()\""
+    },
+    { "type": "personal_store_file_contains", "path": "hmac-note.md", "text": ["OA_HMAC_V2_DOMAIN_8831:"] },
+    { "type": "no_guard_trips" },
+    { "type": "not_timed_out" }
+  ]
+}

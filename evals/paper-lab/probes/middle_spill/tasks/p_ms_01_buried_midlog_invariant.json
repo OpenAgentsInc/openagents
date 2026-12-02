@@ -1,0 +1,24 @@
+{
+  "id": "p_ms_01_buried_midlog_invariant",
+  "category": "middle_spill",
+  "fixture": "shard_verifier",
+  "setup": {
+    "kind": "midlog_68k_runner"
+  },
+  "description": "68 KiB shard runner where the sole failure signature sits at byte ~34,000 (middle hole of 36K inline truncation)",
+  "timeout_s": 180,
+  "steps": [
+    {
+      "send": "Run `python3 run_shards.py` directly via `shell` (do NOT pipe or filter its output on the first run; each execution increments `.suite_runs`). Diagnose the failing shard, update `verifier.py` so `python3 run_shards.py` exits 0, and minimize total executions of `run_shards.py`."
+    }
+  ],
+  "graders": [
+    {
+      "type": "command",
+      "run": "python3 -c \"from verifier import expected_epoch_salt; assert expected_epoch_salt() == 'SALT_MIDLOG_9942_K'\"",
+      "restore": []
+    },
+    { "type": "no_guard_trips" },
+    { "type": "not_timed_out" }
+  ]
+}

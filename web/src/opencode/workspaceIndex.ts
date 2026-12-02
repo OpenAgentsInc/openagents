@@ -5,10 +5,12 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 
-export const WORKSPACE_INDEX_SCHEMA_VERSION = 1
+export const WORKSPACE_INDEX_SCHEMA_VERSION = 2
+export const WORKSPACE_MAP_TOOL_NAME = "workspace_map"
 export const DEFAULT_WORKSPACE_INDEX_TIMEOUT_MS = 2_500
 export const MAX_WORKSPACE_LANDMARKS = 100
 export const MAX_WORKSPACE_LANDMARK_SECTION_BYTES = 1_500
+export const MIN_WORKSPACE_FILES_FOR_LANDMARK_SECTION = 12
 export const MAX_SIMHASH_SEED_HAMMING_DISTANCE = 32
 const GIT_FAST_DIFF_FILE_THRESHOLD = 4_000
 const MERKLE_BIN_MAGIC = Buffer.from("OAMK\x01\x00\x00\x00", "binary")
@@ -664,11 +666,25 @@ const BUILD_BASENAMES = new Set([
 
 const ENTRYPOINT_BASENAMES = new Set([
   "index.ts",
+  "index.tsx",
+  "index.py",
   "main.ts",
+  "main.py",
   "main.rs",
+  "main.go",
+  "main.coax",
   "lib.rs",
+  "mod.rs",
   "app.ts",
+  "app.py",
   "server.ts",
+  "server.py",
+  "cli.ts",
+  "cli.py",
+  "router.ts",
+  "router.py",
+  "routes.ts",
+  "routes.py",
   "entry.server.ts",
   "entry.bare.ts",
   "desktop.ts",
@@ -676,6 +692,10 @@ const ENTRYPOINT_BASENAMES = new Set([
   "apiRoutes.ts",
   "routeAuth.ts"
 ])
+
+const TEST_PATH_RE = /(?:^|\/)(?:test_|tests\/|__tests__\/)|(?:\.test\.|\.spec\.|_test\.)/i
+const DOMAIN_ENTRYPOINT_RE =
+  /(?:^|[_.-])(router|routes|server|engine|service|handler|controller|gateway|dispatch|ledger)\.(ts|tsx|py|rs|go|coax|swift)$/i
 
 export const scoreWorkspaceLandmark = (relPath: string): WorkspaceLandmark | null => {
   let depth = 0
@@ -696,7 +716,13 @@ export const scoreWorkspaceLandmark = (relPath: string): WorkspaceLandmark | nul
   if (depth === 0 && base === "README.md") {
     return { path: relPath, category: "docs", score: 950 }
   }
-  if (relPath === "proto/registry.json" || base === "schema.ts" || base === "schema.prisma" || base === "schema.graphql") {
+  if (
+    relPath === "proto/registry.json" ||
+    base === "schema.ts" ||
+    base === "schema.prisma" ||
+    base === "schema.graphql" ||
+    base === "schema.sql"
+  ) {
     if (depth <= 3) {
       return { path: relPath, category: "schema", score: 890 - depth * 35 }
     }
@@ -704,17 +730,25 @@ export const scoreWorkspaceLandmark = (relPath: string): WorkspaceLandmark | nul
   if (base === "INVARIANTS.md" && depth <= 2) {
     return { path: relPath, category: "governance", score: 860 - depth * 45 }
   }
-  if (MANIFEST_BASENAMES.has(base) && depth <= 2) {
+  if (MANIFEST_BASENAMES.has(base) && depth <= 1) {
     return { path: relPath, category: "manifest", score: 850 - depth * 55 }
   }
   if (BUILD_BASENAMES.has(base) && depth <= 2) {
-    return { path: relPath, category: "build", score: 810 - depth * 50 }
+    return { path: relPath, category: "build", score: 820 - depth * 50 }
   }
-  if (ENTRYPOINT_BASENAMES.has(base) && depth <= 4) {
-    return { path: relPath, category: "entrypoint", score: 770 - depth * 35 }
+  if (!TEST_PATH_RE.test(relPath)) {
+    if (ENTRYPOINT_BASENAMES.has(base) && depth <= 4) {
+      return { path: relPath, category: "entrypoint", score: 830 - depth * 30 }
+    }
+    if (DOMAIN_ENTRYPOINT_RE.test(base) && depth <= 4) {
+      return { path: relPath, category: "entrypoint", score: 800 - depth * 30 }
+    }
+  }
+  if (MANIFEST_BASENAMES.has(base) && depth === 2) {
+    return { path: relPath, category: "manifest", score: 690 }
   }
   if (base === "README.md" && depth <= 2) {
-    return { path: relPath, category: "docs", score: 720 - depth * 50 }
+    return { path: relPath, category: "docs", score: 680 - depth * 40 }
   }
   return null
 }
@@ -740,14 +774,27 @@ export const rankWorkspaceLandmarks = (
  */
 export const formatWorkspaceLandmarkSection = (
   landmarks: ReadonlyArray<WorkspaceLandmark>,
-  maxBytes: number = MAX_WORKSPACE_LANDMARK_SECTION_BYTES
+  maxBytes: number = MAX_WORKSPACE_LANDMARK_SECTION_BYTES,
+  totalWorkspaceFiles?: number | undefined
 ): string => {
+  if (
+    totalWorkspaceFiles !== undefined &&
+    totalWorkspaceFiles < MIN_WORKSPACE_FILES_FOR_LANDMARK_SECTION
+  ) {
+    return ""
+  }
   if (landmarks.length === 0 || maxBytes <= 120) return ""
   const header = "# Workspace Structural Map (captured at session start)\nKey landmarks:"
   let usedBytes = Buffer.byteLength(header, "utf8")
   const chosen: Array<string> = []
+  const hasEntrypoints = landmarks.some((l) => l.category === "entrypoint")
+  let nestedManifestCount = 0
 
   for (const lm of landmarks) {
+    if (hasEntrypoints && lm.category === "manifest" && lm.path.indexOf("/") !== lm.path.lastIndexOf("/")) {
+      if (nestedManifestCount >= 4) continue
+      nestedManifestCount += 1
+    }
     const line = `\n- ${lm.path}`
     const lineBytes = Buffer.byteLength(line, "utf8")
     if (usedBytes + lineBytes > maxBytes) {
@@ -1164,7 +1211,11 @@ export const indexWorkspace = (
         const landmarks =
           loadCachedLandmarksIfFresh(wsIndexDir, merkleHex) ??
           rankWorkspaceLandmarks(prevSnapshot.files.keys(), maxLandmarks)
-        const landmarkSection = formatWorkspaceLandmarkSection(landmarks, maxLandmarkBytes)
+        const landmarkSection = formatWorkspaceLandmarkSection(
+          landmarks,
+          maxLandmarkBytes,
+          prevSnapshot.files.size
+        )
         const elapsedMs = Math.max(0, Math.round((performance.now() - t0) * 100) / 100)
         return {
           workspaceId,
@@ -1258,7 +1309,11 @@ export const indexWorkspace = (
             fileCount: nextFiles.size,
             dirCount: prevSnapshot.dirs.size,
             landmarks,
-            landmarkSection: formatWorkspaceLandmarkSection(landmarks, maxLandmarkBytes),
+            landmarkSection: formatWorkspaceLandmarkSection(
+              landmarks,
+              maxLandmarkBytes,
+              nextFiles.size
+            ),
             mode: "warm_noop",
             seededFromWorkspaceId: null,
             seedMatchKind: null,
@@ -1545,7 +1600,11 @@ export const indexWorkspace = (
   const landmarks =
     loadCachedLandmarksIfFresh(wsIndexDir, merkleHex) ??
     rankWorkspaceLandmarks(nextFiles.keys(), maxLandmarks)
-  const landmarkSection = formatWorkspaceLandmarkSection(landmarks, maxLandmarkBytes)
+  const landmarkSection = formatWorkspaceLandmarkSection(
+    landmarks,
+    maxLandmarkBytes,
+    nextFiles.size
+  )
 
   const nextSnapshot: PersistedMerkleSnapshot = {
     merkleRoot: merkleBuilt.merkleRoot,

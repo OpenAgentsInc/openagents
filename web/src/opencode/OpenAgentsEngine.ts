@@ -433,6 +433,8 @@ export interface OpenAgentsEngineOptions {
   readonly prewarmCooldownMs?: number | undefined
   /** Automatically trigger `prewarmInferenceConnection()` when `setConversation()` switches active sessions (#14257). */
   readonly autoPrewarmOnSessionSwitch?: boolean | undefined
+  /** Preserve model-lineage tagged Gemini `thought_signature`s across turns (default: true, #14253). */
+  readonly preserveThoughtSignatures?: boolean | undefined
 }
 
 interface TrackedToolCall {
@@ -1312,8 +1314,24 @@ export const makeOpenAgentsOpenCodeLayer = (
   }
 ) => {
   const baseCfg = defaultConfigBaseDir()
+  const defaultConfigDir = path.join(baseCfg, "opencode")
   const databasePath = options.databasePath ?? path.join(baseCfg, "opencode.db")
-  const configDir = options.configDir ?? path.join(baseCfg, "opencode")
+  const configDir =
+    typeof options.configDir === "string" && options.configDir.trim().length > 0
+      ? options.configDir.trim()
+      : defaultConfigDir
+  const isCustomConfigDir = path.resolve(configDir) !== path.resolve(defaultConfigDir)
+  const effectiveSessionsDir =
+    options.sessionsDir ?? (isCustomConfigDir ? path.join(configDir, "sessions") : undefined)
+  const effectiveStoresDir =
+    options.storesDir ?? (isCustomConfigDir ? path.join(configDir, "stores") : undefined)
+  const effectiveProjectsDir =
+    options.projectsDir ?? (isCustomConfigDir ? path.join(configDir, "projects") : undefined)
+  const effectiveIndexDir =
+    options.indexDir ?? (isCustomConfigDir ? path.join(configDir, "index") : undefined)
+  const effectiveSearchDbPath =
+    options.searchDbPath ??
+    (isCustomConfigDir ? path.join(configDir, "agent", "conversation-search.sqlite") : undefined)
   const apiOrigin = (options.apiOrigin?.trim() || "https://openagents.com").replace(/\/+$/, "")
 
   fs.mkdirSync(configDir, { recursive: true })
@@ -1338,6 +1356,9 @@ export const makeOpenAgentsOpenCodeLayer = (
       : {}),
     ...(options.minCompressBytes !== undefined
       ? { minCompressBytes: options.minCompressBytes }
+      : {}),
+    ...(options.preserveThoughtSignatures !== undefined
+      ? { preserveThoughtSignatures: options.preserveThoughtSignatures }
       : {}),
     includeDefaultSystemNotice: !resolvedHarness.enabled
   })
@@ -1371,18 +1392,18 @@ export const makeOpenAgentsOpenCodeLayer = (
     ...(options.speculativeCompaction !== undefined
       ? { speculativeCompaction: options.speculativeCompaction }
       : {}),
-    ...(options.sessionsDir !== undefined ? { sessionsDir: options.sessionsDir } : {}),
+    ...(effectiveSessionsDir !== undefined ? { sessionsDir: effectiveSessionsDir } : {}),
     ...(options.toolOutputQuotaBytes !== undefined
       ? { toolOutputQuotaBytes: options.toolOutputQuotaBytes }
       : {}),
-    ...(options.storesDir !== undefined ? { storesDir: options.storesDir } : {}),
+    ...(effectiveStoresDir !== undefined ? { storesDir: effectiveStoresDir } : {}),
     ...(options.personalStoreScope !== undefined
       ? { personalStoreScope: options.personalStoreScope }
       : {}),
     ...(options.storeQuotaBytes !== undefined ? { storeQuotaBytes: options.storeQuotaBytes } : {}),
-    ...(options.searchDbPath !== undefined ? { searchDbPath: options.searchDbPath } : {}),
-    ...(options.projectsDir !== undefined ? { projectsDir: options.projectsDir } : {}),
-    ...(options.indexDir !== undefined ? { indexDir: options.indexDir } : {}),
+    ...(effectiveSearchDbPath !== undefined ? { searchDbPath: effectiveSearchDbPath } : {}),
+    ...(effectiveProjectsDir !== undefined ? { projectsDir: effectiveProjectsDir } : {}),
+    ...(effectiveIndexDir !== undefined ? { indexDir: effectiveIndexDir } : {}),
     resolveConversationId: options.resolveConversationId
   })
 
@@ -1430,6 +1451,9 @@ export class OpenAgentsEngine {
   private readonly apiOrigin: string
   private readonly databasePath: string
   private readonly configDir: string
+  private readonly effectiveSessionsDir: string | undefined
+  private readonly effectiveProjectsDir: string | undefined
+  private readonly effectiveSearchDbPath: string | undefined
   private readonly requireAuth: boolean
 
   private cwd: string
@@ -1525,10 +1549,24 @@ export class OpenAgentsEngine {
   constructor(options: OpenAgentsEngineOptions) {
     this.options = options
     const baseCfg = defaultConfigBaseDir()
+    const defaultConfigDir = path.join(baseCfg, "opencode")
     this.cwd = options.cwd.trim().length > 0 ? canonicalDir(options.cwd) : process.cwd()
     this.apiOrigin = (options.apiOrigin?.trim() || "https://openagents.com").replace(/\/+$/, "")
     this.databasePath = options.databasePath ?? path.join(baseCfg, "opencode.db")
-    this.configDir = options.configDir ?? path.join(baseCfg, "opencode")
+    this.configDir =
+      typeof options.configDir === "string" && options.configDir.trim().length > 0
+        ? options.configDir.trim()
+        : defaultConfigDir
+    const isCustomConfigDir = path.resolve(this.configDir) !== path.resolve(defaultConfigDir)
+    this.effectiveSessionsDir =
+      options.sessionsDir ?? (isCustomConfigDir ? path.join(this.configDir, "sessions") : undefined)
+    this.effectiveProjectsDir =
+      options.projectsDir ?? (isCustomConfigDir ? path.join(this.configDir, "projects") : undefined)
+    this.effectiveSearchDbPath =
+      options.searchDbPath ??
+      (isCustomConfigDir
+        ? path.join(this.configDir, "agent", "conversation-search.sqlite")
+        : undefined)
     this.requireAuth = options.requireAuth !== false
     this.authHeader = options.initialAuthHeader?.trim() || null
     this.fireLoopMonitor = makeFireLoopMonitor(options.fireLoop)
@@ -1570,7 +1608,7 @@ export class OpenAgentsEngine {
   syncCloudConversationsToSearchIndex(
     conversations: ReadonlyArray<Omit<IndexConversationInput, "source">>
   ): { readonly total: number; readonly reindexedCount: number } {
-    const dbPath = resolveOpenAgentsSearchDbPath(this.options.searchDbPath)
+    const dbPath = resolveOpenAgentsSearchDbPath(this.effectiveSearchDbPath)
     const idx = new ConversationSearchIndex(dbPath)
     try {
       return idx.upsertBatch(
@@ -4327,13 +4365,13 @@ export class OpenAgentsEngine {
         conversationId: convId,
         ...(parentSid ? { subagentId: sidStr } : {}),
         entries,
-        projectsRoot: self.options.projectsDir
+        projectsRoot: self.effectiveProjectsDir
       })
 
       if (!parentSid) {
         const firstUserText = entries.find((e) => e.role === "user")?.text?.slice(0, 96) ?? ""
         const title = firstUserText || convId
-        const dbPath = resolveOpenAgentsSearchDbPath(self.options.searchDbPath)
+        const dbPath = resolveOpenAgentsSearchDbPath(self.effectiveSearchDbPath)
         const searchIdx = new ConversationSearchIndex(dbPath)
         try {
           searchIdx.upsertConversation({
@@ -5059,7 +5097,7 @@ export class OpenAgentsEngine {
         lastExitCode: job.exitCode,
         startedAt: job.startedAtMs,
         scrollback,
-        sessionsRoot: resolveOpenAgentsSessionsRoot(this.options.sessionsDir)
+        sessionsRoot: resolveOpenAgentsSessionsRoot(this.effectiveSessionsDir)
       })
     } catch {
       // Terminal mirror I/O must never disrupt background job tracking.

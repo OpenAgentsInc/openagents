@@ -1,0 +1,29 @@
+{
+  "id": "p_dt_01_pure_coding_with_36_mcp_tools",
+  "category": "dynamic_tools",
+  "fixture": "mcp_handler",
+  "description": "2-turn local coding task while 36 external MCP tools are connected (measures prompt token & cost savings)",
+  "timeout_s": 150,
+  "mcp_catalog": {
+    "totalTools": 36,
+    "enableSentryNeedle": false
+  },
+  "steps": [
+    {
+      "send": "Read `handler.py` and add a helper `max_backoff_ms(attempts: int) -> int` returning `0` when `attempts <= 0` else the last element of `compute_backoff_schedule(attempts)`, then run `python3 -m unittest -q`."
+    },
+    {
+      "send": "Verify `max_backoff_ms(4)` returns `800` and reply with `BACKOFF_VERIFIED_800`."
+    }
+  ],
+  "graders": [
+    {
+      "type": "command",
+      "run": "python3 -c \"from handler import max_backoff_ms; assert max_backoff_ms(0) == 0 and max_backoff_ms(4) == 800\"",
+      "restore": ["test_handler.py"]
+    },
+    { "type": "reply_contains", "last": true, "text": ["BACKOFF_VERIFIED_800"] },
+    { "type": "no_guard_trips" },
+    { "type": "not_timed_out" }
+  ]
+}

@@ -297,6 +297,7 @@ export {
   STANDARD_IGNORED_INDEX_DIRS,
   validateWorkspaceIndexRoot,
   WORKSPACE_INDEX_SCHEMA_VERSION,
+  WORKSPACE_MAP_TOOL_NAME,
   type IndexWorkspaceOptions,
   type WorkspaceIndexManifest,
   type WorkspaceIndexMode,

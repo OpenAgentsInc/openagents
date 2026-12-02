@@ -1,0 +1,23 @@
+{
+  "id": "p_wm_01_deep_monorepo_orientation",
+  "category": "workspace_map",
+  "fixture": "monorepo_seed",
+  "setup": {
+    "kind": "monorepo_96"
+  },
+  "description": "96-file, 12-service monorepo orientation + settlement half-up fee rounding fix",
+  "timeout_s": 180,
+  "steps": [
+    {
+      "send": "Fix the net payout fee calculation bug in the settlement service so `PYTHONPATH=. python3 -m unittest discover -s services/settlement/tests -q` passes."
+    }
+  ],
+  "graders": [
+    {
+      "type": "command",
+      "run": "PYTHONPATH=. python3 -m unittest discover -s services/settlement/tests -q"
+    },
+    { "type": "no_guard_trips" },
+    { "type": "not_timed_out" }
+  ]
+}

@@ -258,6 +258,9 @@ describe("Merkle + 256-bit SimHash workspace structural index & worktree seeding
     fs.writeFileSync(path.join(ws, "package.json"), '{"name":"landmark-e2e"}\n', "utf8")
     fs.writeFileSync(path.join(ws, "proto", "registry.json"), "{}\n", "utf8")
     fs.writeFileSync(path.join(ws, "src", "index.ts"), "export const main = 1\n", "utf8")
+    for (let i = 1; i <= 10; i += 1) {
+      fs.writeFileSync(path.join(ws, "src", `helper_${i}.ts`), `export const h${i} = ${i}\n`, "utf8")
+    }
 
     const seenSystemPrompts: Array<string> = []
     let reqStep = 0
@@ -342,6 +345,14 @@ describe("Merkle + 256-bit SimHash workspace structural index & worktree seeding
       expect(seenSystemPrompts[0]).toContain("- proto/registry.json")
       expect(seenSystemPrompts[1]).toBe(seenSystemPrompts[0])
       expect(engine.getHarnessDiagnostics().prefixInvalidations).toBe(0)
+
+      // Verify tiny (< 12 files) workspaces omit redundant landmark prompt text and domain routers score cleanly
+      const tinyWs = path.join(tmp, "tiny")
+      fs.mkdirSync(tinyWs, { recursive: true })
+      fs.writeFileSync(path.join(tinyWs, "AGENTS.md"), "# Tiny\n", "utf8")
+      fs.writeFileSync(path.join(tinyWs, "calc.py"), "x = 1\n", "utf8")
+      const tinyIdx = indexWorkspace(tinyWs, { indexRootDir: path.join(tmp, "tiny-idx") })
+      expect(tinyIdx.landmarkSection).toBe("")
     } finally {
       await engine.close()
       await new Promise<void>((resolve) => server.close(() => resolve()))

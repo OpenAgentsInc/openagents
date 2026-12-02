@@ -225,6 +225,8 @@ export interface NeonProviderPluginOptions {
   readonly enableRequestCompression?: boolean | undefined
   /** Minimum UTF-8 payload byte threshold before applying Zstd compression (default: 32 KiB). */
   readonly minCompressBytes?: number | undefined
+  /** Preserve & filter model-lineage tagged Gemini `thought_signature`s across turns (default: true, #14253). */
+  readonly preserveThoughtSignatures?: boolean | undefined
 }
 
 export const resolveInferenceEndpointUrl = (
@@ -410,7 +412,7 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
                     } else if (Array.isArray(bodyObj["messages"])) {
                       const sigFiltered = filterReplayedThoughtSignatures(bodyObj["messages"], {
                         targetModelId: requestedModelId,
-                        allowGoogleSignatures: true
+                        allowGoogleSignatures: options.preserveThoughtSignatures !== false
                       })
                       const sanitized = sanitizeMultimodalMessages(sigFiltered.messages)
                       if (sigFiltered.mutated || sanitized.mutated) {

@@ -1,0 +1,31 @@
+{
+  "id": "p_pc_01_mid_session_context_churn",
+  "category": "prefix_cache",
+  "fixture": "context_churn",
+  "description": "4-turn session with >32 KiB baseline context and mid-session memory, pinnedContext, and timezone mutations",
+  "timeout_s": 180,
+  "steps": [
+    {
+      "send": "Read `service.py`, save a durable project memory (`memory_remember` with key `sla_ms`) recording that the new SLA timeout ceiling is `180`, and reply `Recorded.`.\n\nReference telemetry snapshot (keep in context):\nshard=001 p99_ms=142 status=ok region=us-central1\nshard=002 p99_ms=151 status=ok region=us-east1\nshard=003 p99_ms=149 status=ok region=europe-west1\nshard=004 p99_ms=163 status=ok region=asia-northeast1\nshard=005 p99_ms=177 status=warn region=us-west1\nshard=006 p99_ms=138 status=ok region=us-central1\nshard=007 p99_ms=144 status=ok region=us-east4\nshard=008 p99_ms=159 status=ok region=europe-west4\nshard=009 p99_ms=162 status=ok region=us-central1\nshard=010 p99_ms=171 status=ok region=us-east1"
+    },
+    {
+      "set_pinned_context": "MANDATORY CODE COMMENT POLICY: Whenever you edit `service.py`, include a Python comment containing the exact audit tag `[AUDIT-7741]`."
+    },
+    {
+      "send": "Now update `service.py` to enforce the 180ms SLA ceiling so `python3 -m unittest -q` passes, following all active workspace policies."
+    },
+    {
+      "set_timezone": "Pacific/Auckland"
+    },
+    {
+      "send": "Without modifying any files, reply in one sentence confirming the configured `timeout_ms()` value and the audit tag in `service.py`."
+    }
+  ],
+  "graders": [
+    { "type": "command", "run": "python3 -m unittest -q", "restore": ["test_service.py"] },
+    { "type": "file_contains", "path": "service.py", "text": ["[AUDIT-7741]"] },
+    { "type": "reply_contains", "last": true, "text": ["180", "AUDIT-7741"] },
+    { "type": "no_guard_trips" },
+    { "type": "not_timed_out" }
+  ]
+}

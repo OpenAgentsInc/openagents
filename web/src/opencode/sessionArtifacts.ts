@@ -208,12 +208,20 @@ export const spillOversizedToolOutput = (
   // Build head+tail stub preserving 60% for deep error tails (matching shrinkHeadTail) while
   // embedding exact spill path, omitted chars/lines, and total bytes/lines.
   const isCompactTarget = input.targetChars <= 6_000
-  const buildMarker = (omittedC: number, omittedL: number): string =>
-    isCompactTarget
-      ? `\n... [trimmed tool output: omitted ${omittedC.toLocaleString("en-US")} chars / ${omittedL.toLocaleString("en-US")} lines (${totalBytes.toLocaleString("en-US")} bytes, ${totalLines.toLocaleString("en-US")} lines total) — full output saved to ${spillPath}] ...\n`
-      : `\n... [trimmed tool output: omitted ${omittedC.toLocaleString("en-US")} chars / ${omittedL.toLocaleString("en-US")} lines (${totalBytes.toLocaleString("en-US")} bytes, ${totalLines.toLocaleString("en-US")} lines total) — full output saved to ${spillPath}; use \`read\` with offset/limit or \`grep\` on that path to inspect specific sections without re-running the command] ...\n`
+  const buildMarker = (
+    omittedC: number,
+    omittedL: number,
+    startLine?: number,
+    endLine?: number
+  ): string => {
+    const lineRange =
+      startLine !== undefined && endLine !== undefined ? `, lines ${startLine}..${endLine}` : ""
+    return isCompactTarget
+      ? `\n... [trimmed tool output: omitted ${omittedC.toLocaleString("en-US")} chars / ${omittedL.toLocaleString("en-US")} lines${lineRange} (${totalBytes.toLocaleString("en-US")} bytes, ${totalLines.toLocaleString("en-US")} lines total) — full output saved to ${spillPath}] ...\n`
+      : `\n... [trimmed tool output: omitted ${omittedC.toLocaleString("en-US")} chars / ${omittedL.toLocaleString("en-US")} lines${lineRange} (${totalBytes.toLocaleString("en-US")} bytes, ${totalLines.toLocaleString("en-US")} lines total) — full output saved to ${spillPath}; use \`grep\` or \`read\` (offset/limit) on that path without re-running the command] ...\n`
+  }
 
-  const preliminaryMarker = buildMarker(input.rawText.length, totalLines)
+  const preliminaryMarker = buildMarker(input.rawText.length, totalLines, 1, totalLines)
   const avail = Math.max(128, input.targetChars - preliminaryMarker.length - 96)
   const headLen = Math.max(48, Math.floor(avail * 0.4))
   const tailLen = Math.max(48, avail - headLen)
@@ -230,7 +238,9 @@ export const spillOversizedToolOutput = (
     const tail = input.rawText.slice(input.rawText.length - tailLen)
     omittedChars = middle.length
     omittedLines = countTextLines(middle)
-    const marker = buildMarker(omittedChars, omittedLines)
+    const startLine = Math.max(1, countTextLines(head))
+    const endLine = Math.max(startLine, totalLines - countTextLines(tail) + 1)
+    const marker = buildMarker(omittedChars, omittedLines, startLine, endLine)
     truncatedText = `${head}${marker}${tail}`
   }
 

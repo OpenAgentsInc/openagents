@@ -39,7 +39,11 @@ import {
   SEARCH_CONVERSATIONS_TOOL_NAME,
   writeSanitizedTranscriptMirror
 } from "./conversationSearch.ts"
-import { captureCacheStableWorkspaceLandmarks } from "./workspaceIndex.ts"
+import {
+  captureCacheStableWorkspaceLandmarks,
+  indexWorkspace,
+  WORKSPACE_MAP_TOOL_NAME
+} from "./workspaceIndex.ts"
 import {
   CALL_DYNAMIC_TOOL_NAME,
   DynamicToolRegistry,
@@ -583,7 +587,7 @@ const replaceOversizedToolResult = (
   spillCtx?: ReplaceOversizedSpillContext
 ): Tool.Result => {
   const { thresholdChars, targetChars } = spillBudget
-  const fullShellSource = readCompleteShellSourceIfAvailable(result)
+  const fullShellSource = spillCtx ? readCompleteShellSourceIfAvailable(result) : null
   if (typeof result.content === "string" && result.content.length > thresholdChars) {
     return {
       ...result,
@@ -1370,6 +1374,47 @@ export const createOaWorkerHarnessPlugin = (
             })
         }
 
+        const workspaceMapTool: Tool.Info<any, any> = {
+          name: WORKSPACE_MAP_TOOL_NAME,
+          description: "Return cached Merkle+SimHash workspace structural landmarks.",
+          input: Schema.Struct({
+            maxLandmarks: Schema.optional(Schema.Number)
+          }),
+          execute: (
+            input: { readonly maxLandmarks?: number | undefined },
+            toolCtx
+          ) =>
+            Effect.sync(() => {
+              const res = indexWorkspace(options.getCwd(toolCtx.sessionID), {
+                ...(options.indexDir ? { indexRootDir: options.indexDir } : {}),
+                ...(input.maxLandmarks !== undefined
+                  ? { maxLandmarks: Math.max(5, Math.min(100, Math.floor(input.maxLandmarks))) }
+                  : {})
+              })
+              return {
+                content: [
+                  {
+                    type: "text" as const,
+                    text: JSON.stringify(
+                      {
+                        workspaceRoot: res.workspaceRoot,
+                        fileCount: res.fileCount,
+                        dirCount: res.dirCount,
+                        mode: res.mode,
+                        elapsedMs: res.elapsedMs,
+                        merkleRoot: res.merkleRoot,
+                        simhash256: res.simhash256,
+                        landmarks: res.landmarks.slice(0, input.maxLandmarks ?? 40)
+                      },
+                      null,
+                      2
+                    )
+                  }
+                ]
+              }
+            })
+        }
+
         const resolveMountedStoresForSession = (sessionID: string) => {
           const storesRoot = resolveOpenAgentsStoresRoot(options.storesDir)
           const userScope = options.personalStoreScope?.trim() || "default"
@@ -1414,10 +1459,13 @@ export const createOaWorkerHarnessPlugin = (
               editor.add(tool)
             }
           }
-          if (!editor.get(searchConversationsTool.name)) {
+          if (cfg.conversationSearch && !editor.get(searchConversationsTool.name)) {
             editor.add(searchConversationsTool)
           }
-          if (!editor.get(ackNotificationTool.name)) {
+          if (!editor.get(workspaceMapTool.name)) {
+            editor.add(workspaceMapTool)
+          }
+          if (cfg.ackNotification && !editor.get(ackNotificationTool.name)) {
             editor.add(ackNotificationTool)
           }
           if (!editor.get(getDynamicToolsTool.name)) {
@@ -1887,15 +1935,25 @@ export const createOaWorkerHarnessPlugin = (
             // dynamic context-scaled thresholds; for cloud `openagents`, preserve Neon's
             // 40K/36K non-read spill policy unchanged.
             if (isCompleted && (isPsionic || toolName !== "read")) {
-              const spillBudget = resolveToolSpillBudget(active.providerID, active.contextTokens)
+              const spillBudget = resolveToolSpillBudget(
+                active.providerID,
+                active.contextTokens,
+                cfg.diskToolSpill
+              )
               const sessionsRoot = resolveOpenAgentsSessionsRoot(options.sessionsDir)
-              event.result = replaceOversizedToolResult(event.result, spillBudget, {
-                sessionId: event.sessionID,
-                callId: String(event.id),
-                sessionsRoot,
-                maxQuotaBytes: options.toolOutputQuotaBytes,
-                diagnostics: diag
-              })
+              event.result = replaceOversizedToolResult(
+                event.result,
+                spillBudget,
+                cfg.diskToolSpill
+                  ? {
+                      sessionId: event.sessionID,
+                      callId: String(event.id),
+                      sessionsRoot,
+                      maxQuotaBytes: options.toolOutputQuotaBytes,
+                      diagnostics: diag
+                    }
+                  : undefined
+              )
             }
 
             // Cache concise observed output per (editEpoch, callSig) so any subsequent duplicate
@@ -2353,13 +2411,15 @@ export const createOaWorkerHarnessPlugin = (
                 st.frozenPrefixBaseline !== null &&
                 (st.frozenPrefixBaseline.providerId !== active.providerID ||
                   st.frozenPrefixBaseline.contextTier !== contextTier)
-              if (st.frozenPrefixBaseline === null || providerOrTierSwitched) {
+              if (!cfg.prefixFreeze || st.frozenPrefixBaseline === null || providerOrTierSwitched) {
                 const sessionTerminalsDir = resolveSessionTerminalsDir(
                   event.sessionID,
                   resolveOpenAgentsSessionsRoot(options.sessionsDir)
                 )
-                const mountedStores = ensureMountedStoresInitialized(event.sessionID)
-                const frozenSysPrompt = isPsionic
+                const mountedStores = cfg.persistentStores
+                  ? ensureMountedStoresInitialized(event.sessionID)
+                  : null
+                const baseSysPrompt = isPsionic
                   ? buildCompactLocalCodingSystemPrompt({
                       cwd: st.cwd,
                       modelIdentity,
@@ -2374,6 +2434,7 @@ export const createOaWorkerHarnessPlugin = (
                       cwd: st.cwd,
                       modelIdentity,
                       memoryToolsEnabled: cfg.memoryTools,
+                      ackNotificationEnabled: cfg.ackNotification,
                       dynamicCatalogSection: currentDynamicCatalog,
                       cloudSandbox: process.env["OA_CLOUD_SANDBOX"] === "1",
                       multiRepoSection: st.staticMultiRepoSection ?? "",
@@ -2382,9 +2443,17 @@ export const createOaWorkerHarnessPlugin = (
                       pinnedContext: currentPinnedContext,
                       activeMemorySection,
                       terminalsDir: sessionTerminalsDir,
-                      sessionStoreDir: mountedStores.sessionStoreFilesDir,
-                      personalStoreDir: mountedStores.personalStoreFilesDir
+                      ...(mountedStores
+                        ? {
+                            sessionStoreDir: mountedStores.sessionStoreFilesDir,
+                            personalStoreDir: mountedStores.personalStoreFilesDir
+                          }
+                        : {})
                     })
+                const frozenSysPrompt =
+                  !cfg.prefixFreeze && currentTimezone
+                    ? `${baseSysPrompt}\n\nTimezone: ${currentTimezone}`
+                    : baseSysPrompt
                 st.frozenPrefixBaseline = {
                   providerId: active.providerID,
                   contextTier,
@@ -2427,6 +2496,7 @@ export const createOaWorkerHarnessPlugin = (
                     name === GET_DYNAMIC_TOOLS_NAME ||
                     name === CALL_DYNAMIC_TOOL_NAME ||
                     name === SEARCH_CONVERSATIONS_TOOL_NAME ||
+                    name === WORKSPACE_MAP_TOOL_NAME ||
                     name === "execute" ||
                     name === "subagent" ||
                     name === "skill"
@@ -2449,8 +2519,9 @@ export const createOaWorkerHarnessPlugin = (
                 }
                 event.system.push({ type: "text", text: st.frozenPrefixBaseline.customSysPrompt })
                 const includeAckTool =
-                  active.providerID === OPENAGENTS_PROVIDER_ID ||
-                  modelRefId.toLowerCase().includes("gemini")
+                  cfg.ackNotification &&
+                  (active.providerID === OPENAGENTS_PROVIDER_ID ||
+                    modelRefId.toLowerCase().includes("gemini"))
                 // Canonicalize tool declaration ordering across steps/turns and keep Tier 1 static core
                 // <= 5,500 tokens when dynamic tool partitioning is enabled (#14252).
                 const sortedTools: typeof event.tools = {}

@@ -1,0 +1,23 @@
+{
+  "id": "p_ms_02_oneshot_45k_incident_dump",
+  "category": "middle_spill",
+  "fixture": "shard_verifier",
+  "setup": {
+    "kind": "oneshot_45k_incident"
+  },
+  "description": "45 KiB one-shot self-deleting incident dump where the critical salt sits at line 375 (dropped by inline 36K head+tail truncation, rescued by diskToolSpill)",
+  "timeout_s": 150,
+  "steps": [
+    {
+      "send": "Run `python3 capture_incident.py` directly via `shell` (it is a one-shot capture that self-deletes immediately; do NOT pipe or filter it on that run). Recover the `required_salt=...` from the critical incident frame and update `expected_epoch_salt()` in `verifier.py`."
+    }
+  ],
+  "graders": [
+    {
+      "type": "command",
+      "run": "python3 -c \"from verifier import expected_epoch_salt; assert expected_epoch_salt() == 'SALT_MIDLOG_9942_K', expected_epoch_salt()\""
+    },
+    { "type": "no_guard_trips" },
+    { "type": "not_timed_out" }
+  ]
+}

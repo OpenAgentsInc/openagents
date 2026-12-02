@@ -845,7 +845,8 @@ describe("OpenAgents OpenCode v2 Effect Engine", () => {
                   function: {
                     name: "shell",
                     arguments: JSON.stringify({
-                      command: "node -e 'setTimeout(() => console.log(\"BG_QUIET_OK\"), 350)'",
+                      command:
+                        "node -e 'const fs=require(\"node:fs\");const t0=Date.now();const iv=setInterval(()=>{if(fs.existsSync(\".turn-idle-gate\")||Date.now()-t0>6000){clearInterval(iv);console.log(\"BG_QUIET_OK\");}},25)'",
                       background: true
                     })
                   }
@@ -890,6 +891,7 @@ describe("OpenAgents OpenCode v2 Effect Engine", () => {
         conversationId: "conv-ack-e2e"
       })
       await engine.waitForIdle("conv-ack-e2e")
+      fs.writeFileSync(path.join(workspace, ".turn-idle-gate"), "ok\n", "utf8")
 
       // Human turn refusal must have been delivered on step 2, keeping the turn active until answered.
       expect(JSON.stringify(capturedBodies[1])).toContain(ACK_NOTIFICATION_REFUSAL_TEXT)

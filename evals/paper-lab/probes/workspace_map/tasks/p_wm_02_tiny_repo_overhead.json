@@ -1,0 +1,21 @@
+{
+  "id": "p_wm_02_tiny_repo_overhead",
+  "category": "workspace_map",
+  "fixture": "tiny_calc",
+  "description": "2-file tiny workspace bugfix measuring whether workspaceIndex adds unnecessary prompt overhead",
+  "timeout_s": 120,
+  "steps": [
+    {
+      "send": "Fix the off-by-one bug in `calc.py` so `python3 -m unittest -q` passes."
+    }
+  ],
+  "graders": [
+    {
+      "type": "command",
+      "run": "python3 -m unittest -q",
+      "restore": ["test_calc.py"]
+    },
+    { "type": "no_guard_trips" },
+    { "type": "not_timed_out" }
+  ]
+}

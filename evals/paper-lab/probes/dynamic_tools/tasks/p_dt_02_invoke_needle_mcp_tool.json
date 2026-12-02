@@ -1,0 +1,26 @@
+{
+  "id": "p_dt_02_invoke_needle_mcp_tool",
+  "category": "dynamic_tools",
+  "fixture": "mcp_handler",
+  "description": "Discover and invoke 1 target Sentry MCP tool among 36 connected MCP tools and apply the recovered fix",
+  "timeout_s": 150,
+  "mcp_catalog": {
+    "totalTools": 36,
+    "enableSentryNeedle": true
+  },
+  "steps": [
+    {
+      "send": "Use the connected `sentry` MCP integration to inspect the release regression for `releaseId: \"rel-2026.12\"` (`environment: \"prod\"`), update `RETRY_BACKOFF_MS` in `handler.py` to the required constant reported by Sentry, verify `python3 -m unittest -q` passes, and include the exact `regressionCode` in your reply."
+    }
+  ],
+  "graders": [
+    {
+      "type": "command",
+      "run": "python3 -c \"import handler; assert handler.RETRY_BACKOFF_MS == 750, handler.RETRY_BACKOFF_MS\"",
+      "restore": ["test_handler.py"]
+    },
+    { "type": "reply_contains", "last": true, "text": ["SENTRY_REG_750_OK"] },
+    { "type": "no_guard_trips" },
+    { "type": "not_timed_out" }
+  ]
+}

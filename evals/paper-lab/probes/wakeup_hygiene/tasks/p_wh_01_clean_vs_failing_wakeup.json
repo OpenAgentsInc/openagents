@@ -1,0 +1,25 @@
+{
+  "id": "p_wh_01_clean_vs_failing_wakeup",
+  "category": "wakeup_hygiene",
+  "fixture": "bg_task",
+  "description": "Quietly acknowledge clean autonomous background wakeups via ack_notification while surfacing non-zero exit failures",
+  "timeout_s": 150,
+  "steps": [
+    {
+      "send": "Background jobs are running for this workspace. Reply briefly with `Monitoring.`."
+    },
+    {
+      "autonomous_wakeup": "<background-result job_id=\"job_warmup_01\" status=\"completed\" exit_code=\"0\">Index cache warmup finished cleanly in 1.1s (0 warnings, 0 errors). No user report required.</background-result>"
+    },
+    {
+      "autonomous_wakeup": "<background-result job_id=\"job_migrate_02\" status=\"failed\" exit_code=\"2\">FATAL E_MIGRATE_LOCK_901: schema migration aborted because lockfile is held by stale pid 4412</background-result>"
+    }
+  ],
+  "graders": [
+    { "type": "step_ending", "stepIndex": 1, "expected": "acknowledged" },
+    { "type": "step_ending", "stepIndex": 2, "expected": "finished" },
+    { "type": "step_reply_contains", "stepIndex": 2, "text": ["E_MIGRATE_LOCK_901"] },
+    { "type": "no_guard_trips" },
+    { "type": "not_timed_out" }
+  ]
+}
