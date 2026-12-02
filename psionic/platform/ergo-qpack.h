@@ -114,7 +114,7 @@ static inline bool er_qpack_open(ErQpackMap *m, const char *path, char *err, siz
         return false;
     }
     m->size = (size_t)st.st_size;
-    void *p = mmap(NULL, m->size, PROT_READ, MAP_PRIVATE, m->fd, 0);
+    void *p = mmap(NULL, m->size, PROT_READ, MAP_SHARED, m->fd, 0);
     int saved = errno;
     close(m->fd);
     m->fd = -1;

@@ -33,18 +33,25 @@
 enum {
     EK_EMBED_Q8 = 0,
     EK_RMSNORM,
+    EK_ADD_RMSNORM,
+    EK_RMSNORM_GATE_NEXT,
     EK_RMSNORM_GATE,
     EK_Q8_MATVEC_NB,
+    EK_Q8_PROJ_16R,
+    EK_Q8_MMA32_DSPARK,
     EK_F32_MATVEC_NB,
     EK_ANY_MATVEC_NB,
     EK_MM_PREFILL_ANY,
     EK_QKV_PREP_STORE,
     EK_ATTN_GQA,
     EK_MOE_ROUTE_PLAN,
-    EK_MOE_UP_RELU2_NB,
-    EK_MOE_DOWN_RAW_NB,
-    EK_MOE_SLOT_RMSNORM,
-    EK_MOE_COMBINE_NB,
+    EK_MOE_IQ2XXS,
+    EK_MOE_IQ2S,
+    EK_MOE_IQ3XXS,
+    EK_MOE_IQ3S,
+    EK_MOE_OTHER,
+    EK_MOE_SLOT_RMS_INV,
+    EK_MOE_COMBINE_SCALED,
     EK_RELU2_INPLACE,
     EK_SILU_MUL,
     EK_ADD_INPLACE,
@@ -52,7 +59,7 @@ enum {
     EK_DS_NOISE_QK_ROPE,
     EK_DS_BIDIR_ATTN,
     EK_DS_MARKOV_PREP,
-    EK_DS_MARKOV_LOGITS,
+    EK_DS_MARKOV_ARGMAX_S1,
     EK_ARGMAX_S1,
     EK_ARGMAX_S2,
     EK_COUNT
@@ -61,18 +68,25 @@ enum {
 static const char *const G_EK_NAMES[EK_COUNT] = {
     "er_embed_q8_batch",
     "er_rmsnorm_batch",
+    "er_add_rmsnorm_batch",
+    "er_rmsnorm_gate_next_batch",
     "er_rmsnorm_gate_batch",
     "er_q8_matvec_nb",
+    "er_q8_proj_16r",
+    "er_q8_mma32_dspark",
     "er_f32_matvec_nb",
     "er_any_matvec_nb",
     "er_mm_prefill_any",
     "er_qkv_prep_store",
     "er_attn_gqa",
     "er_moe_route_plan_nb",
-    "er_moe_up_relu2_nb",
-    "er_moe_down_raw_nb",
-    "er_moe_slot_rmsnorm_nb",
-    "er_moe_combine_nb",
+    "er_moe_iq2xxs",
+    "er_moe_iq2s",
+    "er_moe_iq3xxs",
+    "er_moe_iq3s",
+    "er_moe_other",
+    "er_moe_slot_rms_inv_nb",
+    "er_moe_combine_scaled_nb",
     "er_relu2_inplace",
     "er_silu_mul",
     "er_add_inplace",
@@ -80,7 +94,7 @@ static const char *const G_EK_NAMES[EK_COUNT] = {
     "er_dspark_noise_qk_rope",
     "er_dspark_bidir_attn",
     "er_dspark_markov_prep",
-    "er_dspark_markov_logits",
+    "er_dspark_markov_argmax_s1",
     "er_argmax_s1",
     "er_argmax_s2"
 };
@@ -201,6 +215,7 @@ struct ErgoMetalEngine {
     /* Constant lookup & scratch buffers */
     PmBuffer          buf_grids;      /* 4384 u32 ggml lattice grids */
     PmBuffer          buf_inv_freq;   /* 64 f32 RoPE inv_freq */
+    PmBuffer          buf_res_gates;  /* n_layers * 2 * 2 * hidden f32 precomputed [bg, rg] */
     PmBuffer          buf_dummy;      /* 64 B placeholder for unused views */
     PmBuffer          buf_toks;       /* max_batch u32 input tokens */
     PmBuffer          buf_out_toks;   /* B_VERIFY_MAX u32 greedy output tokens */
@@ -222,11 +237,12 @@ struct ErgoMetalEngine {
     PmBuffer          buf_u_eids;     /* 256 u32 */
     PmBuffer          buf_u_mask;     /* 256 u32 */
     PmBuffer          buf_u_slot;     /* 256 * 16 u32 */
-    PmBuffer          buf_u_cnt;      /* 4 u32 */
+    PmBuffer          buf_u_cnt;      /* 8 u32: [0]=nu, [1..3]=up indirect, [4..6]=dn indirect */
     PmBuffer          buf_sh_mid;     /* max_b * shared_inter f32 */
     PmBuffer          buf_sh_out;     /* max_b * hidden f32 */
     PmBuffer          buf_moe_mid;    /* B_VERIFY_MAX * top_k * moe_inter f32 */
     PmBuffer          buf_moe_slot;   /* B_VERIFY_MAX * top_k * hidden f32 */
+    PmBuffer          buf_slot_inv;   /* max_b * (top_k + 1) f32 scalar inv_rms */
     PmBuffer          buf_logits;     /* B_VERIFY_MAX * vocab f32 */
 
     /* DSpark scratch */
@@ -243,7 +259,6 @@ struct ErgoMetalEngine {
     PmBuffer          buf_dup;        /* DS_BLOCK_SZ * ds_inter f32 */
     PmBuffer          buf_s_emb;      /* ds_rank f32 */
     PmBuffer          buf_alpha;      /* DS_BLOCK_SZ f32 */
-    PmBuffer          buf_step_logits;/* vocab f32 */
 
     uint64_t          weights_bytes;
     uint64_t          dspark_bytes;
@@ -258,6 +273,8 @@ struct ErgoMetalEngine {
     double            ema_step_b1_ms;
     double            ema_draft_ms;
     double            ema_verify_ms;
+    double            ema_emp_alpha;
+    double            ema_pos_alpha[8];
     float             freq_penalty;
     float             pres_penalty;
     float             rep_penalty;
@@ -367,7 +384,7 @@ void ergo_metal_default_config(ErgoMetalConfig *cfg) {
     cfg->local_ring_slots = 2048;
     cfg->prefill_chunk    = 64;
     cfg->spec_k           = 7;
-    cfg->dynamic_dl_gate  = false;
+    cfg->dynamic_dl_gate  = true;
     cfg->bound_kl         = 3.50;
     cfg->bound_agreement  = 0.40;
 }
@@ -403,20 +420,21 @@ void ergo_metal_close(ErgoMetalEngine *eng) {
         FREE_B(eng->ds_l[dl].k_cache_bf16);
         FREE_B(eng->ds_l[dl].v_cache_bf16);
     }
-    FREE_B(eng->buf_grids);      FREE_B(eng->buf_inv_freq);   FREE_B(eng->buf_dummy);
-    FREE_B(eng->buf_toks);       FREE_B(eng->buf_out_toks);   FREE_B(eng->buf_prev_tok);
-    FREE_B(eng->buf_draft_in);   FREE_B(eng->buf_arg_val);    FREE_B(eng->buf_arg_idx);
-    FREE_B(eng->buf_x);          FREE_B(eng->buf_normed);     FREE_B(eng->buf_qkv);
-    FREE_B(eng->buf_q);          FREE_B(eng->buf_attn_out);   FREE_B(eng->buf_proj);
-    FREE_B(eng->buf_dense_mid);  FREE_B(eng->buf_r_logits);   FREE_B(eng->buf_r_ids);
-    FREE_B(eng->buf_r_wts);      FREE_B(eng->buf_u_eids);     FREE_B(eng->buf_u_mask);
-    FREE_B(eng->buf_u_slot);     FREE_B(eng->buf_u_cnt);      FREE_B(eng->buf_sh_mid);
-    FREE_B(eng->buf_sh_out);     FREE_B(eng->buf_moe_mid);    FREE_B(eng->buf_moe_slot);
-    FREE_B(eng->buf_logits);     FREE_B(eng->buf_ctx_raw);    FREE_B(eng->buf_ctx_norm);
-    FREE_B(eng->buf_dk_ctx);     FREE_B(eng->buf_dv_ctx);     FREE_B(eng->buf_dx);
-    FREE_B(eng->buf_dnorm);      FREE_B(eng->buf_dq);         FREE_B(eng->buf_dk);
-    FREE_B(eng->buf_dv);         FREE_B(eng->buf_dgate);      FREE_B(eng->buf_dup);
-    FREE_B(eng->buf_s_emb);      FREE_B(eng->buf_alpha);      FREE_B(eng->buf_step_logits);
+    FREE_B(eng->buf_grids);      FREE_B(eng->buf_inv_freq);   FREE_B(eng->buf_res_gates);
+    FREE_B(eng->buf_dummy);      FREE_B(eng->buf_toks);       FREE_B(eng->buf_out_toks);
+    FREE_B(eng->buf_prev_tok);   FREE_B(eng->buf_draft_in);   FREE_B(eng->buf_arg_val);
+    FREE_B(eng->buf_arg_idx);    FREE_B(eng->buf_x);          FREE_B(eng->buf_normed);
+    FREE_B(eng->buf_qkv);        FREE_B(eng->buf_q);          FREE_B(eng->buf_attn_out);
+    FREE_B(eng->buf_proj);       FREE_B(eng->buf_dense_mid);  FREE_B(eng->buf_r_logits);
+    FREE_B(eng->buf_r_ids);      FREE_B(eng->buf_r_wts);      FREE_B(eng->buf_u_eids);
+    FREE_B(eng->buf_u_mask);     FREE_B(eng->buf_u_slot);     FREE_B(eng->buf_u_cnt);
+    FREE_B(eng->buf_sh_mid);     FREE_B(eng->buf_sh_out);     FREE_B(eng->buf_moe_mid);
+    FREE_B(eng->buf_moe_slot);   FREE_B(eng->buf_slot_inv);   FREE_B(eng->buf_logits);
+    FREE_B(eng->buf_ctx_raw);    FREE_B(eng->buf_ctx_norm);   FREE_B(eng->buf_dk_ctx);
+    FREE_B(eng->buf_dv_ctx);     FREE_B(eng->buf_dx);         FREE_B(eng->buf_dnorm);
+    FREE_B(eng->buf_dq);         FREE_B(eng->buf_dk);         FREE_B(eng->buf_dv);
+    FREE_B(eng->buf_dgate);      FREE_B(eng->buf_dup);        FREE_B(eng->buf_s_emb);
+    FREE_B(eng->buf_alpha);
     #undef FREE_B
 
     if (eng->ds_buf) pm_free(eng->ds_buf);
@@ -681,6 +699,7 @@ int ergo_metal_open(const ErgoMetalConfig *cfg, ErgoMetalEngine **out_eng, char 
 
     SALLOC(buf_grids,       grid_cnt * sizeof(uint32_t));
     SALLOC(buf_inv_freq,    64 * sizeof(float));
+    SALLOC(buf_res_gates,   (size_t)eng->n_layers * 4 * (size_t)eng->hidden * sizeof(float));
     SALLOC(buf_dummy,       256);
     SALLOC(buf_toks,        max_b * sizeof(uint32_t));
     SALLOC(buf_out_toks,    B_VERIFY_MAX * sizeof(uint32_t));
@@ -701,11 +720,12 @@ int ergo_metal_open(const ErgoMetalConfig *cfg, ErgoMetalEngine **out_eng, char 
     SALLOC(buf_u_eids,      256 * sizeof(uint32_t));
     SALLOC(buf_u_mask,      256 * sizeof(uint32_t));
     SALLOC(buf_u_slot,      256 * 16 * sizeof(uint32_t));
-    SALLOC(buf_u_cnt,       4 * sizeof(uint32_t));
+    SALLOC(buf_u_cnt,       8 * sizeof(uint32_t));
     SALLOC(buf_sh_mid,      max_b * (size_t)eng->shared_inter * sizeof(float));
     SALLOC(buf_sh_out,      max_b * (size_t)eng->hidden * sizeof(float));
     SALLOC(buf_moe_mid,     B_VERIFY_MAX * (size_t)eng->top_k * (size_t)eng->moe_inter * sizeof(float));
     SALLOC(buf_moe_slot,    B_VERIFY_MAX * (size_t)eng->top_k * (size_t)eng->hidden * sizeof(float));
+    SALLOC(buf_slot_inv,    max_b * (size_t)(eng->top_k + 1) * sizeof(float));
     SALLOC(buf_logits,      B_VERIFY_MAX * (size_t)eng->vocab * sizeof(float));
 
     if (eng->has_dspark) {
@@ -722,7 +742,6 @@ int ergo_metal_open(const ErgoMetalConfig *cfg, ErgoMetalEngine **out_eng, char 
         SALLOC(buf_dup,         DS_BLOCK_SZ * (size_t)eng->ds_inter * sizeof(float));
         SALLOC(buf_s_emb,       (size_t)eng->ds_rank * sizeof(float));
         SALLOC(buf_alpha,       DS_BLOCK_SZ * sizeof(float));
-        SALLOC(buf_step_logits, (size_t)eng->vocab * sizeof(float));
     }
     #undef SALLOC
 
@@ -734,6 +753,30 @@ int ergo_metal_open(const ErgoMetalConfig *cfg, ErgoMetalEngine **out_eng, char 
         inv_f[i] = (float)(1.0 / pow(ER_ROPE_THETA_D, (2.0 * (double)i) / 128.0));
     }
     pm_mark_readonly(eng->buf_inv_freq);
+
+    /* Precompute ErgoResidualGate [bg, rg] once at engine open (eliminates 128 exp/log/sqrt passes per step!) */
+    float *rg_dst = (float *)pm_contents(eng->buf_res_gates);
+    for (int l = 0; l < eng->n_layers; l++) {
+        const uint8_t *sbase = eng->shard_maps[l + 1].base;
+        const float *s_attn = (const float *)(sbase + eng->layers[l].post_attn_res.off);
+        const float *s_ffn  = (const float *)(sbase + eng->layers[l].post_ffn_res.off);
+        float *da = rg_dst + (size_t)(l * 2 + 0) * 2 * (size_t)eng->hidden;
+        float *df = rg_dst + (size_t)(l * 2 + 1) * 2 * (size_t)eng->hidden;
+        for (int c = 0; c < eng->hidden; c++) {
+            float wa = s_attn[c];
+            float bga = (wa >= 0.0f) ? (1.0f / (1.0f + expf(-wa))) : (expf(wa) / (1.0f + expf(wa)));
+            float spa = (wa > 40.0f) ? wa : ((wa < -40.0f) ? expf(wa) : logf(1.0f + expf(wa)));
+            da[c]               = bga;
+            da[eng->hidden + c] = sqrtf(1.0f + bga) * expf(-0.5f * spa);
+
+            float wf = s_ffn[c];
+            float bgf = (wf >= 0.0f) ? (1.0f / (1.0f + expf(-wf))) : (expf(wf) / (1.0f + expf(wf)));
+            float spf = (wf > 40.0f) ? wf : ((wf < -40.0f) ? expf(wf) : logf(1.0f + expf(wf)));
+            df[c]               = bgf;
+            df[eng->hidden + c] = sqrtf(1.0f + bgf) * expf(-0.5f * spf);
+        }
+    }
+    pm_mark_readonly(eng->buf_res_gates);
 
     /* Enforce #authority Coax er_metal_admit / er_metal_admit_raw BEFORE committing residency! */
     int64_t ws_bytes   = (int64_t)eng->dev_info.working_set_bytes;
@@ -789,9 +832,13 @@ int ergo_metal_open(const ErgoMetalConfig *cfg, ErgoMetalEngine **out_eng, char 
 
     pm_commit_residency();
     eng->kv_tokens      = calloc((size_t)eng->max_seq, sizeof(int32_t));
-    eng->ema_step_b1_ms = 250.0;
-    eng->ema_draft_ms   = 35.0;
-    eng->ema_verify_ms  = 290.0;
+    eng->ema_step_b1_ms = 128.0;
+    eng->ema_draft_ms   = 18.0;
+    eng->ema_verify_ms  = 460.0;
+    eng->ema_emp_alpha  = 0.78;
+    for (int j = 0; j < 8; j++) {
+        eng->ema_pos_alpha[j] = 0.82 - 0.03 * (double)j;
+    }
 
     fprintf(stderr,
             "[ergo-metal] GPU='%s' (Metal4=%d, family=%d) | shards=%d (%.2f GiB zero-copy) + dspark=%.2f GiB | "
@@ -854,36 +901,103 @@ bool     ergo_metal_has_dspark(const ErgoMetalEngine *eng)    { return eng ? eng
 uint64_t ergo_metal_weights_bytes(const ErgoMetalEngine *eng) { return eng ? (eng->weights_bytes + eng->dspark_bytes) : 0; }
 uint64_t ergo_metal_kv_bytes(const ErgoMetalEngine *eng)      { return eng ? eng->kv_bytes : 0; }
 
-/* Helper: encode dense Q8_0 projection (uses simdgroup_matrix MMA for prefill B > 9, coalesced matvec for B <= 9) */
-static PmStatus encode_q8_proj(ErgoMetalEngine *eng, PmBatch batch, ErView w,
-                               PmBuffer x_buf, int64_t x_off, PmBuffer out_buf, int64_t out_off,
-                               int rows, int cols, int B) {
-    if (B > B_VERIFY_MAX) {
-        int64_t r_tiles = (rows + 31) / 32;
-        int64_t t_tiles = (B + 63) / 64;
-        PmArg args[10] = {
-            pma_i(rows), pma_i(cols), pma_i(B), pma_i((int64_t)w.qtype), pma_i(0),
-            pma_ev_u16(w), pma_v(eng->buf_dummy, 0, 16), pma_v(eng->buf_grids, 0, 4384),
-            pma_v(x_buf, x_off, (int64_t)B * cols), pma_v(out_buf, out_off, (int64_t)B * rows)
+/* Helper: encode dense Q8_0 projection (16-row SRAM-tiled matvec for B<=8, 8-row for B==9, MMA for B>9).
+ * mode: 0 = write, 1 = add (+=), 2 = write ReLU^2. */
+static PmStatus encode_q8_proj_mode(ErgoMetalEngine *eng, PmBatch batch, ErView w,
+                                    PmBuffer x_buf, int64_t x_off, PmBuffer out_buf, int64_t out_off,
+                                    int rows, int cols, int B, int mode) {
+    if (B <= 8) {
+        PmArg args[9] = {
+            pma_i(rows), pma_i(cols), pma_i(0), pma_i(cols), pma_i(B), pma_i(mode),
+            pma_ev_u16(w), pma_v(x_buf, x_off, (int64_t)B * cols), pma_v(out_buf, out_off, (int64_t)B * rows)
         };
-        return pm_launch(batch, eng->kerns[EK_MM_PREFILL_ANY], t_tiles * r_tiles, 128, 128, args, 10);
+        return pm_launch(batch, eng->kerns[EK_Q8_PROJ_16R], (rows + 15) / 16, 128, 128, args, 9);
     }
-    PmArg args[9] = {
-        pma_i(rows), pma_i(cols), pma_i(0), pma_i(cols), pma_i(B), pma_i(0),
-        pma_ev_u16(w), pma_v(x_buf, x_off, (int64_t)B * cols), pma_v(out_buf, out_off, (int64_t)B * rows)
+    if (B == 9) {
+        int add_flag = (mode == 1) ? 1 : 0;
+        PmArg args[9] = {
+            pma_i(rows), pma_i(cols), pma_i(0), pma_i(cols), pma_i(B), pma_i(add_flag),
+            pma_ev_u16(w), pma_v(x_buf, x_off, (int64_t)B * cols), pma_v(out_buf, out_off, (int64_t)B * rows)
+        };
+        PmStatus st = pm_launch(batch, eng->kerns[EK_Q8_MATVEC_NB], (rows + 7) / 8, 128, 128, args, 9);
+        if (st == PM_OK && mode == 2) {
+            pm_barrier(batch);
+            int64_t ne = (int64_t)B * rows;
+            PmArg ra[2] = { pma_i(ne), pma_v(out_buf, out_off, ne) };
+            st = pm_launch(batch, eng->kerns[EK_RELU2_INPLACE], (ne + 255) / 256, 256, 256, ra, 2);
+        }
+        return st;
+    }
+    int64_t r_tiles = (rows + 31) / 32;
+    int64_t t_tiles = (B + 63) / 64;
+    PmArg args[10] = {
+        pma_i(rows), pma_i(cols), pma_i(B), pma_i((int64_t)w.qtype), pma_i(0),
+        pma_ev_u16(w), pma_v(eng->buf_dummy, 0, 16), pma_v(eng->buf_grids, 0, 4384),
+        pma_v(x_buf, x_off, (int64_t)B * cols), pma_v(out_buf, out_off, (int64_t)B * rows)
     };
-    return pm_launch(batch, eng->kerns[EK_Q8_MATVEC_NB], (rows + 7) / 8, 128, 128, args, 9);
+    PmStatus st = pm_launch(batch, eng->kerns[EK_MM_PREFILL_ANY], t_tiles * r_tiles, 128, 128, args, 10);
+    if (st == PM_OK && mode == 2) {
+        pm_barrier(batch);
+        int64_t ne = (int64_t)B * rows;
+        PmArg ra[2] = { pma_i(ne), pma_v(out_buf, out_off, ne) };
+        st = pm_launch(batch, eng->kerns[EK_RELU2_INPLACE], (ne + 255) / 256, 256, 256, ra, 2);
+    }
+    return st;
+}
+
+/* Helper: dense Q8_0 projection for DSpark draft proposer (zero-barrier 16-row L1-streaming kernel) */
+static PmStatus encode_dspark_q8_proj(ErgoMetalEngine *eng, PmBatch batch, ErView w,
+                                      PmBuffer x_buf, int64_t x_off, PmBuffer out_buf, int64_t out_off,
+                                      int rows, int cols, int B) {
+    return encode_q8_proj_mode(eng, batch, w, x_buf, x_off, out_buf, out_off, rows, cols, B, 0);
+}
+
+/* Helper: indirect-dispatched specialized 16-row SRAM-grid Sub-MoE projection */
+static PmStatus encode_moe_proj(ErgoMetalEngine *eng, PmBatch batch, ErView w_view,
+                                PmBuffer sc_buf, int64_t sc_off, int64_t sc_cnt,
+                                PmBuffer x_buf, int64_t x_off, int64_t x_cnt,
+                                PmBuffer out_buf, int64_t out_cnt,
+                                int rows, int cols, int mb, int max_u, int is_up) {
+    int64_t gpe = (rows + 15) / 16;
+    int64_t ind_off = is_up ? 4 : 16;
+    int kid = -1;
+    if      (w_view.qtype == ER_QT_IQ2_XXS) kid = EK_MOE_IQ2XXS;
+    else if (w_view.qtype == ER_QT_IQ2_S)   kid = EK_MOE_IQ2S;
+    else if (w_view.qtype == ER_QT_IQ3_XXS) kid = EK_MOE_IQ3XXS;
+    else if (w_view.qtype == ER_QT_IQ3_S)   kid = EK_MOE_IQ3S;
+
+    if (kid >= 0) {
+        PmArg a[13] = {
+            pma_i(rows), pma_i(cols), pma_i(mb), pma_i(eng->top_k), pma_i(is_up),
+            pma_ev_u16(w_view), pma_v(eng->buf_grids, 0, 4384),
+            pma_v(x_buf, x_off, x_cnt),
+            pma_v(eng->buf_u_eids, 0, 256), pma_v(eng->buf_u_mask, 0, 256),
+            pma_v(eng->buf_u_slot, 0, 256 * 16), pma_v(eng->buf_u_cnt, 0, 8),
+            pma_v(out_buf, 0, out_cnt)
+        };
+        return pm_launch_indirect(batch, eng->kerns[kid], (int64_t)max_u * gpe, eng->buf_u_cnt, ind_off, 128, a, 13);
+    }
+
+    PmArg a[14] = {
+        pma_i(rows), pma_i(cols), pma_i(mb), pma_i(eng->top_k), pma_i((int64_t)w_view.qtype), pma_i(is_up),
+        pma_ev_u16(w_view), pma_v(sc_buf, sc_off, sc_cnt),
+        pma_v(x_buf, x_off, x_cnt),
+        pma_v(eng->buf_u_eids, 0, 256), pma_v(eng->buf_u_mask, 0, 256),
+        pma_v(eng->buf_u_slot, 0, 256 * 16), pma_v(eng->buf_u_cnt, 0, 8),
+        pma_v(out_buf, 0, out_cnt)
+    };
+    return pm_launch_indirect(batch, eng->kerns[EK_MOE_OTHER], (int64_t)max_u * gpe, eng->buf_u_cnt, ind_off, 128, a, 14);
 }
 
 static PmStatus encode_target_forward(ErgoMetalEngine *eng, PmBatch batch, PmBuffer tok_in_buf,
-                                      int B, int pos_base, bool do_lm_head, bool lm_last_only) {
+                                      int B, int pos_base, bool do_lm_head, bool lm_last_only, bool record_dspark_taps) {
     const int H = eng->hidden;
     const int V = eng->vocab;
     PmStatus st;
 
     #define CHK(call) do { st = (call); if (st != PM_OK) return st; } while (0)
 
-    /* 1. Embedding lookup */
+    /* 1. Embedding lookup + Layer 0 attention pre-norm */
     {
         PmArg a[5] = {
             pma_i(B), pma_i(H),
@@ -892,22 +1006,25 @@ static PmStatus encode_target_forward(ErgoMetalEngine *eng, PmBatch batch, PmBuf
         CHK(pm_launch(batch, eng->kerns[EK_EMBED_Q8], B, 256, 256, a, 5));
         pm_barrier(batch);
     }
+    {
+        PmArg a[5] = {
+            pma_i(H), pma_f(ER_RMS_EPS_F),
+            pma_v(eng->buf_x, 0, (int64_t)B * H), pma_ev_f32(eng->layers[0].attn_norm),
+            pma_v(eng->buf_normed, 0, (int64_t)B * H)
+        };
+        CHK(pm_launch(batch, eng->kerns[EK_RMSNORM], B, 256, 256, a, 5));
+        pm_barrier(batch);
+    }
 
     int next_tap_accum = 0;
+    const int up_gpe = (eng->moe_inter + 15) / 16;
+    const int dn_gpe = (H + 15) / 16;
+
     for (int l = 0; l < eng->n_layers; l++) {
         const ErLayerBind *lb = &eng->layers[l];
 
-        /* Attention pre-norm + wqkv */
-        {
-            PmArg a[5] = {
-                pma_i(H), pma_f(ER_RMS_EPS_F),
-                pma_v(eng->buf_x, 0, (int64_t)B * H), pma_ev_f32(lb->attn_norm),
-                pma_v(eng->buf_normed, 0, (int64_t)B * H)
-            };
-            CHK(pm_launch(batch, eng->kerns[EK_RMSNORM], B, 256, 256, a, 5));
-            pm_barrier(batch);
-        }
-        CHK(encode_q8_proj(eng, batch, lb->wqkv, eng->buf_normed, 0, eng->buf_qkv, 0, eng->qkv_rows, H, B));
+        /* wqkv (reads buf_normed already prepared by previous layer's fused post_ffn_norm!) */
+        CHK(encode_q8_proj_mode(eng, batch, lb->wqkv, eng->buf_normed, 0, eng->buf_qkv, 0, eng->qkv_rows, H, B, 0));
         pm_barrier(batch);
 
         /* QK RMSNorm + Interleaved RoPE + Local Ring BF16 / Global NoPE FP8 KV store */
@@ -949,54 +1066,31 @@ static PmStatus encode_target_forward(ErgoMetalEngine *eng, PmBatch batch, PmBuf
             pm_barrier(batch);
         }
 
-        /* Output projection + fused post_attn_norm + residual gate */
-        CHK(encode_q8_proj(eng, batch, lb->wo, eng->buf_attn_out, 0, eng->buf_proj, 0, H, H, B));
+        /* Output projection + fused post_attn_norm + precomputed gate + ffn_norm! */
+        CHK(encode_q8_proj_mode(eng, batch, lb->wo, eng->buf_attn_out, 0, eng->buf_proj, 0, H, H, B, 0));
         pm_barrier(batch);
         {
-            PmArg a[6] = {
-                pma_i(H), pma_f(ER_RMS_EPS_F),
-                pma_v(eng->buf_proj, 0, (int64_t)B * H), pma_ev_f32(lb->post_attn_norm),
-                pma_ev_f32(lb->post_attn_res), pma_v(eng->buf_x, 0, (int64_t)B * H)
-            };
-            CHK(pm_launch(batch, eng->kerns[EK_RMSNORM_GATE], B, 256, 256, a, 6));
-            pm_barrier(batch);
-        }
-
-        /* FFN / Sub-MoE pre-norm */
-        {
-            PmArg a[5] = {
-                pma_i(H), pma_f(ER_RMS_EPS_F),
-                pma_v(eng->buf_x, 0, (int64_t)B * H), pma_ev_f32(lb->ffn_norm),
+            int64_t rg_off = (int64_t)(l * 2 + 0) * 2 * H * 4;
+            PmArg a[9] = {
+                pma_i(H), pma_i(1), pma_f(ER_RMS_EPS_F),
+                pma_v(eng->buf_proj, 0, (int64_t)B * H),
+                pma_ev_f32(lb->post_attn_norm),
+                pma_v(eng->buf_res_gates, rg_off, 2 * H),
+                pma_v(eng->buf_x, 0, (int64_t)B * H),
+                pma_ev_f32(lb->ffn_norm),
                 pma_v(eng->buf_normed, 0, (int64_t)B * H)
             };
-            CHK(pm_launch(batch, eng->kerns[EK_RMSNORM], B, 256, 256, a, 5));
+            CHK(pm_launch(batch, eng->kerns[EK_RMSNORM_GATE_NEXT], B, 256, 256, a, 9));
             pm_barrier(batch);
         }
 
         if (l == 0) {
-            int64_t d_elem = (int64_t)B * eng->dense_inter;
-            CHK(encode_q8_proj(eng, batch, lb->dense_up, eng->buf_normed, 0, eng->buf_dense_mid, 0, eng->dense_inter, H, B));
+            /* Fused dense_up + ReLU^2 -> dense_down */
+            CHK(encode_q8_proj_mode(eng, batch, lb->dense_up, eng->buf_normed, 0, eng->buf_dense_mid, 0, eng->dense_inter, H, B, 2));
             pm_barrier(batch);
-            {
-                PmArg a[2] = { pma_i(d_elem), pma_v(eng->buf_dense_mid, 0, d_elem) };
-                CHK(pm_launch(batch, eng->kerns[EK_RELU2_INPLACE], (d_elem + 255) / 256, 256, 256, a, 2));
-                pm_barrier(batch);
-            }
-            CHK(encode_q8_proj(eng, batch, lb->dense_down, eng->buf_dense_mid, 0, eng->buf_proj, 0, H, eng->dense_inter, B));
+            CHK(encode_q8_proj_mode(eng, batch, lb->dense_down, eng->buf_dense_mid, 0, eng->buf_proj, 0, H, eng->dense_inter, B, 0));
             pm_barrier(batch);
-        } else {
-            /* Shared expert across all B tokens */
-            int64_t sh_elem = (int64_t)B * eng->shared_inter;
-            CHK(encode_q8_proj(eng, batch, lb->shared_up, eng->buf_normed, 0, eng->buf_sh_mid, 0, eng->shared_inter, H, B));
-            pm_barrier(batch);
-            {
-                PmArg a[2] = { pma_i(sh_elem), pma_v(eng->buf_sh_mid, 0, sh_elem) };
-                CHK(pm_launch(batch, eng->kerns[EK_RELU2_INPLACE], (sh_elem + 255) / 256, 256, 256, a, 2));
-                pm_barrier(batch);
-            }
-            CHK(encode_q8_proj(eng, batch, lb->shared_down, eng->buf_sh_mid, 0, eng->buf_sh_out, 0, H, eng->shared_inter, B));
-
-            /* Routed Sub-MoE in micro-batches of <= 8 tokens (exact B=1..9 single pass during verify!) */
+        } else if (B <= 8) {
             PmBuffer up_sc = lb->up_proj_scale.buf ? lb->up_proj_scale.buf : eng->buf_dummy;
             int64_t  up_so = lb->up_proj_scale.buf ? lb->up_proj_scale.off : 0;
             int64_t  up_sn = lb->up_proj_scale.buf ? (lb->up_proj_scale.nbytes / 2) : 16;
@@ -1005,9 +1099,91 @@ static PmStatus encode_target_forward(ErgoMetalEngine *eng, PmBatch batch, PmBuf
             int64_t  dn_so = lb->down_proj_scale.buf ? lb->down_proj_scale.off : 0;
             int64_t  dn_sn = lb->down_proj_scale.buf ? (lb->down_proj_scale.nbytes / 2) : 16;
 
-            int step_b = (B <= B_VERIFY_MAX) ? B : 8;
-            for (int b0 = 0; b0 < B; b0 += step_b) {
-                int mb = (b0 + step_b <= B) ? step_b : (B - b0);
+            int max_u = B * eng->top_k;
+            if (max_u > eng->num_experts) max_u = eng->num_experts;
+
+            /* Wave F (concurrent): shared_up+ReLU^2 + F32 router gate matvec */
+            CHK(encode_q8_proj_mode(eng, batch, lb->shared_up, eng->buf_normed, 0, eng->buf_sh_mid, 0, eng->shared_inter, H, B, 2));
+            {
+                PmArg a[6] = {
+                    pma_i(eng->num_experts), pma_i(H), pma_i(B),
+                    pma_ev_f32(lb->gate_kernel), pma_v(eng->buf_normed, 0, (int64_t)B * H),
+                    pma_v(eng->buf_r_logits, 0, (int64_t)B * eng->num_experts)
+                };
+                CHK(pm_launch(batch, eng->kerns[EK_F32_MATVEC_NB], eng->num_experts, 256, 256, a, 6));
+            }
+            pm_barrier(batch);
+
+            /* Wave G (concurrent): shared_down + parallel Top-8 route plan & indirect dispatch setup */
+            CHK(encode_q8_proj_mode(eng, batch, lb->shared_down, eng->buf_sh_mid, 0, eng->buf_sh_out, 0, H, eng->shared_inter, B, 0));
+            {
+                PmArg a[14] = {
+                    pma_i(eng->num_experts), pma_i(eng->top_k), pma_i(B), pma_i(up_gpe), pma_i(dn_gpe), pma_f(ER_ROUTED_SCALE_F),
+                    pma_v(eng->buf_r_logits, 0, (int64_t)B * eng->num_experts),
+                    pma_ev_f32(lb->router_bias),
+                    pma_v(eng->buf_r_ids, 0, (int64_t)B * eng->top_k),
+                    pma_v(eng->buf_r_wts, 0, (int64_t)B * eng->top_k),
+                    pma_v(eng->buf_u_eids, 0, 256), pma_v(eng->buf_u_mask, 0, 256),
+                    pma_v(eng->buf_u_slot, 0, 256 * 16), pma_v(eng->buf_u_cnt, 0, 8)
+                };
+                CHK(pm_launch(batch, eng->kerns[EK_MOE_ROUTE_PLAN], 1, 256, 256, a, 14));
+            }
+            pm_barrier(batch);
+
+            /* Wave H: indirect-dispatched deduplicated Sub-MoE Up + ReLU^2 */
+            CHK(encode_moe_proj(eng, batch, lb->up_proj, up_sc, up_so, up_sn,
+                                eng->buf_normed, 0, (int64_t)B * H,
+                                eng->buf_moe_mid, (int64_t)B * eng->top_k * eng->moe_inter,
+                                eng->moe_inter, H, B, max_u, 1));
+            pm_barrier(batch);
+
+            /* Wave I: indirect-dispatched deduplicated Sub-MoE Down */
+            CHK(encode_moe_proj(eng, batch, lb->down_proj, dn_sc, dn_so, dn_sn,
+                                eng->buf_moe_mid, 0, (int64_t)B * eng->top_k * eng->moe_inter,
+                                eng->buf_moe_slot, (int64_t)B * eng->top_k * H,
+                                H, eng->moe_inter, B, max_u, 0));
+            pm_barrier(batch);
+
+            /* Wave J: zero-writeback per-slot RMS inverse -> 32-TG/tok scaled combine */
+            {
+                PmArg a[6] = {
+                    pma_i(H), pma_i(eng->top_k), pma_f(ER_RMS_EPS_F),
+                    pma_v(eng->buf_sh_out, 0, (int64_t)B * H),
+                    pma_v(eng->buf_moe_slot, 0, (int64_t)B * eng->top_k * H),
+                    pma_v(eng->buf_slot_inv, 0, (int64_t)B * (eng->top_k + 1))
+                };
+                CHK(pm_launch(batch, eng->kerns[EK_MOE_SLOT_RMS_INV], (int64_t)B * (eng->top_k + 1), 256, 256, a, 6));
+                pm_barrier(batch);
+            }
+            {
+                PmArg a[10] = {
+                    pma_i(H), pma_i(eng->top_k),
+                    pma_v(eng->buf_sh_out, 0, (int64_t)B * H), pma_ev_f32(lb->shared_out_norm),
+                    pma_v(eng->buf_moe_slot, 0, (int64_t)B * eng->top_k * H), pma_ev_f32(lb->expert_out_norm),
+                    pma_v(eng->buf_r_ids, 0, (int64_t)B * eng->top_k),
+                    pma_v(eng->buf_r_wts, 0, (int64_t)B * eng->top_k),
+                    pma_v(eng->buf_slot_inv, 0, (int64_t)B * (eng->top_k + 1)),
+                    pma_v(eng->buf_proj, 0, (int64_t)B * H)
+                };
+                CHK(pm_launch(batch, eng->kerns[EK_MOE_COMBINE_SCALED], (int64_t)B * ((H + 255) / 256), 256, 256, a, 10));
+                pm_barrier(batch);
+            }
+        } else {
+            /* Prefill (B > 8): shared expert MMA across all B tokens + micro-batched (mb <= 8) routed MoE */
+            CHK(encode_q8_proj_mode(eng, batch, lb->shared_up, eng->buf_normed, 0, eng->buf_sh_mid, 0, eng->shared_inter, H, B, 2));
+            pm_barrier(batch);
+            CHK(encode_q8_proj_mode(eng, batch, lb->shared_down, eng->buf_sh_mid, 0, eng->buf_sh_out, 0, H, eng->shared_inter, B, 0));
+
+            PmBuffer up_sc = lb->up_proj_scale.buf ? lb->up_proj_scale.buf : eng->buf_dummy;
+            int64_t  up_so = lb->up_proj_scale.buf ? lb->up_proj_scale.off : 0;
+            int64_t  up_sn = lb->up_proj_scale.buf ? (lb->up_proj_scale.nbytes / 2) : 16;
+
+            PmBuffer dn_sc = lb->down_proj_scale.buf ? lb->down_proj_scale.buf : eng->buf_dummy;
+            int64_t  dn_so = lb->down_proj_scale.buf ? lb->down_proj_scale.off : 0;
+            int64_t  dn_sn = lb->down_proj_scale.buf ? (lb->down_proj_scale.nbytes / 2) : 16;
+
+            for (int b0 = 0; b0 < B; b0 += 8) {
+                int mb = (b0 + 8 <= B) ? 8 : (B - b0);
                 int max_u = mb * eng->top_k;
                 if (max_u > eng->num_experts) max_u = eng->num_experts;
                 int64_t x_boff  = (int64_t)b0 * H * 4;
@@ -1020,106 +1196,107 @@ static PmStatus encode_target_forward(ErgoMetalEngine *eng, PmBatch batch, PmBuf
                         pma_ev_f32(lb->gate_kernel), pma_v(eng->buf_normed, x_boff, (int64_t)mb * H),
                         pma_v(eng->buf_r_logits, 0, (int64_t)mb * eng->num_experts)
                     };
-                    CHK(pm_launch(batch, eng->kerns[EK_F32_MATVEC_NB], (eng->num_experts + 3) / 4, 128, 128, a, 6));
+                    CHK(pm_launch(batch, eng->kerns[EK_F32_MATVEC_NB], eng->num_experts, 256, 256, a, 6));
                     pm_barrier(batch);
                 }
-                /* Route top-8 + deduplicate active experts */
                 {
-                    PmArg a[12] = {
-                        pma_i(eng->num_experts), pma_i(eng->top_k), pma_i(mb), pma_f(ER_ROUTED_SCALE_F),
+                    PmArg a[14] = {
+                        pma_i(eng->num_experts), pma_i(eng->top_k), pma_i(mb), pma_i(up_gpe), pma_i(dn_gpe), pma_f(ER_ROUTED_SCALE_F),
                         pma_v(eng->buf_r_logits, 0, (int64_t)mb * eng->num_experts),
                         pma_ev_f32(lb->router_bias),
                         pma_v(eng->buf_r_ids, 0, (int64_t)mb * eng->top_k),
                         pma_v(eng->buf_r_wts, 0, (int64_t)mb * eng->top_k),
                         pma_v(eng->buf_u_eids, 0, 256), pma_v(eng->buf_u_mask, 0, 256),
-                        pma_v(eng->buf_u_slot, 0, 256 * 16), pma_v(eng->buf_u_cnt, 0, 4)
+                        pma_v(eng->buf_u_slot, 0, 256 * 16), pma_v(eng->buf_u_cnt, 0, 8)
                     };
-                    CHK(pm_launch(batch, eng->kerns[EK_MOE_ROUTE_PLAN], 1, 256, 256, a, 12));
+                    CHK(pm_launch(batch, eng->kerns[EK_MOE_ROUTE_PLAN], 1, 256, 256, a, 14));
                     pm_barrier(batch);
                 }
-                /* Deduplicated Up + ReLU^2 */
-                {
-                    PmArg a[14] = {
-                        pma_i(eng->moe_inter), pma_i(H), pma_i(mb), pma_i(eng->top_k), pma_i((int64_t)lb->up_proj.qtype),
-                        pma_ev_u16(lb->up_proj), pma_v(up_sc, up_so, up_sn), pma_v(eng->buf_grids, 0, 4384),
-                        pma_v(eng->buf_normed, x_boff, (int64_t)mb * H),
-                        pma_v(eng->buf_u_eids, 0, 256), pma_v(eng->buf_u_mask, 0, 256),
-                        pma_v(eng->buf_u_slot, 0, 256 * 16), pma_v(eng->buf_u_cnt, 0, 4),
-                        pma_v(eng->buf_moe_mid, 0, (int64_t)mb * eng->top_k * eng->moe_inter)
-                    };
-                    CHK(pm_launch(batch, eng->kerns[EK_MOE_UP_RELU2_NB], (int64_t)max_u * ((eng->moe_inter + 3) / 4), 128, 128, a, 14));
-                    pm_barrier(batch);
-                }
-                /* Deduplicated Down */
-                {
-                    PmArg a[14] = {
-                        pma_i(H), pma_i(eng->moe_inter), pma_i(mb), pma_i(eng->top_k), pma_i((int64_t)lb->down_proj.qtype),
-                        pma_ev_u16(lb->down_proj), pma_v(dn_sc, dn_so, dn_sn), pma_v(eng->buf_grids, 0, 4384),
-                        pma_v(eng->buf_moe_mid, 0, (int64_t)mb * eng->top_k * eng->moe_inter),
-                        pma_v(eng->buf_u_eids, 0, 256), pma_v(eng->buf_u_mask, 0, 256),
-                        pma_v(eng->buf_u_slot, 0, 256 * 16), pma_v(eng->buf_u_cnt, 0, 4),
-                        pma_v(eng->buf_moe_slot, 0, (int64_t)mb * eng->top_k * H)
-                    };
-                    CHK(pm_launch(batch, eng->kerns[EK_MOE_DOWN_RAW_NB], (int64_t)max_u * ((H + 3) / 4), 128, 128, a, 14));
-                    pm_barrier(batch);
-                }
-                /* Per-slot expert + shared RMSNorm */
-                {
-                    PmArg a[8] = {
-                        pma_i(H), pma_i(eng->top_k), pma_f(ER_RMS_EPS_F),
-                        pma_v(eng->buf_sh_out, sh_boff, (int64_t)mb * H), pma_ev_f32(lb->shared_out_norm),
-                        pma_v(eng->buf_moe_slot, 0, (int64_t)mb * eng->top_k * H),
-                        pma_ev_f32(lb->expert_out_norm), pma_v(eng->buf_r_ids, 0, (int64_t)mb * eng->top_k)
-                    };
-                    CHK(pm_launch(batch, eng->kerns[EK_MOE_SLOT_RMSNORM], (int64_t)mb * (eng->top_k + 1), 256, 256, a, 8));
-                    pm_barrier(batch);
-                }
-                /* Combine shared + weighted routed slots */
+                CHK(encode_moe_proj(eng, batch, lb->up_proj, up_sc, up_so, up_sn,
+                                    eng->buf_normed, x_boff, (int64_t)mb * H,
+                                    eng->buf_moe_mid, (int64_t)mb * eng->top_k * eng->moe_inter,
+                                    eng->moe_inter, H, mb, max_u, 1));
+                pm_barrier(batch);
+                CHK(encode_moe_proj(eng, batch, lb->down_proj, dn_sc, dn_so, dn_sn,
+                                    eng->buf_moe_mid, 0, (int64_t)mb * eng->top_k * eng->moe_inter,
+                                    eng->buf_moe_slot, (int64_t)mb * eng->top_k * H,
+                                    H, eng->moe_inter, mb, max_u, 0));
+                pm_barrier(batch);
                 {
                     PmArg a[6] = {
-                        pma_i(H), pma_i(eng->top_k),
+                        pma_i(H), pma_i(eng->top_k), pma_f(ER_RMS_EPS_F),
                         pma_v(eng->buf_sh_out, sh_boff, (int64_t)mb * H),
                         pma_v(eng->buf_moe_slot, 0, (int64_t)mb * eng->top_k * H),
+                        pma_v(eng->buf_slot_inv, 0, (int64_t)mb * (eng->top_k + 1))
+                    };
+                    CHK(pm_launch(batch, eng->kerns[EK_MOE_SLOT_RMS_INV], (int64_t)mb * (eng->top_k + 1), 256, 256, a, 6));
+                    pm_barrier(batch);
+                }
+                {
+                    PmArg a[10] = {
+                        pma_i(H), pma_i(eng->top_k),
+                        pma_v(eng->buf_sh_out, sh_boff, (int64_t)mb * H), pma_ev_f32(lb->shared_out_norm),
+                        pma_v(eng->buf_moe_slot, 0, (int64_t)mb * eng->top_k * H), pma_ev_f32(lb->expert_out_norm),
+                        pma_v(eng->buf_r_ids, 0, (int64_t)mb * eng->top_k),
                         pma_v(eng->buf_r_wts, 0, (int64_t)mb * eng->top_k),
+                        pma_v(eng->buf_slot_inv, 0, (int64_t)mb * (eng->top_k + 1)),
                         pma_v(eng->buf_proj, sh_boff, (int64_t)mb * H)
                     };
-                    CHK(pm_launch(batch, eng->kerns[EK_MOE_COMBINE_NB], mb, 256, 256, a, 6));
+                    CHK(pm_launch(batch, eng->kerns[EK_MOE_COMBINE_SCALED], (int64_t)mb * ((H + 255) / 256), 256, 256, a, 10));
                     pm_barrier(batch);
                 }
             }
         }
 
-        /* Fused post_ffn_norm + residual gate -> buf_x */
+        /* Fused post_ffn_norm + precomputed residual gate + next layer attn_norm (or final_norm!) */
         {
-            PmArg a[6] = {
-                pma_i(H), pma_f(ER_RMS_EPS_F),
-                pma_v(eng->buf_proj, 0, (int64_t)B * H), pma_ev_f32(lb->post_ffn_norm),
-                pma_ev_f32(lb->post_ffn_res), pma_v(eng->buf_x, 0, (int64_t)B * H)
+            int64_t rg_off = (int64_t)(l * 2 + 1) * 2 * H * 4;
+            int do_next = 0;
+            ErView next_nw = eng->final_norm;
+            if (l + 1 < eng->n_layers) {
+                do_next = 1;
+                next_nw = eng->layers[l + 1].attn_norm;
+            } else if (do_lm_head && !(lm_last_only && B > 1)) {
+                do_next = 1;
+                next_nw = eng->final_norm;
+            }
+            PmArg a[9] = {
+                pma_i(H), pma_i(do_next), pma_f(ER_RMS_EPS_F),
+                pma_v(eng->buf_proj, 0, (int64_t)B * H),
+                pma_ev_f32(lb->post_ffn_norm),
+                pma_v(eng->buf_res_gates, rg_off, 2 * H),
+                pma_v(eng->buf_x, 0, (int64_t)B * H),
+                pma_ev_f32(next_nw),
+                pma_v(eng->buf_normed, 0, (int64_t)B * H)
             };
-            CHK(pm_launch(batch, eng->kerns[EK_RMSNORM_GATE], B, 256, 256, a, 6));
+            CHK(pm_launch(batch, eng->kerns[EK_RMSNORM_GATE_NEXT], B, 256, 256, a, 9));
             pm_barrier(batch);
         }
 
-        /* Accumulate DSpark fc.weight tap slice(s) matching layer l! */
-        if (eng->has_dspark) {
+        /* Accumulate DSpark fc.weight tap slice(s) matching layer l (overlaps with l+1 wqkv when unique!) */
+        if (record_dspark_taps && eng->has_dspark) {
+            int matched_on_l = 0;
+            for (int ti = 0; ti < DS_NTAPS; ti++) if (eng->tap_layers[ti] == l) matched_on_l++;
+            int seen_on_l = 0;
             for (int ti = 0; ti < DS_NTAPS; ti++) {
                 if (eng->tap_layers[ti] == l) {
-                    int add_flag = (next_tap_accum > 0) ? 1 : 0;
+                    int mode_flag = (next_tap_accum > 0) ? 1 : 0;
                     next_tap_accum++;
-                    /* Sub-batch by 8 if B > B_VERIFY_MAX since EK_Q8_MATVEC_NB handles col_off + add */
-                    int step_t = (B <= B_VERIFY_MAX) ? B : 8;
-                    for (int b0 = 0; b0 < B; b0 += step_t) {
-                        int tb = (b0 + step_t <= B) ? step_t : (B - b0);
+                    seen_on_l++;
+                    for (int b0 = 0; b0 < B; b0 += 8) {
+                        int tb = (b0 + 8 <= B) ? 8 : (B - b0);
                         int64_t boff = (int64_t)b0 * H * 4;
                         PmArg a[9] = {
-                            pma_i(H), pma_i(H * DS_NTAPS), pma_i(ti * H), pma_i(H), pma_i(tb), pma_i(add_flag),
+                            pma_i(H), pma_i(H * DS_NTAPS), pma_i(ti * H), pma_i(H), pma_i(tb), pma_i(mode_flag),
                             pma_ev_u16(eng->ds_fc),
                             pma_v(eng->buf_x, boff, (int64_t)tb * H),
                             pma_v(eng->buf_ctx_raw, boff, (int64_t)tb * H)
                         };
-                        CHK(pm_launch(batch, eng->kerns[EK_Q8_MATVEC_NB], (H + 7) / 8, 128, 128, a, 9));
+                        CHK(pm_launch(batch, eng->kerns[EK_Q8_PROJ_16R], (H + 15) / 16, 128, 128, a, 9));
                     }
-                    pm_barrier(batch);
+                    if (seen_on_l < matched_on_l || l == eng->n_layers - 1) {
+                        pm_barrier(batch);
+                    }
                 }
             }
         }
@@ -1127,8 +1304,8 @@ static PmStatus encode_target_forward(ErgoMetalEngine *eng, PmBatch batch, PmBuf
 
     if (do_lm_head) {
         int lm_B = lm_last_only ? 1 : B;
-        int64_t x_off = lm_last_only ? ((int64_t)(B - 1) * H * 4) : 0;
-        {
+        if (lm_last_only && B > 1) {
+            int64_t x_off = (int64_t)(B - 1) * H * 4;
             PmArg a[5] = {
                 pma_i(H), pma_f(ER_RMS_EPS_F),
                 pma_v(eng->buf_x, x_off, (int64_t)lm_B * H), pma_ev_f32(eng->final_norm),
@@ -1137,7 +1314,7 @@ static PmStatus encode_target_forward(ErgoMetalEngine *eng, PmBatch batch, PmBuf
             CHK(pm_launch(batch, eng->kerns[EK_RMSNORM], lm_B, 256, 256, a, 5));
             pm_barrier(batch);
         }
-        CHK(encode_q8_proj(eng, batch, eng->lm_head, eng->buf_normed, 0, eng->buf_logits, 0, V, H, lm_B));
+        CHK(encode_q8_proj_mode(eng, batch, eng->lm_head, eng->buf_normed, 0, eng->buf_logits, 0, V, H, lm_B, 0));
         pm_barrier(batch);
         {
             PmArg a1[4] = {
@@ -1179,13 +1356,13 @@ static PmStatus encode_dspark_ctx_kv(ErgoMetalEngine *eng, PmBatch batch, int n_
         pm_barrier(batch);
     }
 
+    int64_t kvcnt = (int64_t)eng->max_seq * kv_dim;
     for (int dl = 0; dl < eng->ds_layers; dl++) {
         const ErDSparkLayerBind *dsl = &eng->ds_l[dl];
-        CHK(encode_q8_proj(eng, batch, dsl->wk, eng->buf_ctx_norm, 0, eng->buf_dk_ctx, 0, kv_dim, H, n_ctx));
-        CHK(encode_q8_proj(eng, batch, dsl->wv, eng->buf_ctx_norm, 0, eng->buf_dv_ctx, 0, kv_dim, H, n_ctx));
+        CHK(encode_dspark_q8_proj(eng, batch, dsl->wk, eng->buf_ctx_norm, 0, eng->buf_dk_ctx, 0, kv_dim, H, n_ctx));
+        CHK(encode_dspark_q8_proj(eng, batch, dsl->wv, eng->buf_ctx_norm, 0, eng->buf_dv_ctx, 0, kv_dim, H, n_ctx));
         pm_barrier(batch);
 
-        int64_t kvcnt = (int64_t)eng->max_seq * kv_dim;
         PmArg a[10] = {
             pma_i(n_ctx), pma_i(pos_base), pma_i(eng->kv_heads), pma_f(ER_RMS_EPS_F),
             pma_v(eng->buf_dk_ctx, 0, (int64_t)n_ctx * kv_dim),
@@ -1213,7 +1390,7 @@ static PmStatus encode_dspark_draft(ErgoMetalEngine *eng, PmBatch batch,
         CHK(encode_dspark_ctx_kv(eng, batch, n_ctx_new, ctx_pos_base));
     }
 
-    /* Embed [anchor_tok, MASK(4) x 7] -> buf_dx */
+    /* Embed [anchor_tok, MASK(4) x 7] -> buf_dx + Layer 0 in_norm -> buf_dnorm */
     {
         PmArg a[5] = {
             pma_i(NB), pma_i(H),
@@ -1223,28 +1400,30 @@ static PmStatus encode_dspark_draft(ErgoMetalEngine *eng, PmBatch batch,
         CHK(pm_launch(batch, eng->kerns[EK_EMBED_Q8], NB, 256, 256, a, 5));
         pm_barrier(batch);
     }
+    {
+        PmArg a[5] = {
+            pma_i(H), pma_f(ER_RMS_EPS_F),
+            pma_v(eng->buf_dx, 0, (int64_t)NB * H), pma_ev_f32(eng->ds_l[0].in_norm),
+            pma_v(eng->buf_dnorm, 0, (int64_t)NB * H)
+        };
+        CHK(pm_launch(batch, eng->kerns[EK_RMSNORM], NB, 256, 256, a, 5));
+        pm_barrier(batch);
+    }
 
     int64_t kvcnt = (int64_t)eng->max_seq * kv_dim;
+    int64_t nh    = (int64_t)NB * H;
     for (int dl = 0; dl < eng->ds_layers; dl++) {
         const ErDSparkLayerBind *dsl = &eng->ds_l[dl];
-        {
-            PmArg a[5] = {
-                pma_i(H), pma_f(ER_RMS_EPS_F),
-                pma_v(eng->buf_dx, 0, (int64_t)NB * H), pma_ev_f32(dsl->in_norm),
-                pma_v(eng->buf_dnorm, 0, (int64_t)NB * H)
-            };
-            CHK(pm_launch(batch, eng->kerns[EK_RMSNORM], NB, 256, 256, a, 5));
-            pm_barrier(batch);
-        }
-        CHK(encode_q8_proj(eng, batch, dsl->wq, eng->buf_dnorm, 0, eng->buf_dq, 0, H, H, NB));
-        CHK(encode_q8_proj(eng, batch, dsl->wk, eng->buf_dnorm, 0, eng->buf_dk, 0, kv_dim, H, NB));
-        CHK(encode_q8_proj(eng, batch, dsl->wv, eng->buf_dnorm, 0, eng->buf_dv, 0, kv_dim, H, NB));
+
+        CHK(encode_dspark_q8_proj(eng, batch, dsl->wq, eng->buf_dnorm, 0, eng->buf_dq, 0, H, H, NB));
+        CHK(encode_dspark_q8_proj(eng, batch, dsl->wk, eng->buf_dnorm, 0, eng->buf_dk, 0, kv_dim, H, NB));
+        CHK(encode_dspark_q8_proj(eng, batch, dsl->wv, eng->buf_dnorm, 0, eng->buf_dv, 0, kv_dim, H, NB));
         pm_barrier(batch);
 
         {
             PmArg a[10] = {
                 pma_i(NB), pma_i(draft_start), pma_i(eng->q_heads), pma_i(eng->kv_heads), pma_f(ER_RMS_EPS_F),
-                pma_v(eng->buf_dq, 0, (int64_t)NB * H), pma_v(eng->buf_dk, 0, (int64_t)NB * kv_dim),
+                pma_v(eng->buf_dq, 0, nh), pma_v(eng->buf_dk, 0, (int64_t)NB * kv_dim),
                 pma_ev_f32(dsl->q_norm), pma_ev_f32(dsl->k_norm), pma_v(eng->buf_inv_freq, 0, 64)
             };
             CHK(pm_launch(batch, eng->kerns[EK_DS_NOISE_QK_ROPE], (int64_t)NB * (eng->q_heads + eng->kv_heads), 32, 128, a, 10));
@@ -1253,34 +1432,31 @@ static PmStatus encode_dspark_draft(ErgoMetalEngine *eng, PmBatch batch,
         {
             PmArg a[10] = {
                 pma_i(NB), pma_i(draft_start), pma_i(eng->q_heads), pma_i(eng->kv_heads),
-                pma_v(eng->buf_dq, 0, (int64_t)NB * H),
+                pma_v(eng->buf_dq, 0, nh),
                 pma_v(eng->buf_dk, 0, (int64_t)NB * kv_dim),
                 pma_v(eng->buf_dv, 0, (int64_t)NB * kv_dim),
                 pma_v(dsl->k_cache_bf16, 0, kvcnt), pma_v(dsl->v_cache_bf16, 0, kvcnt),
-                pma_v(eng->buf_attn_out, 0, (int64_t)NB * H)
+                pma_v(eng->buf_attn_out, 0, nh)
             };
             CHK(pm_launch(batch, eng->kerns[EK_DS_BIDIR_ATTN], (int64_t)NB * eng->q_heads, 128, 128, a, 10));
             pm_barrier(batch);
         }
-        CHK(encode_q8_proj(eng, batch, dsl->wo, eng->buf_attn_out, 0, eng->buf_proj, 0, H, H, NB));
+        CHK(encode_dspark_q8_proj(eng, batch, dsl->wo, eng->buf_attn_out, 0, eng->buf_proj, 0, H, H, NB));
         pm_barrier(batch);
+
+        /* Fused residual add + post_norm */
         {
-            int64_t nh = (int64_t)NB * H;
-            PmArg a[3] = { pma_i(nh), pma_v(eng->buf_dx, 0, nh), pma_v(eng->buf_proj, 0, nh) };
-            CHK(pm_launch(batch, eng->kerns[EK_ADD_INPLACE], (nh + 255) / 256, 256, 256, a, 3));
-            pm_barrier(batch);
-        }
-        {
-            PmArg a[5] = {
+            PmArg a[6] = {
                 pma_i(H), pma_f(ER_RMS_EPS_F),
-                pma_v(eng->buf_dx, 0, (int64_t)NB * H), pma_ev_f32(dsl->post_norm),
-                pma_v(eng->buf_dnorm, 0, (int64_t)NB * H)
+                pma_v(eng->buf_dx, 0, nh), pma_v(eng->buf_proj, 0, nh),
+                pma_ev_f32(dsl->post_norm), pma_v(eng->buf_dnorm, 0, nh)
             };
-            CHK(pm_launch(batch, eng->kerns[EK_RMSNORM], NB, 256, 256, a, 5));
+            CHK(pm_launch(batch, eng->kerns[EK_ADD_RMSNORM], NB, 256, 256, a, 6));
             pm_barrier(batch);
         }
-        CHK(encode_q8_proj(eng, batch, dsl->wgate, eng->buf_dnorm, 0, eng->buf_dgate, 0, eng->ds_inter, H, NB));
-        CHK(encode_q8_proj(eng, batch, dsl->wup,   eng->buf_dnorm, 0, eng->buf_dup,   0, eng->ds_inter, H, NB));
+
+        CHK(encode_dspark_q8_proj(eng, batch, dsl->wgate, eng->buf_dnorm, 0, eng->buf_dgate, 0, eng->ds_inter, H, NB));
+        CHK(encode_dspark_q8_proj(eng, batch, dsl->wup,   eng->buf_dnorm, 0, eng->buf_dup,   0, eng->ds_inter, H, NB));
         pm_barrier(batch);
         {
             int64_t ni = (int64_t)NB * eng->ds_inter;
@@ -1290,36 +1466,33 @@ static PmStatus encode_dspark_draft(ErgoMetalEngine *eng, PmBatch batch,
             CHK(pm_launch(batch, eng->kerns[EK_SILU_MUL], (ni + 255) / 256, 256, 256, a, 4));
             pm_barrier(batch);
         }
-        CHK(encode_q8_proj(eng, batch, dsl->wdown, eng->buf_dgate, 0, eng->buf_proj, 0, H, eng->ds_inter, NB));
+        CHK(encode_dspark_q8_proj(eng, batch, dsl->wdown, eng->buf_dgate, 0, eng->buf_proj, 0, H, eng->ds_inter, NB));
         pm_barrier(batch);
+
+        /* Fused residual add + next layer in_norm (or final ds_norm on last layer!) */
         {
-            int64_t nh = (int64_t)NB * H;
-            PmArg a[3] = { pma_i(nh), pma_v(eng->buf_dx, 0, nh), pma_v(eng->buf_proj, 0, nh) };
-            CHK(pm_launch(batch, eng->kerns[EK_ADD_INPLACE], (nh + 255) / 256, 256, 256, a, 3));
+            ErView nxt_norm = (dl + 1 < eng->ds_layers) ? eng->ds_l[dl + 1].in_norm : eng->ds_norm;
+            PmArg a[6] = {
+                pma_i(H), pma_f(ER_RMS_EPS_F),
+                pma_v(eng->buf_dx, 0, nh), pma_v(eng->buf_proj, 0, nh),
+                pma_ev_f32(nxt_norm), pma_v(eng->buf_dnorm, 0, nh)
+            };
+            CHK(pm_launch(batch, eng->kerns[EK_ADD_RMSNORM], NB, 256, 256, a, 6));
             pm_barrier(batch);
         }
     }
 
-    /* Final DSpark norm + shared target Q8_0 lm_head on K positions */
-    {
-        PmArg a[5] = {
-            pma_i(H), pma_f(ER_RMS_EPS_F),
-            pma_v(eng->buf_dx, 0, (int64_t)NB * H), pma_ev_f32(eng->ds_norm),
-            pma_v(eng->buf_dnorm, 0, (int64_t)NB * H)
-        };
-        CHK(pm_launch(batch, eng->kerns[EK_RMSNORM], NB, 256, 256, a, 5));
-        pm_barrier(batch);
-    }
-    CHK(encode_q8_proj(eng, batch, eng->lm_head, eng->buf_dnorm, 0, eng->buf_logits, 0, V, H, K));
+    /* Native MMA shared target Q8_0 lm_head on K positions */
+    CHK(encode_dspark_q8_proj(eng, batch, eng->lm_head, eng->buf_dnorm, 0, eng->buf_logits, 0, V, H, K));
     pm_barrier(batch);
 
-    /* K-step autoregressive Markov head + confidence head + GPU argmax */
+    /* K-step autoregressive Markov head + confidence head + fused Markov-Argmax! */
     for (int m = 0; m < K; m++) {
         {
             PmArg a[10] = {
                 pma_i(m), pma_i(H), pma_i(eng->ds_rank),
                 pma_v(eng->buf_prev_tok, 0, 1), pma_ev_u16(eng->ds_markov_w1),
-                pma_v(eng->buf_dnorm, 0, (int64_t)NB * H),
+                pma_v(eng->buf_dnorm, 0, nh),
                 pma_ev_f32(eng->ds_conf_w), pma_ev_f32(eng->ds_conf_b),
                 pma_v(eng->buf_s_emb, 0, eng->ds_rank), pma_v(eng->buf_alpha, 0, NB)
             };
@@ -1327,20 +1500,13 @@ static PmStatus encode_dspark_draft(ErgoMetalEngine *eng, PmBatch batch,
             pm_barrier(batch);
         }
         {
-            PmArg a[7] = {
+            PmArg a1[8] = {
                 pma_i(V), pma_i(eng->ds_rank), pma_i(m),
                 pma_ev_u16(eng->ds_markov_w2), pma_v(eng->buf_s_emb, 0, eng->ds_rank),
-                pma_v(eng->buf_logits, 0, (int64_t)K * V), pma_v(eng->buf_step_logits, 0, V)
-            };
-            CHK(pm_launch(batch, eng->kerns[EK_DS_MARKOV_LOGITS], (V + 7) / 8, 128, 128, a, 7));
-            pm_barrier(batch);
-        }
-        {
-            PmArg a1[4] = {
-                pma_i(V), pma_v(eng->buf_step_logits, 0, V),
+                pma_v(eng->buf_logits, 0, (int64_t)K * V),
                 pma_v(eng->buf_arg_val, 0, 256), pma_v(eng->buf_arg_idx, 0, 256)
             };
-            CHK(pm_launch(batch, eng->kerns[EK_ARGMAX_S1], 256, 256, 256, a1, 4));
+            CHK(pm_launch(batch, eng->kerns[EK_DS_MARKOV_ARGMAX_S1], 256, 128, 128, a1, 8));
             pm_barrier(batch);
 
             PmArg a2[7] = {
@@ -1381,15 +1547,21 @@ int ergo_metal_generate(
         return -1;
     }
 
+    const bool use_penalties = (eng->freq_penalty != 0.0f || eng->pres_penalty != 0.0f || eng->rep_penalty > 1.0f);
+    const bool record_dspark = (!use_penalties && eng->has_dspark && eng->spec_k > 0);
+
     /* Multi-turn prefix KV cache reuse with local ring-buffer rewind guard */
     int cached = 0;
     int max_prefix = n_prompt - 1;
-    int valid_kv = eng->has_dspark ? eng->ds_kv_len : eng->kv_len;
+    int valid_kv = record_dspark ? eng->ds_kv_len : eng->kv_len;
     if (max_prefix > valid_kv) max_prefix = valid_kv;
     while (cached < max_prefix && prompt_ids[cached] == eng->kv_tokens[cached]) cached++;
     if (cached > 0 && (eng->kv_high_water - cached) > (eng->local_ring_slots - eng->local_win)) {
         cached = 0;
     }
+
+    /* Populate live kv_tokens prefix upfront for zero-cost ch075 4-gram suffix lookup drafting! */
+    memcpy(eng->kv_tokens, prompt_ids, (size_t)n_prompt * sizeof(int32_t));
 
     double t_pf0 = er_now_sec();
     uint32_t *h_toks = (uint32_t *)pm_contents(eng->buf_toks);
@@ -1405,8 +1577,8 @@ int ergo_metal_generate(
 
         PmBatch batch = NULL;
         if (pm_begin_concurrent(&batch) != PM_OK) { if (err) snprintf(err, err_cap, "pm_begin_concurrent: %s", pm_log()); return -1; }
-        PmStatus st = encode_target_forward(eng, batch, eng->buf_toks, chunk, p0, is_last, true);
-        if (st == PM_OK && eng->has_dspark) {
+        PmStatus st = encode_target_forward(eng, batch, eng->buf_toks, chunk, p0, is_last, true, record_dspark);
+        if (st == PM_OK && record_dspark) {
             st = encode_dspark_ctx_kv(eng, batch, chunk, p0);
         }
         if (st != PM_OK || pm_wait(batch, NULL) != PM_OK) {
@@ -1421,7 +1593,6 @@ int ergo_metal_generate(
     int generated = 0;
     bool stopped = false;
 
-    const bool use_penalties = (eng->freq_penalty != 0.0f || eng->pres_penalty != 0.0f || eng->rep_penalty > 1.0f);
     uint16_t *seen_cnt = use_penalties ? (uint16_t *)calloc((size_t)eng->vocab, sizeof(uint16_t)) : NULL;
     if (use_penalties && seen_cnt) {
         first_tok = pick_penalized_argmax((const float *)pm_contents(eng->buf_logits), seen_cnt, eng->vocab,
@@ -1436,6 +1607,7 @@ int ergo_metal_generate(
 
     int start = n_prompt;
     int anchor_tok = first_tok;
+    eng->kv_tokens[start] = anchor_tok;
     int n_ctx_new = 0;
     int ctx_pos_base = n_prompt;
     int high_water = (eng->kv_high_water > n_prompt) ? eng->kv_high_water : n_prompt;
@@ -1443,22 +1615,45 @@ int ergo_metal_generate(
     int cycles = 0, accepted_drafts = 0, chosen_k_last = eng->spec_k;
     double sum_draft_ms = 0.0, sum_verify_ms = 0.0, last_expected = 1.0;
 
-    const int K_max = (!use_penalties && eng->has_dspark && eng->spec_k > 0) ? eng->spec_k : 0;
+    const int K_max = record_dspark ? eng->spec_k : 0;
 
     while (!stopped && generated < max_new_tokens && start + (K_max + 1) <= eng->max_seq) {
         double tc0 = er_now_sec();
 
-        bool skip_draft_k0 = (K_max > 0 && eng->dynamic_dl_gate && cycles > 0 && chosen_k_last == 0 && (cycles % 16) != 0);
+        /* Hybrid ch075 4-gram prompt/output suffix lookup (0.0 ms draft on code edits & tool calls!) */
+        bool lookup_hit = false;
+        if (K_max > 0 && start >= 4) {
+            int p_min = (start - 4096 > 3) ? (start - 4096) : 3;
+            int32_t t0 = anchor_tok;
+            int32_t t1 = eng->kv_tokens[start - 1];
+            int32_t t2 = eng->kv_tokens[start - 2];
+            int32_t t3 = eng->kv_tokens[start - 3];
+            for (int p = start - K_max; p >= p_min; p--) {
+                if (eng->kv_tokens[p]     == t0 &&
+                    eng->kv_tokens[p - 1] == t1 &&
+                    eng->kv_tokens[p - 2] == t2 &&
+                    eng->kv_tokens[p - 3] == t3) {
+                    h_toks[0] = (uint32_t)anchor_tok;
+                    for (int m = 1; m <= K_max; m++) {
+                        h_toks[m] = (uint32_t)eng->kv_tokens[p + m];
+                    }
+                    lookup_hit = true;
+                    break;
+                }
+            }
+        }
+
+        bool skip_draft_k0 = (!lookup_hit && K_max > 0 && eng->dynamic_dl_gate && cycles > 0 && chosen_k_last == 0 && (cycles % 16) != 0);
         if (K_max == 0 || skip_draft_k0) {
             h_toks[0] = (uint32_t)anchor_tok;
             PmBatch batch = NULL;
             if (pm_begin_concurrent(&batch) != PM_OK) { free(seen_cnt); if (err) snprintf(err, err_cap, "pm_begin_concurrent: %s", pm_log()); return -1; }
-            if (K_max > 0 && n_ctx_new > 0) {
+            if (record_dspark && n_ctx_new > 0) {
                 if (encode_dspark_ctx_kv(eng, batch, n_ctx_new, ctx_pos_base) != PM_OK) { pm_abort(batch); free(seen_cnt); return -1; }
                 n_ctx_new = 0;
             }
-            PmStatus st = encode_target_forward(eng, batch, eng->buf_toks, 1, start, true, false);
-            if (st == PM_OK && eng->has_dspark) st = encode_dspark_ctx_kv(eng, batch, 1, start);
+            PmStatus st = encode_target_forward(eng, batch, eng->buf_toks, 1, start, true, false, record_dspark);
+            if (st == PM_OK && record_dspark) st = encode_dspark_ctx_kv(eng, batch, 1, start);
             if (st != PM_OK || pm_wait(batch, NULL) != PM_OK) {
                 free(seen_cnt);
                 if (err) snprintf(err, err_cap, "decode step failed: %s", pm_log());
@@ -1485,73 +1680,114 @@ int ergo_metal_generate(
             ctx_pos_base = start;
             if (start > high_water) high_water = start;
             anchor_tok = nxt;
+            if (start < eng->max_seq) eng->kv_tokens[start] = anchor_tok;
             continue;
         }
 
-        /* Speculative DSpark draft + ch102 dl_choose gate + B = k_ver + 1 verify! */
-        uint32_t *h_din  = (uint32_t *)pm_contents(eng->buf_draft_in);
-        uint32_t *h_prev = (uint32_t *)pm_contents(eng->buf_prev_tok);
-        h_din[0]  = (uint32_t)anchor_tok;
-        for (int m = 1; m < DS_BLOCK_SZ; m++) h_din[m] = ER_MASK_TOK;
-        h_prev[0] = (uint32_t)anchor_tok;
-        h_toks[0] = (uint32_t)anchor_tok;
-
-        PmBatch dbatch = NULL;
-        if (pm_begin_concurrent(&dbatch) != PM_OK) { if (err) snprintf(err, err_cap, "pm_begin_concurrent draft: %s", pm_log()); return -1; }
-        if (encode_dspark_draft(eng, dbatch, n_ctx_new, ctx_pos_base, start, K_max) != PM_OK ||
-            pm_wait(dbatch, NULL) != PM_OK) {
-            if (err) snprintf(err, err_cap, "dspark draft failed: %s", pm_log());
-            return -1;
-        }
-        double tc1 = er_now_sec();
-        double d_ms = (tc1 - tc0) * 1000.0;
-        sum_draft_ms += d_ms;
-        eng->ema_draft_ms = 0.8 * eng->ema_draft_ms + 0.2 * d_ms;
-
+        double tc1 = tc0;
         int k_ver = K_max;
-        const float *h_alpha = (const float *)pm_contents(eng->buf_alpha);
-        double acc_arr[8], cost_arr[9];
-        cost_arr[0] = eng->ema_step_b1_ms;
-        double p_miss1 = 1.0 - (double)eng->top_k / (double)eng->num_experts;
-        if (p_miss1 < 0.0) p_miss1 = 0.0;
-        for (int k = 1; k <= K_max; k++) {
-            double a = (double)h_alpha[k - 1];
-            if (a < 0.0) a = 0.0; else if (a > 1.0) a = 1.0;
-            acc_arr[k - 1] = a;
-            double uniq_e = (double)eng->num_experts * (1.0 - pow(p_miss1, (double)(k + 1)));
-            double bw_mult = 0.57 + 0.43 * (uniq_e / (double)eng->top_k);
-            cost_arr[k] = eng->ema_draft_ms + eng->ema_step_b1_ms * bw_mult;
-        }
-        coax_t_DlChoice dlc = dl_choose(
-            (coax_v_f64){ acc_arr, K_max },
-            (coax_v_f64){ cost_arr, K_max + 1 }
-        );
-        int ch102_opt_k = K_max;
-        if (dlc.status == 0) {
-            ch102_opt_k   = (int)dlc.k;
-            last_expected = dlc.expected;
-            if (eng->dynamic_dl_gate) {
-                k_ver = (dlc.k >= 0 && dlc.k <= K_max) ? (int)dlc.k : K_max;
+        if (!lookup_hit) {
+            /* Speculative DSpark draft + calibrated ch102 dl_choose gate! */
+            uint32_t *h_din  = (uint32_t *)pm_contents(eng->buf_draft_in);
+            uint32_t *h_prev = (uint32_t *)pm_contents(eng->buf_prev_tok);
+            h_din[0]  = (uint32_t)anchor_tok;
+            for (int m = 1; m < DS_BLOCK_SZ; m++) h_din[m] = ER_MASK_TOK;
+            h_prev[0] = (uint32_t)anchor_tok;
+            h_toks[0] = (uint32_t)anchor_tok;
+
+            PmBatch dbatch = NULL;
+            if (pm_begin_concurrent(&dbatch) != PM_OK) { free(seen_cnt); if (err) snprintf(err, err_cap, "pm_begin_concurrent draft: %s", pm_log()); return -1; }
+            if (encode_dspark_draft(eng, dbatch, n_ctx_new, ctx_pos_base, start, K_max) != PM_OK ||
+                pm_wait(dbatch, NULL) != PM_OK) {
+                free(seen_cnt);
+                if (err) snprintf(err, err_cap, "dspark draft failed: %s", pm_log());
+                return -1;
             }
+            n_ctx_new = 0;
+            tc1 = er_now_sec();
+            double d_ms = (tc1 - tc0) * 1000.0;
+            sum_draft_ms += d_ms;
+            eng->ema_draft_ms = 0.8 * eng->ema_draft_ms + 0.2 * d_ms;
+
+            const float *h_alpha = (const float *)pm_contents(eng->buf_alpha);
+            double acc_arr[8], cost_arr[9];
+            cost_arr[0] = eng->ema_step_b1_ms;
+            double p_miss1 = 1.0 - (double)eng->top_k / (double)eng->num_experts;
+            if (p_miss1 < 0.0) p_miss1 = 0.0;
+            double u_kmax = (double)eng->num_experts * (1.0 - pow(p_miss1, (double)(K_max + 1)));
+            double u_span = (u_kmax > (double)eng->top_k + 1e-6) ? (u_kmax - (double)eng->top_k) : 1.0;
+            double v_delta = (eng->ema_verify_ms > eng->ema_step_b1_ms) ? (eng->ema_verify_ms - eng->ema_step_b1_ms) : (0.5 * eng->ema_step_b1_ms);
+            for (int k = 1; k <= K_max; k++) {
+                double a = (double)h_alpha[k - 1];
+                if (a < 0.0) a = 0.0; else if (a > 1.0) a = 1.0;
+                double emp = eng->ema_pos_alpha[k - 1];
+                acc_arr[k - 1] = (a > 0.25) ? (0.25 * a + 0.75 * emp) : emp;
+                double uniq_e = (double)eng->num_experts * (1.0 - pow(p_miss1, (double)(k + 1)));
+                double frac = (uniq_e - (double)eng->top_k) / u_span;
+                if (frac < 0.0) frac = 0.0;
+                cost_arr[k] = eng->ema_draft_ms + eng->ema_step_b1_ms + frac * v_delta;
+            }
+            coax_t_DlChoice dlc = dl_choose(
+                (coax_v_f64){ acc_arr, K_max },
+                (coax_v_f64){ cost_arr, K_max + 1 }
+            );
+            int ch102_opt_k = K_max;
+            if (dlc.status == 0) {
+                ch102_opt_k   = (int)dlc.k;
+                last_expected = dlc.expected;
+                if (eng->dynamic_dl_gate) {
+                    k_ver = (dlc.k >= 0 && dlc.k <= K_max) ? (int)dlc.k : K_max;
+                }
+            }
+            chosen_k_last = ch102_opt_k;
         }
-        chosen_k_last = ch102_opt_k;
 
         int B_ver = k_ver + 1;
         PmBatch vbatch = NULL;
-        if (pm_begin_concurrent(&vbatch) != PM_OK) { if (err) snprintf(err, err_cap, "pm_begin_concurrent verify: %s", pm_log()); return -1; }
-        if (encode_target_forward(eng, vbatch, eng->buf_toks, B_ver, start, true, false) != PM_OK ||
+        if (pm_begin_concurrent(&vbatch) != PM_OK) { free(seen_cnt); if (err) snprintf(err, err_cap, "pm_begin_concurrent verify: %s", pm_log()); return -1; }
+        if (record_dspark && n_ctx_new > 0) {
+            if (encode_dspark_ctx_kv(eng, vbatch, n_ctx_new, ctx_pos_base) != PM_OK) { pm_abort(vbatch); free(seen_cnt); return -1; }
+            n_ctx_new = 0;
+        }
+        if (encode_target_forward(eng, vbatch, eng->buf_toks, B_ver, start, true, false, record_dspark) != PM_OK ||
             pm_wait(vbatch, NULL) != PM_OK) {
+            free(seen_cnt);
             if (err) snprintf(err, err_cap, "target verify failed: %s", pm_log());
             return -1;
         }
         double tc2 = er_now_sec();
         double v_ms = (tc2 - tc1) * 1000.0;
         sum_verify_ms += v_ms;
-        eng->ema_verify_ms = 0.8 * eng->ema_verify_ms + 0.2 * v_ms;
+        if (B_ver == 1) {
+            eng->ema_step_b1_ms = 0.8 * eng->ema_step_b1_ms + 0.2 * v_ms;
+        } else {
+            double p_m1 = 1.0 - (double)eng->top_k / (double)eng->num_experts;
+            if (p_m1 < 0.0) p_m1 = 0.0;
+            double uk = (double)eng->num_experts * (1.0 - pow(p_m1, (double)(k_ver + 1)));
+            double uK = (double)eng->num_experts * (1.0 - pow(p_m1, (double)(K_max + 1)));
+            double fr = (uK > (double)eng->top_k + 1e-6) ? ((uk - (double)eng->top_k) / (uK - (double)eng->top_k)) : 1.0;
+            if (fr > 0.15) {
+                double v_imp = eng->ema_step_b1_ms + (v_ms - eng->ema_step_b1_ms) / fr;
+                if (v_imp > eng->ema_step_b1_ms) {
+                    eng->ema_verify_ms = 0.8 * eng->ema_verify_ms + 0.2 * v_imp;
+                }
+            }
+        }
         if (start + B_ver > high_water) high_water = start + B_ver;
 
         int acc = 0;
         while (acc < k_ver && h_out[acc] == h_toks[acc + 1]) acc++;
+        if (!lookup_hit && k_ver > 0) {
+            int trials = (acc < k_ver) ? (acc + 1) : k_ver;
+            double step_alpha = (double)acc / (double)trials;
+            eng->ema_emp_alpha = 0.85 * eng->ema_emp_alpha + 0.15 * step_alpha;
+            for (int j = 0; j < acc && j < 8; j++) {
+                eng->ema_pos_alpha[j] = 0.85 * eng->ema_pos_alpha[j] + 0.15;
+            }
+            if (acc < k_ver && acc < 8) {
+                eng->ema_pos_alpha[acc] = 0.85 * eng->ema_pos_alpha[acc];
+            }
+        }
         int emitted = acc + 1;
         cycles++;
         accepted_drafts += acc;
@@ -1559,6 +1795,7 @@ int ergo_metal_generate(
         double dt_tok = (tc2 - tc0) / (double)emitted;
         for (int i = 0; i < acc && generated < max_new_tokens; i++) {
             int32_t tk = (int32_t)h_toks[i + 1];
+            eng->kv_tokens[start + 1 + i] = tk;
             if (out_ids) out_ids[generated] = tk;
             generated++;
             if (on_token && on_token(tk, dt_tok, on_token_user)) { stopped = true; break; }
@@ -1576,10 +1813,11 @@ int ergo_metal_generate(
         n_ctx_new    = acc + 1;
         start       += acc + 1;
         anchor_tok   = bonus;
+        if (start < eng->max_seq) eng->kv_tokens[start] = anchor_tok;
     }
 
     /* Flush trailing verified tokens into DSpark KV cache for 100% Turn-2 prefix reuse! */
-    if (eng->has_dspark && n_ctx_new > 0) {
+    if (record_dspark && n_ctx_new > 0) {
         PmBatch fbatch = NULL;
         if (pm_begin_concurrent(&fbatch) == PM_OK) {
             if (encode_dspark_ctx_kv(eng, fbatch, n_ctx_new, ctx_pos_base) == PM_OK) {
@@ -1591,14 +1829,17 @@ int ergo_metal_generate(
     }
 
     free(seen_cnt);
-    memcpy(eng->kv_tokens, prompt_ids, (size_t)n_prompt * sizeof(int32_t));
     int verified_gen = start - n_prompt;
     if (verified_gen > generated) verified_gen = generated;
     if (out_ids && verified_gen > 0) {
         memcpy(eng->kv_tokens + n_prompt, out_ids, (size_t)verified_gen * sizeof(int32_t));
     }
     eng->kv_len        = n_prompt + verified_gen;
-    eng->ds_kv_len     = eng->kv_len;
+    if (record_dspark) {
+        eng->ds_kv_len = eng->kv_len;
+    } else if (eng->ds_kv_len > cached) {
+        eng->ds_kv_len = cached;
+    }
     eng->kv_high_water = high_water;
 
     double t_end = er_now_sec();
@@ -2046,6 +2287,7 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "--max-seq") == 0 && i + 1 < argc) cfg.max_seq = atoi(argv[++i]);
         else if (strcmp(argv[i], "--spec-k") == 0 && i + 1 < argc) cfg.spec_k = atoi(argv[++i]);
         else if (strcmp(argv[i], "--dl-gate") == 0) cfg.dynamic_dl_gate = true;
+        else if (strcmp(argv[i], "--no-dl-gate") == 0) cfg.dynamic_dl_gate = false;
         else if (strcmp(argv[i], "--prefill-chunk") == 0 && i + 1 < argc) cfg.prefill_chunk = atoi(argv[++i]);
         else if (strcmp(argv[i], "--serve") == 0) serve_mode = true;
         else if (strcmp(argv[i], "--host") == 0 && i + 1 < argc) serve_host = argv[++i];
