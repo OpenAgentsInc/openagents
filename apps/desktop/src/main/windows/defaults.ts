@@ -7,11 +7,12 @@ import {
 } from "electron"
 import type { DesktopOsName } from "../../shared/ipc.ts"
 
-/** OpenAgents default dark surface (`#191919` Dark / `#09090a` fallback). */
+/** OpenAgents default dark surface (`#09090a` Institute Noir). */
 export const INSTITUTE_NOIR_BG = "#09090a"
 export const TITLEBAR_HEIGHT = 44
 
 export type DesktopColorThemeId =
+  | "institute-noir"
   | "dark"
   | "dark-midnight"
   | "dark-high-contrast"
@@ -28,6 +29,12 @@ export interface DesktopThemeWindowColors {
 }
 
 const DESKTOP_THEME_WINDOW_COLORS: Record<DesktopColorThemeId, DesktopThemeWindowColors> = {
+  "institute-noir": {
+    id: "institute-noir",
+    polarity: "dark",
+    backgroundColor: INSTITUTE_NOIR_BG,
+    symbolColor: "#f3f2ee"
+  },
   dark: {
     id: "dark",
     polarity: "dark",
@@ -77,7 +84,7 @@ export function isValidDesktopColorTheme(raw: unknown): raw is DesktopColorTheme
 }
 
 export function normalizeDesktopColorTheme(raw: unknown): DesktopColorThemeId {
-  return isValidDesktopColorTheme(raw) ? raw : "dark"
+  return isValidDesktopColorTheme(raw) ? raw : "institute-noir"
 }
 
 export function resolveDesktopThemeWindowColors(raw?: unknown): DesktopThemeWindowColors {

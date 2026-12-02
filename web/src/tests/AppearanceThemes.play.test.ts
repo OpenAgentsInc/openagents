@@ -18,23 +18,55 @@ import { ProviderAccountQueriesSsr } from "../client/queries/ProviderAccountQuer
 import { RuntimeQueriesSsr } from "../client/queries/RuntimeQueries.ts"
 import { SovereignIdentityQueriesSsr } from "../client/queries/SovereignIdentityQueries.ts"
 import { EMPTY_DIAGNOSTICS_SNAPSHOT } from "../shared/diagnostics.ts"
-import { UI_COLOR_THEMES } from "../ui/Theme.ts"
+import { DEFAULT_COLOR_THEME_ID, UI_COLOR_THEMES } from "../ui/Theme.ts"
 
-describe("Appearance Settings (7 Color Themes)", () => {
+describe("Appearance Settings (8 Color Themes, Institute Noir Default)", () => {
   it.effect(
-    "exposes exact 7 theme specs without Cursor branding and supports live preview + persistence in SettingsPage",
+    "defaults to Institute Noir across exact 8 theme specs without Cursor branding and supports live preview + persistence in SettingsPage",
     () =>
       Effect.gen(function* () {
+        assert.strictEqual(DEFAULT_COLOR_THEME_ID, "institute-noir")
         assert.deepStrictEqual(
-          UI_COLOR_THEMES.map((t) => ({ id: t.id, label: t.label, polarity: t.polarity })),
+          UI_COLOR_THEMES.map((t) => ({
+            id: t.id,
+            label: t.label,
+            polarity: t.polarity,
+            categoryBadge: t.categoryBadge ?? null
+          })),
           [
-            { id: "dark", label: "Dark", polarity: "dark" },
-            { id: "dark-midnight", label: "Dark Midnight", polarity: "dark" },
-            { id: "dark-high-contrast", label: "Dark High Contrast", polarity: "dark" },
-            { id: "dark-colorblind", label: "Dark v2 Colorblind (Beta)", polarity: "dark" },
-            { id: "light", label: "Light", polarity: "light" },
-            { id: "light-high-contrast", label: "Light High Contrast", polarity: "light" },
-            { id: "light-colorblind", label: "Light Colorblind", polarity: "light" }
+            {
+              id: "institute-noir",
+              label: "Institute Noir",
+              polarity: "dark",
+              categoryBadge: "Default"
+            },
+            { id: "dark", label: "Dark", polarity: "dark", categoryBadge: null },
+            { id: "dark-midnight", label: "Dark Midnight", polarity: "dark", categoryBadge: null },
+            {
+              id: "dark-high-contrast",
+              label: "Dark High Contrast",
+              polarity: "dark",
+              categoryBadge: "High Contrast"
+            },
+            {
+              id: "dark-colorblind",
+              label: "Dark v2 Colorblind (Beta)",
+              polarity: "dark",
+              categoryBadge: "Colorblind"
+            },
+            { id: "light", label: "Light", polarity: "light", categoryBadge: null },
+            {
+              id: "light-high-contrast",
+              label: "Light High Contrast",
+              polarity: "light",
+              categoryBadge: "High Contrast"
+            },
+            {
+              id: "light-colorblind",
+              label: "Light Colorblind",
+              polarity: "light",
+              categoryBadge: "Colorblind"
+            }
           ]
         )
 
@@ -60,7 +92,7 @@ describe("Appearance Settings (7 Color Themes)", () => {
         window.localStorage.removeItem("oa.color.theme.v1")
         window.localStorage.removeItem("oa.theme.mode.v1")
         document.documentElement.setAttribute("data-theme", "dark")
-        document.documentElement.setAttribute("data-color-theme", "dark")
+        document.documentElement.removeAttribute("data-color-theme")
 
         try {
           yield* Effect.gen(function* () {
@@ -83,6 +115,9 @@ describe("Appearance Settings (7 Color Themes)", () => {
             yield* TestClock.adjust("20 millis")
 
             yield* play.expect(Locator.testId("settings-appearance-themes")).toExist()
+            yield* play
+              .expect(Locator.testId("appearance-theme-select-institute-noir"))
+              .toHaveAttribute("aria-checked", "true")
 
             // Live preview Dark High Contrast without persisting
             yield* play.click(Locator.testId("appearance-theme-preview-dark-high-contrast"))
@@ -115,12 +150,25 @@ describe("Appearance Settings (7 Color Themes)", () => {
               window.localStorage.getItem("oa.color.theme.v1"),
               "light-colorblind"
             )
+
+            // Select Institute Noir and verify return to dark #09090a default
+            yield* play.click(Locator.testId("appearance-theme-select-institute-noir"))
+            yield* TestClock.adjust("20 millis")
+            assert.strictEqual(
+              document.documentElement.getAttribute("data-color-theme"),
+              "institute-noir"
+            )
+            assert.strictEqual(document.documentElement.getAttribute("data-theme"), "dark")
+            assert.strictEqual(
+              window.localStorage.getItem("oa.color.theme.v1"),
+              "institute-noir"
+            )
           }).pipe(Effect.provide(testLayer))
         } finally {
           window.localStorage.removeItem("oa.color.theme.v1")
           window.localStorage.removeItem("oa.theme.mode.v1")
           document.documentElement.setAttribute("data-theme", "dark")
-          document.documentElement.setAttribute("data-color-theme", "dark")
+          document.documentElement.setAttribute("data-color-theme", "institute-noir")
         }
       })
   )

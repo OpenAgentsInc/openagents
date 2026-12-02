@@ -1,25 +1,102 @@
 /* ==========================================================================
-   OpenAgents 7 Workspace Color Themes & Appearance Picker
+   OpenAgents 8 Workspace Color Themes & Appearance Picker
    Themes:
-     1. Dark                       (data-color-theme="dark")
-     2. Dark Midnight              (data-color-theme="dark-midnight")
-     3. Dark High Contrast         (data-color-theme="dark-high-contrast")
-     4. Dark v2 Colorblind (Beta)  (data-color-theme="dark-colorblind")
-     5. Light                      (data-color-theme="light")
-     6. Light High Contrast        (data-color-theme="light-high-contrast")
-     7. Light Colorblind           (data-color-theme="light-colorblind")
+     1. Institute Noir (Default)   (data-color-theme="institute-noir")
+     2. Dark                       (data-color-theme="dark")
+     3. Dark Midnight              (data-color-theme="dark-midnight")
+     4. Dark High Contrast         (data-color-theme="dark-high-contrast")
+     5. Dark v2 Colorblind (Beta)  (data-color-theme="dark-colorblind")
+     6. Light                      (data-color-theme="light")
+     7. Light High Contrast        (data-color-theme="light-high-contrast")
+     8. Light Colorblind           (data-color-theme="light-colorblind")
    ========================================================================== */
 
 :root {
-  --oa-diff-added-line: #14c16f24;
-  --oa-diff-added-text: #00b06838;
-  --oa-diff-added-fg: #41cb7e;
-  --oa-diff-removed-line: #fe324138;
-  --oa-diff-removed-text: #fe324157;
-  --oa-diff-removed-fg: #ff7f7a;
+  --oa-diff-added-line: #228c6433;
+  --oa-diff-added-text: #34d39947;
+  --oa-diff-added-fg: #34d399;
+  --oa-diff-removed-line: #ef444433;
+  --oa-diff-removed-text: #f8717152;
+  --oa-diff-removed-fg: #f87171;
 }
 
-  /* 1. Dark */
+  /* 1. Institute Noir (Default) */
+  :root[data-color-theme="institute-noir"] {
+    --color-surface: #09090a;
+    --color-surface-secondary: #0b0b0c;
+    --color-surface-tertiary: #111113;
+    --color-surface-elevated: #0a0a0a;
+    --color-surface-elevated-secondary: #141416;
+
+    --oa-layout-ground: #050506;
+    --oa-sidebar-bg: #0b0b0c;
+    --oa-frame-bg: #09090a;
+
+    --color-text: #f3f2ee;
+    --color-text-secondary: rgb(255 255 255 / 56%);
+    --color-text-tertiary: rgb(255 255 255 / 38%);
+    --color-text-disabled: rgb(255 255 255 / 35%);
+    --color-text-inverse: #09090a;
+    --color-ring: rgba(255, 255, 255, 0.35);
+
+    --color-border-subtle: rgb(255 255 255 / 6%);
+    --color-border: #222222;
+    --color-border-strong: #333333;
+
+    --color-background-primary-solid: #f1efe8;
+    --color-background-primary-solid-hover: #ffffff;
+    --color-background-primary-solid-active: #dedcd4;
+    --color-text-primary-solid: #09090a;
+    --color-background-primary-soft: #141414;
+    --color-background-primary-soft-hover: #1c1c1c;
+    --color-background-primary-soft-active: #242424;
+    --color-border-primary-outline: #222222;
+    --color-border-primary-outline-hover: #333333;
+
+    --color-background-secondary-soft: #141414;
+    --color-background-secondary-soft-hover: #1c1c1c;
+    --color-background-secondary-soft-active: #242424;
+    --color-background-secondary-solid: #2a2a2a;
+    --color-background-secondary-solid-hover: #333333;
+    --color-border-secondary-outline: #222222;
+    --color-border-secondary-outline-hover: #333333;
+
+    --color-text-info: #79c0ff;
+    --color-text-success: #34d399;
+    --color-background-success-surface: rgb(34 140 100 / 16%);
+    --color-border-success-surface: rgb(52 211 153 / 28%);
+    --color-text-warning: #f97316;
+    --color-text-caution: #eab308;
+    --color-text-danger: #ef4444;
+    --color-background-danger-surface: rgb(239 68 68 / 16%);
+    --color-border-danger-surface: rgb(248 113 113 / 28%);
+
+    --input-outline-border-color: #222222;
+    --input-outline-border-color-hover: #333333;
+    --input-soft-background-color: #0d0d0d;
+    --user-message-background-color: #0d0d0d;
+    --codeblock-background-color: #000000;
+    --codeblock-syntax-1: #ffa657;
+    --codeblock-syntax-2: #79c0ff;
+    --codeblock-syntax-3: #a5d6ff;
+    --codeblock-syntax-4: #ff7b72;
+    --codeblock-syntax-5: #d2a8ff;
+
+    --segmented-control-background: #080808;
+    --segmented-control-thumb-background: #1a1a1a;
+    --switch-track-color: #242424;
+    --switch-track-color-checked: #f1efe8;
+    --switch-thumb-color-checked: #09090a;
+
+    --oa-diff-added-line: #228c6433;
+    --oa-diff-added-text: #34d39947;
+    --oa-diff-added-fg: #34d399;
+    --oa-diff-removed-line: #ef444433;
+    --oa-diff-removed-text: #f8717152;
+    --oa-diff-removed-fg: #f87171;
+  }
+
+  /* 2. Dark */
   :root[data-color-theme="dark"] {
     --color-surface: #191919;
     --color-surface-secondary: #141414;
@@ -554,7 +631,7 @@
   }
 
 /* ==========================================================================
-   Appearance Section — 7-Theme Grid, Miniature Swatch & Live Preview Specimen
+   Appearance Section — 8-Theme Grid, Miniature Swatch & Live Preview Specimen
    ========================================================================== */
 
 .oa-appearance-section {
@@ -591,7 +668,7 @@
 
 .oa-appearance-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(192px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
   gap: 10px;
 }
 
@@ -767,9 +844,13 @@
 .oa-theme-card-polarity {
   font-size: 11px;
   color: var(--color-text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .oa-theme-preview-btn {
+  flex-shrink: 0;
   appearance: none;
   display: inline-flex;
   align-items: center;

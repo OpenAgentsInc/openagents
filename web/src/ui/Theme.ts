@@ -10,6 +10,7 @@ export type UiTheme = UiThemeMode
 
 const THEME_STORAGE_KEY = "oa.theme.mode.v1"
 export const COLOR_THEME_STORAGE_KEY = "oa.color.theme.v1"
+export const DEFAULT_COLOR_THEME_ID: UiColorThemeId = "institute-noir"
 
 export interface UiColorThemeSwatch {
   readonly canvasBg: string
@@ -42,10 +43,36 @@ export interface UiColorThemeSpec {
 
 export const UI_COLOR_THEMES: ReadonlyArray<UiColorThemeSpec> = [
   {
+    id: "institute-noir",
+    label: "Institute Noir",
+    polarity: "dark",
+    categoryBadge: "Default",
+    description:
+      "Signature #09090A obsidian ground with warm #F3F2EE bone ink, monochrome #F1EFE8 controls, and emerald status.",
+    windowBackgroundHex: "#09090a",
+    windowSymbolHex: "#f3f2ee",
+    swatch: {
+      canvasBg: "#09090a",
+      sidebarBg: "#0b0b0c",
+      fg: "#f3f2ee",
+      mutedFg: "#ffffff8f",
+      border: "#222222",
+      accentBg: "#f1efe8",
+      accentFg: "#09090a",
+      syntax1: "#ffa657",
+      syntax2: "#79c0ff",
+      syntax3: "#a5d6ff",
+      syntax4: "#ff7b72",
+      diffAddedBg: "#228c6433",
+      diffAddedFg: "#34d399",
+      diffRemovedBg: "#ef444433",
+      diffRemovedFg: "#f87171"
+    }
+  },
+  {
     id: "dark",
     label: "Dark",
     polarity: "dark",
-    categoryBadge: "Default",
     description: "Neutral charcoal surfaces with warm-white ink and crisp hairline contrast.",
     windowBackgroundHex: "#191919",
     windowSymbolHex: "#f5f5f5",
@@ -232,7 +259,7 @@ export const isUiColorThemeId = (raw: unknown): raw is UiColorThemeId =>
 
 export const normalizeColorThemeId = (
   raw: unknown,
-  fallback: UiColorThemeId = "dark"
+  fallback: UiColorThemeId = DEFAULT_COLOR_THEME_ID
 ): UiColorThemeId => (isUiColorThemeId(raw) ? raw : fallback)
 
 export const getColorThemeSpec = (themeId: UiColorThemeId): UiColorThemeSpec =>
@@ -273,7 +300,7 @@ export const readStoredColorTheme = (): UiColorThemeId | null => {
     }
     const legacyMode = window.localStorage?.getItem(THEME_STORAGE_KEY)
     if (legacyMode === "light") return "light"
-    if (legacyMode === "dark") return "dark"
+    if (legacyMode === "dark") return DEFAULT_COLOR_THEME_ID
   } catch {
     // ignore storage access errors
   }
@@ -288,9 +315,11 @@ export const getActiveColorTheme = (): UiColorThemeId => {
   const stored = readStoredColorTheme()
   if (stored !== null) return stored
   if (typeof document !== "undefined") {
-    return document.documentElement?.getAttribute("data-theme") === "light" ? "light" : "dark"
+    return document.documentElement?.getAttribute("data-theme") === "light"
+      ? "light"
+      : DEFAULT_COLOR_THEME_ID
   }
-  return "dark"
+  return DEFAULT_COLOR_THEME_ID
 }
 
 export const getTheme = (): UiTheme => {
@@ -347,13 +376,15 @@ export const applyTheme = (theme: UiTheme): void => {
   document.documentElement.style.colorScheme = resolved
   if (theme === "light" || theme === "dark") {
     const currentColorTheme = document.documentElement.getAttribute("data-color-theme")
+    const fallbackForPolarity: UiColorThemeId =
+      resolved === "light" ? "light" : DEFAULT_COLOR_THEME_ID
     if (isUiColorThemeId(currentColorTheme)) {
       const currentSpec = getColorThemeSpec(currentColorTheme)
       if (currentSpec.polarity !== resolved) {
-        document.documentElement.setAttribute("data-color-theme", resolved)
+        document.documentElement.setAttribute("data-color-theme", fallbackForPolarity)
       }
     } else {
-      document.documentElement.removeAttribute("data-color-theme")
+      document.documentElement.setAttribute("data-color-theme", fallbackForPolarity)
     }
   } else {
     document.documentElement.removeAttribute("data-color-theme")

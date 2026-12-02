@@ -4919,7 +4919,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
   )
 
   it.effect(
-    "renders the 7 Appearance themes without Cursor branding, supports live preview + revert + auto-revert on close, and persists selections",
+    "defaults to Institute Noir across all 8 Appearance themes without Cursor branding, supports live preview + revert + auto-revert on close, and persists selections",
     () =>
       Effect.gen(function* () {
         const submitted: Array<string> = []
@@ -4932,7 +4932,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
         window.localStorage.removeItem("oa.color.theme.v1")
         window.localStorage.removeItem("oa.theme.mode.v1")
         document.documentElement.setAttribute("data-theme", "dark")
-        document.documentElement.setAttribute("data-color-theme", "dark")
+        document.documentElement.removeAttribute("data-color-theme")
 
         win["__oaIdeBridge"] = {
           platform: "electron",
@@ -4956,6 +4956,13 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             signInTestAccount()
             yield* TestHost.settle
 
+            // Cold boot with empty storage defaults to Institute Noir
+            assert.strictEqual(
+              document.documentElement.getAttribute("data-color-theme"),
+              "institute-noir"
+            )
+            assert.strictEqual(document.documentElement.getAttribute("data-theme"), "dark")
+
             // Open Settings via Account menu
             yield* play.click(Locator.testId("bare-account-menu-trigger"))
             yield* TestHost.settle
@@ -4964,13 +4971,18 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
 
             yield* play.expect(Locator.testId("bare-settings-view")).toExist()
             yield* play.expect(Locator.testId("bare-settings-appearance")).toExist()
+            yield* play
+              .expect(Locator.testId("appearance-theme-select-institute-noir"))
+              .toHaveAttribute("aria-checked", "true")
+            yield* play.expect(Locator.testId("appearance-theme-active-institute-noir")).toExist()
 
-            // Verify exact 7 theme names and zero "Cursor" branding leaks
+            // Verify exact 8 theme names (Institute Noir + 7 themes) and zero "Cursor" branding leaks
             const expectedThemes: ReadonlyArray<{
               readonly id: string
               readonly label: string
               readonly polarity: "dark" | "light"
             }> = [
+              { id: "institute-noir", label: "Institute Noir", polarity: "dark" },
               { id: "dark", label: "Dark", polarity: "dark" },
               { id: "dark-midnight", label: "Dark Midnight", polarity: "dark" },
               { id: "dark-high-contrast", label: "Dark High Contrast", polarity: "dark" },
@@ -5010,14 +5022,17 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             assert.strictEqual(document.documentElement.getAttribute("data-theme"), "light")
             assert.strictEqual(window.localStorage.getItem("oa.color.theme.v1"), null)
 
-            // Revert button restores saved theme ("dark")
+            // Revert button restores saved default theme ("institute-noir")
             yield* play.click(Locator.testId("appearance-preview-reset-btn"))
             yield* TestHost.settle
-            assert.strictEqual(document.documentElement.getAttribute("data-color-theme"), "dark")
+            assert.strictEqual(
+              document.documentElement.getAttribute("data-color-theme"),
+              "institute-noir"
+            )
             assert.strictEqual(document.documentElement.getAttribute("data-theme"), "dark")
             yield* play.expect(Locator.testId("appearance-preview-banner")).toBeAbsent()
 
-            // 2. Closing Settings while previewing auto-reverts to saved theme
+            // 2. Closing Settings while previewing auto-reverts to saved default theme ("institute-noir")
             yield* play.click(Locator.testId("appearance-theme-preview-light-high-contrast"))
             yield* TestHost.settle
             assert.strictEqual(
@@ -5026,10 +5041,13 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             )
             yield* play.click(Locator.testId("bare-settings-back"))
             yield* TestHost.settle
-            assert.strictEqual(document.documentElement.getAttribute("data-color-theme"), "dark")
+            assert.strictEqual(
+              document.documentElement.getAttribute("data-color-theme"),
+              "institute-noir"
+            )
             assert.strictEqual(document.documentElement.getAttribute("data-theme"), "dark")
 
-            // Re-open Settings and select each of the 7 themes, verifying persistence + IPC sync
+            // Re-open Settings and select each of the 8 themes, verifying persistence + IPC sync
             yield* play.click(Locator.testId("bare-account-menu-trigger"))
             yield* TestHost.settle
             yield* play.click(Locator.testId("account-menu-item-settings"))
@@ -5065,7 +5083,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           window.localStorage.removeItem("oa.color.theme.v1")
           window.localStorage.removeItem("oa.theme.mode.v1")
           document.documentElement.setAttribute("data-theme", "dark")
-          document.documentElement.setAttribute("data-color-theme", "dark")
+          document.documentElement.setAttribute("data-color-theme", "institute-noir")
         }
       })
   )

@@ -75,6 +75,7 @@ export const UiThemeMode = Schema.Literals(["system", "light", "dark"])
 export type UiThemeMode = typeof UiThemeMode.Type
 
 export const UiColorThemeId = Schema.Literals([
+  "institute-noir",
   "dark",
   "dark-midnight",
   "dark-high-contrast",

@@ -29,7 +29,9 @@ import {
   Badge,
   Button,
   ButtonLink,
+  DEFAULT_COLOR_THEME_ID,
   getActiveColorTheme,
+  getColorThemeSpec,
   Icon,
   type IconName,
   Input,
@@ -778,6 +780,8 @@ const SETTINGS_NAV_ITEMS: ReadonlyArray<SettingsNavItem> = [
       "appearance",
       "theme",
       "palette",
+      "institute",
+      "noir",
       "midnight",
       "high contrast",
       "colorblind",
@@ -1257,13 +1261,13 @@ export const SettingsPage = Html.component({
       const mode = toThemeMode(theme)
       const nextColorTheme: UiColorThemeId =
         mode === "light"
-          ? $.model.colorTheme.startsWith("light")
+          ? getColorThemeSpec($.model.colorTheme).polarity === "light"
             ? $.model.colorTheme
             : "light"
           : mode === "dark"
-            ? $.model.colorTheme.startsWith("dark")
+            ? getColorThemeSpec($.model.colorTheme).polarity === "dark"
               ? $.model.colorTheme
-              : "dark"
+              : DEFAULT_COLOR_THEME_ID
             : $.model.colorTheme
       return $.evolve({
         colorTheme: nextColorTheme,

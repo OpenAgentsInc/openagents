@@ -8,6 +8,7 @@ import type { WindowState } from "./windows/window-state.ts"
 export type DesktopPanelTab = "files" | "review" | "terminal" | "context"
 export type LocalModelReasoningEffort = "low" | "medium" | "high"
 export type DesktopColorThemePref =
+  | "institute-noir"
   | "dark"
   | "dark-midnight"
   | "dark-high-contrast"
@@ -42,7 +43,7 @@ export interface DesktopPrefs {
 
 export const DEFAULT_DESKTOP_PREFS: DesktopPrefs = {
   selectedModel: "google/gemini-4-neon",
-  colorTheme: "dark",
+  colorTheme: "institute-noir",
   panelOpen: false,
   activePanelTab: "review",
   panelWidth: 440,
@@ -76,6 +77,7 @@ export interface DesktopStore {
 const VALID_TABS = new Set<DesktopPanelTab>(["files", "review", "terminal", "context"])
 const VALID_REASONING_EFFORTS = new Set<LocalModelReasoningEffort>(["low", "medium", "high"])
 const VALID_COLOR_THEMES = new Set<DesktopColorThemePref>([
+  "institute-noir",
   "dark",
   "dark-midnight",
   "dark-high-contrast",

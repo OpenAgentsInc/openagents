@@ -20,7 +20,7 @@ While `web/scripts/check-ui-only.mjs` already enforces that `web/src/client/` us
    - **Mobile (`pnpm --dir web build:mobile` → `apps/openagents-ios`):** Must contain **zero `.wasm`** (`ghostty-vt.wasm` is `811.5 KiB` and strictly forbidden by `apps/openagents-ios/check.sh`) and **zero ProseMirror bytes**.
    - **Desktop Bare (`apps/desktop/` & `build:bare`):** Single-round-trip initial chunk (`openagents://`), minimal CSS (`bare.css` without public-marketing/countdown rules), optional on-demand IDE/terminal chunks.
    - **Full Web (`build` & `openagents.com`):** Full SSR + hydration, ProseMirror `OAComposer`, Ghostty WebGL/WASM terminal, 3D project graphs, and workbench panes.
-3. **Mixed CSS Cascade Layers & Route Stylesheets:** `web/src/styles/` mixes core token/primitive rules with route-specific stylesheets (`home-countdown.css`, `public-projects.css`, `login.css`) and previously mixed `@layer theme` blocks with unlayered `[data-theme="dark"]` selectors, causing subtle specificity collisions across the 7 workspace color themes.
+3. **Mixed CSS Cascade Layers & Route Stylesheets:** `web/src/styles/` mixes core token/primitive rules with route-specific stylesheets (`home-countdown.css`, `public-projects.css`, `login.css`) and previously mixed `@layer theme` blocks with unlayered `[data-theme="dark"]` selectors, causing subtle specificity collisions across the 8 workspace color themes.
 4. **Cross-App & Open-Source Reuse:** Sibling Effect v4 libraries in this repository already live cleanly as standalone workspace packages under `web/packages/*` (`@openagentsinc/effect-acp` in `web/packages/effect-acp` and `@openagentsinc/effect-3d` in `web/packages/effect-3d`). Extracting `@openagentsinc/ui` into `web/packages/ui/` completes that modular architecture across `web/`, `apps/desktop/`, and `OpenAgentsInc/openagents.com` (`vendor/openagents`).
 
 ---
@@ -115,11 +115,11 @@ web/packages/ui/
 │   │   ├── pty.ts                     # PtyTerminalInfo, PtyStreamEvent, formatTerminalContextChipLabel
 │   │   └── workbench.ts               # RightPanelTabId, PullRequestSummaryView, IssueItemView, WorkflowRunView
 │   │
-│   ├── tokens/                        # Semantic token specs, 7 workspace color themes & theme commands
+│   ├── tokens/                        # Semantic token specs, 8 workspace color themes & theme commands
 │   │   ├── index.ts
-│   │   ├── color-themes.ts            # UI_COLOR_THEMES (7 themes), swatches, window chrome hexes
+│   │   ├── color-themes.ts            # UI_COLOR_THEMES (8 themes, default: institute-noir), swatches, window chrome hexes
 │   │   ├── theme.ts                   # applyTheme, applyColorTheme, ApplyThemeCommand, ApplyColorThemeCommand
-│   │   └── AppearanceThemeSection.ts  # 7-theme live-previewable Appearance picker + specimen
+│   │   └── AppearanceThemeSection.ts  # 8-theme live-previewable Appearance picker + specimen
 │   │
 │   ├── icons/                         # Vector icon registry, file-type glyphs & provider marks
 │   │   ├── index.ts
@@ -302,7 +302,7 @@ web/packages/ui/
 │       ├── tokens-primitive.css       # Raw color scales, spacing, radii (@layer oa.tokens)
 │       ├── tokens-semantic.css        # Light/dark semantic tokens (@layer oa.tokens)
 │       ├── tokens-components.css      # Control-level tokens (@layer oa.tokens)
-│       ├── color-themes.css           # 7 workspace color themes + picker specimen (@layer oa.themes)
+│       ├── color-themes.css           # 8 workspace color themes + picker specimen (@layer oa.themes)
 │       ├── primitives.css             # Button, Input, Select, Dialog, Menu, etc. (@layer oa.primitives)
 │       ├── ai.css                     # Bubbles, ActivityGroup, Trace, Tool cards (@layer oa.ai)
 │       ├── composer.css               # OAComposer, ProseMirror chips, notches (@layer oa.composer)
@@ -478,7 +478,7 @@ Inspired directly by `@anysphere/ui/styles/layer-order.css`, `web/packages/ui/sr
 
 1. **`oa.reset` (`base.css`, `globals.css`):** Box-sizing, font smoothing, selection tint, `:root { --oa-spinner-epoch-ms }`.
 2. **`oa.tokens` (`tokens-primitive.css`, `tokens-semantic.css`, `tokens-components.css`):** Base OKLCH/hex ramps and `:where([data-theme="dark"|"light"])` default semantic variables.
-3. **`oa.themes` (`color-themes.css`):** All 7 named workspace color themes (`:root[data-color-theme="dark" | "dark-midnight" | "dark-high-contrast" | "dark-colorblind" | "light" | "light-high-contrast" | "light-colorblind"]`). Because `oa.themes` sits above `oa.tokens` and every component rule in `oa.primitives` / `oa.ai` / `oa.workbench` consumes semantic `--color-*` and `--oa-*` variables (never hardcoded `#0a0a0a` `[data-theme="dark"]` overrides), switching or live-previewing any theme updates every surface deterministically without `!important`.
+3. **`oa.themes` (`color-themes.css`):** All 8 named workspace color themes (`:root[data-color-theme="institute-noir" | "dark" | "dark-midnight" | "dark-high-contrast" | "dark-colorblind" | "light" | "light-high-contrast" | "light-colorblind"]`, defaulting to `"institute-noir"`). Because `oa.themes` sits above `oa.tokens` and every component rule in `oa.primitives` / `oa.ai` / `oa.workbench` consumes semantic `--color-*` and `--oa-*` variables (never hardcoded `#0a0a0a` `[data-theme="dark"]` overrides), switching or live-previewing any theme updates every surface deterministically without `!important`.
 4. **`oa.primitives` (`primitives.css`):** `.oa-btn`, `.oa-input`, `.oa-select`, `.oa-dialog`, `.oa-menu`, `.oa-popover`, `.oa-switch`, `.oa-tabs`, `.oa-badge`, etc.
 5. **`oa.ai` (`ai.css`):** Transcript rows, `[data-slot="item"]`, `[data-slot="bubble"]`, `[data-slot="act-row"]`, `[data-slot="terminal-block"]`, `.oa-ai-prose`.
 6. **`oa.composer` (`composer.css`):** `OAComposer` shell, `[data-text-notch]`, atomic ProseMirror inline chips, caret popovers, dictation decorations.
@@ -573,7 +573,7 @@ Each phase lands as an atomic, green-`main` commit verified by `pnpm --dir web v
    - Create `web/packages/ui/{package.json,tsconfig.json,tsconfig.build.json,vite.config.ts,vitest.config.ts}`.
    - Extract the `20` pure view-model schemas/helpers into `src/contracts/*` (with re-exports in `web/src/shared/*`), move `Theme.ts`, `Icon.ts`, `autoResizeTextarea.ts`, and `streamingMarkdown.ts`, and wire `"@openagentsinc/ui": "workspace:*"` in `web/package.json`.
 2. **Phase 2 — Consolidate Layered Stylesheets (`@openagentsinc/ui/styles/*`):**
-   - Introduce `layers.css` (`@layer oa.*`), move the `13` design-system stylesheets from `web/src/styles/` into `web/packages/ui/src/styles/`, create `index.css`, `bare.css`, and `mobile.css`, while keeping route-only `home-countdown.css`, `public-projects.css`, and `login.css` in `web/src/styles/` under `@layer oa.overrides`. Verify pixel & computed-token parity across all 7 color themes with `coax/web/tool.sh shot`.
+   - Introduce `layers.css` (`@layer oa.*`), move the `13` design-system stylesheets from `web/src/styles/` into `web/packages/ui/src/styles/`, create `index.css`, `bare.css`, and `mobile.css`, while keeping route-only `home-countdown.css`, `public-projects.css`, and `login.css` in `web/src/styles/` under `@layer oa.overrides`. Verify pixel & computed-token parity across all 8 color themes with `coax/web/tool.sh shot`.
 3. **Phase 3 — Move `40` Design-System Primitives (`@openagentsinc/ui/primitives`):**
    - `git mv` all atomic/compound primitives into `web/packages/ui/src/primitives/`, add `outsidePressGuard.ts` + `--oa-spinner-epoch-ms`, and keep a temporary shim at `web/src/ui/index.ts` re-exporting `@openagentsinc/ui` so client call sites can migrate incrementally.
 4. **Phase 4 — Move `ai`, `composer` (+ `composer/prosemirror`), `workbench`, `desktop-kit`, `terminal`, & Promote `12` Pure Client Components:**
