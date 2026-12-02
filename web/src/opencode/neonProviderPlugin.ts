@@ -15,7 +15,9 @@ import {
 import {
   applyVertexThinkingConfig,
   createVertexThoughtSseTransformStream,
+  filterReplayedThoughtSignatures,
   isDirectVertexInferenceUrl,
+  mapReasoningEffortToVertexLevel,
   rewriteVertexThoughtJsonPayload
 } from "../shared/vertex-thoughts.ts"
 import { isTransientNeonError } from "./oaHarnessCore.ts"
@@ -196,7 +198,12 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
         const outgoingJsonBodies = new WeakMap<Request, string>()
         const requestTimingMeta = new WeakMap<
           Request,
-          { readonly startPerfMs: number; readonly modelId?: string | undefined; readonly sessionId?: string | undefined }
+          {
+            readonly startPerfMs: number
+            readonly modelId?: string | undefined
+            readonly thinkingLevel?: string | undefined
+            readonly sessionId?: string | undefined
+          }
         >()
 
         yield* ctx.session.hook(
@@ -237,10 +244,10 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
                   : yield* Effect.promise(() => event.request.clone().text())
 
               let requestedModelId: string | undefined
-              // Always sanitize malformed/truncated inline media pre-flight across BOTH
-              // direct Vertex AI (Cloud Sandbox) and /api/v1/inference (Desktop/Mobile/Web).
-              // Direct Vertex endpoints also need `google.thinking_config` and stripped
-              // replayed reasoning fields so thought summaries stream cleanly.
+              let resolvedThinkingLevel: string | undefined
+              // Always sanitize malformed/truncated inline media AND filter/replay lineage-tagged
+              // Gemini `thought_signature`s pre-flight across BOTH direct Vertex AI (Cloud Sandbox)
+              // and /api/v1/inference (Desktop/Mobile/Web) (#14253).
               if (bodyText !== undefined) {
                 try {
                   const parsed = JSON.parse(bodyText) as unknown
@@ -249,6 +256,8 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
                     if (typeof bodyObj["model"] === "string" && bodyObj["model"].trim().length > 0) {
                       requestedModelId = bodyObj["model"].trim()
                     }
+                    resolvedThinkingLevel =
+                      mapReasoningEffortToVertexLevel(bodyObj["reasoning_effort"]) ?? "MEDIUM"
                     let changed = false
                     if (isDirectVertexInferenceUrl(targetUrl)) {
                       applyVertexThinkingConfig(bodyObj, bodyObj)
@@ -268,8 +277,12 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
                       }
                       changed = true
                     } else if (Array.isArray(bodyObj["messages"])) {
-                      const sanitized = sanitizeMultimodalMessages(bodyObj["messages"])
-                      if (sanitized.mutated) {
+                      const sigFiltered = filterReplayedThoughtSignatures(bodyObj["messages"], {
+                        targetModelId: requestedModelId,
+                        allowGoogleSignatures: true
+                      })
+                      const sanitized = sanitizeMultimodalMessages(sigFiltered.messages)
+                      if (sigFiltered.mutated || sanitized.mutated) {
                         bodyObj["messages"] = sanitized.messages
                         changed = true
                       }
@@ -321,6 +334,7 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
               requestTimingMeta.set(nextRequest, {
                 startPerfMs: performance.now(),
                 ...(requestedModelId ? { modelId: requestedModelId } : {}),
+                ...(resolvedThinkingLevel ? { thinkingLevel: resolvedThinkingLevel } : {}),
                 ...(event.sessionID ? { sessionId: event.sessionID } : {})
               })
               event.request = nextRequest
@@ -426,14 +440,15 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
                 })
               }
 
-              if (!isDirectVertexInferenceUrl(event.request.url)) {
-                event.response = wrapForTelemetry(event.response)
-                return
+              const rewriteOpts = {
+                ...(timingMeta?.modelId ? { modelId: timingMeta.modelId } : {}),
+                ...(timingMeta?.thinkingLevel ? { thinkingLevel: timingMeta.thinkingLevel } : {}),
+                encodeClientLineageEnvelope: true
               }
               const contentType = (event.response.headers.get("content-type") ?? "").toLowerCase()
               if (contentType.includes("text/event-stream") && event.response.body) {
                 const transformed = event.response.body.pipeThrough(
-                  createVertexThoughtSseTransformStream()
+                  createVertexThoughtSseTransformStream(rewriteOpts)
                 )
                 event.response = wrapForTelemetry(
                   new Response(transformed, {
@@ -446,7 +461,7 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
               }
               if (contentType.includes("application/json")) {
                 const raw = yield* Effect.promise(() => event.response.text())
-                const rewritten = rewriteVertexThoughtJsonPayload(raw)
+                const rewritten = rewriteVertexThoughtJsonPayload(raw, rewriteOpts)
                 const headers = new Headers(event.response.headers)
                 headers.delete("content-length")
                 event.response = wrapForTelemetry(
@@ -456,7 +471,9 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
                     headers
                   })
                 )
+                return
               }
+              event.response = wrapForTelemetry(event.response)
             }),
           { providerID: OPENAGENTS_PROVIDER_ID }
         )

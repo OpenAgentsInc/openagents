@@ -13,6 +13,7 @@ import {
   truncateTokenPreview,
   type InferenceActiveChannel
 } from "../shared/inference-telemetry.ts"
+import { stripForeignGoogleThoughtSignatures } from "../shared/vertex-thoughts.ts"
 import {
   detectReasoningRepeatSeverity,
   PSIONIC_REPEAT_BUMP_FREQUENCY_PENALTY,
@@ -719,8 +720,9 @@ export const normalizePsionicErgoRequestBody = (
     }
   }
   if (Array.isArray(next["messages"])) {
-    let messagesChanged = false
-    const sanitizedMessages = next["messages"].map((entry) => {
+    const sigStripped = stripForeignGoogleThoughtSignatures(next["messages"])
+    let messagesChanged = sigStripped.mutated
+    const sanitizedMessages = sigStripped.messages.map((entry) => {
       if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
         return entry
       }
@@ -845,8 +847,9 @@ export const normalizePsionicRequestBody = (
   }
 
   if (Array.isArray(next["messages"])) {
-    let messagesChanged = false
-    const sanitizedMessages = next["messages"].map((entry) => {
+    const sigStripped = stripForeignGoogleThoughtSignatures(next["messages"])
+    let messagesChanged = sigStripped.mutated
+    const sanitizedMessages = sigStripped.messages.map((entry) => {
       if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
         return entry
       }

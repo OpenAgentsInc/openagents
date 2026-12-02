@@ -765,7 +765,9 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
                             }
                           }
                         }
-                        const rewritten = rewriteVertexThoughtSseLine(rawLine)
+                        const rewritten = rewriteVertexThoughtSseLine(rawLine, {
+                          modelId: normalized.value.model
+                        })
                         const isTrailingFinalLine = flushTail && i === lines.length - 1
                         out += isTrailingFinalLine ? rewritten : `${rewritten}\n`
                       }
@@ -824,7 +826,11 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
               try: () => upstream.text(),
               catch: () => new Error("Failed reading upstream inference response.")
             })
-            const bodyText = upstream.ok ? rewriteVertexThoughtJsonPayload(rawBodyText) : rawBodyText
+            const bodyText = upstream.ok
+              ? rewriteVertexThoughtJsonPayload(rawBodyText, {
+                  modelId: normalized.value.model
+                })
+              : rawBodyText
             if (upstream.ok && meterCredits) {
               const usage = extractUsageFromJsonBody(bodyText)
               if (usage) {

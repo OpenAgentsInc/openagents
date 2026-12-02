@@ -1,20 +1,23 @@
 /**
- * Vertex AI OpenAI-compatible Gemini thinking helpers.
+ * Vertex AI OpenAI-compatible Gemini thinking & lineage-tagged `thought_signature` helpers (`#14253`).
  *
  * Vertex AI's OpenAI-compatible `/chat/completions` endpoint differs from standard
- * OpenAI reasoning streams in two ways:
+ * OpenAI reasoning streams in three critical ways:
  * 1. Requests must send `google.thinking_config: { include_thoughts: true, thinking_level }`
- *    WITHOUT `reasoning_effort` (sending both fails with HTTP 400; sending `reasoning_effort`
- *    alone computes thoughts internally without streaming thought text).
+ *    WITHOUT `reasoning_effort` (sending both fails with HTTP 400).
  * 2. Streamed thought summaries arrive in `choices[*].delta.content` tagged with
  *    `choices[*].delta.extra_content.google.thought === true`, whereas `@opencode/ai`
  *    reads reasoning deltas from `delta.reasoning_content`.
- *
- * This module normalizes requests for Vertex and rewrites thought chunks into standard
- * `reasoning_content` while preserving `extra_content.google.thought_signature` verbatim.
+ * 3. Cryptographic `thought_signature` tokens are emitted on both `tool_calls[*]` AND
+ *    text-only assistant responses, and are strictly bound to the originating model lineage.
+ *    Replaying Model A's `thought_signature` on Model B (or leaking `extra_content.google`
+ *    to non-Google providers such as local Psionic) causes HTTP 400 validation errors.
  */
 
 import { sanitizeMultimodalMessages } from "./vertex-media.ts"
+
+export const VERTEX_THOUGHT_SIG_FORMAT = "vertex-thought-signature-v1"
+export const VERTEX_THOUGHT_SIG_PREFIX = "oa_tsig_v1|"
 
 const REPLAY_REASONING_KEYS = [
   "reasoning_content",
@@ -27,12 +30,94 @@ const REPLAY_REASONING_KEYS = [
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
 
+export interface VertexThoughtRewriteOptions {
+  readonly modelId?: string | undefined
+  readonly thinkingLevel?: string | undefined
+  /**
+   * When `true` (client-side SSE/JSON intake before `@opencode/ai` schema decoding),
+   * wraps `tool_calls[*].extra_content.google.thought_signature` in a reversible lineage
+   * envelope (`oa_tsig_v1|<modelId>|<level>|<rawSig>`) so `@opencode/ai`'s strict
+   * `ExtraContent` schema preserves model lineage in SQLite across multi-model switches.
+   */
+  readonly encodeClientLineageEnvelope?: boolean | undefined
+}
+
+export interface DecodedLineageThoughtSignature {
+  readonly rawSignature: string
+  readonly modelId?: string | undefined
+  readonly thinkingLevel?: string | undefined
+  readonly wasEncoded: boolean
+}
+
+/**
+ * Canonicalizes Gemini / OpenAgents model identifiers so client (`google/gemini-4-neon`)
+ * and server (`gemini-4-neon`, `publishers/google/models/gemini-4-neon`) compare equal.
+ */
+export const normalizeThoughtSignatureModelId = (rawModelId: unknown): string => {
+  if (typeof rawModelId !== "string") return ""
+  let clean = rawModelId.trim().toLowerCase()
+  if (!clean) return ""
+  if (clean.startsWith("openagents/")) {
+    clean = clean.slice("openagents/".length)
+  }
+  const pubIdx = clean.indexOf("publishers/google/models/")
+  if (pubIdx >= 0) {
+    clean = `google/${clean.slice(pubIdx + "publishers/google/models/".length)}`
+  } else if (clean.startsWith("models/gemini-")) {
+    clean = `google/${clean.slice("models/".length)}`
+  } else if (clean.startsWith("gemini-")) {
+    clean = `google/${clean}`
+  }
+  return clean
+}
+
+export const encodeLineageThoughtSignature = (
+  rawSignature: string,
+  modelId?: string,
+  thinkingLevel?: string
+): string => {
+  const decoded = decodeLineageThoughtSignature(rawSignature)
+  const normModel = normalizeThoughtSignatureModelId(modelId ?? decoded.modelId)
+  const normLevel = (thinkingLevel ?? decoded.thinkingLevel ?? "").trim().toUpperCase()
+  if (!normModel) return decoded.rawSignature
+  return `${VERTEX_THOUGHT_SIG_PREFIX}${normModel}|${normLevel}|${decoded.rawSignature}`
+}
+
+export const decodeLineageThoughtSignature = (
+  value: string
+): DecodedLineageThoughtSignature => {
+  if (!value.startsWith(VERTEX_THOUGHT_SIG_PREFIX)) {
+    return { rawSignature: value, wasEncoded: false }
+  }
+  const rest = value.slice(VERTEX_THOUGHT_SIG_PREFIX.length)
+  const firstSep = rest.indexOf("|")
+  if (firstSep < 0) {
+    return { rawSignature: value, wasEncoded: false }
+  }
+  const secondSep = rest.indexOf("|", firstSep + 1)
+  if (secondSep < 0) {
+    return { rawSignature: value, wasEncoded: false }
+  }
+  const rawModel = rest.slice(0, firstSep)
+  const rawLevel = rest.slice(firstSep + 1, secondSep)
+  const sig = rest.slice(secondSep + 1)
+  const modelId = normalizeThoughtSignatureModelId(rawModel)
+  return {
+    rawSignature: sig,
+    ...(modelId ? { modelId } : {}),
+    ...(rawLevel ? { thinkingLevel: rawLevel } : {}),
+    wasEncoded: true
+  }
+}
+
 export const isDirectVertexInferenceUrl = (url: string): boolean => {
   try {
     const parsed = new URL(url)
-    return parsed.hostname.endsWith("aiplatform.googleapis.com") ||
+    return (
+      parsed.hostname.endsWith("aiplatform.googleapis.com") ||
       parsed.hostname.endsWith("aiplatform.us.rep.googleapis.com") ||
       (parsed.hostname.includes("aiplatform") && parsed.hostname.endsWith(".googleapis.com"))
+    )
   } catch {
     return false
   }
@@ -57,47 +142,284 @@ export const mapReasoningEffortToVertexLevel = (
   }
 }
 
-/**
- * Strips replayed `reasoning_content` / `reasoning_*` keys from prior assistant messages
- * because Vertex AI's OpenAI-compatible endpoint rejects unknown message fields and
- * tracks thought continuity via `tool_calls[*].extra_content.google.thought_signature`.
- */
-export const stripReplayedReasoningFields = (
-  messages: ReadonlyArray<unknown>
-): ReadonlyArray<unknown> => {
-  let changed = false
-  const cleaned = messages.map((msg) => {
-    if (!isRecord(msg)) return msg
-    let hasReasoningKey = false
-    for (const key of REPLAY_REASONING_KEYS) {
-      if (key in msg) {
-        hasReasoningKey = true
-        break
+interface ExtractedSignatureMeta {
+  readonly rawSignature: string
+  readonly modelId: string
+  readonly thinkingLevel: string
+}
+
+const extractContainerGoogleSig = (
+  extraRaw: unknown
+): ExtractedSignatureMeta | null => {
+  if (!isRecord(extraRaw) || !isRecord(extraRaw["google"])) return null
+  const google = extraRaw["google"]
+  if (typeof google["thought_signature"] !== "string" || google["thought_signature"].length === 0) {
+    return null
+  }
+  const dec = decodeLineageThoughtSignature(google["thought_signature"])
+  const explicitModel = normalizeThoughtSignatureModelId(google["thoughtSignatureModelId"])
+  const explicitLevel =
+    typeof google["thoughtSignatureLevel"] === "string"
+      ? google["thoughtSignatureLevel"].trim().toUpperCase()
+      : ""
+  return {
+    rawSignature: dec.rawSignature,
+    modelId: explicitModel || dec.modelId || "",
+    thinkingLevel: explicitLevel || dec.thinkingLevel || ""
+  }
+}
+
+const extractReasoningDetailsSig = (
+  detailsRaw: unknown
+): ExtractedSignatureMeta | null => {
+  if (!Array.isArray(detailsRaw)) return null
+  for (let i = detailsRaw.length - 1; i >= 0; i--) {
+    const item = detailsRaw[i]
+    if (!isRecord(item)) continue
+    if (
+      item["type"] === "reasoning.encrypted" &&
+      item["format"] === VERTEX_THOUGHT_SIG_FORMAT &&
+      typeof item["data"] === "string" &&
+      item["data"].length > 0
+    ) {
+      const dec = decodeLineageThoughtSignature(item["data"])
+      const explicitModel = normalizeThoughtSignatureModelId(item["thoughtSignatureModelId"])
+      const explicitLevel =
+        typeof item["thoughtSignatureLevel"] === "string"
+          ? item["thoughtSignatureLevel"].trim().toUpperCase()
+          : ""
+      return {
+        rawSignature: dec.rawSignature,
+        modelId: explicitModel || dec.modelId || "",
+        thinkingLevel: explicitLevel || dec.thinkingLevel || ""
       }
     }
-    if (!hasReasoningKey) return msg
-    changed = true
-    const copy: Record<string, unknown> = {}
-    for (const [key, value] of Object.entries(msg)) {
-      if ((REPLAY_REASONING_KEYS as ReadonlyArray<string>).includes(key)) continue
-      copy[key] = value
-    }
-    return copy
-  })
-  return changed ? cleaned : messages
+  }
+  return null
+}
+
+const stripGoogleFromExtraContent = (
+  extraRaw: unknown
+): Record<string, unknown> | undefined => {
+  if (!isRecord(extraRaw)) return undefined
+  const nextExtra: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(extraRaw)) {
+    if (k === "google") continue
+    nextExtra[k] = v
+  }
+  return Object.keys(nextExtra).length > 0 ? nextExtra : undefined
 }
 
 /**
+ * Pre-flight non-mutating filter over outbound `messages` for `targetModelId`:
+ * - Strips replayed `reasoning_content` / `reasoning_*` fields rejected by Vertex AI.
+ * - Replays matching `thought_signature`s (unwrapped to clean Vertex wire format) on BOTH
+ *   `tool_calls[*].extra_content.google.thought_signature` AND text-only assistant messages.
+ * - Strips mismatched `thought_signature`s when `thoughtSignatureModelId !== targetModelId`,
+ *   and strips all Google `extra_content` when `allowGoogleSignatures === false` (e.g. Psionic).
+ */
+export const filterReplayedThoughtSignatures = (
+  messages: ReadonlyArray<unknown>,
+  options?: {
+    readonly targetModelId?: string | undefined
+    readonly allowGoogleSignatures?: boolean | undefined
+  }
+): { readonly messages: ReadonlyArray<unknown>; readonly mutated: boolean } => {
+  const allowGoogle = options?.allowGoogleSignatures !== false
+  const targetModel = normalizeThoughtSignatureModelId(options?.targetModelId)
+  let mutated = false
+
+  const nextMessages = messages.map((rawMsg) => {
+    if (!isRecord(rawMsg) || rawMsg["role"] !== "assistant") {
+      return rawMsg
+    }
+
+    const detailsSig = extractReasoningDetailsSig(rawMsg["reasoning_details"])
+    const msgExtraSig = extractContainerGoogleSig(rawMsg["extra_content"])
+    const fallbackTextSig = msgExtraSig ?? detailsSig
+
+    let msgChanged = false
+    const copy: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(rawMsg)) {
+      if (allowGoogle && (REPLAY_REASONING_KEYS as ReadonlyArray<string>).includes(k)) {
+        msgChanged = true
+        continue
+      }
+      if (!allowGoogle && k === "reasoning_details" && Array.isArray(v)) {
+        const filteredDetails = v.filter(
+          (item) => !(isRecord(item) && item["format"] === VERTEX_THOUGHT_SIG_FORMAT)
+        )
+        if (filteredDetails.length !== v.length) {
+          msgChanged = true
+          if (filteredDetails.length > 0) copy[k] = filteredDetails
+          continue
+        }
+      }
+      copy[k] = v
+    }
+
+    const rawToolCalls = Array.isArray(rawMsg["tool_calls"]) ? rawMsg["tool_calls"] : null
+    const hasToolCalls = rawToolCalls !== null && rawToolCalls.length > 0
+
+    if (hasToolCalls) {
+      let toolsChanged = false
+      const nextToolCalls = rawToolCalls.map((rawTc) => {
+        if (!isRecord(rawTc)) return rawTc
+        const tcSig = extractContainerGoogleSig(rawTc["extra_content"])
+        if (!tcSig) {
+          if (!allowGoogle && isRecord(rawTc["extra_content"]) && "google" in rawTc["extra_content"]) {
+            toolsChanged = true
+            const cleanedExtra = stripGoogleFromExtraContent(rawTc["extra_content"])
+            const tcCopy = { ...rawTc }
+            if (cleanedExtra) tcCopy["extra_content"] = cleanedExtra
+            else delete tcCopy["extra_content"]
+            return tcCopy
+          }
+          return rawTc
+        }
+        const effectiveModel = tcSig.modelId || fallbackTextSig?.modelId || ""
+        const matchesTarget =
+          allowGoogle &&
+          (effectiveModel.length === 0 || targetModel.length === 0 || effectiveModel === targetModel)
+
+        if (!matchesTarget) {
+          toolsChanged = true
+          const cleanedExtra = stripGoogleFromExtraContent(rawTc["extra_content"])
+          const tcCopy = { ...rawTc }
+          if (cleanedExtra) tcCopy["extra_content"] = cleanedExtra
+          else delete tcCopy["extra_content"]
+          return tcCopy
+        }
+
+        // Ensure clean Vertex wire format `{ google: { thought_signature: rawSignature } }`
+        const existingGoogle = (rawTc["extra_content"] as Record<string, unknown>)["google"] as Record<string, unknown>
+        const needsCleanUnwrap =
+          existingGoogle["thought_signature"] !== tcSig.rawSignature ||
+          "thoughtSignatureModelId" in existingGoogle ||
+          "thoughtSignatureLevel" in existingGoogle ||
+          "thought" in existingGoogle
+        if (!needsCleanUnwrap) return rawTc
+
+        toolsChanged = true
+        const baseExtra = stripGoogleFromExtraContent(rawTc["extra_content"]) ?? {}
+        return {
+          ...rawTc,
+          extra_content: {
+            ...baseExtra,
+            google: {
+              thought_signature: tcSig.rawSignature
+            }
+          }
+        }
+      })
+
+      if (toolsChanged) {
+        copy["tool_calls"] = nextToolCalls
+        msgChanged = true
+      }
+
+      // Remove any stray message-level google signature on tool-calling turns (Vertex expects it on tool_calls[*]).
+      if (isRecord(copy["extra_content"]) && "google" in copy["extra_content"]) {
+        const cleanedMsgExtra = stripGoogleFromExtraContent(copy["extra_content"])
+        if (cleanedMsgExtra) copy["extra_content"] = cleanedMsgExtra
+        else delete copy["extra_content"]
+        msgChanged = true
+      }
+    } else if (fallbackTextSig) {
+      const effectiveModel = fallbackTextSig.modelId
+      const matchesTarget =
+        allowGoogle &&
+        (effectiveModel.length === 0 || targetModel.length === 0 || effectiveModel === targetModel)
+
+      if (!matchesTarget) {
+        if (isRecord(copy["extra_content"]) && "google" in copy["extra_content"]) {
+          const cleanedMsgExtra = stripGoogleFromExtraContent(copy["extra_content"])
+          if (cleanedMsgExtra) copy["extra_content"] = cleanedMsgExtra
+          else delete copy["extra_content"]
+          msgChanged = true
+        }
+      } else {
+        const curExtra = isRecord(copy["extra_content"]) ? copy["extra_content"] : null
+        const curGoogle = curExtra && isRecord(curExtra["google"]) ? curExtra["google"] : null
+        const alreadyClean =
+          curGoogle !== null &&
+          curGoogle["thought_signature"] === fallbackTextSig.rawSignature &&
+          Object.keys(curGoogle).length === 1
+        if (!alreadyClean) {
+          const baseExtra = stripGoogleFromExtraContent(copy["extra_content"]) ?? {}
+          copy["extra_content"] = {
+            ...baseExtra,
+            google: {
+              thought_signature: fallbackTextSig.rawSignature
+            }
+          }
+          msgChanged = true
+        }
+      }
+    } else if (!allowGoogle && isRecord(copy["extra_content"]) && "google" in copy["extra_content"]) {
+      const cleanedMsgExtra = stripGoogleFromExtraContent(copy["extra_content"])
+      if (cleanedMsgExtra) copy["extra_content"] = cleanedMsgExtra
+      else delete copy["extra_content"]
+      msgChanged = true
+    }
+
+    if (msgChanged) {
+      mutated = true
+      return copy
+    }
+    return rawMsg
+  })
+
+  return {
+    messages: mutated ? nextMessages : messages,
+    mutated
+  }
+}
+
+/**
+ * Strips Foreign Google `extra_content` / `thought_signature` payloads before dispatching
+ * to non-Google providers (e.g. local Psionic Inkling / Ergo) without mutating stored history.
+ */
+export const stripForeignGoogleThoughtSignatures = (
+  messages: ReadonlyArray<unknown>
+): { readonly messages: ReadonlyArray<unknown>; readonly mutated: boolean } =>
+  filterReplayedThoughtSignatures(messages, { allowGoogleSignatures: false })
+
+/**
+ * Strips replayed `reasoning_content` / `reasoning_*` keys from prior assistant messages
+ * while preserving/filtering lineage-matched `thought_signature`s for `targetModelId`.
+ */
+export const stripReplayedReasoningFields = (
+  messages: ReadonlyArray<unknown>,
+  targetModelId?: string
+): ReadonlyArray<unknown> =>
+  filterReplayedThoughtSignatures(messages, {
+    targetModelId,
+    allowGoogleSignatures: true
+  }).messages
+
+/**
  * Normalizes a Vertex AI Gemini Chat Completions request body so Vertex streams real
- * thought summaries without conflicting with `reasoning_effort`.
+ * thought summaries without conflicting with `reasoning_effort` and filters replayed
+ * `thought_signature`s by target model lineage.
  */
 export const applyVertexThinkingConfig = (
   upstreamBody: Record<string, unknown>,
   rawRec: Readonly<Record<string, unknown>> = upstreamBody
 ): void => {
+  const targetModelId =
+    typeof upstreamBody["model"] === "string"
+      ? upstreamBody["model"]
+      : typeof rawRec["model"] === "string"
+        ? rawRec["model"]
+        : undefined
+
   if (Array.isArray(upstreamBody["messages"])) {
-    const noReasoning = stripReplayedReasoningFields(upstreamBody["messages"])
-    const mediaSanitized = sanitizeMultimodalMessages(noReasoning)
+    const sigFiltered = filterReplayedThoughtSignatures(upstreamBody["messages"], {
+      targetModelId,
+      allowGoogleSignatures: true
+    })
+    const mediaSanitized = sanitizeMultimodalMessages(sigFiltered.messages)
     upstreamBody["messages"] = mediaSanitized.messages
   }
 
@@ -135,26 +457,148 @@ export const applyVertexThinkingConfig = (
   upstreamBody["google"] = existingGoogle
 }
 
-const rewriteThoughtContainer = (container: Record<string, unknown>): boolean => {
-  const extra = container["extra_content"]
-  if (!isRecord(extra)) return false
-  const google = extra["google"]
-  if (!isRecord(google) || google["thought"] !== true) return false
+const stampToolCallsLineage = (
+  toolCallsRaw: unknown,
+  modelId: string,
+  thinkingLevel: string,
+  encodeEnvelope: boolean
+): boolean => {
+  if (!Array.isArray(toolCallsRaw)) return false
+  let mutated = false
+  for (const tc of toolCallsRaw) {
+    if (!isRecord(tc) || !isRecord(tc["extra_content"])) continue
+    const extra = tc["extra_content"]
+    const google = extra["google"]
+    if (!isRecord(google) || typeof google["thought_signature"] !== "string" || !google["thought_signature"]) {
+      continue
+    }
+    const dec = decodeLineageThoughtSignature(google["thought_signature"])
+    const effModel =
+      modelId ||
+      dec.modelId ||
+      normalizeThoughtSignatureModelId(google["thoughtSignatureModelId"])
+    const effLevel =
+      thinkingLevel ||
+      dec.thinkingLevel ||
+      (typeof google["thoughtSignatureLevel"] === "string"
+        ? google["thoughtSignatureLevel"].trim().toUpperCase()
+        : "")
+    const nextSig =
+      encodeEnvelope && effModel
+        ? encodeLineageThoughtSignature(dec.rawSignature, effModel, effLevel)
+        : dec.rawSignature
+    if (
+      google["thought_signature"] !== nextSig ||
+      (effModel && google["thoughtSignatureModelId"] !== effModel) ||
+      (effLevel && google["thoughtSignatureLevel"] !== effLevel)
+    ) {
+      const nextGoogle: Record<string, unknown> = {
+        ...google,
+        thought_signature: nextSig,
+        ...(effModel ? { thoughtSignatureModelId: effModel } : {}),
+        ...(effLevel ? { thoughtSignatureLevel: effLevel } : {})
+      }
+      tc["extra_content"] = { ...extra, google: nextGoogle }
+      mutated = true
+    }
+  }
+  return mutated
+}
 
-  if (typeof container["content"] === "string") {
+const rewriteThoughtContainer = (
+  container: Record<string, unknown>,
+  modelId: string,
+  thinkingLevel: string,
+  encodeEnvelope: boolean
+): boolean => {
+  let mutated = stampToolCallsLineage(
+    container["tool_calls"],
+    modelId,
+    thinkingLevel,
+    encodeEnvelope
+  )
+
+  const extra = container["extra_content"]
+  if (!isRecord(extra)) return mutated
+  const google = extra["google"]
+  if (!isRecord(google)) return mutated
+
+  const isThoughtChunk = google["thought"] === true
+  const rawSig = typeof google["thought_signature"] === "string" ? google["thought_signature"] : ""
+  if (!isThoughtChunk && rawSig.length === 0) {
+    return mutated
+  }
+
+  if (isThoughtChunk && typeof container["content"] === "string") {
     if (container["content"].length > 0) {
       const existingReasoning =
         typeof container["reasoning_content"] === "string" ? container["reasoning_content"] : ""
       container["reasoning_content"] = existingReasoning + container["content"]
     }
     delete container["content"]
+    mutated = true
   }
 
   const nextGoogle: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(google)) {
-    if (key === "thought") continue
+    if (key === "thought") {
+      mutated = true
+      continue
+    }
     nextGoogle[key] = value
   }
+
+  if (rawSig.length > 0) {
+    const dec = decodeLineageThoughtSignature(rawSig)
+    const effModel =
+      modelId ||
+      dec.modelId ||
+      normalizeThoughtSignatureModelId(google["thoughtSignatureModelId"])
+    const effLevel =
+      thinkingLevel ||
+      dec.thinkingLevel ||
+      (typeof google["thoughtSignatureLevel"] === "string"
+        ? google["thoughtSignatureLevel"].trim().toUpperCase()
+        : "")
+
+    if (nextGoogle["thought_signature"] !== dec.rawSignature) {
+      nextGoogle["thought_signature"] = dec.rawSignature
+      mutated = true
+    }
+    if (effModel && nextGoogle["thoughtSignatureModelId"] !== effModel) {
+      nextGoogle["thoughtSignatureModelId"] = effModel
+      mutated = true
+    }
+    if (effLevel && nextGoogle["thoughtSignatureLevel"] !== effLevel) {
+      nextGoogle["thoughtSignatureLevel"] = effLevel
+      mutated = true
+    }
+
+    const hasToolCalls = Array.isArray(container["tool_calls"]) && container["tool_calls"].length > 0
+    if (!hasToolCalls) {
+      const existingDetails = Array.isArray(container["reasoning_details"])
+        ? [...(container["reasoning_details"] as Array<unknown>)]
+        : []
+      const alreadyRecorded = existingDetails.some(
+        (d) =>
+          isRecord(d) &&
+          d["format"] === VERTEX_THOUGHT_SIG_FORMAT &&
+          d["data"] === dec.rawSignature
+      )
+      if (!alreadyRecorded) {
+        existingDetails.push({
+          type: "reasoning.encrypted",
+          format: VERTEX_THOUGHT_SIG_FORMAT,
+          data: dec.rawSignature,
+          ...(effModel ? { thoughtSignatureModelId: effModel } : {}),
+          ...(effLevel ? { thoughtSignatureLevel: effLevel } : {})
+        })
+        container["reasoning_details"] = existingDetails
+        mutated = true
+      }
+    }
+  }
+
   const nextExtra: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(extra)) {
     if (key === "google") continue
@@ -168,15 +612,21 @@ const rewriteThoughtContainer = (container: Record<string, unknown>): boolean =>
   } else {
     delete container["extra_content"]
   }
-  return true
+  return mutated
 }
 
 /**
  * Rewrites a JSON chat-completion chunk or non-streaming response body from Vertex AI
- * so `extra_content.google.thought === true` content becomes `reasoning_content`.
+ * so `extra_content.google.thought === true` content becomes `reasoning_content` and
+ * `extra_content.google.thought_signature` is lineage-tagged on both tool-call and text turns.
  */
-export const rewriteVertexThoughtJsonPayload = (payload: string): string => {
-  if (!payload.includes('"thought"')) return payload
+export const rewriteVertexThoughtJsonPayload = (
+  payload: string,
+  options?: VertexThoughtRewriteOptions
+): string => {
+  if (!payload.includes('"thought"') && !payload.includes('"thought_signature"')) {
+    return payload
+  }
   let parsed: unknown
   try {
     parsed = JSON.parse(payload)
@@ -185,13 +635,25 @@ export const rewriteVertexThoughtJsonPayload = (payload: string): string => {
   }
   if (!isRecord(parsed) || !Array.isArray(parsed["choices"])) return payload
 
+  const modelId = normalizeThoughtSignatureModelId(
+    options?.modelId ?? (typeof parsed["model"] === "string" ? parsed["model"] : "")
+  )
+  const thinkingLevel = (options?.thinkingLevel ?? "").trim().toUpperCase()
+  const encodeEnvelope = options?.encodeClientLineageEnvelope === true
+
   let mutated = false
   for (const choice of parsed["choices"]) {
     if (!isRecord(choice)) continue
-    if (isRecord(choice["delta"]) && rewriteThoughtContainer(choice["delta"])) {
+    if (
+      isRecord(choice["delta"]) &&
+      rewriteThoughtContainer(choice["delta"], modelId, thinkingLevel, encodeEnvelope)
+    ) {
       mutated = true
     }
-    if (isRecord(choice["message"]) && rewriteThoughtContainer(choice["message"])) {
+    if (
+      isRecord(choice["message"]) &&
+      rewriteThoughtContainer(choice["message"], modelId, thinkingLevel, encodeEnvelope)
+    ) {
       mutated = true
     }
   }
@@ -201,27 +663,31 @@ export const rewriteVertexThoughtJsonPayload = (payload: string): string => {
 /**
  * Rewrites a single SSE line (without trailing `\n`, preserving optional trailing `\r`).
  */
-export const rewriteVertexThoughtSseLine = (rawLine: string): string => {
-  if (!rawLine.includes('"thought"')) return rawLine
+export const rewriteVertexThoughtSseLine = (
+  rawLine: string,
+  options?: VertexThoughtRewriteOptions
+): string => {
+  if (!rawLine.includes('"thought"') && !rawLine.includes('"thought_signature"')) {
+    return rawLine
+  }
   const hasCr = rawLine.endsWith("\r")
   const line = hasCr ? rawLine.slice(0, -1) : rawLine
   const trimmedStart = line.trimStart()
   if (!trimmedStart.startsWith("data:")) return rawLine
   const payload = trimmedStart.slice(5).trim()
   if (!payload || payload === "[DONE]") return rawLine
-  const rewritten = rewriteVertexThoughtJsonPayload(payload)
+  const rewritten = rewriteVertexThoughtJsonPayload(payload, options)
   if (rewritten === payload) return rawLine
   return `data: ${rewritten}${hasCr ? "\r" : ""}`
 }
 
 /**
  * Streaming SSE transform that rewrites Vertex AI thought chunks to `delta.reasoning_content`
- * immediately as each line arrives (zero cross-event buffering).
+ * and preserves lineage-tagged `thought_signature`s immediately as each line arrives.
  */
-export const createVertexThoughtSseTransformStream = (): TransformStream<
-  Uint8Array,
-  Uint8Array
-> => {
+export const createVertexThoughtSseTransformStream = (
+  options?: VertexThoughtRewriteOptions
+): TransformStream<Uint8Array, Uint8Array> => {
   const decoder = new TextDecoder()
   const encoder = new TextEncoder()
   let carry = ""
@@ -233,7 +699,7 @@ export const createVertexThoughtSseTransformStream = (): TransformStream<
       if (lines.length === 0) return
       let out = ""
       for (const line of lines) {
-        out += `${rewriteVertexThoughtSseLine(line)}\n`
+        out += `${rewriteVertexThoughtSseLine(line, options)}\n`
       }
       controller.enqueue(encoder.encode(out))
     },
@@ -241,7 +707,7 @@ export const createVertexThoughtSseTransformStream = (): TransformStream<
       const tail = carry + decoder.decode()
       carry = ""
       if (tail.length > 0) {
-        controller.enqueue(encoder.encode(rewriteVertexThoughtSseLine(tail)))
+        controller.enqueue(encoder.encode(rewriteVertexThoughtSseLine(tail, options)))
       }
     }
   })
