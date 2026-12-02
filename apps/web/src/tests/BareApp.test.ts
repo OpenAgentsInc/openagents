@@ -5475,4 +5475,163 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
     assert.strictEqual(ghLogin, "AtlantisPleb")
     assert.strictEqual(displayName, "Christopher David")
   })
+
+  it.effect(
+    "renders header voice button next to sidebar toggle and connects to Sarah (Sulafat) on Gemini 4 Live",
+    () =>
+      Effect.gen(function* () {
+        resetBareNativeBridgeForTests()
+        const win = window as unknown as Record<string, unknown>
+        const prevPost = win["__oaDesktopPostMessage"]
+        const prevElectron = win["electron"]
+        const prevWebSocket = globalThis.WebSocket
+
+        const mintedMethods: Array<string> = []
+        const testLayer = makeBareTestLayer([])
+        const sentWsPayloads: Array<Record<string, unknown>> = []
+        let lastSocket: {
+          readonly emitMessage: (payload: Record<string, unknown>) => void
+        } | null = null
+
+        class FakeLiveWebSocket {
+          readyState = 0
+          private readonly listeners = new Map<string, Array<(ev: unknown) => void>>()
+          readonly url: string
+          constructor(url: string) {
+            this.url = url
+            lastSocket = {
+              emitMessage: (payload) => {
+                for (const fn of this.listeners.get("message") ?? []) {
+                  fn({ data: JSON.stringify(payload) })
+                }
+              }
+            }
+            queueMicrotask(() => {
+              this.readyState = 1
+              for (const fn of this.listeners.get("open") ?? []) fn({})
+            })
+          }
+          addEventListener(type: string, fn: (ev: unknown) => void): void {
+            const list = this.listeners.get(type) ?? []
+            list.push(fn)
+            this.listeners.set(type, list)
+          }
+          send(data: string): void {
+            const parsed = JSON.parse(data) as Record<string, unknown>
+            sentWsPayloads.push(parsed)
+            if ("setup" in parsed) {
+              queueMicrotask(() => {
+                lastSocket?.emitMessage({ setupComplete: {} })
+              })
+            }
+          }
+          close(code = 1000, reason = ""): void {
+            this.readyState = 3
+            for (const fn of this.listeners.get("close") ?? []) fn({ code, reason })
+          }
+        }
+
+        try {
+          ;(globalThis as unknown as { WebSocket: unknown }).WebSocket = FakeLiveWebSocket
+          win["electron"] = {
+            platform: "darwin",
+            invokeIde: async (method: string) => {
+              mintedMethods.push(method)
+              if (method === "voiceGetConfig") {
+                return {
+                  ok: true,
+                  configured: true,
+                  source: "opencode_auth",
+                  model: "gemini-4-live",
+                  voiceName: "Sulafat",
+                  micPermission: "granted"
+                }
+              }
+              if (method === "voiceMintSessionToken") {
+                return {
+                  ok: true,
+                  authToken: "auth_tokens/test-sulafat-token",
+                  expiresAt: "2026-12-02T20:00:00Z",
+                  model: "gemini-4-live",
+                  voiceName: "Sulafat",
+                  source: "opencode_auth",
+                  micPermission: "granted"
+                }
+              }
+              return { ok: true }
+            }
+          }
+          win["__oaDesktopPostMessage"] = (payload: unknown) => {
+            const rec = payload as Record<string, unknown>
+            if (rec["method"] === "getAuth") {
+              dispatchBareWorkerEvent({
+                kind: "auth",
+                state: "signed_in",
+                accountId: "wos_voice_user",
+                email: "chris@openagents.com",
+                label: "Christopher David"
+              })
+            }
+          }
+
+          yield* Effect.gen(function* () {
+            const play = yield* HtmlPlay.make(BareApp, {})
+            signInTestAccount()
+            yield* TestHost.settle
+
+            // Voice button sits right next to the sidebar toggle in the header.
+            yield* play.expect(Locator.testId("bare-sidebar-toggle")).toExist()
+            yield* play.expect(Locator.testId("bare-header-voice-btn")).toExist()
+
+            // Clicking the voice button opens the voice screen and auto-connects to Sulafat.
+            yield* play.click(Locator.testId("bare-header-voice-btn"))
+            yield* TestHost.settle
+            yield* TestHost.settle
+
+            yield* play.expect(Locator.testId("bare-voice-screen")).toExist()
+            assert.ok(mintedMethods.includes("voiceMintSessionToken"))
+            const setupPayload = sentWsPayloads.find((p) => "setup" in p)
+            assert.ok(setupPayload !== undefined)
+            const setup = setupPayload["setup"] as Record<string, unknown>
+            assert.strictEqual(setup["model"], "models/gemini-4-live")
+            const genCfg = setup["generationConfig"] as Record<string, unknown>
+            const speechCfg = genCfg["speechConfig"] as Record<string, unknown>
+            const voiceCfg = speechCfg["voiceConfig"] as Record<string, unknown>
+            const prebuilt = voiceCfg["prebuiltVoiceConfig"] as Record<string, unknown>
+            assert.strictEqual(prebuilt["voiceName"], "Sulafat")
+
+            // Send a live demo prompt and receive Sulafat transcript + audio.
+            yield* play.click(Locator.testId("bare-voice-demo-chip-0"))
+            yield* TestHost.settle
+            lastSocket?.emitMessage({
+              serverContent: {
+                outputTranscription: { text: "Hey! Sarah here on Sulafat." },
+                modelTurn: {
+                  parts: [{ inlineData: { mimeType: "audio/pcm;rate=24000", data: "AAAA" } }]
+                },
+                turnComplete: true
+              }
+            })
+            yield* TestHost.settle
+
+            yield* play.expect(Locator.text("Hey! Sarah here on Sulafat.")).toExist()
+            yield* play.expect(Locator.testId("bare-voice-ttfa-badge")).toExist()
+
+            // Toggle mute & end session cleanly.
+            yield* play.click(Locator.testId("bare-voice-mute-btn"))
+            yield* TestHost.settle
+            yield* play.click(Locator.testId("bare-voice-disconnect-btn"))
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("bare-voice-connect-btn")).toExist()
+          }).pipe(Effect.provide(testLayer))
+        } finally {
+          ;(globalThis as unknown as { WebSocket: unknown }).WebSocket = prevWebSocket
+          if (prevElectron === undefined) delete win["electron"]
+          else win["electron"] = prevElectron
+          if (prevPost === undefined) delete win["__oaDesktopPostMessage"]
+          else win["__oaDesktopPostMessage"] = prevPost
+          resetBareNativeBridgeForTests()
+        }
+      })
+  )
 })

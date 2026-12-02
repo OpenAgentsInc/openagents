@@ -13,9 +13,9 @@
     "build:web": "pnpm --dir apps/web build",
     "build:mobile": "pnpm --dir apps/web build:mobile",
     "build:desktop": "pnpm --dir apps/desktop build",
-    "check:packages": "pnpm --dir packages/shared check && pnpm --dir packages/ui check && pnpm --dir packages/agent check && pnpm --dir packages/effect-acp check && pnpm --dir packages/effect-3d check",
+    "check:packages": "pnpm --dir packages/shared check && pnpm --dir packages/ui check && pnpm --dir packages/agent check && pnpm --dir packages/effect-acp check && pnpm --dir packages/effect-3d check && pnpm --dir packages/voice check",
     "check": "pnpm check:packages && pnpm --dir apps/web check && pnpm --dir apps/desktop typecheck",
-    "test:packages": "pnpm --dir packages/effect-acp test && pnpm --dir packages/effect-3d test",
+    "test:packages": "pnpm --dir packages/effect-acp test && pnpm --dir packages/effect-3d test && pnpm --dir packages/voice test",
     "verify": "pnpm check:packages && pnpm --dir apps/web verify && pnpm --dir apps/desktop typecheck"
   }
 }

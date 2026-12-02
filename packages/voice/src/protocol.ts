@@ -1,0 +1,271 @@
+import {
+  GEMINI_LIVE_DEFAULT_LANGUAGE,
+  GEMINI_LIVE_DEFAULT_MODEL,
+  GEMINI_LIVE_DEFAULT_VOICE,
+  type VoiceAuthGrant,
+  type VoiceSessionConfig
+} from "./contracts.ts"
+
+export const GEMINI_LIVE_WS_HOST = "generativelanguage.googleapis.com"
+export const GEMINI_LIVE_DEFAULT_API_VERSION = "v1beta"
+export const GEMINI_LIVE_INPUT_SAMPLE_RATE = 16_000
+export const GEMINI_LIVE_OUTPUT_SAMPLE_RATE = 24_000
+
+export function normalizeGeminiModelName(model: string): string {
+  const trimmed = model.trim()
+  if (!trimmed) return `models/${GEMINI_LIVE_DEFAULT_MODEL}`
+  return trimmed.startsWith("models/") ? trimmed : `models/${trimmed}`
+}
+
+/**
+ * Builds the Gemini Live API WebSocket endpoint.
+ *
+ * Uses `BidiGenerateContentConstrained?access_token=...` for short-lived ephemeral
+ * tokens (`auth_tokens/...`) and `BidiGenerateContent?key=...` for direct API keys.
+ */
+export function buildGeminiLiveWebSocketUrl(grant: VoiceAuthGrant): string {
+  const version = (grant.apiVersion ?? GEMINI_LIVE_DEFAULT_API_VERSION).trim() || "v1beta"
+  const authToken = grant.authToken?.trim()
+  if (authToken) {
+    return `wss://${GEMINI_LIVE_WS_HOST}/ws/google.ai.generativelanguage.${version}.GenerativeService.BidiGenerateContentConstrained?access_token=${encodeURIComponent(authToken)}`
+  }
+  const apiKey = grant.apiKey?.trim()
+  if (apiKey) {
+    return `wss://${GEMINI_LIVE_WS_HOST}/ws/google.ai.generativelanguage.${version}.GenerativeService.BidiGenerateContent?key=${encodeURIComponent(apiKey)}`
+  }
+  throw new Error("Gemini Live connection requires either an ephemeral authToken or apiKey.")
+}
+
+export interface BidiGenerateContentSetupPayload {
+  readonly setup: {
+    readonly model: string
+    readonly generationConfig: {
+      readonly responseModalities: ReadonlyArray<"AUDIO" | "TEXT">
+      readonly speechConfig: {
+        readonly languageCode?: string | undefined
+        readonly voiceConfig: {
+          readonly prebuiltVoiceConfig: {
+            readonly voiceName: string
+          }
+        }
+      }
+      readonly thinkingConfig?: {
+        readonly thinkingLevel: "LOW" | "MEDIUM" | "HIGH"
+      } | undefined
+    }
+    readonly systemInstruction?: {
+      readonly parts: ReadonlyArray<{ readonly text: string }>
+    } | undefined
+    readonly inputAudioTranscription?: Record<string, never> | undefined
+    readonly outputAudioTranscription?: Record<string, never> | undefined
+    readonly contextWindowCompression?: {
+      readonly slidingWindow: Record<string, never>
+    } | undefined
+  }
+}
+
+export function buildSetupMessage(
+  config: Partial<VoiceSessionConfig> = {}
+): BidiGenerateContentSetupPayload {
+  const model = normalizeGeminiModelName(config.model ?? GEMINI_LIVE_DEFAULT_MODEL)
+  const voiceName = (config.voiceName ?? GEMINI_LIVE_DEFAULT_VOICE).trim() || GEMINI_LIVE_DEFAULT_VOICE
+  const languageCode = (config.languageCode ?? GEMINI_LIVE_DEFAULT_LANGUAGE).trim()
+  const thinkingLevel = config.thinkingLevel ?? "MINIMAL"
+  const systemInstruction = config.systemInstruction?.trim()
+
+  const speechConfig: {
+    languageCode?: string
+    voiceConfig: { prebuiltVoiceConfig: { voiceName: string } }
+  } = {
+    voiceConfig: {
+      prebuiltVoiceConfig: { voiceName }
+    }
+  }
+  if (languageCode) {
+    speechConfig.languageCode = languageCode
+  }
+
+  const generationConfig: {
+    responseModalities: ReadonlyArray<"AUDIO" | "TEXT">
+    speechConfig: typeof speechConfig
+    thinkingConfig?: { thinkingLevel: "LOW" | "MEDIUM" | "HIGH" }
+  } = {
+    responseModalities: ["AUDIO"],
+    speechConfig
+  }
+  if (thinkingLevel === "LOW" || thinkingLevel === "MEDIUM" || thinkingLevel === "HIGH") {
+    generationConfig.thinkingConfig = { thinkingLevel }
+  }
+
+  return {
+    setup: {
+      model,
+      generationConfig,
+      ...(systemInstruction
+        ? { systemInstruction: { parts: [{ text: systemInstruction }] } }
+        : {}),
+      ...(config.enableInputTranscription !== false ? { inputAudioTranscription: {} } : {}),
+      ...(config.enableOutputTranscription !== false ? { outputAudioTranscription: {} } : {}),
+      ...(config.enableContextCompression !== false
+        ? { contextWindowCompression: { slidingWindow: {} } }
+        : {})
+    }
+  }
+}
+
+export function buildAudioInputMessage(
+  pcm16Base64: string,
+  sampleRate = GEMINI_LIVE_INPUT_SAMPLE_RATE
+): Record<string, unknown> {
+  return {
+    realtimeInput: {
+      audio: {
+        data: pcm16Base64,
+        mimeType: `audio/pcm;rate=${sampleRate}`
+      }
+    }
+  }
+}
+
+export function buildTextInputMessage(text: string): Record<string, unknown> {
+  return {
+    realtimeInput: {
+      text
+    }
+  }
+}
+
+export function buildVideoFrameMessage(
+  imageBase64: string,
+  mimeType: "image/jpeg" | "image/png" = "image/jpeg"
+): Record<string, unknown> {
+  return {
+    realtimeInput: {
+      video: {
+        data: imageBase64,
+        mimeType
+      }
+    }
+  }
+}
+
+export function buildAudioStreamEndMessage(): Record<string, unknown> {
+  return {
+    realtimeInput: {
+      audioStreamEnd: true
+    }
+  }
+}
+
+export type ParsedGeminiLiveEvent =
+  | { readonly kind: "setup_complete" }
+  | { readonly kind: "audio_chunk"; readonly base64: string; readonly mimeType: string; readonly sampleRate: number }
+  | { readonly kind: "model_text"; readonly text: string }
+  | { readonly kind: "input_transcription"; readonly text: string; readonly interim: boolean }
+  | { readonly kind: "output_transcription"; readonly text: string }
+  | { readonly kind: "interrupted" }
+  | { readonly kind: "generation_complete" }
+  | { readonly kind: "turn_complete" }
+  | { readonly kind: "interaction_status"; readonly status: string }
+  | { readonly kind: "go_away"; readonly timeLeft: string | null }
+
+function parseSampleRateFromMime(mimeType: string): number {
+  const match = /rate=(\d+)/i.exec(mimeType)
+  if (!match?.[1]) return GEMINI_LIVE_OUTPUT_SAMPLE_RATE
+  const parsed = Number.parseInt(match[1], 10)
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : GEMINI_LIVE_OUTPUT_SAMPLE_RATE
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null
+}
+
+/**
+ * Decodes a raw `BidiGenerateContentServerMessage` JSON object into ordered
+ * strongly-typed events.
+ */
+export function parseServerMessage(raw: unknown): ReadonlyArray<ParsedGeminiLiveEvent> {
+  const msg = asRecord(raw)
+  if (!msg) return []
+  const events: Array<ParsedGeminiLiveEvent> = []
+
+  if (msg["setupComplete"] !== undefined) {
+    events.push({ kind: "setup_complete" })
+  }
+
+  const goAway = asRecord(msg["goAway"])
+  if (goAway) {
+    events.push({
+      kind: "go_away",
+      timeLeft: typeof goAway["timeLeft"] === "string" ? goAway["timeLeft"] : null
+    })
+  }
+
+  const sc = asRecord(msg["serverContent"])
+  if (sc) {
+    if (sc["interrupted"] === true) {
+      events.push({ kind: "interrupted" })
+    }
+
+    const interimInput = asRecord(sc["interimInputTranscription"])
+    if (interimInput && typeof interimInput["text"] === "string" && interimInput["text"].length > 0) {
+      events.push({ kind: "input_transcription", text: interimInput["text"], interim: true })
+    }
+
+    const inputTx = asRecord(sc["inputTranscription"])
+    if (inputTx && typeof inputTx["text"] === "string" && inputTx["text"].length > 0) {
+      events.push({ kind: "input_transcription", text: inputTx["text"], interim: false })
+    }
+
+    const outputTx = asRecord(sc["outputTranscription"])
+    if (outputTx && typeof outputTx["text"] === "string" && outputTx["text"].length > 0) {
+      events.push({ kind: "output_transcription", text: outputTx["text"] })
+    }
+
+    const modelTurn = asRecord(sc["modelTurn"])
+    if (modelTurn && Array.isArray(modelTurn["parts"])) {
+      for (const rawPart of modelTurn["parts"]) {
+        const part = asRecord(rawPart)
+        if (!part) continue
+        const inlineData = asRecord(part["inlineData"])
+        if (
+          inlineData &&
+          typeof inlineData["data"] === "string" &&
+          inlineData["data"].length > 0
+        ) {
+          const mimeType =
+            typeof inlineData["mimeType"] === "string"
+              ? inlineData["mimeType"]
+              : `audio/pcm;rate=${GEMINI_LIVE_OUTPUT_SAMPLE_RATE}`
+          if (mimeType.toLowerCase().startsWith("audio/")) {
+            events.push({
+              kind: "audio_chunk",
+              base64: inlineData["data"],
+              mimeType,
+              sampleRate: parseSampleRateFromMime(mimeType)
+            })
+          }
+        }
+        if (typeof part["text"] === "string" && part["text"].length > 0 && part["thought"] !== true) {
+          events.push({ kind: "model_text", text: part["text"] })
+        }
+      }
+    }
+
+    if (typeof sc["interactionStatus"] === "string" && sc["interactionStatus"].length > 0) {
+      events.push({ kind: "interaction_status", status: sc["interactionStatus"] })
+    }
+
+    if (sc["generationComplete"] === true) {
+      events.push({ kind: "generation_complete" })
+    }
+
+    if (sc["turnComplete"] === true) {
+      events.push({ kind: "turn_complete" })
+    }
+  }
+
+  return events
+}

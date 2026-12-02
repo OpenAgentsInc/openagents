@@ -43,7 +43,7 @@ const PRODUCTION_RENDERER_CSP_META = [
   "font-src 'self' data:",
   "media-src 'self' blob: data:",
   "worker-src 'self' blob:",
-  "connect-src 'self' openagents://app https://openagents.com wss://openagents.com https://staging.openagents.com wss://staging.openagents.com https://convex.openagents.com wss://convex.openagents.com https://*.convex.cloud wss://*.convex.cloud http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:*",
+  "connect-src 'self' openagents://app https://openagents.com wss://openagents.com https://staging.openagents.com wss://staging.openagents.com https://convex.openagents.com wss://convex.openagents.com https://*.convex.cloud wss://*.convex.cloud https://generativelanguage.googleapis.com wss://generativelanguage.googleapis.com http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:*",
   "frame-src 'self' blob: data:",
   "object-src 'none'",
   "base-uri 'self'",

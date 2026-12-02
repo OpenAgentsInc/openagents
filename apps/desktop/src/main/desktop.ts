@@ -60,6 +60,11 @@ import { DesktopTerminalManager } from "./ide/terminal.ts"
 import { getDesktopLogger } from "./logging.ts"
 import { installApplicationMenu } from "./menu.ts"
 import {
+  VOICE_GEMINI_API_KEY_SECRET_NAME,
+  getDesktopVoiceConfig,
+  mintDesktopVoiceSessionToken
+} from "./voice.ts"
+import {
   exportDiagnosticsBundle,
   revealInFileManager,
   showBackgroundNotification
@@ -2311,6 +2316,33 @@ export async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Rec
       }
     }
 
+    case "voiceGetConfig": {
+      const config = await getDesktopVoiceConfig(rt.store)
+      return { ok: true, ...config }
+    }
+
+    case "voiceMintSessionToken": {
+      const requestMicPermission = params["requestMicPermission"] !== false
+      return await mintDesktopVoiceSessionToken(rt.store, { requestMicPermission })
+    }
+
+    case "voiceSetApiKey": {
+      const trimmedKey = typeof params["apiKey"] === "string" ? params["apiKey"].trim() : ""
+      if (trimmedKey.length > 0) {
+        rt.store.setSecret(VOICE_GEMINI_API_KEY_SECRET_NAME, trimmedKey, safeStorage)
+      } else {
+        rt.store.deleteSecret(VOICE_GEMINI_API_KEY_SECRET_NAME)
+      }
+      const config = await getDesktopVoiceConfig(rt.store)
+      return { ok: true, ...config }
+    }
+
+    case "voiceClearApiKey": {
+      rt.store.deleteSecret(VOICE_GEMINI_API_KEY_SECRET_NAME)
+      const config = await getDesktopVoiceConfig(rt.store)
+      return { ok: true, ...config }
+    }
+
     case "idePreviewTheme": {
       if (isValidDesktopColorTheme(params["colorTheme"])) {
         applyColorThemeToAllWindows(params["colorTheme"])
@@ -3427,6 +3459,53 @@ async function runPackagedSmokeCheck(win: BrowserWindow): Promise<void> {
         const permsRes = window.electron?.invokeIde ? await window.electron.invokeIde("ideSavedPermissions") : null;
         const mcpRes = window.electron?.invokeIde ? await window.electron.invokeIde("ideMcpStatus") : null;
         const wtRes = window.electron?.invokeIde ? await window.electron.invokeIde("ideGitWorktrees") : null;
+        const voiceRes = window.electron?.invokeIde ? await window.electron.invokeIde("voiceGetConfig") : null;
+        let voiceE2E = null;
+        if (${JSON.stringify(process.env["OA_SMOKE_VOICE"] === "1")}) {
+          const waitFor = async (selector, timeoutMs) => {
+            const until = Date.now() + timeoutMs;
+            while (Date.now() < until) {
+              const el = document.querySelector(selector);
+              if (el) return el;
+              await new Promise((r) => setTimeout(r, 80));
+            }
+            return null;
+          };
+          // If signed out on login gate, click local_only button if present or wait for header voice button
+          let voiceBtn = await waitFor('[data-testid="bare-header-voice-btn"]', 4000);
+          if (!voiceBtn) {
+            const localBtn = document.querySelector('[data-testid="bare-login-local-only-btn"]');
+            if (localBtn) localBtn.click();
+            voiceBtn = await waitFor('[data-testid="bare-header-voice-btn"]', 4000);
+          }
+          if (voiceBtn) {
+            voiceBtn.click();
+            const connected = await waitFor('[data-testid="bare-voice-screen"][data-voice-status="connected"]', 15000);
+            let replyText = null;
+            let ttfaText = null;
+            if (connected) {
+              const chip = await waitFor('[data-testid="bare-voice-demo-chip-0"]', 3000);
+              if (chip) {
+                chip.click();
+                const assistantTurn = await waitFor('[data-testid="bare-voice-transcript"] [data-role="assistant"][data-final="true"]', 15000);
+                replyText = assistantTurn?.textContent?.trim() || null;
+                ttfaText = document.querySelector('[data-testid="bare-voice-ttfa-badge"]')?.textContent?.trim() || null;
+              }
+              const endBtn = document.querySelector('[data-testid="bare-voice-disconnect-btn"]');
+              if (endBtn) endBtn.click();
+            }
+            const errText = document.querySelector('[data-testid="bare-voice-screen"] .oa-alert')?.textContent?.trim() || null;
+            voiceE2E = {
+              buttonFound: true,
+              connected: Boolean(connected),
+              replyText,
+              ttfaText,
+              errText
+            };
+          } else {
+            voiceE2E = { buttonFound: false, connected: false, replyText: null, ttfaText: null, errText: "voice button not visible" };
+          }
+        }
         const appChildren = document.getElementById("app")?.children.length ?? 0;
         const models = Array.isArray(ideState?.models) ? ideState.models : [];
         const localModel = ideState?.localModel ?? null;
@@ -3443,6 +3522,8 @@ async function runPackagedSmokeCheck(win: BrowserWindow): Promise<void> {
           permsOk: Boolean(permsRes && permsRes.ok === true),
           mcpOk: Boolean(mcpRes && mcpRes.ok === true),
           wtOk: Boolean(wtRes && wtRes.ok === true),
+          voiceOk: Boolean(voiceRes && voiceRes.ok === true),
+          voiceE2E,
           modelCount: models.length,
           localModelPresent: Boolean(localModel && localModel.hardware && Array.isArray(localModel.variants)),
           localModelInModels: models.some((m) => m && m.id === ${JSON.stringify(LOCAL_MODEL_OPTION_ID)}),
@@ -3463,6 +3544,8 @@ async function runPackagedSmokeCheck(win: BrowserWindow): Promise<void> {
       readonly permsOk: boolean
       readonly mcpOk: boolean
       readonly wtOk: boolean
+      readonly voiceOk: boolean
+      readonly voiceE2E: Record<string, unknown> | null
       readonly modelCount: number
       readonly localModelPresent: boolean
       readonly localModelInModels: boolean
@@ -3502,6 +3585,7 @@ async function runPackagedSmokeCheck(win: BrowserWindow): Promise<void> {
       domCheck.permsOk &&
       domCheck.mcpOk &&
       domCheck.wtOk &&
+      domCheck.voiceOk &&
       psionicSmoke.ok &&
       clientReady
 
@@ -3524,6 +3608,8 @@ async function runPackagedSmokeCheck(win: BrowserWindow): Promise<void> {
         permsOk: domCheck.permsOk,
         mcpOk: domCheck.mcpOk,
         wtOk: domCheck.wtOk,
+        voiceOk: domCheck.voiceOk,
+        voiceE2E: domCheck.voiceE2E,
         modelCount: domCheck.modelCount,
         localModelPresent: domCheck.localModelPresent,
         localModelInModels: domCheck.localModelInModels,

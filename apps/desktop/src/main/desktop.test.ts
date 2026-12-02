@@ -1766,6 +1766,8 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
     expect(headerCsp).toContain("base-uri 'self'")
     expect(headerCsp).toContain("frame-ancestors 'none'")
     expect(headerCsp).toContain("https://openagents.com")
+    expect(headerCsp).toContain("wss://generativelanguage.googleapis.com")
+    expect(headerCsp).toContain("https://generativelanguage.googleapis.com")
 
     const metaCsp = buildDesktopRendererCsp({ forMeta: true })
     expect(metaCsp).toContain("default-src 'self'")

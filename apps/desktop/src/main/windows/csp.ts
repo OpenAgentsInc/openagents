@@ -19,6 +19,8 @@ const DEFAULT_CONNECT_ORIGINS: ReadonlyArray<string> = [
   "wss://convex.openagents.com",
   "https://*.convex.cloud",
   "wss://*.convex.cloud",
+  "https://generativelanguage.googleapis.com",
+  "wss://generativelanguage.googleapis.com",
   "http://127.0.0.1:*",
   "ws://127.0.0.1:*",
   "http://localhost:*",

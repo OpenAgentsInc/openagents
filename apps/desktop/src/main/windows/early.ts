@@ -1,5 +1,5 @@
 // Firm reason: 6 (Electron window-first early BrowserWindow creation — Electron API exists only in JS/TS).
-import { app, BrowserWindow, nativeImage, screen, shell } from "electron"
+import { app, BrowserWindow, nativeImage, screen, session, shell } from "electron"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import {
@@ -17,6 +17,27 @@ import { manageWindowState, readWindowState, resolveWindowState } from "./window
 let earlyWindow: BrowserWindow | null = null
 let earlyClosed = false
 let protocolRegistered = false
+let mediaPermissionsInstalled = false
+
+function installDesktopMediaPermissionHandlers(): void {
+  if (mediaPermissionsInstalled) return
+  mediaPermissionsInstalled = true
+  const ses = session.defaultSession
+  ses.setPermissionCheckHandler((webContents, permission, requestingOrigin) => {
+    if (permission === "media") {
+      const origin = requestingOrigin || webContents?.getURL() || ""
+      return isRendererUrl(origin)
+    }
+    return false
+  })
+  ses.setPermissionRequestHandler((webContents, permission, callback) => {
+    if (permission === "media") {
+      callback(isRendererUrl(webContents.getURL()))
+      return
+    }
+    callback(false)
+  })
+}
 
 function resolveIconPath(mainDir: string): string {
   const iconName = process.platform === "win32" ? "icon.ico" : "icon.png"
@@ -119,6 +140,7 @@ export function createEarlyWindow(): BrowserWindow {
   if (!protocolRegistered) {
     protocolRegistered = true
     installDesktopCspHeaders()
+    installDesktopMediaPermissionHandlers()
     registerRendererProtocol(path.join(mainDir, "../renderer"))
   }
   loadRendererWindow(win, "index.html")
@@ -174,6 +196,7 @@ export function createAdditionalWindow(): BrowserWindow {
   if (!protocolRegistered) {
     protocolRegistered = true
     installDesktopCspHeaders()
+    installDesktopMediaPermissionHandlers()
     registerRendererProtocol(path.join(mainDir, "../renderer"))
   }
   loadRendererWindow(win, "index.html")

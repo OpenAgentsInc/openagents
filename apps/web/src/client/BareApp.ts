@@ -118,6 +118,19 @@ import {
   renderBareTeamsPane
 } from "./components/BareTeamsProjects.ts"
 import {
+  BareVoiceState,
+  INITIAL_BARE_VOICE_STATE,
+  bareVoiceRuntime,
+  renderBareVoiceScreen
+} from "./components/BareVoiceScreen.ts"
+import {
+  VoiceActivityState,
+  VoiceConnectionStatus,
+  VoiceKeySource,
+  VoiceThinkingLevel,
+  VoiceTranscriptEntry
+} from "@openagentsinc/voice"
+import {
   BareConvexLiveConnection,
   BareConvexSyncClient,
   type BareConvexSyncToken,
@@ -2739,6 +2752,60 @@ export const BareMsg = UiSchema.TaggedEnum({
   TpOpenedProjects: {},
   TpOpenedProject: { projectId: Schema.String },
   TpBackToChat: {},
+
+  // Cloud Voice (Sarah · Sulafat via @openagentsinc/voice)
+  ToggledVoiceView: {},
+  VoiceSnapshotReceived: {
+    status: VoiceConnectionStatus,
+    activity: VoiceActivityState,
+    model: Schema.String,
+    voiceName: Schema.String,
+    thinkingLevel: VoiceThinkingLevel,
+    muted: Schema.Boolean,
+    micActive: Schema.Boolean,
+    micNotice: Schema.NullOr(Schema.String),
+    inputLevel: Schema.Number,
+    outputLevel: Schema.Number,
+    ttfaMs: Schema.NullOr(Schema.Number),
+    connectedAtMs: Schema.NullOr(Schema.Number),
+    error: Schema.NullOr(Schema.String),
+    transcripts: Schema.Array(VoiceTranscriptEntry)
+  },
+  VoiceConfigLoaded: {
+    configured: Schema.Boolean,
+    source: VoiceKeySource,
+    model: Schema.String,
+    voiceName: Schema.String,
+    micPermission: Schema.Literals(["granted", "denied", "not-determined", "unknown"])
+  },
+  VoiceConnectRequested: {},
+  VoiceConnectSettled: {
+    ok: Schema.Boolean,
+    error: Schema.NullOr(Schema.String),
+    configured: Schema.Boolean,
+    source: VoiceKeySource,
+    micPermission: Schema.Literals(["granted", "denied", "not-determined", "unknown"])
+  },
+  VoiceDisconnectRequested: {},
+  VoiceDisconnectSettled: {},
+  VoiceToggledMute: {},
+  VoiceInterrupted: {},
+  VoicePresetSelected: { voiceName: Schema.String },
+  VoiceThinkingLevelSelected: { thinkingLevel: VoiceThinkingLevel },
+  VoicePromptDraftChanged: { value: Schema.String },
+  VoicePromptSent: {},
+  VoiceQuickPromptSent: { text: Schema.String },
+  VoiceKeyPanelToggled: {},
+  VoiceApiKeyDraftChanged: { value: Schema.String },
+  VoiceApiKeySaveRequested: {},
+  VoiceApiKeyClearRequested: {},
+  VoiceKeyActionSettled: {
+    configured: Schema.Boolean,
+    source: VoiceKeySource,
+    micPermission: Schema.Literals(["granted", "denied", "not-determined", "unknown"]),
+    autoConnect: Schema.Boolean,
+    error: Schema.NullOr(Schema.String)
+  },
   TpToggledProjectsGroup: {},
   TpPickedTeamContext: { value: Schema.String },
   TpRefreshedAll: {},
@@ -4533,6 +4600,154 @@ const makeBareJobPollSubscription = (jobId: string) =>
     )
   )
 
+const voiceConnectCmd = Command.make(
+  "openagents/VoiceConnect",
+  {
+    args: {
+      voiceName: Schema.String,
+      thinkingLevel: VoiceThinkingLevel
+    }
+  },
+  ({ voiceName, thinkingLevel }) =>
+    Effect.promise<BareMsg>(async () => {
+      const result = await bareVoiceRuntime.connect({ voiceName, thinkingLevel })
+      if (result.ok) {
+        return BareMsg.VoiceConnectSettled({
+          ok: true,
+          error: null,
+          configured: result.config.configured,
+          source: result.config.source,
+          micPermission: result.config.micPermission
+        })
+      }
+      return BareMsg.VoiceConnectSettled({
+        ok: false,
+        error: result.error,
+        configured: result.config?.configured ?? false,
+        source: result.config?.source ?? "none",
+        micPermission: result.config?.micPermission ?? "unknown"
+      })
+    })
+)
+
+const voiceDisconnectCmd = Command.make("openagents/VoiceDisconnect", {}, () =>
+  Effect.promise<BareMsg>(async () => {
+    await bareVoiceRuntime.disconnect()
+    return BareMsg.VoiceDisconnectSettled()
+  })
+)
+
+const voiceSaveApiKeyCmd = Command.make(
+  "openagents/VoiceSaveApiKey",
+  {
+    args: {
+      apiKey: Schema.String
+    }
+  },
+  ({ apiKey }) =>
+    Effect.promise<BareMsg>(async () => {
+      try {
+        const cfg = await bareVoiceRuntime.saveApiKey(apiKey)
+        return BareMsg.VoiceKeyActionSettled({
+          configured: cfg.configured,
+          source: cfg.source,
+          micPermission: cfg.micPermission,
+          autoConnect: cfg.configured,
+          error: null
+        })
+      } catch (err) {
+        return BareMsg.VoiceKeyActionSettled({
+          configured: false,
+          source: "none",
+          micPermission: "unknown",
+          autoConnect: false,
+          error: err instanceof Error ? err.message : String(err)
+        })
+      }
+    })
+)
+
+const voiceClearApiKeyCmd = Command.make("openagents/VoiceClearApiKey", {}, () =>
+  Effect.promise<BareMsg>(async () => {
+    try {
+      await bareVoiceRuntime.disconnect()
+      const cfg = await bareVoiceRuntime.clearApiKey()
+      return BareMsg.VoiceKeyActionSettled({
+        configured: cfg.configured,
+        source: cfg.source,
+        micPermission: cfg.micPermission,
+        autoConnect: false,
+        error: null
+      })
+    } catch (err) {
+      return BareMsg.VoiceKeyActionSettled({
+        configured: false,
+        source: "none",
+        micPermission: "unknown",
+        autoConnect: false,
+        error: err instanceof Error ? err.message : String(err)
+      })
+    }
+  })
+)
+
+const bareVoiceEventsSubscription = Subscription.make(
+  "openagents/BareVoiceEvents",
+  Stream.callback<BareMsg>((queue) =>
+    Effect.gen(function* () {
+      let disposed = false
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const unsub = bareVoiceRuntime.subscribe((snap) => {
+            if (disposed) return
+            Queue.offerUnsafe(
+              queue,
+              BareMsg.VoiceSnapshotReceived({
+                status: snap.status,
+                activity: snap.activity,
+                model: snap.model,
+                voiceName: snap.voiceName,
+                thinkingLevel: snap.thinkingLevel,
+                muted: snap.muted,
+                micActive: snap.micActive,
+                micNotice: snap.micNotice,
+                inputLevel: snap.inputLevel,
+                outputLevel: snap.outputLevel,
+                ttfaMs: snap.ttfaMs,
+                connectedAtMs: snap.connectedAtMs,
+                error: snap.error,
+                transcripts: [...snap.transcripts]
+              })
+            )
+          })
+          return () => {
+            disposed = true
+            unsub()
+          }
+        }),
+        (cleanup) => Effect.sync(cleanup)
+      )
+
+      yield* Effect.forkScoped(
+        Effect.promise(async () => {
+          const cfg = await bareVoiceRuntime.fetchConfig()
+          if (disposed) return
+          Queue.offerUnsafe(
+            queue,
+            BareMsg.VoiceConfigLoaded({
+              configured: cfg.configured,
+              source: cfg.source,
+              model: cfg.model,
+              voiceName: cfg.voiceName,
+              micPermission: cfg.micPermission
+            })
+          )
+        })
+      )
+    })
+  )
+)
+
 const bareLocalModelSubscription = Subscription.make(
   "openagents/BareLocalModelEvents",
   Stream.callback<BareMsg>((queue) =>
@@ -4745,6 +4960,7 @@ export const BareModel = Schema.Struct({
   settingsOpen: Schema.Boolean,
   activeView: BareWorkspaceView,
   tp: BareTeamsProjectsState,
+  voice: BareVoiceState,
   colorTheme: UiColorThemeId,
   previewColorTheme: Schema.NullOr(UiColorThemeId),
   pinnedPreviewColorTheme: Schema.Boolean,
@@ -10240,6 +10456,7 @@ export const BareApp = Html.component({
       settingsOpen: false,
       activeView: "chat" as const,
       tp: INITIAL_BARE_TEAMS_PROJECTS_STATE,
+      voice: INITIAL_BARE_VOICE_STATE,
       colorTheme: initialColorTheme,
       previewColorTheme: null,
       pinnedPreviewColorTheme: false,
@@ -10311,6 +10528,11 @@ export const BareApp = Html.component({
         : []),
       ...(activeRunningJob !== null ? [makeBareJobPollSubscription(activeRunningJob.id)] : []),
       ...(isElectronLocalModelHost() ? [bareLocalModelSubscription] : []),
+      ...(model.activeView === "voice" ||
+      model.voice.status === "connecting" ||
+      model.voice.status === "connected"
+        ? [bareVoiceEventsSubscription]
+        : []),
       ...(model.authState === "signed_in" && model.authAccountId.length > 0
         ? [
             makeBareConvexAccountLiveSubscription(model.authAccountId),
@@ -12164,6 +12386,282 @@ export const BareApp = Html.component({
       })
     },
 
+    ToggledVoiceView: ($) => {
+      if ($.model.previewColorTheme !== null || $.model.pinnedPreviewColorTheme) {
+        applyColorTheme($.model.colorTheme, { persist: false })
+        previewDesktopIdeTheme($.model.colorTheme)
+      }
+      if ($.model.activeView === "voice") {
+        return $.evolve({
+          settingsOpen: false,
+          activeView: "chat" as const,
+          previewColorTheme: null,
+          pinnedPreviewColorTheme: false
+        })
+      }
+      const closeAfter = isNarrowViewport()
+      const shouldAutoConnect =
+        $.model.voice.status === "idle" || $.model.voice.status === "error"
+      const nextVoice: BareVoiceState = {
+        ...$.model.voice,
+        ...(shouldAutoConnect
+          ? { status: "connecting" as const, error: null }
+          : {})
+      }
+      const evolved = $.evolve({
+        settingsOpen: false,
+        activeView: "voice" as const,
+        previewColorTheme: null,
+        pinnedPreviewColorTheme: false,
+        voice: nextVoice,
+        ...(closeAfter ? { sidebarOpen: false } : {})
+      })
+      return shouldAutoConnect
+        ? evolved.run(
+            voiceConnectCmd.make({
+              voiceName: $.model.voice.voiceName,
+              thinkingLevel: $.model.voice.thinkingLevel
+            })
+          )
+        : evolved
+    },
+
+    VoiceSnapshotReceived: ($, msg) =>
+      $.evolve({
+        voice: {
+          ...$.model.voice,
+          status: msg.status,
+          activity: msg.activity,
+          model: msg.model,
+          voiceName: msg.voiceName,
+          thinkingLevel: msg.thinkingLevel,
+          muted: msg.muted,
+          micActive: msg.micActive,
+          micNotice: msg.micNotice,
+          inputLevel: msg.inputLevel,
+          outputLevel: msg.outputLevel,
+          ttfaMs: msg.ttfaMs,
+          connectedAtMs: msg.connectedAtMs,
+          error: msg.error,
+          transcripts: msg.transcripts
+        }
+      }),
+
+    VoiceConfigLoaded: ($, msg) =>
+      $.evolve({
+        voice: {
+          ...$.model.voice,
+          configured: msg.configured,
+          configLoaded: true,
+          keySource: msg.source,
+          model: msg.model,
+          micPermission: msg.micPermission
+        }
+      }),
+
+    VoiceConnectRequested: ($) =>
+      $.evolve({
+        voice: {
+          ...$.model.voice,
+          status: "connecting" as const,
+          error: null
+        }
+      }).run(
+        voiceConnectCmd.make({
+          voiceName: $.model.voice.voiceName,
+          thinkingLevel: $.model.voice.thinkingLevel
+        })
+      ),
+
+    VoiceConnectSettled: ($, msg) =>
+      $.evolve({
+        voice: {
+          ...$.model.voice,
+          configured: msg.configured,
+          configLoaded: true,
+          keySource: msg.source,
+          micPermission: msg.micPermission,
+          ...(msg.ok
+            ? { error: null, keyPanelOpen: false }
+            : {
+                status: "error" as const,
+                activity: "idle" as const,
+                error: msg.error ?? "Could not connect to Gemini 4 Live.",
+                ...(msg.configured ? {} : { keyPanelOpen: true })
+              })
+        }
+      }),
+
+    VoiceDisconnectRequested: ($) =>
+      $.evolve({
+        voice: {
+          ...$.model.voice,
+          status: "idle" as const,
+          activity: "idle" as const,
+          micActive: false,
+          inputLevel: 0,
+          outputLevel: 0,
+          error: null
+        }
+      }).run(voiceDisconnectCmd.make()),
+
+    VoiceDisconnectSettled: ($) => $.model,
+
+    VoiceToggledMute: ($) => {
+      const nextMuted = !$.model.voice.muted
+      bareVoiceRuntime.setMuted(nextMuted)
+      return $.evolve({
+        voice: {
+          ...$.model.voice,
+          muted: nextMuted,
+          ...(nextMuted ? { inputLevel: 0 } : {})
+        }
+      })
+    },
+
+    VoiceInterrupted: ($) => {
+      bareVoiceRuntime.interrupt()
+      return $.evolve({
+        voice: {
+          ...$.model.voice,
+          activity: $.model.voice.status === "connected" ? ("listening" as const) : ("idle" as const),
+          outputLevel: 0
+        }
+      })
+    },
+
+    VoicePresetSelected: ($, { voiceName }) => {
+      const clean = voiceName.trim()
+      if (!clean || clean === $.model.voice.voiceName) return $.model
+      const shouldReconnect =
+        $.model.voice.status === "connected" || $.model.voice.status === "connecting"
+      const evolved = $.evolve({
+        voice: {
+          ...$.model.voice,
+          voiceName: clean,
+          ...(shouldReconnect ? { status: "connecting" as const, error: null } : {})
+        }
+      })
+      return shouldReconnect
+        ? evolved.run(
+            voiceConnectCmd.make({
+              voiceName: clean,
+              thinkingLevel: $.model.voice.thinkingLevel
+            })
+          )
+        : evolved
+    },
+
+    VoiceThinkingLevelSelected: ($, { thinkingLevel }) => {
+      if (thinkingLevel === $.model.voice.thinkingLevel) return $.model
+      const shouldReconnect =
+        $.model.voice.status === "connected" || $.model.voice.status === "connecting"
+      const evolved = $.evolve({
+        voice: {
+          ...$.model.voice,
+          thinkingLevel,
+          ...(shouldReconnect ? { status: "connecting" as const, error: null } : {})
+        }
+      })
+      return shouldReconnect
+        ? evolved.run(
+            voiceConnectCmd.make({
+              voiceName: $.model.voice.voiceName,
+              thinkingLevel
+            })
+          )
+        : evolved
+    },
+
+    VoicePromptDraftChanged: ($, { value }) =>
+      $.evolve({
+        voice: {
+          ...$.model.voice,
+          promptDraft: value
+        }
+      }),
+
+    VoicePromptSent: ($) => {
+      const text = $.model.voice.promptDraft.trim()
+      if (!text || $.model.voice.status !== "connected") return $.model
+      bareVoiceRuntime.sendText(text)
+      return $.evolve({
+        voice: {
+          ...$.model.voice,
+          promptDraft: ""
+        }
+      })
+    },
+
+    VoiceQuickPromptSent: ($, { text }) => {
+      const trimmed = text.trim()
+      if (!trimmed || $.model.voice.status !== "connected") return $.model
+      bareVoiceRuntime.sendText(trimmed)
+      return $.model
+    },
+
+    VoiceKeyPanelToggled: ($) =>
+      $.evolve({
+        voice: {
+          ...$.model.voice,
+          keyPanelOpen: !$.model.voice.keyPanelOpen
+        }
+      }),
+
+    VoiceApiKeyDraftChanged: ($, { value }) =>
+      $.evolve({
+        voice: {
+          ...$.model.voice,
+          apiKeyDraft: value
+        }
+      }),
+
+    VoiceApiKeySaveRequested: ($) => {
+      const key = $.model.voice.apiKeyDraft.trim()
+      if (!key) return $.model
+      return $.evolve({
+        voice: {
+          ...$.model.voice,
+          keyBusy: true,
+          error: null
+        }
+      }).run(voiceSaveApiKeyCmd.make({ apiKey: key }))
+    },
+
+    VoiceApiKeyClearRequested: ($) =>
+      $.evolve({
+        voice: {
+          ...$.model.voice,
+          keyBusy: true,
+          error: null
+        }
+      }).run(voiceClearApiKeyCmd.make()),
+
+    VoiceKeyActionSettled: ($, msg) => {
+      const evolved = $.evolve({
+        voice: {
+          ...$.model.voice,
+          configured: msg.configured,
+          configLoaded: true,
+          keySource: msg.source,
+          micPermission: msg.micPermission,
+          keyBusy: false,
+          apiKeyDraft: "",
+          keyPanelOpen: msg.configured ? false : $.model.voice.keyPanelOpen,
+          error: msg.error,
+          ...(msg.autoConnect ? { status: "connecting" as const } : {})
+        }
+      })
+      return msg.autoConnect
+        ? evolved.run(
+            voiceConnectCmd.make({
+              voiceName: $.model.voice.voiceName,
+              thinkingLevel: $.model.voice.thinkingLevel
+            })
+          )
+        : evolved
+    },
+
     TpToggledProjectsGroup: ($) =>
       $.evolve({
         tp: {
@@ -13481,6 +13979,27 @@ export const BareApp = Html.component({
                 testId: "bare-sidebar-toggle",
                 onClick: BareMsg.ToggledSidebar()
               }),
+              SidebarIconButton(h, {
+                icon: "mic",
+                label:
+                  model.activeView === "voice"
+                    ? "Close Voice"
+                    : `Voice (${model.voice.voiceName})`,
+                title:
+                  model.voice.status === "connected"
+                    ? `Live Voice connected (${model.voice.voiceName} · ${model.voice.model})`
+                    : `Start Live Voice with Sarah (${model.voice.voiceName} · ${model.voice.model})`,
+                active:
+                  model.activeView === "voice" ||
+                  model.voice.status === "connected" ||
+                  model.voice.status === "connecting",
+                className:
+                  model.voice.status === "connected"
+                    ? "oa-bare-voice-toggle oa-bare-voice-toggle-live"
+                    : "oa-bare-voice-toggle",
+                testId: "bare-header-voice-btn",
+                onClick: BareMsg.ToggledVoiceView()
+              }),
               model.activeView === "project"
                 ? Button(h, {
                     size: "xs",
@@ -14106,7 +14625,27 @@ export const BareApp = Html.component({
                         BareMsg.TpToggledArchiveProject({ projectId, archived }),
                       onDeleteProject: (projectId) => BareMsg.TpDeletedProject({ projectId })
                     })
-                  : (() => {
+                  : model.activeView === "voice"
+                    ? renderBareVoiceScreen(h, model.voice, {
+                        onConnect: () => BareMsg.VoiceConnectRequested(),
+                        onDisconnect: () => BareMsg.VoiceDisconnectRequested(),
+                        onToggleMute: () => BareMsg.VoiceToggledMute(),
+                        onInterrupt: () => BareMsg.VoiceInterrupted(),
+                        onSelectVoice: (voiceName) =>
+                          BareMsg.VoicePresetSelected({ voiceName }),
+                        onSelectThinkingLevel: (thinkingLevel) =>
+                          BareMsg.VoiceThinkingLevelSelected({ thinkingLevel }),
+                        onChangePromptDraft: (value) =>
+                          BareMsg.VoicePromptDraftChanged({ value }),
+                        onSendPrompt: () => BareMsg.VoicePromptSent(),
+                        onQuickPrompt: (text) => BareMsg.VoiceQuickPromptSent({ text }),
+                        onToggleKeyPanel: () => BareMsg.VoiceKeyPanelToggled(),
+                        onChangeApiKeyDraft: (value) =>
+                          BareMsg.VoiceApiKeyDraftChanged({ value }),
+                        onSaveApiKey: () => BareMsg.VoiceApiKeySaveRequested(),
+                        onClearApiKey: () => BareMsg.VoiceApiKeyClearRequested()
+                      })
+                    : (() => {
                       const activeSubagent =
                         model.activeSubagentId !== null
                           ? (model.subagents.find((s) => s.id === model.activeSubagentId) ?? null)

@@ -1,0 +1,21 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "paths": {
+      "@openagentsinc/voice": ["./index.ts"],
+      "@openagentsinc/voice/contracts": ["./src/contracts.ts"],
+      "@openagentsinc/voice/protocol": ["./src/protocol.ts"],
+      "@openagentsinc/voice/audio": ["./src/audio.ts"],
+      "@openagentsinc/voice/client": ["./src/client.ts"],
+      "@openagentsinc/voice/tokens": ["./src/tokens.ts"]
+    }
+  },
+  "include": [
+    "./index.ts",
+    "./src/**/*.ts",
+    "./vite.config.ts",
+    "./vitest.config.ts",
+    "./voice.test.ts"
+  ]
+}

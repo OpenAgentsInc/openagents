@@ -29,6 +29,7 @@
     "@openagents/shared": "workspace:*",
     "@openagents/ui": "workspace:*",
     "@openagents/web": "workspace:*",
+    "@openagentsinc/voice": "workspace:*",
     "@opencode/client": "2.4.3",
     "@opencode/plugin": "2.4.3",
     "@opencode/schema": "2.4.3",
