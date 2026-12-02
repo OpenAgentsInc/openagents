@@ -63,6 +63,7 @@ import {
   evaluateFaithCheckReply,
   evaluateToolCallLoopWindow,
   extractSessionDateFromTexts,
+  extractUserSecurityConstraints,
   findDepSyncConsumerHint,
   formatDuplicateToolHardBlockMessage,
   formatFireLoopStatusSummary,
@@ -99,6 +100,11 @@ import {
 } from "./oaHarnessCore.ts"
 import { OPENAGENTS_PROVIDER_ID } from "./neonProviderPlugin.ts"
 import { PSIONIC_PROVIDER_ID } from "./psionicProviderPlugin.ts"
+import {
+  computeCompactionPrefixDigest,
+  SpeculativeCompactionOrchestrator,
+  type SpeculativeCompactionConfig
+} from "./speculativeCompaction.ts"
 import { VerifiedMemoryLedger } from "./verifiedMemory.ts"
 
 export interface ActiveProviderAndContext {
@@ -160,6 +166,10 @@ export interface OaWorkerHarnessPluginOptions {
   readonly onTurnAcknowledged?: ((sessionID: string) => void) | undefined
   /** Optional shared `DynamicToolRegistry` for Tier 2 dynamic tool discovery, dispatch, and MCP namespace updates (#14252). */
   readonly dynamicToolRegistry?: DynamicToolRegistry | undefined
+  /** Optional two-threshold speculative compaction config (`false` disables background speculative compaction, #14254). */
+  readonly speculativeCompaction?: SpeculativeCompactionConfig | false | undefined
+  /** Optional shared `SpeculativeCompactionOrchestrator` instance for observability/testing (#14254). */
+  readonly speculativeCompactionOrchestrator?: SpeculativeCompactionOrchestrator | undefined
 }
 
 interface SessionHarnessState {
@@ -230,6 +240,13 @@ interface SessionHarnessState {
   isAutonomousWakeupTurn: boolean
   latestWakeupText: string
   turnAcknowledgedQuietly: boolean
+  // Verbatim user security/boundary constraints & active speculative compaction cutover (#14254)
+  readonly userSecurityConstraints: Array<string>
+  activeSpeculativeCutover: {
+    readonly rawSnapshotCount: number
+    readonly rawPrefixDigest: string
+    readonly checkpointText: string
+  } | null
 }
 
 const createSessionState = (cwd: string): SessionHarnessState => ({
@@ -284,7 +301,9 @@ const createSessionState = (cwd: string): SessionHarnessState => ({
   lastPrefixFingerprint: null,
   isAutonomousWakeupTurn: false,
   latestWakeupText: "",
-  turnAcknowledgedQuietly: false
+  turnAcknowledgedQuietly: false,
+  userSecurityConstraints: [],
+  activeSpeculativeCutover: null
 })
 
 const asRecord = (val: unknown): Record<string, unknown> =>
@@ -413,6 +432,32 @@ const appendDeltaToContextMessage = <M extends object>(msg: M, deltaBlock: strin
     } as M
   }
   return msg
+}
+
+const buildContextCheckpointMessage = <M extends object>(checkpointText: string, templateMsg?: M): M => {
+  const rec = templateMsg ? asRecord(templateMsg) : {}
+  if (typeof rec["content"] === "string") {
+    return { role: "user", content: checkpointText } as unknown as M
+  }
+  return {
+    role: "user",
+    content: [{ type: "text", text: checkpointText }]
+  } as unknown as M
+}
+
+const extractMessagePrimaryText = (msg: unknown): string => {
+  const rec = asRecord(msg)
+  const c = rec["content"]
+  if (typeof c === "string") return c
+  if (Array.isArray(c)) {
+    return c
+      .map((p) => {
+        const pr = asRecord(p)
+        return typeof pr["text"] === "string" ? pr["text"] : ""
+      })
+      .join("\n")
+  }
+  return ""
 }
 
 const findLastContextTailMessageIndex = (messages: ReadonlyArray<unknown>): number => {
@@ -560,6 +605,7 @@ interface ObsMaskContextOptions {
   readonly providerID: string
   readonly activeCtxTokens: number
   readonly extraPromptChars: number
+  readonly onlyReapplyExisting?: boolean | undefined
 }
 
 /**
@@ -617,7 +663,7 @@ const applyStickyBreakEvenObsMask = <M extends object>(
   }
 
   const totTr = toolMsgIndices.length
-  if (totTr <= keepM) return 0
+  if (opts.onlyReapplyExisting || totTr <= keepM) return 0
 
   if (isPsionic) {
     // Cooldown guard: never commit another KV-invalidating mask epoch within 10 turns (#14224).
@@ -1034,6 +1080,11 @@ export const createOaWorkerHarnessPlugin = (
         }
 
         const dynamicRegistry = options.dynamicToolRegistry ?? new DynamicToolRegistry()
+        const speculativeOrchestrator =
+          options.speculativeCompaction === false
+            ? null
+            : (options.speculativeCompactionOrchestrator ??
+              new SpeculativeCompactionOrchestrator(options.speculativeCompaction))
         const activeDynamicDispatchDepth = new Map<string, number>()
 
         // 1. Register Verified Memory tools (#14172), static `ack_notification` (#14251), and `get_dynamic_tools` / `call_dynamic_tool` (#14252)
@@ -1761,6 +1812,13 @@ export const createOaWorkerHarnessPlugin = (
               }
               st.latestUserTurnText = cleanGoal
             }
+            if (rawText.trim()) {
+              const extractedConstraints = extractUserSecurityConstraints(
+                [{ role: "user", text: rawText }],
+                st.userSecurityConstraints
+              )
+              st.userSecurityConstraints.splice(0, st.userSecurityConstraints.length, ...extractedConstraints)
+            }
 
             if (!cfg.knowledgeRecall) return
             if (!rawText.trim()) return
@@ -2003,6 +2061,34 @@ export const createOaWorkerHarnessPlugin = (
               let extraPromptChars = 0
               let computedExtraPromptChars = false
 
+              // Snapshot raw message array prior to harness context transforms so multi-epoch
+              // speculative compaction cutovers can validate raw prefix digests across steps (#14254).
+              const rawPreTransformMessages = event.messages.slice()
+              let priorRawCutoverBase = 0
+              if (st.activeSpeculativeCutover !== null) {
+                const cutover = st.activeSpeculativeCutover
+                const firstText = event.messages.length > 0 ? extractMessagePrimaryText(event.messages[0]) : ""
+                if (firstText.startsWith("<conversation-checkpoint>")) {
+                  priorRawCutoverBase = 0
+                } else if (
+                  event.messages.length >= cutover.rawSnapshotCount &&
+                  computeCompactionPrefixDigest(event.messages, cutover.rawSnapshotCount) ===
+                    cutover.rawPrefixDigest
+                ) {
+                  const checkpointMsg = buildContextCheckpointMessage(
+                    cutover.checkpointText,
+                    event.messages[0]
+                  )
+                  const tail = event.messages.slice(cutover.rawSnapshotCount)
+                  event.messages.splice(0, event.messages.length, checkpointMsg, ...tail)
+                  priorRawCutoverBase = Math.max(0, cutover.rawSnapshotCount - 1)
+                } else {
+                  st.activeSpeculativeCutover = null
+                  st.compactionEpoch += 1
+                  st.lastPrefixFingerprint = null
+                }
+              }
+
               if (cfg.obsMask) {
                 const systemChars = event.system.reduce(
                   (acc, part) => acc + (typeof part.text === "string" ? part.text.length : 0),
@@ -2011,11 +2097,17 @@ export const createOaWorkerHarnessPlugin = (
                 const toolsChars = estimateMessageChars(event.tools)
                 extraPromptChars = systemChars + toolsChars
                 computedExtraPromptChars = true
+                // Hold off starting a new ObsMask epoch while a speculative compaction snapshot is
+                // active in [startRatio, persistRatio) so the active prompt prefix stays 100% intact.
+                const holdNewObsMaskEpoch = Boolean(
+                  speculativeOrchestrator?.hasActiveSnapshot(event.sessionID)
+                )
                 maskedCount = applyStickyBreakEvenObsMask(event.messages, st, {
                   cacheCPct: cfg.obsMaskCacheCPct,
                   providerID: active.providerID,
                   activeCtxTokens: active.contextTokens,
-                  extraPromptChars
+                  extraPromptChars,
+                  onlyReapplyExisting: holdNewObsMaskEpoch
                 })
                 if (maskedCount > 0) {
                   diag.obsMasks += maskedCount
@@ -2063,6 +2155,89 @@ export const createOaWorkerHarnessPlugin = (
                 }
               }
 
+              if (!computedExtraPromptChars) {
+                const systemChars = event.system.reduce(
+                  (acc, part) => acc + (typeof part.text === "string" ? part.text.length : 0),
+                  0
+                )
+                const toolsChars = estimateMessageChars(event.tools)
+                extraPromptChars = systemChars + toolsChars
+                computedExtraPromptChars = true
+              }
+              let msgChars = 0
+              for (let i = 0; i < event.messages.length; i++) {
+                msgChars += estimateMessageChars(event.messages[i]!)
+              }
+              let estimatedPromptTokens = estimateTextTokens(extraPromptChars + msgChars)
+
+              // Two-threshold speculative background compaction (#14254):
+              //   - [startRatio, persistRatio): non-blocking background snapshot; active prefix untouched.
+              //   - >= persistRatio with ready valid snapshot: < 50ms atomic cutover preserving tail K+1..N.
+              if (speculativeOrchestrator !== null && cfg.compactPreserve) {
+                const specOutcome = speculativeOrchestrator.evaluateContextStep({
+                  sessionId: event.sessionID,
+                  messages: event.messages,
+                  toCompactable: (msgs) => convertSessionMessagesToCompactable(msgs),
+                  buildCheckpointMessage: (txt, tpl) => buildContextCheckpointMessage(txt, tpl),
+                  estimatedPromptTokens,
+                  contextWindowTokens: active.contextTokens,
+                  cwd: st.cwd,
+                  trackedFiles: [...st.trackedFiles.values()],
+                  trackedCmds: st.trackedCmds,
+                  editEpoch: st.editEpoch,
+                  includeMemTrace: cfg.memTrace,
+                  includeWorkingSet: cfg.postCompactRestore,
+                  pinnedUserGoal: st.latestUserTurnText || st.originalUserGoal || undefined,
+                  pinnedUserConstraints: st.userSecurityConstraints,
+                  initialDirtyPaths: st.initialDirtyPaths ?? undefined,
+                  diagnostics: diag
+                })
+
+                if (specOutcome.action === "committed_cutover") {
+                  const nextRawSnapshotCount = Math.min(
+                    rawPreTransformMessages.length,
+                    priorRawCutoverBase + specOutcome.snapshotCount
+                  )
+                  st.activeSpeculativeCutover = {
+                    rawSnapshotCount: nextRawSnapshotCount,
+                    rawPrefixDigest: computeCompactionPrefixDigest(
+                      rawPreTransformMessages,
+                      nextRawSnapshotCount
+                    ),
+                    checkpointText: specOutcome.wrappedCheckpoint
+                  }
+                  event.messages.splice(0, event.messages.length, ...specOutcome.messages)
+
+                  // Shift sticky tail deltas that belong to preserved tail messages [K..N).
+                  const nextSticky: typeof st.stickyContextDeltas = []
+                  for (const entry of st.stickyContextDeltas) {
+                    if (entry.msgIndex >= specOutcome.snapshotCount) {
+                      nextSticky.push({
+                        msgIndex: entry.msgIndex - specOutcome.snapshotCount + 1,
+                        deltaBlock: entry.deltaBlock
+                      })
+                    }
+                  }
+                  st.stickyContextDeltas.splice(0, st.stickyContextDeltas.length, ...nextSticky)
+
+                  st.maskedCallStubs.clear()
+                  st.lastObsMaskTurn = -100
+                  st.lastCompactionTurn = st.contextTurnCount
+                  st.justCompactedPendingCheck = true
+                  st.compactionEpoch += 1
+                  st.lastPrefixFingerprint = null
+                  diag.compactions += 1
+                  diag.memTraceDrifts += specOutcome.driftCount
+                  diag.workingSetRestores += specOutcome.restoredFiles
+
+                  msgChars = 0
+                  for (let i = 0; i < event.messages.length; i++) {
+                    msgChars += estimateMessageChars(event.messages[i]!)
+                  }
+                  estimatedPromptTokens = estimateTextTokens(extraPromptChars + msgChars)
+                }
+              }
+
               const currentFp = computePromptPrefixFingerprint({
                 compactionEpoch: st.compactionEpoch,
                 providerId: active.providerID,
@@ -2090,19 +2265,6 @@ export const createOaWorkerHarnessPlugin = (
               }
               st.lastPrefixFingerprint = currentFp
 
-              if (!computedExtraPromptChars) {
-                const systemChars = event.system.reduce(
-                  (acc, part) => acc + (typeof part.text === "string" ? part.text.length : 0),
-                  0
-                )
-                const toolsChars = estimateMessageChars(event.tools)
-                extraPromptChars = systemChars + toolsChars
-              }
-              let msgChars = 0
-              for (let i = 0; i < event.messages.length; i++) {
-                msgChars += estimateMessageChars(event.messages[i]!)
-              }
-              const estimatedPromptTokens = estimateTextTokens(extraPromptChars + msgChars)
               st.lastEstimatedPromptTokens = estimatedPromptTokens
 
               if (st.justCompactedPendingCheck) {
@@ -2186,6 +2348,11 @@ export const createOaWorkerHarnessPlugin = (
               }
 
               const compactable = convertSessionMessagesToCompactable(event.messages)
+              const mergedConstraints = extractUserSecurityConstraints(
+                compactable,
+                st.userSecurityConstraints
+              )
+              st.userSecurityConstraints.splice(0, st.userSecurityConstraints.length, ...mergedConstraints)
               const built = buildCompactBenchSummary({
                 messages: compactable,
                 cwd: st.cwd,
@@ -2204,8 +2371,11 @@ export const createOaWorkerHarnessPlugin = (
                     }
                   : {}),
                 pinnedUserGoal: st.latestUserTurnText || st.originalUserGoal || undefined,
+                pinnedUserConstraints: st.userSecurityConstraints,
                 initialDirtyPaths
               })
+              speculativeOrchestrator?.clearSession(event.sessionID)
+              st.activeSpeculativeCutover = null
               st.maskedCallStubs.clear()
               st.lastObsMaskTurn = -100
               st.lastCompactionTurn = st.contextTurnCount

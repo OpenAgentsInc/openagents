@@ -51,6 +51,7 @@ export {
   buildMemTraceReport,
   buildPostCompactWorkingSetSection,
   buildQueryKnowledgeRecall,
+  buildRoleProvenanceCompactionPrompt,
   canonicalizeToolCallInput,
   captureCacheStableGitSnapshot,
   captureShellMutationSnapshot,
@@ -87,6 +88,7 @@ export {
   extractHighValueAnchors,
   extractSessionDateFromTexts,
   extractShellTargetPaths,
+  extractUserSecurityConstraints,
   findDepSyncConsumerHint,
   formatDuplicateToolHardBlockMessage,
   formatFireLoopStatusSummary,
@@ -133,6 +135,7 @@ export {
   resolveToolSpillBudget,
   restoreBudgetForWindow,
   restoreItemCap,
+  sanitizeNonUserTextForCompaction,
   sanitizeUserGoalText,
   scoreWorkingSetCandidate,
   shouldDeferCompactionForCooldown,
@@ -202,6 +205,17 @@ export {
   type GetDynamicToolsInput,
   type ResolvedDynamicCall
 } from "./dynamicTools.ts"
+export {
+  computeCompactionPrefixDigest,
+  DEFAULT_SPECULATIVE_PERSIST_RATIO,
+  DEFAULT_SPECULATIVE_START_RATIO,
+  PendingCompactionStore,
+  SpeculativeCompactionOrchestrator,
+  type EvaluateSpeculativeStepInput,
+  type SpeculativeCompactionConfig,
+  type SpeculativeCompactionSnapshot,
+  type SpeculativeStepOutcome
+} from "./speculativeCompaction.ts"
 export {
   makeOpenAgentsOpenCodeLayer,
   OpenAgentsEngine,

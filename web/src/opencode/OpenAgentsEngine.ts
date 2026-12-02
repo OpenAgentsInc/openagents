@@ -55,6 +55,7 @@ import {
   type FireLoopHaltEvent,
   type OaHarnessMetricsEvent
 } from "./oaWorkerHarnessPlugin.ts"
+import type { SpeculativeCompactionConfig } from "./speculativeCompaction.ts"
 import { makeFireLoopMonitor, type FireLoopMonitorApi } from "../server/FireLoopMonitor.ts"
 import type { FireLoopConfig } from "../shared/hybrid-offload.ts"
 
@@ -372,6 +373,8 @@ export interface OpenAgentsEngineOptions {
   readonly onHarnessMetrics?: ((metrics: OaHarnessMetricsEvent) => void) | undefined
   /** Optional pipeline telemetry callback (harness, active tools, subagents; zero overhead when unset). */
   readonly onPipelineTelemetry?: ((snapshot: EnginePipelineTelemetrySnapshot) => void) | undefined
+  /** Optional two-threshold speculative compaction configuration (`false` disables speculative compaction, #14254). */
+  readonly speculativeCompaction?: SpeculativeCompactionConfig | false | undefined
 }
 
 interface TrackedToolCall {
@@ -1296,7 +1299,10 @@ export const makeOpenAgentsOpenCodeLayer = (
       : {}),
     ...(options.isAutonomousTurn !== undefined ? { isAutonomousTurn: options.isAutonomousTurn } : {}),
     ...(options.onTurnAcknowledged !== undefined ? { onTurnAcknowledged: options.onTurnAcknowledged } : {}),
-    ...(options.dynamicToolRegistry !== undefined ? { dynamicToolRegistry: options.dynamicToolRegistry } : {})
+    ...(options.dynamicToolRegistry !== undefined ? { dynamicToolRegistry: options.dynamicToolRegistry } : {}),
+    ...(options.speculativeCompaction !== undefined
+      ? { speculativeCompaction: options.speculativeCompaction }
+      : {})
   })
 
   const convexPlugin = createConvexSyncPlugin({
