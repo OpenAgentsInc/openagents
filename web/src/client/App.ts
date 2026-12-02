@@ -191,6 +191,7 @@ import {
 import { UiShowcase } from "./pages/UiShowcase.ts"
 import { UiSidebarShowcase } from "./pages/UiSidebarShowcase.ts"
 import { UiComposerPage } from "./pages/UiComposerPage.ts"
+import { UiDesktopKitPage } from "./pages/UiDesktopKitPage.ts"
 import {
   DesktopCommandAck,
   DesktopHostStateQuery,
@@ -918,7 +919,8 @@ const routeForSettingsSection = (section: SettingsSection): AppRoute =>
 const isUiShowcaseRoute = (route: AppRoute): boolean =>
   route._tag === "Ui" ||
   route._tag === "UiSidebar" ||
-  route._tag === "UiComposer"
+  route._tag === "UiComposer" ||
+  route._tag === "UiDesktopKit"
 
 const sessionIdFromRoute = (route: AppRoute, fallback: string): string =>
   (route._tag === "Conversation" || route._tag === "LegacyConversation") && route.params.id.length > 0
@@ -4852,6 +4854,7 @@ export const App = Html.component({
     const isUiRoute = model.route._tag === "Ui" && !uiRouteBlocked
     const isUiSidebarRoute = model.route._tag === "UiSidebar" && !uiRouteBlocked
     const isUiComposerRoute = model.route._tag === "UiComposer" && !uiRouteBlocked
+    const isUiDesktopKitRoute = model.route._tag === "UiDesktopKit" && !uiRouteBlocked
     const isNotFound =
       model.route._tag === "NotFound" || (isUiShowcaseRoute(model.route) && uiRouteBlocked)
 
@@ -5334,9 +5337,10 @@ export const App = Html.component({
     }
 
     if (!inChat) {
+      const isScrollableUiShowcase = isUiRoute || isUiComposerRoute || isUiDesktopKitRoute
       return ThemeProvider(h, {
         theme: model.theme,
-        className: isUiRoute || isUiComposerRoute ? "flex min-h-screen flex-col" : "flex h-screen flex-col"
+        className: isScrollableUiShowcase ? "flex min-h-screen flex-col" : "flex h-screen flex-col"
       }).children(
         h.header
           .class(
@@ -5344,7 +5348,7 @@ export const App = Html.component({
           )
           .children(
             h.div.class("flex items-center gap-2 min-w-0").children(
-              Icon(h, { name: isUiRoute || isUiComposerRoute ? "palette" : "terminal", size: 16 }),
+              Icon(h, { name: isScrollableUiShowcase ? "palette" : "terminal", size: 16 }),
               h.h1.class("truncate text-sm font-medium text-primary").children("OpenAgents"),
               isUiRoute
                 ? Badge(h, {
@@ -5354,10 +5358,28 @@ export const App = Html.component({
                   pill: true,
                   children: "UI Showcase"
                 })
-                : null
+                : isUiDesktopKitRoute
+                  ? Badge(h, {
+                    color: "info",
+                    variant: "soft",
+                    size: "sm",
+                    pill: true,
+                    children: "Desktop Kit"
+                  })
+                  : null
             ),
             h.div.class("flex items-center gap-1.5").children(
-              isUiRoute || isUiComposerRoute
+              isScrollableUiShowcase
+                ? ButtonLink(h, {
+                  href: AppRoute.print(AppRoute.UiDesktopKit()),
+                  color: "secondary",
+                  variant: isUiDesktopKitRoute ? "soft" : "ghost",
+                  size: "xs",
+                  pill: true,
+                  children: [Icon(h, { name: "monitor", size: 13 }), h.span("Desktop Kit")]
+                })
+                : null,
+              isScrollableUiShowcase
                 ? ButtonLink(h, {
                   href: AppRoute.print(AppRoute.UiSidebar()),
                   color: "secondary",
@@ -5399,7 +5421,15 @@ export const App = Html.component({
                 RequestedToggleTheme: () => AppMessage.ToggledTheme()
               }
             })
-            : isNotFound
+            : isUiDesktopKitRoute
+              ? UiDesktopKitPage(h, {
+                key: "ui-desktop-kit-page",
+                props: { theme: model.theme },
+                onEmit: {
+                  RequestedToggleTheme: () => AppMessage.ToggledTheme()
+                }
+              })
+              : isNotFound
             ? h.main.class("flex flex-1 items-center justify-center p-8").children(
               EmptyMessage(h, {
                 icon: "alert-circle",

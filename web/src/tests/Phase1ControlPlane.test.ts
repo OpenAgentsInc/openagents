@@ -1060,7 +1060,8 @@ describe("Phase 1 HTTP Control Plane (Vercel Unattached + v2 Routes)", () => {
       HttpRouter.route("GET", "/c/:id", () => Effect.succeed(HttpServerResponse.text("legacy-chat", { status: 200 }))),
       HttpRouter.route("GET", "/ui", () => Effect.succeed(HttpServerResponse.text("ui-showcase", { status: 200 }))),
       HttpRouter.route("GET", "/ui/sidebar", () => Effect.succeed(HttpServerResponse.text("ui-sidebar", { status: 200 }))),
-      HttpRouter.route("GET", "/ui/composer", () => Effect.succeed(HttpServerResponse.text("ui-composer", { status: 200 })))
+      HttpRouter.route("GET", "/ui/composer", () => Effect.succeed(HttpServerResponse.text("ui-composer", { status: 200 }))),
+      HttpRouter.route("GET", "/ui/desktop-kit", () => Effect.succeed(HttpServerResponse.text("ui-desktop-kit", { status: 200 })))
     ])
 
     const appLayer = Layer.mergeAll(
@@ -1152,7 +1153,7 @@ describe("Phase 1 HTTP Control Plane (Vercel Unattached + v2 Routes)", () => {
       assert.strictEqual(meBody.mode, "required")
 
       // Unauthenticated requests to /ui* return 404 (not registered to non-admins)
-      for (const uiPath of ["/ui", "/ui/sidebar", "/ui/composer"]) {
+      for (const uiPath of ["/ui", "/ui/sidebar", "/ui/composer", "/ui/desktop-kit"]) {
         const res = await handler(new Request(`https://openagents.test${uiPath}`))
         assert.strictEqual(res.status, 404, `unauthenticated ${uiPath} should 404`)
       }
@@ -1233,7 +1234,7 @@ describe("Phase 1 HTTP Control Plane (Vercel Unattached + v2 Routes)", () => {
       assert.strictEqual(meAdmin.status, 200)
       const meAdminBody = (await meAdmin.json()) as { isAdmin: boolean }
       assert.isTrue(meAdminBody.isAdmin)
-      for (const uiPath of ["/ui", "/ui/sidebar", "/ui/composer"]) {
+      for (const uiPath of ["/ui", "/ui/sidebar", "/ui/composer", "/ui/desktop-kit"]) {
         const res = await handler(new Request(`https://openagents.test${uiPath}`, { headers: cookie }))
         assert.strictEqual(res.status, 200, `admin ${uiPath} should 200`)
       }
@@ -1243,7 +1244,7 @@ describe("Phase 1 HTTP Control Plane (Vercel Unattached + v2 Routes)", () => {
       assert.strictEqual(meNonAdmin.status, 200)
       const meNonAdminBody = (await meNonAdmin.json()) as { isAdmin: boolean }
       assert.isFalse(meNonAdminBody.isAdmin)
-      for (const uiPath of ["/ui", "/ui/sidebar", "/ui/composer"]) {
+      for (const uiPath of ["/ui", "/ui/sidebar", "/ui/composer", "/ui/desktop-kit"]) {
         const res = await handler(new Request(`https://openagents.test${uiPath}`, { headers: cookie2 }))
         assert.strictEqual(res.status, 404, `non-admin ${uiPath} should 404`)
       }

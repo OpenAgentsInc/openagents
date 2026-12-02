@@ -180,7 +180,7 @@ describe("Client Chat Auth Guard & Multi-Repo Truthfulness", () => {
         yield* play.expect(Locator.testId("palette-item-open-ui")).toBeAbsent()
       }).pipe(Effect.provide(chatLayer))
 
-      for (const path of ["/ui", "/ui/sidebar", "/ui/composer"] as const) {
+      for (const path of ["/ui", "/ui/sidebar", "/ui/composer", "/ui/desktop-kit"] as const) {
         const blockedLayer = Layer.mergeAll(
           Router.memory({ routes: AppRoute, url: path }),
           TestHost.layer(),
@@ -194,6 +194,7 @@ describe("Client Chat Auth Guard & Multi-Repo Truthfulness", () => {
           yield* play.expect(Locator.text("Page not found")).toExist()
           yield* play.expect(Locator.testId("ui-showcase")).toBeAbsent()
           yield* play.expect(Locator.testId("ui-sidebar-showcase")).toBeAbsent()
+          yield* play.expect(Locator.testId("ui-desktop-kit-page")).toBeAbsent()
         }).pipe(Effect.provide(blockedLayer))
       }
     }))

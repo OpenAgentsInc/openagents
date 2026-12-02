@@ -222,6 +222,18 @@ export const UiShowcase = Html.component({
                 h.span("OA Composer")
               ]
             }),
+            ButtonLink(h, {
+              href: "/ui/desktop-kit",
+              color: "secondary",
+              variant: "outline",
+              size: "sm",
+              pill: true,
+              attrs: { "data-testid": "showcase-desktop-kit-link" },
+              children: [
+                Icon(h, { name: "monitor", size: 14 }),
+                h.span("Desktop Kit")
+              ]
+            }),
             ThemeToggle(h, {
               theme,
               showLabel: true,

@@ -13,9 +13,7 @@
     overscroll-behavior: none;
   }
 
-  body {
-    overscroll-behavior: none;
-  }
+  /* Do NOT put overscroll-behavior: none on body when html is the root viewport scroller */
 
   [data-theme="light"] {
     color-scheme: light;

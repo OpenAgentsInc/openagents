@@ -132,6 +132,17 @@ export const UiComposerPage = Html.component({
               onToggle: UiComposerPageMessage.ClickedToggleTheme()
             }),
             ButtonLink(h, {
+              href: "/ui/desktop-kit",
+              color: "secondary",
+              variant: "outline",
+              size: "sm",
+              pill: true,
+              children: [
+                Icon(h, { name: "monitor", size: 14 }),
+                h.span("Desktop Kit")
+              ]
+            }),
+            ButtonLink(h, {
               href: "/ui",
               color: "secondary",
               variant: "outline",

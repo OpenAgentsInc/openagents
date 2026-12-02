@@ -33,6 +33,7 @@ export const AppRoute = Route.union({
   Ui: Route.make("/ui"),
   UiSidebar: Route.make("/ui/sidebar"),
   UiComposer: Route.make("/ui/composer"),
+  UiDesktopKit: Route.make("/ui/desktop-kit"),
   NotFound: Route.make("/*")
 })
 export type AppRoute = typeof AppRoute.Type
