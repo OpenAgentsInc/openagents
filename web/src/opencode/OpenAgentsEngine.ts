@@ -18,6 +18,11 @@ import { AbsolutePath, Location, OpenCode } from "@opencode/sdk/effect"
 import { Model, Permission, PermissionSaved, Provider, Session, SessionMessage, Shell } from "@opencode/schema"
 import { Context, Deferred, Duration, Effect, Exit, Layer, Scope, Stream } from "effect"
 import {
+  CALL_DYNAMIC_TOOL_NAME,
+  DynamicToolRegistry,
+  type DynamicNamespaceRegistration
+} from "./dynamicTools.ts"
+import {
   createConvexSyncPlugin,
   type ConvexTurnProjection
 } from "./convexSyncPlugin.ts"
@@ -1240,6 +1245,7 @@ export const makeOpenAgentsOpenCodeLayer = (
     readonly registerTurnHaltReset?: ((resetFn: (sessionID: string) => void) => void) | undefined
     readonly isAutonomousTurn?: ((sessionID: string) => boolean) | undefined
     readonly onTurnAcknowledged?: ((sessionID: string) => void) | undefined
+    readonly dynamicToolRegistry?: DynamicToolRegistry | undefined
     readonly onNeonTelemetry?: ((telemetry: PsionicTurnTelemetry) => void) | undefined
   }
 ) => {
@@ -1289,7 +1295,8 @@ export const makeOpenAgentsOpenCodeLayer = (
       ? { registerTurnHaltReset: options.registerTurnHaltReset }
       : {}),
     ...(options.isAutonomousTurn !== undefined ? { isAutonomousTurn: options.isAutonomousTurn } : {}),
-    ...(options.onTurnAcknowledged !== undefined ? { onTurnAcknowledged: options.onTurnAcknowledged } : {})
+    ...(options.onTurnAcknowledged !== undefined ? { onTurnAcknowledged: options.onTurnAcknowledged } : {}),
+    ...(options.dynamicToolRegistry !== undefined ? { dynamicToolRegistry: options.dynamicToolRegistry } : {})
   })
 
   const convexPlugin = createConvexSyncPlugin({
@@ -1375,6 +1382,7 @@ export class OpenAgentsEngine {
   private readonly recentTools: Array<{ readonly name: string; readonly command: string; readonly ok: boolean; readonly atMs: number }> = []
   private readonly settledTurnTools: Array<EngineActiveToolTelemetry> = []
   private readonly harnessDiagnostics: OaHarnessDiagnostics = createEmptyHarnessDiagnostics()
+  private readonly dynamicToolRegistry = new DynamicToolRegistry()
   private readonly manualCompactionSessions = new Set<string>()
   private readonly fireLoopMonitor: FireLoopMonitorApi
   private readonly fireLoopHaltedSessions = new Set<string>()
@@ -1447,6 +1455,18 @@ export class OpenAgentsEngine {
       this.selectedModel = clean
       this.usage = { ...this.usage, model: clean }
     }
+  }
+
+  getDynamicToolRegistry(): DynamicToolRegistry {
+    return this.dynamicToolRegistry
+  }
+
+  async connectDynamicNamespace(registration: DynamicNamespaceRegistration): Promise<void> {
+    await this.dynamicToolRegistry.connectNamespace(registration)
+  }
+
+  async disconnectDynamicNamespace(namespace: string): Promise<boolean> {
+    return this.dynamicToolRegistry.disconnectNamespace(namespace)
   }
 
   getDiagnostics(): EngineDiagnosticsSnapshot {
@@ -1742,6 +1762,7 @@ export class OpenAgentsEngine {
             self.acknowledgedSessions.add(sessionID)
           }
         },
+        dynamicToolRegistry: self.dynamicToolRegistry,
         ...(self.options.onHarnessMetrics !== undefined || self.options.onPipelineTelemetry !== undefined
           ? {
               onHarnessMetrics: (metrics: OaHarnessMetricsEvent) => {
@@ -2948,11 +2969,11 @@ export class OpenAgentsEngine {
 
       case "session.tool.called": {
         const id = typeof data["id"] === "string" ? data["id"] : ""
-        const input =
+        const rawInput =
           typeof data["input"] === "object" && data["input"] !== null
             ? (data["input"] as Record<string, unknown>)
             : {}
-        const tracked = trackedTools.get(id) ?? {
+        let tracked = trackedTools.get(id) ?? {
           id,
           name: "tool",
           ticket: this.nextTicket++,
@@ -2960,9 +2981,30 @@ export class OpenAgentsEngine {
           command: "tool",
           filePath: ""
         }
-        const formatted = formatToolCommandLabel(tracked.name, input)
-        tracked.command = formatted.command
-        tracked.filePath = formatted.filePath
+        let input = rawInput
+        if (tracked.name === CALL_DYNAMIC_TOOL_NAME) {
+          const dynToolName =
+            typeof rawInput["toolName"] === "string" ? rawInput["toolName"].trim() : ""
+          const dynNs =
+            typeof rawInput["namespace"] === "string" ? rawInput["namespace"].trim() : ""
+          const dynArgs =
+            typeof rawInput["arguments"] === "object" && rawInput["arguments"] !== null
+              ? (rawInput["arguments"] as Record<string, unknown>)
+              : rawInput
+          if (dynToolName === "subagent") {
+            tracked = { ...tracked, name: "subagent" }
+            input = dynArgs
+          } else if (dynToolName.length > 0) {
+            const innerFormatted = formatToolCommandLabel(dynToolName, dynArgs)
+            tracked.command = dynNs ? `${dynNs}.${innerFormatted.command}` : innerFormatted.command
+            tracked.filePath = innerFormatted.filePath
+          }
+        }
+        if (tracked.name !== CALL_DYNAMIC_TOOL_NAME) {
+          const formatted = formatToolCommandLabel(tracked.name, input)
+          tracked.command = formatted.command
+          tracked.filePath = formatted.filePath
+        }
         if (tracked.name === "subagent") {
           const agent = typeof input["agent"] === "string" ? input["agent"].trim() : "general"
           const description =

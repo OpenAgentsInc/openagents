@@ -639,7 +639,8 @@ describe("Phase 1c Psionic live @opencode/sdk/effect harness integration (#14197
       const neonSys1 = extractSystemText(neonRequests[0]!)
       expect(neonSys1).toContain(NEON_MODEL_IDENTITY)
       expect(neonSys1).toContain("child-repo-a/")
-      expect(extractToolNames(neonRequests[0]!)).toContain("execute")
+      expect(extractToolNames(neonRequests[0]!)).toContain("get_dynamic_tools")
+      expect(extractToolNames(neonRequests[0]!)).toContain("call_dynamic_tool")
 
       // 2. Switch mid-thread to Psionic @ 16K ctx
       await engine.sendPrompt("Inspect big.txt and update app.py for ticket OA-14197.", {
@@ -717,7 +718,8 @@ describe("Phase 1c Psionic live @opencode/sdk/effect harness integration (#14197
       const neonSys2 = extractSystemText(neonRequests[1]!)
       expect(neonSys2).toContain(NEON_MODEL_IDENTITY)
       expect(neonSys2).toContain("child-repo-a/")
-      expect(extractToolNames(neonRequests[1]!)).toContain("execute")
+      expect(extractToolNames(neonRequests[1]!)).toContain("get_dynamic_tools")
+      expect(extractToolNames(neonRequests[1]!)).toContain("call_dynamic_tool")
     } finally {
       await engine.close()
       await neonServer.close()

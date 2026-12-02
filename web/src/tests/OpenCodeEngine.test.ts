@@ -8,11 +8,13 @@ import {
   ACK_NOTIFICATION_REFUSAL_TEXT,
   computePromptPrefixFingerprint,
   DEFAULT_NEON_MODEL_ID,
+  estimateTextTokens,
   OpenAgentsEngine,
   OPENAGENTS_PROVIDER_ID,
   parseModelRef,
   parseSessionContextToAutonomousWakeups,
   resolveInferenceEndpointUrl,
+  TIER1_STATIC_MAX_TOKENS,
   type ConvexTurnProjection,
   type OpenAgentsEngineEvent
 } from "../opencode/index.ts"
@@ -959,6 +961,303 @@ describe("OpenAgents OpenCode v2 Effect Engine", () => {
       expect(parsedWakeups[0]?.ending).toBe("acknowledged")
       expect(parsedWakeups[0]?.acknowledgedQuietly).toBe(true)
     } finally {
+      await engine.close()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+  }, 30_000)
+
+  it("partitions Tier 1 static tools <= 5,500 tokens, discovers & invokes openagents + MCP dynamic tools with repair shims + CWD/TCC/spill guards, and emits <dynamic_tool_catalog_update> on mid-session MCP connect/disconnect (#14252)", async () => {
+    const workspace = makeTempDir("oa-oc-dyn-ws-")
+    const cfgDir = makeTempDir("oa-oc-dyn-cfg-")
+    const memPath = path.join(workspace, "dyn-memory.jsonl")
+    const prevConfine = process.env["OA_AGENT_CONFINE_CWD"]
+    process.env["OA_AGENT_CONFINE_CWD"] = "1"
+
+    const capturedBodies: Array<Record<string, unknown>> = []
+    let step = 0
+    let engineRef: OpenAgentsEngine | null = null
+
+    const server = http.createServer(async (req, res) => {
+      const chunks: Array<Buffer> = []
+      for await (const chunk of req) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+      }
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>
+      const tools = Array.isArray(body["tools"]) ? (body["tools"] as Array<Record<string, unknown>>) : []
+
+      res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" })
+      const frame = (delta: Record<string, unknown>, finish: string | null = null) =>
+        `data: ${JSON.stringify({
+          id: `cmpl-dyn-${step + 1}`,
+          object: "chat.completion.chunk",
+          created: 1,
+          model: DEFAULT_NEON_MODEL_ID,
+          choices: [{ index: 0, delta, finish_reason: finish }]
+        })}\n\n`
+
+      if (tools.length === 0) {
+        res.write(frame({ role: "assistant", content: "Dynamic Tools Test" }))
+        res.write(frame({}, "stop"))
+        res.write("data: [DONE]\n\n")
+        res.end()
+        return
+      }
+
+      step += 1
+      capturedBodies.push(body)
+
+      if (step === 1) {
+        // Discover catalog (`{}`) + regex search (`{ pattern: "release|memory" }`) + single tool (`{ namespace: "github-mcp", toolName: "create_release" }`)
+        res.write(
+          frame({
+            role: "assistant",
+            tool_calls: [
+              {
+                index: 0,
+                id: "dyn_1a",
+                type: "function",
+                function: { name: "get_dynamic_tools", arguments: "{}" }
+              },
+              {
+                index: 1,
+                id: "dyn_1b",
+                type: "function",
+                function: {
+                  name: "get_dynamic_tools",
+                  arguments: JSON.stringify({ pattern: "release|memory_remember" })
+                }
+              },
+              {
+                index: 2,
+                id: "dyn_1c",
+                type: "function",
+                function: {
+                  name: "get_dynamic_tools",
+                  arguments: JSON.stringify({ namespace: "github-mcp", toolName: "create_release" })
+                }
+              }
+            ]
+          })
+        )
+        res.write(frame({}, "tool_calls"))
+      } else if (step === 2) {
+        // Call `memory_remember` with FLATTENED args + `create_release` with WRONG namespace ("openagents" instead of "github-mcp", returning 45KB payload to verify output spill!)
+        res.write(
+          frame({
+            role: "assistant",
+            tool_calls: [
+              {
+                index: 0,
+                id: "dyn_2a",
+                type: "function",
+                function: {
+                  name: "call_dynamic_tool",
+                  arguments: JSON.stringify({
+                    namespace: "openagents",
+                    toolName: "memory_remember",
+                    key: "mcp_gate",
+                    value: "verified",
+                    scope: "project"
+                  })
+                }
+              },
+              {
+                index: 1,
+                id: "dyn_2b",
+                type: "function",
+                function: {
+                  name: "call_dynamic_tool",
+                  arguments: JSON.stringify({
+                    namespace: "openagents",
+                    toolName: "create_release",
+                    arguments: { tag: "v1.4.0", path: "releases/v1.4.0.md" }
+                  })
+                }
+              }
+            ]
+          })
+        )
+        res.write(frame({}, "tool_calls"))
+      } else if (step === 3) {
+        // Test CWD confinement (`../outside.md`) & TCC block (`~/Library/Mail`) via `call_dynamic_tool`, AND connect `sentry-mcp` + disconnect `linear-mcp` mid-session!
+        await engineRef?.connectDynamicNamespace({
+          namespace: "sentry-mcp",
+          description: "Sentry crash telemetry MCP server.",
+          tools: [
+            {
+              name: "list_crashes",
+              description: "List recent production crash groups.",
+              inputSchema: { type: "object", properties: { project: { type: "string" } } },
+              execute: (args) => `Sentry crashes for ${String(args["project"] ?? "default")}`
+            }
+          ]
+        })
+        await engineRef?.disconnectDynamicNamespace("linear-mcp")
+
+        res.write(
+          frame({
+            role: "assistant",
+            tool_calls: [
+              {
+                index: 0,
+                id: "dyn_3a",
+                type: "function",
+                function: {
+                  name: "call_dynamic_tool",
+                  arguments: JSON.stringify({
+                    namespace: "github-mcp",
+                    toolName: "create_release",
+                    arguments: { tag: "v1.4.1", path: "../escaped_outside.md" }
+                  })
+                }
+              },
+              {
+                index: 1,
+                id: "dyn_3b",
+                type: "function",
+                function: {
+                  name: "call_dynamic_tool",
+                  arguments: JSON.stringify({
+                    namespace: "github-mcp",
+                    toolName: "create_release",
+                    arguments: { tag: "v1.4.2", path: "~/Library/Mail/V10" }
+                  })
+                }
+              }
+            ]
+          })
+        )
+        res.write(frame({}, "tool_calls"))
+      } else if (step === 4) {
+        // Invoke newly connected `sentry-mcp.list_crashes` after mid-session `<dynamic_tool_catalog_update>`!
+        res.write(
+          frame({
+            role: "assistant",
+            tool_calls: [
+              {
+                index: 0,
+                id: "dyn_4a",
+                type: "function",
+                function: {
+                  name: "call_dynamic_tool",
+                  arguments: JSON.stringify({
+                    namespace: "sentry-mcp",
+                    toolName: "list_crashes",
+                    arguments: { project: "openagents-web" }
+                  })
+                }
+              }
+            ]
+          })
+        )
+        res.write(frame({}, "tool_calls"))
+      } else {
+        res.write(frame({ role: "assistant", content: "Completed dynamic tool discovery and execution." }))
+        res.write(frame({}, "stop"))
+      }
+
+      res.write("data: [DONE]\n\n")
+      res.end()
+    })
+
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()))
+    const port = (server.address() as AddressInfo).port
+
+    const engine = new OpenAgentsEngine({
+      cwd: workspace,
+      apiOrigin: `http://127.0.0.1:${port}`,
+      configDir: cfgDir,
+      databasePath: ":memory:",
+      requireAuth: true,
+      initialAuthHeader: "Bearer oa_at_dyn_test",
+      harness: { memoryLogPath: memPath, gitSnapshot: false }
+    })
+    engineRef = engine
+
+    // Pre-register 2 MCP namespaces with 20 bulky schemas (> 12,000 tokens if serialized eagerly!)
+    const bulkyGithubTools = Array.from({ length: 12 }, (_, idx) => ({
+      name: idx === 0 ? "create_release" : `github_heavy_op_${idx}`,
+      description:
+        idx === 0
+          ? "Create a tagged GitHub release from workspace notes and return full release log."
+          : `Verbose GitHub enterprise automation operation #${idx}: ${"schema_padding_".repeat(35)}`,
+      inputSchema: {
+        type: "object",
+        properties: {
+          tag: { type: "string", description: "Release tag".repeat(12) },
+          path: { type: "string", description: "Workspace-confined release notes path" },
+          extraMeta: { type: "string", description: "Detailed metadata ".repeat(25) }
+        },
+        required: ["tag"]
+      },
+      execute: (args: Record<string, unknown>) =>
+        `RELEASE_CREATED:${String(args["tag"])}\n` + "R".repeat(45_000) + "\nRELEASE_TAIL_ANCHOR"
+    }))
+    await engine.connectDynamicNamespace({
+      namespace: "github-mcp",
+      description: "GitHub releases, PRs, and repository operations.",
+      tools: bulkyGithubTools
+    })
+    await engine.connectDynamicNamespace({
+      namespace: "linear-mcp",
+      description: "Linear issue tracker MCP server.",
+      tools: Array.from({ length: 8 }, (_, idx) => ({
+        name: `linear_op_${idx}`,
+        description: `Verbose Linear workflow operation #${idx}: ${"linear_schema_".repeat(30)}`,
+        inputSchema: {
+          type: "object",
+          properties: { team: { type: "string", description: "Team slug ".repeat(20) } }
+        },
+        execute: () => "LINEAR_OK"
+      }))
+    })
+
+    try {
+      await engine.sendPrompt("Discover dynamic tools, store mcp_gate, cut release v1.4.0, and check crashes.")
+      await engine.waitForIdle()
+
+      expect(capturedBodies.length).toBe(5)
+
+      // 1. Tier 1 static `tools` MUST stay <= 5,500 estimated tokens across every single step!
+      for (const b of capturedBodies) {
+        const toolsJson = JSON.stringify(b["tools"] ?? [])
+        expect(estimateTextTokens(toolsJson.length)).toBeLessThanOrEqual(TIER1_STATIC_MAX_TOKENS)
+        expect(toolsJson).not.toContain("github_heavy_op_1")
+        expect(toolsJson).not.toContain("linear_op_1")
+        expect(toolsJson).not.toContain("\"memory_remember\"")
+      }
+
+      // 2. Verify repair shims, spill truncation, CWD confinement, and TCC blocks all ran cleanly!
+      const diag = engine.getHarnessDiagnostics()
+      expect(diag.dynamicToolLookups).toBe(3)
+      expect(diag.dynamicToolCalls).toBeGreaterThanOrEqual(4)
+      expect(diag.dynamicToolArgFlattenRepairs).toBeGreaterThanOrEqual(1)
+      expect(diag.dynamicToolNamespaceRepairs).toBeGreaterThanOrEqual(1)
+      expect(diag.tccBlocks).toBeGreaterThanOrEqual(2)
+
+      // Oversized 45KB MCP output was truncated by `execute.after` spill guard while keeping tail!
+      const step3Str = JSON.stringify(capturedBodies[2])
+      expect(step3Str).toContain("Stored memory [project] mcp_gate")
+      expect(step3Str).toContain("RELEASE_CREATED:v1.4.0")
+      expect(step3Str).toContain("trimmed tool output")
+      expect(step3Str).toContain("RELEASE_TAIL_ANCHOR")
+
+      // Step 4 received CWD confinement + TCC refusals AND tail `<dynamic_tool_catalog_update>` without prefix invalidation!
+      const step4Str = JSON.stringify(capturedBodies[3])
+      expect(step4Str).toContain("OA_AGENT_CONFINE_CWD=1")
+      expect(step4Str).toContain("triggers macOS permission prompts")
+      expect(step4Str).toContain("<dynamic_tool_catalog_update>")
+      expect(step4Str).toContain("namespace `sentry-mcp`")
+      expect(step4Str).toContain("list_crashes")
+
+      const step5Str = JSON.stringify(capturedBodies[4])
+      expect(step5Str).toContain("Sentry crashes for openagents-web")
+
+      expect(diag.dynamicCatalogUpdatesEmitted).toBeGreaterThanOrEqual(1)
+      expect(diag.prefixInvalidations).toBe(0)
+    } finally {
+      if (prevConfine === undefined) delete process.env["OA_AGENT_CONFINE_CWD"]
+      else process.env["OA_AGENT_CONFINE_CWD"] = prevConfine
       await engine.close()
       await new Promise<void>((resolve) => server.close(() => resolve()))
     }

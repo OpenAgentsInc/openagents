@@ -63,6 +63,8 @@ export interface OaWorkerHarnessConfig {
   readonly contextWindowTokens: number
   /** Hard per-turn LLM tool-calling step cap unless `/goal` mode is active (parallel tool calls in one assistant message count as 1 step; default: 80; 0 disables). */
   readonly maxTurnSteps: number
+  /** Partition cloud tools into lean Tier 1 static core (`<= 5,500` tok) + lazy `get_dynamic_tools` / `call_dynamic_tool` (#14252, default: true). */
+  readonly dynamicTools: boolean
 }
 
 export type PromptPrefixInvalidationCause =
@@ -94,6 +96,11 @@ export interface OaHarnessDiagnostics {
   lastPrefixInvalidationCauses: ReadonlyArray<PromptPrefixInvalidationCause>
   ackNotificationsAccepted: number
   ackNotificationsRefused: number
+  dynamicToolLookups: number
+  dynamicToolCalls: number
+  dynamicToolNamespaceRepairs: number
+  dynamicToolArgFlattenRepairs: number
+  dynamicCatalogUpdatesEmitted: number
 }
 
 export const createEmptyHarnessDiagnostics = (): OaHarnessDiagnostics => ({
@@ -116,7 +123,12 @@ export const createEmptyHarnessDiagnostics = (): OaHarnessDiagnostics => ({
   contextDeltasEmitted: 0,
   lastPrefixInvalidationCauses: [],
   ackNotificationsAccepted: 0,
-  ackNotificationsRefused: 0
+  ackNotificationsRefused: 0,
+  dynamicToolLookups: 0,
+  dynamicToolCalls: 0,
+  dynamicToolNamespaceRepairs: 0,
+  dynamicToolArgFlattenRepairs: 0,
+  dynamicCatalogUpdatesEmitted: 0
 })
 
 const envBool = (
@@ -166,7 +178,8 @@ export const resolveOaWorkerHarnessConfig = (
     multiRepoDiscovery: override?.multiRepoDiscovery ?? true,
     gitSnapshot: override?.gitSnapshot ?? true,
     contextWindowTokens: override?.contextWindowTokens ?? DEFAULT_NEON_CONTEXT_TOKENS,
-    maxTurnSteps: override?.maxTurnSteps ?? envInt(env, "OA_HARNESS_MAX_TURN_STEPS", TURN_STEP_HARD_CAP)
+    maxTurnSteps: override?.maxTurnSteps ?? envInt(env, "OA_HARNESS_MAX_TURN_STEPS", TURN_STEP_HARD_CAP),
+    dynamicTools: override?.dynamicTools ?? envBool(env, "OA_DYNAMIC_TOOLS", true)
   }
 }
 
@@ -614,6 +627,7 @@ export const buildHillclimbedCodingSystemPrompt = (opts: {
   readonly platform?: string | undefined
   readonly modelIdentity?: string | undefined
   readonly memoryToolsEnabled?: boolean | undefined
+  readonly dynamicCatalogSection?: string | undefined
   readonly cloudSandbox?: boolean | undefined
   readonly multiRepoSection?: string | undefined
   readonly gitSnapshotSection?: string | undefined
@@ -660,6 +674,7 @@ export const buildHillclimbedCodingSystemPrompt = (opts: {
     ].join("\n")
   ]
 
+  if (opts.dynamicCatalogSection?.trim()) sections.push(opts.dynamicCatalogSection.trim())
   if (opts.multiRepoSection?.trim()) sections.push(opts.multiRepoSection.trim())
   if (opts.gitSnapshotSection?.trim()) sections.push(opts.gitSnapshotSection.trim())
   if (opts.pinnedContext?.trim()) {
@@ -743,32 +758,81 @@ const isBroadOrTccPath = (rawTarget: string, cwd: string, homeDir: string): stri
   return null
 }
 
+export interface TccAndConfinementOptions {
+  readonly confineCwd?: boolean | undefined
+  readonly allowedReadPrefixes?: ReadonlyArray<string> | undefined
+  readonly allowedWritePrefixes?: ReadonlyArray<string> | undefined
+}
+
+const isAllowedExtraPrefix = (absPath: string, prefixes?: ReadonlyArray<string>): boolean => {
+  if (!prefixes || prefixes.length === 0) return false
+  const normTarget = path.resolve(absPath)
+  for (const rawPrefix of prefixes) {
+    if (!rawPrefix) continue
+    const normPref = path.resolve(rawPrefix)
+    if (normTarget === normPref || normTarget.startsWith(`${normPref}${path.sep}`)) {
+      return true
+    }
+  }
+  return false
+}
+
+const expandUserPath = (rawTarget: string, cwd: string, homeDir: string): string => {
+  const trimmed = rawTarget.trim().replace(/^['"]|['"]$/g, "")
+  if (trimmed === "~" || trimmed === "~/") return path.resolve(homeDir)
+  if (trimmed.startsWith("~/")) return path.resolve(homeDir, trimmed.slice(2))
+  if (trimmed === "$HOME" || trimmed === "${HOME}") return path.resolve(homeDir)
+  if (trimmed.startsWith("$HOME/")) return path.resolve(homeDir, trimmed.slice(6))
+  if (trimmed.startsWith("${HOME}/")) return path.resolve(homeDir, trimmed.slice(8))
+  return path.isAbsolute(trimmed) ? path.resolve(trimmed) : path.resolve(cwd, trimmed)
+}
+
 /**
- * Lightweight pre-execution TCC/global-scan guard ported from `coax/lib/microcoder/git-guard.coax`.
+ * Lightweight pre-execution TCC/global-scan & CWD-confinement guard ported from `coax/lib/microcoder/git-guard.coax`.
  * Blocks broad filesystem walks targeting `/`, `~`, `$HOME`, `/Users`, `/Volumes`, `~/Library`,
- * or macOS TCC-protected folders (`Desktop`, `Documents`, `Downloads`, `Photos`, etc.) outside `cwd`.
+ * or macOS TCC-protected folders (`Desktop`, `Documents`, `Downloads`, `Photos`, etc.) outside `cwd`,
+ * and enforces strict workspace confinement when `confineCwd` (`OA_AGENT_CONFINE_CWD=1`) is set.
  * Returns a refusal message if blocked, or `null` if permitted.
  */
 export const checkBroadOrTccScan = (
   toolName: string,
   input: unknown,
   cwd: string,
-  homeDir: string = os.homedir()
+  homeDir: string = os.homedir(),
+  opts?: TccAndConfinementOptions
 ): string | null => {
   const rec = typeof input === "object" && input !== null ? (input as Record<string, unknown>) : {}
   const str = (k: string): string => (typeof rec[k] === "string" ? rec[k]!.trim() : "")
+  const confineCwd = opts?.confineCwd ?? false
+  const isReadOnlyTool = toolName === "read" || toolName === "glob" || toolName === "grep"
 
-  if (toolName === "glob" || toolName === "grep") {
-    const targetPath = str("path") || str("directory")
-    const pattern = str("pattern")
-    if (targetPath) {
-      const hit = isBroadOrTccPath(targetPath, cwd, homeDir)
-      if (hit) {
-        return `Refused: ${toolName} targets broad/TCC path (${hit}) outside the workspace (${cwd}), which triggers macOS permission prompts. Stay inside the workspace or target a narrow path.`
+  // Enforce TCC and optional CWD confinement across any path-carrying argument (direct or dynamic/MCP tool).
+  for (const key of ["path", "filePath", "directory", "cwd", "workdir"] as const) {
+    const candidate = str(key)
+    if (!candidate) continue
+    const tccHit = isBroadOrTccPath(candidate, cwd, homeDir)
+    if (tccHit) {
+      return `Refused: ${toolName} targets broad/TCC path (${tccHit}) outside the workspace (${cwd}), which triggers macOS permission prompts. Stay inside the workspace or target a narrow path.`
+    }
+    if (confineCwd) {
+      const resolvedAbs = expandUserPath(candidate, cwd, homeDir)
+      const allowedExtra = isReadOnlyTool
+        ? isAllowedExtraPrefix(resolvedAbs, opts?.allowedReadPrefixes) ||
+          isAllowedExtraPrefix(resolvedAbs, opts?.allowedWritePrefixes)
+        : isAllowedExtraPrefix(resolvedAbs, opts?.allowedWritePrefixes)
+      if (!isPathInsideCwd(resolvedAbs, cwd) && !allowedExtra) {
+        return `Refused: ${toolName} path (${candidate}) escapes confined workspace (${cwd}) under OA_AGENT_CONFINE_CWD=1.`
       }
     }
+  }
+
+  if (toolName === "glob" || toolName === "grep") {
+    const pattern = str("pattern")
     if (/^(?:\/|~|\$HOME|\$\{HOME\})\/?\*\*/.test(pattern)) {
       return `Refused: ${toolName} pattern (${pattern}) recursively walks outside the workspace. Scope patterns to the workspace (${cwd}).`
+    }
+    if (confineCwd && pattern.startsWith("..")) {
+      return `Refused: ${toolName} pattern (${pattern}) escapes confined workspace (${cwd}) under OA_AGENT_CONFINE_CWD=1.`
     }
     return null
   }
@@ -3121,9 +3185,15 @@ export const buildContextDeltaReminder = (
 
   const prevCat = (previous.dynamicCatalog ?? "").trim()
   const curCat = (current.dynamicCatalog ?? "").trim()
-  if (prevCat !== curCat && curCat.length > 0) {
+  if (prevCat !== curCat) {
     changedSections.push("dynamic_tool_catalog")
-    bodyBlocks.push(curCat)
+    bodyBlocks.push(
+      [
+        "<dynamic_tool_catalog_update>",
+        curCat.length > 0 ? curCat : "(all dynamic tool namespaces disconnected)",
+        "</dynamic_tool_catalog_update>"
+      ].join("\n")
+    )
   }
 
   if (changedSections.length === 0) return ""

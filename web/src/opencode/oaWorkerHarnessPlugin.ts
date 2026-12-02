@@ -18,9 +18,17 @@
  *     drift audit (`2610.04838`) + Working-Set Context Compiler selective restoration (`#14176`)
  *   - `session.hook("experimental.idle")`: FaithCheck end-of-turn receipt grounding (`2611.25760`)
  */
+import os from "node:os"
 import path from "node:path"
 import { Plugin, Tool } from "@opencode/plugin/effect"
 import { Effect, Schema } from "effect"
+import {
+  CALL_DYNAMIC_TOOL_NAME,
+  DynamicToolRegistry,
+  GET_DYNAMIC_TOOLS_NAME,
+  stripOpenCodeCodeModeSection,
+  TIER1_STATIC_CORE_TOOLS
+} from "./dynamicTools.ts"
 import {
   ACK_NOTIFICATION_TOOL_NAME,
   buildCompactBenchSummary,
@@ -150,6 +158,8 @@ export interface OaWorkerHarnessPluginOptions {
   readonly isAutonomousTurn?: ((sessionID: string) => boolean) | undefined
   /** Optional callback invoked when `ack_notification` quietly acknowledges an autonomous wakeup turn (#14251). */
   readonly onTurnAcknowledged?: ((sessionID: string) => void) | undefined
+  /** Optional shared `DynamicToolRegistry` for Tier 2 dynamic tool discovery, dispatch, and MCP namespace updates (#14252). */
+  readonly dynamicToolRegistry?: DynamicToolRegistry | undefined
 }
 
 interface SessionHarnessState {
@@ -1023,7 +1033,10 @@ export const createOaWorkerHarnessPlugin = (
           return
         }
 
-        // 1. Register Verified Memory tools (#14172) + static `ack_notification` (#14251)
+        const dynamicRegistry = options.dynamicToolRegistry ?? new DynamicToolRegistry()
+        const activeDynamicDispatchDepth = new Map<string, number>()
+
+        // 1. Register Verified Memory tools (#14172), static `ack_notification` (#14251), and `get_dynamic_tools` / `call_dynamic_tool` (#14252)
         const ackNotificationTool: Tool.Info<any, any> = {
           name: ACK_NOTIFICATION_TOOL_NAME,
           options: { codemode: false },
@@ -1053,6 +1066,92 @@ export const createOaWorkerHarnessPlugin = (
             })
         }
 
+        const getDynamicToolsTool: Tool.Info<any, any> = {
+          name: GET_DYNAMIC_TOOLS_NAME,
+          options: { codemode: false },
+          description:
+            "Discover schemas and descriptions for offloaded secondary `openagents` tools and connected MCP server namespaces. Supports 5 modes: `{}` (catalog overview), `{ namespace }` (full schemas in namespace), `{ namespace, toolName }` (single tool schema), `{ pattern }` (global regex search), and `{ namespace, pattern }` (scoped regex search).",
+          input: Schema.Struct({
+            namespace: Schema.optional(Schema.String),
+            toolName: Schema.optional(Schema.String),
+            pattern: Schema.optional(Schema.String)
+          }),
+          execute: (
+            input: {
+              readonly namespace?: string | undefined
+              readonly toolName?: string | undefined
+              readonly pattern?: string | undefined
+            },
+            _toolCtx
+          ) =>
+            Effect.gen(function* () {
+              const allTools = yield* ctx.tool.list()
+              dynamicRegistry.syncOpenCodeTools(allTools)
+              diag.dynamicToolLookups += 1
+              const rendered = dynamicRegistry.lookup(input)
+              return {
+                content: [{ type: "text" as const, text: rendered }]
+              }
+            })
+        }
+
+        const callDynamicToolInputSchema = {
+          type: "object",
+          properties: {
+            namespace: {
+              type: "string",
+              description: "Target dynamic tool namespace (e.g. 'openagents' or MCP server ID)."
+            },
+            toolName: {
+              type: "string",
+              description: "Name of the dynamic tool within the namespace."
+            },
+            arguments: {
+              type: "object",
+              description: "JSON object of tool arguments matching the tool's schema.",
+              additionalProperties: true
+            }
+          },
+          required: ["toolName"],
+          additionalProperties: true
+        } as unknown as Tool.Info["input"]
+
+        const callDynamicTool: Tool.Info<any, any> = {
+          name: CALL_DYNAMIC_TOOL_NAME,
+          options: { codemode: false },
+          description:
+            "Invoke an offloaded secondary `openagents` or MCP namespace tool by `{ namespace, toolName, arguments }` with full OpenCode permission, workspace confinement, and harness checks.",
+          input: callDynamicToolInputSchema,
+          execute: (rawInput: unknown, toolCtx) =>
+            Effect.gen(function* () {
+              const allTools = yield* ctx.tool.list()
+              dynamicRegistry.syncOpenCodeTools(allTools)
+              const resolved = dynamicRegistry.resolveCall(rawInput)
+              if (!resolved.ok) {
+                return yield* new Tool.Error({ message: resolved.error })
+              }
+              diag.dynamicToolCalls += 1
+              if (resolved.namespaceRepaired) {
+                diag.dynamicToolNamespaceRepairs += 1
+              }
+              if (resolved.flattenedRepaired) {
+                diag.dynamicToolArgFlattenRepairs += 1
+              }
+              const sid = String(toolCtx.sessionID)
+              const prevDepth = activeDynamicDispatchDepth.get(sid) ?? 0
+              activeDynamicDispatchDepth.set(sid, prevDepth + 1)
+              return yield* toolCtx.tool.call(resolved.entry.targetId, resolved.arguments).pipe(
+                Effect.ensuring(
+                  Effect.sync(() => {
+                    const cur = activeDynamicDispatchDepth.get(sid) ?? 1
+                    if (cur <= 1) activeDynamicDispatchDepth.delete(sid)
+                    else activeDynamicDispatchDepth.set(sid, cur - 1)
+                  })
+                )
+              )
+            })
+        }
+
         const memoryTools = cfg.memoryTools ? buildVerifiedMemoryTools(ledger, options.getCwd) : []
         yield* ctx.tool.transform((editor) => {
           for (const tool of memoryTools) {
@@ -1063,6 +1162,69 @@ export const createOaWorkerHarnessPlugin = (
           if (!editor.get(ackNotificationTool.name)) {
             editor.add(ackNotificationTool)
           }
+          if (!editor.get(getDynamicToolsTool.name)) {
+            editor.add(getDynamicToolsTool)
+          }
+          if (!editor.get(callDynamicTool.name)) {
+            editor.add(callDynamicTool)
+          }
+          for (const nsReg of dynamicRegistry.getExternalNamespaceRegistrations()) {
+            const ns = nsReg.namespace.trim()
+            if (!ns) continue
+            editor.namespace({
+              name: ns,
+              description: nsReg.description?.trim() || `Connected MCP / dynamic namespace ${ns}`
+            })
+            for (const spec of nsReg.tools) {
+              const extTool: Tool.Info<any, any> = {
+                name: spec.name,
+                options: {
+                  namespace: ns,
+                  ...(spec.permission ? { permission: spec.permission } : {})
+                },
+                description: spec.description,
+                input: (spec.inputSchema ?? {
+                  type: "object",
+                  properties: {},
+                  additionalProperties: true
+                }) as unknown as Tool.Info["input"],
+                execute: (args: Record<string, unknown>, extCtx) =>
+                  Effect.tryPromise({
+                    try: async () => {
+                      const out = await spec.execute(args ?? {}, {
+                        sessionID: String(extCtx.sessionID),
+                        cwd: options.getCwd(extCtx.sessionID)
+                      })
+                      if (typeof out === "string") {
+                        return { content: [{ type: "text" as const, text: out }] }
+                      }
+                      return {
+                        content: [{ type: "text" as const, text: out.text }],
+                        ...(out.metadata !== undefined ? { metadata: out.metadata } : {})
+                      }
+                    },
+                    catch: (err) =>
+                      new Tool.Error({
+                        message: err instanceof Error ? err.message : String(err)
+                      })
+                  })
+              }
+              editor.add(extTool)
+            }
+          }
+          dynamicRegistry.syncOpenCodeTools(editor.list())
+        })
+
+        const initialRegisteredTools = yield* ctx.tool.list()
+        dynamicRegistry.syncOpenCodeTools(initialRegisteredTools)
+        dynamicRegistry.setReloadHook(async () => {
+          await Effect.runPromise(
+            Effect.gen(function* () {
+              yield* ctx.tool.reload()
+              const refreshed = yield* ctx.tool.list()
+              dynamicRegistry.syncOpenCodeTools(refreshed)
+            })
+          )
         })
 
         const clearHaltedTurnState = (st: SessionHarnessState): void => {
@@ -1133,17 +1295,9 @@ export const createOaWorkerHarnessPlugin = (
           return summary
         }
 
-        // 2. Pre-tool hook: TCC / Global Scan Guard + Sliding-Window Loop Hard-Block + Step Cap (#14225)
+        // 2. Pre-tool hook: Direct-to-Dynamic Shim (#14252) + TCC / CWD Confinement Guard + Sliding-Window Loop Hard-Block + Step Cap (#14225)
         yield* ctx.tool.hook("execute.before", (event) => {
-          const cwd = options.getCwd(event.sessionID)
-          if (cfg.tccGuard) {
-            const refusal = checkBroadOrTccScan(event.tool, event.input, cwd)
-            if (refusal) {
-              diag.tccBlocks += 1
-              return Effect.fail(new Tool.Error({ message: refusal }))
-            }
-          }
-
+          const sid = String(event.sessionID)
           const st = getSessionState(event.sessionID)
           if (st.fireLoopHaltedReason) {
             return Effect.fail(
@@ -1151,6 +1305,57 @@ export const createOaWorkerHarnessPlugin = (
                 message: `[FireLoop] Turn already halted (${st.fireLoopHaltedReason}). Reply concisely to the user.`
               })
             )
+          }
+
+          const dispatchDepth = activeDynamicDispatchDepth.get(sid) ?? 0
+          const active = resolveSessionProviderAndContext(event.sessionID, st)
+          const isPsionic = active.providerID === PSIONIC_PROVIDER_ID
+
+          // Transparent self-healing shim: if a cloud model invokes an offloaded Tier 2 tool directly
+          // instead of wrapping in `call_dynamic_tool`, rewrite into `call_dynamic_tool` seamlessly.
+          if (dispatchDepth === 0 && !event.codemode && !isPsionic && cfg.dynamicTools) {
+            if (event.tool === CALL_DYNAMIC_TOOL_NAME) {
+              // Outer wrapper: count assistant message step once; inner `toolCtx.tool.call` runs TCC + loop checks on the resolved target tool.
+              const stepKey =
+                typeof event.messageID === "string" && event.messageID.length > 0
+                  ? `msg:${event.messageID}`
+                  : `ctx:${st.contextTurnCount}`
+              if (!st.seenTurnStepKeys.has(stepKey)) {
+                st.seenTurnStepKeys.add(stepKey)
+                st.turnStepCount += 1
+              }
+              return Effect.void
+            }
+            const directOffloaded = dynamicRegistry.resolveDirectOffloadedTool(event.tool)
+            if (directOffloaded) {
+              event.input = {
+                namespace: directOffloaded.namespace,
+                toolName: directOffloaded.toolName,
+                arguments: event.input ?? {}
+              }
+              event.tool = CALL_DYNAMIC_TOOL_NAME
+              const stepKey =
+                typeof event.messageID === "string" && event.messageID.length > 0
+                  ? `msg:${event.messageID}`
+                  : `ctx:${st.contextTurnCount}`
+              if (!st.seenTurnStepKeys.has(stepKey)) {
+                st.seenTurnStepKeys.add(stepKey)
+                st.turnStepCount += 1
+              }
+              return Effect.void
+            }
+          }
+
+          const cwd = options.getCwd(event.sessionID)
+          const confineCwd = process.env["OA_AGENT_CONFINE_CWD"] === "1"
+          if (cfg.tccGuard || confineCwd) {
+            const refusal = checkBroadOrTccScan(event.tool, event.input, cwd, os.homedir(), {
+              confineCwd
+            })
+            if (refusal) {
+              diag.tccBlocks += 1
+              return Effect.fail(new Tool.Error({ message: refusal }))
+            }
           }
 
           // Count per-turn steps by distinct assistant LLM message (`event.messageID`) rather than
@@ -1667,6 +1872,8 @@ export const createOaWorkerHarnessPlugin = (
                 : ""
               const currentPinnedContext = options.getPinnedContext?.() ?? ""
               const currentTimezone = resolveActiveTimezone(options.getTimezone)
+              const currentDynamicCatalog =
+                !isPsionic && cfg.dynamicTools ? dynamicRegistry.buildCatalogSection() : ""
 
               const modelIdentity = resolveHarnessModelIdentity(active.providerID)
 
@@ -1705,6 +1912,7 @@ export const createOaWorkerHarnessPlugin = (
                       cwd: st.cwd,
                       modelIdentity,
                       memoryToolsEnabled: cfg.memoryTools,
+                      dynamicCatalogSection: currentDynamicCatalog,
                       cloudSandbox: process.env["OA_CLOUD_SANDBOX"] === "1",
                       multiRepoSection: st.staticMultiRepoSection ?? "",
                       gitSnapshotSection: st.staticGitSnapshotSection ?? "",
@@ -1719,7 +1927,8 @@ export const createOaWorkerHarnessPlugin = (
                 st.lastEmittedContextState = {
                   activeMemory: activeMemorySection,
                   pinnedContext: currentPinnedContext,
-                  timezone: currentTimezone
+                  timezone: currentTimezone,
+                  dynamicCatalog: currentDynamicCatalog
                 }
                 st.stickyContextDeltas.length = 0
                 if (providerOrTierSwitched) {
@@ -1749,6 +1958,8 @@ export const createOaWorkerHarnessPlugin = (
                 for (const name of Object.keys(event.tools).sort()) {
                   if (
                     name === ACK_NOTIFICATION_TOOL_NAME ||
+                    name === GET_DYNAMIC_TOOLS_NAME ||
+                    name === CALL_DYNAMIC_TOOL_NAME ||
                     name === "execute" ||
                     name === "subagent" ||
                     name === "skill"
@@ -1766,15 +1977,23 @@ export const createOaWorkerHarnessPlugin = (
                 }
                 event.tools = filteredTools
               } else {
+                if (cfg.dynamicTools) {
+                  stripOpenCodeCodeModeSection(event.system)
+                }
                 event.system.push({ type: "text", text: st.frozenPrefixBaseline.customSysPrompt })
                 const includeAckTool =
                   active.providerID === OPENAGENTS_PROVIDER_ID ||
                   modelRefId.toLowerCase().includes("gemini")
-                // Canonicalize tool declaration ordering across steps/turns so cloud prefix caches
-                // (Vertex AI implicit caching, Anthropic prompt cache, OpenAI prefix cache) hit.
+                // Canonicalize tool declaration ordering across steps/turns and keep Tier 1 static core
+                // <= 5,500 tokens when dynamic tool partitioning is enabled (#14252).
                 const sortedTools: typeof event.tools = {}
                 for (const name of Object.keys(event.tools).sort()) {
                   if (name === ACK_NOTIFICATION_TOOL_NAME && !includeAckTool) continue
+                  if (cfg.dynamicTools) {
+                    if (!TIER1_STATIC_CORE_TOOLS.has(name)) continue
+                  } else if (name === GET_DYNAMIC_TOOLS_NAME || name === CALL_DYNAMIC_TOOL_NAME) {
+                    continue
+                  }
                   sortedTools[name] = event.tools[name]!
                 }
                 event.tools = sortedTools
@@ -1821,9 +2040,11 @@ export const createOaWorkerHarnessPlugin = (
               const currentSnapshot: ContextDeltaSnapshot = {
                 activeMemory: activeMemorySection,
                 pinnedContext: currentPinnedContext,
-                timezone: currentTimezone
+                timezone: currentTimezone,
+                dynamicCatalog: currentDynamicCatalog
               }
               if (st.lastEmittedContextState !== null) {
+                const prevCatalog = (st.lastEmittedContextState.dynamicCatalog ?? "").trim()
                 const deltaBlock = buildContextDeltaReminder(st.lastEmittedContextState, currentSnapshot)
                 if (deltaBlock.length > 0) {
                   const targetIdx = findLastContextTailMessageIndex(event.messages)
@@ -1833,6 +2054,9 @@ export const createOaWorkerHarnessPlugin = (
                       deltaBlock
                     )
                     st.stickyContextDeltas.push({ msgIndex: targetIdx, deltaBlock })
+                    if (prevCatalog !== currentDynamicCatalog.trim()) {
+                      diag.dynamicCatalogUpdatesEmitted += 1
+                    }
                     st.lastEmittedContextState = currentSnapshot
                     diag.contextDeltasEmitted += 1
                   }

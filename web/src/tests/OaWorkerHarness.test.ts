@@ -27,6 +27,8 @@ import {
   diffPromptPrefixFingerprints,
   discoverMultiRepoWorkspaceSection,
   DUPLICATE_TOOL_HARD_BLOCK_MESSAGE,
+  DYNAMIC_SEARCH_DESC_MAX_CHARS,
+  DynamicToolRegistry,
   evaluateAckNotificationCall,
   evaluateFaithCheckReply,
   evaluateToolCallLoopWindow,
@@ -2371,5 +2373,141 @@ describe("OpenAgentsEngine live @opencode/sdk/effect harness integration", () =>
       acknowledged: false,
       text: ACK_NOTIFICATION_REFUSAL_TEXT
     })
+  })
+
+  it("supports all 5 get_dynamic_tools lookup modes, wrong-namespace & flattened-arg repair shims, and OA_AGENT_CONFINE_CWD (#14252)", async () => {
+    const reg = new DynamicToolRegistry()
+    const longDesc =
+      "Fetch pull request details, inline review threads, check-suite statuses, and mergeability metadata across organization repositories. ".repeat(
+        3
+      )
+    await reg.connectNamespace({
+      namespace: "github",
+      description: "GitHub PR and issue MCP tools.",
+      tools: [
+        {
+          name: "list_prs",
+          description: longDesc,
+          inputSchema: {
+            type: "object",
+            properties: {
+              repo: { type: "string" },
+              state: { type: "string" }
+            },
+            required: ["repo"]
+          },
+          execute: (args) => `PRs for ${String(args["repo"])}`
+        },
+        {
+          name: "get_issue",
+          description: "Read a single GitHub issue by number.",
+          inputSchema: {
+            type: "object",
+            properties: { issueNumber: { type: "number" } },
+            required: ["issueNumber"]
+          },
+          execute: (args) => `Issue #${String(args["issueNumber"])}`
+        }
+      ]
+    })
+    await reg.connectNamespace({
+      namespace: "linear",
+      description: "Linear triage MCP tools.",
+      tools: [
+        {
+          name: "search_tickets",
+          description: "Search Linear engineering tickets by query string.",
+          inputSchema: {
+            type: "object",
+            properties: { query: { type: "string" } },
+            required: ["query"]
+          },
+          execute: (args) => `Tickets: ${String(args["query"])}`
+        }
+      ]
+    })
+
+    // Mode 5: `{}` -> compact catalog overview
+    const mode5 = reg.lookup({})
+    expect(mode5).toContain("<dynamic_tool_catalog>")
+    expect(mode5).toContain("namespace `github`")
+    expect(mode5).toContain("get_issue, list_prs")
+    expect(mode5).toContain("namespace `linear`")
+
+    // Mode 1: `{ namespace }` -> full schemas & full descriptions for one namespace
+    const mode1 = JSON.parse(reg.lookup({ namespace: "github" })) as Record<string, unknown>
+    expect(mode1["mode"]).toBe("namespace")
+    expect(mode1["count"]).toBe(2)
+    expect(JSON.stringify(mode1)).toContain(longDesc.trim())
+
+    // Mode 2: `{ namespace, toolName }` -> full schema & description for a single tool
+    const mode2 = JSON.parse(reg.lookup({ namespace: "github", toolName: "list_prs" })) as Record<string, unknown>
+    expect(mode2["mode"]).toBe("single_tool")
+    expect(mode2["toolName"]).toBe("list_prs")
+    expect((mode2["description"] as string).length).toBeGreaterThan(DYNAMIC_SEARCH_DESC_MAX_CHARS)
+
+    // Mode 3: `{ pattern }` -> global case-insensitive regex with truncated descriptions
+    const mode3 = JSON.parse(reg.lookup({ pattern: "pull request|linear" })) as {
+      mode: string
+      count: number
+      matches: Array<{ namespace: string; toolName: string; description: string }>
+    }
+    expect(mode3.mode).toBe("global_search")
+    expect(mode3.count).toBe(2)
+    for (const m of mode3.matches) {
+      expect(m.description.length).toBeLessThanOrEqual(DYNAMIC_SEARCH_DESC_MAX_CHARS)
+    }
+
+    // Mode 4: `{ namespace, pattern }` -> scoped case-insensitive regex with truncated descriptions
+    const mode4 = JSON.parse(reg.lookup({ namespace: "github", pattern: "issue" })) as {
+      mode: string
+      count: number
+      matches: Array<{ toolName: string }>
+    }
+    expect(mode4.mode).toBe("namespace_search")
+    expect(mode4.count).toBe(1)
+    expect(mode4.matches[0]?.toolName).toBe("get_issue")
+
+    // Repair shim (a): wrong namespace -> auto-resolves unique `list_prs` to `github`
+    const wrongNs = reg.resolveCall({
+      namespace: "openagents",
+      toolName: "list_prs",
+      arguments: { repo: "OpenAgentsInc/openagents" }
+    })
+    expect(wrongNs.ok).toBe(true)
+    if (wrongNs.ok) {
+      expect(wrongNs.entry.namespace).toBe("github")
+      expect(wrongNs.namespaceRepaired).toBe(true)
+      expect(wrongNs.flattenedRepaired).toBe(false)
+    }
+
+    // Repair shim (b): flattened arguments alongside `namespace`/`toolName`
+    const flatArgs = reg.resolveCall({
+      namespace: "github",
+      toolName: "list_prs",
+      repo: "OpenAgentsInc/openagents",
+      state: "open"
+    })
+    expect(flatArgs.ok).toBe(true)
+    if (flatArgs.ok) {
+      expect(flatArgs.flattenedRepaired).toBe(true)
+      expect(flatArgs.arguments).toEqual({
+        repo: "OpenAgentsInc/openagents",
+        state: "open"
+      })
+    }
+
+    // Strict CWD confinement check (`OA_AGENT_CONFINE_CWD=1`)
+    const ws = makeTempDir("oa-confine-unit-")
+    expect(
+      checkBroadOrTccScan("mcp_read_artifact", { path: "../outside.txt" }, ws, os.homedir(), {
+        confineCwd: true
+      })
+    ).toContain("OA_AGENT_CONFINE_CWD=1")
+    expect(
+      checkBroadOrTccScan("mcp_read_artifact", { path: "inside/doc.md" }, ws, os.homedir(), {
+        confineCwd: true
+      })
+    ).toBeNull()
   })
 })

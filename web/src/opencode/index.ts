@@ -186,6 +186,23 @@ export {
   type VerifiedMemoryFact
 } from "./verifiedMemory.ts"
 export {
+  CALL_DYNAMIC_TOOL_NAME,
+  DYNAMIC_SEARCH_DESC_MAX_CHARS,
+  DynamicToolRegistry,
+  extractToolInputJsonSchema,
+  GET_DYNAMIC_TOOLS_NAME,
+  OPENAGENTS_DYNAMIC_NAMESPACE,
+  stripOpenCodeCodeModeSection,
+  TIER1_STATIC_CORE_TOOLS,
+  TIER1_STATIC_MAX_TOKENS,
+  truncateDynamicDescription,
+  type DynamicExternalToolSpec,
+  type DynamicNamespaceRegistration,
+  type DynamicToolEntry,
+  type GetDynamicToolsInput,
+  type ResolvedDynamicCall
+} from "./dynamicTools.ts"
+export {
   makeOpenAgentsOpenCodeLayer,
   OpenAgentsEngine,
   parseModelRef,
