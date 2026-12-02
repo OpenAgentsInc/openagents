@@ -82,6 +82,12 @@ export {
   type FireworksProviderPluginOptions
 } from "./fireworksProviderPlugin.ts"
 export {
+  classifyDescriptorHttpError,
+  createDescriptorProviderPlugin,
+  normalizeDescriptorBaseUrl,
+  type DescriptorProviderRuntimeConfig
+} from "./providers/openAiCompatiblePlugin.ts"
+export {
   createConvexSyncPlugin,
   type ConvexSyncPluginOptions,
   type ConvexTurnProjection
