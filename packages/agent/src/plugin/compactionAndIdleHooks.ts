@@ -17,6 +17,10 @@ import {
 } from "../oaHarnessCore.ts"
 import { PSIONIC_PROVIDER_ID } from "../psionicProviderPlugin.ts"
 import {
+  evaluatePreIdleSemanticFaithCritic,
+  validateWorkingSetCompactorDraftWithMemTrace
+} from "../sidecars/olmicroLayer2Sidecars.ts"
+import {
   convertSessionMessagesToCompactable,
   extractLastAssistantTextFromContext
 } from "./contextAndSpillHelpers.ts"
@@ -126,6 +130,33 @@ export const registerHarnessCompactionAndIdleHooks = (
               diag.compactions += 1
               diag.memTraceDrifts += built.driftCount
               diag.workingSetRestores += built.restoredFiles
+              if (rt.sidecarCoordinator.getMode() !== "off") {
+                const compactorMode = rt.sidecarCoordinator.getRoleEffectiveMode("working_set_compactor")
+                const validatedShadow = validateWorkingSetCompactorDraftWithMemTrace({
+                  cwd: st.cwd,
+                  immutableUserGoal: st.latestUserTurnText || st.originalUserGoal || "",
+                  draft: {
+                    verifiedFindings: [...st.trackedFiles.values()]
+                      .slice(0, 8)
+                      .map((f) => ({ path: f.relPath, note: f.edited ? "edited" : "viewed" })),
+                    discardedPaths: [],
+                    nextConcreteEdit: null
+                  }
+                })
+                diag.sidecarShadowEvaluations += 1
+                rt.sidecarCoordinator.recordObservation({
+                  sessionId: String(event.sessionID),
+                  role: "working_set_compactor",
+                  mode: compactorMode,
+                  stepOrTurn: st.compactionEpoch,
+                  summary: `validated=${validatedShadow.verifiedFindings.length}, dropped=${validatedShadow.droppedHallucinatedPaths.length}`,
+                  prediction: {
+                    verifiedCount: validatedShadow.verifiedFindings.length,
+                    droppedHallucinatedPaths: validatedShadow.droppedHallucinatedPaths,
+                    estimatedTokens: validatedShadow.estimatedTokens
+                  }
+                })
+              }
               event.result = {
                 summary: built.summary,
                 ...(cooldownGuarded ? { metadata: { keepID: undefined, cooldownGuarded: true } } : {})
@@ -194,6 +225,51 @@ export const registerHarnessCompactionAndIdleHooks = (
                 const correction = evaluateFaithCheckReply(lastAssistantReply, st.receipts, {
                   cloudSandbox: process.env["OA_CLOUD_SANDBOX"] === "1"
                 })
+                if (rt.sidecarCoordinator.getMode() !== "off") {
+                  const criticMode = rt.sidecarCoordinator.getRoleEffectiveMode("semantic_faith_critic")
+                  const editedRelPaths = [...st.trackedFiles.values()]
+                    .filter((f) => f.edited)
+                    .map((f) => f.relPath)
+                  const criticVerdict = evaluatePreIdleSemanticFaithCritic({
+                    immutableUserGoal: st.latestUserTurnText || st.originalUserGoal || "",
+                    editedRelPaths,
+                    ranTestAndPassed: st.receipts.ranTest && st.receipts.lastTestOk,
+                    draftReply: lastAssistantReply,
+                    layer1DeterministicCorrection: correction,
+                    priorSemanticRetries: st.sidecarSemanticFaithRetries
+                  })
+                  diag.sidecarShadowEvaluations += 1
+                  rt.sidecarCoordinator.recordObservation({
+                    sessionId: String(event.sessionID),
+                    role: "semantic_faith_critic",
+                    mode: criticMode,
+                    stepOrTurn: st.contextTurnCount,
+                    summary: `${criticVerdict.status} (conf=${criticVerdict.confidence})`,
+                    prediction: {
+                      status: criticVerdict.status,
+                      confidence: criticVerdict.confidence,
+                      shouldTriggerSelfCheck: criticVerdict.shouldTriggerSelfCheck
+                    }
+                  })
+                  if (
+                    !correction &&
+                    criticMode === "active" &&
+                    criticVerdict.shouldTriggerSelfCheck &&
+                    criticVerdict.correctionPrompt
+                  ) {
+                    st.sidecarSemanticFaithRetries += 1
+                    st.faithRetries += 1
+                    diag.faithCheckRetries += 1
+                    yield* ctx.session
+                      .synthetic({
+                        sessionID: event.sessionID,
+                        text: criticVerdict.correctionPrompt,
+                        resume: true
+                      })
+                      .pipe(Effect.ignore)
+                    return
+                  }
+                }
                 if (correction) {
                   st.faithRetries += 1
                   diag.faithCheckRetries += 1

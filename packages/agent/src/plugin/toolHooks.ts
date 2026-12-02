@@ -50,6 +50,7 @@ import {
   captureBareGitPreSnapshot,
   scrubPlantedBareGitEscape
 } from "../sandbox/hostShellSandbox.ts"
+import { evaluateTrajectorySupervisorStep } from "../sidecars/olmicroLayer2Sidecars.ts"
 import { replaceOversizedToolResult, stampToolResultTruncatedMeta } from "./contextAndSpillHelpers.ts"
 import {
   appendNoticeToToolResult,
@@ -928,10 +929,52 @@ export const registerHarnessToolHooks = (
               cues.push(pendingLoopWarn)
             }
 
-            // Read-only spin budget (for `psionic` / local <= 32K) and per-turn step budget wrap-up (#14225)
+             // Read-only spin budget (for `psionic` / local <= 32K) and per-turn step budget wrap-up (#14225)
             const isMutatingTool =
               ((toolName === "edit" || toolName === "write" || toolName === "patch") && !isErr) ||
               shellEditedFiles.length > 0
+            if (isCompleted && rt.sidecarCoordinator.getMode() !== "off") {
+              const targetSummary =
+                strField(inp, "path", "filePath", "file_path", "command", "pattern") || toolName
+              const stepIdx = st.sidecarTrajectorySteps.length + 1
+              st.sidecarTrajectorySteps.push({
+                stepNumber: stepIdx,
+                tool: toolName,
+                targetPathOrCmd: targetSummary.slice(0, 160),
+                mutatedWorkspace: isMutatingTool
+              })
+              if (st.sidecarTrajectorySteps.length > 48) {
+                st.sidecarTrajectorySteps.shift()
+              }
+              if (stepIdx % 3 === 0) {
+                const goal = st.latestUserTurnText || st.originalUserGoal || ""
+                const roleMode = rt.sidecarCoordinator.getRoleEffectiveMode("trajectory_supervisor")
+                const pred = evaluateTrajectorySupervisorStep({
+                  immutableUserGoal: goal,
+                  stepNumber: stepIdx,
+                  editEpoch: st.editEpoch,
+                  targetFoundAtStep: st.sidecarTargetFoundAtStep,
+                  recentSteps: st.sidecarTrajectorySteps,
+                  distinctFilesViewed: [...st.viewedAbsPaths]
+                })
+                diag.sidecarShadowEvaluations += 1
+                rt.sidecarCoordinator.recordObservation({
+                  sessionId: String(event.sessionID),
+                  role: "trajectory_supervisor",
+                  mode: roleMode,
+                  stepOrTurn: stepIdx,
+                  summary: `${pred.topLabel} (step=${stepIdx}, editEpoch=${st.editEpoch})`,
+                  prediction: {
+                    topLabel: pred.topLabel,
+                    probabilities: pred.probabilities
+                  }
+                })
+                // Only inject tail cue if explicitly Quarantine-promoted (`roleMode === "active"`).
+                if (roleMode === "active" && pred.tailCueIfActive) {
+                  cues.push(pred.tailCueIfActive)
+                }
+              }
+            }
             if (isMutatingTool) {
               st.consecutiveReadOnlySteps = 0
               st.seenReadOnlyStepKeys.clear()

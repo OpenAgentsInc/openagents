@@ -49,6 +49,7 @@ import {
   wrapShellCreateBeforeInvocation
 } from "./sandbox/hostShellSandbox.ts"
 import { ShellOutputWatchdog } from "./sandbox/shellOutputWatchdog.ts"
+import { OlmicroShadowSidecarCoordinator } from "./sidecars/olmicroLayer2Sidecars.ts"
 import { VerifiedMemoryLedger } from "./verifiedMemory.ts"
 import { registerHarnessCompactionAndIdleHooks } from "./plugin/compactionAndIdleHooks.ts"
 import {
@@ -211,6 +212,9 @@ export const createOaWorkerHarnessPlugin = (
         yield* Effect.addFinalizer(() => Effect.sync(() => shellOutputWatchdog.dispose()))
         const inFlightShellCalls: Array<InFlightShellCallSpec> = []
         const pendingBareGitSnapshots = new Map<string, BareGitPreSnapshot>()
+        const sidecarCoordinator =
+          options.sidecarCoordinator ??
+          new OlmicroShadowSidecarCoordinator({ initialMode: cfg.olmicroSidecarMode })
         if (cfg.lspTools && cfg.dynamicTools) {
           yield* Effect.promise(() =>
             dynamicRegistry.connectNamespace(buildLspDynamicNamespaceRegistration(lspManager))
@@ -695,6 +699,7 @@ export const createOaWorkerHarnessPlugin = (
           shellOutputWatchdog,
           inFlightShellCalls,
           pendingBareGitSnapshots,
+          sidecarCoordinator,
           isProviderAllowed,
           resolveSessionProviderAndContext,
           ensureInitialDirtyPaths,

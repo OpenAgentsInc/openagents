@@ -90,6 +90,8 @@ import {
   emitBackgroundJobUpdate as emitBackgroundJobUpdateFn,
   fetchShellMetaAndTail as fetchShellMetaAndTailFn,
   findBackgroundJobByShellId as findBackgroundJobByShellIdFn,
+  getActiveLspProcessCount as getActiveLspProcessCountFn,
+  getActiveLspServiceCount as getActiveLspServiceCountFn,
   getJobDetail as getJobDetailFn,
   hydrateJobsForConversation as hydrateJobsForConversationFn,
   listJobs as listJobsFn,
@@ -1423,6 +1425,14 @@ export class OpenAgentsEngine {
 
   async stopJob(jobId: string): Promise<{ readonly ok: boolean; readonly error?: string }> {
     return stopJobFn.call(this as unknown as OpenAgentsEngineInternals, jobId)
+  }
+
+  getActiveLspServiceCount(): number {
+    return getActiveLspServiceCountFn.call(this as unknown as OpenAgentsEngineInternals)
+  }
+
+  getActiveLspProcessCount(): number {
+    return getActiveLspProcessCountFn.call(this as unknown as OpenAgentsEngineInternals)
   }
 
   closeEffect(): Effect.Effect<void> {

@@ -1,5 +1,12 @@
 import { Context, Effect, Layer, Option } from "effect"
 import {
+  OlmicroShadowSidecarCoordinator,
+  type OlmicroSidecarRole,
+  type QuarantineGateCertificate,
+  type QuarantineGateInput,
+  type ShadowSidecarObservation
+} from "@openagentsinc/agent"
+import {
   computeEstimatedSavedUsdMicros,
   DEFAULT_OFFLOAD_POLICY_CONFIG,
   isLoopbackPsionicUrl,
@@ -113,6 +120,27 @@ export interface HybridOffloadRouterApi {
     accountId: string,
     limit?: number | undefined
   ) => Effect.Effect<ReadonlyArray<OffloadDecision>>
+  readonly recordShadowSidecarObservation: (
+    accountId: string,
+    obs: Omit<ShadowSidecarObservation, "recordedAtMs">
+  ) => Effect.Effect<void>
+  readonly joinShadowSidecarOutcome: (
+    accountId: string,
+    sessionId: string,
+    outcome: NonNullable<ShadowSidecarObservation["joinedOutcome"]>
+  ) => Effect.Effect<number>
+  readonly listShadowSidecarObservations: (
+    accountId: string,
+    sessionId?: string | undefined
+  ) => Effect.Effect<ReadonlyArray<ShadowSidecarObservation>>
+  readonly evaluateSidecarQuarantinePromotion: (
+    accountId: string,
+    input: QuarantineGateInput
+  ) => Effect.Effect<QuarantineGateCertificate>
+  readonly getSidecarRoleMode: (
+    accountId: string,
+    role: OlmicroSidecarRole
+  ) => Effect.Effect<"off" | "shadow" | "active">
 }
 
 interface RecordedHostModels {
@@ -245,6 +273,17 @@ export const makeHybridOffloadRouter = (
 ): HybridOffloadRouterApi => {
   const policiesByAccount = new Map<string, OffloadPolicyConfig>()
   const hostModelsByAccount = new Map<string, Map<string, RecordedHostModels>>()
+  const sidecarsByAccount = new Map<string, OlmicroShadowSidecarCoordinator>()
+
+  const ensureSidecarCoordinator = (accountId: string): OlmicroShadowSidecarCoordinator => {
+    const clean = accountId.trim() || "default"
+    let coord = sidecarsByAccount.get(clean)
+    if (!coord) {
+      coord = new OlmicroShadowSidecarCoordinator({ initialMode: "shadow" })
+      sidecarsByAccount.set(clean, coord)
+    }
+    return coord
+  }
   const pylonHealthByEndpoint = new Map<string, PylonHealthState>()
   const ledgersByAccount = new Map<string, AccountSavingsLedger>()
 
@@ -794,7 +833,24 @@ export const makeHybridOffloadRouter = (
         if (!ledger) return []
         const safeLimit = Math.max(1, Math.min(MAX_RECENT_DECISIONS, Math.floor(limit)))
         return ledger.recentDecisions.slice(-safeLimit)
-      })
+      }),
+
+    recordShadowSidecarObservation: (accountId, obs) =>
+      Effect.sync(() => {
+        ensureSidecarCoordinator(accountId).recordObservation(obs)
+      }),
+
+    joinShadowSidecarOutcome: (accountId, sessionId, outcome) =>
+      Effect.sync(() => ensureSidecarCoordinator(accountId).joinSessionOutcome(sessionId, outcome)),
+
+    listShadowSidecarObservations: (accountId, sessionId) =>
+      Effect.sync(() => ensureSidecarCoordinator(accountId).listObservations(sessionId)),
+
+    evaluateSidecarQuarantinePromotion: (accountId, input) =>
+      Effect.sync(() => ensureSidecarCoordinator(accountId).tryPromoteRoleToActive(input)),
+
+    getSidecarRoleMode: (accountId, role) =>
+      Effect.sync(() => ensureSidecarCoordinator(accountId).getRoleEffectiveMode(role))
   })
 }
 

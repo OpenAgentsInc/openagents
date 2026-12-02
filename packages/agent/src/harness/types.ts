@@ -90,6 +90,8 @@ export interface OaWorkerHarnessConfig {
   readonly hostShellSandbox: boolean
   /** Hard disk-size ceiling in bytes for backgrounded shell `.out` files before `ShellOutputWatchdog` terminates runaway processes (#14270, env OA_MAX_SHELL_OUTPUT_BYTES, default: 2 GiB). */
   readonly maxShellOutputBytes: number
+  /** Execution mode for Psionic Olmicro Layer-2 semantic sidecars (#14272, env OA_OLMICRO_SIDECAR_MODE, default: "shadow" — zero control interventions or mid-prefix mutations until 4-gate Quarantine promotion). */
+  readonly olmicroSidecarMode: "off" | "shadow"
 }
 
 export type PromptPrefixInvalidationCause =
@@ -155,6 +157,8 @@ export interface OaHarnessDiagnostics {
   shellSandboxWraps: number
   bareGitEscapesScrubbed: number
   shellOutputWatchdogKills: number
+  sidecarShadowEvaluations: number
+  sidecarQuarantineBlocks: number
   promptTokenBreakdown: PromptTokenBreakdownSnapshot | null
 }
 
@@ -213,6 +217,8 @@ export const createEmptyHarnessDiagnostics = (): OaHarnessDiagnostics => ({
   shellSandboxWraps: 0,
   bareGitEscapesScrubbed: 0,
   shellOutputWatchdogKills: 0,
+  sidecarShadowEvaluations: 0,
+  sidecarQuarantineBlocks: 0,
   promptTokenBreakdown: null
 })
 
@@ -296,7 +302,10 @@ export const resolveOaWorkerHarnessConfig = (
       override?.hostShellSandbox ?? envBool(env, "OA_HOST_SHELL_SANDBOX", true),
     maxShellOutputBytes:
       override?.maxShellOutputBytes ??
-      envInt(env, "OA_MAX_SHELL_OUTPUT_BYTES", DEFAULT_MAX_SHELL_OUTPUT_BYTES)
+      envInt(env, "OA_MAX_SHELL_OUTPUT_BYTES", DEFAULT_MAX_SHELL_OUTPUT_BYTES),
+    olmicroSidecarMode:
+      override?.olmicroSidecarMode ??
+      ((env["OA_OLMICRO_SIDECAR_MODE"] ?? "").trim().toLowerCase() === "off" ? "off" : "shadow")
   }
 }
 

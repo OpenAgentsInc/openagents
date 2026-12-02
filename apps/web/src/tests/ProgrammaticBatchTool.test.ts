@@ -644,10 +644,13 @@ describe("Scoped Tier-2 `openagents.execute_batch` & `codemode` Hook Parity (#14
       configDir: psionicCfg,
       databasePath: ":memory:",
       requireAuth: false,
-      defaultModel: `${PSIONIC_PROVIDER_ID}/inkling-2-mini`,
-      psionic: { baseUrl: `http://127.0.0.1:${psiPort}` },
+      psionic: {
+        ensureServerBaseUrl: async () => `http://127.0.0.1:${psiPort}`,
+        getContextLimit: () => 32_768
+      },
       harness: { gitSnapshot: false, faithCheck: false, programmaticBatchTool: true }
     })
+    psiEngine.setModel(`${PSIONIC_PROVIDER_ID}/inkling-2-mini`)
     try {
       await psiEngine.sendPrompt("hi")
       await psiEngine.waitForIdle()

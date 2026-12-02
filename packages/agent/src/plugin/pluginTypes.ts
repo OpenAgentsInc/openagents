@@ -23,6 +23,10 @@ import {
 } from "../speculativeCompaction.ts"
 import { type BareGitPreSnapshot } from "../sandbox/hostShellSandbox.ts"
 import { type ShellOutputWatchdog } from "../sandbox/shellOutputWatchdog.ts"
+import {
+  type OlmicroShadowSidecarCoordinator,
+  type TrajectoryToolStepInput
+} from "../sidecars/olmicroLayer2Sidecars.ts"
 import { type VerifiedMemoryLedger } from "../verifiedMemory.ts"
 
 export interface ActiveProviderAndContext {
@@ -109,6 +113,8 @@ export interface OaWorkerHarnessPluginOptions {
     readonly sandboxExecPath?: string | undefined
     readonly bwrapPath?: string | undefined
   } | undefined
+  /** Optional shared `OlmicroShadowSidecarCoordinator` for Layer-2 shadow telemetry & Quarantine gating (#14272). */
+  readonly sidecarCoordinator?: OlmicroShadowSidecarCoordinator | undefined
 }
 
 export interface InFlightShellCallSpec {
@@ -207,6 +213,10 @@ export interface SessionHarnessState {
     readonly summary: string
     readonly verifiedAtMs: number
   }>
+  // Layer-2 Olmicro shadow trajectory tracking (#14272)
+  readonly sidecarTrajectorySteps: Array<TrajectoryToolStepInput>
+  sidecarTargetFoundAtStep: number | null
+  sidecarSemanticFaithRetries: number
 }
 
 export const createSessionState = (cwd: string): SessionHarnessState => ({
@@ -271,7 +281,10 @@ export const createSessionState = (cwd: string): SessionHarnessState => ({
   lastSentParentForkSnapshot: null,
   goalModeStatus: "inactive",
   goalVerifyGateRetries: 0,
-  cleanVerifyReceipts: []
+  cleanVerifyReceipts: [],
+  sidecarTrajectorySteps: [],
+  sidecarTargetFoundAtStep: null,
+  sidecarSemanticFaithRetries: 0
 })
 
 export const asRecord = (val: unknown): Record<string, unknown> =>
@@ -442,6 +455,7 @@ export interface HarnessPluginRuntime {
   readonly shellOutputWatchdog: ShellOutputWatchdog
   readonly inFlightShellCalls: Array<InFlightShellCallSpec>
   readonly pendingBareGitSnapshots: Map<string, BareGitPreSnapshot>
+  readonly sidecarCoordinator: OlmicroShadowSidecarCoordinator
   readonly isProviderAllowed: (providerID: string) => boolean
   readonly resolveSessionProviderAndContext: (
     sessionID: string,

@@ -71,7 +71,7 @@ export interface DynamicToolEntry {
 export interface DynamicExternalToolSpec {
   readonly name: string
   readonly description: string
-  readonly inputSchema?: Readonly<Record<string, unknown>> | undefined
+  readonly inputSchema?: Readonly<Record<string, unknown>> | Schema.Top | undefined
   readonly permission?: string | undefined
   /** Mark tool explicitly read-only (`true`) or mutating (`false`) for Two-Step Smart Mode MCP gating (#14264). */
   readonly readOnly?: boolean | undefined
@@ -339,12 +339,13 @@ export class DynamicToolRegistry {
         namespace: ns,
         toolName,
         description: spec.description,
-        inputSchema:
-          spec.inputSchema ?? {
-            type: "object",
-            properties: {},
-            additionalProperties: true
-          },
+        inputSchema: spec.inputSchema
+          ? extractToolInputJsonSchema(spec.inputSchema)
+          : {
+              type: "object",
+              properties: {},
+              additionalProperties: true
+            },
         targetId,
         source: "external",
         ...(spec.readOnly !== undefined ? { readOnly: spec.readOnly } : {}),
