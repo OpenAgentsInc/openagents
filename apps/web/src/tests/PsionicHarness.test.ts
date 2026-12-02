@@ -184,6 +184,7 @@ describe("Phase 1c Psionic 32K local harness core algorithms (#14197)", () => {
         pinnedContext: hugePinned,
         activeMemorySection: hugeMemory
       })
+      expect(Buffer.byteLength(pSmall, "utf8")).toBeLessThan(1_400)
       expect(Buffer.byteLength(pSmall, "utf8")).toBeLessThan(COMPACT_LOCAL_SYSTEM_PROMPT_MAX_BYTES)
       expect(pSmall).not.toContain("repo-alpha")
       expect(pSmall).not.toContain("feat/psionic-harness")

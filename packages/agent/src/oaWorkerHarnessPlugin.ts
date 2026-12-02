@@ -104,9 +104,9 @@ import {
   obsMaskBreakEven,
   PSIONIC_OBS_MASK_COOLDOWN_TURNS,
   PSIONIC_OBS_MASK_KEEP_RECENT,
-  PSIONIC_READ_ONLY_SPIN_CUE_STEPS,
   psionicObsMaskBreakEven,
   psionicObsMaskMinBytes,
+  resolveAgentCapabilityProfile,
   resolveHarnessModelIdentity,
   resolveOaWorkerHarnessConfig,
   resolveSessionTieredModelRoute,
@@ -2594,9 +2594,18 @@ export const createOaWorkerHarnessPlugin = (
                 st.seenReadOnlyStepKeys.add(readOnlyKey)
                 st.consecutiveReadOnlySteps += 1
               }
+              const currentSpinCap = resolveAgentCapabilityProfile({
+                providerID: active.providerID,
+                modelID: st.lastProviderID === PSIONIC_PROVIDER_ID ? "inkling-2-mini" : "google/gemini-4-neon",
+                contextTokens: active.contextTokens,
+                agentRole: String(event.agent ?? "build"),
+                dynamicToolsEnabled: cfg.dynamicTools,
+                diskToolSpill: cfg.diskToolSpill
+              }).readOnlySpinSteps
               if (
+                currentSpinCap > 0 &&
                 (isPsionic || active.contextTokens <= 32_768) &&
-                st.consecutiveReadOnlySteps >= PSIONIC_READ_ONLY_SPIN_CUE_STEPS &&
+                st.consecutiveReadOnlySteps >= currentSpinCap &&
                 !st.readOnlySpinCueSent
               ) {
                 st.readOnlySpinCueSent = true
@@ -2891,7 +2900,15 @@ export const createOaWorkerHarnessPlugin = (
               }
 
               const modelIdentity = resolveHarnessModelIdentity(active.providerID, modelRefId)
-              const usePatchTool = isPatchEditingModel(modelRefId)
+              const capabilityProfile = resolveAgentCapabilityProfile({
+                providerID: active.providerID,
+                modelID: modelRefId,
+                contextTokens: active.contextTokens,
+                agentRole: String(event.agent ?? "build"),
+                dynamicToolsEnabled: cfg.dynamicTools,
+                diskToolSpill: cfg.diskToolSpill
+              })
+              const usePatchTool = capabilityProfile.profileId === "cloud_patch_family" || isPatchEditingModel(modelRefId)
 
               // Freeze OpenCode's `Today's date:` system line once per session across ALL
               // providers (local Psionic AND cloud Vertex/Anthropic/OpenAI) so midnight
@@ -2938,6 +2955,10 @@ export const createOaWorkerHarnessPlugin = (
                       memoryToolsEnabled: cfg.memoryTools,
                       ackNotificationEnabled: cfg.ackNotification,
                       toolEfficiencyPrompt: cfg.toolEfficiencyPrompt,
+                      situationalRoutingPrompt: cfg.situationalRoutingPrompt,
+                      includeNoRevertsPrompt:
+                        cfg.situationalRoutingPrompt && capabilityProfile.includeNoRevertsPrompt,
+                      usePatchTool,
                       dynamicCatalogSection: currentDynamicCatalog,
                       cloudSandbox: process.env["OA_CLOUD_SANDBOX"] === "1",
                       multiRepoSection: st.staticMultiRepoSection ?? "",

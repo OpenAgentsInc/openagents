@@ -18,7 +18,7 @@ import {
 } from "@openagentsinc/agent"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
-const REPO_ROOT = path.resolve(__dirname, "../../..")
+const REPO_ROOT = path.resolve(__dirname, "../../../..")
 
 describe("Merkle + 256-bit SimHash workspace structural index & worktree seeding (#14258)", () => {
   it("enforces CWD confinement boundaries, respects hierarchical .gitignore + negations, and skips escaping symlinks", () => {

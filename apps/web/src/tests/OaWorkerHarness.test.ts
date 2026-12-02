@@ -11,7 +11,9 @@ import {
   ACK_NOTIFICATION_ACCEPTED_TEXT,
   ACK_NOTIFICATION_REFUSAL_TEXT,
   buildCompactBenchSummary,
+  buildCompactLocalCodingSystemPrompt,
   buildContextDeltaReminder,
+  buildHillclimbedCodingSystemPrompt,
   buildMemTraceReport,
   buildPostCompactWorkingSetSection,
   buildQueryKnowledgeRecall,
@@ -20,6 +22,8 @@ import {
   captureShellMutationSnapshot,
   checkBroadOrTccScan,
   checkEditIntegrity,
+  COMPACT_LOCAL_16K_SYSTEM_PROMPT_MAX_BYTES,
+  COMPACT_LOCAL_SYSTEM_PROMPT_MAX_BYTES,
   computePromptPrefixFingerprint,
   computeToolCallSig,
   computeToolPulseErrorSig,
@@ -52,6 +56,7 @@ import {
   OpenAgentsEngine,
   type OpenAgentsEngineEvent,
   planPostCompactRestore,
+  resolveAgentCapabilityProfile,
   resolveOpenCodeGlobalToolOutputDirs,
   resolveSessionTerminalsDir,
   resolveSessionTieredModelRoute,
@@ -4810,4 +4815,188 @@ describe("OpenAgentsEngine live @opencode/sdk/effect harness integration", () =>
       await new Promise<void>((resolve) => mockServer.close(() => resolve()))
     }
   }, 40_000)
+
+  it("resolves all 6 AgentCapabilityProfiles deterministically and keeps situational-routing & <no_reverts> prompts byte-stable across turns (#14265)", async () => {
+    // 1. cloud_frontier_standard (Gemini 4 Neon)
+    const pCloud = resolveAgentCapabilityProfile({
+      providerID: "openagents",
+      modelID: "google/gemini-4-neon",
+      contextTokens: 200_000,
+      agentRole: "build",
+      dynamicToolsEnabled: true,
+      diskToolSpill: true
+    })
+    expect(pCloud.profileId).toBe("cloud_frontier_standard")
+    expect(pCloud.staticToolAllowlist.has("edit")).toBe(true)
+    expect(pCloud.staticToolAllowlist.has("write")).toBe(true)
+    expect(pCloud.staticToolAllowlist.has("patch")).toBe(false)
+    expect(pCloud.enableDynamicTools).toBe(true)
+    expect(pCloud.spillBudget.exemptRead).toBe(true)
+    expect(pCloud.readOnlySpinSteps).toBe(24)
+    expect(pCloud.compactionMode).toBe("speculative")
+    expect(pCloud.includeNoRevertsPrompt).toBe(true)
+
+    // 2. cloud_patch_family (GPT-5 / Codex)
+    const pPatch = resolveAgentCapabilityProfile({
+      providerID: "openai",
+      modelID: "gpt-5.2-codex",
+      contextTokens: 200_000,
+      agentRole: "build",
+      dynamicToolsEnabled: true,
+      diskToolSpill: true
+    })
+    expect(pPatch.profileId).toBe("cloud_patch_family")
+    expect(pPatch.staticToolAllowlist.has("patch")).toBe(true)
+    expect(pPatch.staticToolAllowlist.has("edit")).toBe(false)
+    expect(pPatch.staticToolAllowlist.has("write")).toBe(false)
+    expect(pPatch.includeNoRevertsPrompt).toBe(false)
+
+    // 3. local_psionic_medium (32K-64K)
+    const pLocalMed = resolveAgentCapabilityProfile({
+      providerID: "psionic",
+      modelID: "inkling-2-mini",
+      contextTokens: 32_768,
+      agentRole: "build",
+      dynamicToolsEnabled: true,
+      diskToolSpill: true
+    })
+    expect(pLocalMed.profileId).toBe("local_psionic_medium")
+    expect(pLocalMed.enableDynamicTools).toBe(false)
+    expect(pLocalMed.systemPromptMaxBytes).toBe(COMPACT_LOCAL_SYSTEM_PROMPT_MAX_BYTES)
+    expect(pLocalMed.spillBudget.exemptRead).toBe(false)
+    expect(pLocalMed.readOnlySpinSteps).toBe(18)
+    expect(pLocalMed.compactionMode).toBe("sync_tight")
+
+    // 4. local_psionic_constrained (8K-16K)
+    const pLocalConstrained = resolveAgentCapabilityProfile({
+      providerID: "psionic",
+      modelID: "inkling-2-mini",
+      contextTokens: 16_384,
+      agentRole: "build",
+      dynamicToolsEnabled: true,
+      diskToolSpill: false
+    })
+    expect(pLocalConstrained.profileId).toBe("local_psionic_constrained")
+    expect(pLocalConstrained.enableDynamicTools).toBe(false)
+    expect(pLocalConstrained.systemPromptMaxBytes).toBe(COMPACT_LOCAL_16K_SYSTEM_PROMPT_MAX_BYTES)
+    expect(pLocalConstrained.readOnlySpinSteps).toBe(12)
+    expect(pLocalConstrained.compactionMode).toBe("sync_tight")
+
+    // 5. fast_subagent_scout (explore / past_chat)
+    const pScout = resolveAgentCapabilityProfile({
+      providerID: "openagents",
+      modelID: "google/gemini-3.8-flash",
+      contextTokens: 200_000,
+      agentRole: "explore",
+      dynamicToolsEnabled: true,
+      diskToolSpill: true
+    })
+    expect(pScout.profileId).toBe("fast_subagent_scout")
+    expect(pScout.staticToolAllowlist.has("read")).toBe(true)
+    expect(pScout.staticToolAllowlist.has("edit")).toBe(false)
+    expect(pScout.staticToolAllowlist.has("shell")).toBe(false)
+    expect(pScout.readOnlySpinSteps).toBe(0)
+    expect(pScout.compactionMode).toBe("single_pass")
+
+    // 6. coordinator_leader (coordinator)
+    const pCoord = resolveAgentCapabilityProfile({
+      providerID: "openagents",
+      modelID: "google/gemini-4-neon",
+      contextTokens: 200_000,
+      agentRole: "coordinator",
+      dynamicToolsEnabled: true,
+      diskToolSpill: true
+    })
+    expect(pCoord.profileId).toBe("coordinator_leader")
+    expect(pCoord.staticToolAllowlist.has("read")).toBe(true)
+    expect(pCoord.staticToolAllowlist.has("question")).toBe(true)
+    expect(pCoord.staticToolAllowlist.has("edit")).toBe(false)
+    expect(pCoord.staticToolAllowlist.has("shell")).toBe(false)
+    expect(pCoord.readOnlySpinSteps).toBe(0)
+    expect(pCoord.compactionMode).toBe("speculative")
+
+    // Verify prompt byte bounds & situational routing + <no_reverts> sections
+    const local16k = buildCompactLocalCodingSystemPrompt({ cwd: "/repo", contextTokens: 16_384 })
+    expect(Buffer.byteLength(local16k, "utf8")).toBeLessThan(1_400)
+    const local32k = buildCompactLocalCodingSystemPrompt({ cwd: "/repo", contextTokens: 32_768 })
+    expect(Buffer.byteLength(local32k, "utf8")).toBeLessThan(2_200)
+
+    const neonSys = buildHillclimbedCodingSystemPrompt({
+      cwd: "/repo",
+      situationalRoutingPrompt: true,
+      includeNoRevertsPrompt: true
+    })
+    expect(neonSys).toContain("# Situational Tool Routing")
+    expect(neonSys).toContain("openagents.workspace_map")
+    expect(neonSys).toContain("todowrite")
+    expect(neonSys).toContain("<no_reverts>")
+
+    const claudeSys = buildHillclimbedCodingSystemPrompt({
+      cwd: "/repo",
+      situationalRoutingPrompt: false,
+      includeNoRevertsPrompt: false
+    })
+    expect(claudeSys).not.toContain("# Situational Tool Routing")
+    expect(claudeSys).not.toContain("<no_reverts>")
+
+    // Multi-turn engine check: 0 prefix invalidations across turns with situational routing + <no_reverts>
+    const ws = makeTempDir("oa-cap-profile-ws-")
+    fs.writeFileSync(path.join(ws, "hello.ts"), "export const X = 1;\n", "utf8")
+    const systemSnapshots: Array<string> = []
+    let turn = 0
+    const mockServer = http.createServer((req, res) => {
+      const chunks: Array<Buffer> = []
+      req.on("data", (c: Buffer) => chunks.push(c))
+      req.on("end", () => {
+        const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>
+        const tools = Array.isArray(body["tools"]) ? body["tools"] : []
+        res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" })
+        const writeSse = (p: unknown) => res.write(`data: ${JSON.stringify(p)}\n\n`)
+        if (tools.length === 0) {
+          writeSse({ id: "cp-t", object: "chat.completion.chunk", choices: [{ index: 0, delta: { role: "assistant", content: "Cap" }, finish_reason: "stop" }] })
+          res.write("data: [DONE]\n\n")
+          res.end()
+          return
+        }
+        turn += 1
+        const msgs = (body["messages"] as Array<Record<string, unknown>>) ?? []
+        const sys = msgs
+          .filter((m) => m["role"] === "system")
+          .map((m) => String(m["content"] ?? ""))
+          .join("\n")
+        systemSnapshots.push(sys)
+        writeSse({
+          id: `cp-${turn}`,
+          object: "chat.completion.chunk",
+          choices: [{ index: 0, delta: { role: "assistant", content: `Reply ${turn}` }, finish_reason: "stop" }]
+        })
+        res.write("data: [DONE]\n\n")
+        res.end()
+      })
+    })
+    await new Promise<void>((resolve) => mockServer.listen(0, "127.0.0.1", () => resolve()))
+    const port = (mockServer.address() as AddressInfo).port
+    const engine = new OpenAgentsEngine({
+      cwd: ws,
+      apiOrigin: `http://127.0.0.1:${port}`,
+      databasePath: ":memory:",
+      configDir: path.join(ws, ".opencode-cp-cfg"),
+      requireAuth: false,
+      harness: { gitSnapshot: false, faithCheck: false }
+    })
+    try {
+      await engine.sendPrompt("Turn 1")
+      await engine.waitForIdle()
+      await engine.sendPrompt("Turn 2")
+      await engine.waitForIdle()
+      expect(systemSnapshots).toHaveLength(2)
+      expect(systemSnapshots[0]).toBe(systemSnapshots[1])
+      expect(systemSnapshots[0]).toContain("# Situational Tool Routing")
+      expect(systemSnapshots[0]).toContain("<no_reverts>")
+      expect(engine.getHarnessDiagnostics().prefixInvalidations).toBe(0)
+    } finally {
+      await engine.close()
+      await new Promise<void>((resolve) => mockServer.close(() => resolve()))
+    }
+  }, 30_000)
 })

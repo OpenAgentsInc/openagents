@@ -95,6 +95,8 @@ export interface OaWorkerHarnessConfig {
   readonly degenerateQuestionGuard: boolean
   /** Enforce Two-Step Smart Mode `<system-reminder>` escalation on non-allowlisted mutating external MCP calls before modal prompts (#14264, default: true). */
   readonly mcpTwoStepApproval: boolean
+  /** Inject explicit situational tool-routing thresholds and Gemini `<no_reverts>` discipline (#14265, default: true). */
+  readonly situationalRoutingPrompt: boolean
 }
 
 export type PromptPrefixInvalidationCause =
@@ -269,7 +271,9 @@ export const resolveOaWorkerHarnessConfig = (
         : {}),
     degenerateQuestionGuard:
       override?.degenerateQuestionGuard ?? envBool(env, "OA_DEGENERATE_QUESTION_GUARD", true),
-    mcpTwoStepApproval: override?.mcpTwoStepApproval ?? envBool(env, "OA_MCP_TWO_STEP_APPROVAL", true)
+    mcpTwoStepApproval: override?.mcpTwoStepApproval ?? envBool(env, "OA_MCP_TWO_STEP_APPROVAL", true),
+    situationalRoutingPrompt:
+      override?.situationalRoutingPrompt ?? envBool(env, "OA_SITUATIONAL_ROUTING_PROMPT", true)
   }
 }
 
@@ -283,6 +287,7 @@ export const DEFAULT_OPENAGENTS_FAST_MODEL_ID = "google/gemini-3.8-flash"
 export const NEON_MODEL_IDENTITY = "Gemini 4 Neon"
 export const PSIONIC_MODEL_IDENTITY = "Inkling 2 Mini (Local · Psionic)"
 export const COMPACT_LOCAL_SYSTEM_PROMPT_MAX_BYTES = 2200
+export const COMPACT_LOCAL_16K_SYSTEM_PROMPT_MAX_BYTES = 1400
 export const PSIONIC_OBS_MASK_PRESSURE_RATIO = 0.8
 export const PSIONIC_OBS_MASK_KEEP_RECENT = 6
 export const PSIONIC_OBS_MASK_COOLDOWN_TURNS = 10
@@ -575,6 +580,180 @@ export const resolveToolSpillBudget = (
   return { thresholdChars: 8_000, thresholdLines: 350, targetChars: 6_000, targetLines: 240 }
 }
 
+export type AgentCapabilityProfileId =
+  | "cloud_frontier_standard"
+  | "cloud_patch_family"
+  | "local_psionic_medium"
+  | "local_psionic_constrained"
+  | "fast_subagent_scout"
+  | "coordinator_leader"
+
+export interface ResolveAgentCapabilityProfileInput {
+  readonly providerID: string
+  readonly modelID: string
+  readonly contextTokens: number
+  readonly agentRole?: string | undefined
+  readonly dynamicToolsEnabled?: boolean | undefined
+  readonly diskToolSpill?: boolean | undefined
+}
+
+export interface AgentCapabilityProfile {
+  readonly profileId: AgentCapabilityProfileId
+  readonly staticToolAllowlist: ReadonlySet<string>
+  readonly enableDynamicTools: boolean
+  readonly systemPromptMaxBytes: number | null
+  readonly spillBudget: ToolSpillBudget & { readonly exemptRead: boolean }
+  readonly readOnlySpinSteps: number
+  readonly compactionMode: "speculative" | "sync_tight" | "single_pass"
+  readonly includeNoRevertsPrompt: boolean
+}
+
+export const resolveAgentCapabilityProfile = (
+  input: ResolveAgentCapabilityProfileInput
+): AgentCapabilityProfile => {
+  const provider = input.providerID.trim().toLowerCase()
+  const model = input.modelID.trim()
+  const modelLower = model.toLowerCase()
+  const role = (input.agentRole ?? "build").trim().toLowerCase()
+  const dynEnabled = input.dynamicToolsEnabled !== false
+  const diskSpill = input.diskToolSpill !== false
+  const ctxTokens = input.contextTokens > 0 ? input.contextTokens : DEFAULT_NEON_CONTEXT_TOKENS
+  const isGeminiFamily =
+    provider === "openagents" || modelLower.includes("gemini") || modelLower.includes("neon")
+
+  if (role === "coordinator") {
+    const baseSpill = resolveToolSpillBudget(provider, ctxTokens, diskSpill)
+    return {
+      profileId: "coordinator_leader",
+      staticToolAllowlist: new Set([
+        "read",
+        "glob",
+        "grep",
+        "question",
+        "ack_notification",
+        ...(dynEnabled ? ["get_dynamic_tools", "call_dynamic_tool"] : ["subagent", "todowrite"])
+      ]),
+      enableDynamicTools: dynEnabled,
+      systemPromptMaxBytes: null,
+      spillBudget: { ...baseSpill, exemptRead: provider !== "psionic" },
+      readOnlySpinSteps: 0,
+      compactionMode: "speculative",
+      includeNoRevertsPrompt: false
+    }
+  }
+
+  if (role === "explore" || role === "past_chat") {
+    const baseSpill = resolveToolSpillBudget(provider, ctxTokens, diskSpill)
+    return {
+      profileId: "fast_subagent_scout",
+      staticToolAllowlist: new Set([
+        "read",
+        "glob",
+        "grep",
+        ...(dynEnabled ? ["get_dynamic_tools", "call_dynamic_tool"] : [])
+      ]),
+      enableDynamicTools: dynEnabled,
+      systemPromptMaxBytes: 3_200,
+      spillBudget: { ...baseSpill, exemptRead: provider !== "psionic" },
+      readOnlySpinSteps: 0,
+      compactionMode: "single_pass",
+      includeNoRevertsPrompt: false
+    }
+  }
+
+  if (provider === "psionic") {
+    if (ctxTokens <= 16_384) {
+      const baseSpill = resolveToolSpillBudget("psionic", ctxTokens, false)
+      return {
+        profileId: "local_psionic_constrained",
+        staticToolAllowlist: new Set([
+          "read",
+          "edit",
+          "write",
+          "glob",
+          "grep",
+          "shell",
+          ...(ctxTokens > 8_192 ? ["question"] : [])
+        ]),
+        enableDynamicTools: false,
+        systemPromptMaxBytes: COMPACT_LOCAL_16K_SYSTEM_PROMPT_MAX_BYTES,
+        spillBudget: { ...baseSpill, exemptRead: false },
+        readOnlySpinSteps: 12,
+        compactionMode: "sync_tight",
+        includeNoRevertsPrompt: false
+      }
+    }
+    const baseSpill = resolveToolSpillBudget("psionic", ctxTokens, diskSpill)
+    return {
+      profileId: "local_psionic_medium",
+      staticToolAllowlist: new Set([
+        "read",
+        "edit",
+        "write",
+        "glob",
+        "grep",
+        "shell",
+        "question",
+        "memory_remember",
+        "memory_revise",
+        "memory_forget",
+        "memory_search"
+      ]),
+      enableDynamicTools: false,
+      systemPromptMaxBytes: COMPACT_LOCAL_SYSTEM_PROMPT_MAX_BYTES,
+      spillBudget: { ...baseSpill, exemptRead: false },
+      readOnlySpinSteps: 18,
+      compactionMode: ctxTokens > 32_768 ? "speculative" : "sync_tight",
+      includeNoRevertsPrompt: false
+    }
+  }
+
+  const baseSpill = resolveToolSpillBudget(provider, ctxTokens, diskSpill)
+  const spinSteps = ctxTokens <= 16_384 ? 12 : ctxTokens <= 65_536 ? 18 : 24
+  if (isPatchEditingModel(model)) {
+    return {
+      profileId: "cloud_patch_family",
+      staticToolAllowlist: new Set([
+        "patch",
+        "read",
+        "glob",
+        "grep",
+        "shell",
+        "question",
+        "ack_notification",
+        ...(dynEnabled ? ["get_dynamic_tools", "call_dynamic_tool"] : [])
+      ]),
+      enableDynamicTools: dynEnabled,
+      systemPromptMaxBytes: null,
+      spillBudget: { ...baseSpill, exemptRead: true },
+      readOnlySpinSteps: spinSteps,
+      compactionMode: "speculative",
+      includeNoRevertsPrompt: false
+    }
+  }
+
+  return {
+    profileId: "cloud_frontier_standard",
+    staticToolAllowlist: new Set([
+      "read",
+      "edit",
+      "write",
+      "glob",
+      "grep",
+      "shell",
+      "question",
+      "ack_notification",
+      ...(dynEnabled ? ["get_dynamic_tools", "call_dynamic_tool"] : [])
+    ]),
+    enableDynamicTools: dynEnabled,
+    systemPromptMaxBytes: null,
+    spillBudget: { ...baseSpill, exemptRead: true },
+    readOnlySpinSteps: spinSteps,
+    compactionMode: "speculative",
+    includeNoRevertsPrompt: isGeminiFamily
+  }
+}
+
 export const estimateTextTokens = (chars: number): number =>
   chars <= 0 ? 0 : Math.ceil(chars / 4)
 
@@ -807,21 +986,36 @@ export const buildCompactLocalCodingSystemPrompt = (
   const modelIdentity = opts.modelIdentity?.trim() || PSIONIC_MODEL_IDENTITY
   const rawCwd = opts.cwd?.trim() || "."
   const ctxTokens = opts.contextTokens ?? DEFAULT_PSIONIC_CONTEXT_TOKENS
-  const maxBytes = COMPACT_LOCAL_SYSTEM_PROMPT_MAX_BYTES - 1
+  const maxBytes =
+    ctxTokens <= 16_384
+      ? COMPACT_LOCAL_16K_SYSTEM_PROMPT_MAX_BYTES - 1
+      : COMPACT_LOCAL_SYSTEM_PROMPT_MAX_BYTES - 1
 
-  const staticPrefix = [
-    `You are OpenAgents, a local coding assistant powered by ${modelIdentity}.`,
-    "",
-    "How to work:",
-    "- For plain questions or conversation, answer directly without calling tools.",
-    "- Use `read`, `grep`, and `edit` tools instead of `shell` `sed`/`python3` scripts. Reserve `shell` for builds, tests, and git.",
-    "- Do not inspect more than ~8–10 slices before starting edits; keep changes scoped to the user's request.",
-    "- Read relevant lines with `read` before modifying any file. Use `edit` for minimal targeted diffs and `write` for new files; rely on recent tool output without re-reading unchanged ranges.",
-    "- After code changes, run the relevant test or verification command once via `shell` before claiming success.",
-    "- Stay inside the workspace directory below. Never run global filesystem searches (`find /`, `find ~`, `rg ~`, `mdfind`).",
-    "- Never run `git commit` or `git push` unless the user explicitly asks you to.",
-    "- Keep final replies concise and grounded strictly in observed tool output. Never guess paths, symbols, or command results."
-  ].join("\n")
+  const staticPrefix =
+    ctxTokens <= 16_384
+      ? [
+          `You are OpenAgents, a local coding assistant powered by ${modelIdentity}.`,
+          "",
+          "How to work:",
+          "- Answer plain questions directly without tools.",
+          "- Use `read`, `grep`, and `edit` instead of `shell` `sed`/`python3` edits; use `shell` for builds, tests, and git.",
+          "- Read target lines before `edit` (`<= 8` slices before editing); use `write` for new files and do not re-read unchanged ranges.",
+          "- Run targeted verification once via `shell` after edits; stay inside the workspace (no `find /`, `find ~`, `rg ~`, `mdfind`).",
+          "- Never run `git commit` or `git push` unless explicitly asked. Ground replies strictly in observed tool output."
+        ].join("\n")
+      : [
+          `You are OpenAgents, a local coding assistant powered by ${modelIdentity}.`,
+          "",
+          "How to work:",
+          "- For plain questions or conversation, answer directly without calling tools.",
+          "- Use `read`, `grep`, and `edit` tools instead of `shell` `sed`/`python3` scripts. Reserve `shell` for builds, tests, and git.",
+          "- Do not inspect more than ~8–10 slices before starting edits; keep changes scoped to the user's request.",
+          "- Read relevant lines with `read` before modifying any file. Use `edit` for minimal targeted diffs and `write` for new files; rely on recent tool output without re-reading unchanged ranges.",
+          "- After code changes, run the relevant test or verification command once via `shell` before claiming success.",
+          "- Stay inside the workspace directory below. Never run global filesystem searches (`find /`, `find ~`, `rg ~`, `mdfind`).",
+          "- Never run `git commit` or `git push` unless the user explicitly asks you to.",
+          "- Keep final replies concise and grounded strictly in observed tool output. Never guess paths, symbols, or command results."
+        ].join("\n")
 
   const envHeader = `Environment:\n- Platform: ${platform}\n- Workspace: `
   const coreFixedBytes =
@@ -979,6 +1173,9 @@ export const buildHillclimbedCodingSystemPrompt = (opts: {
   readonly memoryToolsEnabled?: boolean | undefined
   readonly ackNotificationEnabled?: boolean | undefined
   readonly toolEfficiencyPrompt?: boolean | undefined
+  readonly situationalRoutingPrompt?: boolean | undefined
+  readonly includeNoRevertsPrompt?: boolean | undefined
+  readonly usePatchTool?: boolean | undefined
   readonly dynamicCatalogSection?: string | undefined
   readonly cloudSandbox?: boolean | undefined
   readonly multiRepoSection?: string | undefined
@@ -1018,7 +1215,11 @@ export const buildHillclimbedCodingSystemPrompt = (opts: {
       "# Working Efficiently & Using Tools",
       "- Go straight to the point. Try the simplest direct implementation first without going in circles — avoid speculative abstractions, unrelated refactors, or extra configurability.",
       "- Maximize parallel tool calls: emit ALL independent read, grep, glob, or edit calls together in a single response instead of one call per turn.",
-      "- Prefer dedicated tools over shell: `read` (not cat/head/tail/sed), `edit` (not sed/awk), `write` (not heredoc), `glob` (not find/ls), `grep` (not rg/grep). Reserve `shell` for builds, tests, git, and scripts.",
+      ...(opts.situationalRoutingPrompt === false
+        ? [
+            "- Prefer dedicated tools over shell: `read` (not cat/head/tail/sed), `edit` (not sed/awk), `write` (not heredoc), `glob` (not find/ls), `grep` (not rg/grep). Reserve `shell` for builds, tests, git, and scripts."
+          ]
+        : []),
       "- Keep exploration tightly bounded: read only the target file(s) and direct callers/tests needed for the task (typically 2-4 turns). Do not read peripheral docs or unrelated modules once you know enough to write your first working change.",
       "- Derive root causes and general invariants thoroughly before patching: fix the underlying invariant across all coupled files, sequential/concurrent transitions, and edge cases — never just a single repro symptom.",
       "- Think concisely and iterate from real execution: apply your concrete edits early and run targeted build/test checks right after editing so real execution exposes edge cases quickly.",
@@ -1056,6 +1257,23 @@ export const buildHillclimbedCodingSystemPrompt = (opts: {
             "- Read once, read enough: read a whole small file or one contiguous range covering what you need rather than many small slices. Do not re-read a file solely to confirm an `edit` or `write`; the tool output already confirms it.",
             "- Group edits before testing: combine related changes to a file into one `edit`, finish coupled edits across files, and run build/lint/test once via `shell` (`&&` chaining) after the batch rather than after every individual file edit."
           ].join("\n")
+        ]
+      : []),
+    ...(opts.situationalRoutingPrompt !== false
+      ? [
+          [
+            "# Situational Tool Routing",
+            "- Discovery: use parallel `glob`/`grep`/`read` for `1-4` known targets; `openagents.workspace_map` once on cold unfamiliar monorepos lacking `AGENTS.md`; `openagents.subagent` (`explore`) only across `>= 5` subsystems; `openagents.search_conversations` then `read` (`offset`/`limit`) for prior chats.",
+            opts.usePatchTool
+              ? "- Edits: use `patch` after `read`; reserve `shell` for builds/tests/`git`/math or `>= 15`-file mechanical codemods verified via `git diff --stat` + typecheck (never `sed -i`/`awk`/heredocs for routine edits)."
+              : "- Edits: use `edit` (after `read`) or `write` for new files; reserve `shell` for builds/tests/`git`/math or `>= 15`-file mechanical codemods verified via `git diff --stat` + typecheck (never `sed -i`/`awk`/heredocs for routine edits).",
+            "- Async & checklists: never `sleep`-poll background jobs; call `todowrite` only on `>= 4`-deliverable projects or `/goal` runs."
+          ].join("\n")
+        ]
+      : []),
+    ...(opts.includeNoRevertsPrompt
+      ? [
+          "<no_reverts>\nNever revert or undo existing uncommitted user changes or undone hunks unless explicitly requested; treat topic shifts as additive tasks.\n</no_reverts>"
         ]
       : [])
   ]

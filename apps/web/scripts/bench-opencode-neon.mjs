@@ -27,7 +27,7 @@ import { computeModelCostWeight, OpenAgentsEngine } from "@openagentsinc/agent"
 import { decodeInferenceRequestBodyStream } from "@openagentsinc/shared/inference-compression.ts"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
-const REPO_ROOT = path.resolve(__dirname, "..", "..")
+const REPO_ROOT = path.resolve(__dirname, "..", "..", "..")
 const PROBES_ROOT = path.join(REPO_ROOT, "evals", "paper-lab", "probes")
 
 /**
@@ -122,6 +122,11 @@ export const ABLATION_ARM_CONFIGS = {
   no_tiered_routing: {
     description: "EXP minus experimental.model.resolve tiered title & read-only subagent routing (#14263 off)",
     harness: { enabled: true, tieredModelRouting: false },
+    engine: { enableRequestCompression: true, preserveThoughtSignatures: true }
+  },
+  no_situational_routing: {
+    description: "EXP minus # Situational Tool Routing & <no_reverts> prompt contract (#14265 off)",
+    harness: { enabled: true, situationalRoutingPrompt: false },
     engine: { enableRequestCompression: true, preserveThoughtSignatures: true }
   }
 }
