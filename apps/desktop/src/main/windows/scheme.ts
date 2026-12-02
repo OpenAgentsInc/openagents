@@ -8,6 +8,7 @@ import {
   isTrustedAppUrl
 } from "@openagentsinc/shared/electron-bridge.ts"
 import { app, protocol, type BrowserWindow } from "electron"
+import { ARTIFACT_PROTOCOL, MCP_APP_PROTOCOL } from "../../shared/ipc.ts"
 
 export const RENDERER_PROTOCOL = DESKTOP_RENDERER_PROTOCOL
 export const RENDERER_HOST = DESKTOP_RENDERER_HOST
@@ -145,7 +146,8 @@ export function isTrustedIpcSender(event: IpcSenderEventLike | null | undefined)
 }
 
 /**
- * Registers `openagents://` as a privileged standard/secure scheme before `app.whenReady()`.
+ * Registers `openagents://` as the privileged main renderer scheme alongside isolated,
+ * unprivileged-IPC `oa-artifact://` and `oa-mcp-app://` sandboxed frame schemes before `app.whenReady()`.
  */
 export function registerRendererScheme(): void {
   protocol.registerSchemesAsPrivileged([
@@ -158,6 +160,26 @@ export function registerRendererScheme(): void {
         corsEnabled: true,
         stream: true,
         codeCache: true
+      }
+    },
+    {
+      scheme: ARTIFACT_PROTOCOL,
+      privileges: {
+        secure: true,
+        standard: true,
+        supportFetchAPI: false,
+        corsEnabled: false,
+        stream: false
+      }
+    },
+    {
+      scheme: MCP_APP_PROTOCOL,
+      privileges: {
+        secure: true,
+        standard: true,
+        supportFetchAPI: false,
+        corsEnabled: false,
+        stream: false
       }
     }
   ])

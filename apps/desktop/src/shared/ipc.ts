@@ -1,4 +1,14 @@
-// Firm reason: 6 (Electron IPC channel definitions shared across main, preload, and renderer).
+// Firm reason: 6 (Electron IPC channel definitions & Effect Schema boundary validators shared across main, preload, and renderer).
+import { Schema } from "effect"
+
+export const ARTIFACT_PROTOCOL = "oa-artifact" as const
+export const ARTIFACT_HOST = "preview" as const
+export const MCP_APP_PROTOCOL = "oa-mcp-app" as const
+export const MCP_APP_HOST = "panel" as const
+
+/** Hard `256 KiB` ceiling for string-only `oa-mcp-app://` `postMessage` frames (#14271). */
+export const MAX_MCP_APP_POSTMESSAGE_BYTES = 256 * 1024
+
 export const OA_IPC = {
   MESSAGE: "oa:desktop:message",
   EVENT: "oa:desktop:event",
@@ -247,4 +257,156 @@ export interface FireworksEndpointStatus {
 export interface DesktopLocalModelIdeEvent {
   readonly kind: "local_model"
   readonly snapshot: LocalModelSnapshot
+}
+
+// ── Schema-Typed Electron IPC & Untrusted MCP Bridge Validators (#14271) ──
+
+export const DesktopIdeInvokeRequestSchema = Schema.Struct({
+  method: Schema.String,
+  params: Schema.optional(Schema.Record(Schema.String, Schema.Unknown))
+})
+
+export const TrafficLightPositionSchema = Schema.Struct({
+  x: Schema.Finite,
+  y: Schema.Finite
+})
+
+export const ThemeChangeReportSchema = Schema.Struct({
+  id: Schema.String,
+  isDark: Schema.Boolean,
+  backgroundColor: Schema.String,
+  symbolColor: Schema.String
+})
+
+export const DockBadgeTextSchema = Schema.String
+
+export const SetFullScreenSchema = Schema.Boolean
+
+export const RevealInFileManagerSchema = Schema.String
+
+export const validateIdeInvokePayload = (
+  raw: unknown
+):
+  | { readonly ok: true; readonly value: DesktopIdeInvokeRequest }
+  | { readonly ok: false; readonly error: string } => {
+  try {
+    const decoded = Schema.decodeUnknownSync(DesktopIdeInvokeRequestSchema)(raw)
+    if (decoded.method.trim().length === 0 || decoded.method.length > 128) {
+      return { ok: false, error: "Invalid IDE invoke method length." }
+    }
+    return {
+      ok: true,
+      value: {
+        method: decoded.method.trim(),
+        ...(decoded.params !== undefined ? { params: decoded.params } : {})
+      }
+    }
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "Invalid DesktopIdeInvokeRequest payload."
+    }
+  }
+}
+
+export const validateTrafficLightPositionPayload = (
+  raw: unknown
+): { readonly x: number; readonly y: number } | null => {
+  try {
+    const pos = Schema.decodeUnknownSync(TrafficLightPositionSchema)(raw)
+    return { x: Math.round(pos.x), y: Math.round(pos.y) }
+  } catch {
+    return null
+  }
+}
+
+export const validateThemeChangePayload = (
+  raw: unknown
+): {
+  readonly id: string
+  readonly isDark: boolean
+  readonly backgroundColor: string
+  readonly symbolColor: string
+} | null => {
+  try {
+    const parsed = Schema.decodeUnknownSync(ThemeChangeReportSchema)(raw)
+    const id = parsed.id.trim()
+    const bg = parsed.backgroundColor.trim()
+    const sym = parsed.symbolColor.trim()
+    if (!id || !/^#[0-9a-f]{6}$/i.test(bg) || !/^#[0-9a-f]{6}$/i.test(sym)) {
+      return null
+    }
+    return {
+      id,
+      isDark: parsed.isDark,
+      backgroundColor: bg,
+      symbolColor: sym
+    }
+  } catch {
+    return null
+  }
+}
+
+export const McpAppJsonRpcEnvelopeSchema = Schema.Struct({
+  jsonrpc: Schema.Literal("2.0"),
+  id: Schema.optional(Schema.Union([Schema.String, Schema.Finite])),
+  method: Schema.String,
+  params: Schema.optional(Schema.Record(Schema.String, Schema.Unknown))
+})
+export type McpAppJsonRpcEnvelope = typeof McpAppJsonRpcEnvelopeSchema.Type
+
+export type McpAppPostMessageValidation =
+  | {
+      readonly ok: true
+      readonly byteLength: number
+      readonly envelope: McpAppJsonRpcEnvelope
+    }
+  | {
+      readonly ok: false
+      readonly reason:
+        | "non_string_payload"
+        | "empty_payload"
+        | "payload_exceeds_256kib"
+        | "invalid_json"
+        | "schema_validation_failed"
+      readonly byteLength: number
+    }
+
+const utf8ByteLength = (text: string): number =>
+  typeof Buffer !== "undefined"
+    ? Buffer.byteLength(text, "utf8")
+    : new TextEncoder().encode(text).byteLength
+
+/**
+ * Validates untrusted `oa-mcp-app://` `postMessage` frames (#14271):
+ * - Drops any non-string structured-clone payload (`Object`, `Blob`, `ArrayBuffer`, `MessagePort`).
+ * - Enforces a hard `<= 256 KiB` UTF-8 byte ceiling.
+ * - Validates the parsed JSON-RPC 2.0 envelope through Effect `Schema`.
+ */
+export const validateMcpAppPostMessage = (raw: unknown): McpAppPostMessageValidation => {
+  if (typeof raw !== "string") {
+    return { ok: false, reason: "non_string_payload", byteLength: 0 }
+  }
+  const byteLength = utf8ByteLength(raw)
+  if (byteLength === 0 || raw.trim().length === 0) {
+    return { ok: false, reason: "empty_payload", byteLength }
+  }
+  if (byteLength > MAX_MCP_APP_POSTMESSAGE_BYTES) {
+    return { ok: false, reason: "payload_exceeds_256kib", byteLength }
+  }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return { ok: false, reason: "invalid_json", byteLength }
+  }
+  try {
+    const envelope = Schema.decodeUnknownSync(McpAppJsonRpcEnvelopeSchema)(parsed)
+    if (envelope.method.trim().length === 0 || envelope.method.length > 128) {
+      return { ok: false, reason: "schema_validation_failed", byteLength }
+    }
+    return { ok: true, byteLength, envelope }
+  } catch {
+    return { ok: false, reason: "schema_validation_failed", byteLength }
+  }
 }

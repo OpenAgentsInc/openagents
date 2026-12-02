@@ -524,6 +524,94 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
             voiceE2E = { buttonFound: false, connected: false, replyText: null, ttfaText: null, errText: "voice button not visible" };
           }
         }
+        let isolationE2E = null;
+        if (${JSON.stringify(process.env["OA_SMOKE_ISOLATION"] === "1")} && window.electron?.invokeIde) {
+          localStorage.setItem("oa_smoke_parent_secret", "TOP_SECRET_RENDERER_TOKEN");
+          const created = await window.electron.invokeIde("artifactCreateOrUpdate", {
+            id: "sec-probe",
+            title: "Security Probe",
+            kind: "html",
+            rawSource: \`<!DOCTYPE html><html><body><div id="art-ok">hello</div><script>
+              (async () => {
+                let parentDomBlocked = false;
+                try { void window.parent.document.cookie; } catch (_) { parentDomBlocked = true; }
+                let storageBlocked = false;
+                try { void window.localStorage.getItem("oa_smoke_parent_secret"); } catch (_) { storageBlocked = true; }
+                let networkBlocked = false;
+                try { await fetch("https://example.com"); } catch (_) { networkBlocked = true; }
+                window.parent.postMessage(JSON.stringify({
+                  probe: "oa_artifact",
+                  hasElectron: typeof window.electron !== "undefined",
+                  hasOpenAgentsDesktop: typeof window.OpenAgentsDesktop !== "undefined",
+                  parentDomBlocked,
+                  storageBlocked,
+                  networkBlocked
+                }), "*");
+              })();
+            </script></body></html>\`
+          });
+          const artifactReport = await new Promise((resolve) => {
+            const timer = setTimeout(() => resolve({ timeout: true }), 4000);
+            const onMsg = (ev) => {
+              if (typeof ev.data !== "string") return;
+              try {
+                const parsed = JSON.parse(ev.data);
+                if (parsed && parsed.probe === "oa_artifact") {
+                  clearTimeout(timer);
+                  window.removeEventListener("message", onMsg);
+                  resolve(parsed);
+                }
+              } catch (_) {}
+            };
+            window.addEventListener("message", onMsg);
+            const f = document.createElement("iframe");
+            f.setAttribute("sandbox", "allow-scripts");
+            f.src = created.previewUrl;
+            f.style.display = "none";
+            document.body.appendChild(f);
+          });
+
+          const mcpPanel = await window.electron.invokeIde("mcpPanelRegister", {
+            namespace: "github",
+            panelId: "pr-card",
+            title: "PR Card",
+            htmlBody: \`<script>
+              const droppedObj = window.oaMcpBridge.send({ bad: 1 });
+              const droppedHuge = window.oaMcpBridge.send("x".repeat(300000));
+              const sentValid = window.oaMcpBridge.send(JSON.stringify({
+                jsonrpc: "2.0",
+                id: 7,
+                method: "mcp.probe",
+                params: { hasProcess: typeof window.process !== "undefined", hasRequire: typeof window.require !== "undefined", hasElectron: typeof window.electron !== "undefined", droppedObj, droppedHuge }
+              }));
+            </script>\`
+          });
+          const mcpReport = await new Promise((resolve) => {
+            const timer = setTimeout(() => resolve({ timeout: true }), 4000);
+            let iframeEl = null;
+            const onMsg = async (ev) => {
+              if (iframeEl && ev.source !== iframeEl.contentWindow) return;
+              const check = await window.electron.invokeIde("mcpPanelValidatePostMessage", {
+                origin: ev.origin,
+                verifiedFrameSource: true,
+                payload: ev.data
+              });
+              if (check && check.ok) {
+                clearTimeout(timer);
+                window.removeEventListener("message", onMsg);
+                resolve(check.verdict);
+              }
+            };
+            window.addEventListener("message", onMsg);
+            iframeEl = document.createElement("iframe");
+            iframeEl.setAttribute("sandbox", "allow-scripts");
+            iframeEl.src = mcpPanel.frameUrl;
+            iframeEl.style.display = "none";
+            document.body.appendChild(iframeEl);
+          });
+          localStorage.removeItem("oa_smoke_parent_secret");
+          isolationE2E = { artifactReport, mcpReport };
+        }
         const appChildren = document.getElementById("app")?.children.length ?? 0;
         const models = Array.isArray(ideState?.models) ? ideState.models : [];
         const localModel = ideState?.localModel ?? null;
@@ -552,6 +640,7 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
           fireworksE2E,
           ergoLocalInModels: models.some((m) => m && m.id === ${JSON.stringify(ERGO_LOCAL_MODEL_OPTION_ID)}),
           ergoLocalE2E,
+          isolationE2E,
           modelCount: models.length,
           localModelPresent: Boolean(localModel && localModel.hardware && Array.isArray(localModel.variants)),
           localModelInModels: models.some((m) => m && m.id === ${JSON.stringify(LOCAL_MODEL_OPTION_ID)}),
@@ -584,6 +673,7 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
       readonly fireworksE2E: Record<string, unknown> | null
       readonly ergoLocalInModels: boolean
       readonly ergoLocalE2E: Record<string, unknown> | null
+      readonly isolationE2E: Record<string, unknown> | null
       readonly modelCount: number
       readonly localModelPresent: boolean
       readonly localModelInModels: boolean
@@ -628,6 +718,30 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
           !ergoTurn2["err"]
       )
 
+    const isolationSmokeRequired = process.env["OA_SMOKE_ISOLATION"] === "1"
+    const artRep = (domCheck.isolationE2E?.["artifactReport"] as Record<string, unknown> | undefined) ?? null
+    const mcpRep = (domCheck.isolationE2E?.["mcpReport"] as Record<string, unknown> | undefined) ?? null
+    const mcpEnvelope = (mcpRep?.["envelope"] as Record<string, unknown> | undefined) ?? null
+    const mcpParams = (mcpEnvelope?.["params"] as Record<string, unknown> | undefined) ?? null
+    const isolationSmokeOk =
+      !isolationSmokeRequired ||
+      Boolean(
+        artRep &&
+          artRep["hasElectron"] === false &&
+          artRep["hasOpenAgentsDesktop"] === false &&
+          artRep["parentDomBlocked"] === true &&
+          artRep["storageBlocked"] === true &&
+          artRep["networkBlocked"] === true &&
+          mcpRep &&
+          mcpRep["ok"] === true &&
+          mcpParams &&
+          mcpParams["hasProcess"] === false &&
+          mcpParams["hasRequire"] === false &&
+          mcpParams["hasElectron"] === false &&
+          mcpParams["droppedObj"] === false &&
+          mcpParams["droppedHuge"] === false
+      )
+
     const ok =
       domCheck.hostAttr === "electron" &&
       domCheck.hasBridge &&
@@ -645,6 +759,7 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
       domCheck.fireworksModelInModels &&
       psionicSmoke.ok &&
       ergoSmokeOk &&
+      isolationSmokeOk &&
       clientReady
 
     console.log(
@@ -678,6 +793,7 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
         fireworksE2E: domCheck.fireworksE2E,
         ergoLocalInModels: domCheck.ergoLocalInModels,
         ergoLocalE2E: domCheck.ergoLocalE2E,
+        isolationE2E: domCheck.isolationE2E,
         modelCount: domCheck.modelCount,
         localModelPresent: domCheck.localModelPresent,
         localModelInModels: domCheck.localModelInModels,

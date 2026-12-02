@@ -1,5 +1,4 @@
-// Firm reason: 6 (Multi-tab interactive workspace shell terminal manager modeled on OpenCode gui-plugins/src/terminal).
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
+// Firm reason: 6 (Multi-tab interactive workspace shell terminal manager backed by crash-isolated pty-host process #14271).
 import path from "node:path"
 import {
   removeTerminalMirror,
@@ -7,6 +6,7 @@ import {
   writeTerminalMirror
 } from "@openagentsinc/agent/sessionArtifacts.ts"
 import { getUserShell, resolveLoginShellEnv } from "../shell-env.ts"
+import { PtyHostSupervisor } from "./ptyHostProcess.ts"
 
 const MAX_SCROLLBACK_CHARS = 120_000
 const MAX_TABS = 8
@@ -44,7 +44,8 @@ interface InternalTab {
   name: string
   cwd: string
   shell: string
-  proc: ChildProcessWithoutNullStreams | null
+  running: boolean
+  pid: number | null
   scrollback: string
   lastCommand: string
   startedAt: string
@@ -75,6 +76,7 @@ export class DesktopTerminalManager {
   private defaultCwd: string
   private readonly callbacks: DesktopTerminalCallbacks
   private readonly mirrorOptions?: DesktopTerminalMirrorOptions | undefined
+  private readonly ptyHost: PtyHostSupervisor
 
   constructor(
     initialCwd: string,
@@ -84,6 +86,57 @@ export class DesktopTerminalManager {
     this.defaultCwd = initialCwd
     this.callbacks = callbacks
     this.mirrorOptions = mirrorOptions
+    this.ptyHost = new PtyHostSupervisor({
+      onData: (tabId, chunk) => {
+        const tab = this.tabs.get(tabId)
+        if (tab) this.pushOutput(tab, chunk)
+      },
+      onExit: (tabId, code) => {
+        const tab = this.tabs.get(tabId)
+        if (!tab) return
+        tab.running = false
+        tab.pid = null
+        tab.exitCode = code
+        this.syncTabMirror(tab)
+        this.callbacks.onStatus({
+          tabId: tab.id,
+          name: tab.name,
+          running: false,
+          cwd: tab.cwd,
+          shell: tab.shell,
+          exitCode: code
+        })
+      },
+      onHostCrash: () => {
+        for (const tab of this.tabs.values()) {
+          if (!tab.running) continue
+          tab.running = false
+          tab.pid = null
+          tab.exitCode = -1
+          this.syncTabMirror(tab)
+          this.callbacks.onStatus({
+            tabId: tab.id,
+            name: tab.name,
+            running: false,
+            cwd: tab.cwd,
+            shell: tab.shell,
+            exitCode: -1
+          })
+        }
+      }
+    })
+  }
+
+  getPtyHostPid(): number | null {
+    return this.ptyHost.getHostPid()
+  }
+
+  getPtyHostCrashCount(): number {
+    return this.ptyHost.getCrashCount()
+  }
+
+  async pingPtyHost(): Promise<{ readonly pong: boolean; readonly pid: number }> {
+    return await this.ptyHost.ping()
   }
 
   private resolveMirrorSessionId(explicitSessionId?: string): string {
@@ -98,9 +151,9 @@ export class DesktopTerminalManager {
       writeTerminalMirror({
         sessionId: this.resolveMirrorSessionId(explicitSessionId),
         shellId: tab.id,
-        pid: tab.proc?.pid ?? null,
+        pid: tab.pid,
         cwd: tab.cwd,
-        active: this.isTabRunning(tab),
+        active: tab.running,
         lastCommand: tab.lastCommand,
         lastExitCode: tab.exitCode,
         startedAt: tab.startedAt,
@@ -129,19 +182,15 @@ export class DesktopTerminalManager {
     return null
   }
 
-  private isTabRunning(tab: InternalTab): boolean {
-    return tab.proc !== null && tab.proc.exitCode === null && tab.proc.signalCode === null
-  }
-
   private snapshotTab(tab: InternalTab): TerminalTabSnapshot {
     return {
       id: tab.id,
       name: tab.name,
-      running: this.isTabRunning(tab),
+      running: tab.running,
       cwd: tab.cwd,
       shell: tab.shell,
       scrollback: tab.scrollback,
-      pid: tab.proc?.pid ?? null,
+      pid: tab.pid,
       lastCommand: tab.lastCommand,
       startedAt: tab.startedAt,
       exitCode: tab.exitCode
@@ -162,7 +211,7 @@ export class DesktopTerminalManager {
 
   isRunning(tabId?: string): boolean {
     const tab = this.resolveTab(tabId)
-    return tab ? this.isTabRunning(tab) : false
+    return tab ? tab.running : false
   }
 
   getStatus(tabId?: string): { readonly tabId: string; readonly name: string; readonly running: boolean; readonly cwd: string; readonly shell: string } {
@@ -173,7 +222,7 @@ export class DesktopTerminalManager {
     return {
       tabId: tab.id,
       name: tab.name,
-      running: this.isTabRunning(tab),
+      running: tab.running,
       cwd: tab.cwd,
       shell: tab.shell
     }
@@ -220,7 +269,8 @@ export class DesktopTerminalManager {
       name: name?.trim() || `Terminal ${num}`,
       cwd: cwd ?? this.defaultCwd,
       shell: getUserShell(),
-      proc: null,
+      running: false,
+      pid: null,
       scrollback: "",
       lastCommand: "",
       startedAt: new Date().toISOString(),
@@ -240,7 +290,7 @@ export class DesktopTerminalManager {
     this.callbacks.onStatus({
       tabId: tab.id,
       name: tab.name,
-      running: this.isTabRunning(tab),
+      running: tab.running,
       cwd: tab.cwd,
       shell: tab.shell,
       exitCode: tab.exitCode
@@ -251,7 +301,9 @@ export class DesktopTerminalManager {
   closeTab(tabId: string): boolean {
     const tab = this.tabs.get(tabId)
     if (!tab) return false
-    this.killTabProc(tab)
+    tab.running = false
+    tab.pid = null
+    void this.ptyHost.killSession(tabId)
     removeTerminalMirror(
       this.resolveMirrorSessionId(),
       tabId,
@@ -265,21 +317,8 @@ export class DesktopTerminalManager {
     return true
   }
 
-  private killTabProc(tab: InternalTab): void {
-    const child = tab.proc
-    tab.proc = null
-    if (!child) return
-    try {
-      if (child.exitCode === null && child.signalCode === null) {
-        child.kill("SIGTERM")
-      }
-    } catch {
-      // ignore
-    }
-  }
-
   private async spawnInTab(tab: InternalTab): Promise<void> {
-    if (this.isTabRunning(tab)) return
+    if (tab.running) return
     const env = await resolveLoginShellEnv()
     const shell = getUserShell()
     tab.shell = shell
@@ -304,13 +343,15 @@ export class DesktopTerminalManager {
       args = base === "zsh" || base === "bash" || base === "sh" ? ["-s"] : []
     }
 
-    const child = spawn(command, args, {
+    const spawned = await this.ptyHost.spawnSession({
+      tabId: tab.id,
+      command,
+      args,
       cwd: tab.cwd,
-      env: termEnv,
-      stdio: ["pipe", "pipe", "pipe"],
-      windowsHide: true
+      env: termEnv
     })
-    tab.proc = child
+    tab.running = true
+    tab.pid = spawned.pid
     tab.startedAt = new Date().toISOString()
     this.syncTabMirror(tab)
     this.callbacks.onStatus({
@@ -320,57 +361,29 @@ export class DesktopTerminalManager {
       cwd: tab.cwd,
       shell: tab.shell
     })
-
-    child.stdout.on("data", (buf: Buffer) => this.pushOutput(tab, buf.toString("utf8")))
-    child.stderr.on("data", (buf: Buffer) => this.pushOutput(tab, buf.toString("utf8")))
-
-    child.on("close", (code) => {
-      if (tab.proc === child) {
-        tab.proc = null
-      }
-      tab.exitCode = code
-      this.syncTabMirror(tab)
-      this.callbacks.onStatus({
-        tabId: tab.id,
-        name: tab.name,
-        running: false,
-        cwd: tab.cwd,
-        shell: tab.shell,
-        exitCode: code
-      })
-    })
-
-    child.on("error", (err) => {
-      this.pushOutput(tab, `\n[terminal error: ${err.message}]\n`)
-      if (tab.proc === child) {
-        tab.proc = null
-      }
-      tab.exitCode = 1
-      this.syncTabMirror(tab)
-      this.callbacks.onStatus({
-        tabId: tab.id,
-        name: tab.name,
-        running: false,
-        cwd: tab.cwd,
-        shell: tab.shell,
-        exitCode: 1
-      })
-    })
   }
 
   async ensureStarted(cwd?: string, tabId?: string): Promise<TerminalTabSnapshot> {
     if (cwd) this.defaultCwd = cwd
-    let tab = this.resolveTab(tabId)
+    const tab = this.resolveTab(tabId)
     if (!tab) {
       return this.createTab(cwd ?? this.defaultCwd)
     }
     if (cwd && cwd !== tab.cwd) {
       tab.cwd = cwd
-      this.killTabProc(tab)
+      tab.running = false
+      tab.pid = null
+      await this.ptyHost.killSession(tab.id)
     }
     this.activeTabId = tab.id
     await this.spawnInTab(tab)
     return this.snapshotTab(tab)
+  }
+
+  async resize(cols: number, rows: number, tabId?: string): Promise<void> {
+    const tab = this.resolveTab(tabId)
+    if (!tab || !tab.running) return
+    await this.ptyHost.resize(tab.id, cols, rows)
   }
 
   async write(input: string, tabId?: string): Promise<void> {
@@ -380,48 +393,35 @@ export class DesktopTerminalManager {
       tab = this.resolveTab()
     }
     if (!tab) return
-    if (!this.isTabRunning(tab)) {
+    if (!tab.running) {
       await this.spawnInTab(tab)
     }
-    if (tab.proc && !tab.proc.stdin.destroyed) {
-      const trimmed = input.replace(/\r?\n$/, "")
-      if (trimmed.length > 0) {
-        tab.lastCommand = trimmed
-        this.pushOutput(tab, `$ ${trimmed}\n`)
-      }
-      const shellBase = path.basename(tab.shell).toLowerCase()
-      const isPosixShell = shellBase === "zsh" || shellBase === "bash" || shellBase === "sh"
-      const canProbeExit =
-        process.platform !== "win32" &&
-        isPosixShell &&
-        /\r?\n$/.test(input) &&
-        trimmed.length > 0 &&
-        !trimmed.includes("\n") &&
-        !/[\\'"]$/.test(trimmed) &&
-        !/<<|^\s*exit\b/.test(trimmed)
-      if (canProbeExit) {
-        tab.proc.stdin.write(
-          `${trimmed}\n__oa_rc=$?; printf '\\033]777;oa_rc=%d;cwd=%s\\007' "$__oa_rc" "$PWD"; (exit "$__oa_rc")\n`
-        )
-      } else {
-        tab.proc.stdin.write(input)
-      }
+    const trimmed = input.replace(/\r?\n$/, "")
+    if (trimmed.length > 0) {
+      tab.lastCommand = trimmed
+      this.pushOutput(tab, `$ ${trimmed}\n`)
     }
+    const shellBase = path.basename(tab.shell).toLowerCase()
+    const isPosixShell = shellBase === "zsh" || shellBase === "bash" || shellBase === "sh"
+    const canProbeExit =
+      process.platform !== "win32" &&
+      isPosixShell &&
+      /\r?\n$/.test(input) &&
+      trimmed.length > 0 &&
+      !trimmed.includes("\n") &&
+      !/[\\'"]$/.test(trimmed) &&
+      !/<<|^\s*exit\b/.test(trimmed)
+    const wireInput = canProbeExit
+      ? `${trimmed}\n__oa_rc=$?; printf '\\033]777;oa_rc=%d;cwd=%s\\007' "$__oa_rc" "$PWD"; (exit "$__oa_rc")\n`
+      : input
+    await this.ptyHost.write(tab.id, wireInput)
   }
 
   interrupt(tabId?: string): void {
     const tab = this.resolveTab(tabId)
-    if (!tab || !tab.proc || !this.isTabRunning(tab)) return
-    try {
-      this.pushOutput(tab, "^C\n")
-      if (process.platform !== "win32") {
-        tab.proc.kill("SIGINT")
-      } else if (!tab.proc.stdin.destroyed) {
-        tab.proc.stdin.write("\x03")
-      }
-    } catch {
-      // ignore signal races
-    }
+    if (!tab || !tab.running) return
+    this.pushOutput(tab, "^C\n")
+    void this.ptyHost.interrupt(tab.id)
   }
 
   clear(tabId?: string): void {
@@ -438,7 +438,9 @@ export class DesktopTerminalManager {
     if (!tab) {
       return this.createTab(cwd ?? this.defaultCwd)
     }
-    this.killTabProc(tab)
+    tab.running = false
+    tab.pid = null
+    await this.ptyHost.killSession(tab.id)
     tab.scrollback = ""
     if (cwd) tab.cwd = cwd
     await this.spawnInTab(tab)
@@ -449,10 +451,12 @@ export class DesktopTerminalManager {
     const sid = this.resolveMirrorSessionId()
     const root = resolveOpenAgentsSessionsRoot(this.mirrorOptions?.sessionsDir)
     for (const tab of this.tabs.values()) {
-      this.killTabProc(tab)
+      tab.running = false
+      tab.pid = null
       removeTerminalMirror(sid, tab.id, root)
     }
     this.tabs.clear()
     this.activeTabId = null
+    this.ptyHost.shutdown()
   }
 }

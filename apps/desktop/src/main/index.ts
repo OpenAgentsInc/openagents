@@ -1,6 +1,11 @@
 // Firm reason: 6 (Electron window-first lazy-boot entrypoint modeled on OpenCode packages/desktop/src/main/index.ts).
 import { app, ipcMain } from "electron"
-import { OA_IPC, type DesktopIdeInvokeRequest, type DesktopInitialState } from "../shared/ipc.ts"
+import {
+  OA_IPC,
+  validateIdeInvokePayload,
+  type DesktopInitialState
+} from "../shared/ipc.ts"
+import { prewarmLoginShellEnvOffThread } from "./shell-env.ts"
 import { loadPersistedCwdState } from "./state.ts"
 import { formatDesktopDisplayVersion, readStampedBuildInfo } from "./updater-error.ts"
 import { currentDesktopOs } from "./windows/defaults.ts"
@@ -105,16 +110,22 @@ if (!gotSingleInstanceLock) {
     })
     ipcMain.handle(
       OA_IPC.IDE_INVOKE,
-      async (event, payload: DesktopIdeInvokeRequest) => {
+      async (event, payload: unknown) => {
         if (!isTrustedIpcSender(event)) {
           return { ok: false, error: "Untrusted sender." }
         }
+        const validated = validateIdeInvokePayload(payload)
+        if (!validated.ok) {
+          return { ok: false, error: validated.error }
+        }
         const desktop = await desktopReady
         if (!desktop) return { ok: false, error: "Desktop bootstrap did not complete." }
-        return desktop.handleIdeInvoke(payload)
+        return desktop.handleIdeInvoke(validated.value)
       }
     )
 
+    // Kick off non-blocking off-main-thread `shell-path` harvesting before showing the early window (#14271).
+    prewarmLoginShellEnvOffThread()
     createEarlyWindow()
 
     // Let the renderer's initial HTML/CSS/JS burst finish before evaluating the main desktop graph.

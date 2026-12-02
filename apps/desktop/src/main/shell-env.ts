@@ -1,9 +1,17 @@
-// Firm reason: 6 (Login shell environment resolver modeled on OpenCode packages/desktop/src/main/service/shell-env.ts).
-import { spawn } from "node:child_process"
-import { userInfo } from "node:os"
+// Firm reason: 6 (Off-main-thread worker_threads login-shell environment harvester #14271).
+/**
+ * Worker-Isolated Login-Shell `PATH` & Toolchain Environment Harvester (`#14271`).
+ *
+ * Harvests the user's login-shell `PATH` (`zsh -lc 'env -0'`) inside a `worker_threads`
+ * worker off the Electron main thread with a hard `<= 5s` deadline and an instant synchronous
+ * developer-toolchain fallback (`~/.cargo/bin`, `pnpm`, `homebrew`, `nix`) so cold `BrowserWindow`
+ * creation stays `< 150 ms` and never blocks on slow `.zshrc` initialization.
+ */
+import os, { userInfo } from "node:os"
 import path from "node:path"
+import { Worker } from "node:worker_threads"
 
-const PROBE_TIMEOUT_MS = 2_000
+const WORKER_PROBE_TIMEOUT_MS = 4_500
 
 export function resolveUserShell(
   envShell: string | undefined,
@@ -42,96 +50,201 @@ export function parseShellEnv(out: Buffer): Record<string, string> {
   return env
 }
 
-function runShellEnvProbe(shell: string, mode: "-il" | "-l"): Promise<Record<string, string> | null> {
-  return new Promise((resolve) => {
-    let settled = false
-    const done = (val: Record<string, string> | null) => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      resolve(val)
+export function buildAugmentedDeveloperPath(
+  existingPath: string | undefined,
+  homeDir = os.homedir()
+): string {
+  const defaults =
+    process.platform === "win32"
+      ? []
+      : [
+          path.join(homeDir, ".openagents", "bin"),
+          path.join(homeDir, ".cargo", "bin"),
+          path.join(homeDir, ".local", "share", "pnpm"),
+          path.join(homeDir, "Library", "pnpm"),
+          path.join(homeDir, ".local", "bin"),
+          "/opt/homebrew/bin",
+          "/opt/homebrew/sbin",
+          "/usr/local/bin",
+          "/nix/var/nix/profiles/default/bin",
+          "/usr/bin",
+          "/bin",
+          "/usr/sbin",
+          "/sbin"
+        ]
+  const sep = process.platform === "win32" ? ";" : ":"
+  const seen = new Set<string>()
+  const merged: Array<string> = []
+  for (const seg of [...(existingPath ?? "").split(sep), ...defaults]) {
+    const clean = seg.trim()
+    if (clean && !seen.has(clean)) {
+      seen.add(clean)
+      merged.push(clean)
     }
+  }
+  return merged.join(sep)
+}
 
+/**
+ * Returns a non-blocking, zero-subprocess environment snapshot augmented with standard
+ * developer toolchain directories so cold window startup never blocks on `zsh -ilc`.
+ */
+export function getFastFallbackShellEnv(): Record<string, string> {
+  if (cachedShellEnv) return cachedShellEnv
+  const base: Record<string, string> = {}
+  for (const [k, v] of Object.entries(process.env)) {
+    if (typeof v === "string") base[k] = v
+  }
+  if (process.platform !== "win32") {
+    base["PATH"] = buildAugmentedDeveloperPath(base["PATH"])
+  }
+  return base
+}
+
+const SHELL_PATH_WORKER_SOURCE = `
+const { spawn } = require("node:child_process");
+const { parentPort, workerData } = require("node:worker_threads");
+
+function probe(shell, mode, timeoutMs) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (buf) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(buf);
+    };
     const child = spawn(shell, [mode, "-c", "env -0"], {
       stdio: ["ignore", "pipe", "ignore"],
       windowsHide: true
-    })
-
-    const chunks: Array<Buffer> = []
-    child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk))
-    child.on("error", () => done(null))
+    });
+    const chunks = [];
+    child.stdout.on("data", (c) => chunks.push(c));
+    child.on("error", () => done(null));
     child.on("close", (code) => {
-      if (code !== 0) {
-        done(null)
+      done(code === 0 && chunks.length > 0 ? Buffer.concat(chunks) : null);
+    });
+    const timer = setTimeout(() => {
+      try { child.kill("SIGKILL"); } catch (_) {}
+      done(null);
+    }, timeoutMs);
+  });
+}
+
+(async () => {
+  const { shell, perAttemptMs } = workerData;
+  const out = (await probe(shell, "-l", perAttemptMs)) || (await probe(shell, "-il", perAttemptMs));
+  parentPort.postMessage({ raw: out ? out.toString("base64") : null });
+})();
+`
+
+function runOffThreadShellEnvWorker(
+  shell: string,
+  timeoutMs = WORKER_PROBE_TIMEOUT_MS
+): Promise<Record<string, string> | null> {
+  return new Promise((resolve) => {
+    let settled = false
+    const perAttemptMs = Math.max(400, Math.floor(timeoutMs / 2))
+    const worker = new Worker(SHELL_PATH_WORKER_SOURCE, {
+      eval: true,
+      workerData: { shell, perAttemptMs }
+    })
+    worker.unref()
+
+    const finish = (val: Record<string, string> | null) => {
+      if (settled) return
+      settled = true
+      clearTimeout(deadline)
+      void worker.terminate().catch(() => undefined)
+      resolve(val)
+    }
+
+    const deadline = setTimeout(() => {
+      finish(null)
+    }, timeoutMs)
+    if (typeof deadline.unref === "function") {
+      deadline.unref()
+    }
+
+    worker.once("message", (msg: { readonly raw?: string | null }) => {
+      if (msg && typeof msg.raw === "string" && msg.raw.length > 0) {
+        const parsed = parseShellEnv(Buffer.from(msg.raw, "base64"))
+        finish(Object.keys(parsed).length > 0 ? parsed : null)
         return
       }
-      const parsed = parseShellEnv(Buffer.concat(chunks))
-      done(Object.keys(parsed).length > 0 ? parsed : null)
+      finish(null)
     })
-
-    const timer = setTimeout(() => {
-      try {
-        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL")
-      } catch {
-        // ignore kill races
-      }
-      done(null)
-    }, PROBE_TIMEOUT_MS)
+    worker.once("error", () => finish(null))
+    worker.once("exit", () => finish(null))
   })
 }
 
 let cachedShellEnv: Record<string, string> | null = null
 let shellEnvPromise: Promise<Record<string, string>> | null = null
 
-/**
- * Resolves the user's login shell environment asynchronously (so macOS/Linux Finder-launched
- * Electron apps inherit user toolchains like git, node, pnpm, cargo, and coax in `$PATH`).
- */
-export async function resolveLoginShellEnv(): Promise<Record<string, string>> {
-  if (cachedShellEnv) return cachedShellEnv
-  if (shellEnvPromise) return shellEnvPromise
+export function resetShellEnvCacheForTests(): void {
+  cachedShellEnv = null
+  shellEnvPromise = null
+}
 
-  shellEnvPromise = (async () => {
-    const base: Record<string, string> = {}
-    for (const [k, v] of Object.entries(process.env)) {
-      if (typeof v === "string") base[k] = v
-    }
+/**
+ * Kicks off off-main-thread `shell-path` worker harvesting in the background without blocking
+ * Electron `createEarlyWindow()`.
+ */
+export function prewarmLoginShellEnvOffThread(): void {
+  void resolveLoginShellEnv().catch(() => undefined)
+}
+
+/**
+ * Resolves the user's login shell environment asynchronously via an isolated `worker_threads`
+ * `shell-path` worker (falling back cleanly to `getFastFallbackShellEnv()` on timeout/Windows).
+ */
+export async function resolveLoginShellEnv(options?: {
+  readonly shellOverride?: string | undefined
+  readonly timeoutMs?: number | undefined
+}): Promise<Record<string, string>> {
+  if (!options?.shellOverride && cachedShellEnv) return cachedShellEnv
+  if (!options?.shellOverride && shellEnvPromise) return shellEnvPromise
+
+  const task = (async () => {
+    const base = getFastFallbackShellEnv()
 
     if (process.platform === "win32" || process.env["OA_SMOKE_EXIT"] === "1") {
-      cachedShellEnv = base
+      if (!options?.shellOverride) cachedShellEnv = base
       return base
     }
 
-    const shell = getUserShell()
+    const shell = options?.shellOverride ?? getUserShell()
     if (isNushell(shell)) {
-      cachedShellEnv = base
+      if (!options?.shellOverride) cachedShellEnv = base
       return base
     }
 
-    const loaded = (await runShellEnvProbe(shell, "-l")) ?? (await runShellEnvProbe(shell, "-il"))
+    const loaded = await runOffThreadShellEnvWorker(
+      shell,
+      options?.timeoutMs ?? WORKER_PROBE_TIMEOUT_MS
+    )
     if (loaded) {
       const merged: Record<string, string> = { ...loaded, ...base }
-      if (loaded["PATH"]) {
-        // Prefer the login shell's richer PATH while keeping any existing segments.
-        const seen = new Set<string>()
-        const parts: Array<string> = []
-        for (const seg of [...loaded["PATH"].split(":"), ...(base["PATH"] ?? "").split(":")]) {
-          const clean = seg.trim()
-          if (clean && !seen.has(clean)) {
-            seen.add(clean)
-            parts.push(clean)
-          }
-        }
-        merged["PATH"] = parts.join(":")
-        process.env["PATH"] = merged["PATH"]
+      const combinedPath = buildAugmentedDeveloperPath(
+        [loaded["PATH"] ?? "", base["PATH"] ?? ""].filter(Boolean).join(":")
+      )
+      merged["PATH"] = combinedPath
+      if (!options?.shellOverride) {
+        process.env["PATH"] = combinedPath
+        cachedShellEnv = merged
       }
-      cachedShellEnv = merged
       return merged
     }
 
-    cachedShellEnv = base
+    if (!options?.shellOverride) {
+      cachedShellEnv = base
+    }
     return base
   })()
 
-  return shellEnvPromise
+  if (!options?.shellOverride) {
+    shellEnvPromise = task
+  }
+  return task
 }

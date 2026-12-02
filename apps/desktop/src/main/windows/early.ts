@@ -19,7 +19,13 @@ import {
 } from "electron"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import { OA_IPC } from "../../shared/ipc.ts"
+import {
+  OA_IPC,
+  validateThemeChangePayload,
+  validateTrafficLightPositionPayload
+} from "../../shared/ipc.ts"
+import { registerArtifactProtocol } from "../artifacts/artifactProtocol.ts"
+import { registerMcpAppProtocol } from "../mcp/mcpAppProtocol.ts"
 import { attachNativeContextMenu, revealInFileManager } from "../native.ts"
 import { defaultDesktopHaptics } from "../native/haptics.ts"
 import { loadPersistedCwdState } from "../state.ts"
@@ -179,14 +185,11 @@ function registerShellIpcHandlers(): void {
 
   ipcMain.on(OA_IPC.UPDATE_TRAFFIC_LIGHT_POSITION, (event, pos: unknown) => {
     if (!isTrustedIpcSender(event) || process.platform !== "darwin") return
-    if (typeof pos !== "object" || pos === null) return
-    const { x, y } = pos as { x?: unknown; y?: unknown }
-    if (typeof x !== "number" || typeof y !== "number" || !Number.isFinite(x) || !Number.isFinite(y)) {
-      return
-    }
+    const validatedPos = validateTrafficLightPositionPayload(pos)
+    if (!validatedPos) return
     const win = BrowserWindow.fromWebContents(event.sender)
     if (win && !win.isDestroyed() && typeof win.setWindowButtonPosition === "function") {
-      win.setWindowButtonPosition({ x: Math.round(x), y: Math.round(y) })
+      win.setWindowButtonPosition(validatedPos)
     }
   })
 
@@ -236,19 +239,9 @@ function registerShellIpcHandlers(): void {
 
   ipcMain.on(OA_IPC.REPORT_THEME_CHANGE, (event, raw: unknown) => {
     if (!isTrustedIpcSender(event)) return
-    if (typeof raw !== "object" || raw === null) return
-    const rec = raw as Record<string, unknown>
-    const id = typeof rec["id"] === "string" ? rec["id"].trim() : ""
-    const isDark = typeof rec["isDark"] === "boolean" ? rec["isDark"] : true
-    const backgroundColor =
-      typeof rec["backgroundColor"] === "string" && /^#[0-9a-f]{6}$/i.test(rec["backgroundColor"].trim())
-        ? rec["backgroundColor"].trim()
-        : ""
-    const symbolColor =
-      typeof rec["symbolColor"] === "string" && /^#[0-9a-f]{6}$/i.test(rec["symbolColor"].trim())
-        ? rec["symbolColor"].trim()
-        : ""
-    if (!id || !backgroundColor || !symbolColor) return
+    const validatedTheme = validateThemeChangePayload(raw)
+    if (!validatedTheme) return
+    const { id, isDark, backgroundColor, symbolColor } = validatedTheme
 
     const store = getSharedDesktopStore()
     store.saveThemeSnapshot?.({ id, isDark, backgroundColor, symbolColor })
@@ -396,6 +389,8 @@ export function createEarlyWindow(): BrowserWindow {
     protocolRegistered = true
     installDesktopCspHeaders()
     registerRendererProtocol(path.join(mainDir, "../renderer"))
+    registerArtifactProtocol()
+    registerMcpAppProtocol()
   }
   loadRendererWindow(win, "index.html")
   return win
@@ -457,6 +452,8 @@ export function createAdditionalWindow(): BrowserWindow {
     protocolRegistered = true
     installDesktopCspHeaders()
     registerRendererProtocol(path.join(mainDir, "../renderer"))
+    registerArtifactProtocol()
+    registerMcpAppProtocol()
   }
   loadRendererWindow(win, "index.html")
   return win

@@ -70,6 +70,17 @@ import {
   isValidDesktopColorTheme
 } from "../windows/defaults.ts"
 import { createAdditionalWindow } from "../windows/early.ts"
+import {
+  formatArtifactPreviewUrl,
+  getSharedDesktopArtifactStore,
+  type DesktopArtifactKind
+} from "../artifacts/artifactProtocol.ts"
+import { getSharedDesktopMcpAppRegistry } from "../mcp/mcpAppProtocol.ts"
+import {
+  evaluateComputerUseSafety,
+  type ComputerUseActionProposal,
+  type ComputerUseEnvironmentSnapshot
+} from "../computer-use/computerUseGate.ts"
 
 export interface IdeInvokeContext {
   readonly ensureRuntime: () => DesktopRuntime
@@ -771,6 +782,109 @@ export async function handleIdeInvokeWithContext(
 
     case "ideLogs": {
       return { ok: true, logPath: rt.logger.getLogFilePath(), entries: rt.logger.getRecentEntries() }
+    }
+
+    case "artifactCreateOrUpdate": {
+      const id = typeof params["id"] === "string" ? params["id"] : ""
+      const title = typeof params["title"] === "string" ? params["title"] : id
+      const rawKind = typeof params["kind"] === "string" ? params["kind"] : "html"
+      const kind: DesktopArtifactKind =
+        rawKind === "svg" || rawKind === "mermaid" || rawKind === "markdown" || rawKind === "code"
+          ? rawKind
+          : "html"
+      const rawSource = typeof params["rawSource"] === "string" ? params["rawSource"] : ""
+      const language = typeof params["language"] === "string" ? params["language"] : undefined
+      if (!id.trim()) {
+        return { ok: false, error: "Artifact id is required." }
+      }
+      const created = await getSharedDesktopArtifactStore().createOrUpdate({
+        id,
+        title,
+        kind,
+        rawSource,
+        language
+      })
+      return {
+        ok: true,
+        id: created.record.id,
+        latestVersion: created.record.latestVersion,
+        version: created.version.version,
+        previewUrl: created.previewUrl,
+        versions: created.record.versions.map((v) => ({
+          version: v.version,
+          title: v.title,
+          kind: v.kind,
+          previewUrl: formatArtifactPreviewUrl(created.record.id, v.version),
+          createdAtMs: v.createdAtMs
+        }))
+      }
+    }
+
+    case "artifactGet": {
+      const id = typeof params["id"] === "string" ? params["id"] : ""
+      const version = typeof params["version"] === "number" ? params["version"] : undefined
+      const hit = getSharedDesktopArtifactStore().getVersion(id, version)
+      const rec = getSharedDesktopArtifactStore().getRecord(id)
+      if (!hit || !rec) {
+        return { ok: false, error: "Artifact not found." }
+      }
+      return {
+        ok: true,
+        id: rec.id,
+        latestVersion: rec.latestVersion,
+        version: hit.version,
+        title: hit.title,
+        kind: hit.kind,
+        rawSource: hit.rawSource,
+        previewUrl: formatArtifactPreviewUrl(rec.id, hit.version)
+      }
+    }
+
+    case "mcpPanelRegister": {
+      const namespace = typeof params["namespace"] === "string" ? params["namespace"] : ""
+      const panelId = typeof params["panelId"] === "string" ? params["panelId"] : ""
+      const title = typeof params["title"] === "string" ? params["title"] : panelId
+      const htmlBody = typeof params["htmlBody"] === "string" ? params["htmlBody"] : ""
+      if (!namespace.trim() || !panelId.trim()) {
+        return { ok: false, error: "namespace and panelId are required." }
+      }
+      const frameUrl = getSharedDesktopMcpAppRegistry().registerPanel({
+        namespace,
+        panelId,
+        title,
+        htmlBody
+      })
+      return { ok: true, frameUrl }
+    }
+
+    case "mcpPanelValidatePostMessage": {
+      const origin = typeof params["origin"] === "string" ? params["origin"] : ""
+      const verifiedFrameSource = params["verifiedFrameSource"] === true
+      const verdict = getSharedDesktopMcpAppRegistry().receivePostMessage(
+        origin,
+        params["payload"],
+        { verifiedFrameSource }
+      )
+      return { ok: verdict.ok, verdict }
+    }
+
+    case "computerUseEvaluate": {
+      const proposal = params["proposal"] as ComputerUseActionProposal | undefined
+      const snapshot = params["snapshot"] as ComputerUseEnvironmentSnapshot | undefined
+      const grantedPids = Array.isArray(params["grantedPids"])
+        ? new Set(params["grantedPids"].filter((p): p is number => typeof p === "number"))
+        : new Set<number>()
+      const sessionHaloActive = params["sessionHaloActive"] === true
+      if (!proposal || !snapshot) {
+        return { ok: false, error: "proposal and snapshot are required." }
+      }
+      const decision = evaluateComputerUseSafety({
+        proposal,
+        snapshot,
+        grantedPids,
+        sessionHaloActive
+      })
+      return { ok: true, decision }
     }
 
     default:

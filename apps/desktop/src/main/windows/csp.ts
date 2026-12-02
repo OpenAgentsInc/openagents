@@ -1,5 +1,11 @@
 // Firm reason: 6 (Electron desktop renderer Content-Security-Policy header builder & session webRequest hook — Electron API exists only in JS/TS).
 import { session } from "electron"
+import {
+  ARTIFACT_HOST,
+  ARTIFACT_PROTOCOL,
+  MCP_APP_HOST,
+  MCP_APP_PROTOCOL
+} from "../../shared/ipc.ts"
 import { getDevRendererUrl, getLiveWebAppUrl, RENDERER_HOST, RENDERER_PROTOCOL } from "./scheme.ts"
 
 export interface DesktopCspOptions {
@@ -71,7 +77,7 @@ export function buildDesktopRendererCsp(options?: DesktopCspOptions): string {
     "media-src 'self' blob: data:",
     "worker-src 'self' blob:",
     `connect-src ${[...connectSet].join(" ")}`,
-    "frame-src 'self' blob: data:",
+    `frame-src 'self' blob: data: ${ARTIFACT_PROTOCOL}://${ARTIFACT_HOST} ${MCP_APP_PROTOCOL}://${MCP_APP_HOST}`,
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'"

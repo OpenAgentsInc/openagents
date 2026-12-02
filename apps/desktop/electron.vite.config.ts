@@ -63,7 +63,7 @@ export default defineConfig(({ command }) => {
       build: {
         minify: command === "build",
         externalizeDeps: {
-          exclude: ["@openagentsinc/shared"]
+          exclude: ["@openagentsinc/shared", "effect"]
         },
         rolldownOptions: {
           input: { index: path.resolve(desktopRoot, "src/preload/index.ts") },
