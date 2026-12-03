@@ -195,6 +195,7 @@ export interface OpenAgentsEngineContext extends OpenAgentsEngineCallbacks {
   >
   readonly activeStreamCancellerBySession: Map<string, () => void>
   readonly preemptedSteerSessions: Set<string>
+  readonly authLostSessions: Set<string>
   readonly latestStepReasoningTokensBySession: Map<string, number>
   readonly pendingApprovalSessions: Set<string>
   harnessTurnHaltResetter: ((sessionID: string) => void) | null
@@ -302,6 +303,7 @@ export const createOpenAgentsEngineContext = (
     activeStreamPhaseBySession: new Map(),
     activeStreamCancellerBySession: new Map<string, () => void>(),
     preemptedSteerSessions: new Set<string>(),
+    authLostSessions: new Set<string>(),
     latestStepReasoningTokensBySession: new Map<string, number>(),
     pendingApprovalSessions: new Set<string>(),
     harnessTurnHaltResetter: null,

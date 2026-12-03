@@ -1,5 +1,5 @@
 // Firm reason: 6 (Electron main desktop controller delegating to DesktopWindowBus, AuthModeCoordinator, runtimeFactory, and domain ipc/* modules #14325).
-import { app, type BrowserWindow, dialog, ipcMain, safeStorage } from "electron"
+import { app, type BrowserWindow, dialog, ipcMain, powerMonitor, safeStorage } from "electron"
 import {
   createClaudeDelegatePlugin,
   DEFAULT_ERGO_CONTEXT_TOKENS,
@@ -88,6 +88,7 @@ export {
 }
 
 let runtime: DesktopRuntime | null = null
+let resumeAuthListenerAttached = false
 
 export function getLocalPsionicEndpoint(): LocalPsionicEndpointInfo | null {
   return runtime ? runtime.localModels.getLocalPsionicEndpoint() : null
@@ -394,6 +395,17 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
   rt.authManager.setGitHubCallbackHandler(() => {
     rt.windowBus.pushEventToWeb({ kind: "creditsRefresh", autoClaim: true })
   })
+
+  if (!resumeAuthListenerAttached && powerMonitor && typeof powerMonitor.on === "function") {
+    resumeAuthListenerAttached = true
+    try {
+      powerMonitor.on("resume", () => {
+        void rt.authCoordinator.verifyAuthStateOnRecovery("resume").catch(() => undefined)
+      })
+    } catch {
+      // ignore in headless stubs
+    }
+  }
 
   setAppWindowCreatedListener(attachManagedWindow)
   const win = getEarlyWindow() ?? createEarlyWindow()

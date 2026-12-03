@@ -1,5 +1,5 @@
-// Firm reason: 6 (Electron main auth & local_only mode coordinator unifying cloud verification, offline fallback, and logout #14325).
-import type { BareAuthSession } from "./auth.ts"
+// Firm reason: 6 (Electron main auth & local_only mode coordinator unifying cloud verification, offline fallback, session-lost recovery, and logout #14325 #14332).
+import type { BareAuthManager, BareAuthSession } from "./auth.ts"
 import type { DesktopRuntime } from "./desktopRuntime.ts"
 import {
   ERGO_LOCAL_MODEL_OPTION_ID,
@@ -11,9 +11,17 @@ import {
 import type { DesktopPrefs } from "./storage.ts"
 import type { DesktopWindowBus } from "./windows/windowBus.ts"
 
+export const DEFAULT_FOCUS_REVERIFY_INTERVAL_MS = 5 * 60 * 1000
+
+export type AuthRecoveryTrigger = "resume" | "online" | "focus"
+
 export interface AuthModeCoordinatorDeps {
   readonly ensureRuntime: () => DesktopRuntime
+  readonly getRuntime?: (() => DesktopRuntime | null) | undefined
   readonly windowBus: DesktopWindowBus
+  readonly authManager?: Pick<BareAuthManager, "onSessionChange"> | undefined
+  readonly nowMs?: (() => number) | undefined
+  readonly focusReverifyIntervalMs?: number | undefined
 }
 
 export interface AuthModeCoordinator {
@@ -29,7 +37,10 @@ export interface AuthModeCoordinator {
   ) => void
   readonly enterLocalOnlyMode: () => DesktopPrefs
   readonly exitLocalOnlyMode: () => void
-  readonly verifyAuthStateAsync: () => Promise<void>
+  readonly verifyAuthStateAsync: (opts?: {
+    readonly background?: boolean | undefined
+  }) => Promise<void>
+  readonly verifyAuthStateOnRecovery: (trigger: AuthRecoveryTrigger) => Promise<void>
   readonly performLogout: () => Promise<void>
   readonly syncWindowAuthState: () => void
 }
@@ -38,6 +49,16 @@ export function createAuthModeCoordinator(
   deps: AuthModeCoordinatorDeps
 ): AuthModeCoordinator {
   const { windowBus } = deps
+  const nowMs = deps.nowMs ?? (() => Date.now())
+  const focusReverifyIntervalMs = Math.max(
+    0,
+    Math.floor(deps.focusReverifyIntervalMs ?? DEFAULT_FOCUS_REVERIFY_INTERVAL_MS)
+  )
+  let logoutInFlight = false
+  let lastVerifyAtMs = 0
+
+  const resolveRuntimeIfReady = (): DesktopRuntime | null =>
+    deps.getRuntime ? deps.getRuntime() : deps.ensureRuntime()
 
   const pushAuthLocalOnlyToWeb = (): void => {
     windowBus.pushEventToWeb({
@@ -68,6 +89,26 @@ export function createAuthModeCoordinator(
       })
     }
   }
+
+  deps.authManager?.onSessionChange((session) => {
+    const rt = resolveRuntimeIfReady()
+    if (!rt) return
+    if (session !== null) {
+      rt.engine.setAccessToken(session.accessToken)
+      return
+    }
+    if (logoutInFlight) return
+    if (rt.localOnlyMode) {
+      rt.engine.setAccessToken(null)
+      return
+    }
+    rt.authVerified = false
+    rt.engine.setAccessToken(null)
+    void Promise.resolve(rt.engine.interruptAll()).catch(() => undefined)
+    rt.replyPreviewByConv.clear()
+    pushAuthStateToWeb(null)
+    rt.logger.warn("auth", "Session lost (refresh rejected)")
+  })
 
   /**
    * Single canonical `local_only` model fallback coordinator shared by:
@@ -108,6 +149,7 @@ export function createAuthModeCoordinator(
     opts?: { readonly hydrateJobs?: boolean }
   ): void => {
     const rt = deps.ensureRuntime()
+    lastVerifyAtMs = nowMs()
     rt.authVerified = true
     rt.localOnlyMode = false
     if (rt.prefs.localOnlyMode) {
@@ -163,14 +205,24 @@ export function createAuthModeCoordinator(
     }
   }
 
-  const verifyAuthStateAsync = async (): Promise<void> => {
+  const verifyAuthStateAsync = async (opts?: {
+    readonly background?: boolean | undefined
+  }): Promise<void> => {
     const rt = deps.ensureRuntime()
     if (rt.authCheckInFlight) return
     rt.authCheckInFlight = true
+    const background = opts?.background === true
+    const wasAlreadyVerified = rt.authVerified
+    const prevAccountId = rt.authManager.currentSession?.accountId ?? ""
+    lastVerifyAtMs = nowMs()
     try {
       const { session: verified, offline } =
         await rt.authManager.verifyOrRefreshSessionWithStatus()
       if (verified) {
+        if (background && wasAlreadyVerified && prevAccountId === verified.accountId) {
+          rt.engine.setAccessToken(verified.accessToken)
+          return
+        }
         rt.logger.info("auth", `Session verified (${verified.email || verified.accountId})`)
         activateVerifiedSession(verified, { hydrateJobs: true })
       } else if (rt.localOnlyMode) {
@@ -189,6 +241,10 @@ export function createAuthModeCoordinator(
           })
         void rt.localModels.probeAndPrewarmIfConfigured().catch(() => undefined)
       } else if (offline) {
+        if (background && wasAlreadyVerified) {
+          rt.logger.info("auth", "Background auth check skipped while offline — keeping session")
+          return
+        }
         await rt.localModels.ensureProbed().catch(() => null)
         const ergoLocalInstalled = rt.ergoLocal.resolvePaths().installed
         const useLocalOffline = shouldEnterOfflineLocalOnlyMode({
@@ -220,30 +276,53 @@ export function createAuthModeCoordinator(
       } else {
         rt.authVerified = false
         rt.engine.setAccessToken(null)
+        if (wasAlreadyVerified) {
+          void Promise.resolve(rt.engine.interruptAll()).catch(() => undefined)
+          rt.replyPreviewByConv.clear()
+        }
         pushAuthStateToWeb(null)
       }
-      windowBus.focusWebInput()
+      if (!background) {
+        windowBus.focusWebInput()
+      }
     } finally {
       rt.authCheckInFlight = false
     }
   }
 
+  const verifyAuthStateOnRecovery = async (trigger: AuthRecoveryTrigger): Promise<void> => {
+    const rt = resolveRuntimeIfReady()
+    if (!rt) return
+    if (rt.localOnlyMode && rt.prefs.localOnlyMode) return
+    if (!rt.authVerified && !rt.authManager.currentSession) return
+    if (rt.localOnlyMode && rt.engine.isTurnActive()) return
+    if (trigger === "focus" && nowMs() - lastVerifyAtMs < focusReverifyIntervalMs) {
+      return
+    }
+    await verifyAuthStateAsync({ background: true })
+  }
+
   const performLogout = async (): Promise<void> => {
     const rt = deps.ensureRuntime()
-    rt.authVerified = false
-    rt.localOnlyMode = false
-    if (rt.prefs.localOnlyMode) {
-      rt.prefs = rt.store.savePrefs({ localOnlyMode: false })
-      windowBus.pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
+    logoutInFlight = true
+    try {
+      rt.authVerified = false
+      rt.localOnlyMode = false
+      if (rt.prefs.localOnlyMode) {
+        rt.prefs = rt.store.savePrefs({ localOnlyMode: false })
+        windowBus.pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
+      }
+      rt.engine.setAccessToken(null)
+      await rt.engine.interruptAll()
+      rt.replyPreviewByConv.clear()
+      pushAuthStateToWeb(null)
+      await rt.authManager.logout()
+      pushAuthStateToWeb(null)
+      rt.logger.info("auth", "Signed out")
+      windowBus.focusWebInput()
+    } finally {
+      logoutInFlight = false
     }
-    rt.engine.setAccessToken(null)
-    await rt.engine.interruptAll()
-    rt.replyPreviewByConv.clear()
-    pushAuthStateToWeb(null)
-    await rt.authManager.logout()
-    pushAuthStateToWeb(null)
-    rt.logger.info("auth", "Signed out")
-    windowBus.focusWebInput()
   }
 
   const syncWindowAuthState = (): void => {
@@ -265,6 +344,7 @@ export function createAuthModeCoordinator(
     enterLocalOnlyMode,
     exitLocalOnlyMode,
     verifyAuthStateAsync,
+    verifyAuthStateOnRecovery,
     performLogout,
     syncWindowAuthState
   }

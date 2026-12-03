@@ -33,6 +33,7 @@ import {
 
 export const OPENAGENTS_PROVIDER_ID = "openagents"
 export const DEFAULT_NEON_MODEL_ID = "google/gemini-4-neon"
+export const SESSION_EXPIRED_ERROR_MESSAGE = "Your session expired. Sign in again."
 export const MIN_INFERENCE_COMPRESS_BYTES = 32 * 1024
 export const SYNC_INFERENCE_COMPRESS_MAX_BYTES = 4 * 1024 * 1024
 /**
@@ -251,6 +252,17 @@ export interface NeonProviderPluginOptions {
   readonly registerActiveStreamCanceller?:
     | ((sessionId: string, cancel: (() => void) | null) => void)
     | undefined
+  /**
+   * Invoked when an OpenAgents Cloud inference request cannot recover authentication
+   * (HTTP 401 after a forced refresh attempt, or missing auth after a proactive refresh failure).
+   */
+  readonly onAuthLost?:
+    | ((info: {
+        readonly sessionId?: string | undefined
+        readonly status: number
+        readonly reason: string
+      }) => void)
+    | undefined
 }
 
 export const resolveInferenceEndpointUrl = (
@@ -369,9 +381,23 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
           (event) =>
             Effect.gen(function* () {
               let authHeader = ""
+              let attemptedRefresh = false
               if (options.refreshAuthHeader) {
+                attemptedRefresh = true
                 const refreshed = yield* Effect.promise(() =>
                   Promise.resolve(options.refreshAuthHeader!({ force: false })).catch(() => null)
+                ).pipe(
+                  Effect.onInterrupt(() =>
+                    Effect.sync(() => {
+                      if (requireAuth && !(options.getAuthHeader()?.trim() ?? "")) {
+                        options.onAuthLost?.({
+                          sessionId: event.sessionID,
+                          status: 401,
+                          reason: "refresh_failed"
+                        })
+                      }
+                    })
+                  )
                 )
                 authHeader = refreshed?.trim() ?? ""
               }
@@ -379,6 +405,14 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
                 authHeader = options.getAuthHeader()?.trim() ?? ""
               }
               if (requireAuth && authHeader.length === 0) {
+                if (attemptedRefresh) {
+                  options.onAuthLost?.({
+                    sessionId: event.sessionID,
+                    status: 401,
+                    reason: "refresh_failed"
+                  })
+                  return yield* Effect.die(new Error(SESSION_EXPIRED_ERROR_MESSAGE))
+                }
                 return yield* Effect.die(
                   new Error("Sign in to OpenAgents to run Gemini 4 Neon inference.")
                 )
@@ -569,14 +603,28 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
               // Reactive self-healing on HTTP 401 (e.g. GCE metadata / Vertex ADC access token
               // expiring mid-turn during a long reasoning/tool step): force-refresh the auth
               // header and replay the request once transparently.
+              let attemptedForcedAuthRetry = false
               if (event.response.status === 401 && options.refreshAuthHeader) {
                 const freshHeader =
                   (
                     yield* Effect.promise(() =>
                       Promise.resolve(options.refreshAuthHeader!({ force: true })).catch(() => null)
+                    ).pipe(
+                      Effect.onInterrupt(() =>
+                        Effect.sync(() => {
+                          if (!(options.getAuthHeader()?.trim() ?? "")) {
+                            options.onAuthLost?.({
+                              sessionId: timingMeta?.sessionId,
+                              status: 401,
+                              reason: "refresh_failed"
+                            })
+                          }
+                        })
+                      )
                     )
                   )?.trim() ?? ""
                 if (freshHeader.length > 0) {
+                  attemptedForcedAuthRetry = true
                   const retryHeaders = new Headers(event.request.headers)
                   retryHeaders.set("authorization", freshHeader)
                   retryHeaders.delete("content-length")
@@ -613,6 +661,38 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
                   )
                   event.response = retried
                 }
+              }
+
+              // Unrecoverable 401 after forced refresh (or without a refresher): notify host so
+              // Desktop can re-verify / return to sign-in, and surface a friendly session-expired
+              // error instead of raw server text ("Authentication required").
+              if (event.response.status === 401) {
+                yield* Effect.promise(() =>
+                  Promise.resolve(event.response.body?.cancel().catch(() => undefined))
+                )
+                options.onAuthLost?.({
+                  sessionId: timingMeta?.sessionId,
+                  status: 401,
+                  reason: attemptedForcedAuthRetry
+                    ? "retry_unauthorized"
+                    : options.refreshAuthHeader
+                      ? "refresh_failed"
+                      : "unauthorized"
+                })
+                event.response = new Response(
+                  JSON.stringify({
+                    error: {
+                      message: SESSION_EXPIRED_ERROR_MESSAGE,
+                      type: "authentication_error",
+                      code: "session_expired"
+                    }
+                  }),
+                  {
+                    status: 401,
+                    statusText: "Unauthorized",
+                    headers: { "content-type": "application/json" }
+                  }
+                )
               }
 
               // Transparent backward-compatible fallback when talking to an older gateway that

@@ -311,6 +311,13 @@ export type OpenAgentsEngineEvent =
       readonly summary: string
       readonly conversationId?: string | undefined
     }
+  | {
+      readonly kind: "auth_lost"
+      readonly status: number
+      readonly reason: string
+      readonly sessionId?: string | undefined
+      readonly conversationId?: string | undefined
+    }
 
 export type ExternalSubagentEvent = Extract<
   OpenAgentsEngineEvent,

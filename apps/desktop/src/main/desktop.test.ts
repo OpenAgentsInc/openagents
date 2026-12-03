@@ -45,6 +45,7 @@ vi.mock("electron", () => ({
   nativeImage: { createFromPath: () => ({ isEmpty: () => true }) },
   nativeTheme: { themeSource: "dark" as "system" | "light" | "dark", shouldUseHighContrastColors: false },
   Notification: { isSupported: () => false },
+  powerMonitor: { on: () => {} },
   systemPreferences: { getColor: () => "#ffffff" },
   safeStorage: {
     isEncryptionAvailable: () => false,

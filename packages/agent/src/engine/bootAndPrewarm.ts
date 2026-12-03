@@ -179,6 +179,21 @@ export function bootEffect(ctx: OpenAgentsEngineContext): Effect.Effect<OpenCode
           ctx.activeStreamPhaseBySession.delete(sessionId)
         }
       },
+      onAuthLost: (info) => {
+        if (info.sessionId) {
+          ctx.authLostSessions.add(info.sessionId)
+        }
+        const conversationId = info.sessionId
+          ? (ctx.sessionToConv.get(info.sessionId) ?? ctx.activeConversationId)
+          : ctx.activeConversationId
+        ctx.emit({
+          kind: "auth_lost",
+          status: info.status,
+          reason: info.reason,
+          ...(info.sessionId ? { sessionId: info.sessionId } : {}),
+          ...(conversationId ? { conversationId } : {})
+        })
+      },
       consumeLatestStepReasoningTokens: (sessionID) => {
         const val = ctx.latestStepReasoningTokensBySession.get(sessionID)
         if (val !== undefined) {

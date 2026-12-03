@@ -253,6 +253,13 @@ export const makeOpenAgentsOpenCodeLayer = (
     readonly registerActiveStreamCanceller?:
       | ((sessionId: string, cancel: (() => void) | null) => void)
       | undefined
+    readonly onAuthLost?:
+      | ((info: {
+          readonly sessionId?: string | undefined
+          readonly status: number
+          readonly reason: string
+        }) => void)
+      | undefined
     readonly consumeLatestStepReasoningTokens?: ((sessionID: string) => number | undefined) | undefined
     readonly hasPendingSessionApproval?: ((sessionID: string) => boolean) | undefined
     readonly lspWorkspaceManager?: LspWorkspaceManager | undefined
@@ -316,6 +323,7 @@ export const makeOpenAgentsOpenCodeLayer = (
     ...(options.registerActiveStreamCanceller !== undefined
       ? { registerActiveStreamCanceller: options.registerActiveStreamCanceller }
       : {}),
+    ...(options.onAuthLost !== undefined ? { onAuthLost: options.onAuthLost } : {}),
     includeDefaultSystemNotice: !resolvedHarness.enabled
   })
 

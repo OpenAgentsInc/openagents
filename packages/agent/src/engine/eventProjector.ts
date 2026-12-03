@@ -1,5 +1,9 @@
 import { Session } from "@opencode/schema"
 import { CALL_DYNAMIC_TOOL_NAME } from "../dynamicTools.ts"
+import {
+  OPENAGENTS_PROVIDER_ID,
+  SESSION_EXPIRED_ERROR_MESSAGE
+} from "../neonProviderPlugin.ts"
 import { removeTerminalMirror } from "../sessionArtifacts.ts"
 import { isOpaqueSubqReasoningToken } from "../subqProviderPlugin.ts"
 import {
@@ -737,6 +741,7 @@ export function handleOpenCodeEvent(
     }
 
     case "session.execution.succeeded": {
+      ctx.authLostSessions.delete(sessionID)
       ctx.emitFireLoopSummaryReplyOnce(sessionID, convField)
       const wasQuietAck = ctx.acknowledgedSessions.has(sessionID)
       const stats = ctx.finalizeTurnStats(sessionID)
@@ -761,14 +766,15 @@ export function handleOpenCodeEvent(
       if (ctx.preemptedSteerSessions.delete(sessionID)) {
         break
       }
+      const wasAuthLost = ctx.authLostSessions.delete(sessionID)
       const haltSummary = ctx.fireLoopHaltSummaryBySession.get(sessionID) ?? ""
       ctx.emitFireLoopSummaryReplyOnce(sessionID, convField)
       const stats = ctx.finalizeTurnStats(sessionID)
       ctx.markTurnInactive(sessionID)
       ctx.emit({
         kind: "ended",
-        ending: "interrupted",
-        text: haltSummary,
+        ending: wasAuthLost ? "auth_required" : "interrupted",
+        text: wasAuthLost ? SESSION_EXPIRED_ERROR_MESSAGE : haltSummary,
         ...(stats !== undefined ? { stats } : {}),
         ...convField
       })
@@ -793,9 +799,28 @@ export function handleOpenCodeEvent(
         (sessionID ? ctx.sessionModel.get(sessionID) : undefined) ??
           (ctx.lastRequestedModel || ctx.selectedModel)
       )
+      const wasAuthLost = ctx.authLostSessions.delete(sessionID)
+      const errStatus =
+        typeof errObj?.["status"] === "number"
+          ? errObj["status"]
+          : typeof errObj?.["statusCode"] === "number"
+            ? errObj["statusCode"]
+            : null
+      const isCloudAuthFailure =
+        wasAuthLost || (activeRef.providerID === OPENAGENTS_PROVIDER_ID && errStatus === 401)
+      if (isCloudAuthFailure && !wasAuthLost) {
+        ctx.emit({
+          kind: "auth_lost",
+          status: 401,
+          reason: "session_failed_401",
+          ...(sessionID ? { sessionId: sessionID } : {}),
+          ...convField
+        })
+      }
       const providerLabel = resolveProviderDisplayLabel(activeRef)
-      const message =
-        typeof errObj?.["message"] === "string" && errObj["message"].trim().length > 0
+      const message = isCloudAuthFailure
+        ? SESSION_EXPIRED_ERROR_MESSAGE
+        : typeof errObj?.["message"] === "string" && errObj["message"].trim().length > 0
           ? errObj["message"].trim()
           : `${providerLabel} request failed.`
       ctx.emitFireLoopSummaryReplyOnce(sessionID, convField)
@@ -803,7 +828,7 @@ export function handleOpenCodeEvent(
       ctx.markTurnInactive(sessionID)
       ctx.emit({
         kind: "ended",
-        ending: "error",
+        ending: isCloudAuthFailure ? "auth_required" : "error",
         text: message,
         ...(stats !== undefined ? { stats } : {}),
         ...convField

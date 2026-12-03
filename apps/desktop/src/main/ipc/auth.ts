@@ -153,6 +153,14 @@ export function handleDesktopAuthMessage(
       }
       return true
 
+    case "networkOnline":
+      if (rt.authCoordinator) {
+        void rt.authCoordinator.verifyAuthStateOnRecovery("online").catch(() => undefined)
+      } else {
+        void ctx.verifyAuthStateAsync()
+      }
+      return true
+
     case "enterLocalOnly": {
       if (rt.authCoordinator) {
         const nextPrefs = rt.authCoordinator.enterLocalOnlyMode()

@@ -171,6 +171,10 @@ export function createDesktopWindowBus(deps: DesktopWindowBusDeps): DesktopWindo
     win.on("focus", () => {
       focusWebInput()
       void refreshGitStatusAndPush({ minIntervalMs: 3_000 }).catch(() => undefined)
+      const rt = deps.getRuntime()
+      if (rt) {
+        void rt.authCoordinator.verifyAuthStateOnRecovery("focus").catch(() => undefined)
+      }
     })
     win.webContents.on("did-finish-load", () => {
       pushCwdStateToWeb()

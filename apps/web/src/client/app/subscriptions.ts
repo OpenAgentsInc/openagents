@@ -223,8 +223,12 @@ export const bareWorkerEventsSubscription = Subscription.make(
         liveProjectWorkspaceListeners.add(onLiveProjectWorkspace)
         liveGitHubStatusListeners.add(onLiveGitHubStatus)
         liveAccountProfileListeners.add(onLiveAccountProfile)
+        const onWindowOnline = () => {
+          postNativeMessage({ method: "networkOnline" })
+        }
         if (typeof window !== "undefined") {
           window.addEventListener("keydown", onWindowKeyDown)
+          window.addEventListener("online", onWindowOnline)
         }
         const ideBridge = getBareIdeBridge()
         if (ideBridge?.invokeIde) {
@@ -299,6 +303,7 @@ export const bareWorkerEventsSubscription = Subscription.make(
           onOpenSettings,
           onOpenEnvironments,
           onWindowKeyDown,
+          onWindowOnline,
           onLiveConversations,
           onLiveSnapshot,
           onLiveCredits,
@@ -319,6 +324,7 @@ export const bareWorkerEventsSubscription = Subscription.make(
         onOpenSettings,
         onOpenEnvironments,
         onWindowKeyDown,
+        onWindowOnline,
         onLiveConversations,
         onLiveSnapshot,
         onLiveCredits,
@@ -349,6 +355,7 @@ export const bareWorkerEventsSubscription = Subscription.make(
           liveAccountProfileListeners.delete(onLiveAccountProfile)
           if (typeof window !== "undefined") {
             window.removeEventListener("keydown", onWindowKeyDown)
+            window.removeEventListener("online", onWindowOnline)
           }
         })
     )

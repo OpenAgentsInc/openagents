@@ -56,7 +56,9 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
   })
   const authCoordinator = createAuthModeCoordinator({
     ensureRuntime: opts.ensureRuntime,
-    windowBus
+    getRuntime: opts.getRuntime,
+    windowBus,
+    authManager
   })
 
   const hfSecretStorage = createDesktopSecretStorage(store, "psionic.hf_token", safeStorage)

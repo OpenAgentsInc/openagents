@@ -88,6 +88,16 @@ export function createDesktopEngineEventHandler(
     if (event.kind === "fire_loop_halted") {
       logger.warn("engine", `FireLoop halted (${event.triggerKind}): ${event.reason}`)
     }
+    if (event.kind === "auth_lost") {
+      logger.warn(
+        "auth",
+        `Engine reported unrecoverable auth failure (${event.status}: ${event.reason})`
+      )
+      if (!curRt.localOnlyMode) {
+        void curRt.authCoordinator.verifyAuthStateAsync().catch(() => undefined)
+      }
+      return
+    }
     if (event.kind === "ended") {
       const engine = deps.getEngine()
       const previewKey = event.conversationId || "__default__"
@@ -104,6 +114,9 @@ export function createDesktopEngineEventHandler(
           "OpenAgents finished",
           finishedPreview.trim() || "Turn completed."
         )
+      }
+      if (event.ending === "auth_required" && !curRt.localOnlyMode) {
+        void curRt.authCoordinator.verifyAuthStateAsync().catch(() => undefined)
       }
       logger.info("engine", `Turn ended (${event.ending})`)
       void windowBus.refreshGitStatusAndPush().catch(() => undefined)

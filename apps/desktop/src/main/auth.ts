@@ -398,6 +398,14 @@ export class BareAuthManager {
         refresh_token: current.refreshToken
       })
       if (res.status === 0) return { session: null, offline: true }
+      if (res.status >= 400 && res.status < 500) {
+        // Definitive rejection (revoked, rotated by another process, invalid grant):
+        // clear the session immediately so listeners and the renderer transition to signed-out.
+        if (this.sessionGen === startGen && this.session !== null) {
+          this.clearSession()
+        }
+        return { session: null, offline: false }
+      }
       if (res.status < 200 || res.status >= 300 || !res.json) return { session: null, offline: false }
       const nextAccess = typeof res.json["access_token"] === "string" ? res.json["access_token"] : ""
       if (!nextAccess) return { session: null, offline: false }
@@ -434,11 +442,6 @@ export class BareAuthManager {
     return task
   }
 
-  private async refreshTokens(current: BareAuthSession): Promise<BareAuthSession | null> {
-    const res = await this.refreshTokensWithStatus(current)
-    return res.session
-  }
-
   async getFreshAuthHeader(opts?: { readonly force?: boolean | undefined }): Promise<string | null> {
     const current = this.session
     if (!current) return null
@@ -446,6 +449,12 @@ export class BareAuthManager {
     const shouldRefresh = opts?.force === true || current.expiresAtMs <= now + 90_000
     if (!shouldRefresh) {
       return current.accessToken.length > 0 ? `Bearer ${current.accessToken}` : null
+    }
+    if (!current.refreshToken) {
+      if (opts?.force === true && this.session === current) {
+        this.clearSession()
+      }
+      return null
     }
     const { session: refreshed, offline } = await this.refreshTokensWithStatus(current)
     if (refreshed && refreshed.accessToken.length > 0) {
@@ -468,6 +477,9 @@ export class BareAuthManager {
       if (refreshed.offline) {
         // Preserve stored session while offline so local Inkling 2 Mini remains usable.
         return { session: null, offline: true }
+      }
+      if (!this.session) {
+        return { session: null, offline: false }
       }
       if (refreshed.session) candidate = refreshed.session
     }
@@ -510,6 +522,9 @@ export class BareAuthManager {
         if (refreshed.offline) {
           return { session: null, offline: true }
         }
+        if (!this.session) {
+          return { session: null, offline: false }
+        }
         if (refreshed.session) {
           candidate = refreshed.session
           continue
@@ -518,7 +533,9 @@ export class BareAuthManager {
       break
     }
 
-    this.clearSession()
+    if (this.session !== null) {
+      this.clearSession()
+    }
     return { session: null, offline: false }
   }
 
@@ -796,8 +813,9 @@ export class BareAuthManager {
     let sess = this.session
     if (!sess) return { ok: false, message: "Not signed in." }
     if (sess.expiresAtMs <= this.nowMs() + 90_000) {
-      const refreshed = await this.refreshTokens(sess)
-      if (refreshed) sess = refreshed
+      const refreshed = await this.refreshTokensWithStatus(sess)
+      if (!this.session) return { ok: false, message: "Session expired." }
+      if (refreshed.session) sess = refreshed.session
     }
 
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -815,11 +833,19 @@ export class BareAuthManager {
           return { ok: true, ...this.cachedSyncGrant }
         }
       }
-      if (attempt === 0 && (res.status === 401 || res.status === 403)) {
-        const refreshed = await this.refreshTokens(sess)
-        if (refreshed) {
-          sess = refreshed
-          continue
+      if (res.status === 401 || res.status === 403) {
+        if (attempt === 0) {
+          const refreshed = await this.refreshTokensWithStatus(sess)
+          if (refreshed.offline) break
+          if (refreshed.session) {
+            sess = refreshed.session
+            continue
+          }
+          if (!sess.refreshToken && this.session === sess) {
+            this.clearSession()
+          }
+        } else if (this.session === sess) {
+          this.clearSession()
         }
       }
       break
@@ -836,16 +862,25 @@ export class BareAuthManager {
     let sess = this.session
     if (!sess) return { status: 401, json: { ok: false, error: "Not signed in." } }
     if (sess.expiresAtMs <= this.nowMs() + 90_000) {
-      const refreshed = await this.refreshTokens(sess)
-      if (refreshed) sess = refreshed
+      const refreshed = await this.refreshTokensWithStatus(sess)
+      if (!this.session) return { status: 401, json: { ok: false, error: "Session expired." } }
+      if (refreshed.session) sess = refreshed.session
     }
     for (let attempt = 0; attempt < 2; attempt++) {
       const res = await this.httpJson(method, urlPath, body, sess.accessToken)
-      if (attempt === 0 && (res.status === 401 || res.status === 403)) {
-        const refreshed = await this.refreshTokens(sess)
-        if (refreshed) {
-          sess = refreshed
-          continue
+      if (res.status === 401 || res.status === 403) {
+        if (attempt === 0) {
+          const refreshed = await this.refreshTokensWithStatus(sess)
+          if (refreshed.offline) return res
+          if (refreshed.session) {
+            sess = refreshed.session
+            continue
+          }
+          if (res.status === 401 && !sess.refreshToken && this.session === sess) {
+            this.clearSession()
+          }
+        } else if (res.status === 401 && this.session === sess) {
+          this.clearSession()
         }
       }
       return res

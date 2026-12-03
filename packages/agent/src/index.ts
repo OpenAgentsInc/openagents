@@ -14,6 +14,7 @@ export {
   OPENAGENTS_NEON_MODELS,
   OPENAGENTS_PROVIDER_ID,
   resolveInferenceEndpointUrl,
+  SESSION_EXPIRED_ERROR_MESSAGE,
   SYNC_INFERENCE_COMPRESS_MAX_BYTES,
   type EncodedInferencePayload,
   type InferenceRequestEncoding,
