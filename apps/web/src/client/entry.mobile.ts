@@ -1,5 +1,9 @@
 import { BrowserHost } from "effect/ui/html"
 import { Effect, Layer } from "effect"
+import { initSpinnerEpoch, installWindowRefocusGuard } from "@openagentsinc/ui/dom"
+
+initSpinnerEpoch()
+installWindowRefocusGuard()
 import {
   ApplyBareUpdate,
   BareApp,

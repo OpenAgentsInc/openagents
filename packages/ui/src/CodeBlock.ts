@@ -1,11 +1,16 @@
 import type { Html } from "effect/ui/html"
 import { CopyButton } from "./Button.ts"
+import {
+  tokenizeCodeLines,
+  type CodeTokenizerPort
+} from "./dom/codeTokenizerPort.ts"
 
 export interface CodeBlockOptions {
   readonly code: string
   readonly language?: string | undefined
   readonly keyPrefix?: string | undefined
   readonly showCopyButton?: boolean | undefined
+  readonly tokenizer?: CodeTokenizerPort | undefined
   readonly className?: string | undefined
   readonly testId?: string | undefined
 }
@@ -51,6 +56,22 @@ export const CodeBlock = <Msg>(h: Html.H<Msg>, options: CodeBlockOptions) => {
             })
           )
           : null,
-      h.pre.class("oa-codeblock-pre").children(h.code(options.code))
+      h.pre.class("oa-codeblock-pre").children(
+        options.tokenizer
+          ? h.code.children(
+              ...tokenizeCodeLines(options.code, options.language, options.tokenizer).map(
+                (tokens, lineIdx, all) =>
+                  h.span.children(
+                    ...tokens.map((tok) =>
+                      tok.kind === "plain"
+                        ? tok.text
+                        : h.span.class(`oa-code-tok oa-code-tok-${tok.kind}`).children(tok.text)
+                    ),
+                    lineIdx < all.length - 1 ? "\n" : ""
+                  )
+              )
+            )
+          : h.code(options.code)
+      )
     )
 }

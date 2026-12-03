@@ -1,3 +1,4 @@
+import { uiFetch } from "./dom/httpTransport.ts"
 import { Mount, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
@@ -106,7 +107,7 @@ const AttachGhosttyTerminal = Mount.makeStream(
           const tid = encodeURIComponent(args.terminalId)
 
           const postJson = (path: string, payload: Record<string, unknown>): Promise<void> =>
-            fetch(`${base}${path}`, {
+            uiFetch(`${base}${path}`, {
               method: "POST",
               credentials: "same-origin",
               headers: { "content-type": "application/json" },
@@ -178,7 +179,7 @@ const AttachGhosttyTerminal = Mount.makeStream(
             if (lastSeq > 0) qs.set("afterSeq", String(lastSeq))
 
             try {
-              const res = await fetch(`${base}/api/terminal/sessions/${tid}/stream?${qs.toString()}`, {
+              const res = await uiFetch(`${base}/api/terminal/sessions/${tid}/stream?${qs.toString()}`, {
                 method: "GET",
                 credentials: "same-origin",
                 headers: { accept: "text/event-stream" },

@@ -9,7 +9,7 @@ import { Locator, TestHost } from "effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer, Schema } from "effect"
 import { TestClock } from "effect/testing"
-import { renderMessageRow } from "../client/components/MessageRow.ts"
+import { renderMessageRow } from "@openagentsinc/ui/ai"
 import {
   GoalVerifier,
   type StageBVerifierRunner,

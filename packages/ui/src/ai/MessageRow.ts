@@ -15,28 +15,17 @@ import {
   type ActivityLogDisplayMode
 } from "@openagentsinc/shared/thread-hygiene.ts"
 import type { ChatMessage } from "@openagentsinc/shared/wire.ts"
-import {
-  ActivityGroup,
-  Bubble,
-  BubbleContent,
-  HtmlRenderFrame,
-  McpAppFrame,
-  McpElicitationCard,
-  type McpElicitationResolvedState,
-  Message,
-  MessageAttachmentGallery,
-  MessageContent,
-  MessageCopyAction,
-  MessageFooter,
-  MessageInfoToggle,
-  MessageLaneButton,
-  UserMessageContextChips,
-  WorkingRow
-} from "@openagentsinc/ui/ai"
+import { ActivityGroup } from "./ActivityGroup.ts"
+import { UserMessageContextChips } from "./ContextChip.ts"
+import { HtmlRenderFrame } from "./HtmlRenderFrame.ts"
+import { MessageAttachmentGallery } from "./ImageAttachments.ts"
+import { McpAppFrame } from "./McpAppFrame.ts"
+import { McpElicitationCard, type McpElicitationResolvedState } from "./McpElicitationCard.ts"
+import { Bubble, BubbleContent, Message, MessageContent, MessageCopyAction, MessageFooter, MessageInfoToggle, MessageLaneButton, WorkingRow } from "./Message.ts"
 import {
   MarkdownView,
   renderHighlightedTextNodes
-} from "@openagentsinc/ui/primitives"
+} from "../primitives/index.ts"
 
 export interface McpElicitationDecisionPayload {
   readonly messageId: string

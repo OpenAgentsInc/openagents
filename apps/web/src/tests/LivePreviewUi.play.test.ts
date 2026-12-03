@@ -7,7 +7,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { InspectorPane } from "../client/components/InspectorPane.ts"
-import { renderMessageRow } from "../client/components/MessageRow.ts"
+import { renderMessageRow } from "@openagentsinc/ui/ai"
 import {
   WorkspaceDiffQuery,
   WorkspaceFileQuery,

@@ -1,3 +1,4 @@
+import { uiFetch } from "./dom/httpTransport.ts"
 import { Command, Component, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Schema } from "effect"
@@ -137,7 +138,7 @@ const FetchSessionTerminals = Command.make(
       }
       const base = apiBaseUrl.replace(/\/+$/, "")
       try {
-        const res = await fetch(
+        const res = await uiFetch(
           `${base}/api/terminal/sessions?sessionId=${encodeURIComponent(sessionId)}`,
           { credentials: "same-origin", headers: { accept: "application/json" } }
         )
@@ -159,7 +160,7 @@ const FetchSessionTerminals = Command.make(
           })
         }
         // Auto-spawn the first interactive shell when opening the terminal tab/drawer
-        const createRes = await fetch(`${base}/api/terminal/sessions`, {
+        const createRes = await uiFetch(`${base}/api/terminal/sessions`, {
           method: "POST",
           credentials: "same-origin",
           headers: { "content-type": "application/json", accept: "application/json" },
@@ -204,7 +205,7 @@ const CreateSessionTerminal = Command.make(
     Effect.promise(async () => {
       const base = apiBaseUrl.replace(/\/+$/, "")
       try {
-        const res = await fetch(`${base}/api/terminal/sessions`, {
+        const res = await uiFetch(`${base}/api/terminal/sessions`, {
           method: "POST",
           credentials: "same-origin",
           headers: { "content-type": "application/json", accept: "application/json" },
@@ -248,7 +249,7 @@ const ClearSessionTerminal = Command.make(
   ({ sessionId, terminalId, apiBaseUrl }) =>
     Effect.promise(async () => {
       const base = apiBaseUrl.replace(/\/+$/, "")
-      await fetch(`${base}/api/terminal/sessions/${encodeURIComponent(terminalId)}/clear`, {
+      await uiFetch(`${base}/api/terminal/sessions/${encodeURIComponent(terminalId)}/clear`, {
         method: "POST",
         credentials: "same-origin",
         headers: { "content-type": "application/json" },
@@ -264,7 +265,7 @@ const CloseSessionTerminal = Command.make(
   ({ sessionId, terminalId, apiBaseUrl }) =>
     Effect.promise(async () => {
       const base = apiBaseUrl.replace(/\/+$/, "")
-      await fetch(
+      await uiFetch(
         `${base}/api/terminal/sessions/${encodeURIComponent(terminalId)}?sessionId=${encodeURIComponent(sessionId)}`,
         { method: "DELETE", credentials: "same-origin" }
       ).catch(() => undefined)

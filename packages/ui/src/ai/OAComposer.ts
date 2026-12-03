@@ -1,3 +1,4 @@
+import { uiFetch } from "../dom/httpTransport.ts"
 import { Command, Mount, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
@@ -343,7 +344,7 @@ const uploadOrReadSingleDocument = async (
     try {
       const form = new FormData()
       form.append("file", file, file.name)
-      const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/uploads`, {
+      const res = await uiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/uploads`, {
         method: "POST",
         body: form
       })
@@ -450,7 +451,7 @@ const IngestComposerUrl = Command.make(
         })
       }
       try {
-        const res = await globalThis.fetch("/api/web/fetch", {
+        const res = await uiFetch("/api/web/fetch", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ url })

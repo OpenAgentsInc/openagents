@@ -28,7 +28,7 @@ import {
   partitionRecentChats
 } from "@openagentsinc/shared/workspace-flags.ts"
 import { BriefingsPanel } from "./BriefingsPanel.ts"
-import { UsageStrip } from "./UsageStrip.ts"
+import { UsageStrip } from "@openagentsinc/ui/ai"
 import { Icon } from "@openagentsinc/ui/icons"
 import { Badge, Button, EmptyMessage, Input, LoadingIndicator, Select } from "@openagentsinc/ui/primitives"
 import { AccountMenuAction, SidebarAccountMenu, SidebarFooterRow, SidebarGroup, SidebarIconButton, SidebarLifecycleShelf, SidebarPrimaryAction, SidebarSessionRow } from "@openagentsinc/ui/workbench"

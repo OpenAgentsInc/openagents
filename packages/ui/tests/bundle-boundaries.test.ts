@@ -171,4 +171,24 @@ describe("@openagentsinc/ui package & bundle boundaries", () => {
     const ideCss = fs.readFileSync(path.join(stylesRoot, "ide-workbench.css"), "utf8")
     expect(ideCss, "ide-workbench.css must not use !important").not.toContain("!important")
   })
+
+  it("enforces zero direct fetch(), localStorage, or app feature-flag imports outside dom/ ports", () => {
+    const files = collectTsFiles(srcRoot)
+    const violations: Array<string> = []
+    for (const file of files) {
+      const rel = path.relative(srcRoot, file).replaceAll(path.sep, "/")
+      if (rel.startsWith("dom/") || rel.startsWith("terminal/ghostty/")) continue
+      const source = fs.readFileSync(file, "utf8")
+      if (/(?<![.\w])fetch\s*\(/.test(source) || /\bglobalThis\.fetch\s*\(/.test(source)) {
+        violations.push(`${rel}: direct fetch() call (route through dom/httpTransport.ts uiFetch)`)
+      }
+      if (/\blocalStorage\b/.test(source)) {
+        violations.push(`${rel}: direct localStorage access (route through dom/storageAdapter.ts getUiStorage)`)
+      }
+      if (source.includes("@openagentsinc/shared/workspace-flags.ts")) {
+        violations.push(`${rel}: imports app feature flag workspace-flags.ts (accept explicit prop instead)`)
+      }
+    }
+    expect(violations).toEqual([])
+  })
 })

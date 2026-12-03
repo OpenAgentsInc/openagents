@@ -28,6 +28,10 @@ import {
   VerifyBareMagicAuth
 } from "./BareApp.ts"
 import { installDesktopHost } from "./services/DesktopHost.ts"
+import { initSpinnerEpoch, installWindowRefocusGuard } from "@openagentsinc/ui/dom"
+
+initSpinnerEpoch()
+installWindowRefocusGuard()
 import { registerStaticAssetServiceWorker } from "./services/ServiceWorkerRegistration.ts"
 import { installWebIdeBridgeIfBrowser } from "./services/WebIdeBridge.ts"
 

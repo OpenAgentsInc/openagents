@@ -14,7 +14,7 @@ import {
   type ConnectorCatalogEntry
 } from "@openagentsinc/shared/project-connectors.ts"
 import { ProjectConnector } from "@openagentsinc/shared/teams-projects.ts"
-import { Icon } from "@openagentsinc/ui/icons"
+import { Icon } from "../icons/index.ts"
 import {
   Alert,
   Badge,
@@ -22,7 +22,7 @@ import {
   EmptyMessage,
   Input,
   SegmentedControl
-} from "@openagentsinc/ui/primitives"
+} from "../primitives/index.ts"
 
 export const ProjectConnectorsPanelProps = Schema.Struct({
   projectId: Schema.String,

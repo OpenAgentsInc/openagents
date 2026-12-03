@@ -3,6 +3,7 @@ import { Popover as KitPopover } from "effect/ui/kit"
 import { Html } from "effect/ui/html"
 import { Schema } from "effect"
 import { Icon } from "./Icon.ts"
+import { shouldSuppressOutsidePressOnWindowRefocus } from "./dom/outsidePressGuard.ts"
 import { ButtonVariant, ControlSize, SemanticColor, type UiSlot } from "./types.ts"
 
 export const PopoverProps = Schema.Struct({
@@ -51,7 +52,8 @@ export const Popover = Html.component({
       },
       onEmit: {
         RequestedOpen: () => PopoverMessage.RequestedOpen(),
-        RequestedClose: () => PopoverMessage.RequestedClose(),
+        RequestedClose: () =>
+          shouldSuppressOutsidePressOnWindowRefocus() ? undefined : PopoverMessage.RequestedClose(),
         Settled: () => undefined
       },
       view: (popover) =>
@@ -135,7 +137,8 @@ export const ControlledPopover = <Msg, R = never>(
     },
     onEmit: {
       RequestedOpen: () => options.onOpenChange(true),
-      RequestedClose: () => options.onOpenChange(false),
+      RequestedClose: () =>
+        shouldSuppressOutsidePressOnWindowRefocus() ? undefined : options.onOpenChange(false),
       Settled: () => undefined
     },
     view: (popover) =>

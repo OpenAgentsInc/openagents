@@ -1,3 +1,4 @@
+import { getUiStorage } from "./dom/storageAdapter.ts"
 import { Command, Component } from "effect/ui"
 import type { Html } from "effect/ui/html"
 import { Effect, Schema } from "effect"
@@ -281,7 +282,7 @@ export const resolveTheme = (theme: UiTheme): ResolvedUiTheme => {
 export const readStoredThemeMode = (): UiTheme | null => {
   if (typeof window === "undefined") return null
   try {
-    const raw = window.localStorage?.getItem(THEME_STORAGE_KEY)
+    const raw = getUiStorage()?.getItem(THEME_STORAGE_KEY)
     if (raw === "system" || raw === "light" || raw === "dark") {
       return raw
     }
@@ -294,11 +295,11 @@ export const readStoredThemeMode = (): UiTheme | null => {
 export const readStoredColorTheme = (): UiColorThemeId | null => {
   if (typeof window === "undefined") return null
   try {
-    const raw = window.localStorage?.getItem(COLOR_THEME_STORAGE_KEY)
+    const raw = getUiStorage()?.getItem(COLOR_THEME_STORAGE_KEY)
     if (isUiColorThemeId(raw)) {
       return raw
     }
-    const legacyMode = window.localStorage?.getItem(THEME_STORAGE_KEY)
+    const legacyMode = getUiStorage()?.getItem(THEME_STORAGE_KEY)
     if (legacyMode === "light") return "light"
     if (legacyMode === "dark") return DEFAULT_COLOR_THEME_ID
   } catch {
@@ -359,8 +360,8 @@ export const applyColorTheme = (
   }
   if (persist && typeof window !== "undefined") {
     try {
-      window.localStorage?.setItem(COLOR_THEME_STORAGE_KEY, spec.id)
-      window.localStorage?.setItem(THEME_STORAGE_KEY, spec.polarity)
+      getUiStorage()?.setItem(COLOR_THEME_STORAGE_KEY, spec.id)
+      getUiStorage()?.setItem(THEME_STORAGE_KEY, spec.polarity)
     } catch {
       // ignore storage quota / privacy errors
     }
@@ -415,9 +416,9 @@ export const applyTheme = (theme: UiTheme): void => {
   }
   if (typeof window !== "undefined") {
     try {
-      window.localStorage?.setItem(THEME_STORAGE_KEY, theme)
+      getUiStorage()?.setItem(THEME_STORAGE_KEY, theme)
       if (theme === "system") {
-        window.localStorage?.removeItem(COLOR_THEME_STORAGE_KEY)
+        getUiStorage()?.removeItem?.(COLOR_THEME_STORAGE_KEY)
       }
     } catch {
       // ignore storage quota / privacy errors

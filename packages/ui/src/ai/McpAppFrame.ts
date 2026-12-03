@@ -1,3 +1,4 @@
+import { uiFetch } from "../dom/httpTransport.ts"
 import { Command, Mount, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
@@ -114,7 +115,7 @@ const FetchMcpAppResourceCommand = Command.make(
         return McpAppFrameMessage.SettledFetchAppHtml({ ok: false, html: null })
       }
       try {
-        const res = await fetch(fetchUrl, {
+        const res = await uiFetch(fetchUrl, {
           method: "GET",
           headers: { accept: "application/json" }
         })

@@ -10,7 +10,7 @@ import {
   ProjectConnectorsPanel,
   ProjectConnectorsPanelEvents,
   ProjectConnectorsPanelProps
-} from "../client/components/ProjectConnectorsPanel.ts"
+} from "@openagentsinc/ui/workbench"
 import {
   CONNECTOR_CATALOG,
   findConnectorCatalogEntry,

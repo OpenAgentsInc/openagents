@@ -1,3 +1,4 @@
+import { getUiStorage } from "./dom/storageAdapter.ts"
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Schema } from "effect"
@@ -312,7 +313,7 @@ export const buildModelPickerSections = (input: {
 export const readStoredModelIds = (storageKey: string): ReadonlyArray<string> => {
   if (typeof window === "undefined") return []
   try {
-    const raw = window.localStorage.getItem(storageKey)
+    const raw = getUiStorage()?.getItem(storageKey)
     if (!raw) return []
     const parsed: unknown = JSON.parse(raw)
     if (!Array.isArray(parsed)) return []
@@ -339,7 +340,7 @@ export const writeStoredModelIds = (
 ): void => {
   if (typeof window === "undefined") return
   try {
-    window.localStorage.setItem(storageKey, JSON.stringify([...ids]))
+    getUiStorage()?.setItem(storageKey, JSON.stringify([...ids]))
   } catch {
     // Ignore storage quota or private-mode restrictions.
   }

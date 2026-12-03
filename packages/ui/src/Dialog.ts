@@ -1,5 +1,6 @@
 import { Dialog as KitDialog } from "effect/ui/kit"
 import type { Html } from "effect/ui/html"
+import { shouldSuppressOutsidePressOnWindowRefocus } from "./dom/outsidePressGuard.ts"
 import { Icon } from "./Icon.ts"
 import type { UiSlot } from "./types.ts"
 
@@ -27,7 +28,8 @@ export const Dialog = <Msg, R = never>(h: Html.H<Msg>, options: DialogOptions<Ms
       modal: true
     },
     onEmit: {
-      RequestedClose: () => options.onClose,
+      RequestedClose: () =>
+        shouldSuppressOutsidePressOnWindowRefocus() ? undefined : options.onClose,
       RequestedOpen: () => undefined,
       Settled: () => undefined
     },

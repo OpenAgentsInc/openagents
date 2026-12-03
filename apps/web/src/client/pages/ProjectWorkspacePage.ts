@@ -114,14 +114,14 @@ import {
   ProjectWorkspaceQuery
 } from "../queries/WorkspaceQueries.ts"
 import { ApprovalCard } from "../components/ApprovalCard.ts"
-import { ErrorBanner } from "../components/ErrorBanner.ts"
-import { ProjectArtifactViewer } from "../components/ProjectArtifactViewer.ts"
-import { ProjectConnectorsPanel } from "../components/ProjectConnectorsPanel.ts"
+import { ErrorBanner } from "@openagentsinc/ui/ai"
+import { ProjectArtifactViewer } from "@openagentsinc/ui/workbench"
+import { ProjectConnectorsPanel } from "@openagentsinc/ui/workbench"
 import { ProjectSettingsModal } from "../components/ProjectSettingsModal.ts"
 import { ProjectThreadDetail } from "../components/ProjectThreadDetail.ts"
-import { ProjectTriageCard } from "../components/ProjectTriageCard.ts"
-import { renderTodosPanel } from "../components/TodosPanel.ts"
-import { renderTranscript } from "../components/Transcript.ts"
+import { ProjectTriageCard } from "@openagentsinc/ui/workbench"
+import { renderTodosPanel } from "@openagentsinc/ui/ai"
+import { renderTranscript } from "@openagentsinc/ui/ai"
 import {
   applyOutboxTriageOverlay,
   getDefaultOfflineOutbox,

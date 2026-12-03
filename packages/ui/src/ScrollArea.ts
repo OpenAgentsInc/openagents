@@ -1,11 +1,27 @@
+import { Mount } from "effect/ui"
 import { ScrollArea as KitScrollArea } from "effect/ui/kit"
 import type { Html } from "effect/ui/html"
+import { Effect, Stream } from "effect"
+import { attachScrollFadeMask } from "./dom/scrollFadeMask.ts"
 import type { UiSlot } from "./types.ts"
+
+const AttachScrollFadeMask = Mount.makeStream(
+  "oa/ScrollAreaFadeMask",
+  {},
+  (node: HTMLElement) =>
+    Stream.callback<never>(() =>
+      Effect.acquireRelease(
+        Effect.sync(() => attachScrollFadeMask(node)),
+        (cleanup) => Effect.sync(cleanup)
+      ).pipe(Effect.asVoid)
+    )
+)
 
 export interface ScrollAreaOptions<Msg, R = never> {
   readonly key?: string | undefined
   readonly orientation?: "vertical" | "horizontal" | "both" | undefined
   readonly keepMountedScrollbars?: boolean | undefined
+  readonly fadeEdges?: boolean | undefined
   readonly className?: string | undefined
   readonly viewportClassName?: string | undefined
   readonly contentClassName?: string | undefined
@@ -47,7 +63,10 @@ export const ScrollArea = <Msg, R = never>(
         .children(
           scrollArea
             .viewport(
-              h.div.class(
+              (options.fadeEdges
+                ? h.div.onMount(AttachScrollFadeMask())
+                : h.div
+              ).class(
                 options.viewportClassName
                   ? `oa-scroll-area-viewport ${options.viewportClassName}`
                   : "oa-scroll-area-viewport"

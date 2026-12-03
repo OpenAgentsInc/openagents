@@ -3,6 +3,7 @@ import { Menu as KitMenu } from "effect/ui/kit"
 import { Html } from "effect/ui/html"
 import { Schema } from "effect"
 import { Icon, IconName } from "./Icon.ts"
+import { shouldSuppressOutsidePressOnWindowRefocus } from "./dom/outsidePressGuard.ts"
 import { ButtonVariant, ControlSize, SemanticColor } from "./types.ts"
 
 export const MenuActionItem = Schema.Struct({
@@ -72,7 +73,8 @@ export const Menu = Html.component({
       },
       onEmit: {
         RequestedOpen: () => MenuMessage.RequestedOpen(),
-        RequestedClose: () => MenuMessage.RequestedClose(),
+        RequestedClose: () =>
+          shouldSuppressOutsidePressOnWindowRefocus() ? undefined : MenuMessage.RequestedClose(),
         Picked: ({ value }) => MenuMessage.PickedItem({ value }),
         Highlighted: () => undefined,
         RequestedQuery: () => undefined,

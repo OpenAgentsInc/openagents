@@ -11,7 +11,7 @@ import {
   HandoffTargetCommand,
   SessionCommandsNoop
 } from "../client/commands/SessionCommands.ts"
-import { formatAbnormalEndingLabel } from "../client/components/MessageRow.ts"
+import { formatAbnormalEndingLabel } from "@openagentsinc/ui/ai"
 import { DesktopQueriesWeb } from "../client/queries/DesktopQueries.ts"
 import { DiagnosticsQueriesSsr } from "../client/queries/DiagnosticsQueries.ts"
 import { MobilePushQueriesSsr } from "../client/queries/MobilePushQueries.ts"

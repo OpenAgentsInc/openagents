@@ -7,7 +7,7 @@ import { Locator, TestHost } from "effect/ui/testing"
 import { describe, expect, it } from "@effect/vitest"
 import { ByteSize, Effect, Layer, Schema } from "effect"
 import { TestClock } from "effect/testing"
-import { renderTranscript } from "../client/components/Transcript.ts"
+import { renderTranscript } from "@openagentsinc/ui/ai"
 import {
   computeMobileViewportUpdate,
   installMobileViewportKeyboardSync

@@ -38,7 +38,7 @@ import {
   stripInternalCoordinatorPreamble
 } from "@openagentsinc/shared/project-chats.ts"
 import { formatWorkspaceManifest } from "@openagentsinc/shared/workspace-manifest.ts"
-import { renderMessageRow } from "../client/components/MessageRow.ts"
+import { renderMessageRow } from "@openagentsinc/ui/ai"
 import {
   ProjectWorkspacePage,
   ProjectWorkspacePageMessage

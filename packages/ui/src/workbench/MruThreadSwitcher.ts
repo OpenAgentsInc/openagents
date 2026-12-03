@@ -1,12 +1,12 @@
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Schema } from "effect"
-import { Icon } from "@openagentsinc/ui/icons"
+import { Icon } from "../icons/index.ts"
 import {
   Badge,
   Button,
   Kbd
-} from "@openagentsinc/ui/primitives"
+} from "../primitives/index.ts"
 
 export const MruThreadSwitcherItem = Schema.Struct({
   id: Schema.String,

@@ -1,6 +1,7 @@
 import { ContextMenu as KitContextMenu } from "effect/ui/kit"
 import type { Html } from "effect/ui/html"
 import { Icon, type IconName } from "./Icon.ts"
+import { shouldSuppressOutsidePressOnWindowRefocus } from "./dom/outsidePressGuard.ts"
 import type { UiSlot } from "./types.ts"
 
 export interface ContextMenuItem {
@@ -46,7 +47,8 @@ export const ContextMenu = <Msg, R = never>(
     },
     onEmit: {
       RequestedOpen: () => options.onOpen,
-      RequestedClose: () => options.onClose,
+      RequestedClose: () =>
+        shouldSuppressOutsidePressOnWindowRefocus() ? undefined : options.onClose,
       Picked: ({ value }) => options.onPick(value),
       Highlighted: () => undefined,
       Settled: () => undefined

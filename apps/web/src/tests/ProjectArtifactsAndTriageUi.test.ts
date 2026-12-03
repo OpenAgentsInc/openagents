@@ -10,11 +10,11 @@ import {
   isImageLibraryItem,
   ProjectArtifactViewer,
   ProjectArtifactViewerEvents
-} from "../client/components/ProjectArtifactViewer.ts"
+} from "@openagentsinc/ui/workbench"
 import {
   extractQuickAnswerOptions,
   ProjectTriageCard
-} from "../client/components/ProjectTriageCard.ts"
+} from "@openagentsinc/ui/workbench"
 import type {
   ProjectLibraryItem,
   ProjectPullRequest,

@@ -15,7 +15,7 @@ import {
   UpdateNotificationPreferencesCommand
 } from "../client/commands/MobilePushCommands.ts"
 import { SessionCommandsNoop } from "../client/commands/SessionCommands.ts"
-import { ProjectTriageCard } from "../client/components/ProjectTriageCard.ts"
+import { ProjectTriageCard } from "@openagentsinc/ui/workbench"
 import { MobilePushSettingsQuery } from "../client/queries/MobilePushQueries.ts"
 import { SessionStream } from "../client/queries/SessionStream.ts"
 import { AuthStatusQuery, WorkspaceQueriesSsr } from "../client/queries/WorkspaceQueries.ts"

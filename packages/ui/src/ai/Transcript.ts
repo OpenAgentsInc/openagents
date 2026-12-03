@@ -3,13 +3,10 @@ import type { Html } from "effect/ui/html"
 import { stripInternalCoordinatorPreamble } from "@openagentsinc/shared/project-chats.ts"
 import type { ActivityLogDisplayMode } from "@openagentsinc/shared/thread-hygiene.ts"
 import type { ChatMessage, InferenceStats } from "@openagentsinc/shared/wire.ts"
-import {
-  AssistantSelectionToolbar,
-  formatTurnInfoText,
-  TimelineMinimap,
-  type McpElicitationResolvedState,
-  type TimelineMinimapMarker
-} from "@openagentsinc/ui/ai"
+import { AssistantSelectionToolbar } from "./AssistantSelectionToolbar.ts"
+import { type McpElicitationResolvedState } from "./McpElicitationCard.ts"
+import { formatTurnInfoText } from "./Message.ts"
+import { TimelineMinimap, type TimelineMinimapMarker } from "./TimelineMinimap.ts"
 import {
   renderMessageRow,
   type McpAppMessagePayload,

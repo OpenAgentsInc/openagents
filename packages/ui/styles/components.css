@@ -1714,6 +1714,7 @@
     width: var(--indicator-size, 1em);
     height: var(--indicator-size, 1em);
     animation: oa-rotate var(--indicator-rotate-duration, 0.8s) linear infinite;
+    animation-delay: calc(-1 * var(--oa-spinner-epoch-ms, 0ms));
     transition: opacity 0.15s ease;
   }
 

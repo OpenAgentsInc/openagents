@@ -45,8 +45,8 @@ import {
 } from "../commands/SessionCommands.ts"
 import { SessionStream } from "../queries/SessionStream.ts"
 import { ApprovalCard } from "./ApprovalCard.ts"
-import { renderTodosPanel } from "./TodosPanel.ts"
-import { renderTranscript } from "./Transcript.ts"
+import { renderTodosPanel } from "@openagentsinc/ui/ai"
+import { renderTranscript } from "@openagentsinc/ui/ai"
 
 export const ProjectThreadDetailProps = Schema.Struct({
   projectId: Schema.String,

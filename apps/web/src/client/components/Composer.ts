@@ -35,7 +35,7 @@ import {
   OAVoiceState
 } from "@openagentsinc/ui/composer"
 import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
-import { ErrorBanner } from "./ErrorBanner.ts"
+import { ErrorBanner } from "@openagentsinc/ui/ai"
 import {
   CommandAck,
   EditQueuedTurnCommand,

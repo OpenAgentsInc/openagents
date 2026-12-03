@@ -1,3 +1,4 @@
+import { uiFetch } from "./dom/httpTransport.ts"
 import { Command, Mount, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
@@ -21,12 +22,8 @@ import {
   PreviewViewportModeSchema
 } from "@openagentsinc/shared/preview-schema.ts"
 import type { ImageAttachment } from "@openagentsinc/shared/wire.ts"
-import { Badge } from "./Badge.ts"
-import { Button } from "./Button.ts"
-import { EmptyMessage } from "./EmptyMessage.ts"
+import { Badge, Button, EmptyMessage, Input, LoadingIndicator } from "./primitives/index.ts"
 import { Icon, type IconName } from "./Icon.ts"
-import { LoadingIndicator } from "./Indicator.ts"
-import { Input } from "./Input.ts"
 import { dispatchComposerPreviewChip } from "./ai/composer/eventBus.ts"
 
 /**
@@ -150,7 +147,7 @@ const DiscoverServersCmd = Command.make(
   ({ sessionId }) =>
     Effect.promise(async () => {
       try {
-        const res = await fetch(`/api/preview/servers?sessionId=${encodeURIComponent(sessionId)}`, {
+        const res = await uiFetch(`/api/preview/servers?sessionId=${encodeURIComponent(sessionId)}`, {
           credentials: "same-origin"
         })
         const json = (await res.json().catch(() => ({}))) as Record<string, unknown>
@@ -193,7 +190,7 @@ const OpenPreviewSessionCmd = Command.make(
   ({ sessionId, url, viewportMode, width, height, rotated }) =>
     Effect.promise(async () => {
       try {
-        const res = await fetch("/api/preview/sessions", {
+        const res = await uiFetch("/api/preview/sessions", {
           method: "POST",
           credentials: "same-origin",
           headers: { "content-type": "application/json" },
@@ -240,7 +237,7 @@ const DispatchPreviewActionCmd = Command.make(
     Effect.promise(async () => {
       try {
         const action = JSON.parse(actionJson) as PreviewActionRequest
-        const res = await fetch(`/api/preview/sessions/${encodeURIComponent(previewId)}/action`, {
+        const res = await uiFetch(`/api/preview/sessions/${encodeURIComponent(previewId)}/action`, {
           method: "POST",
           credentials: "same-origin",
           headers: { "content-type": "application/json" },

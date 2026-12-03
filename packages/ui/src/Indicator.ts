@@ -1,4 +1,5 @@
 import type { Html } from "effect/ui/html"
+import { initSpinnerEpoch } from "./dom/spinnerEpoch.ts"
 
 export interface LoadingIndicatorOptions {
   readonly size?: number | string | undefined
@@ -11,6 +12,7 @@ export const LoadingIndicator = <Msg>(
   h: Html.H<Msg>,
   options?: LoadingIndicatorOptions | undefined
 ) => {
+  initSpinnerEpoch()
   const style: Record<string, string> = {}
   if (options?.size !== undefined) {
     style["--indicator-size"] =

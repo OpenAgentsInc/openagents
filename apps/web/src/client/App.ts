@@ -124,20 +124,20 @@ import {
 import { ApprovalCard } from "./components/ApprovalCard.ts"
 import { CommandPalette, PaletteActionId } from "./components/CommandPalette.ts"
 import { Composer } from "./components/Composer.ts"
-import { ErrorBanner } from "./components/ErrorBanner.ts"
+import { ErrorBanner } from "@openagentsinc/ui/ai"
 import { ExternalSessionView } from "./components/ExternalSessionView.ts"
 import {
   MruThreadSwitcher,
   type MruThreadSwitcherItem
-} from "./components/MruThreadSwitcher.ts"
+} from "@openagentsinc/ui/workbench"
 import {
   InspectorPane,
   InspectorTab,
   RightPanelOpenRequest
 } from "./components/InspectorPane.ts"
 import { Sidebar } from "./components/Sidebar.ts"
-import { renderTodosPanel } from "./components/TodosPanel.ts"
-import { renderEmptyHero, renderTranscript } from "./components/Transcript.ts"
+import { renderTodosPanel } from "@openagentsinc/ui/ai"
+import { renderEmptyHero, renderTranscript } from "@openagentsinc/ui/ai"
 import { ClaimCreditsPage } from "./pages/ClaimCreditsPage.ts"
 import { EnvironmentsPage } from "./pages/EnvironmentsPage.ts"
 import { HOME_RELEASE_VERSION, HomePage } from "./pages/HomePage.ts"

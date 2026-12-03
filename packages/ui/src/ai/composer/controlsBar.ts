@@ -1,6 +1,5 @@
 import type { Html } from "effect/ui/html"
 import { COMPOSER_FILE_ACCEPT_ATTR, type ComposerDispatchMode, type PromptStashEntry } from "@openagentsinc/shared/composer.ts"
-import { ENABLE_WEB_EXTENDED_WORKSPACE_UI } from "@openagentsinc/shared/workspace-flags.ts"
 import { Icon } from "../../Icon.ts"
 import { renderComposerStashMenu } from "../ComposerStashMenu.ts"
 import {
@@ -461,6 +460,7 @@ export interface RenderComposerFooterOpts<Msg> {
   readonly stashEntries: ReadonlyArray<PromptStashEntry>
   readonly voiceState: OAVoiceState
   readonly voiceDuplexActive: boolean
+  readonly extendedWorkspaceUi?: boolean | undefined
   readonly sendAriaLabel?: string | undefined
   readonly stopAriaLabel?: string | undefined
   readonly sendTestId?: string | undefined
@@ -489,6 +489,7 @@ export const renderComposerFooter = <Msg>(
   opts: RenderComposerFooterOpts<Msg>
 ) => {
   const isDictating = opts.voiceState === "dictating"
+  const extendedWorkspaceUi = opts.extendedWorkspaceUi ?? false
   return h.div.key("composer-footer").class("oa-composer-footer").children(
     h.div.class("oa-composer-footer-left").children(
       h.label
@@ -541,7 +542,7 @@ export const renderComposerFooter = <Msg>(
             .class("truncate max-w-52 text-primary/90")
             .attrs({ "data-testid": "oa-model-picker-label" })
             .children(opts.modelTriggerLabel),
-          ENABLE_WEB_EXTENDED_WORKSPACE_UI &&
+          extendedWorkspaceUi &&
           !opts.isMultiModelMode &&
           opts.activeModelOption.supportsEffort !== false
             ? h.span
@@ -606,7 +607,7 @@ export const renderComposerFooter = <Msg>(
               h.span(String(opts.stashEntries.length))
             )
         : null,
-      ENABLE_WEB_EXTENDED_WORKSPACE_UI
+      extendedWorkspaceUi
         ? h.button
             .class("oa-composer-voice-btn")
             .attrs({
@@ -621,7 +622,7 @@ export const renderComposerFooter = <Msg>(
             .on("click", () => opts.onClickDictation())
             .children(Icon(h, { name: isDictating ? "mic-off" : "mic", size: 15 }))
         : null,
-      ENABLE_WEB_EXTENDED_WORKSPACE_UI
+      extendedWorkspaceUi
         ? h.button
             .class("oa-composer-voice-btn")
             .attrs({

@@ -19,7 +19,7 @@ import {
   type McpAppMessagePayload,
   type McpAppOpenLinkPayload,
   type McpAppToolCallPayload
-} from "../client/components/MessageRow.ts"
+} from "@openagentsinc/ui/ai"
 import { SessionStream } from "../client/queries/SessionStream.ts"
 import { WorkspaceQueriesSsr } from "../client/queries/WorkspaceQueries.ts"
 import { OPENAGENTS_STATUS_APP_URI } from "../mcp/ext/Apps.ts"
