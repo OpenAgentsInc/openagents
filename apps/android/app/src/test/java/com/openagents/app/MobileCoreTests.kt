@@ -13,10 +13,10 @@ class MobileCoreTests {
 
     @Test
     fun sseParserPreservesFramesAcrossChunkBoundaries() {
-        val parser = BareSSEFrameParser()
+        val parser = AppSSEFrameParser()
         val raw = "event: snapshot\ndata: {\"sessionId\":\"s1\",\"seq\":1}\n\n: keepalive\n\ndata: line1\ndata: line2\n\n"
         val bytes = raw.toByteArray(StandardCharsets.UTF_8)
-        val frames = mutableListOf<BareSSEFrame>()
+        val frames = mutableListOf<AppSSEFrame>()
         // Feed 3 bytes at a time to simulate arbitrary TCP segmentation.
         var offset = 0
         while (offset < bytes.size) {
@@ -33,7 +33,7 @@ class MobileCoreTests {
 
     @Test
     fun snapshotDifferEmitsIncrementalZeroDuplicationEvents() {
-        val snap1 = BareSessionSnapshot.parseJson(
+        val snap1 = AppSessionSnapshot.parseJson(
             """
             {
               "sessionId": "conv_1",
@@ -57,7 +57,7 @@ class MobileCoreTests {
             }
             """.trimIndent(),
         )!!
-        val differ = BareSessionSnapshotDiffer(targetTurn = 1, baselineAssistantCount = 0)
+        val differ = AppSessionSnapshotDiffer(targetTurn = 1, baselineAssistantCount = 0)
         val ev1 = differ.apply(snap1)
         assertFalse(differ.isFinished)
         assertEquals(2, ev1.size)
@@ -66,7 +66,7 @@ class MobileCoreTests {
         assertEquals("reply", ev1[1].getString("kind"))
         assertEquals("Hello", ev1[1].getString("text"))
 
-        val snap2 = BareSessionSnapshot.parseJson(
+        val snap2 = AppSessionSnapshot.parseJson(
             """
             {
               "sessionId": "conv_1",
@@ -216,7 +216,7 @@ class MobileCoreTests {
 
     @Test
     fun snapshotParsesPendingPermitCleanly() {
-        val snap = BareSessionSnapshot.parse(
+        val snap = AppSessionSnapshot.parse(
             JSONObject(
                 """
                 {

@@ -227,10 +227,10 @@ import {
   type DesktopIdeInvokeRequest
 } from "../shared/ipc.ts"
 import {
-  BareAuthManager,
+  DesktopAuthManager,
   WORKOS_ACCESS_TOKEN_SECRET_NAME,
   WORKOS_REFRESH_TOKEN_SECRET_NAME,
-  type BareAuthSession
+  type DesktopAuthSession
 } from "./auth.ts"
 import type { DesktopRuntime } from "./desktopRuntime.ts"
 import {
@@ -552,7 +552,7 @@ describe("Desktop security & process hardening (#14314)", () => {
 
     try {
       // 1. Seed a legacy plaintext `desktop-auth.json` and verify seamless migration + disk scrubbing
-      const legacyPlaintext: BareAuthSession = {
+      const legacyPlaintext: DesktopAuthSession = {
         origin,
         accountId: "acc_legacy_1",
         email: "alice@openagents.com",
@@ -564,7 +564,7 @@ describe("Desktop security & process hardening (#14314)", () => {
       }
       fs.writeFileSync(authFile, JSON.stringify(legacyPlaintext, null, 2), "utf8")
 
-      const migratedMgr = new BareAuthManager({
+      const migratedMgr = new DesktopAuthManager({
         apiOrigin: origin,
         authFilePath: authFile,
         store,
@@ -597,7 +597,7 @@ describe("Desktop security & process hardening (#14314)", () => {
       )
 
       // Reloading from scrubbed `desktop-auth.json` + encrypted `DesktopStore` restores full session
-      const reloadedMgr = new BareAuthManager({
+      const reloadedMgr = new DesktopAuthManager({
         apiOrigin: origin,
         authFilePath: authFile,
         store,
@@ -627,7 +627,7 @@ describe("Desktop security & process hardening (#14314)", () => {
         expect(rValid.status).toBe(200)
       }
 
-      const oauthMgr = new BareAuthManager({
+      const oauthMgr = new DesktopAuthManager({
         apiOrigin: origin,
         authFilePath: authFile,
         store,

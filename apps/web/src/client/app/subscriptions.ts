@@ -3,36 +3,36 @@ import { Effect, Queue, Schema, Stream } from "effect"
 import { formatUsdCredits } from "@openagentsinc/shared/credits.ts"
 import { VoiceThinkingLevel } from "@openagentsinc/voice"
 import {
-  BareProjectItem,
-  BareTeamInvitationItem,
-  BareTeamItem,
-  callBareCloudApi,
-  parseBareInvitationItem,
-  parseBareProjectItem,
-  parseBareProjectWorkspace,
-  parseBareTeamItem,
-  parseBareTeamMemberItem
-} from "../components/BareTeamsProjects.ts"
-import { bareVoiceRuntime } from "../components/BareVoiceScreen.ts"
+  AppProjectItem,
+  AppTeamInvitationItem,
+  AppTeamItem,
+  callAppCloudApi,
+  parseAppInvitationItem,
+  parseAppProjectItem,
+  parseAppProjectWorkspace,
+  parseAppTeamItem,
+  parseAppTeamMemberItem
+} from "../components/AppTeamsProjects.ts"
+import { bareVoiceRuntime } from "../components/AppVoiceScreen.ts"
 import {
   type VoiceAccountContextInput,
   voiceActionsToActivityItems
-} from "../services/BareVoiceTools.ts"
+} from "../services/AppVoiceTools.ts"
 import {
-  type BareLiveAccountProfile,
-  type BareLiveCreditStatus,
-  type BareLiveGitHubStatus,
-  type BareLiveTeamDetails,
-  type BareLiveTeamsBundle,
-  deriveBareTitle,
-  generateBareUuid
-} from "../services/BareConvexSync.ts"
+  type AppLiveAccountProfile,
+  type AppLiveCreditStatus,
+  type AppLiveGitHubStatus,
+  type AppLiveTeamDetails,
+  type AppLiveTeamsBundle,
+  deriveAppTitle,
+  generateAppUuid
+} from "../services/AppConvexSync.ts"
 import {
-  type BareConversationItem,
-  type BareConversationSyncPayload,
-  type BareModel,
-  type BareWorkerEvent,
-  isBareInteractiveAuth,
+  type AppConversationItem,
+  type AppConversationSyncPayload,
+  type AppModel,
+  type AppWorkerEvent,
+  isAppInteractiveAuth,
   parseClaudeDelegatePrefs,
   parseClaudeDelegateStatus,
   parseErgoEndpointStatus,
@@ -44,13 +44,13 @@ import {
   parseLocalModelSnapshot
 } from "./helpers.ts"
 import { getDesktopComposer } from "./composerHost.ts"
-import { BareMsg } from "./msg.ts"
+import { AppMsg } from "./msg.ts"
 import {
   clampRightPaneWidthPx,
   defaultConvexSync,
   ensureNativeDispatchers,
   eventListeners,
-  getBareIdeBridge,
+  getAppIdeBridge,
   getLastBridgeEvents,
   getLiveConvexConnection,
   hasElectronIdeBridge,
@@ -72,87 +72,87 @@ import {
   openEnvironmentsListeners,
   openSettingsListeners,
   postNativeMessage,
-  requestBareLiveRefresh,
+  requestAppLiveRefresh,
   requestNativeAuth,
   requestNativeCwd,
   requestNativeUpdateState,
   RIGHT_PANE_DEFAULT_WIDTH_PX,
   sidebarToggleListeners
 } from "./bridge.ts"
-import { parseBareModelOptionsArray } from "./commands.ts"
+import { parseAppModelOptionsArray } from "./commands.ts"
 
 export const bareWorkerEventsSubscription = Subscription.make(
-  "openagents/BareWorkerEvents",
-  Stream.callback<BareMsg>((queue) =>
+  "openagents/AppWorkerEvents",
+  Stream.callback<AppMsg>((queue) =>
     Effect.acquireRelease(
       Effect.sync(() => {
         ensureNativeDispatchers()
-        const listener = (event: BareWorkerEvent, at: number) => {
-          Queue.offerUnsafe(queue, BareMsg.WorkerEvent({ event, at }))
+        const listener = (event: AppWorkerEvent, at: number) => {
+          Queue.offerUnsafe(queue, AppMsg.WorkerEvent({ event, at }))
         }
         const onToggleSidebar = () => {
-          Queue.offerUnsafe(queue, BareMsg.ToggledSidebar())
+          Queue.offerUnsafe(queue, AppMsg.ToggledSidebar())
         }
         const onNewChat = () => {
-          Queue.offerUnsafe(queue, BareMsg.StartedNewConversation())
+          Queue.offerUnsafe(queue, AppMsg.StartedNewConversation())
         }
         const onOpenModelPicker = () => {
-          Queue.offerUnsafe(queue, BareMsg.OpenedModelPicker())
+          Queue.offerUnsafe(queue, AppMsg.OpenedModelPicker())
         }
         const onOpenSettings = () => {
-          Queue.offerUnsafe(queue, BareMsg.RequestedOpenSettings())
+          Queue.offerUnsafe(queue, AppMsg.RequestedOpenSettings())
         }
         const onOpenEnvironments = () => {
-          Queue.offerUnsafe(queue, BareMsg.EnvOpenedEnvironments())
+          Queue.offerUnsafe(queue, AppMsg.EnvOpenedEnvironments())
         }
         const onWindowKeyDown = (ev: KeyboardEvent) => {
           if ((ev.metaKey || ev.ctrlKey) && !ev.shiftKey && !ev.altKey && ev.key === "'") {
             ev.preventDefault()
-            Queue.offerUnsafe(queue, BareMsg.OpenedModelPicker())
+            Queue.offerUnsafe(queue, AppMsg.OpenedModelPicker())
           } else if ((ev.metaKey || ev.ctrlKey) && !ev.shiftKey && !ev.altKey && ev.key === ",") {
             ev.preventDefault()
-            Queue.offerUnsafe(queue, BareMsg.ToggledSettings())
+            Queue.offerUnsafe(queue, AppMsg.ToggledSettings())
           }
         }
         const onLiveConversations = (
           accountId: string,
-          conversations: ReadonlyArray<BareConversationItem>
+          conversations: ReadonlyArray<AppConversationItem>
         ) => {
           Queue.offerUnsafe(
             queue,
-            BareMsg.ConversationsSynced({ accountId, conversations: [...conversations] })
+            AppMsg.ConversationsSynced({ accountId, conversations: [...conversations] })
           )
         }
-        const onLiveSnapshot = (snapshot: BareConversationSyncPayload) => {
-          Queue.offerUnsafe(queue, BareMsg.ConversationSynced({ snapshot }))
+        const onLiveSnapshot = (snapshot: AppConversationSyncPayload) => {
+          Queue.offerUnsafe(queue, AppMsg.ConversationSynced({ snapshot }))
         }
-        const onLiveCredits = (accountId: string, credits: BareLiveCreditStatus) => {
-          Queue.offerUnsafe(queue, BareMsg.CreditsLiveSynced({ accountId, credits }))
+        const onLiveCredits = (accountId: string, credits: AppLiveCreditStatus) => {
+          Queue.offerUnsafe(queue, AppMsg.CreditsLiveSynced({ accountId, credits }))
         }
-        const onLiveTeams = (accountId: string, bundle: BareLiveTeamsBundle) => {
+        const onLiveTeams = (accountId: string, bundle: AppLiveTeamsBundle) => {
           const teams = bundle.teams
-            .map(parseBareTeamItem)
-            .filter((t): t is BareTeamItem => t !== null)
+            .map(parseAppTeamItem)
+            .filter((t): t is AppTeamItem => t !== null)
           const pendingInvitations = bundle.pendingInvitations
-            .map(parseBareInvitationItem)
-            .filter((i): i is BareTeamInvitationItem => i !== null)
+            .map(parseAppInvitationItem)
+            .filter((i): i is AppTeamInvitationItem => i !== null)
           Queue.offerUnsafe(
             queue,
-            BareMsg.TpTeamsLiveSynced({ accountId, teams, pendingInvitations })
+            AppMsg.TpTeamsLiveSynced({ accountId, teams, pendingInvitations })
           )
         }
-        const onLiveTeamDetails = (accountId: string, details: BareLiveTeamDetails) => {
+        const onLiveTeamDetails = (accountId: string, details: AppLiveTeamDetails) => {
           const members = details.members
-            .map(parseBareTeamMemberItem)
+            .map(parseAppTeamMemberItem)
             .filter(
-              (m): m is NonNullable<ReturnType<typeof parseBareTeamMemberItem>> => m !== null
+              (m): m is NonNullable<ReturnType<typeof parseAppTeamMemberItem>> => m !== null
             )
           const invitations = details.invitations
-            .map(parseBareInvitationItem)
-            .filter((i): i is BareTeamInvitationItem => i !== null)
+            .map(parseAppInvitationItem)
+            .filter((i): i is AppTeamInvitationItem => i !== null)
           Queue.offerUnsafe(
             queue,
-            BareMsg.TpTeamDetailsLiveSynced({
+            AppMsg.TpTeamDetailsLiveSynced({
               accountId,
               details: { teamId: details.teamId, members, invitations }
             })
@@ -164,14 +164,14 @@ export const bareWorkerEventsSubscription = Subscription.make(
           rawProjects: ReadonlyArray<unknown>
         ) => {
           const projects = rawProjects
-            .map(parseBareProjectItem)
-            .filter((p): p is BareProjectItem => p !== null)
-          Queue.offerUnsafe(queue, BareMsg.TpProjectsLiveSynced({ accountId, teamId, projects }))
+            .map(parseAppProjectItem)
+            .filter((p): p is AppProjectItem => p !== null)
+          Queue.offerUnsafe(queue, AppMsg.TpProjectsLiveSynced({ accountId, teamId, projects }))
         }
         const onLiveCachedRepos = (accountId: string, repos: ReadonlyArray<string>) => {
           Queue.offerUnsafe(
             queue,
-            BareMsg.TpCachedReposLiveSynced({ accountId, cachedRepos: [...repos] })
+            AppMsg.TpCachedReposLiveSynced({ accountId, cachedRepos: [...repos] })
           )
         }
         const onLiveProjectWorkspace = (
@@ -179,17 +179,17 @@ export const bareWorkerEventsSubscription = Subscription.make(
           projectId: string,
           rawWorkspace: unknown
         ) => {
-          const workspace = parseBareProjectWorkspace(rawWorkspace)
+          const workspace = parseAppProjectWorkspace(rawWorkspace)
           if (!workspace) return
           Queue.offerUnsafe(
             queue,
-            BareMsg.TpProjectWorkspaceLiveSynced({ accountId, projectId, workspace })
+            AppMsg.TpProjectWorkspaceLiveSynced({ accountId, projectId, workspace })
           )
         }
-        const onLiveGitHubStatus = (accountId: string, status: BareLiveGitHubStatus) => {
+        const onLiveGitHubStatus = (accountId: string, status: AppLiveGitHubStatus) => {
           Queue.offerUnsafe(
             queue,
-            BareMsg.GitHubStatusLiveSynced({
+            AppMsg.GitHubStatusLiveSynced({
               accountId,
               connected: status.connected,
               login: status.login,
@@ -197,10 +197,10 @@ export const bareWorkerEventsSubscription = Subscription.make(
             })
           )
         }
-        const onLiveAccountProfile = (accountId: string, profile: BareLiveAccountProfile) => {
+        const onLiveAccountProfile = (accountId: string, profile: AppLiveAccountProfile) => {
           Queue.offerUnsafe(
             queue,
-            BareMsg.AccountProfileLiveSynced({
+            AppMsg.AccountProfileLiveSynced({
               accountId,
               email: profile.email,
               displayName: profile.displayName
@@ -230,7 +230,7 @@ export const bareWorkerEventsSubscription = Subscription.make(
           window.addEventListener("keydown", onWindowKeyDown)
           window.addEventListener("online", onWindowOnline)
         }
-        const ideBridge = getBareIdeBridge()
+        const ideBridge = getAppIdeBridge()
         if (ideBridge?.invokeIde) {
           void ideBridge
             .invokeIde<Record<string, unknown>>("ideGetState")
@@ -247,11 +247,11 @@ export const bareWorkerEventsSubscription = Subscription.make(
                 typeof prefs["interactiveApprovals"] === "boolean"
                   ? prefs["interactiveApprovals"]
                   : Boolean(res["interactiveApprovals"])
-              const models = parseBareModelOptionsArray(res["models"])
+              const models = parseAppModelOptionsArray(res["models"])
               if (selectedModel.length > 0 || models.length > 0) {
                 Queue.offerUnsafe(
                   queue,
-                  BareMsg.IdePreferencesSynced({
+                  AppMsg.IdePreferencesSynced({
                     selectedModel: selectedModel || "google/gemini-4-neon",
                     interactiveApprovals,
                     models: [...models]
@@ -265,31 +265,31 @@ export const bareWorkerEventsSubscription = Subscription.make(
         if (lastAuthEvent !== null) {
           Queue.offerUnsafe(
             queue,
-            BareMsg.WorkerEvent({ event: lastAuthEvent.event, at: lastAuthEvent.at })
+            AppMsg.WorkerEvent({ event: lastAuthEvent.event, at: lastAuthEvent.at })
           )
         }
         if (lastCwdEvent !== null) {
           Queue.offerUnsafe(
             queue,
-            BareMsg.WorkerEvent({ event: lastCwdEvent.event, at: lastCwdEvent.at })
+            AppMsg.WorkerEvent({ event: lastCwdEvent.event, at: lastCwdEvent.at })
           )
         }
         if (lastUpdateEvent !== null) {
           Queue.offerUnsafe(
             queue,
-            BareMsg.WorkerEvent({ event: lastUpdateEvent.event, at: lastUpdateEvent.at })
+            AppMsg.WorkerEvent({ event: lastUpdateEvent.event, at: lastUpdateEvent.at })
           )
         }
         if (lastAppVersionEvent !== null) {
           Queue.offerUnsafe(
             queue,
-            BareMsg.WorkerEvent({ event: lastAppVersionEvent.event, at: lastAppVersionEvent.at })
+            AppMsg.WorkerEvent({ event: lastAppVersionEvent.event, at: lastAppVersionEvent.at })
           )
         }
         if (lastColorThemeEvent !== null) {
           Queue.offerUnsafe(
             queue,
-            BareMsg.WorkerEvent({ event: lastColorThemeEvent.event, at: lastColorThemeEvent.at })
+            AppMsg.WorkerEvent({ event: lastColorThemeEvent.event, at: lastColorThemeEvent.at })
           )
         }
         requestNativeAuth()
@@ -362,27 +362,27 @@ export const bareWorkerEventsSubscription = Subscription.make(
   )
 )
 
-export const makeBareConvexAccountLiveSubscription = (accountId: string) =>
-  Subscription.make("openagents/BareConvexAccountLive", accountId, (acct) =>
-    Stream.callback<BareMsg>(() =>
+export const makeAppConvexAccountLiveSubscription = (accountId: string) =>
+  Subscription.make("openagents/AppConvexAccountLive", accountId, (acct) =>
+    Stream.callback<AppMsg>(() =>
       Effect.acquireRelease(
         Effect.sync(() => {
           const _liveConn = getLiveConvexConnection()
             if (_liveConn !== null) {
               _liveConn.start(acct)
           }
-          const onFocus = () => requestBareLiveRefresh(false)
+          const onFocus = () => requestAppLiveRefresh(false)
           const onVisibility = () => {
             if (typeof document !== "undefined" && document.visibilityState === "visible") {
-              requestBareLiveRefresh(false)
+              requestAppLiveRefresh(false)
             }
           }
-          const onOnline = () => requestBareLiveRefresh(true)
+          const onOnline = () => requestAppLiveRefresh(true)
           let lastInputPrewarmMs = 0
           const onFocusIn = (evt: FocusEvent) => {
             const target = evt.target
             if (!(target instanceof HTMLElement)) return
-            if (target.getAttribute("data-testid") !== "bare-input") return
+            if (target.getAttribute("data-testid") !== "app-input") return
             const now = Date.now()
             if (now - lastInputPrewarmMs < 60_000) return
             lastInputPrewarmMs = now
@@ -416,9 +416,9 @@ export const makeBareConvexAccountLiveSubscription = (accountId: string) =>
     )
   )
 
-export const makeBareConvexConversationLiveSubscription = (accountId: string, conversationId: string) =>
-  Subscription.make("openagents/BareConvexConversationLive", [accountId, conversationId] as const, ([, convId]) =>
-    Stream.callback<BareMsg>(() =>
+export const makeAppConvexConversationLiveSubscription = (accountId: string, conversationId: string) =>
+  Subscription.make("openagents/AppConvexConversationLive", [accountId, conversationId] as const, ([, convId]) =>
+    Stream.callback<AppMsg>(() =>
       Effect.acquireRelease(
         Effect.sync(() => {
           const _liveConn = getLiveConvexConnection()
@@ -437,9 +437,9 @@ export const makeBareConvexConversationLiveSubscription = (accountId: string, co
     )
   )
 
-export const makeBareConvexProjectsTeamLiveSubscription = (accountId: string, teamId: string | null) =>
-  Subscription.make("openagents/BareConvexProjectsTeamLive", [accountId, teamId] as const, ([, activeTeam]) =>
-    Stream.callback<BareMsg>(() =>
+export const makeAppConvexProjectsTeamLiveSubscription = (accountId: string, teamId: string | null) =>
+  Subscription.make("openagents/AppConvexProjectsTeamLive", [accountId, teamId] as const, ([, activeTeam]) =>
+    Stream.callback<AppMsg>(() =>
       Effect.acquireRelease(
         Effect.sync(() => {
           const _liveConn = getLiveConvexConnection()
@@ -453,9 +453,9 @@ export const makeBareConvexProjectsTeamLiveSubscription = (accountId: string, te
     )
   )
 
-export const makeBareConvexTeamDetailsLiveSubscription = (accountId: string, teamId: string) =>
-  Subscription.make("openagents/BareConvexTeamDetailsLive", [accountId, teamId] as const, ([, tid]) =>
-    Stream.callback<BareMsg>(() =>
+export const makeAppConvexTeamDetailsLiveSubscription = (accountId: string, teamId: string) =>
+  Subscription.make("openagents/AppConvexTeamDetailsLive", [accountId, teamId] as const, ([, tid]) =>
+    Stream.callback<AppMsg>(() =>
       Effect.acquireRelease(
         Effect.sync(() => {
           const _liveConn = getLiveConvexConnection()
@@ -474,9 +474,9 @@ export const makeBareConvexTeamDetailsLiveSubscription = (accountId: string, tea
     )
   )
 
-export const makeBareConvexProjectWorkspaceLiveSubscription = (accountId: string, projectId: string) =>
-  Subscription.make("openagents/BareConvexProjectWorkspaceLive", [accountId, projectId] as const, ([, pid]) =>
-    Stream.callback<BareMsg>(() =>
+export const makeAppConvexProjectWorkspaceLiveSubscription = (accountId: string, projectId: string) =>
+  Subscription.make("openagents/AppConvexProjectWorkspaceLive", [accountId, projectId] as const, ([, pid]) =>
+    Stream.callback<AppMsg>(() =>
       Effect.acquireRelease(
         Effect.sync(() => {
           const _liveConn = getLiveConvexConnection()
@@ -530,8 +530,8 @@ export const hasFileTransfer = (dt: DataTransfer | null): boolean => {
 }
 
 export const bareImageEventsSubscription = Subscription.make(
-  "openagents/BareImageEvents",
-  Stream.callback<BareMsg>((queue) =>
+  "openagents/AppImageEvents",
+  Stream.callback<AppMsg>((queue) =>
     Effect.acquireRelease(
       Effect.sync(() => {
         if (typeof window === "undefined") {
@@ -548,7 +548,7 @@ export const bareImageEventsSubscription = Subscription.make(
           const files = extractClipboardImageFiles(ev.clipboardData)
           if (files.length === 0) return
           ev.preventDefault()
-          Queue.offerUnsafe(queue, BareMsg.AddedImageFiles({ files }))
+          Queue.offerUnsafe(queue, AppMsg.AddedImageFiles({ files }))
         }
         const onDragEnter = (ev: DragEvent) => {
           if (isHandledByDesktopComposer(ev)) return
@@ -556,7 +556,7 @@ export const bareImageEventsSubscription = Subscription.make(
           ev.preventDefault()
           dragDepth += 1
           if (dragDepth === 1) {
-            Queue.offerUnsafe(queue, BareMsg.DraggingImagesChanged({ dragging: true }))
+            Queue.offerUnsafe(queue, AppMsg.DraggingImagesChanged({ dragging: true }))
           }
         }
         const onDragOver = (ev: DragEvent) => {
@@ -573,7 +573,7 @@ export const bareImageEventsSubscription = Subscription.make(
           ev.preventDefault()
           dragDepth = Math.max(0, dragDepth - 1)
           if (dragDepth === 0) {
-            Queue.offerUnsafe(queue, BareMsg.DraggingImagesChanged({ dragging: false }))
+            Queue.offerUnsafe(queue, AppMsg.DraggingImagesChanged({ dragging: false }))
           }
         }
         const onDrop = (ev: DragEvent) => {
@@ -583,11 +583,11 @@ export const bareImageEventsSubscription = Subscription.make(
             ev.preventDefault()
           }
           dragDepth = 0
-          Queue.offerUnsafe(queue, BareMsg.DraggingImagesChanged({ dragging: false }))
+          Queue.offerUnsafe(queue, AppMsg.DraggingImagesChanged({ dragging: false }))
           const dt = ev.dataTransfer
           if (!dt || !dt.files || dt.files.length === 0) return
           const dropped = Array.from(dt.files)
-          Queue.offerUnsafe(queue, BareMsg.AddedImageFiles({ files: dropped }))
+          Queue.offerUnsafe(queue, AppMsg.AddedImageFiles({ files: dropped }))
         }
         window.addEventListener("paste", onPaste)
         window.addEventListener("dragenter", onDragEnter)
@@ -608,13 +608,13 @@ export const bareImageEventsSubscription = Subscription.make(
 )
 
 export const bareSubagentClockSubscription = Subscription.make(
-  "openagents/BareSubagentClock",
-  Stream.callback<BareMsg>((queue) =>
+  "openagents/AppSubagentClock",
+  Stream.callback<AppMsg>((queue) =>
     Effect.acquireRelease(
       Effect.sync(() => {
         if (typeof setInterval !== "function") return () => {}
         const timer = setInterval(() => {
-          Queue.offerUnsafe(queue, BareMsg.SubagentClockTick({ now: Date.now() }))
+          Queue.offerUnsafe(queue, AppMsg.SubagentClockTick({ now: Date.now() }))
         }, 1000)
         return () => clearInterval(timer)
       }),
@@ -623,15 +623,15 @@ export const bareSubagentClockSubscription = Subscription.make(
   )
 )
 
-export const makeBareJobPollSubscription = (jobId: string) =>
+export const makeAppJobPollSubscription = (jobId: string) =>
   Subscription.make(
-    `openagents/BareJobPoll:${jobId}`,
-    Stream.callback<BareMsg>((queue) =>
+    `openagents/AppJobPoll:${jobId}`,
+    Stream.callback<AppMsg>((queue) =>
       Effect.acquireRelease(
         Effect.sync(() => {
           if (typeof setInterval !== "function") return () => {}
           const timer = setInterval(() => {
-            Queue.offerUnsafe(queue, BareMsg.JobPollTick({ jobId }))
+            Queue.offerUnsafe(queue, AppMsg.JobPollTick({ jobId }))
           }, 2000)
           return () => clearInterval(timer)
         }),
@@ -640,8 +640,8 @@ export const makeBareJobPollSubscription = (jobId: string) =>
     )
   )
 
-let latestBareVoiceModel: BareModel | null = null
-let activeBareVoiceMsgDispatch: ((msg: BareMsg) => void) | null = null
+let latestAppVoiceModel: AppModel | null = null
+let activeAppVoiceMsgDispatch: ((msg: AppMsg) => void) | null = null
 export const voiceDispatchedConvIds = new Set<string>()
 
 export const hasNativeMessageBridge = (): boolean => {
@@ -670,14 +670,14 @@ export const notifyVoiceDispatchedOutcome = (
     outcome.ending === "usage_limit" ||
     outcome.ending === "auth_required" ||
     outcome.errorText.trim().length > 0
-  const title = latestBareVoiceModel?.conversations.find((c) => c.id === id)?.title || id
+  const title = latestAppVoiceModel?.conversations.find((c) => c.id === id)?.title || id
   const note = isErr
     ? `[Live Coding Chat Update] "${title}" [conversationId=${id}] hit an error (${outcome.ending}): ${outcome.errorText.trim().slice(0, 300) || "unknown error"}.`
     : `[Live Coding Chat Update] "${title}" [conversationId=${id}] finished (${outcome.ending}). Reply summary: ${outcome.replyText.trim().slice(0, 320) || "(completed with tool actions)"}.`
   bareVoiceRuntime.sendContextUpdate(note)
 }
 
-export const formatBareMessageForVoicePreview = (m: {
+export const formatAppMessageForVoicePreview = (m: {
   readonly role: string
   readonly text: string
   readonly errorText: string
@@ -712,7 +712,7 @@ export const formatBareMessageForVoicePreview = (m: {
   return { role: m.role, text: m.streaming ? "[Starting...]" : "" }
 }
 
-export const buildLiveVoiceContextFromModel = (model: BareModel | null): VoiceAccountContextInput => {
+export const buildLiveVoiceContextFromModel = (model: AppModel | null): VoiceAccountContextInput => {
   if (!model) {
     return {
       userLabel: "User",
@@ -801,14 +801,14 @@ export const buildLiveVoiceContextFromModel = (model: BareModel | null): VoiceAc
   }
 }
 
-export const ensureBareVoiceHostHooks = (): void => {
+export const ensureAppVoiceHostHooks = (): void => {
   bareVoiceRuntime.setHostHooks({
-    getContext: () => buildLiveVoiceContextFromModel(latestBareVoiceModel),
+    getContext: () => buildLiveVoiceContextFromModel(latestAppVoiceModel),
     callCloudApi: (method, path, body) =>
-      callBareCloudApi(invokeNativeRpc, method, path, body),
+      callAppCloudApi(invokeNativeRpc, method, path, body),
     loadConversationPreview: async (conversationId) => {
       const cleanId = conversationId.trim()
-      const model = latestBareVoiceModel
+      const model = latestAppVoiceModel
       const meta = model?.conversations.find((c) => c.id === cleanId)
       if (model && model.conversationId === cleanId && model.messages.length > 0) {
         const last = model.messages[model.messages.length - 1]
@@ -817,7 +817,7 @@ export const ensureBareVoiceHostHooks = (): void => {
           title: meta?.title || undefined,
           status: model.streaming ? "streaming" : model.submitting ? "submitting" : "idle",
           ...(last?.errorText?.trim() ? { errorText: last.errorText.trim() } : {}),
-          messages: model.messages.map(formatBareMessageForVoicePreview)
+          messages: model.messages.map(formatAppMessageForVoicePreview)
         }
       }
       const bg = model?.backgroundThreads[cleanId]
@@ -828,7 +828,7 @@ export const ensureBareVoiceHostHooks = (): void => {
           title: meta?.title || undefined,
           status: bg.streaming ? "streaming" : bg.submitting ? "submitting" : "idle",
           ...(last?.errorText?.trim() ? { errorText: last.errorText.trim() } : {}),
-          messages: bg.messages.map(formatBareMessageForVoicePreview)
+          messages: bg.messages.map(formatAppMessageForVoicePreview)
         }
       }
       try {
@@ -842,7 +842,7 @@ export const ensureBareVoiceHostHooks = (): void => {
           title: meta?.title || undefined,
           status: "idle",
           ...(lastSnap?.errorText?.trim() ? { errorText: lastSnap.errorText.trim() } : {}),
-          messages: snap.messages.map(formatBareMessageForVoicePreview)
+          messages: snap.messages.map(formatAppMessageForVoicePreview)
         }
       } catch (err) {
         return {
@@ -856,7 +856,7 @@ export const ensureBareVoiceHostHooks = (): void => {
       method: string,
       params?: Record<string, unknown>
     ) => {
-      const bridge = getBareIdeBridge()
+      const bridge = getAppIdeBridge()
       if (!bridge?.invokeIde) return null
       try {
         return await bridge.invokeIde<T>(method, params)
@@ -865,8 +865,8 @@ export const ensureBareVoiceHostHooks = (): void => {
       }
     },
     dispatchCodingChat: async ({ conversationId, openOnScreen, prompt }) => {
-      const model = latestBareVoiceModel
-      if (!model || !isBareInteractiveAuth(model.authState)) {
+      const model = latestAppVoiceModel
+      if (!model || !isAppInteractiveAuth(model.authState)) {
         return {
           ok: false,
           conversationId: conversationId?.trim() || "",
@@ -880,21 +880,21 @@ export const ensureBareVoiceHostHooks = (): void => {
           error: "Sign in to run cloud models, or switch to a local model."
         }
       }
-      if (!hasNativeMessageBridge() || !activeBareVoiceMsgDispatch) {
+      if (!hasNativeMessageBridge() || !activeAppVoiceMsgDispatch) {
         return {
           ok: false,
           conversationId: conversationId?.trim() || "",
           error: "OpenAgents Desktop coding engine bridge is unavailable."
         }
       }
-      const targetConvId = conversationId?.trim() || generateBareUuid()
-      const turnId = generateBareUuid()
+      const targetConvId = conversationId?.trim() || generateAppUuid()
+      const turnId = generateAppUuid()
       const existingTitle = model.conversations.find((c) => c.id === targetConvId)?.title
       const title =
-        existingTitle && existingTitle.trim().length > 0 ? existingTitle : deriveBareTitle(prompt)
+        existingTitle && existingTitle.trim().length > 0 ? existingTitle : deriveAppTitle(prompt)
       voiceDispatchedConvIds.add(targetConvId)
-      activeBareVoiceMsgDispatch(
-        BareMsg.VoiceStartedCodingChat({
+      activeAppVoiceMsgDispatch(
+        AppMsg.VoiceStartedCodingChat({
           conversationId: targetConvId,
           turnId,
           prompt,
@@ -904,8 +904,8 @@ export const ensureBareVoiceHostHooks = (): void => {
       return { ok: true, conversationId: targetConvId, title }
     },
     navigate: ({ conversationId, projectId, view }) => {
-      activeBareVoiceMsgDispatch?.(
-        BareMsg.VoiceOpenTargetRequested({
+      activeAppVoiceMsgDispatch?.(
+        AppMsg.VoiceOpenTargetRequested({
           view,
           projectId: projectId ?? null,
           conversationId: conversationId ?? null
@@ -913,17 +913,17 @@ export const ensureBareVoiceHostHooks = (): void => {
       )
     },
     refreshProjects: () => {
-      activeBareVoiceMsgDispatch?.(BareMsg.TpRefreshedAll())
+      activeAppVoiceMsgDispatch?.(AppMsg.TpRefreshedAll())
     },
-    generateConversationId: () => generateBareUuid(),
+    generateConversationId: () => generateAppUuid(),
     saveVoiceTurn: async ({ conversationId, isFirstMessage, turn }) => {
-      const model = latestBareVoiceModel
+      const model = latestAppVoiceModel
       if (!model || model.authState !== "signed_in") return false
       const userPrompt = turn.userText.trim()
       const assistantReply = turn.assistantText.trim()
       const activity = voiceActionsToActivityItems(turn.actions)
       if (!userPrompt && !assistantReply && activity.length === 0) return false
-      const turnId = generateBareUuid()
+      const turnId = generateAppUuid()
       const cwd = model.cwd || ""
       const voiceModelId = `google/${model.voice.model || "gemini-4-live"}`
       let okUser = false
@@ -965,15 +965,15 @@ export const voiceConnectCmd = Command.make(
     }
   },
   ({ preserveConversation, thinkingLevel, voiceName }) =>
-    Effect.promise<BareMsg>(async () => {
-      ensureBareVoiceHostHooks()
+    Effect.promise<AppMsg>(async () => {
+      ensureAppVoiceHostHooks()
       const result = await bareVoiceRuntime.connect({
         voiceName,
         thinkingLevel,
         preserveConversation
       })
       if (result.ok) {
-        return BareMsg.VoiceConnectSettled({
+        return AppMsg.VoiceConnectSettled({
           ok: true,
           error: null,
           configured: result.config.configured,
@@ -981,7 +981,7 @@ export const voiceConnectCmd = Command.make(
           micPermission: result.config.micPermission
         })
       }
-      return BareMsg.VoiceConnectSettled({
+      return AppMsg.VoiceConnectSettled({
         ok: false,
         error: result.error,
         configured: result.config?.configured ?? false,
@@ -992,9 +992,9 @@ export const voiceConnectCmd = Command.make(
 )
 
 export const voiceDisconnectCmd = Command.make("openagents/VoiceDisconnect", {}, () =>
-  Effect.promise<BareMsg>(async () => {
+  Effect.promise<AppMsg>(async () => {
     await bareVoiceRuntime.disconnect()
-    return BareMsg.VoiceDisconnectSettled()
+    return AppMsg.VoiceDisconnectSettled()
   })
 )
 
@@ -1006,10 +1006,10 @@ export const voiceSaveApiKeyCmd = Command.make(
     }
   },
   ({ apiKey }) =>
-    Effect.promise<BareMsg>(async () => {
+    Effect.promise<AppMsg>(async () => {
       try {
         const cfg = await bareVoiceRuntime.saveApiKey(apiKey)
-        return BareMsg.VoiceKeyActionSettled({
+        return AppMsg.VoiceKeyActionSettled({
           configured: cfg.configured,
           source: cfg.source,
           micPermission: cfg.micPermission,
@@ -1017,7 +1017,7 @@ export const voiceSaveApiKeyCmd = Command.make(
           error: null
         })
       } catch (err) {
-        return BareMsg.VoiceKeyActionSettled({
+        return AppMsg.VoiceKeyActionSettled({
           configured: false,
           source: "none",
           micPermission: "unknown",
@@ -1029,11 +1029,11 @@ export const voiceSaveApiKeyCmd = Command.make(
 )
 
 export const voiceClearApiKeyCmd = Command.make("openagents/VoiceClearApiKey", {}, () =>
-  Effect.promise<BareMsg>(async () => {
+  Effect.promise<AppMsg>(async () => {
     try {
       await bareVoiceRuntime.disconnect()
       const cfg = await bareVoiceRuntime.clearApiKey()
-      return BareMsg.VoiceKeyActionSettled({
+      return AppMsg.VoiceKeyActionSettled({
         configured: cfg.configured,
         source: cfg.source,
         micPermission: cfg.micPermission,
@@ -1041,7 +1041,7 @@ export const voiceClearApiKeyCmd = Command.make("openagents/VoiceClearApiKey", {
         error: null
       })
     } catch (err) {
-      return BareMsg.VoiceKeyActionSettled({
+      return AppMsg.VoiceKeyActionSettled({
         configured: false,
         source: "none",
         micPermission: "unknown",
@@ -1053,21 +1053,21 @@ export const voiceClearApiKeyCmd = Command.make("openagents/VoiceClearApiKey", {
 )
 
 export const bareVoiceEventsSubscription = Subscription.make(
-  "openagents/BareVoiceEvents",
-  Stream.callback<BareMsg>((queue) =>
+  "openagents/AppVoiceEvents",
+  Stream.callback<AppMsg>((queue) =>
     Effect.gen(function* () {
       let disposed = false
-      ensureBareVoiceHostHooks()
+      ensureAppVoiceHostHooks()
       yield* Effect.acquireRelease(
         Effect.sync(() => {
-          activeBareVoiceMsgDispatch = (msg) => {
+          activeAppVoiceMsgDispatch = (msg) => {
             if (!disposed) Queue.offerUnsafe(queue, msg)
           }
           const unsub = bareVoiceRuntime.subscribe((snap) => {
             if (disposed) return
             Queue.offerUnsafe(
               queue,
-              BareMsg.VoiceSnapshotReceived({
+              AppMsg.VoiceSnapshotReceived({
                 status: snap.status,
                 activity: snap.activity,
                 model: snap.model,
@@ -1090,7 +1090,7 @@ export const bareVoiceEventsSubscription = Subscription.make(
           })
           return () => {
             disposed = true
-            activeBareVoiceMsgDispatch = null
+            activeAppVoiceMsgDispatch = null
             unsub()
           }
         }),
@@ -1103,7 +1103,7 @@ export const bareVoiceEventsSubscription = Subscription.make(
           if (disposed) return
           Queue.offerUnsafe(
             queue,
-            BareMsg.VoiceConfigLoaded({
+            AppMsg.VoiceConfigLoaded({
               configured: cfg.configured,
               source: cfg.source,
               model: cfg.model,
@@ -1118,11 +1118,11 @@ export const bareVoiceEventsSubscription = Subscription.make(
 )
 
 export const bareLocalModelSubscription = Subscription.make(
-  "openagents/BareLocalModelEvents",
-  Stream.callback<BareMsg>((queue) =>
+  "openagents/AppLocalModelEvents",
+  Stream.callback<AppMsg>((queue) =>
     Effect.gen(function* () {
       if (!isElectronLocalModelHost()) return
-      const bridge = getBareIdeBridge()
+      const bridge = getAppIdeBridge()
       if (!bridge) return
 
       let disposed = false
@@ -1134,16 +1134,16 @@ export const bareLocalModelSubscription = Subscription.make(
             if (ev["kind"] === "local_model") {
               const parsed = parseLocalModelSnapshot(ev["snapshot"])
               if (parsed) {
-                Queue.offerUnsafe(queue, BareMsg.LocalModelSnapshotReceived({ snapshot: parsed }))
+                Queue.offerUnsafe(queue, AppMsg.LocalModelSnapshotReceived({ snapshot: parsed }))
               }
             }
             if (ev["kind"] === "ergo_status") {
               const parsedErgo = parseErgoEndpointStatus(ev["ergoStatus"])
               if (parsedErgo) {
-                const parsedModels = parseBareModelOptionsArray(ev["models"])
+                const parsedModels = parseAppModelOptionsArray(ev["models"])
                 Queue.offerUnsafe(
                   queue,
-                  BareMsg.ErgoStatusReceived({
+                  AppMsg.ErgoStatusReceived({
                     status: parsedErgo,
                     ...(parsedModels.length > 0 ? { models: parsedModels } : {})
                   })
@@ -1153,10 +1153,10 @@ export const bareLocalModelSubscription = Subscription.make(
             if (ev["kind"] === "fireworks_status") {
               const parsedFw = parseFireworksEndpointStatus(ev["fireworksStatus"])
               if (parsedFw) {
-                const parsedModels = parseBareModelOptionsArray(ev["models"])
+                const parsedModels = parseAppModelOptionsArray(ev["models"])
                 Queue.offerUnsafe(
                   queue,
-                  BareMsg.FireworksStatusReceived({
+                  AppMsg.FireworksStatusReceived({
                     status: parsedFw,
                     ...(parsedModels.length > 0 ? { models: parsedModels } : {})
                   })
@@ -1166,7 +1166,7 @@ export const bareLocalModelSubscription = Subscription.make(
             if (ev["kind"] === "subq_status") {
               const parsedSubq = parseSubqEndpointStatus(ev["subqStatus"])
               if (parsedSubq) {
-                Queue.offerUnsafe(queue, BareMsg.SubqStatusReceived({ status: parsedSubq }))
+                Queue.offerUnsafe(queue, AppMsg.SubqStatusReceived({ status: parsedSubq }))
               }
             }
             if (ev["kind"] === "claude_delegate_status") {
@@ -1175,7 +1175,7 @@ export const bareLocalModelSubscription = Subscription.make(
               if (parsedDelegate) {
                 Queue.offerUnsafe(
                   queue,
-                  BareMsg.ClaudeDelegateStatusReceived({
+                  AppMsg.ClaudeDelegateStatusReceived({
                     status: parsedDelegate,
                     prefs: parsedPrefs
                   })
@@ -1204,26 +1204,26 @@ export const bareLocalModelSubscription = Subscription.make(
               const parsed =
                 parseLocalModelSnapshot(res) ?? parseLocalModelSnapshot(ideRes?.["localModel"])
               if (parsed) {
-                Queue.offerUnsafe(queue, BareMsg.LocalModelSnapshotReceived({ snapshot: parsed }))
+                Queue.offerUnsafe(queue, AppMsg.LocalModelSnapshotReceived({ snapshot: parsed }))
               }
               const parsedErgo = parseErgoEndpointStatus(ideRes?.["ergoStatus"])
               if (parsedErgo) {
-                Queue.offerUnsafe(queue, BareMsg.ErgoStatusReceived({ status: parsedErgo }))
+                Queue.offerUnsafe(queue, AppMsg.ErgoStatusReceived({ status: parsedErgo }))
               }
               const parsedSubq = parseSubqEndpointStatus(ideRes?.["subqStatus"])
               if (parsedSubq) {
-                Queue.offerUnsafe(queue, BareMsg.SubqStatusReceived({ status: parsedSubq }))
+                Queue.offerUnsafe(queue, AppMsg.SubqStatusReceived({ status: parsedSubq }))
               }
               const parsedFw = parseFireworksEndpointStatus(ideRes?.["fireworksStatus"])
               if (parsedFw) {
-                Queue.offerUnsafe(queue, BareMsg.FireworksStatusReceived({ status: parsedFw }))
+                Queue.offerUnsafe(queue, AppMsg.FireworksStatusReceived({ status: parsedFw }))
               }
               const parsedDelegate = parseClaudeDelegateStatus(ideRes?.["claudeDelegateStatus"])
               const parsedDelegatePrefs = parseClaudeDelegatePrefs(ideRes?.["prefs"])
               if (parsedDelegate) {
                 Queue.offerUnsafe(
                   queue,
-                  BareMsg.ClaudeDelegateStatusReceived({
+                  AppMsg.ClaudeDelegateStatusReceived({
                     status: parsedDelegate,
                     prefs: parsedDelegatePrefs
                   })
@@ -1334,6 +1334,6 @@ export const AttachRightPaneResize = Mount.makeStream(
     )
 )
 
-export const setLatestBareVoiceModel = (model: BareModel | null): void => {
-  latestBareVoiceModel = model
+export const setLatestAppVoiceModel = (model: AppModel | null): void => {
+  latestAppVoiceModel = model
 }

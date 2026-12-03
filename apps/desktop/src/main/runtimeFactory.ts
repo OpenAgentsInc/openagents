@@ -10,7 +10,7 @@ import {
   type OpenAgentsEngine,
   PsionicLocalModelManager
 } from "@openagentsinc/agent"
-import { BareAuthManager } from "./auth.ts"
+import { DesktopAuthManager } from "./auth.ts"
 import { createAuthModeCoordinator } from "./authModeCoordinator.ts"
 import type { DesktopRuntime } from "./desktopRuntime.ts"
 import { getGitReviewSnapshot } from "./ide/git.ts"
@@ -46,7 +46,7 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
   const store = getSharedDesktopStore()
   const windows = new DesktopWindowRegistry()
   const initialPrefs = store.getPrefs()
-  const authManager = new BareAuthManager({ store })
+  const authManager = new DesktopAuthManager({ store })
   const persistedCwd = loadPersistedCwdState()
   const repoRoot = resolveDevRepoRoot()
 

@@ -13,14 +13,14 @@
 
 @layer oa.workbench {
 html[data-desktop-host="electron"]:not(.electron-disable-drag) [data-electron-drag],
-html[data-desktop-host="electron"]:not(.electron-disable-drag) .oa-bare-header,
+html[data-desktop-host="electron"]:not(.electron-disable-drag) .oa-app-header,
 html[data-desktop-host="electron"]:not(.electron-disable-drag) .oa-ide-dock-header {
   -webkit-app-region: drag;
   app-region: drag;
 }
 
-/* Only the full-width top chrome bar is a drag region in BareApp; the sidebar header sits below it. */
-html[data-desktop-host="electron"] .oa-bare-workspace [data-slot="sidebar-header"] {
+/* Only the full-width top chrome bar is a drag region in OpenAgentsApp; the sidebar header sits below it. */
+html[data-desktop-host="electron"] .oa-app-workspace [data-slot="sidebar-header"] {
   -webkit-app-region: no-drag;
   app-region: no-drag;
 }

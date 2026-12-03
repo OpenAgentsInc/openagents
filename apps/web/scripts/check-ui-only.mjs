@@ -91,6 +91,22 @@ export const auditBrandFile = (rel, content) => {
   return violations
 }
 
+const FORBIDDEN_LEGACY_BARE = /\b(?:oa-bare-(?!git-escape-)[a-z0-9-]+|__oaBare[A-Za-z0-9_]*)\b|data-testid="bare-[a-z0-9-]+"/g
+
+export const auditLegacyAppNaming = (rel, content) => {
+  const violations = []
+  const lines = content.split("\n")
+  for (let idx = 0; idx < lines.length; idx++) {
+    FORBIDDEN_LEGACY_BARE.lastIndex = 0
+    for (const match of lines[idx].matchAll(FORBIDDEN_LEGACY_BARE)) {
+      violations.push(
+        `${rel}:${idx + 1}: forbidden legacy bare identifier "${match[0]}" (use oa-app-* / app-* / __oaApp* instead, #14333)`
+      )
+    }
+  }
+  return violations
+}
+
 export const runUiCheck = async (rootDir = process.cwd()) => {
   const clientDir = path.join(rootDir, "src", "client")
   const srcDir = path.join(rootDir, "src")
@@ -101,6 +117,7 @@ export const runUiCheck = async (rootDir = process.cwd()) => {
     const rel = path.relative(rootDir, file)
     const content = await fs.readFile(file, "utf8")
     violations.push(...auditClientFile(rel, content))
+    violations.push(...auditLegacyAppNaming(rel, content))
   }
 
   // Enforce zero raw HTML controls inside @openagentsinc/ui non-primitive layers (#14280).

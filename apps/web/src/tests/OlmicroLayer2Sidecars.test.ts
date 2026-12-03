@@ -118,12 +118,12 @@ describe("Psionic Olmicro Layer-2 Sidecars, Shadow Mode & 4-Gate Quarantine (#14
     expect(offlineRoute.chosenTier).toBe("local_inkling")
 
     const rescue = buildDistilledFrontierRescueBrief({
-      immutableUserGoal: "Render model name and tok/s under assistant message in BareApp.ts",
+      immutableUserGoal: "Render model name and tok/s under assistant message in OpenAgentsApp.ts",
       verifiedMemTraceCitations: [
         { relPath: "apps/web/src/ui/ai/Message.ts", diskHash: "abcdef0123456789abcdef0123456789" }
       ],
       gitDiffStat: "1 file changed, 4 insertions(+)",
-      blockerSummary: "Local model hit 3x circular sed inspection without editing BareApp.ts"
+      blockerSummary: "Local model hit 3x circular sed inspection without editing OpenAgentsApp.ts"
     })
     expect(rescue.estimatedTokens).toBeLessThanOrEqual(OLMICRO_MAX_RESCUE_BRIEF_TOKENS)
     expect(rescue.brief).toContain("<frontier_rescue_brief>")
@@ -157,10 +157,10 @@ describe("Psionic Olmicro Layer-2 Sidecars, Shadow Mode & 4-Gate Quarantine (#14
 
     // Role D: catches paraphrased partial-goal completion, and NEVER overrides failing Layer 1
     const layer1Wins = evaluatePreIdleSemanticFaithCritic({
-      immutableUserGoal: "Update BareApp.ts UI",
-      editedRelPaths: ["apps/web/src/client/BareApp.ts"],
+      immutableUserGoal: "Update OpenAgentsApp.ts UI",
+      editedRelPaths: ["apps/web/src/client/OpenAgentsApp.ts"],
       ranTestAndPassed: false,
-      draftReply: "All tests pass and BareApp.ts is updated!",
+      draftReply: "All tests pass and OpenAgentsApp.ts is updated!",
       layer1DeterministicCorrection: "[FaithCheck] Claimed tests pass without running test suite.",
       priorSemanticRetries: 0
     })
@@ -168,7 +168,7 @@ describe("Psionic Olmicro Layer-2 Sidecars, Shadow Mode & 4-Gate Quarantine (#14
     expect(layer1Wins.correctionPrompt).toContain("[FaithCheck]")
 
     const partialUiMiss = evaluatePreIdleSemanticFaithCritic({
-      immutableUserGoal: "Pull model name and tok/s rendering into BareApp.ts UI",
+      immutableUserGoal: "Pull model name and tok/s rendering into OpenAgentsApp.ts UI",
       editedRelPaths: ["convex/schema.ts"],
       ranTestAndPassed: true,
       draftReply: "I have implemented all requested updates and wired the rendering.",
@@ -180,7 +180,7 @@ describe("Psionic Olmicro Layer-2 Sidecars, Shadow Mode & 4-Gate Quarantine (#14
 
     // Bounded at <= 1 retry
     const secondAttempt = evaluatePreIdleSemanticFaithCritic({
-      immutableUserGoal: "Pull model name and tok/s rendering into BareApp.ts UI",
+      immutableUserGoal: "Pull model name and tok/s rendering into OpenAgentsApp.ts UI",
       editedRelPaths: ["convex/schema.ts"],
       ranTestAndPassed: true,
       draftReply: "I have implemented all requested updates.",
@@ -350,8 +350,8 @@ describe("Psionic Olmicro Layer-2 Sidecars, Shadow Mode & 4-Gate Quarantine (#14
       const persisted = coordinator.listPersistedObservations()
       expect(persisted.length).toBeGreaterThanOrEqual(4)
       expect(persisted.every((o) => o.joinedOutcome === "success")).toBe(true)
-      expect(doesToolStepMatchUserGoal("Update BareApp.ts UI", "apps/web/src/client/BareApp.ts")).toBe(true)
-      expect(doesToolStepMatchUserGoal("Update BareApp.ts UI", "apps/desktop/linux/main.c")).toBe(false)
+      expect(doesToolStepMatchUserGoal("Update OpenAgentsApp.ts UI", "apps/web/src/client/OpenAgentsApp.ts")).toBe(true)
+      expect(doesToolStepMatchUserGoal("Update OpenAgentsApp.ts UI", "apps/desktop/linux/main.c")).toBe(false)
     } finally {
       await engine.close()
       coordinator.close()

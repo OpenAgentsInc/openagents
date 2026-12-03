@@ -25,8 +25,8 @@ import {
   SettingsProviderEndpointCard,
   SettingsSectionHeader
 } from "@openagentsinc/ui/workbench"
-import { formatBareEnvironmentSummary } from "../../components/BareEnvironments.ts"
-import { type BareModel, DEFAULT_BARE_MODELS } from "../schemas.ts"
+import { formatAppEnvironmentSummary } from "../../components/AppEnvironments.ts"
+import { type AppModel, DEFAULT_APP_MODELS } from "../schemas.ts"
 import {
   DEFAULT_ERGO_URL_PLACEHOLDER,
   isFireworksModel,
@@ -35,7 +35,7 @@ import {
   isPsionicErgoModel,
   isSubqModel
 } from "../helpers.ts"
-import { BareMsg } from "../msg.ts"
+import { AppMsg } from "../msg.ts"
 import {
   isElectronLocalModelHost,
   readBakedBuildVersionLabel,
@@ -43,9 +43,9 @@ import {
 } from "../bridge.ts"
 import { renderLocalModelsSettingsCard } from "./localModelsView.ts"
 
-export const renderBareSettingsPane = (
-  h: Html.H<BareMsg>,
-  model: BareModel,
+export const renderAppSettingsPane = (
+  h: Html.H<AppMsg>,
+  model: AppModel,
   opts: {
     readonly accountLabel: string
     readonly accountEmail: string | null
@@ -114,18 +114,18 @@ export const renderBareSettingsPane = (
 
   const modelItems = (model.availableModels.length > 0
     ? model.availableModels
-    : DEFAULT_BARE_MODELS
+    : DEFAULT_APP_MODELS
   ).map((m) => ({
     value: m.id,
     label: m.name
   }))
 
   return h.main
-    .key("bare-settings-view")
-    .class("oa-bare-settings-scroll")
-    .attrs({ "data-testid": "bare-settings-view" })
+    .key("app-settings-view")
+    .class("oa-app-settings-scroll")
+    .attrs({ "data-testid": "app-settings-view" })
     .children(
-      h.div.class("oa-bare-settings-inner").children(
+      h.div.class("oa-app-settings-inner").children(
         SettingsSectionHeader(h, {
           title: "Settings",
           description: "Manage your account, appearance, credits, default model, and tool approvals."
@@ -144,43 +144,43 @@ export const renderBareSettingsPane = (
             signedIn: !isLocalOnly,
             signInLabel: "Sign in for Cloud Models & Sync",
             signInIcon: "cloud",
-            signInTestId: "bare-settings-signin-btn",
-            onSignIn: BareMsg.RequestedSignInFromLocalOnly(),
+            signInTestId: "app-settings-signin-btn",
+            onSignIn: AppMsg.RequestedSignInFromLocalOnly(),
             signOutIcon: "log-out",
-            signOutTestId: "bare-settings-signout",
-            onSignOut: BareMsg.RequestedLogout()
+            signOutTestId: "app-settings-signout",
+            onSignOut: AppMsg.RequestedLogout()
           }),
 
           // 2. Appearance (8 selectable, live-previewable workspace themes)
           AppearanceThemeSection(h, {
-            testId: "bare-settings-appearance",
+            testId: "app-settings-appearance",
             selectedTheme: model.colorTheme,
             previewTheme: model.previewColorTheme,
             pinnedPreview: model.pinnedPreviewColorTheme,
-            onSelectTheme: (themeId) => BareMsg.SettingsSelectedColorTheme({ themeId }),
-            onHoverPreviewTheme: (themeId) => BareMsg.SettingsHoveredColorTheme({ themeId }),
+            onSelectTheme: (themeId) => AppMsg.SettingsSelectedColorTheme({ themeId }),
+            onHoverPreviewTheme: (themeId) => AppMsg.SettingsHoveredColorTheme({ themeId }),
             onTogglePinPreviewTheme: (themeId) =>
-              BareMsg.SettingsToggledPinPreviewColorTheme({ themeId }),
-            onClearPreview: () => BareMsg.SettingsClearedColorThemePreview()
+              AppMsg.SettingsToggledPinPreviewColorTheme({ themeId }),
+            onClearPreview: () => AppMsg.SettingsClearedColorThemePreview()
           }),
 
           // 2b. Workspace — Environments & Machines + Teams (when signed in)
           !isLocalOnly
             ? Item(h, {
                 variant: "outline",
-                attrs: { "data-testid": "bare-settings-environments" }
+                attrs: { "data-testid": "app-settings-environments" }
               }).children(
                 ItemContent(h, [
                   ItemTitle(h, "Environments & Machines"),
-                  ItemDescription(h, formatBareEnvironmentSummary(model.env))
+                  ItemDescription(h, formatAppEnvironmentSummary(model.env))
                 ]),
                 ItemActions(h, [
                   Button(h, {
                     color: "secondary",
                     variant: "outline",
                     size: "xs",
-                    attrs: { "data-testid": "bare-settings-environments-btn" },
-                    onClick: BareMsg.EnvOpenedEnvironments(),
+                    attrs: { "data-testid": "app-settings-environments-btn" },
+                    onClick: AppMsg.EnvOpenedEnvironments(),
                     children: [Icon(h, { name: "git-branch", size: 12 }), h.span("Manage")]
                   })
                 ])
@@ -190,7 +190,7 @@ export const renderBareSettingsPane = (
           !isLocalOnly
             ? Item(h, {
                 variant: "outline",
-                attrs: { "data-testid": "bare-settings-teams" }
+                attrs: { "data-testid": "app-settings-teams" }
               }).children(
                 ItemContent(h, [
                   ItemTitle(h, "Teams"),
@@ -206,8 +206,8 @@ export const renderBareSettingsPane = (
                     color: "secondary",
                     variant: "outline",
                     size: "xs",
-                    attrs: { "data-testid": "bare-settings-teams-btn" },
-                    onClick: BareMsg.TpOpenedTeams(),
+                    attrs: { "data-testid": "app-settings-teams-btn" },
+                    onClick: AppMsg.TpOpenedTeams(),
                     children: [Icon(h, { name: "users", size: 12 }), h.span("Manage")]
                   })
                 ])
@@ -218,7 +218,7 @@ export const renderBareSettingsPane = (
           !isLocalOnly
             ? Item(h, {
                 variant: "outline",
-                attrs: { "data-testid": "bare-settings-github" }
+                attrs: { "data-testid": "app-settings-github" }
               }).children(
                 ItemContent(h, [
                   h.div.class("flex items-center gap-2").children(
@@ -228,7 +228,7 @@ export const renderBareSettingsPane = (
                       variant: "soft",
                       size: "sm",
                       pill: true,
-                      attrs: { "data-testid": "bare-settings-github-badge" },
+                      attrs: { "data-testid": "app-settings-github-badge" },
                       children: credits.githubConnected
                         ? credits.githubLogin
                           ? `@${credits.githubLogin}`
@@ -249,8 +249,8 @@ export const renderBareSettingsPane = (
                     variant: credits.githubConnected ? "outline" : "solid",
                     size: "xs",
                     disabled: model.creditsClaimBusy,
-                    attrs: { "data-testid": "bare-settings-github-btn" },
-                    onClick: BareMsg.CreditsClickedConnectGitHub(),
+                    attrs: { "data-testid": "app-settings-github-btn" },
+                    onClick: AppMsg.CreditsClickedConnectGitHub(),
                     children: credits.githubConnected ? "Reconnect" : "Connect GitHub"
                   })
                 ])
@@ -263,15 +263,15 @@ export const renderBareSettingsPane = (
             layout: "inline",
             amountDisplay: balanceText,
             description: creditsDescription,
-            amountTestId: "bare-settings-credits-amount",
+            amountTestId: "app-settings-credits-amount",
             canClaim,
             claimLabel: `Claim $${STARTER_CREDIT_DOLLARS}`,
-            claimTestId: "bare-settings-claim-btn",
-            onClaim: BareMsg.CreditsClickedOpenClaim(),
+            claimTestId: "app-settings-claim-btn",
+            onClaim: AppMsg.CreditsClickedOpenClaim(),
             showRefresh: !isLocalOnly,
-            refreshTestId: "bare-settings-credits-refresh",
+            refreshTestId: "app-settings-credits-refresh",
             refreshAriaLabel: "Refresh credit balance",
-            onRefresh: BareMsg.CreditsClickedRefresh()
+            onRefresh: AppMsg.CreditsClickedRefresh()
           }),
 
           // 3. Default Model
@@ -282,17 +282,17 @@ export const renderBareSettingsPane = (
             ]),
             ItemActions(h, [
               Select(h, {
-                key: "bare-settings-model-select",
+                key: "app-settings-model-select",
                 props: {
                   value: model.selectedModel,
                   items: modelItems,
                   size: "sm",
                   variant: "outline",
                   ariaLabel: "Default model",
-                  testId: "bare-settings-model-select"
+                  testId: "app-settings-model-select"
                 },
                 onEmit: {
-                  Picked: ({ value }) => BareMsg.SettingsSelectedModel({ model: value })
+                  Picked: ({ value }) => AppMsg.SettingsSelectedModel({ model: value })
                 }
               })
             ])
@@ -332,42 +332,42 @@ export const renderBareSettingsPane = (
                 }
                 const errLine = model.fireworksError ?? fw?.error ?? null
                 return SettingsProviderEndpointCard(h, {
-                  cardKey: "bare-settings-fireworks",
-                  testId: "bare-settings-fireworks",
+                  cardKey: "app-settings-fireworks",
+                  testId: "app-settings-fireworks",
                   title: "Fireworks AI (DeepSeek V4.1 Flash Ultra-fast)",
                   description:
                     "Stream DeepSeek V4.1 Flash 1017 Ultra-fast (1M ctx) directly through Fireworks AI using your API key.",
                   statusLabel: statusBadge.label,
                   statusColor: statusBadge.color,
-                  statusBadgeTestId: "bare-fireworks-status-badge",
+                  statusBadgeTestId: "app-fireworks-status-badge",
                   inputValue: model.fireworksApiKeyDraft,
                   inputPlaceholder: fw?.hasApiKey
                     ? "API key saved — paste a new key to replace"
                     : "fw_...",
                   inputType: "password",
                   inputAriaLabel: "Fireworks AI API key",
-                  inputTestId: "bare-fireworks-key-input",
-                  onInput: (value) => BareMsg.FireworksApiKeyDraftChanged({ value }),
+                  inputTestId: "app-fireworks-key-input",
+                  onInput: (value) => AppMsg.FireworksApiKeyDraftChanged({ value }),
                   saveLabel: model.fireworksActionBusy ? "Testing…" : "Save & Test",
                   saveDisabled:
                     model.fireworksActionBusy || model.fireworksApiKeyDraft.trim().length === 0,
-                  saveTestId: "bare-fireworks-save-btn",
-                  onSave: BareMsg.FireworksClickedSaveAndTest(),
+                  saveTestId: "app-fireworks-save-btn",
+                  onSave: AppMsg.FireworksClickedSaveAndTest(),
                   testLabel: "Test",
                   testDisabled: model.fireworksActionBusy || !fw?.hasApiKey,
-                  testTestId: "bare-fireworks-test-btn",
-                  onTest: BareMsg.FireworksClickedTest(),
+                  testTestId: "app-fireworks-test-btn",
+                  onTest: AppMsg.FireworksClickedTest(),
                   showClear: fw?.keySource === "desktop_secret",
                   clearDisabled: model.fireworksActionBusy,
-                  clearTestId: "bare-fireworks-clear-btn",
-                  onClear: BareMsg.FireworksClickedClearApiKey(),
+                  clearTestId: "app-fireworks-clear-btn",
+                  onClear: AppMsg.FireworksClickedClearApiKey(),
                   metaText:
                     connectedMetaParts.length > 0
                       ? `Ready: ${connectedMetaParts.join(" · ")}`
                       : null,
-                  metaTestId: "bare-fireworks-meta",
+                  metaTestId: "app-fireworks-meta",
                   errorText: errLine,
-                  errorTestId: "bare-fireworks-error"
+                  errorTestId: "app-fireworks-error"
                 })
               })()
             : null,
@@ -396,35 +396,35 @@ export const renderBareSettingsPane = (
                 }
                 const errLine = model.ergoError ?? es?.error ?? null
                 return SettingsProviderEndpointCard(h, {
-                  cardKey: "bare-settings-ergo-server",
-                  testId: "bare-settings-ergo-server",
+                  cardKey: "app-settings-ergo-server",
+                  testId: "app-settings-ergo-server",
                   title: "Amazon Ergo 1.1T (Psionic Server)",
                   description:
                     "Connect OpenAgents Desktop to a running psionic-ergo-tp16-dspark --serve endpoint (SSH tunnel or remote URL).",
                   statusLabel: statusBadge.label,
                   statusColor: statusBadge.color,
-                  statusBadgeTestId: "bare-ergo-status-badge",
+                  statusBadgeTestId: "app-ergo-status-badge",
                   inputValue: model.ergoUrlDraft,
                   inputPlaceholder: DEFAULT_ERGO_URL_PLACEHOLDER,
                   inputType: "url",
                   inputAriaLabel: "Psionic Ergo server URL",
-                  inputTestId: "bare-ergo-url-input",
-                  onInput: (value) => BareMsg.ErgoUrlDraftChanged({ value }),
+                  inputTestId: "app-ergo-url-input",
+                  onInput: (value) => AppMsg.ErgoUrlDraftChanged({ value }),
                   saveLabel: model.ergoActionBusy ? "Testing…" : "Save & Test",
                   saveDisabled: model.ergoActionBusy,
-                  saveTestId: "bare-ergo-save-btn",
-                  onSave: BareMsg.ErgoClickedSaveAndTest(),
+                  saveTestId: "app-ergo-save-btn",
+                  onSave: AppMsg.ErgoClickedSaveAndTest(),
                   testLabel: "Ping",
                   testDisabled: model.ergoActionBusy || !es?.configured,
-                  testTestId: "bare-ergo-test-btn",
-                  onTest: BareMsg.ErgoClickedTest(),
+                  testTestId: "app-ergo-test-btn",
+                  onTest: AppMsg.ErgoClickedTest(),
                   metaText:
                     connectedMetaParts.length > 0
                       ? `Ready: ${connectedMetaParts.join(" · ")}`
                       : null,
-                  metaTestId: "bare-ergo-meta",
+                  metaTestId: "app-ergo-meta",
                   errorText: errLine,
-                  errorTestId: "bare-ergo-error"
+                  errorTestId: "app-ergo-error"
                 })
               })()
             : null,
@@ -451,39 +451,39 @@ export const renderBareSettingsPane = (
                 }
                 const errLine = model.subqError ?? sq?.error ?? null
                 return SettingsProviderEndpointCard(h, {
-                  cardKey: "bare-settings-subq",
-                  testId: "bare-settings-subq",
+                  cardKey: "app-settings-subq",
+                  testId: "app-settings-subq",
                   title: "SubQ Savant (4M Context · BYOK)",
                   description:
                     "Connect OpenAgents Desktop directly to SubQ Savant (https://api.subq.ai/v1) using your SubQ API key.",
                   statusLabel: statusBadge.label,
                   statusColor: statusBadge.color,
-                  statusBadgeTestId: "bare-subq-status-badge",
+                  statusBadgeTestId: "app-subq-status-badge",
                   inputValue: model.subqApiKeyDraft,
                   inputPlaceholder: sq?.configured
                     ? "SubQ API key saved (enter new key to replace)"
                     : "Enter SubQ API key (sk-proj-...)",
                   inputType: "password",
                   inputAriaLabel: "SubQ API key",
-                  inputTestId: "bare-subq-apikey-input",
-                  onInput: (value) => BareMsg.SubqApiKeyDraftChanged({ value }),
+                  inputTestId: "app-subq-apikey-input",
+                  onInput: (value) => AppMsg.SubqApiKeyDraftChanged({ value }),
                   saveLabel: model.subqActionBusy ? "Testing…" : "Save & Test",
                   saveDisabled:
                     model.subqActionBusy || model.subqApiKeyDraft.trim().length === 0,
-                  saveTestId: "bare-subq-save-btn",
-                  onSave: BareMsg.SubqClickedSaveAndTest(),
+                  saveTestId: "app-subq-save-btn",
+                  onSave: AppMsg.SubqClickedSaveAndTest(),
                   testLabel: "Test",
                   testDisabled: model.subqActionBusy || !sq?.configured,
-                  testTestId: "bare-subq-test-btn",
-                  onTest: BareMsg.SubqClickedTest(),
+                  testTestId: "app-subq-test-btn",
+                  onTest: AppMsg.SubqClickedTest(),
                   showClear: Boolean(sq?.configured),
                   clearDisabled: model.subqActionBusy,
-                  clearTestId: "bare-subq-clear-btn",
-                  onClear: BareMsg.SubqClickedClearKey(),
+                  clearTestId: "app-subq-clear-btn",
+                  onClear: AppMsg.SubqClickedClearKey(),
                   metaText: metaParts.length > 0 ? `Ready: ${metaParts.join(" · ")}` : null,
-                  metaTestId: "bare-subq-meta",
+                  metaTestId: "app-subq-meta",
                   errorText: errLine,
-                  errorTestId: "bare-subq-error"
+                  errorTestId: "app-subq-error"
                 })
               })()
             : null,
@@ -512,11 +512,11 @@ export const renderBareSettingsPane = (
                 }
                 const errLine = model.claudeDelegateError ?? cd?.error ?? null
                 return h.section
-                  .key("bare-settings-claude-delegate")
-                  .class("oa-bare-local-card")
-                  .attrs({ "data-testid": "bare-settings-claude-delegate" })
+                  .key("app-settings-claude-delegate")
+                  .class("oa-app-local-card")
+                  .attrs({ "data-testid": "app-settings-claude-delegate" })
                   .children(
-                    h.div.class("oa-bare-local-header").children(
+                    h.div.class("oa-app-local-header").children(
                       h.div.class("flex flex-col gap-0.5 min-w-0").children(
                         h.div.class("flex items-center gap-2").children(
                           h.h3
@@ -527,7 +527,7 @@ export const renderBareSettingsPane = (
                             variant: "soft",
                             size: "sm",
                             pill: true,
-                            attrs: { "data-testid": "bare-claude-delegate-status-badge" },
+                            attrs: { "data-testid": "app-claude-delegate-status-badge" },
                             children: statusBadge.label
                           })
                         ),
@@ -541,9 +541,9 @@ export const renderBareSettingsPane = (
                         checked: enabled,
                         disabled: model.claudeDelegateActionBusy,
                         ariaLabel: "Enable Claude Code delegate",
-                        testId: "bare-claude-delegate-enable-switch",
+                        testId: "app-claude-delegate-enable-switch",
                         onCheckedChange: (checked) =>
-                          BareMsg.ClaudeDelegateToggledEnabled({ enabled: checked })
+                          AppMsg.ClaudeDelegateToggledEnabled({ enabled: checked })
                       })
                     ),
                     h.div.class("flex flex-col gap-2 pt-1").children(
@@ -554,8 +554,8 @@ export const renderBareSettingsPane = (
                           variant: authMode === "local_cli" ? "solid" : "outline",
                           size: "xs",
                           disabled: model.claudeDelegateActionBusy,
-                          attrs: { "data-testid": "bare-claude-delegate-auth-local" },
-                          onClick: BareMsg.ClaudeDelegateAuthModeSelected({ authMode: "local_cli" }),
+                          attrs: { "data-testid": "app-claude-delegate-auth-local" },
+                          onClick: AppMsg.ClaudeDelegateAuthModeSelected({ authMode: "local_cli" }),
                           children: "Local CLI login"
                         }),
                         Button(h, {
@@ -563,8 +563,8 @@ export const renderBareSettingsPane = (
                           variant: authMode === "api_key" ? "solid" : "outline",
                           size: "xs",
                           disabled: model.claudeDelegateActionBusy,
-                          attrs: { "data-testid": "bare-claude-delegate-auth-apikey" },
-                          onClick: BareMsg.ClaudeDelegateAuthModeSelected({ authMode: "api_key" }),
+                          attrs: { "data-testid": "app-claude-delegate-auth-apikey" },
+                          onClick: AppMsg.ClaudeDelegateAuthModeSelected({ authMode: "api_key" }),
                           children: "API Key"
                         }),
                         h.span.class("text-xs text-secondary pl-2").children("Permissions:"),
@@ -581,8 +581,8 @@ export const renderBareSettingsPane = (
                             variant: model.claudeDelegatePermissionMode === mode ? "solid" : "outline",
                             size: "xs",
                             disabled: model.claudeDelegateActionBusy,
-                            attrs: { "data-testid": `bare-claude-delegate-perm-${mode}` },
-                            onClick: BareMsg.ClaudeDelegatePermissionModeSelected({
+                            attrs: { "data-testid": `app-claude-delegate-perm-${mode}` },
+                            onClick: AppMsg.ClaudeDelegatePermissionModeSelected({
                               permissionMode: mode
                             }),
                             children: label
@@ -601,9 +601,9 @@ export const renderBareSettingsPane = (
                                 size: "sm",
                                 variant: "outline",
                                 ariaLabel: "Claude delegate API key",
-                                testId: "bare-claude-delegate-apikey-input",
+                                testId: "app-claude-delegate-apikey-input",
                                 onInput: (value) =>
-                                  BareMsg.ClaudeDelegateApiKeyDraftChanged({ value })
+                                  AppMsg.ClaudeDelegateApiKeyDraftChanged({ value })
                               })
                             ),
                             Button(h, {
@@ -613,8 +613,8 @@ export const renderBareSettingsPane = (
                               disabled:
                                 model.claudeDelegateActionBusy ||
                                 model.claudeDelegateApiKeyDraft.trim().length === 0,
-                              attrs: { "data-testid": "bare-claude-delegate-apikey-save" },
-                              onClick: BareMsg.ClaudeDelegateClickedSaveApiKey(),
+                              attrs: { "data-testid": "app-claude-delegate-apikey-save" },
+                              onClick: AppMsg.ClaudeDelegateClickedSaveApiKey(),
                               children: "Save Key"
                             }),
                             cd?.hasApiKey
@@ -623,8 +623,8 @@ export const renderBareSettingsPane = (
                                   variant: "ghost",
                                   size: "sm",
                                   disabled: model.claudeDelegateActionBusy,
-                                  attrs: { "data-testid": "bare-claude-delegate-apikey-clear" },
-                                  onClick: BareMsg.ClaudeDelegateClickedClearApiKey(),
+                                  attrs: { "data-testid": "app-claude-delegate-apikey-clear" },
+                                  onClick: AppMsg.ClaudeDelegateClickedClearApiKey(),
                                   children: "Clear"
                                 })
                               : null
@@ -638,9 +638,9 @@ export const renderBareSettingsPane = (
                             size: "sm",
                             variant: "outline",
                             ariaLabel: "Claude CLI binary path",
-                            testId: "bare-claude-delegate-binary-input",
+                            testId: "app-claude-delegate-binary-input",
                             onInput: (value) =>
-                              BareMsg.ClaudeDelegateBinaryPathDraftChanged({ value })
+                              AppMsg.ClaudeDelegateBinaryPathDraftChanged({ value })
                           })
                         ),
                         h.div.class("w-40").children(
@@ -650,8 +650,8 @@ export const renderBareSettingsPane = (
                             size: "sm",
                             variant: "outline",
                             ariaLabel: "Claude delegate default model",
-                            testId: "bare-claude-delegate-model-input",
-                            onInput: (value) => BareMsg.ClaudeDelegateModelDraftChanged({ value })
+                            testId: "app-claude-delegate-model-input",
+                            onInput: (value) => AppMsg.ClaudeDelegateModelDraftChanged({ value })
                           })
                         ),
                         h.div.class("w-24").children(
@@ -661,8 +661,8 @@ export const renderBareSettingsPane = (
                             size: "sm",
                             variant: "outline",
                             ariaLabel: "Max budget USD per delegated run",
-                            testId: "bare-claude-delegate-budget-input",
-                            onInput: (value) => BareMsg.ClaudeDelegateBudgetDraftChanged({ value })
+                            testId: "app-claude-delegate-budget-input",
+                            onInput: (value) => AppMsg.ClaudeDelegateBudgetDraftChanged({ value })
                           })
                         ),
                         Button(h, {
@@ -670,8 +670,8 @@ export const renderBareSettingsPane = (
                           variant: "outline",
                           size: "sm",
                           disabled: model.claudeDelegateActionBusy,
-                          attrs: { "data-testid": "bare-claude-delegate-save-config" },
-                          onClick: BareMsg.ClaudeDelegateClickedSaveConfig(),
+                          attrs: { "data-testid": "app-claude-delegate-save-config" },
+                          onClick: AppMsg.ClaudeDelegateClickedSaveConfig(),
                           children: "Save"
                         }),
                         Button(h, {
@@ -679,8 +679,8 @@ export const renderBareSettingsPane = (
                           variant: "outline",
                           size: "sm",
                           disabled: model.claudeDelegateActionBusy,
-                          attrs: { "data-testid": "bare-claude-delegate-test-btn" },
-                          onClick: BareMsg.ClaudeDelegateClickedTest(),
+                          attrs: { "data-testid": "app-claude-delegate-test-btn" },
+                          onClick: AppMsg.ClaudeDelegateClickedTest(),
                           children: model.claudeDelegateActionBusy ? "Testing…" : "Test Connection"
                         })
                       ),
@@ -692,9 +692,9 @@ export const renderBareSettingsPane = (
                           checked: model.claudeDelegateWorktreeByDefault,
                           disabled: model.claudeDelegateActionBusy,
                           ariaLabel: "Isolate Claude delegate edits in git worktree by default",
-                          testId: "bare-claude-delegate-worktree-switch",
+                          testId: "app-claude-delegate-worktree-switch",
                           onCheckedChange: (checked) =>
-                            BareMsg.ClaudeDelegateToggledWorktreeDefault({
+                            AppMsg.ClaudeDelegateToggledWorktreeDefault({
                               worktreeByDefault: checked
                             })
                         })
@@ -702,13 +702,13 @@ export const renderBareSettingsPane = (
                       metaParts.length > 0
                         ? h.div
                             .class("text-xs text-secondary")
-                            .attrs({ "data-testid": "bare-claude-delegate-meta" })
+                            .attrs({ "data-testid": "app-claude-delegate-meta" })
                             .children(`CLI: ${metaParts.join(" · ")}`)
                         : null,
                       errLine
                         ? h.div
                             .class("text-xs text-danger")
-                            .attrs({ "data-testid": "bare-claude-delegate-error" })
+                            .attrs({ "data-testid": "app-claude-delegate-error" })
                             .children(errLine)
                         : null
                     )
@@ -731,9 +731,9 @@ export const renderBareSettingsPane = (
               Switch(h, {
                 checked: model.interactiveApprovals,
                 ariaLabel: "Require tool approvals",
-                testId: "bare-settings-approvals-switch",
+                testId: "app-settings-approvals-switch",
                 onCheckedChange: (checked) =>
-                  BareMsg.SettingsToggledApprovals({ enabled: checked })
+                  AppMsg.SettingsToggledApprovals({ enabled: checked })
               })
             ])
           ),
@@ -769,7 +769,7 @@ export const renderBareSettingsPane = (
                           : `Version ${versionLabel}`
             return Item(h, {
               variant: "outline",
-              attrs: { "data-testid": "bare-settings-about" }
+              attrs: { "data-testid": "app-settings-about" }
             }).children(
               ItemContent(h, [
                 ItemTitle(h, "About OpenAgents"),
@@ -781,8 +781,8 @@ export const renderBareSettingsPane = (
                       color: "primary",
                       variant: "solid",
                       size: "xs",
-                      attrs: { "data-testid": "bare-settings-update-apply-btn" },
-                      onClick: BareMsg.RequestedApplyUpdate(),
+                      attrs: { "data-testid": "app-settings-update-apply-btn" },
+                      onClick: AppMsg.RequestedApplyUpdate(),
                       children:
                         upd.autoApplyMode === "external_store" ? "Open TestFlight" : "Update"
                     })
@@ -791,8 +791,8 @@ export const renderBareSettingsPane = (
                       variant: "outline",
                       size: "xs",
                       disabled: upd?.status === "checking" || upd?.status === "updating",
-                      attrs: { "data-testid": "bare-settings-check-update-btn" },
-                      onClick: BareMsg.RequestedCheckForUpdate(),
+                      attrs: { "data-testid": "app-settings-check-update-btn" },
+                      onClick: AppMsg.RequestedCheckForUpdate(),
                       children:
                         upd?.status === "checking" ? "Checking…" : "Check for updates"
                     })

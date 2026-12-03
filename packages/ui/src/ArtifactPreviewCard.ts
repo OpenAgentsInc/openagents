@@ -2,7 +2,7 @@
 /**
  * Sandboxed Artifact Preview Card (`Preview | Code` switcher + `v1..vN` version selector, #14271).
  *
- * Never injects raw LLM HTML/scripts into the main `BareApp` DOM: interactive previews always
+ * Never injects raw LLM HTML/scripts into the main `OpenAgentsApp` DOM: interactive previews always
  * mount inside a strictly sandboxed `<iframe sandbox="allow-scripts">` backed by `oa-artifact://`
  * on Electron Desktop (or an isolated `srcdoc` with `connect-src 'none'` on Web).
  */

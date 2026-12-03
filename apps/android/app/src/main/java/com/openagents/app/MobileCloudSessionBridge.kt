@@ -39,7 +39,7 @@ class MobileCloudSessionBridge(
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val origin = apiOrigin.trimEnd('/')
 
-    var onBareEvent: ((JSONObject) -> Unit)? = null
+    var onAppEvent: ((JSONObject) -> Unit)? = null
     var onIdeEvent: ((JSONObject) -> Unit)? = null
     var onLaunchOAuthUrl: ((String) -> Unit)? = null
 
@@ -538,7 +538,7 @@ class MobileCloudSessionBridge(
         if (eventConvId.isNotEmpty()) {
             payload.put("conversationId", eventConvId)
         }
-        onBareEvent?.invoke(payload)
+        onAppEvent?.invoke(payload)
     }
 
     fun cancelOnTeardown() {
@@ -593,7 +593,7 @@ class MobileCloudSessionBridge(
 
         if (turnGeneration != generation) return
 
-        val startSnapshot: BareSessionSnapshot = when (val started = startCloudTurn(convId, prompt)) {
+        val startSnapshot: AppSessionSnapshot = when (val started = startCloudTurn(convId, prompt)) {
             is StartTurnResult.Success -> started.snapshot
             is StartTurnResult.NotFound -> {
                 if (activeConversationId == convId) {
@@ -647,7 +647,7 @@ class MobileCloudSessionBridge(
 
         if (turnGeneration != generation) return
 
-        val differ = BareSessionSnapshotDiffer.fromTurnStartSnapshot(startSnapshot)
+        val differ = AppSessionSnapshotDiffer.fromTurnStartSnapshot(startSnapshot)
         val maxAttempts = 6
         var lastStreamError: String? = null
 
@@ -737,7 +737,7 @@ class MobileCloudSessionBridge(
     }
 
     private sealed class StartTurnResult {
-        data class Success(val snapshot: BareSessionSnapshot) : StartTurnResult()
+        data class Success(val snapshot: AppSessionSnapshot) : StartTurnResult()
         data object NotFound : StartTurnResult()
         data object Unauthorized : StartTurnResult()
         data class Failure(val message: String) : StartTurnResult()
@@ -764,7 +764,7 @@ class MobileCloudSessionBridge(
                     extraHeaders,
                 )
                 if (resp.status in 200..299) {
-                    val snap = BareSessionSnapshot.parseJson(resp.body)
+                    val snap = AppSessionSnapshot.parseJson(resp.body)
                     if (snap != null) return@withContext StartTurnResult.Success(snap)
                 }
                 if (resp.status == 404) return@withContext StartTurnResult.NotFound
@@ -796,7 +796,7 @@ class MobileCloudSessionBridge(
         conversationId: String,
         clientConversationId: String,
         generation: Long,
-        differ: BareSessionSnapshotDiffer,
+        differ: AppSessionSnapshotDiffer,
     ): StreamOutcome = withContext(Dispatchers.IO) {
         for (attempt in 0 until 2) {
             var conn: HttpURLConnection? = null
@@ -823,7 +823,7 @@ class MobileCloudSessionBridge(
                     return@withContext StreamOutcome.Dropped("OpenAgents Cloud stream error (HTTP $status).")
                 }
 
-                val parser = BareSSEFrameParser()
+                val parser = AppSSEFrameParser()
                 val buf = ByteArray(1024)
                 conn.inputStream.use { input ->
                     while (isActive && turnGeneration == generation) {
@@ -867,21 +867,21 @@ class MobileCloudSessionBridge(
     }
 
     private fun handleSseFrame(
-        frame: BareSSEFrame,
+        frame: AppSSEFrame,
         conversationId: String,
         clientConversationId: String,
-        differ: BareSessionSnapshotDiffer,
+        differ: AppSessionSnapshotDiffer,
     ) {
         if (frame.event.isNotEmpty() && frame.event != "snapshot") return
-        val snap = BareSessionSnapshot.parseJson(frame.data) ?: return
+        val snap = AppSessionSnapshot.parseJson(frame.data) ?: return
         applySnapshotAndEmit(snap, conversationId, clientConversationId, differ)
     }
 
     private fun applySnapshotAndEmit(
-        snap: BareSessionSnapshot,
+        snap: AppSessionSnapshot,
         conversationId: String,
         clientConversationId: String,
-        differ: BareSessionSnapshotDiffer,
+        differ: AppSessionSnapshotDiffer,
     ) {
         if (snap.cwd.isNotEmpty()) {
             onIdeEvent?.invoke(JSONObject().put("kind", "cwd").put("cwd", snap.cwd))
@@ -934,15 +934,15 @@ class MobileCloudSessionBridge(
             if (clientConversationId.isNotEmpty()) {
                 ev.put("conversationId", clientConversationId)
             }
-            onBareEvent?.invoke(ev)
+            onAppEvent?.invoke(ev)
         }
     }
 
-    private suspend fun fetchSessionSnapshot(conversationId: String): BareSessionSnapshot? = withContext(Dispatchers.IO) {
+    private suspend fun fetchSessionSnapshot(conversationId: String): AppSessionSnapshot? = withContext(Dispatchers.IO) {
         try {
             val token = auth.validAccessToken()
             val resp = authorizedRequest("GET", "/api/sessions/$conversationId/snapshot", null, token, 20_000)
-            if (resp.status in 200..299) BareSessionSnapshot.parseJson(resp.body) else null
+            if (resp.status in 200..299) AppSessionSnapshot.parseJson(resp.body) else null
         } catch (_: Exception) {
             null
         }
@@ -1048,7 +1048,7 @@ class MobileCloudSessionBridge(
         if (clientConversationId.isNotEmpty()) {
             payload.put("conversationId", clientConversationId)
         }
-        onBareEvent?.invoke(payload)
+        onAppEvent?.invoke(payload)
         clearInvalidSessionAndSignOut()
     }
 
@@ -1061,11 +1061,11 @@ class MobileCloudSessionBridge(
         if (clientConversationId.isNotEmpty()) {
             payload.put("conversationId", clientConversationId)
         }
-        onBareEvent?.invoke(payload)
+        onAppEvent?.invoke(payload)
     }
 
     private fun emitAuthEvent(state: String, accountId: String, email: String, label: String) {
-        onBareEvent?.invoke(
+        onAppEvent?.invoke(
             JSONObject()
                 .put("kind", "auth")
                 .put("state", state)

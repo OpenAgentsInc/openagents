@@ -1,42 +1,42 @@
 import { type Command, type Component } from "effect/ui"
 import { type ActivityItem } from "@openagentsinc/shared/wire.ts"
-import { generateBareUuid } from "../services/BareConvexSync.ts"
+import { generateAppUuid } from "../services/AppConvexSync.ts"
 import {
-  type BareBackgroundJobSnapshot,
-  type BareBackgroundJobState,
-  type BareMessage,
-  type BareModel,
-  type BareSubagentActivityDelta,
-  type BareSubagentSnapshot,
-  type BareSubagentState,
-  type BareThreadSnapshot,
-  type BareWorkerEvent
+  type AppBackgroundJobSnapshot,
+  type AppBackgroundJobState,
+  type AppMessage,
+  type AppModel,
+  type AppSubagentActivityDelta,
+  type AppSubagentSnapshot,
+  type AppSubagentState,
+  type AppThreadSnapshot,
+  type AppWorkerEvent
 } from "./schemas.ts"
 import {
   upsertConversationChronological,
-  writeCachedBareMsgStats
+  writeCachedAppMsgStats
 } from "./helpers.ts"
-import { type BareMsg } from "./msg.ts"
+import { type AppMsg } from "./msg.ts"
 import {
-  clearBareStreamDeltaBuffer,
-  queueBareStreamDelta,
+  clearAppStreamDeltaBuffer,
+  queueAppStreamDelta,
   scanByMessageId
 } from "./bridge.ts"
 import {
-  HydrateBareConvex,
-  SaveBareAssistantTurn,
-  ScheduleBareFadeSettle,
-  ScheduleBareStreamFlush
+  HydrateAppConvex,
+  SaveAppAssistantTurn,
+  ScheduleAppFadeSettle,
+  ScheduleAppStreamFlush
 } from "./commands.ts"
 import { notifyVoiceDispatchedOutcome } from "./subscriptions.ts"
 
-export type BareStreamCommand =
-  | Command.Command<BareMsg, ScheduleBareStreamFlush | ScheduleBareFadeSettle | HydrateBareConvex>
-  | Command.Command<Component.Noop, SaveBareAssistantTurn>
+export type AppStreamCommand =
+  | Command.Command<AppMsg, ScheduleAppStreamFlush | ScheduleAppFadeSettle | HydrateAppConvex>
+  | Command.Command<Component.Noop, SaveAppAssistantTurn>
 
 export interface WorkerUpdateResult {
-  readonly model: BareModel
-  readonly commands: ReadonlyArray<BareStreamCommand>
+  readonly model: AppModel
+  readonly commands: ReadonlyArray<AppStreamCommand>
 }
 
 export const durationBetween = (
@@ -52,7 +52,7 @@ export const durationBetween = (
 export const scrollSubagentPaneToBottom = (): void => {
   if (typeof document === "undefined") return
   const run = () => {
-    const el = document.querySelector<HTMLElement>('[data-testid="bare-subagent-scroll"]')
+    const el = document.querySelector<HTMLElement>('[data-testid="app-subagent-scroll"]')
     if (!el) return
     const dist = el.scrollHeight - el.scrollTop - el.clientHeight
     if (dist < 140) {
@@ -69,7 +69,7 @@ export const scrollSubagentPaneToBottom = (): void => {
 export const scrollJobPaneToBottom = (): void => {
   if (typeof document === "undefined") return
   const run = () => {
-    const el = document.querySelector<HTMLElement>('[data-testid="bare-job-scroll"]')
+    const el = document.querySelector<HTMLElement>('[data-testid="app-job-scroll"]')
     if (!el) return
     const dist = el.scrollHeight - el.scrollTop - el.clientHeight
     if (dist < 160) {
@@ -83,22 +83,22 @@ export const scrollJobPaneToBottom = (): void => {
   }
 }
 
-export const sortBareBackgroundJobs = (
-  list: ReadonlyArray<BareBackgroundJobState>
-): ReadonlyArray<BareBackgroundJobState> =>
+export const sortAppBackgroundJobs = (
+  list: ReadonlyArray<AppBackgroundJobState>
+): ReadonlyArray<AppBackgroundJobState> =>
   [...list].sort((a, b) => {
     if (a.status === "running" && b.status !== "running") return -1
     if (a.status !== "running" && b.status === "running") return 1
     return b.startedAtMs - a.startedAtMs
   })
 
-export const upsertBareBackgroundJobSnapshot = (
-  list: ReadonlyArray<BareBackgroundJobState>,
-  snap: BareBackgroundJobSnapshot
-): ReadonlyArray<BareBackgroundJobState> => {
+export const upsertAppBackgroundJobSnapshot = (
+  list: ReadonlyArray<AppBackgroundJobState>,
+  snap: AppBackgroundJobSnapshot
+): ReadonlyArray<AppBackgroundJobState> => {
   const idx = list.findIndex((j) => j.id === snap.id)
   if (idx === -1) {
-    return sortBareBackgroundJobs([
+    return sortAppBackgroundJobs([
       ...list,
       {
         ...snap,
@@ -132,16 +132,16 @@ export const upsertBareBackgroundJobSnapshot = (
     outputTruncated: prev.outputTruncated,
     detailLoaded: prev.detailLoaded
   }
-  return sortBareBackgroundJobs(next)
+  return sortAppBackgroundJobs(next)
 }
 
-export const upsertBareBackgroundJobDetail = (
-  list: ReadonlyArray<BareBackgroundJobState>,
-  detail: BareBackgroundJobState
-): ReadonlyArray<BareBackgroundJobState> => {
+export const upsertAppBackgroundJobDetail = (
+  list: ReadonlyArray<AppBackgroundJobState>,
+  detail: AppBackgroundJobState
+): ReadonlyArray<AppBackgroundJobState> => {
   const idx = list.findIndex((j) => j.id === detail.id)
   if (idx === -1) {
-    return sortBareBackgroundJobs([...list, detail])
+    return sortAppBackgroundJobs([...list, detail])
   }
   const prev = list[idx]!
   const next = [...list]
@@ -156,14 +156,14 @@ export const upsertBareBackgroundJobDetail = (
     output: detail.output.length > 0 || detail.outputBytes === 0 ? detail.output : prev.output,
     detailLoaded: true
   }
-  return sortBareBackgroundJobs(next)
+  return sortAppBackgroundJobs(next)
 }
 
-export const mergeBareBackgroundJobsSync = (
-  existing: ReadonlyArray<BareBackgroundJobState>,
-  incoming: ReadonlyArray<BareBackgroundJobSnapshot>
-): ReadonlyArray<BareBackgroundJobState> => {
-  const prevById = new Map<string, BareBackgroundJobState>()
+export const mergeAppBackgroundJobsSync = (
+  existing: ReadonlyArray<AppBackgroundJobState>,
+  incoming: ReadonlyArray<AppBackgroundJobSnapshot>
+): ReadonlyArray<AppBackgroundJobState> => {
+  const prevById = new Map<string, AppBackgroundJobState>()
   for (const item of existing) prevById.set(item.id, item)
   const merged = incoming.map((snap) => {
     const prev = prevById.get(snap.id)
@@ -194,13 +194,13 @@ export const mergeBareBackgroundJobsSync = (
       detailLoaded: prev.detailLoaded
     }
   })
-  return sortBareBackgroundJobs(merged)
+  return sortAppBackgroundJobs(merged)
 }
 
-export const upsertBareSubagentSnapshot = (
-  list: ReadonlyArray<BareSubagentState>,
-  snap: BareSubagentSnapshot
-): ReadonlyArray<BareSubagentState> => {
+export const upsertAppSubagentSnapshot = (
+  list: ReadonlyArray<AppSubagentState>,
+  snap: AppSubagentSnapshot
+): ReadonlyArray<AppSubagentState> => {
   const idx = list.findIndex((s) => s.id === snap.id)
   if (idx === -1) {
     return [
@@ -212,7 +212,7 @@ export const upsertBareSubagentSnapshot = (
     ].sort((a, b) => a.startedAtMs - b.startedAtMs)
   }
   const existing = list[idx]!
-  const merged: BareSubagentState = {
+  const merged: AppSubagentState = {
     ...existing,
     ...snap,
     prompt: snap.prompt.length > 0 ? snap.prompt : existing.prompt,
@@ -230,10 +230,10 @@ export const upsertBareSubagentSnapshot = (
   return next
 }
 
-export const upsertBareSubagentDetail = (
-  list: ReadonlyArray<BareSubagentState>,
-  detail: BareSubagentState
-): ReadonlyArray<BareSubagentState> => {
+export const upsertAppSubagentDetail = (
+  list: ReadonlyArray<AppSubagentState>,
+  detail: AppSubagentState
+): ReadonlyArray<AppSubagentState> => {
   const idx = list.findIndex((s) => s.id === detail.id)
   if (idx === -1) {
     return [...list, detail].sort((a, b) => a.startedAtMs - b.startedAtMs)
@@ -251,10 +251,10 @@ export const upsertBareSubagentDetail = (
 }
 
 export const applyDeltaToSubagent = (
-  sub: BareSubagentState,
-  delta: BareSubagentActivityDelta,
+  sub: AppSubagentState,
+  delta: AppSubagentActivityDelta,
   at: number
-): BareSubagentState => {
+): AppSubagentState => {
   const activity = [...sub.activity]
   let reply = sub.reply
   let directory = sub.directory
@@ -422,12 +422,12 @@ export const applyDeltaToSubagent = (
 }
 
 export const syncSubagentsOntoMessages = (
-  messages: ReadonlyArray<BareMessage>,
-  subagents: ReadonlyArray<BareSubagentState>,
+  messages: ReadonlyArray<AppMessage>,
+  subagents: ReadonlyArray<AppSubagentState>,
   nowMs: number
-): ReadonlyArray<BareMessage> => {
+): ReadonlyArray<AppMessage> => {
   if (subagents.length === 0 || messages.length === 0) return messages
-  const byId = new Map<string, BareSubagentState>()
+  const byId = new Map<string, AppSubagentState>()
   for (const s of subagents) byId.set(s.id, s)
 
   let anyChanged = false
@@ -493,8 +493,8 @@ export const closeRunningThoughts = (items: Array<ActivityItem>, at: number): vo
 }
 
 export const flushMessagesForStash = (
-  messages: ReadonlyArray<BareMessage>
-): ReadonlyArray<BareMessage> => {
+  messages: ReadonlyArray<AppMessage>
+): ReadonlyArray<AppMessage> => {
   if (messages.length === 0) return messages
   const lastIdx = messages.length - 1
   const last = messages[lastIdx]
@@ -507,8 +507,8 @@ export const flushMessagesForStash = (
 }
 
 export const stashForegroundIfBusy = (
-  model: BareModel
-): Readonly<Record<string, BareThreadSnapshot>> => {
+  model: AppModel
+): Readonly<Record<string, AppThreadSnapshot>> => {
   const preserveOfflineThread =
     model.authState === "local_only" && model.messages.length > 0
   if (
@@ -532,19 +532,19 @@ export const stashForegroundIfBusy = (
 }
 
 export const omitBackgroundThread = (
-  threads: Readonly<Record<string, BareThreadSnapshot>>,
+  threads: Readonly<Record<string, AppThreadSnapshot>>,
   conversationId: string
-): Readonly<Record<string, BareThreadSnapshot>> => {
+): Readonly<Record<string, AppThreadSnapshot>> => {
   if (!(conversationId in threads)) return threads
-  const next: Record<string, BareThreadSnapshot> = {}
+  const next: Record<string, AppThreadSnapshot> = {}
   for (const [key, val] of Object.entries(threads)) {
     if (key !== conversationId) next[key] = val
   }
   return next
 }
 
-export type BareTurnWorkerEvent = Extract<
-  BareWorkerEvent,
+export type AppTurnWorkerEvent = Extract<
+  AppWorkerEvent,
   {
     readonly kind:
       | "turn_started"
@@ -560,18 +560,18 @@ export type BareTurnWorkerEvent = Extract<
 >
 
 export const applyBackgroundWorkerEvent = (
-  model: BareModel,
+  model: AppModel,
   targetConvId: string,
-  event: BareTurnWorkerEvent,
+  event: AppTurnWorkerEvent,
   at: number
 ): WorkerUpdateResult => {
   let bg = model.backgroundThreads[targetConvId]
   if (event.kind === "turn_started") {
     if (bg?.streaming) return { model, commands: [] }
     const assistantSeq = model.nextSeq + 1
-    const turnId = generateBareUuid()
+    const turnId = generateAppUuid()
     const baseMessages = bg ? bg.messages : []
-    const nextBg: BareThreadSnapshot = {
+    const nextBg: AppThreadSnapshot = {
       conversationId: targetConvId,
       activeTurnId: turnId,
       submitting: false,
@@ -624,7 +624,7 @@ export const applyBackgroundWorkerEvent = (
   let streaming = last.streaming
   let submitting = bg.submitting
   let activeTurnId = bg.activeTurnId
-  const commands: Array<BareStreamCommand> = []
+  const commands: Array<AppStreamCommand> = []
 
   const promoteInterimReply = () => {
     const trimmed = replyRawText.trim()
@@ -646,7 +646,7 @@ export const applyBackgroundWorkerEvent = (
       if (event.text.length === 0) return { model, commands: [] }
       if (firstTokenAtMs === undefined && at > 0) firstTokenAtMs = at
       if (model.authState === "signed_in") {
-        queueBareStreamDelta(bg.conversationId, bg.activeTurnId, "thinking_delta", event.text)
+        queueAppStreamDelta(bg.conversationId, bg.activeTurnId, "thinking_delta", event.text)
       }
       if (replyRawText.length > 0) {
         promoteInterimReply()
@@ -784,7 +784,7 @@ export const applyBackgroundWorkerEvent = (
       if (event.text.length === 0) return { model, commands: [] }
       if (firstTokenAtMs === undefined && at > 0) firstTokenAtMs = at
       if (model.authState === "signed_in") {
-        queueBareStreamDelta(bg.conversationId, bg.activeTurnId, "text_delta", event.text)
+        queueAppStreamDelta(bg.conversationId, bg.activeTurnId, "text_delta", event.text)
       }
       closeRunningThoughts(activity, at)
       replyRawText += event.text
@@ -796,7 +796,7 @@ export const applyBackgroundWorkerEvent = (
       break
     }
     case "ended": {
-      clearBareStreamDeltaBuffer(bg.conversationId)
+      clearAppStreamDeltaBuffer(bg.conversationId)
       closeRunningThoughts(activity, at)
       replyText = replyRawText
       streaming = false
@@ -839,7 +839,7 @@ export const applyBackgroundWorkerEvent = (
           tokPerSec: 0
         }
       }
-      writeCachedBareMsgStats(bg.conversationId, replyText, messageStats)
+      writeCachedAppMsgStats(bg.conversationId, replyText, messageStats)
       const isErr =
         event.ending === "error" ||
         event.ending === "failed" ||
@@ -878,7 +878,7 @@ export const applyBackgroundWorkerEvent = (
       }
       if (model.authState === "signed_in" && bg.conversationId.length > 0 && bg.activeTurnId.length > 0) {
         commands.push(
-          SaveBareAssistantTurn.make({
+          SaveAppAssistantTurn.make({
             conversationId: bg.conversationId,
             turnId: bg.activeTurnId,
             text: replyText,

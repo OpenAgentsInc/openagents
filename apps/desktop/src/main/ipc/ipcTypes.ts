@@ -1,6 +1,6 @@
 // Firm reason: 6 (Shared typed Electron main IPC handler context contracts #14325).
 import type { BrowserWindow } from "electron"
-import type { BareAuthSession } from "../auth.ts"
+import type { DesktopAuthSession } from "../auth.ts"
 import type { DesktopRuntime } from "../desktopRuntime.ts"
 import type { GitReviewSnapshot } from "../ide/git.ts"
 
@@ -24,7 +24,7 @@ export interface DesktopMessageContext {
   readonly pushRpcReplyToWeb: (id: string, result: Record<string, unknown>) => void
   readonly pushSubmitAckToWeb: (id: string, accepted: boolean) => void
   readonly pushAuthLocalOnlyToWeb: () => void
-  readonly pushAuthStateToWeb: (session: BareAuthSession | null) => void
+  readonly pushAuthStateToWeb: (session: DesktopAuthSession | null) => void
   readonly pushCwdStateToWeb: () => void
   readonly verifyAuthStateAsync: () => Promise<void>
   readonly pickWorkingDirectory: () => Promise<void>

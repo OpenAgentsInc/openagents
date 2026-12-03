@@ -12,8 +12,8 @@ import {
   syncDesktopIdePreferences
 } from "../bridge.ts"
 import {
-  type BareCreditsSnapshot,
-  isBareInteractiveAuth
+  type AppCreditsSnapshot,
+  isAppInteractiveAuth
 } from "../schemas.ts"
 import {
   DEFAULT_ERGO_URL_PLACEHOLDER,
@@ -27,28 +27,28 @@ import {
   syncAvailableModelsWithLocalSnapshot
 } from "../helpers.ts"
 import {
-  focusBareInput,
+  focusAppInput,
   isElectronLocalModelHost,
   postNativeMessage,
   scrollThreadToBottom
 } from "../bridge.ts"
 import {
-  ApplyBareUpdate,
-  CheckBareUpdate,
-  claimBareCreditsCmd,
+  ApplyAppUpdate,
+  CheckAppUpdate,
+  claimAppCreditsCmd,
   clearClaudeDelegateApiKeyCmd,
   clearFireworksApiKeyCmd,
-  connectBareGitHubCmd,
-  fetchBareCreditsCmd,
-  fetchBareTeamsProjectsCmd,
+  connectAppGitHubCmd,
+  fetchAppCreditsCmd,
+  fetchAppTeamsProjectsCmd,
   fetchLocalModelStateCmd,
-  persistBareTeamId,
-  readStoredBareTeamId,
+  persistAppTeamId,
+  readStoredAppTeamId,
   saveClaudeDelegateApiKeyCmd,
   saveClaudeDelegateConfigCmd,
   testClaudeDelegateCmd,
-  ScheduleBareStreamFlush,
-  PickBareCwd,
+  ScheduleAppStreamFlush,
+  PickAppCwd,
   probeErgoEndpointCmd,
   probeFireworksEndpointCmd,
   probeSubqEndpointCmd,
@@ -56,20 +56,20 @@ import {
   saveErgoEndpointCmd,
   saveFireworksApiKeyCmd,
   saveSubqConfigCmd,
-  SetBareCwd
+  SetAppCwd
 } from "../commands.ts"
 import { applyWorkerEvent } from "../workerEventReducer.ts"
-import { fetchBareEnvironmentsCmd } from "../environmentCommands.ts"
-import { defineBareUpdateHandlers } from "./types.ts"
+import { fetchAppEnvironmentsCmd } from "../environmentCommands.ts"
+import { defineAppUpdateHandlers } from "./types.ts"
 
-export const workerCreditsAndProviderHandlers = defineBareUpdateHandlers({
+export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
     WorkerEvent: ($, msg) => {
       if (msg.event.kind === "creditsRefresh") {
         if ($.model.authState !== "signed_in") return $.model
         return $.evolve({
           creditsClaimBusy: true,
           creditsClaimError: null
-        }).run(fetchBareCreditsCmd.make({ autoClaim: msg.event.autoClaim }))
+        }).run(fetchAppCreditsCmd.make({ autoClaim: msg.event.autoClaim }))
       }
       const prevAuthState = $.model.authState
       const prevAccountId = $.model.authAccountId
@@ -88,11 +88,11 @@ export const workerCreditsAndProviderHandlers = defineBareUpdateHandlers({
       const nextCommands = [
         ...result.commands,
         ...(shouldFetchLocalModel ? [fetchLocalModelStateCmd.make()] : []),
-        ...(shouldFetchCredits ? [fetchBareCreditsCmd.make({ autoClaim: false })] : []),
+        ...(shouldFetchCredits ? [fetchAppCreditsCmd.make({ autoClaim: false })] : []),
         ...(justSignedIn
           ? [
-              fetchBareTeamsProjectsCmd.make({ teamId: null, initialAutoPick: true }),
-              fetchBareEnvironmentsCmd.make({})
+              fetchAppTeamsProjectsCmd.make({ teamId: null, initialAutoPick: true }),
+              fetchAppEnvironmentsCmd.make({})
             ]
           : [])
       ]
@@ -111,7 +111,7 @@ export const workerCreditsAndProviderHandlers = defineBareUpdateHandlers({
           creditsClaimBusy: true,
           creditsClaimError: null,
           creditsClaimInfo: null
-        }).run(claimBareCreditsCmd.make())
+        }).run(claimAppCreditsCmd.make())
       }
       return $.evolve({
         credits,
@@ -126,7 +126,7 @@ export const workerCreditsAndProviderHandlers = defineBareUpdateHandlers({
       if ($.model.authState !== "signed_in") return $.model
       if ($.model.authAccountId && $.model.authAccountId !== accountId) return $.model
       const prev = $.model.credits
-      const nextCredits: BareCreditsSnapshot = {
+      const nextCredits: AppCreditsSnapshot = {
         ...prev,
         loaded: true,
         balanceUsdMicros: credits.balanceUsdMicros,
@@ -155,7 +155,7 @@ export const workerCreditsAndProviderHandlers = defineBareUpdateHandlers({
       if ($.model.authAccountId && $.model.authAccountId !== accountId) return $.model
       const prev = $.model.credits
       const becameConnected = !prev.githubConnected && connected
-      const nextCredits: BareCreditsSnapshot = {
+      const nextCredits: AppCreditsSnapshot = {
         ...prev,
         githubConnected: connected,
         githubLogin: connected ? login ?? prev.githubLogin : null,
@@ -163,7 +163,7 @@ export const workerCreditsAndProviderHandlers = defineBareUpdateHandlers({
       }
       const next = $.evolve({ credits: nextCredits })
       if (becameConnected && !nextCredits.starterClaimed) {
-        return next.run(fetchBareCreditsCmd.make({ autoClaim: false }))
+        return next.run(fetchAppCreditsCmd.make({ autoClaim: false }))
       }
       return next
     },
@@ -193,9 +193,9 @@ export const workerCreditsAndProviderHandlers = defineBareUpdateHandlers({
       let nextActiveTeamId = $.model.tp.activeTeamId
       if (nextActiveTeamId !== null && !activeTeams.some((t) => t.id === nextActiveTeamId)) {
         nextActiveTeamId = null
-        persistBareTeamId(null)
+        persistAppTeamId(null)
       } else if (($.model.tp.teams.length === 0 || !$.model.tp.loaded) && nextActiveTeamId === null) {
-        const stored = readStoredBareTeamId()
+        const stored = readStoredAppTeamId()
         if (stored && activeTeams.some((t) => t.id === stored)) {
           nextActiveTeamId = stored
         } else {
@@ -292,7 +292,7 @@ export const workerCreditsAndProviderHandlers = defineBareUpdateHandlers({
         creditsClaimBusy: true,
         creditsClaimError: null,
         creditsClaimInfo: null
-      }).run(connectBareGitHubCmd.make()),
+      }).run(connectAppGitHubCmd.make()),
 
     CreditsGitHubConnectSettled: ($, { message, ok }) =>
       $.evolve({
@@ -306,7 +306,7 @@ export const workerCreditsAndProviderHandlers = defineBareUpdateHandlers({
         creditsClaimBusy: true,
         creditsClaimError: null,
         creditsClaimInfo: null
-      }).run(claimBareCreditsCmd.make()),
+      }).run(claimAppCreditsCmd.make()),
 
     CreditsClaimSettled: ($, { credits, error, ok }) =>
       $.evolve({
@@ -323,7 +323,7 @@ export const workerCreditsAndProviderHandlers = defineBareUpdateHandlers({
       $.evolve({
         creditsClaimBusy: true,
         creditsClaimError: null
-      }).run(fetchBareCreditsCmd.make({ autoClaim: false })),
+      }).run(fetchAppCreditsCmd.make({ autoClaim: false })),
 
     CreditsClickedSkip: ($) =>
       $.evolve({
@@ -337,7 +337,7 @@ export const workerCreditsAndProviderHandlers = defineBareUpdateHandlers({
         creditsClaimModalOpen: true,
         creditsClaimError: null,
         creditsClaimBusy: true
-      }).run(fetchBareCreditsCmd.make({ autoClaim: false })),
+      }).run(fetchAppCreditsCmd.make({ autoClaim: false })),
 
     IdleFlushElapsed: ($, msg) => {
       if (msg.gen !== $.model.flushGen) {
@@ -349,7 +349,7 @@ export const workerCreditsAndProviderHandlers = defineBareUpdateHandlers({
       const remaining = $.model.idleFlushDueAt - msg.at
       if (remaining > 0) {
         return $.run(
-          ScheduleBareStreamFlush.make({
+          ScheduleAppStreamFlush.make({
             gen: msg.gen,
             delayMs: remaining,
             wakeAt: $.model.idleFlushDueAt
@@ -388,33 +388,33 @@ export const workerCreditsAndProviderHandlers = defineBareUpdateHandlers({
     },
 
     RequestedPickCwd: ($) => {
-      if (!isBareInteractiveAuth($.model.authState) || $.model.submitting || $.model.streaming) {
+      if (!isAppInteractiveAuth($.model.authState) || $.model.submitting || $.model.streaming) {
         return $.model
       }
-      return $.run(PickBareCwd.make())
+      return $.run(PickAppCwd.make())
     },
 
     SelectedCwd: ($, msg) => {
-      if (!isBareInteractiveAuth($.model.authState) || $.model.submitting || $.model.streaming) {
+      if (!isAppInteractiveAuth($.model.authState) || $.model.submitting || $.model.streaming) {
         return $.model
       }
       const next = msg.path.trim()
       if (next.length === 0 || next === $.model.cwd) return $.model
       const updatedRecent = [next, ...$.model.recentCwds.filter((p) => p !== next)].slice(0, 8)
       return $.evolve({ cwd: next, recentCwds: updatedRecent }).run(
-        SetBareCwd.make({ path: next })
+        SetAppCwd.make({ path: next })
       )
     },
 
-    RequestedCheckForUpdate: ($) => $.run(CheckBareUpdate.make()),
+    RequestedCheckForUpdate: ($) => $.run(CheckAppUpdate.make()),
 
-    RequestedApplyUpdate: ($) => $.run(ApplyBareUpdate.make()),
+    RequestedApplyUpdate: ($) => $.run(ApplyAppUpdate.make()),
 
     RequestedOpenSettings: ($) => {
       const closeAfter = isNarrowViewport()
       const cmds = [
         ...($.model.authState === "signed_in"
-          ? [fetchBareCreditsCmd.make({ autoClaim: false })]
+          ? [fetchAppCreditsCmd.make({ autoClaim: false })]
           : []),
         ...(isElectronLocalModelHost() ? [fetchLocalModelStateCmd.make()] : [])
       ]
@@ -436,7 +436,7 @@ export const workerCreditsAndProviderHandlers = defineBareUpdateHandlers({
       const shouldHighlight = lm !== null && (!activeVariant || !activeVariant.installed)
       if (typeof document !== "undefined") {
         queueMicrotask(() => {
-          const el = document.querySelector<HTMLElement>('[data-testid="bare-settings-local-models"]')
+          const el = document.querySelector<HTMLElement>('[data-testid="app-settings-local-models"]')
           if (el && typeof el.scrollIntoView === "function") {
             el.scrollIntoView({ behavior: "smooth", block: "nearest" })
           }
@@ -444,7 +444,7 @@ export const workerCreditsAndProviderHandlers = defineBareUpdateHandlers({
       }
       const cmds = [
         ...($.model.authState === "signed_in"
-          ? [fetchBareCreditsCmd.make({ autoClaim: false })]
+          ? [fetchAppCreditsCmd.make({ autoClaim: false })]
           : []),
         ...(isElectronLocalModelHost() ? [fetchLocalModelStateCmd.make()] : [])
       ]
@@ -475,7 +475,7 @@ export const workerCreditsAndProviderHandlers = defineBareUpdateHandlers({
       if (!nextOpen) return tr
       const cmds = [
         ...($.model.authState === "signed_in"
-          ? [fetchBareCreditsCmd.make({ autoClaim: false })]
+          ? [fetchAppCreditsCmd.make({ autoClaim: false })]
           : []),
         ...(isElectronLocalModelHost() ? [fetchLocalModelStateCmd.make()] : [])
       ]
@@ -497,7 +497,7 @@ export const workerCreditsAndProviderHandlers = defineBareUpdateHandlers({
     },
 
     OpenedModelPicker: ($) => {
-      if (!isBareInteractiveAuth($.model.authState) || $.model.submitting || $.model.streaming) {
+      if (!isAppInteractiveAuth($.model.authState) || $.model.submitting || $.model.streaming) {
         return $.model
       }
       if (
@@ -541,7 +541,7 @@ export const workerCreditsAndProviderHandlers = defineBareUpdateHandlers({
 
     ClosedModelPicker: ($) => {
       if (!$.model.modelPickerOpen) return $.model
-      queueMicrotask(() => focusBareInput(true))
+      queueMicrotask(() => focusAppInput(true))
       return $.evolve({ modelPickerOpen: false })
     },
 
@@ -557,7 +557,7 @@ export const workerCreditsAndProviderHandlers = defineBareUpdateHandlers({
       postNativeMessage({ method: "setModel", model: localId, id: `model_${Date.now()}` })
       const nextRecent = pushRecentModelId($.model.recentModels, localId)
       writeStoredModelIds(MODEL_PICKER_RECENT_STORAGE_KEY, nextRecent)
-      queueMicrotask(() => focusBareInput(true))
+      queueMicrotask(() => focusAppInput(true))
       return $.evolve({
         selectedModel: localId,
         modelPickerOpen: false,
@@ -598,14 +598,14 @@ export const workerCreditsAndProviderHandlers = defineBareUpdateHandlers({
         selectingLocal && lm !== null && (!activeVariant || !activeVariant.installed)
       if (needsDownloadHighlight && $.model.settingsOpen && typeof document !== "undefined") {
         queueMicrotask(() => {
-          const el = document.querySelector<HTMLElement>('[data-testid="bare-settings-local-models"]')
+          const el = document.querySelector<HTMLElement>('[data-testid="app-settings-local-models"]')
           if (el && typeof el.scrollIntoView === "function") {
             el.scrollIntoView({ behavior: "smooth", block: "nearest" })
           }
         })
       }
       if ($.model.modelPickerOpen && !$.model.settingsOpen) {
-        queueMicrotask(() => focusBareInput(true))
+        queueMicrotask(() => focusAppInput(true))
       }
       const tr = $.evolve({
         selectedModel: next,
@@ -790,7 +790,7 @@ export const workerCreditsAndProviderHandlers = defineBareUpdateHandlers({
     RequestedOpenErgoSettings: ($) => {
       if (typeof document !== "undefined") {
         queueMicrotask(() => {
-          const el = document.querySelector<HTMLElement>('[data-testid="bare-settings-ergo-server"]')
+          const el = document.querySelector<HTMLElement>('[data-testid="app-settings-ergo-server"]')
           if (el && typeof el.scrollIntoView === "function") {
             el.scrollIntoView({ behavior: "smooth", block: "nearest" })
           }
@@ -864,7 +864,7 @@ export const workerCreditsAndProviderHandlers = defineBareUpdateHandlers({
     RequestedOpenSubqSettings: ($) => {
       if (typeof document !== "undefined") {
         queueMicrotask(() => {
-          const el = document.querySelector<HTMLElement>('[data-testid="bare-settings-subq"]')
+          const el = document.querySelector<HTMLElement>('[data-testid="app-settings-subq"]')
           if (el && typeof el.scrollIntoView === "function") {
             el.scrollIntoView({ behavior: "smooth", block: "nearest" })
           }
@@ -938,7 +938,7 @@ export const workerCreditsAndProviderHandlers = defineBareUpdateHandlers({
     RequestedOpenFireworksSettings: ($) => {
       if (typeof document !== "undefined") {
         queueMicrotask(() => {
-          const el = document.querySelector<HTMLElement>('[data-testid="bare-settings-fireworks"]')
+          const el = document.querySelector<HTMLElement>('[data-testid="app-settings-fireworks"]')
           if (el && typeof el.scrollIntoView === "function") {
             el.scrollIntoView({ behavior: "smooth", block: "nearest" })
           }
@@ -1075,7 +1075,7 @@ export const workerCreditsAndProviderHandlers = defineBareUpdateHandlers({
       if (typeof document !== "undefined") {
         queueMicrotask(() => {
           const el = document.querySelector<HTMLElement>(
-            '[data-testid="bare-settings-claude-delegate"]'
+            '[data-testid="app-settings-claude-delegate"]'
           )
           if (el && typeof el.scrollIntoView === "function") {
             el.scrollIntoView({ behavior: "smooth", block: "nearest" })

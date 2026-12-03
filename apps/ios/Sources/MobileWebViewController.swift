@@ -293,7 +293,7 @@ final class MobileWebViewController: UIViewController, WKNavigationDelegate, WKU
           window.__OA_IOS_BOOTSTRAPPED__ = true;
           window.__OA_MOBILE_INIT__ = \(initJson);
           window.__OA_MOBILE_HANDLER__ = "oaMobile";
-          window.__oaBareInitialColorTheme = "\(initialTheme.id)";
+          window.__oaAppInitialColorTheme = "\(initialTheme.id)";
           if (document.documentElement) {
             if (!document.documentElement.getAttribute("data-color-theme")) {
               document.documentElement.setAttribute("data-color-theme", "\(initialTheme.id)");
@@ -310,7 +310,7 @@ final class MobileWebViewController: UIViewController, WKNavigationDelegate, WKU
     }
 
     @objc private func handleWillEnterForegroundNotification() {
-        bridge.syncBareAuthIfUnverified()
+        bridge.syncAppAuthIfUnverified()
         bridge.notifyCreditsRefresh(autoClaim: false)
     }
 

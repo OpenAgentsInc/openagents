@@ -16,19 +16,19 @@ import {
   SidebarTeamContextHeader,
   SidebarUpdateBanner
 } from "@openagentsinc/ui/workbench"
-import { BARE_PERSONAL_TEAM_VALUE } from "../../components/BareTeamsProjects.ts"
-import { type BareModel } from "../schemas.ts"
+import { APP_PERSONAL_TEAM_VALUE } from "../../components/AppTeamsProjects.ts"
+import { type AppModel } from "../schemas.ts"
 import {
-  formatBareConversationMeta,
-  formatBareConversationTitle
+  formatAppConversationMeta,
+  formatAppConversationTitle
 } from "../helpers.ts"
-import { BareMsg } from "../msg.ts"
+import { AppMsg } from "../msg.ts"
 import {
   readBakedBuildVersionLabel,
   readNativeInitVersionLabel
 } from "../bridge.ts"
 
-export interface BareSidebarViewContext {
+export interface AppSidebarViewContext {
   readonly isLocalOnly: boolean
   readonly activeModelIsLocal: boolean
   readonly isBusy: boolean
@@ -38,10 +38,10 @@ export interface BareSidebarViewContext {
   readonly sidebarCreditsBadge: string | null
 }
 
-export const renderBareSidebar = (
-  h: Html.H<BareMsg>,
-  model: BareModel,
-  ctx: BareSidebarViewContext
+export const renderAppSidebar = (
+  h: Html.H<AppMsg>,
+  model: AppModel,
+  ctx: AppSidebarViewContext
 ) => {
   const {
     isLocalOnly,
@@ -54,25 +54,25 @@ export const renderBareSidebar = (
   } = ctx
   const activeTeams = model.tp.teams.filter((t) => t.status !== "archived")
   const teamSwitcherItems = [
-    { value: BARE_PERSONAL_TEAM_VALUE, label: "Personal" },
+    { value: APP_PERSONAL_TEAM_VALUE, label: "Personal" },
     ...activeTeams.map((t) => ({ value: t.id, label: t.name }))
   ]
   const activeProjectsCount = model.tp.projects.filter((p) => !p.archived).length
 
   return SidebarShell(h, {
-    key: "bare-sidebar",
+    key: "app-sidebar",
     ariaLabel: "Chats",
-    testId: "bare-sidebar",
-    footerTestId: "bare-sidebar-account",
+    testId: "app-sidebar",
+    footerTestId: "app-sidebar-account",
     header: [
       SidebarTeamContextHeader(h, {
         mode: isLocalOnly ? "local" : "switcher",
-        localBadgeTestId: "bare-sidebar-local-mode-badge",
-        switcherKey: "bare-team-switcher",
-        switcherValue: model.tp.activeTeamId ?? BARE_PERSONAL_TEAM_VALUE,
+        localBadgeTestId: "app-sidebar-local-mode-badge",
+        switcherKey: "app-team-switcher",
+        switcherValue: model.tp.activeTeamId ?? APP_PERSONAL_TEAM_VALUE,
         switcherItems: teamSwitcherItems,
-        switcherTestId: "bare-team-switcher",
-        onPickTeam: (value) => BareMsg.TpPickedTeamContext({ value })
+        switcherTestId: "app-team-switcher",
+        onPickTeam: (value) => AppMsg.TpPickedTeamContext({ value })
       }),
       h.ul
         .attrs({ "data-slot": "sidebar-menu", "data-density": "primary" })
@@ -82,8 +82,8 @@ export const renderBareSidebar = (
             label: "New chat",
             shortcut: "⌃N",
             active: model.activeView === "chat" && model.conversationId.length === 0,
-            testId: "bare-new-chat",
-            onClick: BareMsg.StartedNewConversation()
+            testId: "app-new-chat",
+            onClick: AppMsg.StartedNewConversation()
           }),
           !isLocalOnly
             ? SidebarPrimaryAction(h, {
@@ -96,8 +96,8 @@ export const renderBareSidebar = (
                         .class("oa-text-12 font-mono text-tertiary")
                         .children(String(activeProjectsCount))
                     : undefined,
-                testId: "bare-sidebar-projects-btn",
-                onClick: BareMsg.TpOpenedProjects()
+                testId: "app-sidebar-projects-btn",
+                onClick: AppMsg.TpOpenedProjects()
               })
             : null,
           !isLocalOnly
@@ -113,8 +113,8 @@ export const renderBareSidebar = (
                           .class("oa-text-12 font-mono text-tertiary")
                           .children(String(envCount))
                       : undefined,
-                  testId: "bare-sidebar-environments-btn",
-                  onClick: BareMsg.EnvOpenedEnvironments()
+                  testId: "app-sidebar-environments-btn",
+                  onClick: AppMsg.EnvOpenedEnvironments()
                 })
               })()
             : null
@@ -131,24 +131,24 @@ export const renderBareSidebar = (
           })
         if (activeProjects.length === 0) return null
         return SidebarGroup(h, {
-          key: "group-bare-projects",
+          key: "group-app-projects",
           label: "Projects",
           count: activeProjects.length,
           collapsed: model.tp.projectsCollapsed,
-          onToggle: BareMsg.TpToggledProjectsGroup(),
+          onToggle: AppMsg.TpToggledProjectsGroup(),
           actions: [
             SidebarIconButton(h, {
               icon: "plus",
               size: "xs",
               label: "New project",
               title: "New project",
-              testId: "bare-sidebar-new-project-btn",
-              onClick: BareMsg.TpStartedNewProject()
+              testId: "app-sidebar-new-project-btn",
+              onClick: AppMsg.TpStartedNewProject()
             })
           ],
           children: activeProjects.map((project) =>
             SidebarSessionRow(h, {
-              key: `bare-proj-${project.id}`,
+              key: `app-proj-${project.id}`,
               title: project.name,
               meta:
                 project.repos.length > 0
@@ -157,8 +157,8 @@ export const renderBareSidebar = (
               active:
                 model.activeView === "project" && model.tp.activeProjectId === project.id,
               state: "idle",
-              testId: `bare-sidebar-project-${project.id}`,
-              onSelect: BareMsg.TpOpenedProject({ projectId: project.id })
+              testId: `app-sidebar-project-${project.id}`,
+              onSelect: AppMsg.TpOpenedProject({ projectId: project.id })
             })
           )
         })
@@ -167,7 +167,7 @@ export const renderBareSidebar = (
         ? SidebarLoadingRow(h, {
             spinnerLabel: "Loading chats",
             text: "Loading chats…",
-            testId: "bare-sidebar-loading"
+            testId: "app-sidebar-loading"
           })
         : model.conversations.length === 0
           ? h.div.class("px-1 py-4").children(
@@ -188,15 +188,15 @@ export const renderBareSidebar = (
                 label: "Recent",
                 count: recentPart.visible.length,
                 collapsed: model.recentCollapsed,
-                onToggle: BareMsg.ToggledRecentGroup(),
+                onToggle: AppMsg.ToggledRecentGroup(),
                 children: [
                   ...(recentPart.visible.length === 0 && recentPart.remainingOlder > 0
-                    ? [SidebarRecentEmptyNotice(h, { key: "bare-recent-empty-12h" })]
+                    ? [SidebarRecentEmptyNotice(h, { key: "app-recent-empty-12h" })]
                     : recentPart.visible.map((conv) =>
                         SidebarSessionRow(h, {
                           key: conv.id,
-                          title: formatBareConversationTitle(conv),
-                          meta: formatBareConversationMeta(conv),
+                          title: formatAppConversationTitle(conv),
+                          meta: formatAppConversationMeta(conv),
                           active: conv.id === model.conversationId,
                           state:
                             (conv.id === model.conversationId && isBusy) ||
@@ -209,18 +209,18 @@ export const renderBareSidebar = (
                             )
                               ? "running"
                               : "idle",
-                          testId: `bare-sidebar-conv-${conv.id}`,
-                          onSelect: BareMsg.SelectedConversation({ id: conv.id })
+                          testId: `app-sidebar-conv-${conv.id}`,
+                          onSelect: AppMsg.SelectedConversation({ id: conv.id })
                         })
                       )),
                   ...(recentPart.remainingOlder > 0
                     ? [
                         SidebarLoadMoreButton(h, {
-                          key: "bare-load-more-older",
+                          key: "app-load-more-older",
                           remainingOlder: recentPart.remainingOlder,
                           nextLoadCount: recentPart.nextLoadCount,
-                          testId: "bare-load-more-btn",
-                          onClick: BareMsg.ClickedLoadMoreConversations()
+                          testId: "app-load-more-btn",
+                          onClick: AppMsg.ClickedLoadMoreConversations()
                         })
                       ]
                     : [])
@@ -240,13 +240,13 @@ export const renderBareSidebar = (
             canAutoApply: model.updateState.canAutoApply,
             autoApplyMode: model.updateState.autoApplyMode,
             variant: "sidebar",
-            testId: "bare-update-banner",
-            actionTestId: "bare-update-apply",
-            retryTestId: "bare-update-retry",
-            onApply: BareMsg.RequestedApplyUpdate() as BareMsg,
+            testId: "app-update-banner",
+            actionTestId: "app-update-apply",
+            retryTestId: "app-update-retry",
+            onApply: AppMsg.RequestedApplyUpdate() as AppMsg,
             onRetry: (model.updateState.canAutoApply
-              ? BareMsg.RequestedApplyUpdate()
-              : BareMsg.RequestedCheckForUpdate()) as BareMsg
+              ? AppMsg.RequestedApplyUpdate()
+              : AppMsg.RequestedCheckForUpdate()) as AppMsg
           })
         : null,
     footer: [
@@ -254,7 +254,7 @@ export const renderBareSidebar = (
         ? h.div
             .attrs({
               "data-slot": "sidebar-credits",
-              "data-testid": "bare-sidebar-credits"
+              "data-testid": "app-sidebar-credits"
             })
             .class("flex items-center justify-between gap-2 pb-1")
             .children(
@@ -266,7 +266,7 @@ export const renderBareSidebar = (
                   h.span.class("text-tertiary").children("Inference"),
                   h.span
                     .class("font-mono font-medium text-primary tabular-nums")
-                    .attrs({ "data-testid": "bare-sidebar-credits-amount" })
+                    .attrs({ "data-testid": "app-sidebar-credits-amount" })
                     .children(sidebarCreditsBadge ?? "$0.00 (Local)")
                 )
             )
@@ -274,7 +274,7 @@ export const renderBareSidebar = (
           ? h.div
               .attrs({
                 "data-slot": "sidebar-credits",
-                "data-testid": "bare-sidebar-credits"
+                "data-testid": "app-sidebar-credits"
               })
               .class("flex items-center justify-between gap-2 pb-1")
               .children(
@@ -287,7 +287,7 @@ export const renderBareSidebar = (
                         h.span.class("text-tertiary").children("Credits"),
                         h.span
                           .class("font-mono font-medium text-primary tabular-nums")
-                          .attrs({ "data-testid": "bare-sidebar-credits-amount" })
+                          .attrs({ "data-testid": "app-sidebar-credits-amount" })
                           .children(formatUsdCredits(model.credits.balanceUsdMicros))
                       )
                   : !model.credits.starterClaimed && !model.credits.starterCapReached
@@ -296,8 +296,8 @@ export const renderBareSidebar = (
                         variant: "solid",
                         color: "primary",
                         block: true,
-                        attrs: { "data-testid": "bare-sidebar-claim-btn" },
-                        onClick: BareMsg.CreditsClickedOpenClaim() as BareMsg,
+                        attrs: { "data-testid": "app-sidebar-claim-btn" },
+                        onClick: AppMsg.CreditsClickedOpenClaim() as AppMsg,
                         children: `Claim $${STARTER_CREDIT_DOLLARS} of credits`
                       })
                     : h.div
@@ -308,13 +308,13 @@ export const renderBareSidebar = (
                           h.span.class("text-tertiary").children("Credits"),
                           h.span
                             .class("font-mono text-secondary tabular-nums")
-                            .attrs({ "data-testid": "bare-sidebar-credits-amount" })
+                            .attrs({ "data-testid": "app-sidebar-credits-amount" })
                             .children("$0.00")
                         )
               )
           : null,
       SidebarAccountMenu(h, {
-        key: "bare-sidebar-account-menu",
+        key: "app-sidebar-account-menu",
         props: {
           userLabel: accountLabel,
           userEmail: accountEmail,
@@ -337,16 +337,16 @@ export const renderBareSidebar = (
           envCount: model.env.environments.length,
           showTeams: !isLocalOnly,
           authAction: isLocalOnly ? "sign-in" : "sign-out",
-          testId: "bare-account-menu-trigger"
+          testId: "app-account-menu-trigger"
         },
         onEmit: {
           Picked: ({ action }) => {
-            if (action === "sign-out") return BareMsg.RequestedLogout()
-            if (action === "sign-in") return BareMsg.RequestedSignInFromLocalOnly()
-            if (action === "credits") return BareMsg.CreditsClickedOpenClaim()
-            if (action === "settings") return BareMsg.RequestedOpenSettings()
-            if (action === "environments") return BareMsg.EnvOpenedEnvironments()
-            if (action === "teams") return BareMsg.TpOpenedTeams()
+            if (action === "sign-out") return AppMsg.RequestedLogout()
+            if (action === "sign-in") return AppMsg.RequestedSignInFromLocalOnly()
+            if (action === "credits") return AppMsg.CreditsClickedOpenClaim()
+            if (action === "settings") return AppMsg.RequestedOpenSettings()
+            if (action === "environments") return AppMsg.EnvOpenedEnvironments()
+            if (action === "teams") return AppMsg.TpOpenedTeams()
             return undefined
           }
         }

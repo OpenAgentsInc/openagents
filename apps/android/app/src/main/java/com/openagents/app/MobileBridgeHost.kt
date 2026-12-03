@@ -32,7 +32,7 @@ interface AndroidHostActions {
 
 /**
  * 1:1 Android port of `apps/ios/Sources/MobileBridgeHost.swift`.
- * Implements both the bare chat channel (`window.__oaDesktopPostMessage` / `window.__oaBareEvent`)
+ * Implements both the bare chat channel (`window.__oaDesktopPostMessage` / `window.__oaAppEvent`)
  * and the `oa.mobile.bridge.v1` RPC + SSE proxy channel (`window.__oaAndroidBridge` / `window.__oaMobileRecv`).
  */
 class MobileBridgeHost(
@@ -51,7 +51,7 @@ class MobileBridgeHost(
     @Volatile private var lastUpdateCheckMs: Long = 0L
 
     init {
-        sessionBridge.onBareEvent = { ev -> pushBareEvent(ev) }
+        sessionBridge.onAppEvent = { ev -> pushAppEvent(ev) }
         sessionBridge.onIdeEvent = { ev -> pushEvent("ide.event", ev) }
         sessionBridge.onLaunchOAuthUrl = { url -> hostActions.openOAuthUrl(url) }
 
@@ -72,7 +72,7 @@ class MobileBridgeHost(
         }
     }
 
-    fun syncBareAuthIfUnverified() {
+    fun syncAppAuthIfUnverified() {
         if (sessionBridge.authVerified) return
         scope.launch {
             sessionBridge.verifyOrRefreshAuth()
@@ -80,7 +80,7 @@ class MobileBridgeHost(
     }
 
     fun notifyCreditsRefresh(autoClaim: Boolean = false) {
-        pushBareEvent(JSONObject().put("kind", "creditsRefresh").put("autoClaim", autoClaim))
+        pushAppEvent(JSONObject().put("kind", "creditsRefresh").put("autoClaim", autoClaim))
     }
 
     fun cancelAllStreams() {
@@ -91,21 +91,21 @@ class MobileBridgeHost(
         voice.stopDictation()
     }
 
-    fun pushBareEvent(event: JSONObject) {
+    fun pushAppEvent(event: JSONObject) {
         val json = event.toString()
-        hostActions.evaluateJavaScript("window.__oaBareEvent && window.__oaBareEvent($json);")
+        hostActions.evaluateJavaScript("window.__oaAppEvent && window.__oaAppEvent($json);")
     }
 
-    private fun sendBareAck(id: String, accepted: Boolean) {
+    private fun sendAppAck(id: String, accepted: Boolean) {
         val idJson = JSONArray().put(id).toString()
         val flag = if (accepted) "true" else "false"
-        hostActions.evaluateJavaScript("window.__oaBareAck && window.__oaBareAck($idJson[0], $flag);")
+        hostActions.evaluateJavaScript("window.__oaAppAck && window.__oaAppAck($idJson[0], $flag);")
     }
 
-    private fun sendBareRpcReply(id: String, payload: JSONObject) {
+    private fun sendAppRpcReply(id: String, payload: JSONObject) {
         val idJson = JSONArray().put(id).toString()
         val payloadJson = payload.toString()
-        hostActions.evaluateJavaScript("window.__oaBareRpc && window.__oaBareRpc($idJson[0], $payloadJson);")
+        hostActions.evaluateJavaScript("window.__oaAppRpc && window.__oaAppRpc($idJson[0], $payloadJson);")
     }
 
     fun pushEvent(topic: String, payload: JSONObject) {
@@ -140,7 +140,7 @@ class MobileBridgeHost(
 
     // ---- Incoming Bare (`oaDesktop`) Messages ----
 
-    fun handleIncomingBareJson(rawJson: String) {
+    fun handleIncomingAppJson(rawJson: String) {
         val msg = try {
             JSONObject(rawJson)
         } catch (_: Exception) {
@@ -156,7 +156,7 @@ class MobileBridgeHost(
                 val email = msg.optString("email", "")
                 scope.launch {
                     val res = sessionBridge.startMagicAuth(email)
-                    sendBareRpcReply(id, res)
+                    sendAppRpcReply(id, res)
                 }
             }
             "authMagicVerify" -> {
@@ -165,7 +165,7 @@ class MobileBridgeHost(
                 val code = msg.optString("code", "")
                 scope.launch {
                     val res = sessionBridge.verifyMagicAuth(email, code)
-                    sendBareRpcReply(id, res)
+                    sendAppRpcReply(id, res)
                 }
             }
             "authOAuth" -> {
@@ -173,7 +173,7 @@ class MobileBridgeHost(
                 val provider = msg.optString("provider", "GoogleOAuth").ifEmpty { "GoogleOAuth" }
                 val emailHint = msg.optString("emailHint", "").ifEmpty { null }
                 sessionBridge.startOAuth(provider, emailHint) { res ->
-                    sendBareRpcReply(id, res)
+                    sendAppRpcReply(id, res)
                 }
             }
             "authSyncToken" -> {
@@ -181,28 +181,28 @@ class MobileBridgeHost(
                 val forceRefresh = msg.optBoolean("forceRefresh", false)
                 scope.launch {
                     val res = sessionBridge.getSyncToken(forceRefresh)
-                    sendBareRpcReply(id, res)
+                    sendAppRpcReply(id, res)
                 }
             }
             "authLogout" -> {
                 val id = msg.optString("id", "")
                 scope.launch {
                     val res = sessionBridge.logout()
-                    sendBareRpcReply(id, res)
+                    sendAppRpcReply(id, res)
                 }
             }
             "creditsStatus" -> {
                 val id = msg.optString("id", "")
                 scope.launch {
                     val res = sessionBridge.getCreditsStatus()
-                    sendBareRpcReply(id, res)
+                    sendAppRpcReply(id, res)
                 }
             }
             "creditsClaim" -> {
                 val id = msg.optString("id", "")
                 scope.launch {
                     val res = sessionBridge.claimStarterCredits()
-                    sendBareRpcReply(id, res)
+                    sendAppRpcReply(id, res)
                 }
             }
             "connectGitHub" -> {
@@ -213,7 +213,7 @@ class MobileBridgeHost(
                     if (res.optBoolean("ok", false) && url.startsWith("https://")) {
                         hostActions.openExternalUrl(url)
                     }
-                    sendBareRpcReply(id, res)
+                    sendAppRpcReply(id, res)
                 }
             }
             "cloudApi" -> {
@@ -223,7 +223,7 @@ class MobileBridgeHost(
                 val reqBody = if (msg.has("payload") && !msg.isNull("payload")) msg.opt("payload") else null
                 scope.launch {
                     val res = sessionBridge.cloudApiRequest(httpMethod, path, reqBody)
-                    sendBareRpcReply(id, res)
+                    sendAppRpcReply(id, res)
                 }
             }
             "setConversation" -> {
@@ -247,7 +247,7 @@ class MobileBridgeHost(
                 val conversationId = msg.optString("conversationId", "").ifEmpty { null }
                 val accepted = sessionBridge.submitPrompt(text, clientConversationId = conversationId)
                 if (accepted) hostActions.performHaptic("light")
-                sendBareAck(id, accepted)
+                sendAppAck(id, accepted)
             }
             "interrupt" -> {
                 if (sessionBridge.authVerified) hostActions.performHaptic("medium")
@@ -257,7 +257,7 @@ class MobileBridgeHost(
             "getUpdateState" -> {
                 val cached = updateStatePayload
                 if (cached != null) {
-                    pushBareEvent(cached)
+                    pushAppEvent(cached)
                 } else {
                     scope.launch { checkForAndroidUpdate(force = false) }
                 }
@@ -701,7 +701,7 @@ class MobileBridgeHost(
                 .put("autoApplyMode", if (hasUpdate && channel == "production") "external_store" else "none")
                 .put("detail", "")
             updateStatePayload = payload
-            pushBareEvent(payload)
+            pushAppEvent(payload)
         } catch (_: Exception) {
             // Non-fatal update manifest check.
         } finally {

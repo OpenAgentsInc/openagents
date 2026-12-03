@@ -140,7 +140,7 @@ export interface ConvexSessionSnapshotWire {
   readonly latestTurn?: ConvexLatestTurnWire | null | undefined
 }
 
-export interface BareSavedMessage {
+export interface AppSavedMessage {
   readonly id: string
   readonly role: "user" | "assistant"
   readonly text: string
@@ -151,7 +151,7 @@ export interface BareSavedMessage {
   readonly streaming?: boolean | undefined
 }
 
-export interface BareConversationSummary {
+export interface AppConversationSummary {
   readonly id: string
   readonly title: string
   readonly workspace: string
@@ -159,15 +159,15 @@ export interface BareConversationSummary {
   readonly updatedMs: number
 }
 
-export interface BareConversationSnapshot {
+export interface AppConversationSnapshot {
   readonly conversationId: string
   readonly lastEventSeq: number
   readonly updatedMs: number
-  readonly messages: ReadonlyArray<BareSavedMessage>
+  readonly messages: ReadonlyArray<AppSavedMessage>
   readonly remoteStreaming: boolean
 }
 
-export interface BareLiveCreditStatus {
+export interface AppLiveCreditStatus {
   readonly balanceUsdMicros: number
   readonly starterClaimed: boolean
   readonly starterClaimsUsed: number
@@ -179,24 +179,24 @@ export interface BareLiveCreditStatus {
   readonly githubLogin: string | null
 }
 
-export interface BareLiveGitHubStatus {
+export interface AppLiveGitHubStatus {
   readonly connected: boolean
   readonly login: string | null
   readonly needsReauth: boolean
 }
 
-export interface BareLiveAccountProfile {
+export interface AppLiveAccountProfile {
   readonly accountId: string
   readonly email: string | null
   readonly displayName: string | null
 }
 
-export interface BareLiveTeamsBundle {
+export interface AppLiveTeamsBundle {
   readonly teams: ReadonlyArray<unknown>
   readonly pendingInvitations: ReadonlyArray<unknown>
 }
 
-export interface BareLiveTeamDetails {
+export interface AppLiveTeamDetails {
   readonly teamId: string
   readonly members: ReadonlyArray<unknown>
   readonly invitations: ReadonlyArray<unknown>
@@ -306,7 +306,7 @@ export const extractConvexEnvironmentRepos = (raw: unknown): ReadonlyArray<strin
   return out
 }
 
-export const normalizeConvexTeamsBundle = (raw: unknown): BareLiveTeamsBundle | null => {
+export const normalizeConvexTeamsBundle = (raw: unknown): AppLiveTeamsBundle | null => {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
   const rec = raw as Record<string, unknown>
   return {
@@ -318,7 +318,7 @@ export const normalizeConvexTeamsBundle = (raw: unknown): BareLiveTeamsBundle | 
 export const normalizeConvexTeamDetails = (
   teamId: string,
   raw: unknown
-): BareLiveTeamDetails | null => {
+): AppLiveTeamDetails | null => {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
   const rec = raw as Record<string, unknown>
   return {
@@ -328,7 +328,7 @@ export const normalizeConvexTeamDetails = (
   }
 }
 
-export const normalizeConvexGitHubStatus = (raw: unknown): BareLiveGitHubStatus => {
+export const normalizeConvexGitHubStatus = (raw: unknown): AppLiveGitHubStatus => {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
     return { connected: false, login: null, needsReauth: false }
   }
@@ -341,7 +341,7 @@ export const normalizeConvexGitHubStatus = (raw: unknown): BareLiveGitHubStatus 
   }
 }
 
-export const normalizeConvexAccountProfile = (raw: unknown): BareLiveAccountProfile | null => {
+export const normalizeConvexAccountProfile = (raw: unknown): AppLiveAccountProfile | null => {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
   const rec = raw as Record<string, unknown>
   const accountId = typeof rec["accountId"] === "string" ? rec["accountId"].trim() : ""
@@ -363,7 +363,7 @@ export const normalizeConvexAccountProfile = (raw: unknown): BareLiveAccountProf
   }
 }
 
-export const normalizeConvexCreditStatus = (raw: unknown): BareLiveCreditStatus | null => {
+export const normalizeConvexCreditStatus = (raw: unknown): AppLiveCreditStatus | null => {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
   const rec = raw as Record<string, unknown>
   if (typeof rec["balanceUsdMicros"] !== "number" || !Number.isFinite(rec["balanceUsdMicros"])) {
@@ -453,8 +453,8 @@ export const mapConvexConversations = (
 
 export const normalizeConvexConversations = (
   raw: ReadonlyArray<ConvexConversationSummary>
-): ReadonlyArray<BareConversationSummary> => {
-  const byId = new Map<string, BareConversationSummary>()
+): ReadonlyArray<AppConversationSummary> => {
+  const byId = new Map<string, AppConversationSummary>()
   for (const item of raw) {
     if (item.archived === true || item.deleting === true || item.isSideChat === true) continue
     const id = typeof item.externalId === "string" ? item.externalId.trim() : ""
@@ -470,7 +470,7 @@ export const normalizeConvexConversations = (
         : typeof item.createdMs === "number" && Number.isFinite(item.createdMs) && item.createdMs > 0
           ? item.createdMs
           : 0
-    const next: BareConversationSummary = {
+    const next: AppConversationSummary = {
       id,
       title: typeof item.title === "string" ? item.title.trim() : "",
       workspace: typeof item.workspace === "string" ? item.workspace.trim() : "",
@@ -748,11 +748,11 @@ export const foldConvexSnapshotToSessionSnapshot = (
   }
 }
 
-export const mapConvexEventsToBareMessages = (
+export const mapConvexEventsToAppMessages = (
   rawEvents: ReadonlyArray<ConvexTurnEventWire>
-): ReadonlyArray<BareSavedMessage> => {
+): ReadonlyArray<AppSavedMessage> => {
   const sorted = [...rawEvents].sort((a, b) => (a.sequence ?? 0) - (b.sequence ?? 0))
-  const messages: Array<BareSavedMessage> = []
+  const messages: Array<AppSavedMessage> = []
   let activeAssistant: {
     id: string
     turnId: string
@@ -989,22 +989,22 @@ export const mapConvexEventsToBareMessages = (
 
 /**
  * Pure deterministic fold from Convex `snapshots:getSessionSnapshot` wire payload
- * into `BareApp.ts`'s `BareConversationSnapshot` (sharing `analyzeConvexSnapshotTurnState`
+ * into `OpenAgentsApp.ts`'s `AppConversationSnapshot` (sharing `analyzeConvexSnapshotTurnState`
  * with `foldConvexSnapshotToSessionSnapshot`).
  */
-export const mapConvexSnapshotToBareMessages = (
+export const mapConvexSnapshotToAppMessages = (
   snapshot: ConvexSessionSnapshotWire,
   opts?: {
     readonly conversationId?: string | undefined
     readonly nowMs?: number | undefined
   }
-): BareConversationSnapshot => {
+): AppConversationSnapshot => {
   const events = Array.isArray(snapshot.events) ? snapshot.events : []
   const streamDeltas = Array.isArray(snapshot.streamDeltas) ? snapshot.streamDeltas : []
   const latestTurn = snapshot.latestTurn ?? null
   const turnAnalysis = analyzeConvexSnapshotTurnState(snapshot, opts?.conversationId ?? "")
 
-  const baseMessages = [...mapConvexEventsToBareMessages(events)]
+  const baseMessages = [...mapConvexEventsToAppMessages(events)]
   const nowMs = opts?.nowMs ?? Date.now()
   const activeTurnId = turnAnalysis.activeTurnId
   let latestEventMs = turnAnalysis.latestEventMs

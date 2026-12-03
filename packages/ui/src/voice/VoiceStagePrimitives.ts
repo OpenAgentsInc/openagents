@@ -4,7 +4,7 @@ import { Button, Input, LoadingIndicator } from "../primitives/index.ts"
 
 /**
  * Shared `@effect/ui` voice stage primitives consumed by both OpenAgents
- * Desktop/Workspace (`BareVoiceScreen.ts`) and public `openagents.com/sarah`
+ * Desktop/Workspace (`AppVoiceScreen.ts`) and public `openagents.com/sarah`
  * (`SarahPage.ts`).
  */
 
@@ -85,7 +85,7 @@ export interface VoiceActionRailProps<Msg> {
 
 export const VoiceActionRail = <Msg>(h: Html.H<Msg>, props: VoiceActionRailProps<Msg>) => {
   if (props.actions.length === 0) return null
-  const prefix = props.testIdPrefix ?? "bare-voice"
+  const prefix = props.testIdPrefix ?? "app-voice"
   const maxVisible = props.maxVisible ?? 6
 
   return h.div
@@ -152,7 +152,7 @@ export interface LiveVoiceTranscriptProps<Msg> {
 }
 
 export const LiveVoiceTranscript = <Msg>(h: Html.H<Msg>, props: LiveVoiceTranscriptProps<Msg>) => {
-  const prefix = props.testIdPrefix ?? "bare-voice"
+  const prefix = props.testIdPrefix ?? "app-voice"
   const chips = props.quickChips ?? []
 
   return h.div
@@ -224,7 +224,7 @@ export interface VoiceControlDockProps<Msg> {
 }
 
 export const VoiceControlDock = <Msg>(h: Html.H<Msg>, props: VoiceControlDockProps<Msg>) => {
-  const prefix = props.testIdPrefix ?? "bare-voice"
+  const prefix = props.testIdPrefix ?? "app-voice"
   const canType = Boolean(props.isConnected || props.allowTextWhenDisconnected)
   const canSend = canType && !props.textBusy && props.promptDraft.trim().length > 0
 

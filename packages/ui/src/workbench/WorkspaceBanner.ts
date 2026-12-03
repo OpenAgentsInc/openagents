@@ -19,17 +19,17 @@ export const ComposerStatusBanner = <Msg, R = never>(
 ) =>
   h.div
     .key(options.key)
-    .class("oa-bare-local-composer-banner")
+    .class("oa-app-local-composer-banner")
     .attrs({
       role: options.role ?? "status",
       "data-testid": options.testId
     })
     .children(
-      h.div.class("oa-bare-local-composer-banner-copy").children(
-        h.div.class("oa-bare-local-composer-banner-title").children(options.title),
+      h.div.class("oa-app-local-composer-banner-copy").children(
+        h.div.class("oa-app-local-composer-banner-title").children(options.title),
         options.subtitle !== undefined
-          ? h.div.class("oa-bare-local-composer-banner-sub").children(options.subtitle)
+          ? h.div.class("oa-app-local-composer-banner-sub").children(options.subtitle)
           : null
       ),
-      h.div.class("oa-bare-local-composer-banner-actions").children(options.actions)
+      h.div.class("oa-app-local-composer-banner-actions").children(options.actions)
     )

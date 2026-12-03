@@ -5,7 +5,7 @@ import UIKit
 
 // MARK: - Live openagents.com SessionSnapshot Wire Models
 
-struct BareSnapshotActivityItem: Equatable {
+struct AppSnapshotActivityItem: Equatable {
     let id: String
     let kind: String // "thought" | "said" | "command" | "view"
     let text: String
@@ -18,7 +18,7 @@ struct BareSnapshotActivityItem: Equatable {
     let running: Bool
     let interrupted: Bool
 
-    static func parse(_ obj: [String: Any], fallbackIndex: Int) -> BareSnapshotActivityItem? {
+    static func parse(_ obj: [String: Any], fallbackIndex: Int) -> AppSnapshotActivityItem? {
         guard let rawKind = obj["kind"] as? String else { return nil }
         let kind = rawKind.trimmingCharacters(in: .whitespacesAndNewlines)
         guard kind == "thought" || kind == "said" || kind == "command" || kind == "view" else {
@@ -34,7 +34,7 @@ struct BareSnapshotActivityItem: Equatable {
         let output = (obj["output"] as? String) ?? ""
         let running = (obj["running"] as? Bool) ?? false
         let interrupted = (obj["interrupted"] as? Bool) ?? false
-        return BareSnapshotActivityItem(
+        return AppSnapshotActivityItem(
             id: id,
             kind: kind,
             text: text,
@@ -50,17 +50,17 @@ struct BareSnapshotActivityItem: Equatable {
     }
 }
 
-struct BareSnapshotMessage: Equatable {
+struct AppSnapshotMessage: Equatable {
     let id: String
     let role: String
     let turn: Int
     let thinking: String
     let text: String
-    let activity: [BareSnapshotActivityItem]
+    let activity: [AppSnapshotActivityItem]
     let ending: String?
     let streaming: Bool
 
-    static func parse(_ obj: [String: Any], fallbackIndex: Int) -> BareSnapshotMessage? {
+    static func parse(_ obj: [String: Any], fallbackIndex: Int) -> AppSnapshotMessage? {
         guard let role = obj["role"] as? String, role == "user" || role == "assistant" else {
             return nil
         }
@@ -71,17 +71,17 @@ struct BareSnapshotMessage: Equatable {
         let ending = (obj["ending"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         let streaming = (obj["streaming"] as? Bool) ?? false
 
-        var activity: [BareSnapshotActivityItem] = []
+        var activity: [AppSnapshotActivityItem] = []
         if let rawActivity = obj["activity"] as? [[String: Any]], !rawActivity.isEmpty {
             for (idx, row) in rawActivity.enumerated() {
-                if let parsed = BareSnapshotActivityItem.parse(row, fallbackIndex: idx + 1) {
+                if let parsed = AppSnapshotActivityItem.parse(row, fallbackIndex: idx + 1) {
                     activity.append(parsed)
                 }
             }
         } else if role == "assistant" {
             // Synthesize fallback timeline when a snapshot only carries thinking + tools.
             if !thinking.isEmpty {
-                activity.append(BareSnapshotActivityItem(
+                activity.append(AppSnapshotActivityItem(
                     id: "\(id)-thought-1",
                     kind: "thought",
                     text: thinking,
@@ -100,7 +100,7 @@ struct BareSnapshotMessage: Equatable {
                     let tKind = (row["kind"] as? String) ?? "command"
                     let tid = (row["id"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "\(id)-tool-\(idx + 1)"
                     if tKind == "view" {
-                        activity.append(BareSnapshotActivityItem(
+                        activity.append(AppSnapshotActivityItem(
                             id: tid,
                             kind: "view",
                             text: "",
@@ -116,7 +116,7 @@ struct BareSnapshotMessage: Equatable {
                     } else {
                         let exitVal = (row["exit"] as? NSNumber)?.intValue
                         let timedOut = (row["timedOut"] as? Bool) ?? (row["timed_out"] as? Bool) ?? false
-                        activity.append(BareSnapshotActivityItem(
+                        activity.append(AppSnapshotActivityItem(
                             id: tid,
                             kind: "command",
                             text: "",
@@ -134,7 +134,7 @@ struct BareSnapshotMessage: Equatable {
             }
         }
 
-        return BareSnapshotMessage(
+        return AppSnapshotMessage(
             id: id,
             role: role,
             turn: turn,
@@ -147,7 +147,7 @@ struct BareSnapshotMessage: Equatable {
     }
 }
 
-struct BareSnapshotPendingPermit: Equatable {
+struct AppSnapshotPendingPermit: Equatable {
     let ticket: Int
     let kind: String
     let question: Bool
@@ -155,9 +155,9 @@ struct BareSnapshotPendingPermit: Equatable {
     let command: String
     let options: [String]
 
-    static func parse(_ obj: [String: Any]) -> BareSnapshotPendingPermit? {
+    static func parse(_ obj: [String: Any]) -> AppSnapshotPendingPermit? {
         guard let ticket = (obj["ticket"] as? NSNumber)?.intValue else { return nil }
-        return BareSnapshotPendingPermit(
+        return AppSnapshotPendingPermit(
             ticket: ticket,
             kind: (obj["kind"] as? String) ?? "permit",
             question: (obj["question"] as? Bool) ?? false,
@@ -168,7 +168,7 @@ struct BareSnapshotPendingPermit: Equatable {
     }
 }
 
-struct BareSessionStats: Equatable {
+struct AppSessionStats: Equatable {
     let inputTokens: Int
     let outputTokens: Int
     let reasoningTokens: Int
@@ -176,7 +176,7 @@ struct BareSessionStats: Equatable {
     let cacheWriteTokens: Int
     let costUsd: Double
 
-    static func parse(_ obj: [String: Any]) -> BareSessionStats? {
+    static func parse(_ obj: [String: Any]) -> AppSessionStats? {
         let inputTokens = (obj["inputTokens"] as? NSNumber)?.intValue
             ?? (obj["input_tokens"] as? NSNumber)?.intValue
             ?? (obj["promptTokens"] as? NSNumber)?.intValue
@@ -200,7 +200,7 @@ struct BareSessionStats: Equatable {
         if inputTokens == 0 && outputTokens == 0 && reasoningTokens == 0 && costUsd == 0.0 {
             return nil
         }
-        return BareSessionStats(
+        return AppSessionStats(
             inputTokens: inputTokens,
             outputTokens: outputTokens,
             reasoningTokens: reasoningTokens,
@@ -211,19 +211,19 @@ struct BareSessionStats: Equatable {
     }
 }
 
-struct BareSessionSnapshot: Equatable {
+struct AppSessionSnapshot: Equatable {
     let sessionId: String
     let seq: Int
     let status: String
     let activeTurn: Int
     let cwd: String
     let model: String
-    let stats: BareSessionStats?
-    let messages: [BareSnapshotMessage]
-    let pendingPermit: BareSnapshotPendingPermit?
+    let stats: AppSessionStats?
+    let messages: [AppSnapshotMessage]
+    let pendingPermit: AppSnapshotPendingPermit?
     let lastError: String?
 
-    static func parse(_ obj: [String: Any]) -> BareSessionSnapshot? {
+    static func parse(_ obj: [String: Any]) -> AppSessionSnapshot? {
         guard let sessionId = obj["sessionId"] as? String, !sessionId.isEmpty else {
             return nil
         }
@@ -232,18 +232,18 @@ struct BareSessionSnapshot: Equatable {
         let activeTurn = (obj["activeTurn"] as? NSNumber)?.intValue ?? 0
         let cwd = (obj["cwd"] as? String) ?? ""
         let model = (obj["model"] as? String) ?? ""
-        let stats = (obj["stats"] as? [String: Any]).flatMap { BareSessionStats.parse($0) }
+        let stats = (obj["stats"] as? [String: Any]).flatMap { AppSessionStats.parse($0) }
         let rawMessages = (obj["messages"] as? [[String: Any]]) ?? []
-        var messages: [BareSnapshotMessage] = []
+        var messages: [AppSnapshotMessage] = []
         messages.reserveCapacity(rawMessages.count)
         for (idx, row) in rawMessages.enumerated() {
-            if let parsed = BareSnapshotMessage.parse(row, fallbackIndex: idx + 1) {
+            if let parsed = AppSnapshotMessage.parse(row, fallbackIndex: idx + 1) {
                 messages.append(parsed)
             }
         }
-        let pendingPermit = (obj["pendingPermit"] as? [String: Any]).flatMap { BareSnapshotPendingPermit.parse($0) }
+        let pendingPermit = (obj["pendingPermit"] as? [String: Any]).flatMap { AppSnapshotPendingPermit.parse($0) }
         let lastError = (obj["lastError"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-        return BareSessionSnapshot(
+        return AppSessionSnapshot(
             sessionId: sessionId,
             seq: seq,
             status: status,
@@ -257,7 +257,7 @@ struct BareSessionSnapshot: Equatable {
         )
     }
 
-    static func parse(data: Data) -> BareSessionSnapshot? {
+    static func parse(data: Data) -> AppSessionSnapshot? {
         guard let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
             return nil
         }
@@ -265,11 +265,11 @@ struct BareSessionSnapshot: Equatable {
     }
 }
 
-// MARK: - Incremental SessionSnapshot -> BareApp Event Differ
+// MARK: - Incremental SessionSnapshot -> OpenAgentsApp Event Differ
 
 /// Translates live `SessionSnapshot` frames from `openagents.com` into idempotent,
-/// zero-duplication incremental events consumed by `BareApp.ts` (`window.__oaBareEvent`).
-struct BareSessionSnapshotDiffer {
+/// zero-duplication incremental events consumed by `OpenAgentsApp.ts` (`window.__oaAppEvent`).
+struct AppSessionSnapshotDiffer {
     let targetTurn: Int
     let baselineAssistantCount: Int
 
@@ -287,15 +287,15 @@ struct BareSessionSnapshotDiffer {
         self.baselineAssistantCount = max(0, baselineAssistantCount)
     }
 
-    static func fromTurnStartSnapshot(_ snapshot: BareSessionSnapshot) -> BareSessionSnapshotDiffer {
+    static func fromTurnStartSnapshot(_ snapshot: AppSessionSnapshot) -> AppSessionSnapshotDiffer {
         let priorAssistants = snapshot.messages.filter { $0.role == "assistant" }.count
-        return BareSessionSnapshotDiffer(
+        return AppSessionSnapshotDiffer(
             targetTurn: max(1, snapshot.activeTurn),
             baselineAssistantCount: priorAssistants
         )
     }
 
-    mutating func apply(_ snapshot: BareSessionSnapshot) -> [[String: Any]] {
+    mutating func apply(_ snapshot: AppSessionSnapshot) -> [[String: Any]] {
         guard !isFinished else { return [] }
 
         let targetMessage = resolveTargetAssistant(in: snapshot)
@@ -345,7 +345,7 @@ struct BareSessionSnapshotDiffer {
                 } else if !current.isEmpty {
                     events.append(["kind": "thought", "text": current])
                     thoughtEmitted[idx] = current
-                    // BareApp promotes any open replyRawText into `said` when a new thought starts.
+                    // OpenAgentsApp promotes any open replyRawText into `said` when a new thought starts.
                     emittedReplyText = ""
                 }
 
@@ -355,7 +355,7 @@ struct BareSessionSnapshotDiffer {
                     if !saidText.isEmpty {
                         let emittedTrim = emittedReplyText.trimmingCharacters(in: .whitespacesAndNewlines)
                         if saidText == emittedTrim || emittedReplyText.hasPrefix(saidText) {
-                            // Already streamed as reply text; BareApp promotes it on the next tool/thought event.
+                            // Already streamed as reply text; OpenAgentsApp promotes it on the next tool/thought event.
                         } else if !emittedReplyText.isEmpty, saidText.hasPrefix(emittedReplyText) {
                             let suffix = String(saidText.dropFirst(emittedReplyText.count))
                             if !suffix.isEmpty {
@@ -446,7 +446,7 @@ struct BareSessionSnapshotDiffer {
         return events
     }
 
-    private func resolveTargetAssistant(in snapshot: BareSessionSnapshot) -> BareSnapshotMessage? {
+    private func resolveTargetAssistant(in snapshot: AppSessionSnapshot) -> AppSnapshotMessage? {
         if let matchedID = matchedAssistantID,
            let exact = snapshot.messages.first(where: { $0.id == matchedID && $0.role == "assistant" }) {
             return exact
@@ -484,19 +484,19 @@ struct BareSessionSnapshotDiffer {
 
 // MARK: - Byte-Safe SSE Frame Parser
 
-struct BareSSEFrame: Equatable {
+struct AppSSEFrame: Equatable {
     let event: String
     let data: String
 }
 
 /// Parses Server-Sent Events frames across arbitrary UTF-8 byte boundaries while preserving
 /// empty-line frame delimiters (which Swift's `AsyncBytes.lines` discards).
-struct BareSSEFrameParser {
+struct AppSSEFrameParser {
     private var lineBuffer = Data()
     private var currentEvent: String = ""
     private var currentDataLines: [String] = []
 
-    mutating func append(byte: UInt8) -> BareSSEFrame? {
+    mutating func append(byte: UInt8) -> AppSSEFrame? {
         if byte == 0x0A { // '\n'
             if lineBuffer.last == 0x0D { // strip '\r'
                 lineBuffer.removeLast()
@@ -509,8 +509,8 @@ struct BareSSEFrameParser {
         return nil
     }
 
-    mutating func append(data: Data) -> [BareSSEFrame] {
-        var frames: [BareSSEFrame] = []
+    mutating func append(data: Data) -> [AppSSEFrame] {
+        var frames: [AppSSEFrame] = []
         for b in data {
             if let frame = append(byte: b) {
                 frames.append(frame)
@@ -519,7 +519,7 @@ struct BareSSEFrameParser {
         return frames
     }
 
-    mutating func finish() -> BareSSEFrame? {
+    mutating func finish() -> AppSSEFrame? {
         if !lineBuffer.isEmpty {
             if lineBuffer.last == 0x0D {
                 lineBuffer.removeLast()
@@ -531,7 +531,7 @@ struct BareSSEFrameParser {
         return flushFrame()
     }
 
-    private mutating func processLine(_ line: String) -> BareSSEFrame? {
+    private mutating func processLine(_ line: String) -> AppSSEFrame? {
         if line.isEmpty {
             return flushFrame()
         }
@@ -553,12 +553,12 @@ struct BareSSEFrameParser {
         return nil
     }
 
-    private mutating func flushFrame() -> BareSSEFrame? {
+    private mutating func flushFrame() -> AppSSEFrame? {
         guard !currentDataLines.isEmpty else {
             currentEvent = ""
             return nil
         }
-        let frame = BareSSEFrame(
+        let frame = AppSSEFrame(
             event: currentEvent,
             data: currentDataLines.joined(separator: "\n")
         )
@@ -571,7 +571,7 @@ struct BareSSEFrameParser {
 // MARK: - ASWebAuthenticationSession Presentation Anchor
 
 @MainActor
-private final class BareIOSWebAuthAnchor: NSObject, ASWebAuthenticationPresentationContextProviding {
+private final class AppIOSWebAuthAnchor: NSObject, ASWebAuthenticationPresentationContextProviding {
     private weak var window: UIWindow?
 
     init(window: UIWindow?) {
@@ -603,7 +603,7 @@ final class MobileCloudSessionBridge {
     private let urlSession: URLSession
     private let apiOrigin: String
 
-    var onBareEvent: (([String: Any]) -> Void)?
+    var onAppEvent: (([String: Any]) -> Void)?
     var onIdeEvent: (([String: Any]) -> Void)?
 
     private(set) var authVerified: Bool = false
@@ -631,7 +631,7 @@ final class MobileCloudSessionBridge {
     private var pendingMagicEmail: String = ""
     private var cachedSyncGrant: CachedSyncGrant?
     private var activeOAuthSession: ASWebAuthenticationSession?
-    private var activeOAuthAnchor: BareIOSWebAuthAnchor?
+    private var activeOAuthAnchor: AppIOSWebAuthAnchor?
 
     private static let defaultConvexUrl = "https://convex.openagents.com"
     private static let oauthRedirectURI = "openagents://auth/callback"
@@ -842,7 +842,7 @@ final class MobileCloudSessionBridge {
         }
 
         let callbackResult: Result<URL, Error> = await withCheckedContinuation { cont in
-            let anchor = BareIOSWebAuthAnchor(window: anchorWindow)
+            let anchor = AppIOSWebAuthAnchor(window: anchorWindow)
             self.activeOAuthAnchor = anchor
             let session = ASWebAuthenticationSession(
                 url: pkce.authorizeURL,
@@ -1234,7 +1234,7 @@ final class MobileCloudSessionBridge {
         if !eventConvId.isEmpty {
             payload["conversationId"] = eventConvId
         }
-        onBareEvent?(payload)
+        onAppEvent?(payload)
     }
 
     func cancelOnTeardown() {
@@ -1292,7 +1292,7 @@ final class MobileCloudSessionBridge {
 
         // 2. Start turn via POST /api/sessions/:id/turn (recreating conversation once on stale 404).
         let startResult = await startCloudTurn(conversationId: convId, prompt: prompt, attachments: attachments)
-        let startSnapshot: BareSessionSnapshot
+        let startSnapshot: AppSessionSnapshot
         switch startResult {
         case .success(let snap):
             startSnapshot = snap
@@ -1341,7 +1341,7 @@ final class MobileCloudSessionBridge {
 
         guard !Task.isCancelled, turnGeneration == generation else { return }
 
-        var differ = BareSessionSnapshotDiffer.fromTurnStartSnapshot(startSnapshot)
+        var differ = AppSessionSnapshotDiffer.fromTurnStartSnapshot(startSnapshot)
 
         // 3. Stream live snapshots from GET /api/sessions/:id/stream with seamless reconnects.
         let maxAttempts = 6
@@ -1452,7 +1452,7 @@ final class MobileCloudSessionBridge {
     }
 
     private enum StartTurnResult {
-        case success(BareSessionSnapshot)
+        case success(AppSessionSnapshot)
         case notFound
         case unauthorized
         case failure(String)
@@ -1496,7 +1496,7 @@ final class MobileCloudSessionBridge {
                 let authed = try await account.auth.authorize(req)
                 let (data, resp) = try await urlSession.data(for: authed)
                 let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
-                if (200..<300).contains(status), let snap = BareSessionSnapshot.parse(data: data) {
+                if (200..<300).contains(status), let snap = AppSessionSnapshot.parse(data: data) {
                     return .success(snap)
                 }
                 if status == 404 {
@@ -1531,7 +1531,7 @@ final class MobileCloudSessionBridge {
         conversationId: String,
         clientConversationId: String,
         generation: UInt64,
-        differ: inout BareSessionSnapshotDiffer
+        differ: inout AppSessionSnapshotDiffer
     ) async -> StreamOutcome {
         // Deliberately omit Last-Event-ID / afterSeq so reconnects across serverless instances
         // always deliver the current full SessionSnapshot immediately (differ is idempotent).
@@ -1558,7 +1558,7 @@ final class MobileCloudSessionBridge {
                     return .dropped("OpenAgents Cloud stream error (HTTP \(status)).")
                 }
 
-                var parser = BareSSEFrameParser()
+                var parser = AppSSEFrameParser()
                 for try await byte in bytes {
                     if Task.isCancelled || turnGeneration != generation {
                         return .finished
@@ -1605,14 +1605,14 @@ final class MobileCloudSessionBridge {
     }
 
     private func handleSSEFrame(
-        _ frame: BareSSEFrame,
+        _ frame: AppSSEFrame,
         conversationId: String,
         clientConversationId: String,
-        differ: inout BareSessionSnapshotDiffer
+        differ: inout AppSessionSnapshotDiffer
     ) {
         guard frame.event.isEmpty || frame.event == "snapshot" else { return }
         guard !frame.data.isEmpty,
-              let snap = BareSessionSnapshot.parse(data: Data(frame.data.utf8)) else {
+              let snap = AppSessionSnapshot.parse(data: Data(frame.data.utf8)) else {
             return
         }
         applySnapshotAndEmit(
@@ -1624,10 +1624,10 @@ final class MobileCloudSessionBridge {
     }
 
     private func applySnapshotAndEmit(
-        _ snap: BareSessionSnapshot,
+        _ snap: AppSessionSnapshot,
         conversationId: String,
         clientConversationId: String,
-        differ: inout BareSessionSnapshotDiffer
+        differ: inout AppSessionSnapshotDiffer
     ) {
         if !snap.cwd.isEmpty {
             onIdeEvent?(["kind": "cwd", "cwd": snap.cwd])
@@ -1675,11 +1675,11 @@ final class MobileCloudSessionBridge {
             if !clientConversationId.isEmpty {
                 tagged["conversationId"] = clientConversationId
             }
-            onBareEvent?(tagged)
+            onAppEvent?(tagged)
         }
     }
 
-    private func fetchSessionSnapshot(conversationId: String) async -> BareSessionSnapshot? {
+    private func fetchSessionSnapshot(conversationId: String) async -> AppSessionSnapshot? {
         guard let url = URL(string: apiOrigin + "/api/sessions/\(conversationId)/snapshot") else {
             return nil
         }
@@ -1692,7 +1692,7 @@ final class MobileCloudSessionBridge {
               (200..<300).contains(status) else {
             return nil
         }
-        return BareSessionSnapshot.parse(data: data)
+        return AppSessionSnapshot.parse(data: data)
     }
 
     private func sendStopRequest(conversationId: String) async {
@@ -1822,7 +1822,7 @@ final class MobileCloudSessionBridge {
         if !clientConversationId.isEmpty {
             payload["conversationId"] = clientConversationId
         }
-        onBareEvent?(payload)
+        onAppEvent?(payload)
         await clearInvalidSessionAndSignOut()
     }
 
@@ -1836,11 +1836,11 @@ final class MobileCloudSessionBridge {
         if !clientConversationId.isEmpty {
             payload["conversationId"] = clientConversationId
         }
-        onBareEvent?(payload)
+        onAppEvent?(payload)
     }
 
     private func emitAuthEvent(state: String, accountId: String, email: String, label: String) {
-        onBareEvent?([
+        onAppEvent?([
             "kind": "auth",
             "state": state,
             "accountId": accountId,

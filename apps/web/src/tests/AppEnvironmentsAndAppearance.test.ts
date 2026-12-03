@@ -1,85 +1,85 @@
 // @vitest-environment happy-dom
-// Firm reason: 6 (Vitest UI parity tests for BareApp Environments & Machines, Appearance, and Settings).
+// Firm reason: 6 (Vitest UI parity tests for OpenAgentsApp Environments & Machines, Appearance, and Settings).
 import { BrowserHost } from "effect/ui/html"
 import { assert, describe, expect, it } from "@effect/vitest"
 import { Effect, Fiber, Layer } from "effect"
 import {
-  ApplyBareUpdate,
-  BareApp,
-  BareMsg,
-  CheckBareUpdate,
-  dispatchBareOpenEnvironments,
-  dispatchBareOpenSettings,
-  dispatchBareWorkerEvent,
-  HydrateBareConvex,
-  InterruptBareTurn,
-  LoadBareConversation,
-  PickBareCwd,
-  ProcessBareImages,
-  resetBareNativeBridgeForTests,
-  SaveBareAssistantTurn,
-  SaveBareUserMessage,
-  ScheduleBareFadeSettle,
-  ScheduleBareStreamFlush,
-  SetBareConversation,
-  SetBareCwd,
-  StartBareMagicAuth,
-  StartBareOAuth,
-  SubmitBarePrompt,
-  VerifyBareMagicAuth
-} from "../client/BareApp.ts"
-import { BARE_ENV_PREFS_STORAGE_KEY } from "../client/components/BareEnvironments.ts"
+  ApplyAppUpdate,
+  OpenAgentsApp,
+  AppMsg,
+  CheckAppUpdate,
+  dispatchAppOpenEnvironments,
+  dispatchAppOpenSettings,
+  dispatchAppWorkerEvent,
+  HydrateAppConvex,
+  InterruptAppTurn,
+  LoadAppConversation,
+  PickAppCwd,
+  ProcessAppImages,
+  resetAppNativeBridgeForTests,
+  SaveAppAssistantTurn,
+  SaveAppUserMessage,
+  ScheduleAppFadeSettle,
+  ScheduleAppStreamFlush,
+  SetAppConversation,
+  SetAppCwd,
+  StartAppMagicAuth,
+  StartAppOAuth,
+  SubmitAppPrompt,
+  VerifyAppMagicAuth
+} from "../client/OpenAgentsApp.ts"
+import { APP_ENV_PREFS_STORAGE_KEY } from "../client/components/AppEnvironments.ts"
 import { COLOR_THEME_STORAGE_KEY } from "@openagentsinc/ui/tokens"
 
 const flushUi = async (ticks = 6) => {
-  // arch-allow-timer: bounded 15ms happy-dom macrotask drain for BareApp fiber dispatch
+  // arch-allow-timer: bounded 15ms happy-dom macrotask drain for OpenAgentsApp fiber dispatch
   for (let i = 0; i < ticks; i++) {
     await new Promise((r) => setTimeout(r, 15))
   }
 }
 
-const makeBareTestLayer = () =>
+const makeAppTestLayer = () =>
   Layer.mergeAll(
-    StartBareMagicAuth.toLayer(() => Effect.succeed(BareMsg.LoginMagicStartSettled({ result: { ok: true } }))),
-    VerifyBareMagicAuth.toLayer(() => Effect.succeed(BareMsg.LoginAuthSettled({ result: { ok: true } }))),
-    StartBareOAuth.toLayer(() => Effect.succeed(BareMsg.LoginAuthSettled({ result: { ok: true } }))),
-    HydrateBareConvex.toLayer(({ accountId }) =>
+    StartAppMagicAuth.toLayer(() => Effect.succeed(AppMsg.LoginMagicStartSettled({ result: { ok: true } }))),
+    VerifyAppMagicAuth.toLayer(() => Effect.succeed(AppMsg.LoginAuthSettled({ result: { ok: true } }))),
+    StartAppOAuth.toLayer(() => Effect.succeed(AppMsg.LoginAuthSettled({ result: { ok: true } }))),
+    HydrateAppConvex.toLayer(({ accountId }) =>
       Effect.succeed(
-        BareMsg.ConvexHydrated({
+        AppMsg.ConvexHydrated({
           result: { accountId, conversationId: "", conversations: [], messages: [] }
         })
       )
     ),
-    LoadBareConversation.toLayer(({ accountId, conversationId, gen }) =>
+    LoadAppConversation.toLayer(({ accountId, conversationId, gen }) =>
       Effect.succeed(
-        BareMsg.ConversationLoaded({
+        AppMsg.ConversationLoaded({
           result: { accountId, conversationId, gen, ok: true, lastEventSeq: 0, messages: [] }
         })
       )
     ),
-    SetBareConversation.toLayer(() => Effect.void),
-    SaveBareUserMessage.toLayer(() => Effect.void),
-    SaveBareAssistantTurn.toLayer(() => Effect.void),
-    SubmitBarePrompt.toLayer(() => Effect.succeed(BareMsg.SubmitAck({ accepted: true }))),
-    InterruptBareTurn.toLayer(() => Effect.void),
-    PickBareCwd.toLayer(() => Effect.void),
-    ProcessBareImages.toLayer(({ gen }) =>
-      Effect.succeed(BareMsg.ProcessedImages({ gen, attachments: [], error: null }))
+    SetAppConversation.toLayer(() => Effect.void),
+    SaveAppUserMessage.toLayer(() => Effect.void),
+    SaveAppAssistantTurn.toLayer(() => Effect.void),
+    SubmitAppPrompt.toLayer(() => Effect.succeed(AppMsg.SubmitAck({ accepted: true }))),
+    InterruptAppTurn.toLayer(() => Effect.void),
+    PickAppCwd.toLayer(() => Effect.void),
+    ProcessAppImages.toLayer(({ gen }) =>
+      Effect.succeed(AppMsg.ProcessedImages({ gen, attachments: [], error: null }))
     ),
-    SetBareCwd.toLayer(() => Effect.void),
-    CheckBareUpdate.toLayer(() => Effect.void),
-    ApplyBareUpdate.toLayer(() => Effect.void),
-    ScheduleBareStreamFlush.toLayer(({ gen, wakeAt }) =>
-      Effect.succeed(BareMsg.IdleFlushElapsed({ gen, at: wakeAt }))
+    SetAppCwd.toLayer(() => Effect.void),
+    CheckAppUpdate.toLayer(() => Effect.void),
+    ApplyAppUpdate.toLayer(() => Effect.void),
+    ScheduleAppStreamFlush.toLayer(({ gen, wakeAt }) =>
+      Effect.succeed(AppMsg.IdleFlushElapsed({ gen, at: wakeAt }))
     ),
-    ScheduleBareFadeSettle.toLayer(({ messageId }) =>
-      Effect.succeed(BareMsg.FadeSettled({ messageId }))
+    ScheduleAppFadeSettle.toLayer(({ messageId }) =>
+      Effect.succeed(AppMsg.FadeSettled({ messageId }))
     )
   )
 
-describe("BareApp iOS & macOS parity: Environments & Machines, Appearance, and Settings", () => {
+describe("OpenAgentsApp iOS & macOS parity: Environments & Machines, Appearance, and Settings", () => {
   it("renders Environments & Machines, supports CRUD & machine connect/select, and persists Appearance themes", async () => {
-    resetBareNativeBridgeForTests()
+    resetAppNativeBridgeForTests()
     window.localStorage.clear()
     document.documentElement.removeAttribute("data-color-theme")
     document.documentElement.removeAttribute("data-theme")
@@ -133,7 +133,7 @@ describe("BareApp iOS & macOS parity: Environments & Machines, Appearance, and S
       nativeMessages.push(msg)
       const id = typeof msg["id"] === "string" ? msg["id"] : ""
       const method = typeof msg["method"] === "string" ? msg["method"] : ""
-      const rpcReply = win["__oaBareRpc"] as ((rid: string, res: unknown) => void) | undefined
+      const rpcReply = win["__oaAppRpc"] as ((rid: string, res: unknown) => void) | undefined
       if (!rpcReply || !id) return
       if (method === "creditsStatus") {
         queueMicrotask(() =>
@@ -201,14 +201,14 @@ describe("BareApp iOS & macOS parity: Environments & Machines, Appearance, and S
     document.body.appendChild(rootEl)
 
     const fiber = Layer.launch(
-      Layer.effectDiscard(BrowserHost.mountEffect(BareApp, {}, rootEl)).pipe(
-        Layer.provide(makeBareTestLayer())
+      Layer.effectDiscard(BrowserHost.mountEffect(OpenAgentsApp, {}, rootEl)).pipe(
+        Layer.provide(makeAppTestLayer())
       )
     ).pipe(Effect.runFork)
 
     try {
       await flushUi()
-      dispatchBareWorkerEvent({
+      dispatchAppWorkerEvent({
         kind: "auth",
         state: "signed_in",
         accountId: "acct_ios_test",
@@ -218,17 +218,17 @@ describe("BareApp iOS & macOS parity: Environments & Machines, Appearance, and S
       await flushUi(10)
 
       // 1. Open Environments directly via bridge dispatcher (used by mobile.openEnvironments)
-      dispatchBareOpenEnvironments()
+      dispatchAppOpenEnvironments()
       await flushUi(10)
 
-      const envView = rootEl.querySelector('[data-testid="bare-environments-view"]')
+      const envView = rootEl.querySelector('[data-testid="app-environments-view"]')
       assert.ok(envView, "Expected Environments & Machines view to render")
       expect(envView.textContent).toContain("Environments & Machines")
       expect(envView.textContent).toContain("OpenAgents Core")
 
       // 2. Select custom Cloud Sandbox environment -> sends setEnvironment to native & persists
       const selectEnvBtn = rootEl.querySelector<HTMLButtonElement>(
-        '[data-testid="bare-env-select-env_repo_1"]'
+        '[data-testid="app-env-select-env_repo_1"]'
       )
       assert.ok(selectEnvBtn, "Expected Select button for OpenAgents Core")
       selectEnvBtn.click()
@@ -240,7 +240,7 @@ describe("BareApp iOS & macOS parity: Environments & Machines, Appearance, and S
         executionTarget: "cloud",
         desktopHostId: ""
       })
-      expect(window.localStorage.getItem(BARE_ENV_PREFS_STORAGE_KEY)).toContain("env_repo_1")
+      expect(window.localStorage.getItem(APP_ENV_PREFS_STORAGE_KEY)).toContain("env_repo_1")
 
       // 3. Switch to Machines tab, mint connect command, select online machine, then revoke
       const machinesTab = Array.from(rootEl.querySelectorAll<HTMLButtonElement>("button")).find(
@@ -252,7 +252,7 @@ describe("BareApp iOS & macOS parity: Environments & Machines, Appearance, and S
 
       expect(rootEl.textContent).toContain("Chris MacBook Pro")
       const useMachineBtn = rootEl.querySelector<HTMLButtonElement>(
-        '[data-testid="bare-host-select-host_mac_1"]'
+        '[data-testid="app-host-select-host_mac_1"]'
       )
       assert.ok(useMachineBtn, "Expected Use Machine button for online host")
       useMachineBtn.click()
@@ -266,35 +266,35 @@ describe("BareApp iOS & macOS parity: Environments & Machines, Appearance, and S
       })
 
       const mintBtn = rootEl.querySelector<HTMLButtonElement>(
-        '[data-testid="bare-env-mint-token-btn"]'
+        '[data-testid="app-env-mint-token-btn"]'
       )
       assert.ok(mintBtn, "Expected Generate Command button")
       mintBtn.click()
       await flushUi(8)
-      expect(rootEl.querySelector('[data-testid="bare-env-connect-cmd"]')?.textContent).toContain(
+      expect(rootEl.querySelector('[data-testid="app-env-connect-cmd"]')?.textContent).toContain(
         "https://openagents.com/bridge"
       )
 
       // 4. Open Settings directly via bridge dispatcher (used by mobile.openSettings)
-      dispatchBareOpenSettings()
+      dispatchAppOpenSettings()
       await flushUi(8)
 
-      const settingsView = rootEl.querySelector('[data-testid="bare-settings-view"]')
+      const settingsView = rootEl.querySelector('[data-testid="app-settings-view"]')
       assert.ok(settingsView, "Expected Settings view to render")
       assert.ok(
-        rootEl.querySelector('[data-testid="bare-settings-appearance"]'),
+        rootEl.querySelector('[data-testid="app-settings-appearance"]'),
         "Expected Appearance section in Settings"
       )
       assert.ok(
-        rootEl.querySelector('[data-testid="bare-settings-environments-btn"]'),
+        rootEl.querySelector('[data-testid="app-settings-environments-btn"]'),
         "Expected Environments & Machines card in Settings"
       )
       assert.ok(
-        rootEl.querySelector('[data-testid="bare-settings-github"]'),
+        rootEl.querySelector('[data-testid="app-settings-github"]'),
         "Expected GitHub connection card in Settings"
       )
       assert.ok(
-        rootEl.querySelector('[data-testid="bare-settings-about"]'),
+        rootEl.querySelector('[data-testid="app-settings-about"]'),
         "Expected About OpenAgents card in Settings"
       )
 

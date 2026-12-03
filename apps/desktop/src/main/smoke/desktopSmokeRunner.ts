@@ -191,10 +191,10 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
           // Ensure interactive auth (signed_in or click local_only if signed out)
           const findModelTrigger = () =>
             document.querySelector('[data-testid="oa-model-picker-trigger"]') ||
-            document.querySelector('[data-testid="bare-model-trigger"]');
+            document.querySelector('[data-testid="app-model-trigger"]');
           let trigger = await waitFor(findModelTrigger, 6000);
           if (!trigger) {
-            const localBtn = document.querySelector('[data-testid="bare-login-local-only-btn"]');
+            const localBtn = document.querySelector('[data-testid="app-login-local-only-btn"]');
             if (localBtn) localBtn.click();
             trigger = await waitFor(findModelTrigger, 6000);
           }
@@ -217,20 +217,20 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
               selectedSubq = true;
             }
             if (selectedSubq) {
-              const input = await waitFor(() => document.querySelector('[data-testid="bare-input"]'), 4000);
+              const input = await waitFor(() => document.querySelector('[data-testid="app-input"]'), 4000);
               if (input) {
                 const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set;
                 if (input instanceof window.HTMLTextAreaElement && setter) setter.call(input, "Reply with exactly: DESKTOP-SUBQ-VERIFIED");
                 else input.value = "Reply with exactly: DESKTOP-SUBQ-VERIFIED";
                 input.dispatchEvent(new Event("input", { bubbles: true }));
                 const submitBtn = await waitFor(() => {
-                  const btn = document.querySelector('[data-testid="bare-submit"]');
+                  const btn = document.querySelector('[data-testid="app-submit"]');
                   return btn && !btn.disabled ? btn : null;
                 }, 4000);
                 if (submitBtn) {
                   submitBtn.click();
                   const msg = await waitFor(() => {
-                    const els = Array.from(document.querySelectorAll('[data-testid="bare-assistant-msg"]'));
+                    const els = Array.from(document.querySelectorAll('[data-testid="app-assistant-msg"]'));
                     const last = els.at(-1);
                     const txt = last?.textContent?.trim() || "";
                     if (txt.includes("DESKTOP-SUBQ-VERIFIED")) return last;
@@ -241,11 +241,11 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
                   errorText = "submit button stayed disabled";
                 }
               } else {
-                errorText = "bare-input not found";
+                errorText = "app-input not found";
               }
             }
           } else {
-            errorText = "bare-model-trigger not visible";
+            errorText = "app-model-trigger not visible";
           }
           subqE2E = {
             pickerRowFound,
@@ -267,13 +267,13 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
             }
             return null;
           };
-          let trigger = await waitForSelector('[data-testid="oa-model-picker-trigger"], [data-testid="bare-model-trigger"]', 4000);
+          let trigger = await waitForSelector('[data-testid="oa-model-picker-trigger"], [data-testid="app-model-trigger"]', 4000);
           if (!trigger) {
             const localBtn =
-              (await waitForSelector('[data-testid="bare-local-only-btn"]', 4000)) ||
-              document.querySelector('[data-testid="bare-login-local-only-btn"]');
+              (await waitForSelector('[data-testid="app-local-only-btn"]', 4000)) ||
+              document.querySelector('[data-testid="app-login-local-only-btn"]');
             if (localBtn) localBtn.click();
-            trigger = await waitForSelector('[data-testid="oa-model-picker-trigger"], [data-testid="bare-model-trigger"]', 6000);
+            trigger = await waitForSelector('[data-testid="oa-model-picker-trigger"], [data-testid="app-model-trigger"]', 6000);
           }
           if (trigger) {
             if (trigger.getAttribute("data-testid") === "oa-model-picker-trigger") {
@@ -287,8 +287,8 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
               fwRow.click();
               await new Promise((r) => setTimeout(r, 250));
               const triggerTextAfter =
-                document.querySelector('[data-testid="oa-model-picker-trigger"], [data-testid="bare-model-trigger"]')?.textContent?.trim() || "";
-              const textarea = await waitForSelector('[data-testid="bare-input"]', 3000);
+                document.querySelector('[data-testid="oa-model-picker-trigger"], [data-testid="app-model-trigger"]')?.textContent?.trim() || "";
+              const textarea = await waitForSelector('[data-testid="app-input"]', 3000);
               let replyText = null;
               let footerText = null;
               if (textarea) {
@@ -297,14 +297,14 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
                 else textarea.value = "Reply with exactly: FIREWORKS_DESKTOP_OK";
                 textarea.dispatchEvent(new Event("input", { bubbles: true }));
                 await new Promise((r) => setTimeout(r, 150));
-                const submitBtn = document.querySelector('[data-testid="bare-submit"]');
+                const submitBtn = document.querySelector('[data-testid="app-submit"]');
                 if (submitBtn && !submitBtn.disabled) submitBtn.click();
                 else textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
                 const until = Date.now() + 25000;
                 while (Date.now() < until) {
-                  const replies = Array.from(document.querySelectorAll('[data-testid="bare-reply"]'));
-                  const metrics = Array.from(document.querySelectorAll('[data-testid="bare-msg-metrics"]'));
-                  const errs = Array.from(document.querySelectorAll('[data-testid="bare-error"]'));
+                  const replies = Array.from(document.querySelectorAll('[data-testid="app-reply"]'));
+                  const metrics = Array.from(document.querySelectorAll('[data-testid="app-msg-metrics"]'));
+                  const errs = Array.from(document.querySelectorAll('[data-testid="app-error"]'));
                   const lastReply = replies[replies.length - 1]?.textContent?.trim() || "";
                   const lastMetrics = metrics[metrics.length - 1]?.textContent?.trim() || "";
                   const lastErr = errs[errs.length - 1]?.textContent?.trim() || "";
@@ -346,13 +346,13 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
             }
             return null;
           };
-          let trigger = await waitForSelector('[data-testid="oa-model-picker-trigger"], [data-testid="bare-model-trigger"]', 4000);
+          let trigger = await waitForSelector('[data-testid="oa-model-picker-trigger"], [data-testid="app-model-trigger"]', 4000);
           if (!trigger) {
             const localBtn =
-              (await waitForSelector('[data-testid="bare-local-only-btn"]', 4000)) ||
-              document.querySelector('[data-testid="bare-login-local-only-btn"]');
+              (await waitForSelector('[data-testid="app-local-only-btn"]', 4000)) ||
+              document.querySelector('[data-testid="app-login-local-only-btn"]');
             if (localBtn) localBtn.click();
-            trigger = await waitForSelector('[data-testid="oa-model-picker-trigger"], [data-testid="bare-model-trigger"]', 6000);
+            trigger = await waitForSelector('[data-testid="oa-model-picker-trigger"], [data-testid="app-model-trigger"]', 6000);
           }
           if (trigger) {
             if (trigger.getAttribute("data-testid") === "oa-model-picker-trigger") {
@@ -367,31 +367,31 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
               await new Promise((r) => setTimeout(r, 250));
               const newChatBtn =
                 document.querySelector('[data-testid="rail-new-chat-btn"]') ||
-                document.querySelector('[data-testid="bare-new-chat"]');
-              if (newChatBtn && document.querySelectorAll('[data-testid="bare-reply"]').length > 0) {
+                document.querySelector('[data-testid="app-new-chat"]');
+              if (newChatBtn && document.querySelectorAll('[data-testid="app-reply"]').length > 0) {
                 newChatBtn.click();
                 await new Promise((r) => setTimeout(r, 350));
               }
               const triggerTextAfter =
-                document.querySelector('[data-testid="oa-model-picker-trigger"], [data-testid="bare-model-trigger"]')?.textContent?.trim() || "";
+                document.querySelector('[data-testid="oa-model-picker-trigger"], [data-testid="app-model-trigger"]')?.textContent?.trim() || "";
               const sendAndWait = async (promptStr, prevCount, timeoutMs) => {
-                const textarea = await waitForSelector('[data-testid="bare-input"]', 3000);
-                if (!textarea) return { reply: null, metrics: null, err: "missing bare-input" };
+                const textarea = await waitForSelector('[data-testid="app-input"]', 3000);
+                if (!textarea) return { reply: null, metrics: null, err: "missing app-input" };
                 if (typeof textarea.focus === "function") textarea.focus();
                 const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set;
                 if (textarea instanceof window.HTMLTextAreaElement && setter) setter.call(textarea, promptStr);
                 else textarea.value = promptStr;
                 textarea.dispatchEvent(new Event("input", { bubbles: true }));
                 await new Promise((r) => setTimeout(r, 200));
-                const submitBtn = await waitForSelector('[data-testid="bare-submit"]:not([disabled])', 3000);
+                const submitBtn = await waitForSelector('[data-testid="app-submit"]:not([disabled])', 3000);
                 if (submitBtn) submitBtn.click();
                 else textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
                 const until = Date.now() + timeoutMs;
                 while (Date.now() < until) {
-                  const busy = Boolean(document.querySelector('[data-testid="bare-stop"]'));
-                  const replies = Array.from(document.querySelectorAll('[data-testid="bare-reply"]'));
-                  const metrics = Array.from(document.querySelectorAll('[data-testid="bare-msg-metrics"]'));
-                  const errs = Array.from(document.querySelectorAll('[data-testid="bare-error"]'));
+                  const busy = Boolean(document.querySelector('[data-testid="app-stop"]'));
+                  const replies = Array.from(document.querySelectorAll('[data-testid="app-reply"]'));
+                  const metrics = Array.from(document.querySelectorAll('[data-testid="app-msg-metrics"]'));
+                  const errs = Array.from(document.querySelectorAll('[data-testid="app-error"]'));
                   const lastErr = errs[errs.length - 1]?.textContent?.trim() || "";
                   if (lastErr.length > 0) return { reply: null, metrics: null, err: lastErr };
                   if (!busy && replies.length > prevCount && metrics.length > prevCount) {
@@ -405,7 +405,7 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
                 }
                 return { reply: null, metrics: null, err: "timeout" };
               };
-              const baseCount = document.querySelectorAll('[data-testid="bare-reply"]').length;
+              const baseCount = document.querySelectorAll('[data-testid="app-reply"]').length;
               const turn1 = await sendAndWait(
                 ${JSON.stringify(
                   `Call read on ${ergoTargetPath} with offset=1 and limit=30, then reply in one short sentence with the value of ER_PHASE2_BOUND_KL.`
@@ -450,15 +450,15 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
             return null;
           };
           // If signed out on login gate, click local_only button if present or wait for header voice button
-          let voiceBtn = await waitFor('[data-testid="bare-header-voice-btn"]', 4000);
+          let voiceBtn = await waitFor('[data-testid="app-header-voice-btn"]', 4000);
           if (!voiceBtn) {
-            const localBtn = document.querySelector('[data-testid="bare-login-local-only-btn"]');
+            const localBtn = document.querySelector('[data-testid="app-login-local-only-btn"]');
             if (localBtn) localBtn.click();
-            voiceBtn = await waitFor('[data-testid="bare-header-voice-btn"]', 4000);
+            voiceBtn = await waitFor('[data-testid="app-header-voice-btn"]', 4000);
           }
           if (voiceBtn) {
             voiceBtn.click();
-            const connected = await waitFor('[data-testid="bare-voice-screen"][data-voice-status="connected"]', 15000);
+            const connected = await waitFor('[data-testid="app-voice-screen"][data-voice-status="connected"]', 15000);
             let replyText = null;
             let ttfaText = null;
             let codingFlow = null;
@@ -476,8 +476,8 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
                     selectedModel: "google/gemini-4-neon"
                   });
                 }
-                const input = await waitFor('[data-testid="bare-voice-prompt-input"]', 3000);
-                const sendBtn = await waitFor('[data-testid="bare-voice-prompt-send"]', 3000);
+                const input = await waitFor('[data-testid="app-voice-prompt-input"]', 3000);
+                const sendBtn = await waitFor('[data-testid="app-voice-prompt-send"]', 3000);
                 if (input && sendBtn) {
                   const proto = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
                   proto?.set?.call(
@@ -487,7 +487,7 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
                   input.dispatchEvent(new Event("input", { bubbles: true }));
                   await new Promise((r) => setTimeout(r, 120));
                   sendBtn.click();
-                  const miniPill = await waitFor('[data-testid="bare-voice-mini-pill"]', 25000);
+                  const miniPill = await waitFor('[data-testid="app-voice-mini-pill"]', 25000);
                   let userMsgText = null;
                   let assistantMsgText = null;
                   let lastRawAssistantText = null;
@@ -496,17 +496,17 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
                   if (miniPill) {
                     const replyDeadline = Date.now() + 25000;
                     while (Date.now() < replyDeadline) {
-                      const userEl = document.querySelector('[data-testid="bare-user-msg"]');
+                      const userEl = document.querySelector('[data-testid="app-user-msg"]');
                       const asstEls = Array.from(
-                        document.querySelectorAll('.oa-bare-msg[data-role="assistant"]')
+                        document.querySelectorAll('.oa-app-msg[data-role="assistant"]')
                       );
-                      msgCount = document.querySelectorAll('.oa-bare-msg').length;
+                      msgCount = document.querySelectorAll('.oa-app-msg').length;
                       userMsgText = userEl?.textContent?.trim() || null;
                       const lastAsst = asstEls[asstEls.length - 1];
                       const asstText = lastAsst?.textContent?.trim() || "";
                       lastRawAssistantText = asstText || null;
                       bareErrorText =
-                        document.querySelector('[data-testid="bare-error"]')?.textContent?.trim() ||
+                        document.querySelector('[data-testid="app-error"]')?.textContent?.trim() ||
                         null;
                       if (asstText.includes("VOICE_E2E_OK")) {
                         assistantMsgText = asstText;
@@ -525,7 +525,7 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
                     lastRawAssistantText,
                     bareErrorText
                   };
-                  const miniEnd = document.querySelector('[data-testid="bare-voice-mini-end"]');
+                  const miniEnd = document.querySelector('[data-testid="app-voice-mini-end"]');
                   if (miniEnd) miniEnd.click();
                   if (
                     window.electron?.invokeIde &&
@@ -538,18 +538,18 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
                   }
                 }
               } else {
-                const chip = await waitFor('[data-testid="bare-voice-demo-chip-0"]', 3000);
+                const chip = await waitFor('[data-testid="app-voice-demo-chip-0"]', 3000);
                 if (chip) {
                   chip.click();
-                  const assistantTurn = await waitFor('[data-testid="bare-voice-transcript"] [data-role="assistant"][data-final="true"]', 15000);
+                  const assistantTurn = await waitFor('[data-testid="app-voice-transcript"] [data-role="assistant"][data-final="true"]', 15000);
                   replyText = assistantTurn?.textContent?.trim() || null;
-                  ttfaText = document.querySelector('[data-testid="bare-voice-ttfa-badge"]')?.textContent?.trim() || null;
+                  ttfaText = document.querySelector('[data-testid="app-voice-ttfa-badge"]')?.textContent?.trim() || null;
                 }
-                const endBtn = document.querySelector('[data-testid="bare-voice-disconnect-btn"]');
+                const endBtn = document.querySelector('[data-testid="app-voice-disconnect-btn"]');
                 if (endBtn) endBtn.click();
               }
             }
-            const errText = document.querySelector('[data-testid="bare-voice-screen"] .oa-alert')?.textContent?.trim() || null;
+            const errText = document.querySelector('[data-testid="app-voice-screen"] .oa-alert')?.textContent?.trim() || null;
             voiceE2E = {
               buttonFound: true,
               connected: Boolean(connected),
@@ -664,17 +664,17 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
           let oaTrigger = await waitDom(() => document.querySelector('[data-testid="oa-model-picker-trigger"]'), 2500);
           if (!oaTrigger) {
             const localBtn =
-              document.querySelector('[data-testid="bare-local-only-btn"]') ||
-              document.querySelector('[data-testid="bare-login-local-only-btn"]');
+              document.querySelector('[data-testid="app-local-only-btn"]') ||
+              document.querySelector('[data-testid="app-login-local-only-btn"]');
             if (localBtn) localBtn.click();
             oaTrigger = await waitDom(() => document.querySelector('[data-testid="oa-model-picker-trigger"]'), 4000);
           }
           composerUxCheck = {
             hasOaModelTrigger: Boolean(oaTrigger),
-            hasDuplicateBareModelTrigger: Boolean(document.querySelector('[data-testid="bare-model-trigger"]')),
-            hasCwdTrigger: Boolean(document.querySelector('[data-testid="bare-cwd-trigger"]')),
-            hasIdleJobsStrip: Boolean(document.querySelector('[data-testid="bare-jobs-strip"]')),
-            hasIdleJobsHeaderPill: Boolean(document.querySelector('[data-testid="bare-header-jobs-btn"]'))
+            hasDuplicateAppModelTrigger: Boolean(document.querySelector('[data-testid="app-model-trigger"]')),
+            hasCwdTrigger: Boolean(document.querySelector('[data-testid="app-cwd-trigger"]')),
+            hasIdleJobsStrip: Boolean(document.querySelector('[data-testid="app-jobs-strip"]')),
+            hasIdleJobsHeaderPill: Boolean(document.querySelector('[data-testid="app-header-jobs-btn"]'))
           };
         }
         const appChildren = document.getElementById("app")?.children.length ?? 0;
@@ -742,7 +742,7 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
       readonly isolationE2E: Record<string, unknown> | null
       readonly composerUxCheck: {
         readonly hasOaModelTrigger: boolean
-        readonly hasDuplicateBareModelTrigger: boolean
+        readonly hasDuplicateAppModelTrigger: boolean
         readonly hasCwdTrigger: boolean
         readonly hasIdleJobsStrip: boolean
         readonly hasIdleJobsHeaderPill: boolean
@@ -822,7 +822,7 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
     const composerUxOk = Boolean(
       domCheck.composerUxCheck &&
         domCheck.composerUxCheck.hasOaModelTrigger === true &&
-        domCheck.composerUxCheck.hasDuplicateBareModelTrigger === false &&
+        domCheck.composerUxCheck.hasDuplicateAppModelTrigger === false &&
         domCheck.composerUxCheck.hasCwdTrigger === true &&
         domCheck.composerUxCheck.hasIdleJobsStrip === false &&
         domCheck.composerUxCheck.hasIdleJobsHeaderPill === false

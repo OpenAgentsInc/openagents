@@ -5,7 +5,7 @@ import type {
   FireworksEndpointStatus,
   SubqEndpointStatus
 } from "../shared/ipc.ts"
-import type { BareAuthManager } from "./auth.ts"
+import type { DesktopAuthManager } from "./auth.ts"
 import type { GitReviewSnapshot } from "./ide/git.ts"
 import type { DesktopTerminalManager } from "./ide/terminal.ts"
 import type { getDesktopLogger } from "./logging.ts"
@@ -27,7 +27,7 @@ export interface DesktopRuntime {
   readonly windows: DesktopWindowRegistry
   readonly windowBus: DesktopWindowBus
   readonly authCoordinator: AuthModeCoordinator
-  readonly authManager: BareAuthManager
+  readonly authManager: DesktopAuthManager
   readonly terminalManager: DesktopTerminalManager
   readonly psionic: PsionicLocalModelManager
   readonly ergoLocal: ErgoLocalSupervisor

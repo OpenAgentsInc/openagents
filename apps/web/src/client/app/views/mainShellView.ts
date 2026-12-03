@@ -16,24 +16,24 @@ import { Button, LoadingIndicator, MarkdownView } from "@openagentsinc/ui/primit
 import { SidebarBackdrop, SidebarIconButton } from "@openagentsinc/ui/workbench"
 import { getDesktopComposer } from "../composerHost.ts"
 import {
-  BARE_PERSONAL_TEAM_VALUE,
-  renderBareProjectsPane,
-  renderBareProjectWorkspacePane,
-  renderBareTeamsPane
-} from "../../components/BareTeamsProjects.ts"
-import { renderBareEnvironmentsPane } from "../../components/BareEnvironments.ts"
+  APP_PERSONAL_TEAM_VALUE,
+  renderAppProjectsPane,
+  renderAppProjectWorkspacePane,
+  renderAppTeamsPane
+} from "../../components/AppTeamsProjects.ts"
+import { renderAppEnvironmentsPane } from "../../components/AppEnvironments.ts"
 import {
-  renderBareVoiceMiniPill,
-  renderBareVoiceScreen
-} from "../../components/BareVoiceScreen.ts"
+  renderAppVoiceMiniPill,
+  renderAppVoiceScreen
+} from "../../components/AppVoiceScreen.ts"
 import {
-  type BareModel,
-  isBareInteractiveAuth
+  type AppModel,
+  isAppInteractiveAuth
 } from "../schemas.ts"
 import {
-  buildBareModelPickerOptions,
-  formatBareMessageMetricsText,
-  formatBareMessageMetricsTooltip,
+  buildAppModelPickerOptions,
+  formatAppMessageMetricsText,
+  formatAppMessageMetricsTooltip,
   formatLocalBytes,
   formatLocalEta,
   formatLocalSpeed,
@@ -45,33 +45,33 @@ import {
   isSubqModel,
   psionicTextOnlyTooltip
 } from "../helpers.ts"
-import { BareMsg } from "../msg.ts"
+import { AppMsg } from "../msg.ts"
 import { isElectronLocalModelHost } from "../bridge.ts"
-import { setLatestBareVoiceModel } from "../subscriptions.ts"
+import { setLatestAppVoiceModel } from "../subscriptions.ts"
 import {
-  getBareAccountInitials,
+  getAppAccountInitials,
   renderClaimCreditsGate,
   renderLocalOnlyHomeWidget,
   renderLoginGate
 } from "./authAndHomeViews.ts"
-import { renderBareSettingsPane } from "./settingsPaneView.ts"
-import { renderBareSidebar } from "./sidebarView.ts"
+import { renderAppSettingsPane } from "./settingsPaneView.ts"
+import { renderAppSidebar } from "./sidebarView.ts"
 import {
   renderBackgroundJobsLiveStrip,
   renderRightSplitPane,
   renderSubagentsLiveStrip
 } from "./subagentsAndJobsViews.ts"
 
-export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
-    setLatestBareVoiceModel(model)
+export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
+    setLatestAppVoiceModel(model)
     if (model.authState === "checking") {
       return h.main
         .class("lw-page")
-        .attrs({ "data-testid": "bare-auth-checking" })
+        .attrs({ "data-testid": "app-auth-checking" })
         .children(LoadingIndicator(h, { size: 18 }))
     }
 
-    if (!isBareInteractiveAuth(model.authState)) {
+    if (!isAppInteractiveAuth(model.authState)) {
       return renderLoginGate(h, model)
     }
 
@@ -111,7 +111,7 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
               ? "Psionic · Amazon Ergo 1.1T ($0.00)"
               : "Offline · Inkling 2 Mini ($0.00)"
       : model.authEmail.trim() || null
-    const accountInitials = isLocalOnly ? "LO" : getBareAccountInitials(accountLabel)
+    const accountInitials = isLocalOnly ? "LO" : getAppAccountInitials(accountLabel)
     const sidebarCreditsBadge =
       activeModelIsSubq
         ? "BYOK (SubQ)"
@@ -159,25 +159,25 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
       runningJobs > 0 || (model.rightPaneMode === "jobs" && model.activeJobId !== null)
 
     return h.div
-      .class("oa-bare-workspace")
+      .class("oa-app-workspace")
       .attrs({ "data-sidebar-open": model.sidebarOpen ? "true" : "false" })
       .children(
         h.header
-          .class("oa-bare-header")
+          .class("oa-app-header")
           .attrs({
-            "data-slot": "bare-header",
-            "data-testid": "bare-header",
+            "data-slot": "app-header",
+            "data-testid": "app-header",
             "data-sidebar-open": model.sidebarOpen ? "true" : "false"
           })
           .children(
-            h.div.class("oa-bare-header-left").children(
+            h.div.class("oa-app-header-left").children(
               SidebarIconButton(h, {
                 icon: "panel-left",
                 label: model.sidebarOpen ? "Hide sidebar" : "Show sidebar",
                 title: model.sidebarOpen ? "Hide sidebar (⌘B)" : "Show sidebar (⌘B)",
-                className: "oa-bare-sidebar-toggle",
-                testId: "bare-sidebar-toggle",
-                onClick: BareMsg.ToggledSidebar()
+                className: "oa-app-sidebar-toggle",
+                testId: "app-sidebar-toggle",
+                onClick: AppMsg.ToggledSidebar()
               }),
               SidebarIconButton(h, {
                 icon: "mic",
@@ -195,18 +195,18 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                   model.voice.status === "connecting",
                 className:
                   model.voice.status === "connected"
-                    ? "oa-bare-voice-toggle oa-bare-voice-toggle-live"
-                    : "oa-bare-voice-toggle",
-                testId: "bare-header-voice-btn",
-                onClick: BareMsg.ToggledVoiceView()
+                    ? "oa-app-voice-toggle oa-app-voice-toggle-live"
+                    : "oa-app-voice-toggle",
+                testId: "app-header-voice-btn",
+                onClick: AppMsg.ToggledVoiceView()
               }),
               model.activeView === "project"
                 ? Button(h, {
                     size: "xs",
                     variant: "ghost",
                     color: "secondary",
-                    attrs: { "data-testid": "bare-project-back" },
-                    onClick: BareMsg.TpOpenedProjects(),
+                    attrs: { "data-testid": "app-project-back" },
+                    onClick: AppMsg.TpOpenedProjects(),
                     children: [
                       Icon(h, { name: "arrow-left", size: 13 }),
                       h.span("Projects")
@@ -217,11 +217,11 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                       size: "xs",
                       variant: "ghost",
                       color: "secondary",
-                      attrs: { "data-testid": "bare-settings-back" },
+                      attrs: { "data-testid": "app-settings-back" },
                       onClick:
                         model.activeView === "settings"
-                          ? BareMsg.ClosedSettings()
-                          : BareMsg.TpBackToChat(),
+                          ? AppMsg.ClosedSettings()
+                          : AppMsg.TpBackToChat(),
                       children: [
                         Icon(h, { name: "arrow-left", size: 13 }),
                         h.span("Back to chat")
@@ -232,22 +232,22 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
             (model.activeView !== "voice" &&
               (model.voice.status === "connected" || model.voice.status === "connecting")) ||
             (model.activeView === "chat" && (showJobsHeaderPill || hasSubagents))
-              ? h.div.class("oa-bare-header-right").children(
+              ? h.div.class("oa-app-header-right").children(
                   model.voice.status === "connected" || model.voice.status === "connecting"
-                    ? renderBareVoiceMiniPill(h, model.voice, {
+                    ? renderAppVoiceMiniPill(h, model.voice, {
                         onExpand: () =>
-                          BareMsg.VoiceOpenTargetRequested({
+                          AppMsg.VoiceOpenTargetRequested({
                             view: "voice",
                             projectId: null,
                             conversationId: null
                           }),
-                        onToggleMute: () => BareMsg.VoiceToggledMute(),
-                        onDisconnect: () => BareMsg.VoiceDisconnectRequested()
+                        onToggleMute: () => AppMsg.VoiceToggledMute(),
+                        onDisconnect: () => AppMsg.VoiceDisconnectRequested()
                       })
                     : null,
                   model.activeView === "chat" && showJobsHeaderPill
                     ? Button(h, {
-                        key: "bare-header-jobs-btn",
+                        key: "app-header-jobs-btn",
                         color: "secondary",
                         variant: "outline",
                         size: "xs",
@@ -261,10 +261,10 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                               ? "true"
                               : undefined,
                           "data-running": runningJobs > 0 ? "true" : undefined,
-                          "data-testid": "bare-header-jobs-btn",
+                          "data-testid": "app-header-jobs-btn",
                           title: "Toggle background jobs output pane"
                         },
-                        onClick: BareMsg.ToggledJobPane(),
+                        onClick: AppMsg.ToggledJobPane(),
                         children: [
                           runningJobs > 0
                             ? Icon(h, { name: "loader", size: 12, className: "oa-ai-spin" })
@@ -279,7 +279,7 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                     : null,
                   model.activeView === "chat" && hasSubagents
                     ? Button(h, {
-                        key: "bare-header-subagents-btn",
+                        key: "app-header-subagents-btn",
                         color: "secondary",
                         variant: "outline",
                         size: "xs",
@@ -295,10 +295,10 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                               ? "true"
                               : undefined,
                           "data-running": runningSubagents > 0 ? "true" : undefined,
-                          "data-testid": "bare-header-subagents-btn",
+                          "data-testid": "app-header-subagents-btn",
                           title: "Toggle subagents transcript pane"
                         },
-                        onClick: BareMsg.ToggledSubagentPane(),
+                        onClick: AppMsg.ToggledSubagentPane(),
                         children: [
                           runningSubagents > 0
                             ? Icon(h, { name: "loader", size: 12, className: "oa-ai-spin" })
@@ -314,15 +314,15 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                 )
               : null
           ),
-        h.div.class("oa-bare-body").children(
+        h.div.class("oa-app-body").children(
           model.sidebarOpen
             ? SidebarBackdrop(h, {
-                testId: "bare-sidebar-backdrop",
-                onClose: BareMsg.ClosedSidebar()
+                testId: "app-sidebar-backdrop",
+                onClose: AppMsg.ClosedSidebar()
               })
             : null,
           model.sidebarOpen
-          ? renderBareSidebar(h, model, {
+          ? renderAppSidebar(h, model, {
               isLocalOnly,
               activeModelIsLocal: activeModelIsLocal || activeModelIsErgoLocal,
               isBusy,
@@ -332,169 +332,169 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
               sidebarCreditsBadge
             })
           : null,
-        h.div.class("oa-bare-main").children(
+        h.div.class("oa-app-main").children(
           model.activeView === "settings"
-            ? renderBareSettingsPane(h, model, {
+            ? renderAppSettingsPane(h, model, {
                 accountLabel,
                 accountEmail,
                 accountInitials
               })
             : model.activeView === "environments"
-              ? renderBareEnvironmentsPane(h, model.env, {
+              ? renderAppEnvironmentsPane(h, model.env, {
                   activeTeamId: model.tp.activeTeamId,
                   teams: model.tp.teams,
                   handlers: {
-                    onRefresh: () => BareMsg.EnvRefreshedAll(),
-                    onSelectTab: (tab) => BareMsg.EnvTabSelected({ tab }),
-                    onSelectEnvironment: (envId) => BareMsg.EnvSelectedEnvironment({ envId }),
-                    onSelectDesktopHost: (hostId) => BareMsg.EnvSelectedDesktopHost({ hostId }),
-                    onStartCreate: () => BareMsg.EnvStartedCreate(),
-                    onStartEdit: (envId) => BareMsg.EnvStartedEdit({ envId }),
-                    onCancelForm: () => BareMsg.EnvCancelledForm(),
+                    onRefresh: () => AppMsg.EnvRefreshedAll(),
+                    onSelectTab: (tab) => AppMsg.EnvTabSelected({ tab }),
+                    onSelectEnvironment: (envId) => AppMsg.EnvSelectedEnvironment({ envId }),
+                    onSelectDesktopHost: (hostId) => AppMsg.EnvSelectedDesktopHost({ hostId }),
+                    onStartCreate: () => AppMsg.EnvStartedCreate(),
+                    onStartEdit: (envId) => AppMsg.EnvStartedEdit({ envId }),
+                    onCancelForm: () => AppMsg.EnvCancelledForm(),
                     onChangeName: (value) =>
-                      BareMsg.EnvDraftChanged({ field: "name", value }),
+                      AppMsg.EnvDraftChanged({ field: "name", value }),
                     onChangeTeamScope: (value) =>
-                      BareMsg.EnvDraftChanged({ field: "teamScope", value }),
+                      AppMsg.EnvDraftChanged({ field: "teamScope", value }),
                     onChangeRepoInput: (value) =>
-                      BareMsg.EnvDraftChanged({ field: "repoInput", value }),
-                    onAddRepo: () => BareMsg.EnvRepoAdded({}),
-                    onQuickAddRepo: (slug) => BareMsg.EnvRepoAdded({ slug }),
-                    onRemoveRepo: (slug) => BareMsg.EnvRepoRemoved({ slug }),
+                      AppMsg.EnvDraftChanged({ field: "repoInput", value }),
+                    onAddRepo: () => AppMsg.EnvRepoAdded({}),
+                    onQuickAddRepo: (slug) => AppMsg.EnvRepoAdded({ slug }),
+                    onRemoveRepo: (slug) => AppMsg.EnvRepoRemoved({ slug }),
                     onChangeSetup: (value) =>
-                      BareMsg.EnvDraftChanged({ field: "setup", value }),
-                    onSaveEnvironment: () => BareMsg.EnvSavedEnvironment(),
-                    onDeleteEnvironment: (envId) => BareMsg.EnvDeletedEnvironment({ envId }),
-                    onMintConnectCommand: () => BareMsg.EnvMintConnectCommand(),
-                    onRevokeHost: (hostId) => BareMsg.EnvRevokedHost({ hostId })
+                      AppMsg.EnvDraftChanged({ field: "setup", value }),
+                    onSaveEnvironment: () => AppMsg.EnvSavedEnvironment(),
+                    onDeleteEnvironment: (envId) => AppMsg.EnvDeletedEnvironment({ envId }),
+                    onMintConnectCommand: () => AppMsg.EnvMintConnectCommand(),
+                    onRevokeHost: (hostId) => AppMsg.EnvRevokedHost({ hostId })
                   }
                 })
             : model.activeView === "teams"
-              ? renderBareTeamsPane(h, model.tp, {
-                  onRefresh: () => BareMsg.TpRefreshedAll(),
-                  onSelectTab: (tab) => BareMsg.TpTeamsTabSelected({ tab }),
+              ? renderAppTeamsPane(h, model.tp, {
+                  onRefresh: () => AppMsg.TpRefreshedAll(),
+                  onSelectTab: (tab) => AppMsg.TpTeamsTabSelected({ tab }),
                   onSelectActiveTeam: (teamId) =>
-                    BareMsg.TpPickedTeamContext({
-                      value: teamId ?? BARE_PERSONAL_TEAM_VALUE
+                    AppMsg.TpPickedTeamContext({
+                      value: teamId ?? APP_PERSONAL_TEAM_VALUE
                     }),
-                  onInspectTeam: (teamId) => BareMsg.TpInspectedTeam({ teamId }),
-                  onStartCreateTeam: () => BareMsg.TpStartedCreateTeam(),
-                  onStartEditTeam: (teamId) => BareMsg.TpStartedEditTeam({ teamId }),
-                  onCancelTeamForm: () => BareMsg.TpCancelledTeamForm(),
+                  onInspectTeam: (teamId) => AppMsg.TpInspectedTeam({ teamId }),
+                  onStartCreateTeam: () => AppMsg.TpStartedCreateTeam(),
+                  onStartEditTeam: (teamId) => AppMsg.TpStartedEditTeam({ teamId }),
+                  onCancelTeamForm: () => AppMsg.TpCancelledTeamForm(),
                   onChangeTeamName: (value) =>
-                    BareMsg.TpTeamDraftChanged({ field: "name", value }),
+                    AppMsg.TpTeamDraftChanged({ field: "name", value }),
                   onChangeTeamDescription: (value) =>
-                    BareMsg.TpTeamDraftChanged({ field: "description", value }),
+                    AppMsg.TpTeamDraftChanged({ field: "description", value }),
                   onChangeTeamPlan: (value) =>
-                    BareMsg.TpTeamDraftChanged({ field: "plan", value }),
-                  onSubmitTeamForm: () => BareMsg.TpSubmittedTeamForm(),
-                  onArchiveTeam: (teamId) => BareMsg.TpArchivedTeam({ teamId }),
+                    AppMsg.TpTeamDraftChanged({ field: "plan", value }),
+                  onSubmitTeamForm: () => AppMsg.TpSubmittedTeamForm(),
+                  onArchiveTeam: (teamId) => AppMsg.TpArchivedTeam({ teamId }),
                   onChangeInviteEmail: (value) =>
-                    BareMsg.TpInviteFieldChanged({ field: "email", value }),
+                    AppMsg.TpInviteFieldChanged({ field: "email", value }),
                   onChangeInviteRole: (value) =>
-                    BareMsg.TpInviteFieldChanged({ field: "role", value }),
-                  onSendInvite: () => BareMsg.TpSentTeamInvite(),
+                    AppMsg.TpInviteFieldChanged({ field: "role", value }),
+                  onSendInvite: () => AppMsg.TpSentTeamInvite(),
                   onChangeMemberRole: (memberAccountId, role) =>
-                    BareMsg.TpChangedMemberRole({ memberAccountId, role }),
+                    AppMsg.TpChangedMemberRole({ memberAccountId, role }),
                   onRemoveMember: (memberAccountId) =>
-                    BareMsg.TpRemovedMember({ memberAccountId }),
-                  onAcceptInvite: (inviteId) => BareMsg.TpAcceptedInvite({ inviteId }),
-                  onRevokeInvite: (inviteId) => BareMsg.TpRevokedInvite({ inviteId })
+                    AppMsg.TpRemovedMember({ memberAccountId }),
+                  onAcceptInvite: (inviteId) => AppMsg.TpAcceptedInvite({ inviteId }),
+                  onRevokeInvite: (inviteId) => AppMsg.TpRevokedInvite({ inviteId })
                 })
               : model.activeView === "projects"
-                ? renderBareProjectsPane(h, model.tp, {
-                    onRefresh: () => BareMsg.TpRefreshedAll(),
-                    onOpenTeams: () => BareMsg.TpOpenedTeams(),
-                    onSearchChange: (value) => BareMsg.TpProjectSearchChanged({ value }),
+                ? renderAppProjectsPane(h, model.tp, {
+                    onRefresh: () => AppMsg.TpRefreshedAll(),
+                    onOpenTeams: () => AppMsg.TpOpenedTeams(),
+                    onSearchChange: (value) => AppMsg.TpProjectSearchChanged({ value }),
                     onToggleShowArchived: (checked) =>
-                      BareMsg.TpToggledShowArchived({ checked }),
-                    onOpenProject: (projectId) => BareMsg.TpOpenedProject({ projectId }),
-                    onStartNewProject: () => BareMsg.TpStartedNewProject(),
+                      AppMsg.TpToggledShowArchived({ checked }),
+                    onOpenProject: (projectId) => AppMsg.TpOpenedProject({ projectId }),
+                    onStartNewProject: () => AppMsg.TpStartedNewProject(),
                     onStartEditProject: (projectId) =>
-                      BareMsg.TpStartedEditProject({ projectId }),
-                    onCancelProjectForm: () => BareMsg.TpCancelledProjectForm(),
+                      AppMsg.TpStartedEditProject({ projectId }),
+                    onCancelProjectForm: () => AppMsg.TpCancelledProjectForm(),
                     onChangeName: (value) =>
-                      BareMsg.TpProjectDraftChanged({ field: "name", value }),
+                      AppMsg.TpProjectDraftChanged({ field: "name", value }),
                     onChangeGoal: (value) =>
-                      BareMsg.TpProjectDraftChanged({ field: "goal", value }),
+                      AppMsg.TpProjectDraftChanged({ field: "goal", value }),
                     onChangeDescription: (value) =>
-                      BareMsg.TpProjectDraftChanged({ field: "description", value }),
+                      AppMsg.TpProjectDraftChanged({ field: "description", value }),
                     onChangeInstructions: (value) =>
-                      BareMsg.TpProjectDraftChanged({ field: "instructions", value }),
+                      AppMsg.TpProjectDraftChanged({ field: "instructions", value }),
                     onChangeRepoInput: (value) =>
-                      BareMsg.TpProjectDraftChanged({ field: "repoInput", value }),
-                    onAddRepo: () => BareMsg.TpProjectRepoAdded({}),
-                    onQuickAddRepo: (slug) => BareMsg.TpProjectRepoAdded({ slug }),
-                    onRemoveRepo: (slug) => BareMsg.TpProjectRepoRemoved({ slug }),
+                      AppMsg.TpProjectDraftChanged({ field: "repoInput", value }),
+                    onAddRepo: () => AppMsg.TpProjectRepoAdded({}),
+                    onQuickAddRepo: (slug) => AppMsg.TpProjectRepoAdded({ slug }),
+                    onRemoveRepo: (slug) => AppMsg.TpProjectRepoRemoved({ slug }),
                     onChangeVisibility: (value) =>
-                      BareMsg.TpProjectDraftChanged({ field: "visibility", value }),
+                      AppMsg.TpProjectDraftChanged({ field: "visibility", value }),
                     onTogglePinned: (checked) =>
-                      BareMsg.TpProjectPinnedToggled({ checked }),
-                    onSaveProject: () => BareMsg.TpSavedProject(),
+                      AppMsg.TpProjectPinnedToggled({ checked }),
+                    onSaveProject: () => AppMsg.TpSavedProject(),
                     onToggleArchiveProject: (projectId, archived) =>
-                      BareMsg.TpToggledArchiveProject({ projectId, archived }),
-                    onDeleteProject: (projectId) => BareMsg.TpDeletedProject({ projectId })
+                      AppMsg.TpToggledArchiveProject({ projectId, archived }),
+                    onDeleteProject: (projectId) => AppMsg.TpDeletedProject({ projectId })
                   })
                 : model.activeView === "project"
-                  ? renderBareProjectWorkspacePane(h, model.tp, {
-                      onBackToProjects: () => BareMsg.TpOpenedProjects(),
-                      onRefreshWorkspace: () => BareMsg.TpRefreshedProjectWorkspace(),
-                      onSelectTab: (tab) => BareMsg.TpWorkspaceTabSelected({ tab }),
+                  ? renderAppProjectWorkspacePane(h, model.tp, {
+                      onBackToProjects: () => AppMsg.TpOpenedProjects(),
+                      onRefreshWorkspace: () => AppMsg.TpRefreshedProjectWorkspace(),
+                      onSelectTab: (tab) => AppMsg.TpWorkspaceTabSelected({ tab }),
                       onOpenConversation: (conversationId) =>
-                        BareMsg.SelectedConversation({ id: conversationId }),
+                        AppMsg.SelectedConversation({ id: conversationId }),
                       onChangeCoordinatorDraft: (value) =>
-                        BareMsg.TpCoordinatorDraftChanged({ value }),
-                      onSendCoordinatorMessage: () => BareMsg.TpSentCoordinatorMessage(),
+                        AppMsg.TpCoordinatorDraftChanged({ value }),
+                      onSendCoordinatorMessage: () => AppMsg.TpSentCoordinatorMessage(),
                       onChangeThreadTitle: (value) =>
-                        BareMsg.TpThreadDraftChanged({ field: "title", value }),
+                        AppMsg.TpThreadDraftChanged({ field: "title", value }),
                       onChangeThreadPrompt: (value) =>
-                        BareMsg.TpThreadDraftChanged({ field: "prompt", value }),
-                      onSpawnThread: () => BareMsg.TpSpawnedProjectThread(),
+                        AppMsg.TpThreadDraftChanged({ field: "prompt", value }),
+                      onSpawnThread: () => AppMsg.TpSpawnedProjectThread(),
                       onChangeName: (value) =>
-                        BareMsg.TpProjectDraftChanged({ field: "name", value }),
+                        AppMsg.TpProjectDraftChanged({ field: "name", value }),
                       onChangeGoal: (value) =>
-                        BareMsg.TpProjectDraftChanged({ field: "goal", value }),
+                        AppMsg.TpProjectDraftChanged({ field: "goal", value }),
                       onChangeDescription: (value) =>
-                        BareMsg.TpProjectDraftChanged({ field: "description", value }),
+                        AppMsg.TpProjectDraftChanged({ field: "description", value }),
                       onChangeInstructions: (value) =>
-                        BareMsg.TpProjectDraftChanged({ field: "instructions", value }),
+                        AppMsg.TpProjectDraftChanged({ field: "instructions", value }),
                       onChangeRepoInput: (value) =>
-                        BareMsg.TpProjectDraftChanged({ field: "repoInput", value }),
-                      onAddRepo: () => BareMsg.TpProjectRepoAdded({}),
-                      onQuickAddRepo: (slug) => BareMsg.TpProjectRepoAdded({ slug }),
-                      onRemoveRepo: (slug) => BareMsg.TpProjectRepoRemoved({ slug }),
+                        AppMsg.TpProjectDraftChanged({ field: "repoInput", value }),
+                      onAddRepo: () => AppMsg.TpProjectRepoAdded({}),
+                      onQuickAddRepo: (slug) => AppMsg.TpProjectRepoAdded({ slug }),
+                      onRemoveRepo: (slug) => AppMsg.TpProjectRepoRemoved({ slug }),
                       onChangeVisibility: (value) =>
-                        BareMsg.TpProjectDraftChanged({ field: "visibility", value }),
+                        AppMsg.TpProjectDraftChanged({ field: "visibility", value }),
                       onTogglePinned: (checked) =>
-                        BareMsg.TpProjectPinnedToggled({ checked }),
-                      onSaveProject: () => BareMsg.TpSavedProject(),
-                      onCancelProjectForm: () => BareMsg.TpCancelledProjectForm(),
+                        AppMsg.TpProjectPinnedToggled({ checked }),
+                      onSaveProject: () => AppMsg.TpSavedProject(),
+                      onCancelProjectForm: () => AppMsg.TpCancelledProjectForm(),
                       onToggleArchiveProject: (projectId, archived) =>
-                        BareMsg.TpToggledArchiveProject({ projectId, archived }),
-                      onDeleteProject: (projectId) => BareMsg.TpDeletedProject({ projectId })
+                        AppMsg.TpToggledArchiveProject({ projectId, archived }),
+                      onDeleteProject: (projectId) => AppMsg.TpDeletedProject({ projectId })
                     })
                   : model.activeView === "voice"
-                    ? renderBareVoiceScreen(h, model.voice, {
-                        onConnect: () => BareMsg.VoiceConnectRequested(),
-                        onDisconnect: () => BareMsg.VoiceDisconnectRequested(),
-                        onToggleMute: () => BareMsg.VoiceToggledMute(),
-                        onInterrupt: () => BareMsg.VoiceInterrupted(),
+                    ? renderAppVoiceScreen(h, model.voice, {
+                        onConnect: () => AppMsg.VoiceConnectRequested(),
+                        onDisconnect: () => AppMsg.VoiceDisconnectRequested(),
+                        onToggleMute: () => AppMsg.VoiceToggledMute(),
+                        onInterrupt: () => AppMsg.VoiceInterrupted(),
                         onSelectVoice: (voiceName) =>
-                          BareMsg.VoicePresetSelected({ voiceName }),
+                          AppMsg.VoicePresetSelected({ voiceName }),
                         onSelectThinkingLevel: (thinkingLevel) =>
-                          BareMsg.VoiceThinkingLevelSelected({ thinkingLevel }),
+                          AppMsg.VoiceThinkingLevelSelected({ thinkingLevel }),
                         onChangePromptDraft: (value) =>
-                          BareMsg.VoicePromptDraftChanged({ value }),
-                        onSendPrompt: () => BareMsg.VoicePromptSent(),
-                        onQuickPrompt: (text) => BareMsg.VoiceQuickPromptSent({ text }),
-                        onToggleKeyPanel: () => BareMsg.VoiceKeyPanelToggled(),
+                          AppMsg.VoicePromptDraftChanged({ value }),
+                        onSendPrompt: () => AppMsg.VoicePromptSent(),
+                        onQuickPrompt: (text) => AppMsg.VoiceQuickPromptSent({ text }),
+                        onToggleKeyPanel: () => AppMsg.VoiceKeyPanelToggled(),
                         onChangeApiKeyDraft: (value) =>
-                          BareMsg.VoiceApiKeyDraftChanged({ value }),
-                        onSaveApiKey: () => BareMsg.VoiceApiKeySaveRequested(),
-                        onClearApiKey: () => BareMsg.VoiceApiKeyClearRequested(),
+                          AppMsg.VoiceApiKeyDraftChanged({ value }),
+                        onSaveApiKey: () => AppMsg.VoiceApiKeySaveRequested(),
+                        onClearApiKey: () => AppMsg.VoiceApiKeyClearRequested(),
                         onOpenActionTarget: ({ conversationId, projectId, view }) =>
-                          BareMsg.VoiceOpenTargetRequested({ view, projectId, conversationId }),
+                          AppMsg.VoiceOpenTargetRequested({ view, projectId, conversationId }),
                         onOpenSavedConversation: (conversationId) =>
-                          BareMsg.VoiceOpenTargetRequested({
+                          AppMsg.VoiceOpenTargetRequested({
                             view: "conversation",
                             projectId: null,
                             conversationId
@@ -516,7 +516,7 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                             ? "subagent"
                             : "closed"
                       return h.div
-                        .class("oa-bare-content-split")
+                        .class("oa-app-content-split")
                         .attrs({
                           "data-right-pane-mode": effectiveRightPaneMode,
                           "data-subagent-pane-open":
@@ -526,23 +526,23 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                         })
                         .children(
                           h.main
-                            .key("bare-shell")
-                            .class("oa-bare-shell")
+                            .key("app-shell")
+                            .class("oa-app-shell")
                             .attrs({ "data-has-messages": hasMessages ? "true" : "false" })
                             .children(
               isLoadingConv && !hasMessages
                 ? h.div
-                    .key("bare-conv-loading")
-                    .class("oa-bare-conv-loading")
-                    .attrs({ "data-testid": "bare-conv-loading" })
+                    .key("app-conv-loading")
+                    .class("oa-app-conv-loading")
+                    .attrs({ "data-testid": "app-conv-loading" })
                     .children(LoadingIndicator(h, { size: 16, label: "Loading chat" }))
                 : hasMessages
                   ? h.div
-                      .key("bare-thread")
-                      .class("oa-bare-thread")
-                      .attrs({ "data-testid": "bare-thread" })
+                      .key("app-thread")
+                      .class("oa-app-thread")
+                      .attrs({ "data-testid": "app-thread" })
                       .children(
-                        h.div.class("oa-bare-thread-inner").children(
+                        h.div.class("oa-app-thread-inner").children(
                           ...model.messages.map((msg) => {
                             if (msg.role === "user") {
                               const attachments = msg.attachments ?? []
@@ -553,10 +553,10 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                               const displayText = hideSyntheticCaption ? "" : msg.text
                               return h.div
                                 .key(msg.id)
-                                .class("oa-bare-msg")
-                                .attrs({ "data-role": "user", "data-testid": "bare-user-msg" })
+                                .class("oa-app-msg")
+                                .attrs({ "data-role": "user", "data-testid": "app-user-msg" })
                                 .children(
-                                  h.div.class("oa-bare-user-bubble").children(
+                                  h.div.class("oa-app-user-bubble").children(
                                     attachments.length > 0
                                       ? MessageAttachmentGallery(h, {
                                           key: `att-${msg.id}`,
@@ -564,7 +564,7 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                                         })
                                       : null,
                                     displayText.trim().length > 0
-                                      ? h.div.class("oa-bare-user-bubble-text").children(displayText)
+                                      ? h.div.class("oa-app-user-bubble-text").children(displayText)
                                       : null
                                   )
                                 )
@@ -589,13 +589,13 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
 
                             return h.div
                               .key(msg.id)
-                              .class("oa-bare-msg")
+                              .class("oa-app-msg")
                               .attrs({
                                 "data-role": "assistant",
-                                "data-testid": "bare-assistant-msg"
+                                "data-testid": "app-assistant-msg"
                               })
                               .children(
-                                h.div.class("oa-bare-assistant").children(
+                                h.div.class("oa-app-assistant").children(
                                   hasActivity
                                     ? ActivityGroup(h, {
                                         key: `act-${msg.id}`,
@@ -609,20 +609,20 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                                         },
                                         onEmit: {
                                           SelectedSubagent: ({ id }) =>
-                                            BareMsg.OpenedSubagent({ id }),
+                                            AppMsg.OpenedSubagent({ id }),
                                           StopSubagent: ({ id }) =>
-                                            BareMsg.RequestedStopSubagent({ id })
+                                            AppMsg.RequestedStopSubagent({ id })
                                         }
                                       })
                                     : null,
                                   hasReply
                                     ? h.div
                                         .key(`reply-${msg.id}`)
-                                        .attrs({ "data-testid": "bare-reply" })
+                                        .attrs({ "data-testid": "app-reply" })
                                         .children(
                                           MarkdownView(h, {
                                             content: msg.text,
-                                            className: "oa-bare-reply",
+                                            className: "oa-app-reply",
                                             streaming: msg.fadeActive
                                           })
                                         )
@@ -630,8 +630,8 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                                   msg.errorText.length > 0
                                     ? h.div
                                         .key(`err-${msg.id}`)
-                                        .class("oa-bare-error")
-                                        .attrs({ "data-testid": "bare-error" })
+                                        .class("oa-app-error")
+                                        .attrs({ "data-testid": "app-error" })
                                         .children(msg.errorText)
                                     : null,
                                   msg.streaming
@@ -639,15 +639,15 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                                         label: workingLabel
                                       })
                                     : (() => {
-                                        const metricsText = formatBareMessageMetricsText(msg)
-                                        const metricsTooltip = formatBareMessageMetricsTooltip(msg)
+                                        const metricsText = formatAppMessageMetricsText(msg)
+                                        const metricsTooltip = formatAppMessageMetricsTooltip(msg)
                                         const showFooter =
                                           hasReply || metricsText !== undefined
                                         if (!showFooter) return null
                                         return h.div
                                           .key(`footer-${msg.id}`)
-                                          .class("oa-bare-msg-footer")
-                                          .attrs({ "data-testid": "bare-msg-footer" })
+                                          .class("oa-app-msg-footer")
+                                          .attrs({ "data-testid": "app-msg-footer" })
                                           .children(
                                             hasReply
                                               ? MessageCopyAction(h, {
@@ -658,9 +658,9 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                                               : null,
                                             metricsText !== undefined
                                               ? h.span
-                                                  .class("oa-bare-msg-metrics")
+                                                  .class("oa-app-msg-metrics")
                                                   .attrs({
-                                                    "data-testid": "bare-msg-metrics",
+                                                    "data-testid": "app-msg-metrics",
                                                     ...(metricsTooltip !== undefined
                                                       ? { title: metricsTooltip }
                                                       : {})
@@ -677,8 +677,8 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                   : showLocalOnlyHomeWidget
                     ? renderLocalOnlyHomeWidget(h, model)
                     : null,
-              h.div.key("bare-composer").class("oa-bare-composer-wrap").children(
-                h.div.class("oa-bare-composer-col").children(
+              h.div.key("app-composer").class("oa-app-composer-wrap").children(
+                h.div.class("oa-app-composer-col").children(
                   renderBackgroundJobsLiveStrip(h, model),
                   renderSubagentsLiveStrip(h, model),
                   (() => {
@@ -687,36 +687,36 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                         model.availableModels.find((m) => m.id === model.selectedModel)?.name ??
                         model.selectedModel
                       return h.div
-                        .key("bare-local-cloud-auth-banner")
-                        .class("oa-bare-local-composer-banner")
+                        .key("app-local-cloud-auth-banner")
+                        .class("oa-app-local-composer-banner")
                         .attrs({
                           role: "status",
-                          "data-testid": "bare-local-cloud-auth-banner"
+                          "data-testid": "app-local-cloud-auth-banner"
                         })
                         .children(
-                          h.div.class("oa-bare-local-composer-banner-copy").children(
-                            h.div.class("oa-bare-local-composer-banner-title").children(
+                          h.div.class("oa-app-local-composer-banner-copy").children(
+                            h.div.class("oa-app-local-composer-banner-title").children(
                               Icon(h, { name: "lock", size: 13 }),
                               h.span(
                                 `Sign in to run ${selectedCloudName} on OpenAgents Cloud, or switch back to Inkling 2 Mini ($0 Local).`
                               )
                             )
                           ),
-                          h.div.class("oa-bare-local-composer-banner-actions").children(
+                          h.div.class("oa-app-local-composer-banner-actions").children(
                             Button(h, {
                               color: "primary",
                               variant: "solid",
                               size: "xs",
-                              attrs: { "data-testid": "bare-local-cloud-signin-btn" },
-                              onClick: BareMsg.RequestedSignInFromLocalOnly(),
+                              attrs: { "data-testid": "app-local-cloud-signin-btn" },
+                              onClick: AppMsg.RequestedSignInFromLocalOnly(),
                               children: "Sign in"
                             }),
                             Button(h, {
                               color: "secondary",
                               variant: "outline",
                               size: "xs",
-                              attrs: { "data-testid": "bare-local-cloud-switch-local-btn" },
-                              onClick: BareMsg.SettingsSelectedModel({
+                              attrs: { "data-testid": "app-local-cloud-switch-local-btn" },
+                              onClick: AppMsg.SettingsSelectedModel({
                                 model: "psionic/inkling-2-mini"
                               }),
                               children: "Use Inkling 2 Mini ($0)"
@@ -735,26 +735,26 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                             ? `Fireworks AI authentication failed${fw.error ? ` (${fw.error})` : ""}.`
                             : "Add your Fireworks AI API key in Settings to chat with DeepSeek V4.1 Flash Ultra-fast."
                         return h.div
-                          .key("bare-fireworks-setup-banner")
-                          .class("oa-bare-local-composer-banner")
+                          .key("app-fireworks-setup-banner")
+                          .class("oa-app-local-composer-banner")
                           .attrs({
                             role: "status",
-                            "data-testid": "bare-fireworks-setup-banner"
+                            "data-testid": "app-fireworks-setup-banner"
                           })
                           .children(
-                            h.div.class("oa-bare-local-composer-banner-copy").children(
-                              h.div.class("oa-bare-local-composer-banner-title").children(
+                            h.div.class("oa-app-local-composer-banner-copy").children(
+                              h.div.class("oa-app-local-composer-banner-title").children(
                                 Icon(h, { name: "sparkles", size: 13 }),
                                 h.span(titleText)
                               )
                             ),
-                            h.div.class("oa-bare-local-composer-banner-actions").children(
+                            h.div.class("oa-app-local-composer-banner-actions").children(
                               Button(h, {
                                 color: "primary",
                                 variant: "solid",
                                 size: "xs",
-                                attrs: { "data-testid": "bare-fireworks-configure-btn" },
-                                onClick: BareMsg.RequestedOpenFireworksSettings(),
+                                attrs: { "data-testid": "app-fireworks-configure-btn" },
+                                onClick: AppMsg.RequestedOpenFireworksSettings(),
                                 children: fw?.hasApiKey ? "Settings" : "Add API Key"
                               }),
                               fw?.hasApiKey
@@ -763,8 +763,8 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                                     variant: "outline",
                                     size: "xs",
                                     disabled: model.fireworksActionBusy,
-                                    attrs: { "data-testid": "bare-fireworks-retry-btn" },
-                                    onClick: BareMsg.FireworksClickedTest(),
+                                    attrs: { "data-testid": "app-fireworks-retry-btn" },
+                                    onClick: AppMsg.FireworksClickedTest(),
                                     children: model.fireworksActionBusy ? "Checking…" : "Retry"
                                   })
                                 : null
@@ -781,26 +781,26 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                             ? `Amazon Ergo 1.1T server unreachable at ${es.url}${es.error ? ` (${es.error})` : ""}.`
                             : "Configure your Psionic Ergo 1.1T server URL (e.g. http://127.0.0.1:8091/v1) to chat with Ergo 1.1T."
                         return h.div
-                          .key("bare-ergo-setup-banner")
-                          .class("oa-bare-local-composer-banner")
+                          .key("app-ergo-setup-banner")
+                          .class("oa-app-local-composer-banner")
                           .attrs({
                             role: "status",
-                            "data-testid": "bare-ergo-setup-banner"
+                            "data-testid": "app-ergo-setup-banner"
                           })
                           .children(
-                            h.div.class("oa-bare-local-composer-banner-copy").children(
-                              h.div.class("oa-bare-local-composer-banner-title").children(
+                            h.div.class("oa-app-local-composer-banner-copy").children(
+                              h.div.class("oa-app-local-composer-banner-title").children(
                                 Icon(h, { name: "globe", size: 13 }),
                                 h.span(titleText)
                               )
                             ),
-                            h.div.class("oa-bare-local-composer-banner-actions").children(
+                            h.div.class("oa-app-local-composer-banner-actions").children(
                               Button(h, {
                                 color: "primary",
                                 variant: "solid",
                                 size: "xs",
-                                attrs: { "data-testid": "bare-ergo-configure-btn" },
-                                onClick: BareMsg.RequestedOpenErgoSettings(),
+                                attrs: { "data-testid": "app-ergo-configure-btn" },
+                                onClick: AppMsg.RequestedOpenErgoSettings(),
                                 children: es?.configured ? "Settings" : "Configure Server"
                               }),
                               es?.configured
@@ -809,8 +809,8 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                                     variant: "outline",
                                     size: "xs",
                                     disabled: model.ergoActionBusy,
-                                    attrs: { "data-testid": "bare-ergo-retry-btn" },
-                                    onClick: BareMsg.ErgoClickedTest(),
+                                    attrs: { "data-testid": "app-ergo-retry-btn" },
+                                    onClick: AppMsg.ErgoClickedTest(),
                                     children: model.ergoActionBusy ? "Checking…" : "Retry"
                                   })
                                 : null
@@ -827,26 +827,26 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                             ? `SubQ Savant check failed (${sq.error ?? "unreachable"}).`
                             : "Add your SubQ API key in Settings to chat with SubQ Savant (4M context)."
                         return h.div
-                          .key("bare-subq-setup-banner")
-                          .class("oa-bare-local-composer-banner")
+                          .key("app-subq-setup-banner")
+                          .class("oa-app-local-composer-banner")
                           .attrs({
                             role: "status",
-                            "data-testid": "bare-subq-setup-banner"
+                            "data-testid": "app-subq-setup-banner"
                           })
                           .children(
-                            h.div.class("oa-bare-local-composer-banner-copy").children(
-                              h.div.class("oa-bare-local-composer-banner-title").children(
+                            h.div.class("oa-app-local-composer-banner-copy").children(
+                              h.div.class("oa-app-local-composer-banner-title").children(
                                 Icon(h, { name: "key", size: 13 }),
                                 h.span(titleText)
                               )
                             ),
-                            h.div.class("oa-bare-local-composer-banner-actions").children(
+                            h.div.class("oa-app-local-composer-banner-actions").children(
                               Button(h, {
                                 color: "primary",
                                 variant: "solid",
                                 size: "xs",
-                                attrs: { "data-testid": "bare-subq-configure-btn" },
-                                onClick: BareMsg.RequestedOpenSubqSettings(),
+                                attrs: { "data-testid": "app-subq-configure-btn" },
+                                onClick: AppMsg.RequestedOpenSubqSettings(),
                                 children: sq?.configured ? "Settings" : "Configure API Key"
                               }),
                               sq?.configured
@@ -855,8 +855,8 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                                     variant: "outline",
                                     size: "xs",
                                     disabled: model.subqActionBusy,
-                                    attrs: { "data-testid": "bare-subq-retry-btn" },
-                                    onClick: BareMsg.SubqClickedTest(),
+                                    attrs: { "data-testid": "app-subq-retry-btn" },
+                                    onClick: AppMsg.SubqClickedTest(),
                                     children: model.subqActionBusy ? "Checking…" : "Retry"
                                   })
                                 : null
@@ -869,11 +869,11 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                     const lm = model.localModel
                     if (lm.server.state === "starting") {
                       return h.div
-                        .key("bare-local-warmup")
-                        .class("oa-bare-local-warmup")
+                        .key("app-local-warmup")
+                        .class("oa-app-local-warmup")
                         .attrs({
                           role: "status",
-                          "data-testid": "bare-local-warmup-banner"
+                          "data-testid": "app-local-warmup-banner"
                         })
                         .children(
                           LoadingIndicator(h, { size: 12, label: "Loading Inkling 2 Mini" }),
@@ -908,43 +908,43 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                             ? `${dlLabel} paused at ${pct}% (${formatLocalBytes(dl.downloadedBytes)} / ${formatLocalBytes(dl.totalBytes)})`
                             : `Downloading ${dlLabel}… ${pct}% · ${formatLocalSpeed(dl.bytesPerSec)}${etaText ? ` · ${etaText} left` : ""}`
                       return h.div
-                        .key("bare-local-download-banner")
-                        .class("oa-bare-local-composer-banner")
+                        .key("app-local-download-banner")
+                        .class("oa-app-local-composer-banner")
                         .attrs({
                           role: "status",
-                          "data-testid": "bare-local-download-banner"
+                          "data-testid": "app-local-download-banner"
                         })
                         .children(
-                          h.div.class("oa-bare-local-composer-banner-copy").children(
-                            h.div.class("oa-bare-local-composer-banner-title").children(
+                          h.div.class("oa-app-local-composer-banner-copy").children(
+                            h.div.class("oa-app-local-composer-banner-title").children(
                               dl.phase === "paused"
                                 ? Icon(h, { name: "download", size: 13 })
                                 : LoadingIndicator(h, { size: 12, label: `Downloading ${dlLabel}` }),
                               h.span(detail)
                             ),
-                            h.div.class("oa-bare-local-progress-track").children(
+                            h.div.class("oa-app-local-progress-track").children(
                               h.div
-                                .class("oa-bare-local-progress-fill")
+                                .class("oa-app-local-progress-fill")
                                 .attrs({ style: `width: ${pct}%` })
                             )
                           ),
-                          h.div.class("oa-bare-local-composer-banner-actions").children(
+                          h.div.class("oa-app-local-composer-banner-actions").children(
                             dl.phase === "downloading"
                               ? isDsparkDl
                                 ? Button(h, {
                                     color: "secondary",
                                     variant: "outline",
                                     size: "xs",
-                                    attrs: { "data-testid": "bare-local-composer-cancel-btn" },
-                                    onClick: BareMsg.LocalModelClickedCancel(),
+                                    attrs: { "data-testid": "app-local-composer-cancel-btn" },
+                                    onClick: AppMsg.LocalModelClickedCancel(),
                                     children: "Cancel"
                                   })
                                 : Button(h, {
                                     color: "secondary",
                                     variant: "outline",
                                     size: "xs",
-                                    attrs: { "data-testid": "bare-local-composer-pause-btn" },
-                                    onClick: BareMsg.LocalModelClickedPause(),
+                                    attrs: { "data-testid": "app-local-composer-pause-btn" },
+                                    onClick: AppMsg.LocalModelClickedPause(),
                                     children: "Pause"
                                   })
                               : dl.phase === "paused"
@@ -952,8 +952,8 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                                     color: "primary",
                                     variant: "solid",
                                     size: "xs",
-                                    attrs: { "data-testid": "bare-local-composer-resume-btn" },
-                                    onClick: BareMsg.LocalModelClickedResume({
+                                    attrs: { "data-testid": "app-local-composer-resume-btn" },
+                                    onClick: AppMsg.LocalModelClickedResume({
                                       variantId: dl.variantId || activeVariant?.id
                                     }),
                                     children: "Resume"
@@ -963,8 +963,8 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                               color: "secondary",
                               variant: "ghost",
                               size: "xs",
-                              attrs: { "data-testid": "bare-local-composer-settings-btn" },
-                              onClick: BareMsg.RequestedOpenLocalModelsSettings(),
+                              attrs: { "data-testid": "app-local-composer-settings-btn" },
+                              onClick: AppMsg.RequestedOpenLocalModelsSettings(),
                               children: "Local Models"
                             })
                           )
@@ -974,15 +974,15 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                       if (showLocalOnlyHomeWidget) return null
                       const supported = lm.hardware.supported
                       return h.div
-                        .key("bare-local-download-banner")
-                        .class("oa-bare-local-composer-banner")
+                        .key("app-local-download-banner")
+                        .class("oa-app-local-composer-banner")
                         .attrs({
                           role: "status",
-                          "data-testid": "bare-local-download-banner"
+                          "data-testid": "app-local-download-banner"
                         })
                         .children(
-                          h.div.class("oa-bare-local-composer-banner-copy").children(
-                            h.div.class("oa-bare-local-composer-banner-title").children(
+                          h.div.class("oa-app-local-composer-banner-copy").children(
+                            h.div.class("oa-app-local-composer-banner-title").children(
                               Icon(h, { name: supported ? "download" : "warning", size: 13 }),
                               h.span(
                                 supported
@@ -991,15 +991,15 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                               )
                             )
                           ),
-                          h.div.class("oa-bare-local-composer-banner-actions").children(
+                          h.div.class("oa-app-local-composer-banner-actions").children(
                             supported
                               ? Button(h, {
                                   color: "primary",
                                   variant: "solid",
                                   size: "xs",
                                   disabled: model.localModelActionBusy,
-                                  attrs: { "data-testid": "bare-local-composer-download-btn" },
-                                  onClick: BareMsg.LocalModelClickedDownload({
+                                  attrs: { "data-testid": "app-local-composer-download-btn" },
+                                  onClick: AppMsg.LocalModelClickedDownload({
                                     variantId: activeVariant.id
                                   }),
                                   children: [
@@ -1012,8 +1012,8 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                               color: "secondary",
                               variant: "outline",
                               size: "xs",
-                              attrs: { "data-testid": "bare-local-composer-settings-btn" },
-                              onClick: BareMsg.RequestedOpenLocalModelsSettings(),
+                              attrs: { "data-testid": "app-local-composer-settings-btn" },
+                              onClick: AppMsg.RequestedOpenLocalModelsSettings(),
                               children: "Local Models"
                             })
                           )
@@ -1029,33 +1029,33 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                         : "Download Inkling 2 Mini above to start chatting locally"
                       : "Message OpenAgents"
                     const contextStrip = h.div
-                      .class("oa-bare-context-strip")
-                      .attrs({ "data-testid": "bare-context-strip" })
+                      .class("oa-app-context-strip")
+                      .attrs({ "data-testid": "app-context-strip" })
                       .children(
                         WorkingDirPicker(h, {
-                          key: "bare-cwd-picker",
+                          key: "app-cwd-picker",
                           props: {
                             cwd: model.cwd,
                             recentCwds: [...model.recentCwds],
                             disabled: isBusy,
-                            testId: "bare-cwd-trigger"
+                            testId: "app-cwd-trigger"
                           },
                           onEmit: {
-                            RequestedBrowse: () => BareMsg.RequestedPickCwd(),
-                            SelectedDirectory: ({ path }) => BareMsg.SelectedCwd({ path })
+                            RequestedBrowse: () => AppMsg.RequestedPickCwd(),
+                            SelectedDirectory: ({ path }) => AppMsg.SelectedCwd({ path })
                           }
                         }),
                         RichComposer === null
                           ? h.span
-                              .class("oa-bare-context-sep")
+                              .class("oa-app-context-sep")
                               .attrs({ "aria-hidden": "true" })
                           : null,
                         ModelPicker(h, {
-                          key: "bare-model-picker",
+                          key: "app-model-picker",
                           props: {
                             open: model.modelPickerOpen,
                             selectedModel: model.selectedModel,
-                            models: buildBareModelPickerOptions(model),
+                            models: buildAppModelPickerOptions(model),
                             favoriteModels: [...model.favoriteModels],
                             recentModels: [...model.recentModels],
                             disabled: isBusy,
@@ -1068,27 +1068,27 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                               isElectronLocalModelHost() &&
                               model.localModel !== null &&
                               model.localModel.hardware.supported,
-                            testId: "bare-model-trigger"
+                            testId: "app-model-trigger"
                           },
                           onEmit: {
-                            RequestedOpen: () => BareMsg.OpenedModelPicker(),
-                            RequestedClose: () => BareMsg.ClosedModelPicker(),
+                            RequestedOpen: () => AppMsg.OpenedModelPicker(),
+                            RequestedClose: () => AppMsg.ClosedModelPicker(),
                             SelectedModel: ({ modelId }) =>
-                              BareMsg.SettingsSelectedModel({ model: modelId }),
+                              AppMsg.SettingsSelectedModel({ model: modelId }),
                             ToggledFavorite: ({ modelId }) =>
-                              BareMsg.ToggledFavoriteModel({ modelId }),
+                              AppMsg.ToggledFavoriteModel({ modelId }),
                             RequestedManage: () =>
                               isElectronLocalModelHost()
-                                ? BareMsg.RequestedOpenLocalModelsSettings()
-                                : BareMsg.RequestedOpenSettings(),
+                                ? AppMsg.RequestedOpenLocalModelsSettings()
+                                : AppMsg.RequestedOpenSettings(),
                             RequestedDownloadLocal: () =>
-                              BareMsg.ModelPickerRequestedDownloadLocal()
+                              AppMsg.ModelPickerRequestedDownloadLocal()
                           }
                         })
                       )
 
                     if (RichComposer !== null) {
-                      const oaModels: Array<OAModelOption> = buildBareModelPickerOptions(model).map(
+                      const oaModels: Array<OAModelOption> = buildAppModelPickerOptions(model).map(
                         (opt) => {
                           const badge = opt.statusBadge ?? opt.costBadge
                           return {
@@ -1136,14 +1136,14 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                                 : ("listening" as const)
                             : ("off" as const)
 
-                      return h.div.class("oa-bare-form").children(
+                      return h.div.class("oa-app-form").children(
                         model.attachmentError !== null
                           ? h.div
-                              .key("bare-att-error")
-                              .class("oa-bare-att-error")
+                              .key("app-att-error")
+                              .class("oa-app-att-error")
                               .attrs({
                                 role: "alert",
-                                "data-testid": "bare-attachment-error"
+                                "data-testid": "app-attachment-error"
                               })
                               .children(
                                 h.span(model.attachmentError),
@@ -1152,8 +1152,8 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                                       color: "primary",
                                       variant: "ghost",
                                       size: "2xs",
-                                      attrs: { "data-testid": "bare-open-delegate-settings-btn" },
-                                      onClick: BareMsg.RequestedOpenClaudeDelegateSettings(),
+                                      attrs: { "data-testid": "app-open-delegate-settings-btn" },
+                                      onClick: AppMsg.RequestedOpenClaudeDelegateSettings(),
                                       children: "Open Settings"
                                     })
                                   : null,
@@ -1163,7 +1163,7 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                                   size: "2xs",
                                   uniform: true,
                                   attrs: { "aria-label": "Dismiss attachment error" },
-                                  onClick: BareMsg.DismissedAttachmentError(),
+                                  onClick: AppMsg.DismissedAttachmentError(),
                                   children: Icon(h, { name: "x", size: 12 })
                                 })
                               )
@@ -1187,12 +1187,12 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                               model.loadingConversationId.length > 0,
                             autoFocus: true,
                             ariaLabel: "Message",
-                            textareaTestId: "bare-input",
+                            textareaTestId: "app-input",
                             sendAriaLabel: "Submit",
                             stopAriaLabel: "Stop",
-                            sendTestId: "bare-submit",
-                            stopTestId: "bare-stop",
-                            testId: "bare-composer-bar",
+                            sendTestId: "app-submit",
+                            stopTestId: "app-stop",
+                            testId: "app-composer-bar",
                             allowMultiModel: false,
                             promptHistory,
                             mentionThreads,
@@ -1204,7 +1204,7 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                           },
                           onEmit: {
                             Submitted: ({ prompt, attachments, fileAttachments, chips, model: selected }) =>
-                              BareMsg.SubmittedRichComposer({
+                              AppMsg.SubmittedRichComposer({
                                 prompt,
                                 attachments: [...attachments],
                                 ...(fileAttachments !== undefined
@@ -1214,7 +1214,7 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                                 model: selected
                               }),
                             SubmittedMultiModel: ({ prompt, attachments, fileAttachments, chips }) =>
-                              BareMsg.SubmittedRichComposer({
+                              AppMsg.SubmittedRichComposer({
                                 prompt,
                                 attachments: [...attachments],
                                 ...(fileAttachments !== undefined
@@ -1223,10 +1223,10 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                                 ...(chips !== undefined ? { chips: [...chips] } : {})
                               }),
                             RequestedTargetHandoff: () => undefined,
-                            ChangedDraft: ({ prompt }) => BareMsg.DraftChanged({ value: prompt }),
-                            Stopped: () => BareMsg.Interrupt(),
+                            ChangedDraft: ({ prompt }) => AppMsg.DraftChanged({ value: prompt }),
+                            Stopped: () => AppMsg.Interrupt(),
                             ChangedModel: ({ model: nextModel }) =>
-                              BareMsg.SettingsSelectedModel({ model: nextModel }),
+                              AppMsg.SettingsSelectedModel({ model: nextModel }),
                             ChangedEffort: () => undefined,
                             ChangedRuntimeMode: () => undefined,
                             ChangedDispatchMode: () => undefined,
@@ -1234,10 +1234,10 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                             RequestedRemoveQueued: () => undefined,
                             SavedQueuedEdit: () => undefined,
                             ExecutedSlashCommand: ({ command, args }) => {
-                              if (command === "model") return BareMsg.OpenedModelPicker()
-                              if (command === "clear") return BareMsg.StartedNewConversation()
+                              if (command === "model") return AppMsg.OpenedModelPicker()
+                              if (command === "clear") return AppMsg.StartedNewConversation()
                               if (command === "plan" && args.trim().length > 0) {
-                                return BareMsg.SubmittedRichComposer({
+                                return AppMsg.SubmittedRichComposer({
                                   prompt: `/plan ${args.trim()}`,
                                   attachments: []
                                 })
@@ -1247,12 +1247,12 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                             UpdatedStashEntries: () => undefined,
                             RequestedOpenEnvironments: () =>
                               isLocalOnly
-                                ? BareMsg.RequestedPickCwd()
-                                : BareMsg.EnvOpenedEnvironments(),
+                                ? AppMsg.RequestedPickCwd()
+                                : AppMsg.EnvOpenedEnvironments(),
                             RequestedIngestUrl: () => undefined,
-                            ToggledDictation: () => BareMsg.ToggledVoiceView(),
-                            ToggledLiveVoice: () => BareMsg.ToggledVoiceView(),
-                            StoppedVoice: () => BareMsg.ToggledVoiceView()
+                            ToggledDictation: () => AppMsg.ToggledVoiceView(),
+                            ToggledLiveVoice: () => AppMsg.ToggledVoiceView(),
+                            StoppedVoice: () => AppMsg.ToggledVoiceView()
                           }
                         }),
                         contextStrip
@@ -1260,8 +1260,8 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                     }
 
                     return h.form
-                      .class("oa-bare-form")
-                      .on("submit", () => (isBusy ? BareMsg.Interrupt() : BareMsg.Submit()), {
+                      .class("oa-app-form")
+                      .on("submit", () => (isBusy ? AppMsg.Interrupt() : AppMsg.Submit()), {
                         preventDefault: true
                       })
                       .children(
@@ -1283,13 +1283,13 @@ export const renderBareAppView = (h: Html.H<BareMsg>, model: BareModel) => {
                             : "Attach image",
                           isBusy,
                           canSubmit,
-                          onDraftChanged: (value): BareMsg => BareMsg.DraftChanged({ value }),
-                          onSubmit: BareMsg.Submit() as BareMsg,
-                          onInterrupt: BareMsg.Interrupt() as BareMsg,
-                          onAddedImageFiles: (files): BareMsg | undefined =>
-                            files.length > 0 ? BareMsg.AddedImageFiles({ files }) : undefined,
-                          onRemovedAttachment: (id): BareMsg => BareMsg.RemovedAttachment({ id }),
-                          onDismissedAttachmentError: BareMsg.DismissedAttachmentError() as BareMsg
+                          onDraftChanged: (value): AppMsg => AppMsg.DraftChanged({ value }),
+                          onSubmit: AppMsg.Submit() as AppMsg,
+                          onInterrupt: AppMsg.Interrupt() as AppMsg,
+                          onAddedImageFiles: (files): AppMsg | undefined =>
+                            files.length > 0 ? AppMsg.AddedImageFiles({ files }) : undefined,
+                          onRemovedAttachment: (id): AppMsg => AppMsg.RemovedAttachment({ id }),
+                          onDismissedAttachmentError: AppMsg.DismissedAttachmentError() as AppMsg
                         }),
                         contextStrip
                       )

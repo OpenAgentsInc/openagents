@@ -6,27 +6,27 @@ import { Effect, Layer } from "effect"
 import { TestClock } from "effect/testing"
 import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
 import {
-  ApplyBareUpdate,
-  BareMsg,
-  CheckBareUpdate,
-  dispatchBareWorkerEvent,
-  HydrateBareConvex,
-  InterruptBareTurn,
-  LoadBareConversation,
+  ApplyAppUpdate,
+  AppMsg,
+  CheckAppUpdate,
+  dispatchAppWorkerEvent,
+  HydrateAppConvex,
+  InterruptAppTurn,
+  LoadAppConversation,
   OpenAgentsApp,
-  PickBareCwd,
-  ProcessBareImages,
-  resetBareNativeBridgeForTests,
-  SaveBareAssistantTurn,
-  SaveBareUserMessage,
-  ScheduleBareFadeSettle,
-  ScheduleBareStreamFlush,
-  SetBareConversation,
-  SetBareCwd,
-  StartBareMagicAuth,
-  StartBareOAuth,
-  SubmitBarePrompt,
-  VerifyBareMagicAuth
+  PickAppCwd,
+  ProcessAppImages,
+  resetAppNativeBridgeForTests,
+  SaveAppAssistantTurn,
+  SaveAppUserMessage,
+  ScheduleAppFadeSettle,
+  ScheduleAppStreamFlush,
+  SetAppConversation,
+  SetAppCwd,
+  StartAppMagicAuth,
+  StartAppOAuth,
+  SubmitAppPrompt,
+  VerifyAppMagicAuth
 } from "../client/OpenAgentsApp.ts"
 import { registerDesktopComposer } from "../client/app/composerHost.ts"
 
@@ -36,12 +36,12 @@ const makeDesktopAppTestLayer = (
 ) =>
   Layer.mergeAll(
     TestHost.layer(),
-    StartBareMagicAuth.toLayer(() => Effect.succeed(BareMsg.LoginMagicStartSettled({ result: { ok: true } }))),
-    VerifyBareMagicAuth.toLayer(() => Effect.succeed(BareMsg.LoginAuthSettled({ result: { ok: true } }))),
-    StartBareOAuth.toLayer(() => Effect.succeed(BareMsg.LoginAuthSettled({ result: { ok: true } }))),
-    HydrateBareConvex.toLayer(({ accountId }) =>
+    StartAppMagicAuth.toLayer(() => Effect.succeed(AppMsg.LoginMagicStartSettled({ result: { ok: true } }))),
+    VerifyAppMagicAuth.toLayer(() => Effect.succeed(AppMsg.LoginAuthSettled({ result: { ok: true } }))),
+    StartAppOAuth.toLayer(() => Effect.succeed(AppMsg.LoginAuthSettled({ result: { ok: true } }))),
+    HydrateAppConvex.toLayer(({ accountId }) =>
       Effect.succeed(
-        BareMsg.ConvexHydrated({
+        AppMsg.ConvexHydrated({
           result: {
             accountId,
             conversationId: "",
@@ -51,9 +51,9 @@ const makeDesktopAppTestLayer = (
         })
       )
     ),
-    LoadBareConversation.toLayer(({ accountId, conversationId, gen }) =>
+    LoadAppConversation.toLayer(({ accountId, conversationId, gen }) =>
       Effect.succeed(
-        BareMsg.ConversationLoaded({
+        AppMsg.ConversationLoaded({
           result: {
             accountId,
             conversationId,
@@ -64,30 +64,30 @@ const makeDesktopAppTestLayer = (
         })
       )
     ),
-    SetBareConversation.toLayer(() => Effect.void),
-    SaveBareUserMessage.toLayer(() => Effect.void),
-    SaveBareAssistantTurn.toLayer(() => Effect.void),
-    SubmitBarePrompt.toLayer(({ conversationId, text }) =>
+    SetAppConversation.toLayer(() => Effect.void),
+    SaveAppUserMessage.toLayer(() => Effect.void),
+    SaveAppAssistantTurn.toLayer(() => Effect.void),
+    SubmitAppPrompt.toLayer(({ conversationId, text }) =>
       Effect.sync(() => {
         submitted.push(text.trim())
-        return BareMsg.SubmitAck({
+        return AppMsg.SubmitAck({
           accepted: text.trim().length > 0,
           ...(conversationId ? { conversationId } : {})
         })
       })
     ),
-    InterruptBareTurn.toLayer(({ conversationId }) =>
+    InterruptAppTurn.toLayer(({ conversationId }) =>
       Effect.sync(() => {
         interrupted.push(conversationId ?? "")
       })
     ),
-    PickBareCwd.toLayer(() => Effect.void),
-    ProcessBareImages.layer,
-    SetBareCwd.toLayer(() => Effect.void),
-    CheckBareUpdate.toLayer(() => Effect.void),
-    ApplyBareUpdate.toLayer(() => Effect.void),
-    ScheduleBareStreamFlush.layer,
-    ScheduleBareFadeSettle.layer
+    PickAppCwd.toLayer(() => Effect.void),
+    ProcessAppImages.layer,
+    SetAppCwd.toLayer(() => Effect.void),
+    CheckAppUpdate.toLayer(() => Effect.void),
+    ApplyAppUpdate.toLayer(() => Effect.void),
+    ScheduleAppStreamFlush.layer,
+    ScheduleAppFadeSettle.layer
   )
 
 describe("OpenAgents Desktop App — Claude Desktop OAComposer integration (HtmlPlay)", () => {
@@ -95,7 +95,7 @@ describe("OpenAgents Desktop App — Claude Desktop OAComposer integration (Html
     "renders OAComposer with ProseMirror shell, submits prompts, handles Stop, and opens /model picker",
     () =>
       Effect.gen(function* () {
-        resetBareNativeBridgeForTests()
+        resetAppNativeBridgeForTests()
         registerDesktopComposer(OAComposer)
         try {
           const submitted: Array<string> = []
@@ -104,7 +104,7 @@ describe("OpenAgents Desktop App — Claude Desktop OAComposer integration (Html
             Effect.provide(makeDesktopAppTestLayer(submitted, interrupted))
           )
 
-          dispatchBareWorkerEvent({
+          dispatchAppWorkerEvent({
             kind: "auth",
             state: "signed_in",
             accountId: "wos_user_desktop_composer",
@@ -114,48 +114,48 @@ describe("OpenAgents Desktop App — Claude Desktop OAComposer integration (Html
           yield* TestClock.adjust("20 millis")
 
           // Verify OAComposer shell & Claude Desktop ProseMirror controls mounted cleanly
-          yield* play.expect(Locator.testId("bare-composer-bar")).toExist()
+          yield* play.expect(Locator.testId("app-composer-bar")).toExist()
           yield* play
-            .expect(Locator.testId("bare-composer-bar"))
+            .expect(Locator.testId("app-composer-bar"))
             .toHaveAttribute("data-composer-engine", "prosemirror")
           yield* play.expect(Locator.testId("oa-attach-image-btn")).toExist()
           yield* play.expect(Locator.testId("oa-model-picker-trigger")).toExist()
-          yield* play.expect(Locator.testId("bare-cwd-trigger")).toExist()
+          yield* play.expect(Locator.testId("app-cwd-trigger")).toExist()
           // No duplicate legacy ModelPicker trigger rendered underneath OAComposer (#14330)
-          yield* play.expect(Locator.testId("bare-model-trigger")).toBeAbsent()
-          yield* play.expect(Locator.testId("bare-input")).toExist()
+          yield* play.expect(Locator.testId("app-model-trigger")).toBeAbsent()
+          yield* play.expect(Locator.testId("app-input")).toExist()
           yield* play
-            .expect(Locator.testId("bare-input"))
+            .expect(Locator.testId("app-input"))
             .toHaveAttribute("data-oa-editor", "prosemirror")
-          yield* play.expect(Locator.testId("bare-submit")).toExist()
+          yield* play.expect(Locator.testId("app-submit")).toExist()
 
-          // Submit a real prompt through OAComposer -> SubmitBarePrompt
-          yield* play.type(Locator.testId("bare-input"), "Summarize open issues")
+          // Submit a real prompt through OAComposer -> SubmitAppPrompt
+          yield* play.type(Locator.testId("app-input"), "Summarize open issues")
           yield* TestClock.adjust("10 millis")
-          yield* play.click(Locator.testId("bare-submit"))
+          yield* play.click(Locator.testId("app-submit"))
           yield* TestClock.adjust("20 millis")
 
           assert.deepStrictEqual(submitted, ["Summarize open issues"])
-          yield* play.expect(Locator.testId("bare-stop")).toExist()
+          yield* play.expect(Locator.testId("app-stop")).toExist()
 
           // Clicking Stop interrupts the live turn cleanly
-          yield* play.click(Locator.testId("bare-stop"))
+          yield* play.click(Locator.testId("app-stop"))
           yield* TestClock.adjust("20 millis")
           assert.strictEqual(interrupted.length, 1)
 
-          dispatchBareWorkerEvent({ kind: "ended", ending: "interrupted", text: "" })
+          dispatchAppWorkerEvent({ kind: "ended", ending: "interrupted", text: "" })
           yield* TestClock.adjust("20 millis")
-          yield* play.expect(Locator.testId("bare-submit")).toExist()
+          yield* play.expect(Locator.testId("app-submit")).toExist()
 
           // Slash command /model opens ModelPicker cleanly
-          yield* play.type(Locator.testId("bare-input"), "/model")
+          yield* play.type(Locator.testId("app-input"), "/model")
           yield* TestClock.adjust("10 millis")
-          yield* play.click(Locator.testId("bare-submit"))
+          yield* play.click(Locator.testId("app-submit"))
           yield* TestClock.adjust("20 millis")
-          yield* play.expect(Locator.testId("bare-model-picker-dialog")).toExist()
+          yield* play.expect(Locator.testId("app-model-picker-dialog")).toExist()
 
           // Completed background jobs auto-hide from idle chat & New chat clears running jobs (#14330)
-          dispatchBareWorkerEvent({
+          dispatchAppWorkerEvent({
             kind: "job_update",
             job: {
               id: "sh_done_1",
@@ -179,10 +179,10 @@ describe("OpenAgents Desktop App — Claude Desktop OAComposer integration (Html
             }
           })
           yield* TestClock.adjust("20 millis")
-          yield* play.expect(Locator.testId("bare-jobs-strip")).toBeAbsent()
-          yield* play.expect(Locator.testId("bare-header-jobs-btn")).toBeAbsent()
+          yield* play.expect(Locator.testId("app-jobs-strip")).toBeAbsent()
+          yield* play.expect(Locator.testId("app-header-jobs-btn")).toBeAbsent()
 
-          dispatchBareWorkerEvent({
+          dispatchAppWorkerEvent({
             kind: "job_update",
             job: {
               id: "sh_running_1",
@@ -206,13 +206,13 @@ describe("OpenAgents Desktop App — Claude Desktop OAComposer integration (Html
             }
           })
           yield* TestClock.adjust("20 millis")
-          yield* play.expect(Locator.testId("bare-jobs-strip")).toExist()
-          yield* play.expect(Locator.testId("bare-header-jobs-btn")).toHaveText("1 job running")
+          yield* play.expect(Locator.testId("app-jobs-strip")).toExist()
+          yield* play.expect(Locator.testId("app-header-jobs-btn")).toHaveText("1 job running")
 
-          yield* play.click(Locator.testId("bare-new-chat"))
+          yield* play.click(Locator.testId("app-new-chat"))
           yield* TestClock.adjust("20 millis")
-          yield* play.expect(Locator.testId("bare-jobs-strip")).toBeAbsent()
-          yield* play.expect(Locator.testId("bare-header-jobs-btn")).toBeAbsent()
+          yield* play.expect(Locator.testId("app-jobs-strip")).toBeAbsent()
+          yield* play.expect(Locator.testId("app-header-jobs-btn")).toBeAbsent()
         } finally {
           registerDesktopComposer(null)
         }
@@ -223,7 +223,7 @@ describe("OpenAgents Desktop App — Claude Desktop OAComposer integration (Html
     "clears stale Inkling warnings on Ergo E32 Maya-S selection and never attributes Ergo local image errors to Inkling 2 Mini",
     () =>
       Effect.gen(function* () {
-        resetBareNativeBridgeForTests()
+        resetAppNativeBridgeForTests()
         registerDesktopComposer(OAComposer)
         const win = window as unknown as Record<string, unknown>
         const prevIdeBridge = win["__oaIdeBridge"]
@@ -268,7 +268,7 @@ describe("OpenAgents Desktop App — Claude Desktop OAComposer integration (Html
           yield* Effect.gen(function* () {
             const play = yield* HtmlPlay.make(OpenAgentsApp, {})
 
-            dispatchBareWorkerEvent({
+            dispatchAppWorkerEvent({
               kind: "auth",
               state: "signed_in",
               accountId: "wos_user_ergo_local",
@@ -291,7 +291,7 @@ describe("OpenAgents Desktop App — Claude Desktop OAComposer integration (Html
             window.dispatchEvent(pasteEvt1 as unknown as Event)
             yield* TestHost.settle
             yield* play
-              .expect(Locator.testId("bare-attachment-error"))
+              .expect(Locator.testId("app-attachment-error"))
               .toHaveText("Inkling 2 Mini is text-only. Switch to Gemini 4 Neon to attach images.")
 
             // Switch to Ergo E32 Maya-S via the OAComposer model picker -> stale Inkling warning MUST clear
@@ -299,8 +299,8 @@ describe("OpenAgents Desktop App — Claude Desktop OAComposer integration (Html
             yield* TestHost.settle
             yield* play.click(Locator.testId("oa-model-option-3"))
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("bare-attachment-error")).toBeAbsent()
-            yield* play.expect(Locator.testId("bare-sidebar-credits-amount")).toHaveText("$0.00 (Ergo)")
+            yield* play.expect(Locator.testId("app-attachment-error")).toBeAbsent()
+            yield* play.expect(Locator.testId("app-sidebar-credits-amount")).toHaveText("$0.00 (Ergo)")
 
             // Dropping a non-image text file onto window while Ergo E32 Maya-S is active must NOT trigger image error
             const txtFile = new File(["notes"], "notes.txt", { type: "text/plain" })
@@ -308,7 +308,7 @@ describe("OpenAgents Desktop App — Claude Desktop OAComposer integration (Html
             dropEvt["dataTransfer"] = { types: ["Files"], files: [txtFile] }
             window.dispatchEvent(dropEvt as unknown as Event)
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("bare-attachment-error")).toBeAbsent()
+            yield* play.expect(Locator.testId("app-attachment-error")).toBeAbsent()
 
             // Pasting an image while Ergo E32 Maya-S is active names Ergo E32 Maya-S (never Inkling 2 Mini)
             const pasteEvt2 = new Event("paste", { bubbles: true, cancelable: true }) as unknown as Record<string, unknown>
@@ -319,7 +319,7 @@ describe("OpenAgents Desktop App — Claude Desktop OAComposer integration (Html
             window.dispatchEvent(pasteEvt2 as unknown as Event)
             yield* TestHost.settle
             yield* play
-              .expect(Locator.testId("bare-attachment-error"))
+              .expect(Locator.testId("app-attachment-error"))
               .toHaveText("Ergo E32 Maya-S is text-only. Switch to Gemini 4 Neon to attach images.")
           }).pipe(Effect.provide(makeDesktopAppTestLayer(submitted, interrupted)))
         } finally {

@@ -1,5 +1,5 @@
 // Firm reason: 6 (Electron main auth & local_only mode coordinator unifying cloud verification, offline fallback, session-lost recovery, and logout #14325 #14332).
-import type { BareAuthManager, BareAuthSession } from "./auth.ts"
+import type { DesktopAuthManager, DesktopAuthSession } from "./auth.ts"
 import type { DesktopRuntime } from "./desktopRuntime.ts"
 import {
   ERGO_LOCAL_MODEL_OPTION_ID,
@@ -19,20 +19,20 @@ export interface AuthModeCoordinatorDeps {
   readonly ensureRuntime: () => DesktopRuntime
   readonly getRuntime?: (() => DesktopRuntime | null) | undefined
   readonly windowBus: DesktopWindowBus
-  readonly authManager?: Pick<BareAuthManager, "onSessionChange"> | undefined
+  readonly authManager?: Pick<DesktopAuthManager, "onSessionChange"> | undefined
   readonly nowMs?: (() => number) | undefined
   readonly focusReverifyIntervalMs?: number | undefined
 }
 
 export interface AuthModeCoordinator {
   readonly pushAuthLocalOnlyToWeb: () => void
-  readonly pushAuthStateToWeb: (session: BareAuthSession | null) => void
+  readonly pushAuthStateToWeb: (session: DesktopAuthSession | null) => void
   readonly ensureLocalFallbackModelSelected: (opts?: {
     readonly persistLocalOnlyFlag?: boolean
     readonly ergoLocalInstalled?: boolean
   }) => DesktopPrefs
   readonly activateVerifiedSession: (
-    session: BareAuthSession,
+    session: DesktopAuthSession,
     opts?: { readonly hydrateJobs?: boolean }
   ) => void
   readonly enterLocalOnlyMode: () => DesktopPrefs
@@ -70,7 +70,7 @@ export function createAuthModeCoordinator(
     })
   }
 
-  const pushAuthStateToWeb = (session: BareAuthSession | null): void => {
+  const pushAuthStateToWeb = (session: DesktopAuthSession | null): void => {
     if (session) {
       windowBus.pushEventToWeb({
         kind: "auth",
@@ -145,7 +145,7 @@ export function createAuthModeCoordinator(
   }
 
   const activateVerifiedSession = (
-    session: BareAuthSession,
+    session: DesktopAuthSession,
     opts?: { readonly hydrateJobs?: boolean }
   ): void => {
     const rt = deps.ensureRuntime()

@@ -20,9 +20,9 @@ import {
   ItemTitle
 } from "@openagentsinc/ui/ai"
 
-export const BARE_PERSONAL_TEAM_VALUE = "__personal__"
+export const APP_PERSONAL_TEAM_VALUE = "__personal__"
 
-export const BareTeamItem = Schema.Struct({
+export const AppTeamItem = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
   slug: Schema.String,
@@ -34,9 +34,9 @@ export const BareTeamItem = Schema.Struct({
   projectCount: Schema.Number,
   updatedAtMs: Schema.Number
 })
-export type BareTeamItem = typeof BareTeamItem.Type
+export type AppTeamItem = typeof AppTeamItem.Type
 
-export const BareTeamMemberItem = Schema.Struct({
+export const AppTeamMemberItem = Schema.Struct({
   teamId: Schema.String,
   accountId: Schema.String,
   role: Schema.String,
@@ -44,9 +44,9 @@ export const BareTeamMemberItem = Schema.Struct({
   displayName: Schema.NullOr(Schema.String),
   joinedAtMs: Schema.Number
 })
-export type BareTeamMemberItem = typeof BareTeamMemberItem.Type
+export type AppTeamMemberItem = typeof AppTeamMemberItem.Type
 
-export const BareTeamInvitationItem = Schema.Struct({
+export const AppTeamInvitationItem = Schema.Struct({
   id: Schema.String,
   teamId: Schema.String,
   teamName: Schema.String,
@@ -55,16 +55,16 @@ export const BareTeamInvitationItem = Schema.Struct({
   status: Schema.String,
   createdAtMs: Schema.Number
 })
-export type BareTeamInvitationItem = typeof BareTeamInvitationItem.Type
+export type AppTeamInvitationItem = typeof AppTeamInvitationItem.Type
 
-export const BareTeamDetails = Schema.Struct({
+export const AppTeamDetails = Schema.Struct({
   teamId: Schema.String,
-  members: Schema.Array(BareTeamMemberItem),
-  invitations: Schema.Array(BareTeamInvitationItem)
+  members: Schema.Array(AppTeamMemberItem),
+  invitations: Schema.Array(AppTeamInvitationItem)
 })
-export type BareTeamDetails = typeof BareTeamDetails.Type
+export type AppTeamDetails = typeof AppTeamDetails.Type
 
-export const BareProjectItem = Schema.Struct({
+export const AppProjectItem = Schema.Struct({
   id: Schema.String,
   teamId: Schema.NullOr(Schema.String),
   name: Schema.String,
@@ -78,9 +78,9 @@ export const BareProjectItem = Schema.Struct({
   coordinatorConversationId: Schema.NullOr(Schema.String),
   updatedAtMs: Schema.Number
 })
-export type BareProjectItem = typeof BareProjectItem.Type
+export type AppProjectItem = typeof AppProjectItem.Type
 
-export const BareProjectThreadItem = Schema.Struct({
+export const AppProjectThreadItem = Schema.Struct({
   conversationId: Schema.String,
   title: Schema.String,
   status: Schema.String,
@@ -90,20 +90,20 @@ export const BareProjectThreadItem = Schema.Struct({
   pendingQuestion: Schema.String,
   updatedAtMs: Schema.Number
 })
-export type BareProjectThreadItem = typeof BareProjectThreadItem.Type
+export type AppProjectThreadItem = typeof AppProjectThreadItem.Type
 
-export const BareProjectWorkspaceData = Schema.Struct({
-  project: BareProjectItem,
+export const AppProjectWorkspaceData = Schema.Struct({
+  project: AppProjectItem,
   coordinatorConversationId: Schema.String,
-  threads: Schema.Array(BareProjectThreadItem),
+  threads: Schema.Array(AppProjectThreadItem),
   totalThreads: Schema.Number,
   workingThreads: Schema.Number,
   waitingThreads: Schema.Number,
   reviewThreads: Schema.Number
 })
-export type BareProjectWorkspaceData = typeof BareProjectWorkspaceData.Type
+export type AppProjectWorkspaceData = typeof AppProjectWorkspaceData.Type
 
-export const BareWorkspaceView = Schema.Literals([
+export const AppWorkspaceView = Schema.Literals([
   "chat",
   "settings", "environments",
   "teams",
@@ -111,9 +111,9 @@ export const BareWorkspaceView = Schema.Literals([
   "project",
   "voice"
 ])
-export type BareWorkspaceView = typeof BareWorkspaceView.Type
+export type AppWorkspaceView = typeof AppWorkspaceView.Type
 
-export const BareTeamsProjectsState = Schema.Struct({
+export const AppTeamsProjectsState = Schema.Struct({
   loaded: Schema.Boolean,
   loading: Schema.Boolean,
   busy: Schema.Boolean,
@@ -121,16 +121,16 @@ export const BareTeamsProjectsState = Schema.Struct({
   notice: Schema.NullOr(Schema.String),
   activeTeamId: Schema.NullOr(Schema.String),
   activeProjectId: Schema.NullOr(Schema.String),
-  teams: Schema.Array(BareTeamItem),
-  pendingInvitations: Schema.Array(BareTeamInvitationItem),
-  projects: Schema.Array(BareProjectItem),
+  teams: Schema.Array(AppTeamItem),
+  pendingInvitations: Schema.Array(AppTeamInvitationItem),
+  projects: Schema.Array(AppProjectItem),
   cachedRepos: Schema.Array(Schema.String),
   projectsCollapsed: Schema.Boolean,
 
   // Teams view state
   teamsTab: Schema.Literals(["teams", "members", "invitations"]),
   inspectedTeamId: Schema.NullOr(Schema.String),
-  teamDetails: Schema.NullOr(BareTeamDetails),
+  teamDetails: Schema.NullOr(AppTeamDetails),
   teamFormMode: Schema.Literals(["none", "create", "edit"]),
   teamEditingId: Schema.NullOr(Schema.String),
   teamDraftName: Schema.String,
@@ -156,15 +156,15 @@ export const BareTeamsProjectsState = Schema.Struct({
   // Project workspace view state
   workspaceTab: Schema.Literals(["coordinator", "threads", "settings"]),
   workspaceLoading: Schema.Boolean,
-  workspace: Schema.NullOr(BareProjectWorkspaceData),
+  workspace: Schema.NullOr(AppProjectWorkspaceData),
   coordinatorDraft: Schema.String,
   coordinatorReply: Schema.NullOr(Schema.String),
   threadDraftTitle: Schema.String,
   threadDraftPrompt: Schema.String
 })
-export type BareTeamsProjectsState = typeof BareTeamsProjectsState.Type
+export type AppTeamsProjectsState = typeof AppTeamsProjectsState.Type
 
-export const INITIAL_BARE_TEAMS_PROJECTS_STATE: BareTeamsProjectsState = {
+export const INITIAL_APP_TEAMS_PROJECTS_STATE: AppTeamsProjectsState = {
   loaded: false,
   loading: false,
   busy: false,
@@ -211,7 +211,7 @@ export const INITIAL_BARE_TEAMS_PROJECTS_STATE: BareTeamsProjectsState = {
   threadDraftPrompt: ""
 }
 
-export interface BareCloudApiReply {
+export interface AppCloudApiReply {
   readonly ok: boolean
   readonly status: number
   readonly data: Record<string, unknown> | null
@@ -234,7 +234,7 @@ const num = (rec: Record<string, unknown>, key: string, fallback = 0): number =>
 const bool = (rec: Record<string, unknown>, key: string, fallback = false): boolean =>
   typeof rec[key] === "boolean" ? (rec[key] as boolean) : fallback
 
-export const callBareCloudApi = async (
+export const callAppCloudApi = async (
   invokeRpc: <T = Record<string, unknown>>(
     method: string,
     params?: Record<string, unknown>,
@@ -243,7 +243,7 @@ export const callBareCloudApi = async (
   method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE",
   path: string,
   body?: Record<string, unknown>
-): Promise<BareCloudApiReply> => {
+): Promise<AppCloudApiReply> => {
   const rpcRes = await invokeRpc<Record<string, unknown>>(
     "cloudApi",
     {
@@ -273,7 +273,7 @@ export const callBareCloudApi = async (
   }
 }
 
-export const parseBareTeamItem = (raw: unknown): BareTeamItem | null => {
+export const parseAppTeamItem = (raw: unknown): AppTeamItem | null => {
   const rec = asRecord(raw)
   if (!rec) return null
   const id = str(rec, "id").trim()
@@ -293,7 +293,7 @@ export const parseBareTeamItem = (raw: unknown): BareTeamItem | null => {
   }
 }
 
-export const parseBareInvitationItem = (raw: unknown): BareTeamInvitationItem | null => {
+export const parseAppInvitationItem = (raw: unknown): AppTeamInvitationItem | null => {
   const rec = asRecord(raw)
   if (!rec) return null
   const id = str(rec, "id").trim()
@@ -309,7 +309,7 @@ export const parseBareInvitationItem = (raw: unknown): BareTeamInvitationItem | 
   }
 }
 
-export const parseBareTeamMemberItem = (raw: unknown): BareTeamMemberItem | null => {
+export const parseAppTeamMemberItem = (raw: unknown): AppTeamMemberItem | null => {
   const rec = asRecord(raw)
   if (!rec) return null
   const accountId = str(rec, "accountId").trim()
@@ -324,7 +324,7 @@ export const parseBareTeamMemberItem = (raw: unknown): BareTeamMemberItem | null
   }
 }
 
-export const parseBareProjectItem = (raw: unknown): BareProjectItem | null => {
+export const parseAppProjectItem = (raw: unknown): AppProjectItem | null => {
   const rec = asRecord(raw)
   if (!rec) return null
   const id = (str(rec, "id") || str(rec, "projectId")).trim()
@@ -368,7 +368,7 @@ export const parseBareProjectItem = (raw: unknown): BareProjectItem | null => {
   }
 }
 
-export const parseBareProjectThreadItem = (raw: unknown): BareProjectThreadItem | null => {
+export const parseAppProjectThreadItem = (raw: unknown): AppProjectThreadItem | null => {
   const rec = asRecord(raw)
   if (!rec) return null
   const conversationId = (
@@ -389,16 +389,16 @@ export const parseBareProjectThreadItem = (raw: unknown): BareProjectThreadItem 
   }
 }
 
-export const parseBareProjectWorkspace = (raw: unknown): BareProjectWorkspaceData | null => {
+export const parseAppProjectWorkspace = (raw: unknown): AppProjectWorkspaceData | null => {
   const rec = asRecord(raw)
   if (!rec) return null
   const ws = asRecord(rec["workspace"]) ?? rec
-  const project = parseBareProjectItem(ws["project"])
+  const project = parseAppProjectItem(ws["project"])
   if (!project) return null
   const threads = Array.isArray(ws["threads"])
     ? ws["threads"]
-        .map(parseBareProjectThreadItem)
-        .filter((t): t is BareProjectThreadItem => t !== null)
+        .map(parseAppProjectThreadItem)
+        .filter((t): t is AppProjectThreadItem => t !== null)
     : []
   const usage = asRecord(ws["usage"])
   const workingCount = threads.filter(
@@ -437,10 +437,10 @@ const formatRelativeTime = (tsMs: number): string => {
   return `${days}d ago`
 }
 
-export const canManageBareTeamRole = (role: string): boolean =>
+export const canManageAppTeamRole = (role: string): boolean =>
   role === "owner" || role === "admin"
 
-export interface BareTeamsCallbacks<Msg> {
+export interface AppTeamsCallbacks<Msg> {
   readonly onRefresh: () => Msg
   readonly onSelectTab: (tab: "teams" | "members" | "invitations") => Msg
   readonly onSelectActiveTeam: (teamId: string | null) => Msg
@@ -462,10 +462,10 @@ export interface BareTeamsCallbacks<Msg> {
   readonly onRevokeInvite: (inviteId: string) => Msg
 }
 
-export const renderBareTeamsPane = <Msg>(
+export const renderAppTeamsPane = <Msg>(
   h: Html.H<Msg>,
-  state: BareTeamsProjectsState,
-  cb: BareTeamsCallbacks<Msg>
+  state: AppTeamsProjectsState,
+  cb: AppTeamsCallbacks<Msg>
 ) => {
   const activeTeams = state.teams.filter((t) => t.status !== "archived")
   const inspectedTeam =
@@ -473,14 +473,14 @@ export const renderBareTeamsPane = <Msg>(
     activeTeams.find((t) => t.id === state.activeTeamId) ??
     activeTeams[0] ??
     null
-  const canManageInspected = inspectedTeam ? canManageBareTeamRole(inspectedTeam.role) : false
+  const canManageInspected = inspectedTeam ? canManageAppTeamRole(inspectedTeam.role) : false
 
   return h.div
-    .key("bare-teams-view")
-    .class("oa-bare-settings overflow-y-auto")
-    .attrs({ "data-testid": "bare-teams-view" })
+    .key("app-teams-view")
+    .class("oa-app-settings overflow-y-auto")
+    .attrs({ "data-testid": "app-teams-view" })
     .children(
-      h.div.class("oa-bare-settings-inner flex flex-col gap-5").children(
+      h.div.class("oa-app-settings-inner flex flex-col gap-5").children(
         h.div.class("flex flex-wrap items-center justify-between gap-3").children(
           h.div.class("flex flex-col gap-1").children(
             h.h1.class("text-lg font-semibold text-primary tracking-tight").children("Teams"),
@@ -496,7 +496,7 @@ export const renderBareTeamsPane = <Msg>(
               variant: "ghost",
               color: "secondary",
               disabled: state.loading || state.busy,
-              attrs: { "data-testid": "bare-teams-refresh-btn" },
+              attrs: { "data-testid": "app-teams-refresh-btn" },
               onClick: cb.onRefresh(),
               children: [Icon(h, { name: "refresh", size: 12 }), h.span("Refresh")]
             }),
@@ -505,7 +505,7 @@ export const renderBareTeamsPane = <Msg>(
               variant: "solid",
               color: "primary",
               disabled: state.busy,
-              attrs: { "data-testid": "bare-teams-new-btn" },
+              attrs: { "data-testid": "app-teams-new-btn" },
               onClick: cb.onStartCreateTeam(),
               children: [Icon(h, { name: "plus", size: 12 }), h.span("New team")]
             })
@@ -530,9 +530,9 @@ export const renderBareTeamsPane = <Msg>(
 
         state.teamFormMode !== "none"
           ? h.section
-              .key("bare-team-form")
+              .key("app-team-form")
               .class("flex flex-col gap-3 rounded-lg border border-subtle bg-surface-elevated p-4")
-              .attrs({ "data-testid": "bare-team-form" })
+              .attrs({ "data-testid": "app-team-form" })
               .children(
                 h.div.class("flex items-center justify-between").children(
                   h.h2
@@ -552,7 +552,7 @@ export const renderBareTeamsPane = <Msg>(
                     value: state.teamDraftName,
                     placeholder: "e.g. Core Engineering",
                     size: "sm",
-                    testId: "bare-team-name-input",
+                    testId: "app-team-name-input",
                     onInput: (v) => cb.onChangeTeamName(v)
                   })
                 ),
@@ -562,14 +562,14 @@ export const renderBareTeamsPane = <Msg>(
                     value: state.teamDraftDescription,
                     placeholder: "What this team builds together",
                     size: "sm",
-                    testId: "bare-team-desc-input",
+                    testId: "app-team-desc-input",
                     onInput: (v) => cb.onChangeTeamDescription(v)
                   })
                 ),
                 h.div.class("flex flex-col gap-1").children(
                   h.span.class("text-xs text-secondary").children("Plan"),
                   Select(h, {
-                    key: "bare-team-plan-select",
+                    key: "app-team-plan-select",
                     props: {
                       value: state.teamDraftPlan,
                       items: [
@@ -580,7 +580,7 @@ export const renderBareTeamsPane = <Msg>(
                       size: "sm",
                       variant: "outline",
                       ariaLabel: "Team plan",
-                      testId: "bare-team-plan-select"
+                      testId: "app-team-plan-select"
                     },
                     onEmit: {
                       Picked: ({ value }) => cb.onChangeTeamPlan(value)
@@ -601,7 +601,7 @@ export const renderBareTeamsPane = <Msg>(
                     color: "primary",
                     loading: state.busy,
                     disabled: state.busy || state.teamDraftName.trim().length === 0,
-                    attrs: { "data-testid": "bare-team-save-btn" },
+                    attrs: { "data-testid": "app-team-save-btn" },
                     onClick: cb.onSubmitTeamForm(),
                     children: state.teamFormMode === "create" ? "Create team" : "Save changes"
                   })
@@ -610,9 +610,9 @@ export const renderBareTeamsPane = <Msg>(
           : null,
 
         Tabs(h, {
-          key: "bare-teams-tabs",
+          key: "app-teams-tabs",
           value: state.teamsTab,
-          testId: "bare-teams-tabs",
+          testId: "app-teams-tabs",
           onSelect: (v) =>
             cb.onSelectTab(
               v === "members" || v === "invitations" ? v : "teams"
@@ -653,7 +653,7 @@ export const renderBareTeamsPane = <Msg>(
                           variant: state.activeTeamId === null ? "soft" : "outline",
                           color: "secondary",
                           disabled: state.activeTeamId === null,
-                          attrs: { "data-testid": "bare-team-pick-personal" },
+                          attrs: { "data-testid": "app-team-pick-personal" },
                           onClick: cb.onSelectActiveTeam(null),
                           children: state.activeTeamId === null ? "Selected" : "Switch"
                         })
@@ -672,12 +672,12 @@ export const renderBareTeamsPane = <Msg>(
                       : h.div.class("flex flex-col gap-2").children(
                           ...activeTeams.map((team) => {
                             const isActive = state.activeTeamId === team.id
-                            const canManage = canManageBareTeamRole(team.role)
+                            const canManage = canManageAppTeamRole(team.role)
                             return Item(h, {
                               variant: isActive ? "muted" : "outline",
-                              attrs: { "data-testid": `bare-team-row-${team.id}` }
+                              attrs: { "data-testid": `app-team-row-${team.id}` }
                             })
-                              .key(`bare-team-${team.id}`)
+                              .key(`app-team-${team.id}`)
                               .children(
                                 ItemContent(
                                   h,
@@ -717,7 +717,7 @@ export const renderBareTeamsPane = <Msg>(
                                       variant: isActive ? "soft" : "outline",
                                       color: "primary",
                                       disabled: isActive,
-                                      attrs: { "data-testid": `bare-team-switch-${team.id}` },
+                                      attrs: { "data-testid": `app-team-switch-${team.id}` },
                                       onClick: cb.onSelectActiveTeam(team.id),
                                       children: isActive ? "Active" : "Switch"
                                     }),
@@ -725,7 +725,7 @@ export const renderBareTeamsPane = <Msg>(
                                       size: "xs",
                                       variant: "ghost",
                                       color: "secondary",
-                                      attrs: { "data-testid": `bare-team-members-${team.id}` },
+                                      attrs: { "data-testid": `app-team-members-${team.id}` },
                                       onClick: cb.onInspectTeam(team.id),
                                       children: "Members"
                                     }),
@@ -775,7 +775,7 @@ export const renderBareTeamsPane = <Msg>(
                         h.div.class("flex items-center justify-between gap-2").children(
                           h.span.class("text-xs font-medium text-secondary").children("Inspecting team"),
                           Select(h, {
-                            key: "bare-members-team-select",
+                            key: "app-members-team-select",
                             props: {
                               value: inspectedTeam.id,
                               items: activeTeams.map((t) => ({ value: t.id, label: t.name })),
@@ -798,12 +798,12 @@ export const renderBareTeamsPane = <Msg>(
                                     type: "email",
                                     placeholder: "teammate@company.com",
                                     size: "sm",
-                                    testId: "bare-team-invite-email",
+                                    testId: "app-team-invite-email",
                                     onInput: (v) => cb.onChangeInviteEmail(v)
                                   })
                                 ),
                                 Select(h, {
-                                  key: "bare-team-invite-role",
+                                  key: "app-team-invite-role",
                                   props: {
                                     value: state.teamInviteRole,
                                     items: [
@@ -825,7 +825,7 @@ export const renderBareTeamsPane = <Msg>(
                                   color: "primary",
                                   loading: state.busy,
                                   disabled: state.busy || !state.teamInviteEmail.includes("@"),
-                                  attrs: { "data-testid": "bare-team-invite-send" },
+                                  attrs: { "data-testid": "app-team-invite-send" },
                                   onClick: cb.onSendInvite(),
                                   children: "Invite"
                                 })
@@ -977,7 +977,7 @@ export const renderBareTeamsPane = <Msg>(
                                   variant: "solid",
                                   color: "primary",
                                   disabled: state.busy,
-                                  attrs: { "data-testid": `bare-accept-invite-${inv.id}` },
+                                  attrs: { "data-testid": `app-accept-invite-${inv.id}` },
                                   onClick: cb.onAcceptInvite(inv.id),
                                   children: "Accept"
                                 })
@@ -993,7 +993,7 @@ export const renderBareTeamsPane = <Msg>(
     )
 }
 
-export interface BareProjectsCallbacks<Msg> {
+export interface AppProjectsCallbacks<Msg> {
   readonly onRefresh: () => Msg
   readonly onOpenTeams: () => Msg
   readonly onSearchChange: (value: string) => Msg
@@ -1019,9 +1019,9 @@ export interface BareProjectsCallbacks<Msg> {
 
 const renderProjectFormFields = <Msg>(
   h: Html.H<Msg>,
-  state: BareTeamsProjectsState,
+  state: AppTeamsProjectsState,
   cb: Pick<
-    BareProjectsCallbacks<Msg>,
+    AppProjectsCallbacks<Msg>,
     | "onChangeName"
     | "onChangeGoal"
     | "onChangeDescription"
@@ -1047,7 +1047,7 @@ const renderProjectFormFields = <Msg>(
         value: state.projectDraftName,
         placeholder: "e.g. Core Product",
         size: "sm",
-        testId: "bare-project-name-input",
+        testId: "app-project-name-input",
         onInput: (v) => cb.onChangeName(v)
       })
     ),
@@ -1057,7 +1057,7 @@ const renderProjectFormFields = <Msg>(
         value: state.projectDraftGoal,
         placeholder: "Primary objective for the project coordinator and threads",
         size: "sm",
-        testId: "bare-project-goal-input",
+        testId: "app-project-goal-input",
         onInput: (v) => cb.onChangeGoal(v)
       })
     ),
@@ -1078,7 +1078,7 @@ const renderProjectFormFields = <Msg>(
             value: state.projectRepoInput,
             placeholder: "owner/repo",
             size: "sm",
-            testId: "bare-project-repo-input",
+            testId: "app-project-repo-input",
             onInput: (v) => cb.onChangeRepoInput(v),
             onKeyDown: (ev) => (ev.key === "Enter" ? cb.onAddRepo() : undefined)
           })
@@ -1140,7 +1140,7 @@ const renderProjectFormFields = <Msg>(
     h.div.class("flex flex-wrap items-center justify-between gap-3 pt-1").children(
       h.div.class("flex items-center gap-3").children(
         Select(h, {
-          key: "bare-project-visibility-select",
+          key: "app-project-visibility-select",
           props: {
             value: state.projectDraftVisibility,
             items: [
@@ -1178,7 +1178,7 @@ const renderProjectFormFields = <Msg>(
           color: "primary",
           loading: state.busy,
           disabled: state.busy || state.projectDraftName.trim().length === 0,
-          attrs: { "data-testid": "bare-project-save-btn" },
+          attrs: { "data-testid": "app-project-save-btn" },
           onClick: cb.onSaveProject(),
           children: opts.submitLabel
         })
@@ -1187,10 +1187,10 @@ const renderProjectFormFields = <Msg>(
   )
 }
 
-export const renderBareProjectsPane = <Msg>(
+export const renderAppProjectsPane = <Msg>(
   h: Html.H<Msg>,
-  state: BareTeamsProjectsState,
-  cb: BareProjectsCallbacks<Msg>
+  state: AppTeamsProjectsState,
+  cb: AppProjectsCallbacks<Msg>
 ) => {
   const activeTeam = state.activeTeamId
     ? state.teams.find((t) => t.id === state.activeTeamId) ?? null
@@ -1213,11 +1213,11 @@ export const renderBareProjectsPane = <Msg>(
     })
 
   return h.div
-    .key("bare-projects-view")
-    .class("oa-bare-settings overflow-y-auto")
-    .attrs({ "data-testid": "bare-projects-view" })
+    .key("app-projects-view")
+    .class("oa-app-settings overflow-y-auto")
+    .attrs({ "data-testid": "app-projects-view" })
     .children(
-      h.div.class("oa-bare-settings-inner flex flex-col gap-5").children(
+      h.div.class("oa-app-settings-inner flex flex-col gap-5").children(
         h.div.class("flex flex-wrap items-center justify-between gap-3").children(
           h.div.class("flex flex-col gap-1").children(
             h.div.class("flex items-center gap-2").children(
@@ -1253,7 +1253,7 @@ export const renderBareProjectsPane = <Msg>(
               variant: "solid",
               color: "primary",
               disabled: state.busy,
-              attrs: { "data-testid": "bare-projects-new-btn" },
+              attrs: { "data-testid": "app-projects-new-btn" },
               onClick: cb.onStartNewProject(),
               children: [Icon(h, { name: "plus", size: 12 }), h.span("New project")]
             })
@@ -1278,9 +1278,9 @@ export const renderBareProjectsPane = <Msg>(
 
         state.projectFormMode !== "none"
           ? h.section
-              .key("bare-project-form")
+              .key("app-project-form")
               .class("flex flex-col gap-3 rounded-lg border border-subtle bg-surface-elevated p-4")
-              .attrs({ "data-testid": "bare-project-form" })
+              .attrs({ "data-testid": "app-project-form" })
               .children(
                 h.div.class("flex items-center justify-between").children(
                   h.h2
@@ -1312,7 +1312,7 @@ export const renderBareProjectsPane = <Msg>(
               value: state.projectSearch,
               placeholder: "Filter projects by name, goal, or repo…",
               size: "sm",
-              testId: "bare-projects-search-input",
+              testId: "app-projects-search-input",
               onInput: (v) => cb.onSearchChange(v)
             })
           ),
@@ -1339,9 +1339,9 @@ export const renderBareProjectsPane = <Msg>(
                 ...filtered.map((project) =>
                   Item(h, {
                     variant: "outline",
-                    attrs: { "data-testid": `bare-project-row-${project.id}` }
+                    attrs: { "data-testid": `app-project-row-${project.id}` }
                   })
-                    .key(`bare-project-${project.id}`)
+                    .key(`app-project-${project.id}`)
                     .children(
                       ItemContent(
                         h,
@@ -1379,7 +1379,7 @@ export const renderBareProjectsPane = <Msg>(
                             size: "xs",
                             variant: "solid",
                             color: "primary",
-                            attrs: { "data-testid": `bare-project-open-${project.id}` },
+                            attrs: { "data-testid": `app-project-open-${project.id}` },
                             onClick: cb.onOpenProject(project.id),
                             children: "Open"
                           }),
@@ -1415,9 +1415,9 @@ export const renderBareProjectsPane = <Msg>(
     )
 }
 
-export interface BareProjectWorkspaceCallbacks<Msg>
+export interface AppProjectWorkspaceCallbacks<Msg>
   extends Pick<
-    BareProjectsCallbacks<Msg>,
+    AppProjectsCallbacks<Msg>,
     | "onChangeName"
     | "onChangeGoal"
     | "onChangeDescription"
@@ -1444,10 +1444,10 @@ export interface BareProjectWorkspaceCallbacks<Msg>
   readonly onSpawnThread: () => Msg
 }
 
-export const renderBareProjectWorkspacePane = <Msg>(
+export const renderAppProjectWorkspacePane = <Msg>(
   h: Html.H<Msg>,
-  state: BareTeamsProjectsState,
-  cb: BareProjectWorkspaceCallbacks<Msg>
+  state: AppTeamsProjectsState,
+  cb: AppProjectWorkspaceCallbacks<Msg>
 ) => {
   const ws = state.workspace
   const fallbackProject = state.activeProjectId
@@ -1457,10 +1457,10 @@ export const renderBareProjectWorkspacePane = <Msg>(
 
   if (!project) {
     return h.div
-      .key("bare-project-ws-empty")
-      .class("oa-bare-settings overflow-y-auto")
+      .key("app-project-ws-empty")
+      .class("oa-app-settings overflow-y-auto")
       .children(
-        h.div.class("oa-bare-settings-inner flex flex-col gap-4").children(
+        h.div.class("oa-app-settings-inner flex flex-col gap-4").children(
           state.workspaceLoading
             ? h.div
                 .class("flex items-center gap-2 py-8 text-xs text-tertiary")
@@ -1488,11 +1488,11 @@ export const renderBareProjectWorkspacePane = <Msg>(
   const threads = ws?.threads ?? []
 
   return h.div
-    .key(`bare-project-ws-${project.id}`)
-    .class("oa-bare-settings overflow-y-auto")
-    .attrs({ "data-testid": "bare-project-workspace-view" })
+    .key(`app-project-ws-${project.id}`)
+    .class("oa-app-settings overflow-y-auto")
+    .attrs({ "data-testid": "app-project-workspace-view" })
     .children(
-      h.div.class("oa-bare-settings-inner flex flex-col gap-5").children(
+      h.div.class("oa-app-settings-inner flex flex-col gap-5").children(
         h.div.class("flex flex-wrap items-start justify-between gap-3").children(
           h.div.class("flex flex-col gap-1.5").children(
             h.div.class("flex flex-wrap items-center gap-2").children(
@@ -1528,7 +1528,7 @@ export const renderBareProjectWorkspacePane = <Msg>(
                   size: "xs",
                   variant: "outline",
                   color: "primary",
-                  attrs: { "data-testid": "bare-project-open-coord-chat" },
+                  attrs: { "data-testid": "app-project-open-coord-chat" },
                   onClick: cb.onOpenConversation(coordConvId),
                   children: [Icon(h, { name: "message-square", size: 12 }), h.span("Open chat")]
                 })
@@ -1561,9 +1561,9 @@ export const renderBareProjectWorkspacePane = <Msg>(
           : null,
 
         Tabs(h, {
-          key: `bare-project-tabs-${project.id}`,
+          key: `app-project-tabs-${project.id}`,
           value: state.workspaceTab,
-          testId: "bare-project-tabs",
+          testId: "app-project-tabs",
           onSelect: (v) =>
             cb.onSelectTab(
               v === "threads" || v === "settings" ? v : "coordinator"
@@ -1639,7 +1639,7 @@ export const renderBareProjectWorkspacePane = <Msg>(
                         placeholder: `Tell ${project.name} coordinator what to build or investigate…`,
                         rows: 3,
                         size: "sm",
-                        attrs: { "data-testid": "bare-coordinator-input" },
+                        attrs: { "data-testid": "app-coordinator-input" },
                         onInput: (v) => cb.onChangeCoordinatorDraft(v)
                       }),
                       h.div.class("flex items-center justify-end gap-2").children(
@@ -1649,7 +1649,7 @@ export const renderBareProjectWorkspacePane = <Msg>(
                           color: "primary",
                           loading: state.busy,
                           disabled: state.busy || state.coordinatorDraft.trim().length === 0,
-                          attrs: { "data-testid": "bare-coordinator-send-btn" },
+                          attrs: { "data-testid": "app-coordinator-send-btn" },
                           onClick: cb.onSendCoordinatorMessage(),
                           children: "Send to Coordinator"
                         })
@@ -1680,7 +1680,7 @@ export const renderBareProjectWorkspacePane = <Msg>(
                         value: state.threadDraftTitle,
                         placeholder: "Thread title (e.g. Fix mobile scroll inset)",
                         size: "sm",
-                        testId: "bare-project-thread-title",
+                        testId: "app-project-thread-title",
                         onInput: (v) => cb.onChangeThreadTitle(v)
                       }),
                       Textarea(h, {
@@ -1688,7 +1688,7 @@ export const renderBareProjectWorkspacePane = <Msg>(
                         placeholder: "Describe the task for this thread…",
                         rows: 2,
                         size: "sm",
-                        attrs: { "data-testid": "bare-project-thread-prompt" },
+                        attrs: { "data-testid": "app-project-thread-prompt" },
                         onInput: (v) => cb.onChangeThreadPrompt(v)
                       }),
                       h.div.class("flex justify-end").children(
@@ -1701,7 +1701,7 @@ export const renderBareProjectWorkspacePane = <Msg>(
                             state.busy ||
                             (state.threadDraftTitle.trim().length === 0 &&
                               state.threadDraftPrompt.trim().length === 0),
-                          attrs: { "data-testid": "bare-project-thread-spawn-btn" },
+                          attrs: { "data-testid": "app-project-thread-spawn-btn" },
                           onClick: cb.onSpawnThread(),
                           children: "Start thread"
                         })
@@ -1722,7 +1722,7 @@ export const renderBareProjectWorkspacePane = <Msg>(
                           ...threads.map((thread) =>
                             Item(h, {
                               variant: "outline",
-                              attrs: { "data-testid": `bare-project-thread-${thread.conversationId}` }
+                              attrs: { "data-testid": `app-project-thread-${thread.conversationId}` }
                             })
                               .key(`ws-thread-${thread.conversationId}`)
                               .children(

@@ -181,7 +181,7 @@ class MainActivity : ComponentActivity(), AndroidHostActions {
             // If the user dismissed Custom Tabs without completing callback, settle the pending RPC.
             window.decorView.postDelayed({ sessionBridge.cancelPendingOAuthIfNeeded() }, 600L)
         }
-        bridgeHost.syncBareAuthIfUnverified()
+        bridgeHost.syncAppAuthIfUnverified()
         bridgeHost.notifyCreditsRefresh(autoClaim = false)
     }
 
@@ -401,11 +401,11 @@ class MainActivity : ComponentActivity(), AndroidHostActions {
         }
 
         @JavascriptInterface
-        fun postBareMessage(authToken: String, jsonPayload: String) {
+        fun postAppMessage(authToken: String, jsonPayload: String) {
             if (!PkceHelper.constantTimeEquals(authToken, bridgeAuthToken)) return
             runOnUiThread {
                 if (!isDestroyed && ApiSecurity.isTrustedWebUiUrl(webView.url)) {
-                    bridgeHost.handleIncomingBareJson(jsonPayload)
+                    bridgeHost.handleIncomingAppJson(jsonPayload)
                 }
             }
         }
@@ -465,9 +465,9 @@ class MainActivity : ComponentActivity(), AndroidHostActions {
                         nativeBridge.postMessage(bridgeToken, String(jsonStr));
                       }
                     },
-                    postBareMessage: function(jsonStr) {
-                      if (typeof nativeBridge.postBareMessage === "function") {
-                        nativeBridge.postBareMessage(bridgeToken, String(jsonStr));
+                    postAppMessage: function(jsonStr) {
+                      if (typeof nativeBridge.postAppMessage === "function") {
+                        nativeBridge.postAppMessage(bridgeToken, String(jsonStr));
                       }
                     }
                   })
@@ -476,8 +476,8 @@ class MainActivity : ComponentActivity(), AndroidHostActions {
               window.__OA_MOBILE_INIT__ = $initJson;
               window.__oaDesktopPostMessage = function(payload) {
                 try {
-                  if (window.__oaAndroidBridge && typeof window.__oaAndroidBridge.postBareMessage === "function") {
-                    window.__oaAndroidBridge.postBareMessage(JSON.stringify(payload));
+                  if (window.__oaAndroidBridge && typeof window.__oaAndroidBridge.postAppMessage === "function") {
+                    window.__oaAndroidBridge.postAppMessage(JSON.stringify(payload));
                   }
                 } catch (_) {}
               };

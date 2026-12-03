@@ -1,4 +1,4 @@
-// Firm reason: 6 (Effect UI Commands for Cloud Sandboxes and Connected Machines in BareApp).
+// Firm reason: 6 (Effect UI Commands for Cloud Sandboxes and Connected Machines in OpenAgentsApp).
 import { Command } from "effect/ui"
 import { Effect, Schema } from "effect"
 import {
@@ -6,29 +6,29 @@ import {
   EnvironmentRepo,
   type SandboxEnvironment
 } from "@openagentsinc/shared/environments.ts"
-import { callBareCloudApi } from "../components/BareTeamsProjects.ts"
+import { callAppCloudApi } from "../components/AppTeamsProjects.ts"
 import {
-  type BareDesktopHostItem,
-  parseBareDesktopHostItem,
-  parseBareSandboxEnvironment
-} from "../components/BareEnvironments.ts"
+  type AppDesktopHostItem,
+  parseAppDesktopHostItem,
+  parseAppSandboxEnvironment
+} from "../components/AppEnvironments.ts"
 import { invokeNativeRpc } from "./bridge.ts"
-import { BareMsg } from "./msg.ts"
+import { AppMsg } from "./msg.ts"
 
-export const fetchBareEnvironmentsCmd = Command.make(
-  "openagents/FetchBareEnvironments",
+export const fetchAppEnvironmentsCmd = Command.make(
+  "openagents/FetchAppEnvironments",
   { args: {} },
   () =>
-    Effect.promise<BareMsg>(async () => {
+    Effect.promise<AppMsg>(async () => {
       const [envsRes, hostsRes] = await Promise.all([
-        callBareCloudApi(invokeNativeRpc, "GET", "/api/environments"),
-        callBareCloudApi(invokeNativeRpc, "GET", "/api/desktop/hosts")
+        callAppCloudApi(invokeNativeRpc, "GET", "/api/environments"),
+        callAppCloudApi(invokeNativeRpc, "GET", "/api/desktop/hosts")
       ])
       const rawEnvs = Array.isArray(envsRes.data?.["environments"])
         ? (envsRes.data?.["environments"] as ReadonlyArray<unknown>)
         : []
       const parsedEnvs = rawEnvs
-        .map(parseBareSandboxEnvironment)
+        .map(parseAppSandboxEnvironment)
         .filter((e): e is SandboxEnvironment => e !== null)
       const environments = ensureBuiltInEnvironments(parsedEnvs, 0)
       const rawCachedRepos = Array.isArray(envsRes.data?.["cachedRepos"])
@@ -41,10 +41,10 @@ export const fetchBareEnvironmentsCmd = Command.make(
         ? (hostsRes.data?.["hosts"] as ReadonlyArray<unknown>)
         : []
       const hosts = rawHosts
-        .map(parseBareDesktopHostItem)
-        .filter((h): h is BareDesktopHostItem => h !== null)
+        .map(parseAppDesktopHostItem)
+        .filter((h): h is AppDesktopHostItem => h !== null)
       const error = !envsRes.ok && !hostsRes.ok ? (envsRes.error ?? hostsRes.error) : null
-      return BareMsg.EnvDataLoaded({
+      return AppMsg.EnvDataLoaded({
         environments: [...environments],
         hosts: [...hosts],
         cachedRepos: [...cachedRepos],
@@ -53,8 +53,8 @@ export const fetchBareEnvironmentsCmd = Command.make(
     })
 )
 
-export const saveBareEnvironmentCmd = Command.make(
-  "openagents/SaveBareEnvironment",
+export const saveAppEnvironmentCmd = Command.make(
+  "openagents/SaveAppEnvironment",
   {
     args: {
       id: Schema.optional(Schema.String),
@@ -65,7 +65,7 @@ export const saveBareEnvironmentCmd = Command.make(
     }
   },
   ({ id, name, repos, setupCommand, teamId }) =>
-    Effect.promise<BareMsg>(async () => {
+    Effect.promise<AppMsg>(async () => {
       const payload: Record<string, unknown> = {
         name: name.trim(),
         repos: [...repos],
@@ -73,16 +73,16 @@ export const saveBareEnvironmentCmd = Command.make(
         ...(id && id.trim().length > 0 ? { id: id.trim() } : {}),
         ...(teamId && teamId.trim().length > 0 ? { teamId: teamId.trim() } : { teamId: null })
       }
-      const res = await callBareCloudApi(invokeNativeRpc, "POST", "/api/environments", payload)
+      const res = await callAppCloudApi(invokeNativeRpc, "POST", "/api/environments", payload)
       if (!res.ok) {
-        return BareMsg.EnvMutationSettled({
+        return AppMsg.EnvMutationSettled({
           ok: false,
           notice: null,
           error: res.error ?? "Failed to save environment."
         })
       }
-      const savedEnv = parseBareSandboxEnvironment(res.data?.["environment"])
-      return BareMsg.EnvMutationSettled({
+      const savedEnv = parseAppSandboxEnvironment(res.data?.["environment"])
+      return AppMsg.EnvMutationSettled({
         ok: true,
         notice: id ? "Environment updated." : "Environment created.",
         error: null,
@@ -91,24 +91,24 @@ export const saveBareEnvironmentCmd = Command.make(
     })
 )
 
-export const deleteBareEnvironmentCmd = Command.make(
-  "openagents/DeleteBareEnvironment",
+export const deleteAppEnvironmentCmd = Command.make(
+  "openagents/DeleteAppEnvironment",
   { args: { envId: Schema.String } },
   ({ envId }) =>
-    Effect.promise<BareMsg>(async () => {
-      const res = await callBareCloudApi(
+    Effect.promise<AppMsg>(async () => {
+      const res = await callAppCloudApi(
         invokeNativeRpc,
         "DELETE",
         `/api/environments/${encodeURIComponent(envId)}`
       )
       if (!res.ok) {
-        return BareMsg.EnvMutationSettled({
+        return AppMsg.EnvMutationSettled({
           ok: false,
           notice: null,
           error: res.error ?? "Failed to delete environment."
         })
       }
-      return BareMsg.EnvMutationSettled({
+      return AppMsg.EnvMutationSettled({
         ok: true,
         notice: "Environment deleted.",
         error: null
@@ -116,24 +116,24 @@ export const deleteBareEnvironmentCmd = Command.make(
     })
 )
 
-export const mintBareDesktopTokenCmd = Command.make(
-  "openagents/MintBareDesktopToken",
+export const mintAppDesktopTokenCmd = Command.make(
+  "openagents/MintAppDesktopToken",
   { args: {} },
   () =>
-    Effect.promise<BareMsg>(async () => {
-      const res = await callBareCloudApi(invokeNativeRpc, "POST", "/api/desktop/token", {})
+    Effect.promise<AppMsg>(async () => {
+      const res = await callAppCloudApi(invokeNativeRpc, "POST", "/api/desktop/token", {})
       const command =
         typeof res.data?.["command"] === "string" && res.data["command"].trim().length > 0
           ? res.data["command"].trim()
           : null
       if (!res.ok || !command) {
-        return BareMsg.EnvConnectCommandSettled({
+        return AppMsg.EnvConnectCommandSettled({
           ok: false,
           command: null,
           error: res.error ?? "Could not generate machine connect command."
         })
       }
-      return BareMsg.EnvConnectCommandSettled({
+      return AppMsg.EnvConnectCommandSettled({
         ok: true,
         command,
         error: null
@@ -141,26 +141,26 @@ export const mintBareDesktopTokenCmd = Command.make(
     })
 )
 
-export const revokeBareDesktopHostCmd = Command.make(
-  "openagents/RevokeBareDesktopHost",
+export const revokeAppDesktopHostCmd = Command.make(
+  "openagents/RevokeAppDesktopHost",
   { args: { hostId: Schema.String } },
   ({ hostId }) =>
-    Effect.promise<BareMsg>(async () => {
-      const res = await callBareCloudApi(
+    Effect.promise<AppMsg>(async () => {
+      const res = await callAppCloudApi(
         invokeNativeRpc,
         "POST",
         `/api/desktop/hosts/${encodeURIComponent(hostId)}/revoke`,
         {}
       )
       if (!res.ok) {
-        return BareMsg.EnvRevokeHostSettled({
+        return AppMsg.EnvRevokeHostSettled({
           ok: false,
           hostId,
           notice: null,
           error: res.error ?? "Could not revoke connected machine."
         })
       }
-      return BareMsg.EnvRevokeHostSettled({
+      return AppMsg.EnvRevokeHostSettled({
         ok: true,
         hostId,
         notice: "Machine access revoked.",

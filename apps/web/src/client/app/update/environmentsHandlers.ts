@@ -1,29 +1,29 @@
-// Firm reason: 6 (Effect UI state update handlers for Environments & Machines in BareApp).
+// Firm reason: 6 (Effect UI state update handlers for Environments & Machines in OpenAgentsApp).
 import {
   DEFAULT_ENV_ID,
   ensureBuiltInEnvironments,
   parseRepoSpec
 } from "@openagentsinc/shared/environments.ts"
 import { applyColorTheme } from "@openagentsinc/ui/tokens"
-import { BARE_PERSONAL_TEAM_VALUE } from "../../components/BareTeamsProjects.ts"
-import { persistBareEnvironmentPrefs } from "../../components/BareEnvironments.ts"
+import { APP_PERSONAL_TEAM_VALUE } from "../../components/AppTeamsProjects.ts"
+import { persistAppEnvironmentPrefs } from "../../components/AppEnvironments.ts"
 import { isNarrowViewport } from "../helpers.ts"
 import { postNativeMessage, previewDesktopIdeTheme } from "../bridge.ts"
 import {
-  deleteBareEnvironmentCmd,
-  fetchBareEnvironmentsCmd,
-  mintBareDesktopTokenCmd,
-  revokeBareDesktopHostCmd,
-  saveBareEnvironmentCmd
+  deleteAppEnvironmentCmd,
+  fetchAppEnvironmentsCmd,
+  mintAppDesktopTokenCmd,
+  revokeAppDesktopHostCmd,
+  saveAppEnvironmentCmd
 } from "../environmentCommands.ts"
-import { defineBareUpdateHandlers } from "./types.ts"
+import { defineAppUpdateHandlers } from "./types.ts"
 
 const syncNativeEnvironmentTarget = (opts: {
   readonly activeEnvId: string
   readonly activeTargetKind: "cloud" | "desktop"
   readonly activeDesktopHostId: string | null
 }): void => {
-  persistBareEnvironmentPrefs(opts)
+  persistAppEnvironmentPrefs(opts)
   postNativeMessage({
     method: "setEnvironment",
     environmentId: opts.activeEnvId,
@@ -32,7 +32,7 @@ const syncNativeEnvironmentTarget = (opts: {
   })
 }
 
-export const environmentsHandlers = defineBareUpdateHandlers({
+export const environmentsHandlers = defineAppUpdateHandlers({
   EnvOpenedEnvironments: ($) => {
     if ($.model.previewColorTheme !== null || $.model.pinnedPreviewColorTheme) {
       applyColorTheme($.model.colorTheme, { persist: false })
@@ -51,7 +51,7 @@ export const environmentsHandlers = defineBareUpdateHandlers({
         notice: null
       },
       ...(closeAfter ? { sidebarOpen: false } : {})
-    }).run(fetchBareEnvironmentsCmd.make({}))
+    }).run(fetchAppEnvironmentsCmd.make({}))
   },
 
   EnvRefreshedAll: ($) =>
@@ -62,7 +62,7 @@ export const environmentsHandlers = defineBareUpdateHandlers({
         error: null,
         notice: null
       }
-    }).run(fetchBareEnvironmentsCmd.make({})),
+    }).run(fetchAppEnvironmentsCmd.make({})),
 
   EnvDataLoaded: ($, { cachedRepos, environments, error, hosts }) => {
     const normalized = ensureBuiltInEnvironments(environments, 0)
@@ -215,7 +215,7 @@ export const environmentsHandlers = defineBareUpdateHandlers({
       return $.evolve({
         env: {
           ...prev,
-          draftTeamId: value === BARE_PERSONAL_TEAM_VALUE ? null : value
+          draftTeamId: value === APP_PERSONAL_TEAM_VALUE ? null : value
         }
       })
     }
@@ -268,7 +268,7 @@ export const environmentsHandlers = defineBareUpdateHandlers({
     return $.evolve({
       env: { ...$.model.env, busy: true, error: null, notice: null }
     }).run(
-      saveBareEnvironmentCmd.make({
+      saveAppEnvironmentCmd.make({
         ...( $.model.env.formMode === "edit" && $.model.env.editingId
           ? { id: $.model.env.editingId }
           : {} ),
@@ -285,7 +285,7 @@ export const environmentsHandlers = defineBareUpdateHandlers({
     if (!target || target.builtIn) return $.model
     return $.evolve({
       env: { ...$.model.env, busy: true, error: null, notice: null }
-    }).run(deleteBareEnvironmentCmd.make({ envId }))
+    }).run(deleteAppEnvironmentCmd.make({ envId }))
   },
 
   EnvMutationSettled: ($, { error, notice, ok, selectEnvId }) => {
@@ -322,7 +322,7 @@ export const environmentsHandlers = defineBareUpdateHandlers({
         error: null,
         notice
       }
-    }).run(fetchBareEnvironmentsCmd.make({}))
+    }).run(fetchAppEnvironmentsCmd.make({}))
   },
 
   EnvMintConnectCommand: ($) =>
@@ -332,7 +332,7 @@ export const environmentsHandlers = defineBareUpdateHandlers({
         mintingToken: true,
         error: null
       }
-    }).run(mintBareDesktopTokenCmd.make({})),
+    }).run(mintAppDesktopTokenCmd.make({})),
 
   EnvConnectCommandSettled: ($, { command, error, ok }) =>
     $.evolve({
@@ -347,7 +347,7 @@ export const environmentsHandlers = defineBareUpdateHandlers({
   EnvRevokedHost: ($, { hostId }) =>
     $.evolve({
       env: { ...$.model.env, busy: true, error: null, notice: null }
-    }).run(revokeBareDesktopHostCmd.make({ hostId })),
+    }).run(revokeAppDesktopHostCmd.make({ hostId })),
 
   EnvRevokeHostSettled: ($, { error, hostId, notice, ok }) => {
     if (!ok) {
@@ -379,6 +379,6 @@ export const environmentsHandlers = defineBareUpdateHandlers({
         error: null,
         notice
       }
-    }).run(fetchBareEnvironmentsCmd.make({}))
+    }).run(fetchAppEnvironmentsCmd.make({}))
   }
 })

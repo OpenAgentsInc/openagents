@@ -6,44 +6,44 @@ import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import {
-  ApplyBareUpdate,
-  BareApp,
-  type BareConversationItem,
-  type BareLocalModelSnapshot,
-  type BareMessage,
-  BareMsg,
-  CheckBareUpdate,
-  dispatchBareLiveAccountProfile,
-  dispatchBareLiveCachedRepos,
-  dispatchBareLiveConversations,
-  dispatchBareLiveCredits,
-  dispatchBareLiveGitHubStatus,
-  dispatchBareLiveProjects,
-  dispatchBareLiveProjectWorkspace,
-  dispatchBareLiveSnapshot,
-  dispatchBareLiveTeamDetails,
-  dispatchBareLiveTeams,
-  dispatchBareNewChat,
-  dispatchBareOpenModelPicker,
-  dispatchBareWorkerEvent,
-  HydrateBareConvex,
-  InterruptBareTurn,
-  LoadBareConversation,
-  PickBareCwd,
+  ApplyAppUpdate,
+  OpenAgentsApp,
+  type AppConversationItem,
+  type AppLocalModelSnapshot,
+  type AppMessage,
+  AppMsg,
+  CheckAppUpdate,
+  dispatchAppLiveAccountProfile,
+  dispatchAppLiveCachedRepos,
+  dispatchAppLiveConversations,
+  dispatchAppLiveCredits,
+  dispatchAppLiveGitHubStatus,
+  dispatchAppLiveProjects,
+  dispatchAppLiveProjectWorkspace,
+  dispatchAppLiveSnapshot,
+  dispatchAppLiveTeamDetails,
+  dispatchAppLiveTeams,
+  dispatchAppNewChat,
+  dispatchAppOpenModelPicker,
+  dispatchAppWorkerEvent,
+  HydrateAppConvex,
+  InterruptAppTurn,
+  LoadAppConversation,
+  PickAppCwd,
   postNativeMessage,
-  ProcessBareImages,
-  resetBareNativeBridgeForTests,
-  SaveBareAssistantTurn,
-  SaveBareUserMessage,
-  ScheduleBareFadeSettle,
-  ScheduleBareStreamFlush,
-  SetBareConversation,
-  SetBareCwd,
-  StartBareMagicAuth,
-  StartBareOAuth,
-  SubmitBarePrompt,
-  VerifyBareMagicAuth
-} from "../client/BareApp.ts"
+  ProcessAppImages,
+  resetAppNativeBridgeForTests,
+  SaveAppAssistantTurn,
+  SaveAppUserMessage,
+  ScheduleAppFadeSettle,
+  ScheduleAppStreamFlush,
+  SetAppConversation,
+  SetAppCwd,
+  StartAppMagicAuth,
+  StartAppOAuth,
+  SubmitAppPrompt,
+  VerifyAppMagicAuth
+} from "../client/OpenAgentsApp.ts"
 import {
   ATTACHMENTS_TOOL_NAME,
   buildPersistedAttachments,
@@ -52,17 +52,17 @@ import {
   type ImageAttachment
 } from "@openagentsinc/shared/wire.ts"
 import {
-  BareConvexSyncClient,
+  AppConvexSyncClient,
   buildAssistantTurnSyncEvents,
-  mapConvexEventsToBareMessages,
-  mapConvexSnapshotToBareMessages,
+  mapConvexEventsToAppMessages,
+  mapConvexSnapshotToAppMessages,
   normalizeConvexConversations
-} from "../client/services/BareConvexSync.ts"
+} from "../client/services/AppConvexSync.ts"
 import { advanceAssistantTextScan, ASSISTANT_DELIVERY_THROTTLE_MS, ASSISTANT_IDLE_FLUSH_MS, EMPTY_ASSISTANT_TEXT_SCAN, readyAssistantBoundary, splitBufferedAssistantText, splitMarkdownBlocks, STREAM_FADE_SETTLE_MS } from "@openagentsinc/ui/dom"
 import { SpawnProjectThreadRequest, UpsertProjectRequest } from "@openagentsinc/shared/teams-projects.ts"
 import { formatWorkingDirLabel, formatWorkingDirPath } from "@openagentsinc/ui/ai"
 
-interface BareTestSpy {
+interface AppTestSpy {
   readonly savedUserMessages: Array<{
     readonly conversationId: string
     readonly turnId: string
@@ -89,7 +89,7 @@ interface BareTestSpy {
   readonly hydrateCalls: Array<string>
 }
 
-const makeBareTestLayer = (
+const makeAppTestLayer = (
   submitted: Array<string>,
   opts?: {
     readonly useBrowserHost?: boolean
@@ -99,32 +99,32 @@ const makeBareTestLayer = (
     readonly onInterrupt?: (conversationId: string) => void
     readonly onCheckUpdate?: () => void
     readonly onApplyUpdate?: () => void
-    readonly spy?: BareTestSpy
+    readonly spy?: AppTestSpy
     readonly hydratedConversation?: {
       readonly conversationId: string
-      readonly conversations?: ReadonlyArray<BareConversationItem>
-      readonly messages: ReadonlyArray<BareMessage>
+      readonly conversations?: ReadonlyArray<AppConversationItem>
+      readonly messages: ReadonlyArray<AppMessage>
     }
-    readonly conversationsById?: Readonly<Record<string, ReadonlyArray<BareMessage>>>
+    readonly conversationsById?: Readonly<Record<string, ReadonlyArray<AppMessage>>>
   }
 ) =>
   Layer.mergeAll(
     opts?.useBrowserHost ? BrowserHost.layer() : TestHost.layer(),
-    StartBareMagicAuth.toLayer(({ email }) =>
+    StartAppMagicAuth.toLayer(({ email }) =>
       Effect.sync(() => {
         opts?.spy?.magicStarts.push(email)
-        return BareMsg.LoginMagicStartSettled({ result: { ok: true } })
+        return AppMsg.LoginMagicStartSettled({ result: { ok: true } })
       })
     ),
-    VerifyBareMagicAuth.toLayer(({ email, code }) =>
+    VerifyAppMagicAuth.toLayer(({ email, code }) =>
       Effect.sync(() => {
         opts?.spy?.magicVerifies.push({ email, code })
         if (code !== "123456") {
-          return BareMsg.LoginAuthSettled({
+          return AppMsg.LoginAuthSettled({
             result: { ok: false, message: "Invalid verification code." }
           })
         }
-        return BareMsg.LoginAuthSettled({
+        return AppMsg.LoginAuthSettled({
           result: {
             ok: true,
             accountId: "wos_user_test",
@@ -134,10 +134,10 @@ const makeBareTestLayer = (
         })
       })
     ),
-    StartBareOAuth.toLayer(({ provider }) =>
+    StartAppOAuth.toLayer(({ provider }) =>
       Effect.sync(() => {
         opts?.spy?.oauthStarts.push(provider)
-        return BareMsg.LoginAuthSettled({
+        return AppMsg.LoginAuthSettled({
           result: {
             ok: true,
             accountId: "wos_user_oauth",
@@ -147,10 +147,10 @@ const makeBareTestLayer = (
         })
       })
     ),
-    HydrateBareConvex.toLayer(({ accountId }) =>
+    HydrateAppConvex.toLayer(({ accountId }) =>
       Effect.sync(() => {
         opts?.spy?.hydrateCalls.push(accountId)
-        return BareMsg.ConvexHydrated({
+        return AppMsg.ConvexHydrated({
           result: {
             accountId,
             conversationId: opts?.hydratedConversation?.conversationId ?? "",
@@ -160,9 +160,9 @@ const makeBareTestLayer = (
         })
       })
     ),
-    LoadBareConversation.toLayer(({ accountId, conversationId, gen }) =>
+    LoadAppConversation.toLayer(({ accountId, conversationId, gen }) =>
       Effect.sync(() =>
-        BareMsg.ConversationLoaded({
+        AppMsg.ConversationLoaded({
           result: {
             accountId,
             conversationId,
@@ -173,17 +173,17 @@ const makeBareTestLayer = (
         })
       )
     ),
-    SetBareConversation.toLayer(({ conversationId }) =>
+    SetAppConversation.toLayer(({ conversationId }) =>
       Effect.sync(() => {
         opts?.onSetConversation?.(conversationId)
       })
     ),
-    SaveBareUserMessage.toLayer((args) =>
+    SaveAppUserMessage.toLayer((args) =>
       Effect.sync(() => {
         opts?.spy?.savedUserMessages.push(args)
       })
     ),
-    SaveBareAssistantTurn.toLayer((args) =>
+    SaveAppAssistantTurn.toLayer((args) =>
       Effect.sync(() => {
         opts?.spy?.savedAssistantTurns.push({
           conversationId: args.conversationId,
@@ -194,7 +194,7 @@ const makeBareTestLayer = (
         })
       })
     ),
-    SubmitBarePrompt.toLayer(({ attachments, conversationId, text }) =>
+    SubmitAppPrompt.toLayer(({ attachments, conversationId, text }) =>
       Effect.sync(() => {
         submitted.push(text.trim())
         opts?.spy?.submittedPayloads?.push({
@@ -202,44 +202,44 @@ const makeBareTestLayer = (
           text: text.trim(),
           attachments: attachments ? [...attachments] : []
         })
-        return BareMsg.SubmitAck({
+        return AppMsg.SubmitAck({
           accepted: text.trim().length > 0 || (attachments?.length ?? 0) > 0,
           ...(conversationId ? { conversationId } : {})
         })
       })
     ),
-    InterruptBareTurn.toLayer(({ conversationId }) =>
+    InterruptAppTurn.toLayer(({ conversationId }) =>
       Effect.sync(() => {
         opts?.onInterrupt?.(conversationId ?? "")
       })
     ),
-    PickBareCwd.toLayer(() =>
+    PickAppCwd.toLayer(() =>
       Effect.sync(() => {
         opts?.onPickCwd?.()
       })
     ),
-    ProcessBareImages.layer,
-    SetBareCwd.toLayer(({ path }) =>
+    ProcessAppImages.layer,
+    SetAppCwd.toLayer(({ path }) =>
       Effect.sync(() => {
         opts?.onSetCwd?.(path)
       })
     ),
-    CheckBareUpdate.toLayer(() =>
+    CheckAppUpdate.toLayer(() =>
       Effect.sync(() => {
         opts?.onCheckUpdate?.()
       })
     ),
-    ApplyBareUpdate.toLayer(() =>
+    ApplyAppUpdate.toLayer(() =>
       Effect.sync(() => {
         opts?.onApplyUpdate?.()
       })
     ),
-    ScheduleBareStreamFlush.layer,
-    ScheduleBareFadeSettle.layer
+    ScheduleAppStreamFlush.layer,
+    ScheduleAppFadeSettle.layer
   )
 
 const signInTestAccount = () => {
-  dispatchBareWorkerEvent({
+  dispatchAppWorkerEvent({
     kind: "auth",
     state: "signed_in",
     accountId: "wos_user_test",
@@ -311,11 +311,11 @@ describe("streamingMarkdown (paragraph-buffered delivery & block splitting)", ()
   })
 })
 
-describe("BareConvexSyncClient (Convex account persistence)", () => {
+describe("AppConvexSyncClient (Convex account persistence)", () => {
   it("saves user & assistant turns via sync:applySync, refreshes expired tokens on 401, and maps history back", async () => {
     const calls: Array<{ readonly url: string; readonly auth: string; readonly body: Record<string, unknown> }> = []
     let tokenCount = 0
-    const syncClient = new BareConvexSyncClient({
+    const syncClient = new AppConvexSyncClient({
       getSyncToken: async (forceRefresh) => {
         tokenCount += 1
         return {
@@ -358,7 +358,7 @@ describe("BareConvexSyncClient (Convex account persistence)", () => {
     assert.strictEqual(calls[1]!.url, "https://convex.openagents.com/api/mutation")
     assert.strictEqual(calls[1]!.body["path"], "sync:applySync")
     const userArgs = calls[1]!.body["args"] as Record<string, unknown>
-    assert.strictEqual(userArgs["operation"], "bare-u:conv-1:turn-1")
+    assert.strictEqual(userArgs["operation"], "app-u:conv-1:turn-1")
     assert.strictEqual(userArgs["title"], "Hello Convex")
     assert.strictEqual(userArgs["compute"], "local")
     assert.strictEqual(userArgs["model"], "psionic/inkling-2-mini")
@@ -381,11 +381,11 @@ describe("BareConvexSyncClient (Convex account persistence)", () => {
     assert.strictEqual(savedAssistant, true)
     assert.strictEqual(calls.length, 3)
     const assistantArgs = calls[2]!.body["args"] as Record<string, unknown>
-    assert.strictEqual(assistantArgs["operation"], "bare-a:conv-1:turn-1")
+    assert.strictEqual(assistantArgs["operation"], "app-a:conv-1:turn-1")
     assert.strictEqual(assistantArgs["model"], "psionic/inkling-2-mini")
     assert.strictEqual(assistantArgs["output"], "Done!")
 
-    const hydrated = mapConvexEventsToBareMessages([
+    const hydrated = mapConvexEventsToAppMessages([
       { sequence: 1, turnId: "t1", kind: "user_message", text: "Hello Convex", createdMs: 100 },
       { sequence: 2, turnId: "t1", kind: "thinking_delta", text: "Checking...", createdMs: 101 },
       { sequence: 3, turnId: "t1", kind: "tool_call", toolId: "cmd1", toolName: "Bash", toolArgs: "ls", createdMs: 102 },
@@ -401,11 +401,11 @@ describe("BareConvexSyncClient (Convex account persistence)", () => {
   })
 })
 
-describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls)", () => {
+describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool calls)", () => {
   it.effect("enforces WorkOS login gate before any messages, completes email magic auth, hydrates Convex, and locks on logout", () =>
     Effect.gen(function* () {
       const submitted: Array<string> = []
-      const spy: BareTestSpy = {
+      const spy: AppTestSpy = {
         savedUserMessages: [],
         savedAssistantTurns: [],
         magicStarts: [],
@@ -413,7 +413,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
         oauthStarts: [],
         hydrateCalls: []
       }
-      const testLayer = makeBareTestLayer(submitted, {
+      const testLayer = makeAppTestLayer(submitted, {
         spy,
         hydratedConversation: {
           conversationId: "conv-saved-1",
@@ -449,17 +449,17 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
       const win = window as unknown as Record<string, unknown>
       const prevOverride = win["__oaDesktopPostMessage"]
       const posted: Array<unknown> = []
-      resetBareNativeBridgeForTests()
+      resetAppNativeBridgeForTests()
       win["__oaDesktopPostMessage"] = (payload: unknown) => {
         posted.push(payload)
       }
 
       try {
         yield* Effect.gen(function* () {
-          const play = yield* HtmlPlay.make(BareApp, {})
+          const play = yield* HtmlPlay.make(OpenAgentsApp, {})
           // Starts checking auth and immediately requests getAuth from the native host — chat composer MUST NOT exist.
-          yield* play.expect(Locator.testId("bare-auth-checking")).toExist()
-          yield* play.expect(Locator.testId("bare-input")).toBeAbsent()
+          yield* play.expect(Locator.testId("app-auth-checking")).toExist()
+          yield* play.expect(Locator.testId("app-input")).toBeAbsent()
           assert.ok(
             posted.some(
               (p) =>
@@ -467,17 +467,17 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
                 p !== null &&
                 (p as Record<string, unknown>)["method"] === "getAuth"
             ),
-            "BareApp must request getAuth from the native host on mount"
+            "OpenAgentsApp must request getAuth from the native host on mount"
           )
 
           // Signed out -> renders WorkOS Login/Sign-up Gate, ignores any rogue worker events.
-          dispatchBareWorkerEvent({ kind: "auth", state: "signed_out", accountId: "", email: "", label: "" })
-          dispatchBareWorkerEvent({ kind: "reply", text: "Unauthed leak should never render" })
+          dispatchAppWorkerEvent({ kind: "auth", state: "signed_out", accountId: "", email: "", label: "" })
+          dispatchAppWorkerEvent({ kind: "reply", text: "Unauthed leak should never render" })
           yield* TestHost.settle
-          yield* play.expect(Locator.testId("bare-login-gate")).toExist()
+          yield* play.expect(Locator.testId("app-login-gate")).toExist()
           yield* play.expect(Locator.testId("login-oauth-google")).toExist()
           yield* play.expect(Locator.testId("login-oauth-apple")).toExist()
-          yield* play.expect(Locator.testId("bare-input")).toBeAbsent()
+          yield* play.expect(Locator.testId("app-input")).toBeAbsent()
           yield* play.expect(Locator.text("Unauthed leak")).toBeAbsent()
 
           // Complete WorkOS Magic Auth (email -> 6-digit code)
@@ -491,21 +491,21 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           assert.deepStrictEqual(spy.magicVerifies, [{ email: "chris@openagents.com", code: "123456" }])
 
           // Unlocks chat and hydrates saved Convex conversation for this account
-          yield* play.expect(Locator.testId("bare-login-gate")).toBeAbsent()
-          yield* play.expect(Locator.testId("bare-input")).toExist()
+          yield* play.expect(Locator.testId("app-login-gate")).toBeAbsent()
+          yield* play.expect(Locator.testId("app-input")).toExist()
           assert.deepStrictEqual(spy.hydrateCalls, ["wos_user_test"])
           yield* play.expect(Locator.text("Previously saved question")).toExist()
           yield* play.expect(Locator.text("Previously saved answer")).toExist()
 
           // Logout immediately wipes messages and re-locks to the WorkOS Login Gate
-          dispatchBareWorkerEvent({ kind: "auth", state: "signed_out", accountId: "", email: "", label: "" })
+          dispatchAppWorkerEvent({ kind: "auth", state: "signed_out", accountId: "", email: "", label: "" })
           yield* TestHost.settle
-          yield* play.expect(Locator.testId("bare-login-gate")).toExist()
-          yield* play.expect(Locator.testId("bare-input")).toBeAbsent()
+          yield* play.expect(Locator.testId("app-login-gate")).toExist()
+          yield* play.expect(Locator.testId("app-input")).toBeAbsent()
           yield* play.expect(Locator.text("Previously saved question")).toBeAbsent()
         }).pipe(Effect.provide(testLayer))
       } finally {
-        resetBareNativeBridgeForTests()
+        resetAppNativeBridgeForTests()
         if (prevOverride === undefined) delete win["__oaDesktopPostMessage"]
         else win["__oaDesktopPostMessage"] = prevOverride
       }
@@ -515,7 +515,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
   it.effect("streams Neon thoughts, tool calls with expandable output, file reads, replies, and saves turns to Convex", () =>
     Effect.gen(function* () {
       const submitted: Array<string> = []
-      const spy: BareTestSpy = {
+      const spy: AppTestSpy = {
         savedUserMessages: [],
         savedAssistantTurns: [],
         magicStarts: [],
@@ -523,45 +523,45 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
         oauthStarts: [],
         hydrateCalls: []
       }
-      const testLayer = makeBareTestLayer(submitted, { spy })
+      const testLayer = makeAppTestLayer(submitted, { spy })
 
       yield* Effect.gen(function* () {
-        const play = yield* HtmlPlay.make(BareApp, {})
+        const play = yield* HtmlPlay.make(OpenAgentsApp, {})
         signInTestAccount()
         yield* TestHost.settle
 
-        yield* play.expect(Locator.testId("bare-input")).toExist()
-        yield* play.expect(Locator.testId("bare-input")).toHaveAttribute(
+        yield* play.expect(Locator.testId("app-input")).toExist()
+        yield* play.expect(Locator.testId("app-input")).toHaveAttribute(
           "placeholder",
           "Message OpenAgents"
         )
-        yield* play.expect(Locator.testId("bare-submit")).toHaveAttribute("aria-disabled", "true")
+        yield* play.expect(Locator.testId("app-submit")).toHaveAttribute("aria-disabled", "true")
 
         // Type prompt and submit
-        yield* play.type(Locator.testId("bare-input"), "Check git status")
-        yield* play.expect(Locator.testId("bare-submit")).toHaveAttribute("aria-disabled", false)
-        yield* play.click(Locator.testId("bare-submit"))
+        yield* play.type(Locator.testId("app-input"), "Check git status")
+        yield* play.expect(Locator.testId("app-submit")).toHaveAttribute("aria-disabled", false)
+        yield* play.click(Locator.testId("app-submit"))
 
         assert.deepStrictEqual(submitted, ["Check git status"])
         assert.strictEqual(spy.savedUserMessages.length, 1)
         assert.strictEqual(spy.savedUserMessages[0]!.text, "Check git status")
         assert.strictEqual(spy.savedUserMessages[0]!.isFirstMessage, true)
 
-        yield* play.expect(Locator.testId("bare-input")).toHaveValue("")
+        yield* play.expect(Locator.testId("app-input")).toHaveValue("")
         yield* play.expect(Locator.text("Check git status")).toExist()
-        yield* play.expect(Locator.testId("bare-stop")).toExist()
+        yield* play.expect(Locator.testId("app-stop")).toExist()
 
         // Stream thought, running tool call, completed tool output, file view, and final reply
-        dispatchBareWorkerEvent({ kind: "thought", text: "Checking repository status." }, 1000)
+        dispatchAppWorkerEvent({ kind: "thought", text: "Checking repository status." }, 1000)
         yield* play.expect(Locator.testId("ai-activity-group")).toExist()
         yield* play.expect(Locator.text("Checking repository status.")).toExist()
         yield* play.expect(Locator.testId("working-row")).toExist()
 
-        dispatchBareWorkerEvent({ kind: "ask", command: "git status --short", ticket: 1 }, 1010)
+        dispatchAppWorkerEvent({ kind: "ask", command: "git status --short", ticket: 1 }, 1010)
         yield* play.expect(Locator.text("Running")).toExist()
         yield* play.expect(Locator.text("git status --short")).toExist()
 
-        dispatchBareWorkerEvent(
+        dispatchAppWorkerEvent(
           {
             kind: "command",
             command: "git status --short",
@@ -577,14 +577,14 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
         yield* play.click(Locator.text("git status --short"))
         yield* play.expect(Locator.text("M apps/desktop/main.swift")).toExist()
 
-        dispatchBareWorkerEvent({ kind: "view", path: "apps/desktop/core.coax", found: true }, 2300)
+        dispatchAppWorkerEvent({ kind: "view", path: "apps/desktop/core.coax", found: true }, 2300)
         yield* play.expect(Locator.text("core.coax")).toExist()
 
-        dispatchBareWorkerEvent({ kind: "reply", text: "One modified file: `main.swift`." }, 2400)
-        dispatchBareWorkerEvent({ kind: "ended", ending: "finished", text: "" }, 4000)
+        dispatchAppWorkerEvent({ kind: "reply", text: "One modified file: `main.swift`." }, 2400)
+        dispatchAppWorkerEvent({ kind: "ended", ending: "finished", text: "" }, 4000)
 
         yield* play.expect(Locator.text("One modified file:")).toExist()
-        yield* play.expect(Locator.testId("bare-submit")).toExist()
+        yield* play.expect(Locator.testId("app-submit")).toExist()
         yield* play.expect(Locator.testId("working-row")).toBeAbsent()
         yield* play.expect(Locator.testId("ai-activity-summary")).toHaveText(
           "Worked for 3s · ran 1 command · read 1 file"
@@ -601,7 +601,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
         assert.strictEqual(spy.savedAssistantTurns[0]!.activityCount, 3)
 
         const streamingReply = Locator.inside(
-          Locator.testId("bare-reply"),
+          Locator.testId("app-reply"),
           Locator.attr("data-streaming", "")
         )
         yield* play.expect(streamingReply).toExist()
@@ -618,27 +618,27 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
     () =>
       Effect.gen(function* () {
         const submitted: Array<string> = []
-        const testLayer = makeBareTestLayer(submitted)
+        const testLayer = makeAppTestLayer(submitted)
 
         yield* Effect.gen(function* () {
-          const play = yield* HtmlPlay.make(BareApp, {})
+          const play = yield* HtmlPlay.make(OpenAgentsApp, {})
           signInTestAccount()
           yield* TestHost.settle
 
-          yield* play.type(Locator.testId("bare-input"), "Explain streaming")
-          yield* play.click(Locator.testId("bare-submit"))
+          yield* play.type(Locator.testId("app-input"), "Explain streaming")
+          yield* play.click(Locator.testId("app-submit"))
 
           const streamingReply = Locator.inside(
-            Locator.testId("bare-reply"),
+            Locator.testId("app-reply"),
             Locator.attr("data-streaming", "")
           )
-          const replyParagraphs = Locator.inside(Locator.testId("bare-reply"), Locator.tag("p"))
+          const replyParagraphs = Locator.inside(Locator.testId("app-reply"), Locator.tag("p"))
 
-          dispatchBareWorkerEvent({ kind: "reply", text: "First paragraph" }, 0)
+          dispatchAppWorkerEvent({ kind: "reply", text: "First paragraph" }, 0)
           yield* TestHost.settle
-          yield* play.expect(Locator.testId("bare-reply")).toBeAbsent()
+          yield* play.expect(Locator.testId("app-reply")).toBeAbsent()
 
-          dispatchBareWorkerEvent({ kind: "reply", text: " done.\n\nSecond paragraph" }, 50)
+          dispatchAppWorkerEvent({ kind: "reply", text: " done.\n\nSecond paragraph" }, 50)
           yield* TestHost.settle
           yield* play.expect(streamingReply).toExist()
           const paragraphsAfterFirst = play.root.all(replyParagraphs)
@@ -646,14 +646,14 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           const firstParagraphNode = paragraphsAfterFirst[0]!
           assert.strictEqual(Locator.textOf(firstParagraphNode), "First paragraph done.")
 
-          dispatchBareWorkerEvent(
+          dispatchAppWorkerEvent(
             { kind: "reply", text: " finished.\n\nThird partial" },
             50 + ASSISTANT_DELIVERY_THROTTLE_MS - 100
           )
           yield* TestHost.settle
           assert.strictEqual(play.root.all(replyParagraphs).length, 1)
 
-          dispatchBareWorkerEvent(
+          dispatchAppWorkerEvent(
             { kind: "reply", text: " still typing" },
             50 + ASSISTANT_DELIVERY_THROTTLE_MS
           )
@@ -676,7 +676,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           assert.strictEqual(paragraphsAfterIdle[0], firstParagraphNode)
           assert.strictEqual(Locator.textOf(paragraphsAfterIdle[2]!), "Third partial still typing")
 
-          dispatchBareWorkerEvent({ kind: "ended", ending: "finished", text: "" }, 2000)
+          dispatchAppWorkerEvent({ kind: "ended", ending: "finished", text: "" }, 2000)
           yield* TestHost.settle
           yield* play.expect(streamingReply).toExist()
           yield* TestClock.adjust(`${STREAM_FADE_SETTLE_MS} millis`)
@@ -745,7 +745,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
         const submitted: Array<string> = []
         const pickedCwdCalls: Array<string> = []
         let browseCount = 0
-        const testLayer = makeBareTestLayer(submitted, {
+        const testLayer = makeAppTestLayer(submitted, {
           onPickCwd: () => {
             browseCount += 1
           },
@@ -755,31 +755,31 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
         })
 
         yield* Effect.gen(function* () {
-          resetBareNativeBridgeForTests()
-          const play = yield* HtmlPlay.make(BareApp, {})
+          resetAppNativeBridgeForTests()
+          const play = yield* HtmlPlay.make(OpenAgentsApp, {})
           signInTestAccount()
           yield* TestHost.settle
 
-          yield* play.expect(Locator.testId("bare-cwd-trigger")).toHaveText("Choose folder")
+          yield* play.expect(Locator.testId("app-cwd-trigger")).toHaveText("Choose folder")
 
-          dispatchBareWorkerEvent({
+          dispatchAppWorkerEvent({
             kind: "cwd",
             cwd: "/Users/alice/work/openagents",
             recentCwds: ["/Users/alice/work/openagents", "/Users/alice/work/other-app"]
           })
           yield* TestHost.settle
-          yield* play.expect(Locator.testId("bare-cwd-trigger")).toHaveText("openagents")
+          yield* play.expect(Locator.testId("app-cwd-trigger")).toHaveText("openagents")
 
-          yield* play.click(Locator.testId("bare-cwd-trigger"))
+          yield* play.click(Locator.testId("app-cwd-trigger"))
           yield* play.expect(Locator.testId("working-dir-popup")).toExist()
           yield* play.click(Locator.text("other-app", { exact: true }))
           assert.deepStrictEqual(pickedCwdCalls, ["/Users/alice/work/other-app"])
-          yield* play.expect(Locator.testId("bare-cwd-trigger")).toHaveText("other-app")
+          yield* play.expect(Locator.testId("app-cwd-trigger")).toHaveText("other-app")
 
-          yield* play.click(Locator.testId("bare-cwd-trigger"))
+          yield* play.click(Locator.testId("app-cwd-trigger"))
           yield* play.click(Locator.testId("working-dir-browse"))
           assert.strictEqual(browseCount, 1)
-          resetBareNativeBridgeForTests()
+          resetAppNativeBridgeForTests()
         }).pipe(Effect.provide(testLayer))
       })
   )
@@ -790,25 +790,25 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
       Effect.gen(function* () {
         const win = window as unknown as Record<string, unknown>
         const submitted: Array<string> = []
-        const testLayer = makeBareTestLayer(submitted)
+        const testLayer = makeAppTestLayer(submitted)
         try {
-          resetBareNativeBridgeForTests()
-          win["__oaBareInitialCwd"] = {
+          resetAppNativeBridgeForTests()
+          win["__oaAppInitialCwd"] = {
             kind: "cwd",
             cwd: "/home/alice/repos/openagents",
             recentCwds: ["/home/alice/repos/openagents", "/home/alice/repos/sidecar"]
           }
 
           yield* Effect.gen(function* () {
-            const play = yield* HtmlPlay.make(BareApp, {})
+            const play = yield* HtmlPlay.make(OpenAgentsApp, {})
             signInTestAccount()
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("bare-cwd-trigger")).toHaveText("openagents")
-            yield* play.click(Locator.testId("bare-cwd-trigger"))
+            yield* play.expect(Locator.testId("app-cwd-trigger")).toHaveText("openagents")
+            yield* play.click(Locator.testId("app-cwd-trigger"))
             yield* play.expect(Locator.text("sidecar", { exact: true })).toExist()
           }).pipe(Effect.provide(testLayer))
         } finally {
-          resetBareNativeBridgeForTests()
+          resetAppNativeBridgeForTests()
         }
       })
   )
@@ -820,22 +820,22 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
         const win = window as unknown as Record<string, unknown>
         const prevOverride = win["__oaDesktopPostMessage"]
         const submitted: Array<string> = []
-        const testLayer = makeBareTestLayer(submitted)
+        const testLayer = makeAppTestLayer(submitted)
         try {
-          resetBareNativeBridgeForTests()
-          dispatchBareWorkerEvent({
+          resetAppNativeBridgeForTests()
+          dispatchAppWorkerEvent({
             kind: "cwd",
             cwd: "/Users/alice/work/persisted-early",
             recentCwds: ["/Users/alice/work/persisted-early"]
           })
           yield* Effect.gen(function* () {
-            const play = yield* HtmlPlay.make(BareApp, {})
+            const play = yield* HtmlPlay.make(OpenAgentsApp, {})
             signInTestAccount()
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("bare-cwd-trigger")).toHaveText("persisted-early")
+            yield* play.expect(Locator.testId("app-cwd-trigger")).toHaveText("persisted-early")
           }).pipe(Effect.provide(testLayer))
 
-          resetBareNativeBridgeForTests()
+          resetAppNativeBridgeForTests()
           const posted: Array<unknown> = []
           win["__oaDesktopPostMessage"] = (payload: unknown) => {
             posted.push(payload)
@@ -844,7 +844,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
               payload !== null &&
               (payload as Record<string, unknown>)["method"] === "getCwd"
             ) {
-              dispatchBareWorkerEvent({
+              dispatchAppWorkerEvent({
                 kind: "cwd",
                 cwd: "C:\\Users\\alice\\work\\win-project",
                 recentCwds: ["C:\\Users\\alice\\work\\win-project"]
@@ -852,7 +852,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             }
           }
           yield* Effect.gen(function* () {
-            const play = yield* HtmlPlay.make(BareApp, {})
+            const play = yield* HtmlPlay.make(OpenAgentsApp, {})
             signInTestAccount()
             yield* TestHost.settle
             assert.ok(
@@ -863,10 +863,10 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
                   (p as Record<string, unknown>)["method"] === "getCwd"
               )
             )
-            yield* play.expect(Locator.testId("bare-cwd-trigger")).toHaveText("win-project")
+            yield* play.expect(Locator.testId("app-cwd-trigger")).toHaveText("win-project")
           }).pipe(Effect.provide(testLayer))
         } finally {
-          resetBareNativeBridgeForTests()
+          resetAppNativeBridgeForTests()
           if (prevOverride === undefined) delete win["__oaDesktopPostMessage"]
           else win["__oaDesktopPostMessage"] = prevOverride
         }
@@ -880,22 +880,22 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
         const win = window as unknown as Record<string, unknown>
         const prevOverride = win["__oaDesktopPostMessage"]
         const submitted: Array<string> = []
-        const testLayer = makeBareTestLayer(submitted)
+        const testLayer = makeAppTestLayer(submitted)
         try {
           // 1) Without a native bridge, mount immediately locks to the WorkOS login gate instead of spinning.
           delete win["__oaDesktopPostMessage"]
-          resetBareNativeBridgeForTests()
+          resetAppNativeBridgeForTests()
           yield* Effect.gen(function* () {
-            const play = yield* HtmlPlay.make(BareApp, {})
+            const play = yield* HtmlPlay.make(OpenAgentsApp, {})
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("bare-auth-checking")).toBeAbsent()
-            yield* play.expect(Locator.testId("bare-login-gate")).toExist()
+            yield* play.expect(Locator.testId("app-auth-checking")).toBeAbsent()
+            yield* play.expect(Locator.testId("app-login-gate")).toExist()
           }).pipe(Effect.provide(testLayer))
 
           // 2) Pre-mount auth event (e.g. native pushed signed_out before Effect mounted) replays immediately.
-          resetBareNativeBridgeForTests()
+          resetAppNativeBridgeForTests()
           win["__oaDesktopPostMessage"] = () => {}
-          dispatchBareWorkerEvent({
+          dispatchAppWorkerEvent({
             kind: "auth",
             state: "signed_out",
             accountId: "",
@@ -903,13 +903,13 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             label: ""
           })
           yield* Effect.gen(function* () {
-            const play = yield* HtmlPlay.make(BareApp, {})
+            const play = yield* HtmlPlay.make(OpenAgentsApp, {})
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("bare-auth-checking")).toBeAbsent()
-            yield* play.expect(Locator.testId("bare-login-gate")).toExist()
+            yield* play.expect(Locator.testId("app-auth-checking")).toBeAbsent()
+            yield* play.expect(Locator.testId("app-login-gate")).toExist()
           }).pipe(Effect.provide(testLayer))
         } finally {
-          resetBareNativeBridgeForTests()
+          resetAppNativeBridgeForTests()
           if (prevOverride === undefined) delete win["__oaDesktopPostMessage"]
           else win["__oaDesktopPostMessage"] = prevOverride
         }
@@ -923,45 +923,45 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
         const submitted: Array<string> = []
         const pendingOAuthLayer = Layer.mergeAll(
           TestHost.layer(),
-          StartBareMagicAuth.toLayer(() => Effect.never),
-          VerifyBareMagicAuth.toLayer(() => Effect.never),
-          StartBareOAuth.toLayer(() => Effect.never),
-          HydrateBareConvex.toLayer(({ accountId }) =>
+          StartAppMagicAuth.toLayer(() => Effect.never),
+          VerifyAppMagicAuth.toLayer(() => Effect.never),
+          StartAppOAuth.toLayer(() => Effect.never),
+          HydrateAppConvex.toLayer(({ accountId }) =>
             Effect.succeed(
-              BareMsg.ConvexHydrated({
+              AppMsg.ConvexHydrated({
                 result: { accountId, conversationId: "", conversations: [], messages: [] }
               })
             )
           ),
-          LoadBareConversation.toLayer(({ accountId, conversationId, gen }) =>
+          LoadAppConversation.toLayer(({ accountId, conversationId, gen }) =>
             Effect.succeed(
-              BareMsg.ConversationLoaded({
+              AppMsg.ConversationLoaded({
                 result: { accountId, conversationId, gen, ok: true, messages: [] }
               })
             )
           ),
-          SetBareConversation.toLayer(() => Effect.void),
-          SaveBareUserMessage.toLayer(() => Effect.void),
-          SaveBareAssistantTurn.toLayer(() => Effect.void),
-          SubmitBarePrompt.toLayer(({ text }) => {
+          SetAppConversation.toLayer(() => Effect.void),
+          SaveAppUserMessage.toLayer(() => Effect.void),
+          SaveAppAssistantTurn.toLayer(() => Effect.void),
+          SubmitAppPrompt.toLayer(({ text }) => {
             submitted.push(text)
-            return Effect.succeed(BareMsg.SubmitAck({ accepted: true }))
+            return Effect.succeed(AppMsg.SubmitAck({ accepted: true }))
           }),
-          InterruptBareTurn.toLayer(() => Effect.void),
-          PickBareCwd.toLayer(() => Effect.void),
-          ProcessBareImages.layer,
-          SetBareCwd.toLayer(() => Effect.void),
-          CheckBareUpdate.toLayer(() => Effect.void),
-          ApplyBareUpdate.toLayer(() => Effect.void),
-          ScheduleBareStreamFlush.layer,
-          ScheduleBareFadeSettle.layer
+          InterruptAppTurn.toLayer(() => Effect.void),
+          PickAppCwd.toLayer(() => Effect.void),
+          ProcessAppImages.layer,
+          SetAppCwd.toLayer(() => Effect.void),
+          CheckAppUpdate.toLayer(() => Effect.void),
+          ApplyAppUpdate.toLayer(() => Effect.void),
+          ScheduleAppStreamFlush.layer,
+          ScheduleAppFadeSettle.layer
         )
-        resetBareNativeBridgeForTests()
+        resetAppNativeBridgeForTests()
         try {
           yield* Effect.gen(function* () {
-            const play = yield* HtmlPlay.make(BareApp, {})
+            const play = yield* HtmlPlay.make(OpenAgentsApp, {})
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("bare-login-gate")).toExist()
+            yield* play.expect(Locator.testId("app-login-gate")).toExist()
             yield* play.click(Locator.testId("login-oauth-google"))
             yield* TestHost.settle
 
@@ -972,7 +972,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             yield* play.expect(Locator.text("Sending code…")).toBeAbsent()
           }).pipe(Effect.provide(pendingOAuthLayer))
         } finally {
-          resetBareNativeBridgeForTests()
+          resetAppNativeBridgeForTests()
         }
       })
   )
@@ -1001,12 +1001,12 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
         const submitted: Array<string> = []
         const switchedConversations: Array<string> = []
         const now = Date.now()
-        const testLayer = makeBareTestLayer(submitted, {
+        const testLayer = makeAppTestLayer(submitted, {
           onSetConversation: (id) => switchedConversations.push(id),
           hydratedConversation: {
             conversationId: "conv-2",
             conversations: [
-              // Deliberately unsorted input to verify BareApp enforces strict chronological ordering
+              // Deliberately unsorted input to verify OpenAgentsApp enforces strict chronological ordering
               {
                 id: "conv-1",
                 title: "Earlier architecture thread",
@@ -1081,21 +1081,21 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           }
         })
 
-        resetBareNativeBridgeForTests()
+        resetAppNativeBridgeForTests()
         try {
           yield* Effect.gen(function* () {
-            const play = yield* HtmlPlay.make(BareApp, {})
+            const play = yield* HtmlPlay.make(OpenAgentsApp, {})
             signInTestAccount()
             yield* TestHost.settle
 
             // Sidebar renders with both Convex conversations in chronological order (newest first).
-            yield* play.expect(Locator.testId("bare-sidebar")).toExist()
-            yield* play.expect(Locator.testId("bare-sidebar-conv-conv-2")).toExist()
-            yield* play.expect(Locator.testId("bare-sidebar-conv-conv-1")).toExist()
+            yield* play.expect(Locator.testId("app-sidebar")).toExist()
+            yield* play.expect(Locator.testId("app-sidebar-conv-conv-2")).toExist()
+            yield* play.expect(Locator.testId("app-sidebar-conv-conv-1")).toExist()
             yield* play.expect(Locator.text("Latest answer hydrated")).toExist()
 
             // Click earlier chat -> switches native conversation and rehydrates its Convex messages.
-            yield* play.click(Locator.testId("bare-sidebar-conv-conv-1-hit"))
+            yield* play.click(Locator.testId("app-sidebar-conv-conv-1-hit"))
             yield* TestHost.settle
             assert.deepStrictEqual(switchedConversations, ["conv-1"])
             yield* play.expect(Locator.text("Explain the architecture")).toExist()
@@ -1103,26 +1103,26 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             yield* play.expect(Locator.text("Latest answer hydrated")).toBeAbsent()
 
             // Click New chat -> clears thread and resets native conversation session.
-            yield* play.click(Locator.testId("bare-new-chat"))
+            yield* play.click(Locator.testId("app-new-chat"))
             yield* TestHost.settle
             assert.deepStrictEqual(switchedConversations, ["conv-1", ""])
             yield* play.expect(Locator.text("Rehydrated earlier architecture reply")).toBeAbsent()
 
             // Toggle sidebar closed and open cleanly using the fixed top-bar toggle button.
-            yield* play.expect(Locator.testId("bare-header")).toExist()
-            yield* play.expect(Locator.testId("bare-sidebar-toggle")).toExist()
-            yield* play.click(Locator.testId("bare-sidebar-toggle"))
+            yield* play.expect(Locator.testId("app-header")).toExist()
+            yield* play.expect(Locator.testId("app-sidebar-toggle")).toExist()
+            yield* play.click(Locator.testId("app-sidebar-toggle"))
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("bare-sidebar")).toBeAbsent()
-            yield* play.expect(Locator.testId("bare-header")).toExist()
-            yield* play.expect(Locator.testId("bare-sidebar-toggle")).toExist()
+            yield* play.expect(Locator.testId("app-sidebar")).toBeAbsent()
+            yield* play.expect(Locator.testId("app-header")).toExist()
+            yield* play.expect(Locator.testId("app-sidebar-toggle")).toExist()
 
-            yield* play.click(Locator.testId("bare-sidebar-toggle"))
+            yield* play.click(Locator.testId("app-sidebar-toggle"))
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("bare-sidebar")).toExist()
+            yield* play.expect(Locator.testId("app-sidebar")).toExist()
           }).pipe(Effect.provide(testLayer))
         } finally {
-          resetBareNativeBridgeForTests()
+          resetAppNativeBridgeForTests()
         }
       })
   )
@@ -1132,7 +1132,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
     () =>
       Effect.gen(function* () {
         const submitted: Array<string> = []
-        const spy: BareTestSpy = {
+        const spy: AppTestSpy = {
           savedUserMessages: [],
           submittedPayloads: [],
           savedAssistantTurns: [],
@@ -1141,7 +1141,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           oauthStarts: [],
           hydrateCalls: []
         }
-        const testLayer = makeBareTestLayer(submitted, { spy })
+        const testLayer = makeAppTestLayer(submitted, { spy })
         // 1x1 transparent PNG bytes
         const tinyPngBytes = Uint8Array.from([
           137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8,
@@ -1149,38 +1149,38 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           63, 0, 5, 254, 2, 254, 167, 53, 129, 132, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130
         ])
 
-        resetBareNativeBridgeForTests()
+        resetAppNativeBridgeForTests()
         try {
           yield* Effect.gen(function* () {
-            const play = yield* HtmlPlay.make(BareApp, {})
+            const play = yield* HtmlPlay.make(OpenAgentsApp, {})
             signInTestAccount()
             yield* TestHost.settle
 
             // Attach button & file input exist in the composer.
-            yield* play.expect(Locator.testId("bare-attach-image-btn")).toExist()
-            yield* play.expect(Locator.testId("bare-attach-image-input")).toExist()
-            const fileInput = Locator.testId("bare-attach-image-input")
+            yield* play.expect(Locator.testId("app-attach-image-btn")).toExist()
+            yield* play.expect(Locator.testId("app-attach-image-input")).toExist()
+            const fileInput = Locator.testId("app-attach-image-input")
 
             // Unsupported file via file picker shows clear dismissible error.
             const badFile = new File(["hello"], "notes.txt", { type: "text/plain" })
             yield* play.change(fileInput, { files: [badFile] })
             yield* TestClock.adjust("50 millis")
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("bare-attachment-error")).toExist()
+            yield* play.expect(Locator.testId("app-attachment-error")).toExist()
             yield* play.click(HtmlLocator.role("button", { name: "Dismiss attachment error" }))
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("bare-attachment-error")).toBeAbsent()
+            yield* play.expect(Locator.testId("app-attachment-error")).toBeAbsent()
 
             // Stage a valid PNG image -> thumbnail strip appears and enables captionless submit.
             const png1 = new File([tinyPngBytes], "screenshot.png", { type: "image/png" })
             yield* play.change(fileInput, { files: [png1] })
             yield* TestClock.adjust("50 millis")
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("bare-composer-attachments")).toExist()
-            yield* play.expect(Locator.testId("bare-composer-thumb")).toExist()
+            yield* play.expect(Locator.testId("app-composer-attachments")).toExist()
+            yield* play.expect(Locator.testId("app-composer-thumb")).toExist()
 
             // Submit with empty draft (captionless image send).
-            yield* play.click(Locator.testId("bare-submit"))
+            yield* play.click(Locator.testId("app-submit"))
             yield* TestHost.settle
             assert.strictEqual(spy.submittedPayloads?.length, 1)
             assert.strictEqual(spy.submittedPayloads?.[0]?.text, defaultImagePrompt(1))
@@ -1190,8 +1190,8 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             assert.strictEqual(spy.savedUserMessages[0]?.attachments?.length, 1)
 
             // Staged strip clears after submit, and user bubble renders attachment gallery.
-            yield* play.expect(Locator.testId("bare-composer-attachments")).toBeAbsent()
-            yield* play.expect(Locator.testId("bare-user-msg")).toExist()
+            yield* play.expect(Locator.testId("app-composer-attachments")).toBeAbsent()
+            yield* play.expect(Locator.testId("app-user-msg")).toExist()
             yield* play.expect(HtmlLocator.role("button", { name: "View screenshot.png" })).toExist()
 
             // Clicking the message attachment thumbnail opens the full-screen lightbox.
@@ -1203,7 +1203,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             yield* play.expect(Locator.testId("attachment-lightbox")).toBeAbsent()
 
             // Finish turn, then stage another image via clipboard paste and verify removing it works.
-            dispatchBareWorkerEvent({ kind: "ended", ending: "finished", text: "Looks good!" })
+            dispatchAppWorkerEvent({ kind: "ended", ending: "finished", text: "Looks good!" })
             yield* TestHost.settle
 
             const png2 = new File([tinyPngBytes], "pasted.png", { type: "image/png" })
@@ -1218,10 +1218,10 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             assert.strictEqual(pasteEvt.defaultPrevented, true)
             yield* TestClock.adjust("50 millis")
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("bare-composer-thumb")).toExist()
-            yield* play.click(Locator.testId("bare-composer-thumb-remove"))
+            yield* play.expect(Locator.testId("app-composer-thumb")).toExist()
+            yield* play.click(Locator.testId("app-composer-thumb-remove"))
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("bare-composer-thumb")).toBeAbsent()
+            yield* play.expect(Locator.testId("app-composer-thumb")).toBeAbsent()
 
             // Stage another image via drag-and-drop, then click New chat -> staged images are cleared.
             const png3 = new File([tinyPngBytes], "dropped.png", { type: "image/png" })
@@ -1233,13 +1233,13 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             assert.strictEqual(dropEvt.defaultPrevented, true)
             yield* TestClock.adjust("50 millis")
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("bare-composer-thumb")).toExist()
-            yield* play.click(Locator.testId("bare-new-chat"))
+            yield* play.expect(Locator.testId("app-composer-thumb")).toExist()
+            yield* play.click(Locator.testId("app-new-chat"))
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("bare-composer-attachments")).toBeAbsent()
+            yield* play.expect(Locator.testId("app-composer-attachments")).toBeAbsent()
           }).pipe(Effect.provide(testLayer))
         } finally {
-          resetBareNativeBridgeForTests()
+          resetAppNativeBridgeForTests()
         }
       })
   )
@@ -1256,10 +1256,10 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
       sizeBytes: 1200
     }
 
-    // Verify mapConvexEventsToBareMessages attaches decoded __oa_attachments to the user message
+    // Verify mapConvexEventsToAppMessages attaches decoded __oa_attachments to the user message
     // and excludes it from the assistant activity items.
     const persisted = buildPersistedAttachments([sampleAtt])
-    const reconstructed = mapConvexEventsToBareMessages([
+    const reconstructed = mapConvexEventsToAppMessages([
       {
         sequence: 1,
         turnId: "turn-img-1",
@@ -1305,7 +1305,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
 
     // Verify saveUserMessage persists both user_message and __oa_attachments tool_call for captionless turns.
     const postedBodies: Array<Record<string, unknown>> = []
-    const client = new BareConvexSyncClient({
+    const client = new AppConvexSyncClient({
       getSyncToken: async () => ({
         token: "tok_test",
         expiresAtMs: Date.now() + 60_000,
@@ -1343,12 +1343,12 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
     "live-syncs remote assistant progress, final answers, new sidebar chats, and active-row refresh without clobbering local turns",
     () =>
       Effect.gen(function* () {
-        resetBareNativeBridgeForTests()
+        resetAppNativeBridgeForTests()
         try {
           const submitted: Array<string> = []
           const setConversations: Array<string> = []
           let loadCount = 0
-          const initialUserOnly: ReadonlyArray<BareMessage> = [
+          const initialUserOnly: ReadonlyArray<AppMessage> = [
             {
               id: "convex-u-turn4",
               role: "user",
@@ -1362,7 +1362,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
               fadeActive: false
             }
           ]
-          const refreshedWithAnswer: ReadonlyArray<BareMessage> = [
+          const refreshedWithAnswer: ReadonlyArray<AppMessage> = [
             ...initialUserOnly,
             {
               id: "convex-a-turn4",
@@ -1378,7 +1378,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             }
           ]
 
-          const baseLayer = makeBareTestLayer(submitted, {
+          const baseLayer = makeAppTestLayer(submitted, {
             onSetConversation: (id) => setConversations.push(id),
             hydratedConversation: {
               conversationId: "conv-linux-1",
@@ -1396,10 +1396,10 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           })
           const testLayer = Layer.merge(
             baseLayer,
-            LoadBareConversation.toLayer(({ accountId, conversationId, gen }) =>
+            LoadAppConversation.toLayer(({ accountId, conversationId, gen }) =>
               Effect.sync(() => {
                 loadCount += 1
-                return BareMsg.ConversationLoaded({
+                return AppMsg.ConversationLoaded({
                   result: {
                     accountId,
                     conversationId,
@@ -1414,8 +1414,8 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           )
 
           yield* Effect.gen(function* () {
-            const play = yield* HtmlPlay.make(BareApp, {})
-            dispatchBareWorkerEvent({
+            const play = yield* HtmlPlay.make(OpenAgentsApp, {})
+            dispatchAppWorkerEvent({
               kind: "auth",
               state: "signed_in",
               accountId: "wos_user_sync",
@@ -1425,11 +1425,11 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             yield* TestHost.settle
 
             // Initially Mac only sees the user's question from Linux (no answer yet).
-            yield* play.expect(Locator.testId("bare-user-msg")).toExist()
-            yield* play.expect(Locator.testId("bare-reply")).toBeAbsent()
+            yield* play.expect(Locator.testId("app-user-msg")).toExist()
+            yield* play.expect(Locator.testId("app-reply")).toBeAbsent()
 
             // 1. While Linux is running, a live Convex snapshot pushes remote streaming progress.
-            dispatchBareLiveSnapshot({
+            dispatchAppLiveSnapshot({
               accountId: "wos_user_sync",
               conversationId: "conv-linux-1",
               lastEventSeq: 12,
@@ -1446,7 +1446,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
                     {
                       id: "cx-stream-thought-turn4",
                       kind: "thought",
-                      text: "Inspecting BareApp.ts",
+                      text: "Inspecting OpenAgentsApp.ts",
                       running: false
                     }
                   ],
@@ -1459,10 +1459,10 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
               ]
             })
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("bare-reply")).toExist()
+            yield* play.expect(Locator.testId("app-reply")).toExist()
 
             // 2. Linux finishes and Convex pushes the completed final answer + updated sidebar list.
-            dispatchBareLiveSnapshot({
+            dispatchAppLiveSnapshot({
               accountId: "wos_user_sync",
               conversationId: "conv-linux-1",
               lastEventSeq: 301,
@@ -1471,7 +1471,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
               messages: refreshedWithAnswer
             })
             const freshNowMs = Date.now()
-            dispatchBareLiveConversations("wos_user_sync", [
+            dispatchAppLiveConversations("wos_user_sync", [
               {
                 id: "conv-linux-new",
                 title: "Fresh Linux chat",
@@ -1490,12 +1490,12 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             yield* TestHost.settle
 
             yield* play.expect(Locator.text("Added Ctrl+N / Cmd+N New Chat support.")).toExist()
-            yield* play.expect(Locator.testId("bare-sidebar-conv-conv-linux-new")).toExist()
-            yield* play.expect(Locator.testId("bare-sidebar-conv-conv-linux-1")).toExist()
+            yield* play.expect(Locator.testId("app-sidebar-conv-conv-linux-new")).toExist()
+            yield* play.expect(Locator.testId("app-sidebar-conv-conv-linux-1")).toExist()
             yield* play.expect(Locator.text("Fresh Linux chat")).toExist()
 
             // 3. Stale lower-sequence snapshot must NEVER overwrite the newer final answer.
-            dispatchBareLiveSnapshot({
+            dispatchAppLiveSnapshot({
               accountId: "wos_user_sync",
               conversationId: "conv-linux-1",
               lastEventSeq: 7,
@@ -1508,21 +1508,21 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
 
             // 4. Clicking the ALREADY-selected conversation refreshes in place without resetting worker.
             const prevSetCount = setConversations.length
-            yield* play.click(Locator.testId("bare-sidebar-conv-conv-linux-1-hit"))
+            yield* play.click(Locator.testId("app-sidebar-conv-conv-linux-1-hit"))
             yield* TestHost.settle
             assert.strictEqual(loadCount, 1)
             assert.strictEqual(setConversations.length, prevSetCount)
 
             // 5. While Mac runs a local turn and right after it finishes, shorter/stale remote snapshots
             //    must NOT erase the locally-completed turn.
-            yield* play.type(Locator.testId("bare-input"), "Follow-up from Mac")
-            yield* play.click(Locator.testId("bare-submit"))
+            yield* play.type(Locator.testId("app-input"), "Follow-up from Mac")
+            yield* play.click(Locator.testId("app-submit"))
             yield* TestHost.settle
-            dispatchBareWorkerEvent({ kind: "reply", text: "Local Mac answer." })
-            dispatchBareWorkerEvent({ kind: "ended", ending: "finished", text: "Local Mac answer." })
+            dispatchAppWorkerEvent({ kind: "reply", text: "Local Mac answer." })
+            dispatchAppWorkerEvent({ kind: "ended", ending: "finished", text: "Local Mac answer." })
             yield* TestHost.settle
 
-            dispatchBareLiveSnapshot({
+            dispatchAppLiveSnapshot({
               accountId: "wos_user_sync",
               conversationId: "conv-linux-1",
               lastEventSeq: 302,
@@ -1560,14 +1560,14 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             yield* play.expect(Locator.text("Local Mac answer.")).toExist()
           }).pipe(Effect.provide(testLayer))
         } finally {
-          resetBareNativeBridgeForTests()
+          resetAppNativeBridgeForTests()
         }
       })
   )
 
-  it("folds live streamDeltas in mapConvexSnapshotToBareMessages and budgets large assistant turns", () => {
+  it("folds live streamDeltas in mapConvexSnapshotToAppMessages and budgets large assistant turns", () => {
     const nowMs = 1_796_012_600_000
-    const liveSnap = mapConvexSnapshotToBareMessages(
+    const liveSnap = mapConvexSnapshotToAppMessages(
       {
         conversation: {
           externalId: "conv-1",
@@ -1662,7 +1662,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
     })
     let assistantFullAttempts = 0
 
-    const syncClient = new BareConvexSyncClient({
+    const syncClient = new AppConvexSyncClient({
       getSyncToken: async () => tokenGrant,
       retryDelaysMs: [0, 0],
       fetchImpl: async (_url, init) => {
@@ -1672,7 +1672,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
         }
         const op = String(body.args["operation"] ?? "")
         ops.push(op)
-        if (op.startsWith("bare-u:")) {
+        if (op.startsWith("app-u:")) {
           userWriteStarted()
           await userWriteGate
           return new Response(
@@ -1724,13 +1724,13 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
     assert.strictEqual(syncClient.hasInFlightWrite("conv-serial"), false)
     assert.strictEqual(syncClient.getMinCommittedSeq("conv-serial"), 2)
     // User write must finish before assistant write starts, then retry 503, then fallback to `:min`.
-    assert.strictEqual(ops[0], "bare-u:conv-serial:turn-1")
-    assert.strictEqual(ops[1], "bare-a:conv-serial:turn-1")
-    assert.strictEqual(ops[2], "bare-a:conv-serial:turn-1")
-    assert.strictEqual(ops[3], "bare-a:conv-serial:turn-1:min")
+    assert.strictEqual(ops[0], "app-u:conv-serial:turn-1")
+    assert.strictEqual(ops[1], "app-a:conv-serial:turn-1")
+    assert.strictEqual(ops[2], "app-a:conv-serial:turn-1")
+    assert.strictEqual(ops[3], "app-a:conv-serial:turn-1:min")
 
     // 2. Snapshot tail pagination beyond 4096 events
-    const snapClient = new BareConvexSyncClient({
+    const snapClient = new AppConvexSyncClient({
       getSyncToken: async () => tokenGrant,
       retryDelaysMs: [0],
       fetchImpl: async (_url, init) => {
@@ -1780,15 +1780,15 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
       const submitted: Array<string> = []
       let applyClicks = 0
       let checkClicks = 0
-      resetBareNativeBridgeForTests()
+      resetAppNativeBridgeForTests()
       try {
         yield* Effect.gen(function* () {
-          const play = yield* HtmlPlay.make(BareApp, {})
+          const play = yield* HtmlPlay.make(OpenAgentsApp, {})
           signInTestAccount()
           yield* TestHost.settle
 
           // Up-to-date state must render zero update chrome.
-          dispatchBareWorkerEvent({
+          dispatchAppWorkerEvent({
             kind: "update",
             status: "up_to_date",
             channel: "dev",
@@ -1804,10 +1804,10 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             detail: ""
           })
           yield* TestHost.settle
-          yield* play.expect(Locator.testId("bare-update-banner")).toBeAbsent()
+          yield* play.expect(Locator.testId("app-update-banner")).toBeAbsent()
 
           // Available update appears quietly in sidebar footer and dispatches applyUpdate.
-          dispatchBareWorkerEvent({
+          dispatchAppWorkerEvent({
             kind: "update",
             status: "available",
             channel: "dev",
@@ -1823,15 +1823,15 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             detail: ""
           })
           yield* TestHost.settle
-          yield* play.expect(Locator.testId("bare-update-banner")).toExist()
-          yield* play.expect(Locator.testId("bare-update-apply")).toHaveText("Update & Restart")
+          yield* play.expect(Locator.testId("app-update-banner")).toExist()
+          yield* play.expect(Locator.testId("app-update-apply")).toHaveText("Update & Restart")
 
-          yield* play.click(Locator.testId("bare-update-apply"))
+          yield* play.click(Locator.testId("app-update-apply"))
           yield* TestHost.settle
           assert.strictEqual(applyClicks, 1)
 
-          // Error without auto-apply triggers Retry -> CheckBareUpdate.
-          dispatchBareWorkerEvent({
+          // Error without auto-apply triggers Retry -> CheckAppUpdate.
+          dispatchAppWorkerEvent({
             kind: "update",
             status: "error",
             channel: "production",
@@ -1847,13 +1847,13 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             detail: "Checksum mismatch"
           })
           yield* TestHost.settle
-          yield* play.expect(Locator.testId("bare-update-retry")).toExist()
-          yield* play.click(Locator.testId("bare-update-retry"))
+          yield* play.expect(Locator.testId("app-update-retry")).toExist()
+          yield* play.click(Locator.testId("app-update-retry"))
           yield* TestHost.settle
           assert.strictEqual(checkClicks, 1)
         }).pipe(
           Effect.provide(
-            makeBareTestLayer(submitted, {
+            makeAppTestLayer(submitted, {
               onApplyUpdate: () => {
                 applyClicks += 1
               },
@@ -1864,7 +1864,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           )
         )
       } finally {
-        resetBareNativeBridgeForTests()
+        resetAppNativeBridgeForTests()
       }
     })
   )
@@ -1877,15 +1877,15 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
         const prevOverride = win["__oaDesktopPostMessage"]
         const posted: Array<Record<string, unknown>> = []
         const submitted: Array<string> = []
-        const testLayer = makeBareTestLayer(submitted)
-        resetBareNativeBridgeForTests()
+        const testLayer = makeAppTestLayer(submitted)
+        resetAppNativeBridgeForTests()
         win["__oaDesktopPostMessage"] = (payload: unknown) => {
           if (typeof payload === "object" && payload !== null) {
             const msg = payload as Record<string, unknown>
             posted.push(msg)
             if (msg["method"] === "creditsStatus") {
               const id = String(msg["id"] ?? "")
-              const onResponse = win["__oaBareRpc"] as
+              const onResponse = win["__oaAppRpc"] as
                 | ((id: string, result: Record<string, unknown>) => void)
                 | undefined
               onResponse?.(id, {
@@ -1901,8 +1901,8 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
         }
         try {
           yield* Effect.gen(function* () {
-            const play = yield* HtmlPlay.make(BareApp, {})
-            dispatchBareWorkerEvent({
+            const play = yield* HtmlPlay.make(OpenAgentsApp, {})
+            dispatchAppWorkerEvent({
               kind: "auth",
               state: "signed_in",
               accountId: "wos_user_chris",
@@ -1912,23 +1912,23 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             yield* TestHost.settle
 
             // Credits appear in the sidebar only, without any "3d left" expiry countdown.
-            yield* play.expect(Locator.testId("bare-sidebar-credits")).toExist()
-            yield* play.expect(Locator.testId("bare-sidebar-credits-amount")).toHaveText("$50.00")
-            yield* play.expect(Locator.testId("bare-composer-credits")).toBeAbsent()
+            yield* play.expect(Locator.testId("app-sidebar-credits")).toExist()
+            yield* play.expect(Locator.testId("app-sidebar-credits-amount")).toHaveText("$50.00")
+            yield* play.expect(Locator.testId("app-composer-credits")).toBeAbsent()
             yield* play.expect(Locator.text("3d left")).toBeAbsent()
 
             // Sidebar toggle lives in the fixed top header bar in both open and collapsed states.
-            yield* play.expect(Locator.testId("bare-header")).toExist()
-            yield* play.expect(Locator.testId("bare-sidebar-toggle")).toExist()
-            yield* play.click(Locator.testId("bare-sidebar-toggle"))
+            yield* play.expect(Locator.testId("app-header")).toExist()
+            yield* play.expect(Locator.testId("app-sidebar-toggle")).toExist()
+            yield* play.click(Locator.testId("app-sidebar-toggle"))
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("bare-header")).toExist()
-            yield* play.expect(Locator.testId("bare-sidebar-toggle")).toExist()
-            yield* play.click(Locator.testId("bare-sidebar-toggle"))
+            yield* play.expect(Locator.testId("app-header")).toExist()
+            yield* play.expect(Locator.testId("app-sidebar-toggle")).toExist()
+            yield* play.click(Locator.testId("app-sidebar-toggle"))
             yield* TestHost.settle
 
             // Bottom-left account row opens the flyout popover, shows formatted version, and Sign out posts authLogout.
-            dispatchBareWorkerEvent({
+            dispatchAppWorkerEvent({
               kind: "update",
               status: "up_to_date",
               channel: "production",
@@ -1945,16 +1945,16 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             })
             yield* TestHost.settle
 
-            yield* play.expect(Locator.testId("bare-account-menu-trigger")).toExist()
-            yield* play.expect(Locator.testId("bare-logout-btn")).toBeAbsent()
-            yield* play.click(Locator.testId("bare-account-menu-trigger"))
+            yield* play.expect(Locator.testId("app-account-menu-trigger")).toExist()
+            yield* play.expect(Locator.testId("app-logout-btn")).toBeAbsent()
+            yield* play.click(Locator.testId("app-account-menu-trigger"))
             yield* TestHost.settle
             yield* play.expect(Locator.testId("sidebar-account-menu-popup")).toExist()
             yield* play.expect(Locator.testId("account-menu-item-sign-out")).toExist()
             yield* play.expect(Locator.testId("sidebar-account-menu-version")).toHaveText("v1.0.0-rc5")
 
             // Dev builds append -dev.<shortHash> cleanly in the same expanded bottom-left slot.
-            dispatchBareWorkerEvent({
+            dispatchAppWorkerEvent({
               kind: "appVersion",
               version: "v1.0.0-rc5-dev.74efe16"
             })
@@ -1968,7 +1968,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             assert.ok(posted.some((m) => m["method"] === "authLogout"))
           }).pipe(Effect.provide(testLayer))
         } finally {
-          resetBareNativeBridgeForTests()
+          resetAppNativeBridgeForTests()
           if (prevOverride === undefined) delete win["__oaDesktopPostMessage"]
           else win["__oaDesktopPostMessage"] = prevOverride
         }
@@ -1979,8 +1979,8 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
     "opens full-pane Settings view with only Account, Credits, Model, and Approvals while parking IDE dock bloat",
     () =>
       Effect.gen(function* () {
-        const testLayer = makeBareTestLayer([])
-        resetBareNativeBridgeForTests()
+        const testLayer = makeAppTestLayer([])
+        resetAppNativeBridgeForTests()
         const win = window as unknown as Record<string, unknown>
         const prevOverride = win["__oaDesktopPostMessage"]
         const prevIdeBridge = win["__oaIdeBridge"]
@@ -1990,7 +1990,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           if (msg["method"] === "creditsStatus" && typeof msg["id"] === "string") {
             const rpcId = msg["id"]
             queueMicrotask(() => {
-              const rpc = win["__oaBareRpc"] as ((id: string, result: unknown) => void) | undefined
+              const rpc = win["__oaAppRpc"] as ((id: string, result: unknown) => void) | undefined
               rpc?.(rpcId, {
                 ok: true,
                 balanceUsdMicros: 48_840_000,
@@ -2036,8 +2036,8 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
         }
         try {
           yield* Effect.gen(function* () {
-            const play = yield* HtmlPlay.make(BareApp, {})
-            dispatchBareWorkerEvent({
+            const play = yield* HtmlPlay.make(OpenAgentsApp, {})
+            dispatchAppWorkerEvent({
               kind: "auth",
               state: "signed_in",
               accountId: "wos_user_chris",
@@ -2052,30 +2052,30 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             yield* play.expect(Locator.testId("desktop-ide-settings")).toBeAbsent()
 
             // Open full-pane Settings via Account menu
-            yield* play.click(Locator.testId("bare-account-menu-trigger"))
+            yield* play.click(Locator.testId("app-account-menu-trigger"))
             yield* TestHost.settle
             yield* play.click(Locator.testId("account-menu-item-settings"))
             yield* TestHost.settle
 
-            yield* play.expect(Locator.testId("bare-settings-view")).toExist()
-            yield* play.expect(Locator.testId("bare-settings-signout")).toExist()
-            yield* play.expect(Locator.testId("bare-settings-credits-amount")).toHaveText("$48.84")
-            yield* play.expect(Locator.testId("bare-settings-model-select")).toExist()
-            yield* play.expect(Locator.testId("bare-settings-approvals-switch")).toExist()
+            yield* play.expect(Locator.testId("app-settings-view")).toExist()
+            yield* play.expect(Locator.testId("app-settings-signout")).toExist()
+            yield* play.expect(Locator.testId("app-settings-credits-amount")).toHaveText("$48.84")
+            yield* play.expect(Locator.testId("app-settings-model-select")).toExist()
+            yield* play.expect(Locator.testId("app-settings-approvals-switch")).toExist()
             // No cramped modal or parked sections
             yield* play.expect(Locator.testId("desktop-ide-settings")).toBeAbsent()
             yield* play.expect(Locator.text("Preferred External Editor")).toBeAbsent()
             yield* play.expect(Locator.text("Code Font Size")).toBeAbsent()
 
             // Toggle Tool Approvals switch -> persists via ideSetPreferences
-            yield* play.click(Locator.testId("bare-settings-approvals-switch"))
+            yield* play.click(Locator.testId("app-settings-approvals-switch"))
             yield* TestHost.settle
             assert.ok(idePrefsCalls.some((p) => p["interactiveApprovals"] === true))
 
             // Back to chat closes Settings cleanly
-            yield* play.click(Locator.testId("bare-settings-back"))
+            yield* play.click(Locator.testId("app-settings-back"))
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("bare-settings-view")).toBeAbsent()
+            yield* play.expect(Locator.testId("app-settings-view")).toBeAbsent()
             yield* play.expect(Locator.testId("desktop-ide-model-select")).toBeAbsent()
 
             // 12-hour Recent chats cutoff + "Load 10 more" pagination
@@ -2087,7 +2087,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
               sourceDevice: "desktop-mac",
               updatedMs: nowMs - (13 + idx) * 60 * 60 * 1000
             }))
-            dispatchBareLiveConversations("wos_user_chris", [
+            dispatchAppLiveConversations("wos_user_chris", [
               {
                 id: "conv-fresh-1",
                 title: "Recent chat today",
@@ -2099,24 +2099,24 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             ])
             yield* TestHost.settle
 
-            yield* play.expect(Locator.testId("bare-sidebar-conv-conv-fresh-1")).toExist()
-            yield* play.expect(Locator.testId("bare-sidebar-conv-conv-old-1")).toBeAbsent()
-            yield* play.expect(Locator.testId("bare-load-more-btn")).toHaveText("Load 10 more (13 older)")
+            yield* play.expect(Locator.testId("app-sidebar-conv-conv-fresh-1")).toExist()
+            yield* play.expect(Locator.testId("app-sidebar-conv-conv-old-1")).toBeAbsent()
+            yield* play.expect(Locator.testId("app-load-more-btn")).toHaveText("Load 10 more (13 older)")
 
-            yield* play.click(Locator.testId("bare-load-more-btn"))
+            yield* play.click(Locator.testId("app-load-more-btn"))
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("bare-sidebar-conv-conv-old-1")).toExist()
-            yield* play.expect(Locator.testId("bare-sidebar-conv-conv-old-10")).toExist()
-            yield* play.expect(Locator.testId("bare-sidebar-conv-conv-old-11")).toBeAbsent()
-            yield* play.expect(Locator.testId("bare-load-more-btn")).toHaveText("Load 3 older")
+            yield* play.expect(Locator.testId("app-sidebar-conv-conv-old-1")).toExist()
+            yield* play.expect(Locator.testId("app-sidebar-conv-conv-old-10")).toExist()
+            yield* play.expect(Locator.testId("app-sidebar-conv-conv-old-11")).toBeAbsent()
+            yield* play.expect(Locator.testId("app-load-more-btn")).toHaveText("Load 3 older")
 
-            yield* play.click(Locator.testId("bare-load-more-btn"))
+            yield* play.click(Locator.testId("app-load-more-btn"))
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("bare-sidebar-conv-conv-old-13")).toExist()
-            yield* play.expect(Locator.testId("bare-load-more-btn")).toBeAbsent()
+            yield* play.expect(Locator.testId("app-sidebar-conv-conv-old-13")).toExist()
+            yield* play.expect(Locator.testId("app-load-more-btn")).toBeAbsent()
           }).pipe(Effect.provide(testLayer))
         } finally {
-          resetBareNativeBridgeForTests()
+          resetAppNativeBridgeForTests()
           if (prevOverride === undefined) delete win["__oaDesktopPostMessage"]
           else win["__oaDesktopPostMessage"] = prevOverride
           if (prevIdeBridge === undefined) delete win["__oaIdeBridge"]
@@ -2132,7 +2132,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
         const submitted: Array<string> = []
         const switchedConversations: Array<string> = []
         const interruptedConversations: Array<string> = []
-        const spy: BareTestSpy = {
+        const spy: AppTestSpy = {
           savedUserMessages: [],
           submittedPayloads: [],
           savedAssistantTurns: [],
@@ -2141,83 +2141,83 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           oauthStarts: [],
           hydrateCalls: []
         }
-        const testLayer = makeBareTestLayer(submitted, {
+        const testLayer = makeAppTestLayer(submitted, {
           onSetConversation: (id) => switchedConversations.push(id),
           onInterrupt: (id) => interruptedConversations.push(id),
           spy
         })
 
-        resetBareNativeBridgeForTests()
+        resetAppNativeBridgeForTests()
         try {
           yield* Effect.gen(function* () {
-            const play = yield* HtmlPlay.make(BareApp, {})
+            const play = yield* HtmlPlay.make(OpenAgentsApp, {})
             signInTestAccount()
             yield* TestHost.settle
 
             // 1. Start Chat A and stream partial activity + reply.
-            yield* play.type(Locator.testId("bare-input"), "Read all open Psionic issues")
-            yield* play.click(Locator.testId("bare-submit"))
+            yield* play.type(Locator.testId("app-input"), "Read all open Psionic issues")
+            yield* play.click(Locator.testId("app-submit"))
             yield* TestHost.settle
 
             const convA = spy.submittedPayloads?.[0]?.conversationId ?? ""
             assert.ok(convA.length > 0, "Submit must carry conversationId for Chat A")
 
             const t0 = Date.now()
-            dispatchBareWorkerEvent(
+            dispatchAppWorkerEvent(
               { kind: "thought", text: "Checking gh issue list", conversationId: convA },
               t0 + 10
             )
-            dispatchBareWorkerEvent(
+            dispatchAppWorkerEvent(
               { kind: "ask", command: "gh issue list", ticket: 1, conversationId: convA },
               t0 + 50
             )
-            dispatchBareWorkerEvent(
+            dispatchAppWorkerEvent(
               { kind: "reply", text: "Partial A reply.\n\n", conversationId: convA },
               t0 + 100
             )
             yield* TestHost.settle
 
             // New chat button MUST stay enabled while Chat A is streaming!
-            yield* play.expect(Locator.testId("bare-new-chat")).toBeDisabled(false)
-            yield* play.expect(Locator.testId("bare-stop")).toExist()
+            yield* play.expect(Locator.testId("app-new-chat")).toBeDisabled(false)
+            yield* play.expect(Locator.testId("app-stop")).toExist()
 
             // 2. Click New chat while Chat A is STILL streaming.
-            yield* play.click(Locator.testId("bare-new-chat"))
+            yield* play.click(Locator.testId("app-new-chat"))
             yield* TestHost.settle
 
             assert.deepStrictEqual(switchedConversations, [""])
-            yield* play.expect(Locator.testId("bare-thread")).toBeAbsent()
-            yield* play.expect(Locator.testId("bare-stop")).toBeAbsent()
-            yield* play.expect(Locator.testId("bare-submit")).toExist()
+            yield* play.expect(Locator.testId("app-thread")).toBeAbsent()
+            yield* play.expect(Locator.testId("app-stop")).toBeAbsent()
+            yield* play.expect(Locator.testId("app-submit")).toExist()
 
             // Sidebar keeps Chat A marked as running in the background.
             yield* play
               .expect(
                 Locator.inside(
-                  Locator.testId(`bare-sidebar-conv-${convA}`),
+                  Locator.testId(`app-sidebar-conv-${convA}`),
                   Locator.attr("data-slot", "session-state-dot")
                 )
               )
               .toHaveAttribute("data-state", "running")
 
             // 3. Start Chat B concurrently while Chat A is still running!
-            yield* play.type(Locator.testId("bare-input"), "Summarize changelog")
-            yield* play.click(Locator.testId("bare-submit"))
+            yield* play.type(Locator.testId("app-input"), "Summarize changelog")
+            yield* play.click(Locator.testId("app-submit"))
             yield* TestHost.settle
 
             const convB = spy.submittedPayloads?.[1]?.conversationId ?? ""
             assert.ok(convB.length > 0 && convB !== convA, "Chat B must have a distinct conversationId")
 
             // 4. Interleave events from Chat A (background) and Chat B (foreground): zero crosstalk.
-            dispatchBareWorkerEvent(
+            dispatchAppWorkerEvent(
               { kind: "command", command: "gh issue list", exit: 0, timedOut: false, output: "9 issues", conversationId: convA },
               t0 + 200
             )
-            dispatchBareWorkerEvent(
+            dispatchAppWorkerEvent(
               { kind: "reply", text: "All 9 Psionic issues summarized.", conversationId: convA },
               t0 + 250
             )
-            dispatchBareWorkerEvent(
+            dispatchAppWorkerEvent(
               { kind: "reply", text: "Changelog highlights ready.\n\n", conversationId: convB },
               t0 + 300
             )
@@ -2228,7 +2228,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             yield* play.expect(Locator.text("All 9 Psionic issues summarized.")).toBeAbsent()
 
             // 5. Chat A finishes in the background -> persists to Convex and flips sidebar state to idle.
-            dispatchBareWorkerEvent(
+            dispatchAppWorkerEvent(
               { kind: "ended", ending: "finished", text: "", conversationId: convA },
               t0 + 400
             )
@@ -2240,49 +2240,49 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             yield* play
               .expect(
                 Locator.inside(
-                  Locator.testId(`bare-sidebar-conv-${convA}`),
+                  Locator.testId(`app-sidebar-conv-${convA}`),
                   Locator.attr("data-slot", "session-state-dot")
                 )
               )
               .toHaveAttribute("data-state", "idle")
             // Chat B is still streaming in the foreground.
-            yield* play.expect(Locator.testId("bare-stop")).toExist()
+            yield* play.expect(Locator.testId("app-stop")).toExist()
 
             // 6. Click back on Chat A while Chat B is still streaming -> restores completed Chat A immediately,
             //    and Chat B keeps its running indicator in the sidebar!
-            yield* play.click(Locator.testId(`bare-sidebar-conv-${convA}-hit`))
+            yield* play.click(Locator.testId(`app-sidebar-conv-${convA}-hit`))
             yield* TestHost.settle
 
             yield* play.expect(Locator.text("All 9 Psionic issues summarized.")).toExist()
-            yield* play.expect(Locator.testId("bare-stop")).toBeAbsent()
+            yield* play.expect(Locator.testId("app-stop")).toBeAbsent()
             yield* play
               .expect(
                 Locator.inside(
-                  Locator.testId(`bare-sidebar-conv-${convB}`),
+                  Locator.testId(`app-sidebar-conv-${convB}`),
                   Locator.attr("data-slot", "session-state-dot")
                 )
               )
               .toHaveAttribute("data-state", "running")
 
             // 7. Click back on Chat B while it is still streaming -> restores live stream and stop targets ONLY Chat B.
-            yield* play.click(Locator.testId(`bare-sidebar-conv-${convB}-hit`))
+            yield* play.click(Locator.testId(`app-sidebar-conv-${convB}-hit`))
             yield* TestHost.settle
 
             yield* play.expect(Locator.text("Changelog highlights ready.")).toExist()
-            yield* play.expect(Locator.testId("bare-stop")).toExist()
+            yield* play.expect(Locator.testId("app-stop")).toExist()
 
-            yield* play.click(Locator.testId("bare-stop"))
+            yield* play.click(Locator.testId("app-stop"))
             yield* TestHost.settle
             assert.deepStrictEqual(interruptedConversations, [convB])
 
-            // 8. Keyboard/menu shortcut dispatchBareNewChat also works immediately while streaming.
-            dispatchBareNewChat()
+            // 8. Keyboard/menu shortcut dispatchAppNewChat also works immediately while streaming.
+            dispatchAppNewChat()
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("bare-thread")).toBeAbsent()
-            yield* play.expect(Locator.testId("bare-submit")).toExist()
+            yield* play.expect(Locator.testId("app-thread")).toBeAbsent()
+            yield* play.expect(Locator.testId("app-submit")).toExist()
           }).pipe(Effect.provide(testLayer))
         } finally {
-          resetBareNativeBridgeForTests()
+          resetAppNativeBridgeForTests()
         }
       })
   )
@@ -2313,11 +2313,11 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             updatedAtMs: Date.now()
           }
         ]
-        const testLayer = makeBareTestLayer(submitted, {
+        const testLayer = makeAppTestLayer(submitted, {
           onSetConversation: (id) => switchedConversations.push(id)
         })
         try {
-          resetBareNativeBridgeForTests()
+          resetAppNativeBridgeForTests()
           try {
             window.localStorage?.removeItem?.("oa_bare_active_team_id")
           } catch {
@@ -2328,7 +2328,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             const rec = payload as Record<string, unknown>
             const rpcId = typeof rec["id"] === "string" ? rec["id"] : ""
             const reply = (result: unknown) => {
-              const fn = win["__oaBareRpc"]
+              const fn = win["__oaAppRpc"]
               if (typeof fn === "function") fn(rpcId, result)
             }
             if (rec["method"] === "creditsStatus") {
@@ -2445,54 +2445,54 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           }
 
           yield* Effect.gen(function* () {
-            const play = yield* HtmlPlay.make(BareApp, {})
+            const play = yield* HtmlPlay.make(OpenAgentsApp, {})
             signInTestAccount()
             yield* TestHost.settle
 
             // 1. Auto-selected OpenAgents team and rendered Core Product in sidebar Projects group!
-            yield* play.expect(Locator.testId("bare-team-switcher")).toExist()
-            yield* play.expect(Locator.testId("bare-sidebar-projects-btn")).toExist()
-            yield* play.expect(Locator.testId("bare-sidebar-project-proj_core")).toExist()
+            yield* play.expect(Locator.testId("app-team-switcher")).toExist()
+            yield* play.expect(Locator.testId("app-sidebar-projects-btn")).toExist()
+            yield* play.expect(Locator.testId("app-sidebar-project-proj_core")).toExist()
 
             // 2. Sidebar Teams icon button is removed; open Teams view via account menu and verify team row renders.
-            yield* play.expect(Locator.testId("bare-sidebar-teams-btn")).toBeAbsent()
-            yield* play.click(Locator.testId("bare-account-menu-trigger"))
+            yield* play.expect(Locator.testId("app-sidebar-teams-btn")).toBeAbsent()
+            yield* play.click(Locator.testId("app-account-menu-trigger"))
             yield* TestHost.settle
             yield* play.click(Locator.testId("account-menu-item-teams"))
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("bare-teams-view")).toExist()
-            yield* play.expect(Locator.testId("bare-team-row-team_oa")).toExist()
+            yield* play.expect(Locator.testId("app-teams-view")).toExist()
+            yield* play.expect(Locator.testId("app-team-row-team_oa")).toExist()
 
             // 3. Open Projects view and create a new project ("Psionic").
-            yield* play.click(Locator.testId("bare-sidebar-projects-btn"))
+            yield* play.click(Locator.testId("app-sidebar-projects-btn"))
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("bare-projects-view")).toExist()
-            yield* play.expect(Locator.testId("bare-project-row-proj_core")).toExist()
+            yield* play.expect(Locator.testId("app-projects-view")).toExist()
+            yield* play.expect(Locator.testId("app-project-row-proj_core")).toExist()
 
-            yield* play.click(Locator.testId("bare-projects-new-btn"))
+            yield* play.click(Locator.testId("app-projects-new-btn"))
             yield* TestHost.settle
-            yield* play.type(Locator.testId("bare-project-name-input"), "Psionic")
-            yield* play.type(Locator.testId("bare-project-goal-input"), "Ship Inkling 2 Mini")
-            yield* play.type(Locator.testId("bare-project-repo-input"), "OpenAgentsInc/pqc")
+            yield* play.type(Locator.testId("app-project-name-input"), "Psionic")
+            yield* play.type(Locator.testId("app-project-goal-input"), "Ship Inkling 2 Mini")
+            yield* play.type(Locator.testId("app-project-repo-input"), "OpenAgentsInc/pqc")
             yield* play.click(Locator.text("Add repo"))
             yield* play.click(Locator.text("+ OpenAgentsInc/openagents"))
-            yield* play.click(Locator.testId("bare-project-save-btn"))
+            yield* play.click(Locator.testId("app-project-save-btn"))
             yield* TestHost.settle
 
             // 4. Creating a project opens its Project Workspace and renders all linked repos!
-            yield* play.expect(Locator.testId("bare-project-workspace-view")).toExist()
+            yield* play.expect(Locator.testId("app-project-workspace-view")).toExist()
             yield* play.expect(Locator.text("Psionic")).toExist()
             yield* play.expect(Locator.text("Ship Inkling 2 Mini")).toExist()
             yield* play.expect(Locator.text("OpenAgentsInc/pqc")).toExist()
             yield* play.expect(Locator.text("OpenAgentsInc/openagents")).toExist()
 
-            // 5. Switch to Threads tab and spawn a new project thread -> jumps directly into BareApp chat!
+            // 5. Switch to Threads tab and spawn a new project thread -> jumps directly into OpenAgentsApp chat!
             yield* play.click(Locator.testId("tab-threads"))
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("bare-project-thread-conv_thread_1")).toExist()
-            yield* play.type(Locator.testId("bare-project-thread-title"), "Wire GPU kernels")
-            yield* play.type(Locator.testId("bare-project-thread-prompt"), "Add CUDA smoke check")
-            yield* play.click(Locator.testId("bare-project-thread-spawn-btn"))
+            yield* play.expect(Locator.testId("app-project-thread-conv_thread_1")).toExist()
+            yield* play.type(Locator.testId("app-project-thread-title"), "Wire GPU kernels")
+            yield* play.type(Locator.testId("app-project-thread-prompt"), "Add CUDA smoke check")
+            yield* play.click(Locator.testId("app-project-thread-spawn-btn"))
             yield* TestHost.settle
 
             assert.ok(switchedConversations.includes("conv_spawned_99"))
@@ -2506,7 +2506,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           } catch {
             // ignore in environments without localStorage
           }
-          resetBareNativeBridgeForTests()
+          resetAppNativeBridgeForTests()
           if (prevOverride === undefined) delete win["__oaDesktopPostMessage"]
           else win["__oaDesktopPostMessage"] = prevOverride
         }
@@ -2517,7 +2517,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
     "renders live subagents strip, activity rows, split-view transcript side pane, stop/steer controls, and autonomous wakeup turns",
     () =>
       Effect.gen(function* () {
-        resetBareNativeBridgeForTests()
+        resetAppNativeBridgeForTests()
         const win = window as unknown as Record<string, unknown>
         const prevOverride = win["__oaDesktopPostMessage"]
         const stoppedIds: Array<string> = []
@@ -2529,7 +2529,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           const method = String(rec["method"] ?? "")
           const id = String(rec["id"] ?? "")
           if (method === "getAuth") {
-            dispatchBareWorkerEvent({
+            dispatchAppWorkerEvent({
               kind: "auth",
               state: "signed_in",
               accountId: "wos_user_sub",
@@ -2540,7 +2540,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           }
           if (method === "creditsStatus") {
             queueMicrotask(() => {
-              const rpc = win["__oaBareRpc"] as ((id: string, res: unknown) => void) | undefined
+              const rpc = win["__oaAppRpc"] as ((id: string, res: unknown) => void) | undefined
               rpc?.(id, { ok: true, balanceUsdMicros: 91_290_000, starterClaimed: true })
             })
             return
@@ -2548,7 +2548,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           if (method === "getSubagentDetail") {
             detailRequests.push(String(rec["subagentId"] ?? ""))
             queueMicrotask(() => {
-              const rpc = win["__oaBareRpc"] as ((id: string, res: unknown) => void) | undefined
+              const rpc = win["__oaAppRpc"] as ((id: string, res: unknown) => void) | undefined
               rpc?.(id, { ok: false, subagent: null })
             })
             return
@@ -2557,7 +2557,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             const subId = String(rec["subagentId"] ?? "")
             stoppedIds.push(subId)
             queueMicrotask(() => {
-              const rpc = win["__oaBareRpc"] as ((id: string, res: unknown) => void) | undefined
+              const rpc = win["__oaAppRpc"] as ((id: string, res: unknown) => void) | undefined
               rpc?.(id, { ok: true })
             })
             return
@@ -2568,14 +2568,14 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
               text: String(rec["text"] ?? "")
             })
             queueMicrotask(() => {
-              const rpc = win["__oaBareRpc"] as ((id: string, res: unknown) => void) | undefined
+              const rpc = win["__oaAppRpc"] as ((id: string, res: unknown) => void) | undefined
               rpc?.(id, { ok: true })
             })
             return
           }
         }
 
-        const spy: BareTestSpy = {
+        const spy: AppTestSpy = {
           savedUserMessages: [],
           savedAssistantTurns: [],
           magicStarts: [],
@@ -2583,19 +2583,19 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           oauthStarts: [],
           hydrateCalls: []
         }
-        const testLayer = makeBareTestLayer([], { spy })
+        const testLayer = makeAppTestLayer([], { spy })
 
         try {
           yield* Effect.gen(function* () {
-            const play = yield* HtmlPlay.make(BareApp, {})
+            const play = yield* HtmlPlay.make(OpenAgentsApp, {})
             yield* TestHost.settle
 
             // Submit parent prompt launching 2 parallel background subagents
-            yield* play.type(Locator.testId("bare-input"), "Delegate Wave 1 to 2 parallel subagents")
-            yield* play.click(Locator.testId("bare-submit"))
+            yield* play.type(Locator.testId("app-input"), "Delegate Wave 1 to 2 parallel subagents")
+            yield* play.click(Locator.testId("app-submit"))
             yield* TestHost.settle
 
-            dispatchBareWorkerEvent({
+            dispatchAppWorkerEvent({
               kind: "subagent_spawned",
               ticket: 1,
               id: "ses_sub_alpha",
@@ -2607,7 +2607,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
               status: "running",
               output: "The subagent is working in the background (sessionID: ses_sub_alpha)."
             }, 1000)
-            dispatchBareWorkerEvent({
+            dispatchAppWorkerEvent({
               kind: "subagent_spawned",
               ticket: 2,
               id: "ses_sub_beta",
@@ -2619,37 +2619,37 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
               status: "running",
               output: "The subagent is working in the background (sessionID: ses_sub_beta)."
             }, 1050)
-            dispatchBareWorkerEvent({ kind: "reply", text: "Launched Wave 1 across 2 parallel subagents." }, 1100)
-            dispatchBareWorkerEvent({ kind: "ended", ending: "finished", text: "" }, 1200)
+            dispatchAppWorkerEvent({ kind: "reply", text: "Launched Wave 1 across 2 parallel subagents." }, 1100)
+            dispatchAppWorkerEvent({ kind: "ended", ending: "finished", text: "" }, 1200)
             yield* TestHost.settle
 
             // Even after parent turn ended, BOTH subagents stay visible & running in ActivityGroup, header pill, and live strip!
-            yield* play.expect(Locator.testId("bare-header-subagents-btn")).toHaveText("2 subagents running")
-            yield* play.expect(Locator.testId("bare-subagents-strip")).toExist()
-            yield* play.expect(Locator.testId("bare-subagent-card-ses_sub_alpha")).toExist()
-            yield* play.expect(Locator.testId("bare-subagent-card-ses_sub_beta")).toExist()
+            yield* play.expect(Locator.testId("app-header-subagents-btn")).toHaveText("2 subagents running")
+            yield* play.expect(Locator.testId("app-subagents-strip")).toExist()
+            yield* play.expect(Locator.testId("app-subagent-card-ses_sub_alpha")).toExist()
+            yield* play.expect(Locator.testId("app-subagent-card-ses_sub_beta")).toExist()
             yield* play.expect(Locator.testId("act-subagent-ses_sub_alpha")).toExist()
             yield* play.expect(Locator.testId("act-subagent-ses_sub_beta")).toExist()
             // Because subagents are still running, ActivityGroup stays live-expanded with "Ran 2 subagents" header!
             yield* play.expect(Locator.testId("ai-activity-summary")).toHaveText("Ran 2 subagents")
 
             // Stream live thoughts + tools + worktree move + reply from subagent alpha
-            dispatchBareWorkerEvent({
+            dispatchAppWorkerEvent({
               kind: "subagent_activity",
               subagentId: "ses_sub_alpha",
               delta: { kind: "thought", text: "Inspecting inkling-metal.c for pm_open()." }
             }, 2000)
-            dispatchBareWorkerEvent({
+            dispatchAppWorkerEvent({
               kind: "subagent_activity",
               subagentId: "ses_sub_alpha",
               delta: { kind: "view", id: "read-1", path: "psionic/platform/inkling-metal.c", found: true }
             }, 2200)
-            dispatchBareWorkerEvent({
+            dispatchAppWorkerEvent({
               kind: "subagent_activity",
               subagentId: "ses_sub_alpha",
               delta: { kind: "ask", id: "cmd-1", command: "make probe-test", filePath: "" }
             }, 2400)
-            dispatchBareWorkerEvent({
+            dispatchAppWorkerEvent({
               kind: "subagent_activity",
               subagentId: "ses_sub_alpha",
               delta: { kind: "command", id: "cmd-1", command: "make probe-test", exit: 0, timedOut: false, output: "OK" }
@@ -2657,61 +2657,61 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             yield* TestHost.settle
 
             // Click subagent alpha card -> opens split-view Subagent Transcript Side Pane with live thoughts & tools
-            yield* play.click(Locator.testId("bare-subagent-open-ses_sub_alpha"))
+            yield* play.click(Locator.testId("app-subagent-open-ses_sub_alpha"))
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("bare-subagent-pane")).toExist()
-            yield* play.expect(Locator.testId("bare-subagent-tabs")).toExist()
-            yield* play.expect(Locator.testId("bare-subagent-prompt")).toHaveText(
+            yield* play.expect(Locator.testId("app-subagent-pane")).toExist()
+            yield* play.expect(Locator.testId("app-subagent-tabs")).toExist()
+            yield* play.expect(Locator.testId("app-subagent-prompt")).toHaveText(
               "Implement --probe-hw in psionic/platform/"
             )
             yield* play.expect(
-              Locator.inside(Locator.testId("bare-subagent-scroll"), Locator.text("Inspecting inkling-metal.c"))
+              Locator.inside(Locator.testId("app-subagent-scroll"), Locator.text("Inspecting inkling-metal.c"))
             ).toExist()
             yield* play.expect(
-              Locator.inside(Locator.testId("bare-subagent-scroll"), Locator.text("make probe-test"))
+              Locator.inside(Locator.testId("app-subagent-scroll"), Locator.text("make probe-test"))
             ).toExist()
             assert.ok(detailRequests.includes("ses_sub_alpha"))
 
             // Send a live steer message to subagent alpha
-            yield* play.type(Locator.testId("bare-subagent-input"), "Also check CUDA fallback")
-            yield* play.click(Locator.testId("bare-subagent-send"))
+            yield* play.type(Locator.testId("app-subagent-input"), "Also check CUDA fallback")
+            yield* play.click(Locator.testId("app-subagent-send"))
             yield* TestHost.settle
             assert.deepStrictEqual(steeredMessages, [
               { subagentId: "ses_sub_alpha", text: "Also check CUDA fallback" }
             ])
 
             // Switch to subagent beta tab and stop it
-            yield* play.click(Locator.testId("bare-subagent-tab-ses_sub_beta"))
+            yield* play.click(Locator.testId("app-subagent-tab-ses_sub_beta"))
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("bare-subagent-prompt")).toHaveText(
+            yield* play.expect(Locator.testId("app-subagent-prompt")).toHaveText(
               "Implement pure-Node store in apps/desktop/"
             )
-            yield* play.click(Locator.testId("bare-subagent-pane-stop"))
+            yield* play.click(Locator.testId("app-subagent-pane-stop"))
             yield* TestHost.settle
             assert.deepStrictEqual(stoppedIds, ["ses_sub_beta"])
-            yield* play.expect(Locator.testId("bare-header-subagents-btn")).toHaveText("1 subagent running")
+            yield* play.expect(Locator.testId("app-header-subagents-btn")).toHaveText("1 subagent running")
 
             // Complete subagent alpha, then simulate OpenCode autonomous parent wakeup (`turn_started`)
-            dispatchBareWorkerEvent({
+            dispatchAppWorkerEvent({
               kind: "subagent_activity",
               subagentId: "ses_sub_alpha",
               delta: { kind: "reply", text: "Finished #14194 with all checks passing." }
             }, 3000)
-            dispatchBareWorkerEvent({
+            dispatchAppWorkerEvent({
               kind: "subagent_activity",
               subagentId: "ses_sub_alpha",
               delta: { kind: "status", status: "completed" }
             }, 3100)
-            dispatchBareWorkerEvent({
+            dispatchAppWorkerEvent({
               kind: "turn_started",
               sessionId: "ses_parent_1",
               autonomous: true
             }, 3200)
-            dispatchBareWorkerEvent({
+            dispatchAppWorkerEvent({
               kind: "reply",
               text: "Subagent #14194 finished cleanly!"
             }, 3300)
-            dispatchBareWorkerEvent({
+            dispatchAppWorkerEvent({
               kind: "ended",
               ending: "finished",
               text: ""
@@ -2730,7 +2730,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             assert.notStrictEqual(spy.savedAssistantTurns[0]!.turnId, spy.savedAssistantTurns[1]!.turnId)
 
             // Reconciling local OpenCode wakeups deduplicates already-present messages and recovers missed wrap-up messages!
-            dispatchBareWorkerEvent({
+            dispatchAppWorkerEvent({
               kind: "session_wakeups_sync",
               conversationId: spy.savedAssistantTurns[0]!.conversationId,
               sessionId: "ses_parent_1",
@@ -2764,7 +2764,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             assert.strictEqual(spy.savedAssistantTurns[2]!.text, "All Wave 1 subagents complete.")
 
             // Background wakeup for a DIFFERENT conversation persists to Convex without mutating current thread!
-            dispatchBareWorkerEvent({
+            dispatchAppWorkerEvent({
               kind: "session_wakeups_sync",
               conversationId: "conv_other_bg",
               sessionId: "ses_other_parent",
@@ -2789,12 +2789,12 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             assert.strictEqual(spy.savedAssistantTurns[3]!.turnId, "oc-wakeup-msg_bg_other")
 
             // Close side pane cleanly
-            yield* play.click(Locator.testId("bare-subagent-pane-close"))
+            yield* play.click(Locator.testId("app-subagent-pane-close"))
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("bare-subagent-pane")).toBeAbsent()
+            yield* play.expect(Locator.testId("app-subagent-pane")).toBeAbsent()
           }).pipe(Effect.provide(testLayer))
         } finally {
-          resetBareNativeBridgeForTests()
+          resetAppNativeBridgeForTests()
           if (prevOverride === undefined) delete win["__oaDesktopPostMessage"]
           else win["__oaDesktopPostMessage"] = prevOverride
         }
@@ -2806,8 +2806,8 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
     () =>
       Effect.gen(function* () {
         const makeLocalSnapshot = (
-          overrides: Partial<BareLocalModelSnapshot> = {}
-        ): BareLocalModelSnapshot => ({
+          overrides: Partial<AppLocalModelSnapshot> = {}
+        ): AppLocalModelSnapshot => ({
           hardware: {
             probed: true,
             supported: true,
@@ -2892,8 +2892,8 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           ...overrides
         })
 
-        const testLayer = makeBareTestLayer([])
-        resetBareNativeBridgeForTests()
+        const testLayer = makeAppTestLayer([])
+        resetAppNativeBridgeForTests()
         const win = window as unknown as Record<string, unknown>
         const prevOverride = win["__oaDesktopPostMessage"]
         const prevIdeBridge = win["__oaIdeBridge"]
@@ -2913,7 +2913,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           if (msg["method"] === "creditsStatus" && typeof msg["id"] === "string") {
             const rpcId = msg["id"]
             queueMicrotask(() => {
-              const rpc = win["__oaBareRpc"] as ((id: string, result: unknown) => void) | undefined
+              const rpc = win["__oaAppRpc"] as ((id: string, result: unknown) => void) | undefined
               if (simulateZeroUnclaimedCredits) {
                 rpc?.(rpcId, {
                   ok: true,
@@ -2987,7 +2987,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
         }
 
         yield* Effect.gen(function* () {
-            const play = yield* HtmlPlay.make(BareApp, {})
+            const play = yield* HtmlPlay.make(OpenAgentsApp, {})
             signInTestAccount()
             yield* TestHost.settle
 
@@ -2995,40 +2995,40 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             yield* play.expect(Locator.testId("desktop-ide-model-select")).toBeAbsent()
 
             // Open Settings via Account menu
-            yield* play.click(Locator.testId("bare-account-menu-trigger"))
+            yield* play.click(Locator.testId("app-account-menu-trigger"))
             yield* TestHost.settle
             yield* play.click(Locator.testId("account-menu-item-settings"))
             yield* TestHost.settle
 
             // Local Models (Psionic) card renders with Apple Silicon hardware row and $0.00 (Local) badge
-            yield* play.expect(Locator.testId("bare-settings-local-models")).toExist()
-            yield* play.expect(Locator.testId("bare-local-model-hardware")).toHaveText(
+            yield* play.expect(Locator.testId("app-settings-local-models")).toExist()
+            yield* play.expect(Locator.testId("app-local-model-hardware")).toHaveText(
               "Apple M5 Max · 128 GB unified · Psionic Metal · 250.00 GB freeSupported"
             )
-            yield* play.expect(Locator.testId("bare-local-model-server-badge")).toHaveText("Idle")
+            yield* play.expect(Locator.testId("app-local-model-server-badge")).toHaveText("Idle")
 
             // Pick Inkling 2 Mini (Local · $0) in Default Model before weights are downloaded -> highlights card
-            yield* play.click(Locator.testId("bare-settings-model-select"))
+            yield* play.click(Locator.testId("app-settings-model-select"))
             yield* TestHost.settle
             yield* play.click(Locator.text("Inkling 2 Mini (Local · $0)"))
             yield* TestHost.settle
 
             yield* play
-              .expect(Locator.testId("bare-settings-local-models"))
+              .expect(Locator.testId("app-settings-local-models"))
               .toHaveAttribute("data-highlighted", "true")
-            yield* play.expect(Locator.testId("bare-local-model-download-callout")).toExist()
-            yield* play.expect(Locator.testId("bare-local-model-download-btn")).toExist()
+            yield* play.expect(Locator.testId("app-local-model-download-callout")).toExist()
+            yield* play.expect(Locator.testId("app-local-model-download-btn")).toExist()
 
             // Simulate $0.00 unclaimed credits refresh while local model is selected:
             // starter-credit claim gate MUST stay suppressed and Settings shows $0.00 (Local).
             simulateZeroUnclaimedCredits = true
-            dispatchBareWorkerEvent({ kind: "creditsRefresh", autoClaim: false })
+            dispatchAppWorkerEvent({ kind: "creditsRefresh", autoClaim: false })
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("bare-claim-credits-gate")).toBeAbsent()
-            yield* play.expect(Locator.testId("bare-settings-credits-amount")).toHaveText("$0.00 (Local)")
+            yield* play.expect(Locator.testId("app-claim-credits-gate")).toBeAbsent()
+            yield* play.expect(Locator.testId("app-settings-credits-amount")).toHaveText("$0.00 (Local)")
 
             // Click Download -> calls localModelStartDownload
-            yield* play.click(Locator.testId("bare-local-model-download-btn"))
+            yield* play.click(Locator.testId("app-local-model-download-btn"))
             yield* TestHost.settle
             assert.ok(ideCalls.some((c) => c.method === "localModelStartDownload"))
 
@@ -3056,12 +3056,12 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             emitIdeEvent({ kind: "local_model", snapshot: currentSnap })
             yield* TestHost.settle
 
-            yield* play.expect(Locator.testId("bare-local-model-progress")).toExist()
+            yield* play.expect(Locator.testId("app-local-model-progress")).toExist()
             yield* play
-              .expect(Locator.testId("bare-local-model-progress-text"))
+              .expect(Locator.testId("app-local-model-progress-text"))
               .toHaveText("8.42 GB / 17.63 GB · 68.4 MB/s · ETA 2m 14s")
-            yield* play.expect(Locator.testId("bare-local-model-pause-btn")).toExist()
-            yield* play.expect(Locator.testId("bare-local-model-cancel-btn")).toExist()
+            yield* play.expect(Locator.testId("app-local-model-pause-btn")).toExist()
+            yield* play.expect(Locator.testId("app-local-model-cancel-btn")).toExist()
 
             // Stream live SHA-256 verification progress event
             currentSnap = makeLocalSnapshot({
@@ -3089,7 +3089,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             emitIdeEvent({ kind: "local_model", snapshot: currentSnap })
             yield* TestHost.settle
             yield* play
-              .expect(Locator.testId("bare-local-model-progress-text"))
+              .expect(Locator.testId("app-local-model-progress-text"))
               .toHaveText("Verifying SHA-256… 64%")
 
             // Finish verification + server starting -> highlight clears, Verify/Delete show, server Loading model…
@@ -3118,47 +3118,47 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             emitIdeEvent({ kind: "local_model", snapshot: currentSnap })
             yield* TestHost.settle
             yield* play
-              .expect(Locator.testId("bare-settings-local-models"))
+              .expect(Locator.testId("app-settings-local-models"))
               .toHaveAttribute("data-highlighted", "false")
-            yield* play.expect(Locator.testId("bare-local-model-verify-btn")).toExist()
-            yield* play.expect(Locator.testId("bare-local-model-delete-btn")).toExist()
-            yield* play.expect(Locator.testId("bare-local-model-server-badge")).toHaveText("Loading model…")
+            yield* play.expect(Locator.testId("app-local-model-verify-btn")).toExist()
+            yield* play.expect(Locator.testId("app-local-model-delete-btn")).toExist()
+            yield* play.expect(Locator.testId("app-local-model-server-badge")).toHaveText("Loading model…")
 
             // Open collapsible Advanced drawer and save HF token
-            yield* play.click(Locator.testId("bare-local-model-advanced-toggle"))
+            yield* play.click(Locator.testId("app-local-model-advanced-toggle"))
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("bare-local-model-advanced")).toExist()
-            yield* play.expect(Locator.testId("bare-local-model-ctx-select")).toExist()
-            yield* play.expect(Locator.testId("bare-local-model-effort-select")).toExist()
-            yield* play.expect(Locator.testId("bare-local-model-import-btn")).toExist()
-            yield* play.expect(Locator.testId("bare-local-model-reveal-btn")).toExist()
+            yield* play.expect(Locator.testId("app-local-model-advanced")).toExist()
+            yield* play.expect(Locator.testId("app-local-model-ctx-select")).toExist()
+            yield* play.expect(Locator.testId("app-local-model-effort-select")).toExist()
+            yield* play.expect(Locator.testId("app-local-model-import-btn")).toExist()
+            yield* play.expect(Locator.testId("app-local-model-reveal-btn")).toExist()
 
-            yield* play.type(Locator.testId("bare-local-model-hf-input"), "hf_demo_token")
-            yield* play.click(Locator.testId("bare-local-model-hf-save"))
+            yield* play.type(Locator.testId("app-local-model-hf-input"), "hf_demo_token")
+            yield* play.click(Locator.testId("app-local-model-hf-save"))
             yield* TestHost.settle
             assert.ok(
               ideCalls.some(
                 (c) => c.method === "localModelSetHfToken" && c.params?.["token"] === "hf_demo_token"
               )
             )
-            yield* play.expect(Locator.testId("bare-local-model-hf-saved-badge")).toExist()
+            yield* play.expect(Locator.testId("app-local-model-hf-saved-badge")).toExist()
 
             // Return to Chat: $0.00 credits claim gate is suppressed, sidebar shows $0.00 (Local),
             // warmup banner renders above composer, and image attach is disabled with text-only tooltip!
-            yield* play.click(Locator.testId("bare-settings-back"))
+            yield* play.click(Locator.testId("app-settings-back"))
             yield* TestHost.settle
 
-            yield* play.expect(Locator.testId("bare-claim-credits-gate")).toBeAbsent()
-            yield* play.expect(Locator.testId("bare-sidebar-credits-amount")).toHaveText("$0.00 (Local)")
-            yield* play.expect(Locator.testId("bare-local-warmup-banner")).toHaveText(
+            yield* play.expect(Locator.testId("app-claim-credits-gate")).toBeAbsent()
+            yield* play.expect(Locator.testId("app-sidebar-credits-amount")).toHaveText("$0.00 (Local)")
+            yield* play.expect(Locator.testId("app-local-warmup-banner")).toHaveText(
               "Loading Inkling 2 Mini on Psionic Metal…"
             )
             yield* play.expect(Locator.testId("desktop-ide-model-select")).toBeAbsent()
             yield* play
-              .expect(Locator.testId("bare-attach-image-btn"))
+              .expect(Locator.testId("app-attach-image-btn"))
               .toHaveAttribute("data-disabled", "true")
             yield* play
-              .expect(Locator.testId("bare-attach-image-btn"))
+              .expect(Locator.testId("app-attach-image-btn"))
               .toHaveAttribute(
                 "title",
                 "Inkling 2 Mini is text-only. Switch to Gemini 4 Neon to attach images."
@@ -3176,9 +3176,9 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             window.dispatchEvent(pasteEvt as unknown as Event)
             yield* TestHost.settle
 
-            yield* play.expect(Locator.testId("bare-composer-thumb")).toBeAbsent()
+            yield* play.expect(Locator.testId("app-composer-thumb")).toBeAbsent()
             yield* play
-              .expect(Locator.testId("bare-attachment-error"))
+              .expect(Locator.testId("app-attachment-error"))
               .toHaveText("Inkling 2 Mini is text-only. Switch to Gemini 4 Neon to attach images.")
 
             // Transition server to ready -> warmup banner disappears cleanly
@@ -3188,12 +3188,12 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             }
             emitIdeEvent({ kind: "local_model", snapshot: currentSnap })
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("bare-local-warmup-banner")).toBeAbsent()
+            yield* play.expect(Locator.testId("app-local-warmup-banner")).toBeAbsent()
           }).pipe(
             Effect.provide(testLayer),
             Effect.ensuring(
               Effect.sync(() => {
-                resetBareNativeBridgeForTests()
+                resetAppNativeBridgeForTests()
                 if (prevOverride === undefined) delete win["__oaDesktopPostMessage"]
                 else win["__oaDesktopPostMessage"] = prevOverride
                 if (prevIdeBridge === undefined) delete win["__oaIdeBridge"]
@@ -3210,7 +3210,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
     "renders honest hardware decline notice on unsupported Electron device and renders ZERO Psionic controls on Web, iOS, and Android hosts",
     () =>
       Effect.gen(function* () {
-        const testLayer = makeBareTestLayer([])
+        const testLayer = makeAppTestLayer([])
         const win = window as unknown as Record<string, unknown>
         const prevIdeBridge = win["__oaIdeBridge"]
         const prevHostAttr = document.documentElement.getAttribute("data-desktop-host")
@@ -3218,7 +3218,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
 
         yield* Effect.gen(function* () {
           // Part 1: Unsupported Electron device (e.g. Intel Mac / no NVIDIA GPU)
-          resetBareNativeBridgeForTests()
+          resetAppNativeBridgeForTests()
           document.documentElement.setAttribute("data-desktop-host", "electron")
           document.documentElement.removeAttribute("data-mobile-os")
           win["__oaIdeBridge"] = {
@@ -3313,15 +3313,15 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           }
 
           yield* Effect.gen(function* () {
-            const play = yield* HtmlPlay.make(BareApp, {})
+            const play = yield* HtmlPlay.make(OpenAgentsApp, {})
             signInTestAccount()
             yield* TestHost.settle
-            yield* play.click(Locator.testId("bare-account-menu-trigger"))
+            yield* play.click(Locator.testId("app-account-menu-trigger"))
             yield* TestHost.settle
             yield* play.click(Locator.testId("account-menu-item-settings"))
             yield* TestHost.settle
 
-            yield* play.expect(Locator.testId("bare-local-model-unsupported")).toExist()
+            yield* play.expect(Locator.testId("app-local-model-unsupported")).toExist()
             yield* play
               .expect(
                 Locator.text(
@@ -3330,13 +3330,13 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
               )
               .toExist()
             yield* play
-              .expect(Locator.testId("bare-local-model-download-btn"))
+              .expect(Locator.testId("app-local-model-download-btn"))
               .toHaveAttribute("aria-disabled", "true")
           }).pipe(Effect.provide(testLayer))
 
           // Part 2: Web, iOS, and Android hosts render ZERO Psionic download/local-model controls
           for (const host of ["web", "ios", "android"] as const) {
-            resetBareNativeBridgeForTests()
+            resetAppNativeBridgeForTests()
             document.documentElement.removeAttribute("data-desktop-host")
             if (host === "ios" || host === "android") {
               document.documentElement.setAttribute("data-mobile-os", host)
@@ -3361,30 +3361,30 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             }
 
             yield* Effect.gen(function* () {
-              const play = yield* HtmlPlay.make(BareApp, {})
+              const play = yield* HtmlPlay.make(OpenAgentsApp, {})
               // Signed-out login screen on Web/iOS/Android MUST NEVER show Electron local-only button
-              dispatchBareWorkerEvent({ kind: "auth", state: "signed_out" })
+              dispatchAppWorkerEvent({ kind: "auth", state: "signed_out" })
               yield* TestHost.settle
-              yield* play.expect(Locator.testId("bare-login-gate")).toExist()
-              yield* play.expect(Locator.testId("bare-local-only-btn")).toBeAbsent()
+              yield* play.expect(Locator.testId("app-login-gate")).toExist()
+              yield* play.expect(Locator.testId("app-local-only-btn")).toBeAbsent()
 
               signInTestAccount()
               yield* TestHost.settle
               // Ensure sidebar is open on mobile narrow mode before clicking account menu
-              if (play.root.all(Locator.testId("bare-sidebar")).length === 0) {
-                yield* play.click(Locator.testId("bare-sidebar-toggle"))
+              if (play.root.all(Locator.testId("app-sidebar")).length === 0) {
+                yield* play.click(Locator.testId("app-sidebar-toggle"))
                 yield* TestHost.settle
               }
-              yield* play.click(Locator.testId("bare-account-menu-trigger"))
+              yield* play.click(Locator.testId("app-account-menu-trigger"))
               yield* TestHost.settle
               yield* play.click(Locator.testId("account-menu-item-settings"))
               yield* TestHost.settle
 
-              yield* play.expect(Locator.testId("bare-settings-view")).toExist()
-              yield* play.expect(Locator.testId("bare-settings-local-models")).toBeAbsent()
-              yield* play.expect(Locator.testId("bare-local-model-download-btn")).toBeAbsent()
-              yield* play.expect(Locator.testId("bare-local-model-variant-select")).toBeAbsent()
-              yield* play.expect(Locator.testId("bare-local-model-dspark")).toBeAbsent()
+              yield* play.expect(Locator.testId("app-settings-view")).toExist()
+              yield* play.expect(Locator.testId("app-settings-local-models")).toBeAbsent()
+              yield* play.expect(Locator.testId("app-local-model-download-btn")).toBeAbsent()
+              yield* play.expect(Locator.testId("app-local-model-variant-select")).toBeAbsent()
+              yield* play.expect(Locator.testId("app-local-model-dspark")).toBeAbsent()
               yield* play.expect(Locator.text("Local Models (Psionic)")).toBeAbsent()
               assert.strictEqual(
                 invokedMethods.some((m) => m.startsWith("localModel")),
@@ -3396,7 +3396,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
         }).pipe(
           Effect.ensuring(
             Effect.sync(() => {
-              resetBareNativeBridgeForTests()
+              resetAppNativeBridgeForTests()
               if (prevIdeBridge === undefined) delete win["__oaIdeBridge"]
               else win["__oaIdeBridge"] = prevIdeBridge
               if (prevHostAttr === null) document.documentElement.removeAttribute("data-desktop-host")
@@ -3414,8 +3414,8 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
     () =>
       Effect.gen(function* () {
         const makeLocalSnap = (
-          overrides: Partial<BareLocalModelSnapshot> = {}
-        ): BareLocalModelSnapshot => ({
+          overrides: Partial<AppLocalModelSnapshot> = {}
+        ): AppLocalModelSnapshot => ({
           hardware: {
             probed: true,
             supported: true,
@@ -3510,7 +3510,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
         })
 
         const submitted: Array<string> = []
-        const spy: BareTestSpy = {
+        const spy: AppTestSpy = {
           savedUserMessages: [],
           submittedPayloads: [],
           savedAssistantTurns: [],
@@ -3519,8 +3519,8 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           oauthStarts: [],
           hydrateCalls: []
         }
-        const testLayer = makeBareTestLayer(submitted, { spy })
-        resetBareNativeBridgeForTests()
+        const testLayer = makeAppTestLayer(submitted, { spy })
+        resetAppNativeBridgeForTests()
         const win = window as unknown as Record<string, unknown>
         const prevOverride = win["__oaDesktopPostMessage"]
         const prevIdeBridge = win["__oaIdeBridge"]
@@ -3706,38 +3706,38 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
         }
 
         yield* Effect.gen(function* () {
-          const play = yield* HtmlPlay.make(BareApp, {})
+          const play = yield* HtmlPlay.make(OpenAgentsApp, {})
           // Stay signed out on Electron -> bareLocalModelSubscription MUST still fetch localModelGetState
-          dispatchBareWorkerEvent({ kind: "auth", state: "signed_out" })
+          dispatchAppWorkerEvent({ kind: "auth", state: "signed_out" })
           yield* TestHost.settle
 
           assert.ok(
             ideCalls.some((c) => c.method === "localModelGetState"),
             "Electron login screen must fetch localModelGetState before sign-in"
           )
-          yield* play.expect(Locator.testId("bare-login-gate")).toExist()
-          yield* play.expect(Locator.testId("bare-local-only-btn")).toExist()
+          yield* play.expect(Locator.testId("app-login-gate")).toExist()
+          yield* play.expect(Locator.testId("app-local-only-btn")).toExist()
           yield* play
-            .expect(Locator.testId("bare-local-only-btn"))
+            .expect(Locator.testId("app-local-only-btn"))
             .toHaveText("Skip sign-in and use local only")
 
           // Click bottom skip text link before base weights are installed -> lands on Home screen with centered guided download widget (NOT Settings)
-          yield* play.click(Locator.testId("bare-local-only-btn"))
+          yield* play.click(Locator.testId("app-local-only-btn"))
           yield* TestHost.settle
 
-          yield* play.expect(Locator.testId("bare-login-gate")).toBeAbsent()
-          yield* play.expect(Locator.testId("bare-settings-view")).toBeAbsent()
-          yield* play.expect(Locator.testId("bare-home-local-setup")).toExist()
+          yield* play.expect(Locator.testId("app-login-gate")).toBeAbsent()
+          yield* play.expect(Locator.testId("app-settings-view")).toBeAbsent()
+          yield* play.expect(Locator.testId("app-home-local-setup")).toExist()
           yield* play
-            .expect(Locator.testId("bare-home-local-setup"))
+            .expect(Locator.testId("app-home-local-setup"))
             .toHaveAttribute("data-setup-phase", "ready_to_download")
-          yield* play.expect(Locator.testId("bare-home-local-steps")).toExist()
+          yield* play.expect(Locator.testId("app-home-local-steps")).toExist()
           yield* play
-            .expect(Locator.testId("bare-home-local-hardware"))
+            .expect(Locator.testId("app-home-local-hardware"))
             .toHaveText(/Apple M5 Max/)
-          yield* play.expect(Locator.testId("bare-home-local-download-btn")).toExist()
+          yield* play.expect(Locator.testId("app-home-local-download-btn")).toExist()
           // Suppress duplicate base-model banner above composer while centered widget is showing
-          yield* play.expect(Locator.testId("bare-local-download-banner")).toBeAbsent()
+          yield* play.expect(Locator.testId("app-local-download-banner")).toBeAbsent()
           assert.ok(
             postedMessages.some((m) => m["method"] === "setModel" && m["model"] === "psionic/inkling-2-mini"),
             "Entering local_only must select psionic/inkling-2-mini"
@@ -3754,27 +3754,27 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           )
 
           // Start download directly from the centered home widget -> shows guided live progress + Pause/Cancel
-          yield* play.click(Locator.testId("bare-home-local-download-btn"))
+          yield* play.click(Locator.testId("app-home-local-download-btn"))
           yield* TestHost.settle
           assert.ok(ideCalls.some((c) => c.method === "localModelStartDownload"))
           yield* play
-            .expect(Locator.testId("bare-home-local-setup"))
+            .expect(Locator.testId("app-home-local-setup"))
             .toHaveAttribute("data-setup-phase", "downloading")
-          yield* play.expect(Locator.testId("bare-home-local-progress-pct")).toHaveText("42%")
-          yield* play.expect(Locator.testId("bare-home-local-pause-btn")).toExist()
-          yield* play.expect(Locator.testId("bare-local-download-banner")).toBeAbsent()
+          yield* play.expect(Locator.testId("app-home-local-progress-pct")).toHaveText("42%")
+          yield* play.expect(Locator.testId("app-home-local-pause-btn")).toExist()
+          yield* play.expect(Locator.testId("app-local-download-banner")).toBeAbsent()
 
           // Pause & Cancel inside the centered home widget
-          yield* play.click(Locator.testId("bare-home-local-pause-btn"))
+          yield* play.click(Locator.testId("app-home-local-pause-btn"))
           yield* TestHost.settle
           yield* play
-            .expect(Locator.testId("bare-home-local-setup"))
+            .expect(Locator.testId("app-home-local-setup"))
             .toHaveAttribute("data-setup-phase", "paused")
-          yield* play.expect(Locator.testId("bare-home-local-resume-btn")).toExist()
-          yield* play.click(Locator.testId("bare-home-local-cancel-btn"))
+          yield* play.expect(Locator.testId("app-home-local-resume-btn")).toExist()
+          yield* play.click(Locator.testId("app-home-local-cancel-btn"))
           yield* TestHost.settle
           yield* play
-            .expect(Locator.testId("bare-home-local-setup"))
+            .expect(Locator.testId("app-home-local-setup"))
             .toHaveAttribute("data-setup-phase", "ready_to_download")
 
           // Unsupported hardware renders clear explanation + primary Sign in CTA inside the centered home widget
@@ -3792,29 +3792,29 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           })
           yield* TestHost.settle
           yield* play
-            .expect(Locator.testId("bare-home-local-setup"))
+            .expect(Locator.testId("app-home-local-setup"))
             .toHaveAttribute("data-setup-phase", "unsupported")
-          yield* play.expect(Locator.testId("bare-home-local-unsupported")).toExist()
-          yield* play.expect(Locator.testId("bare-home-local-signin-primary-btn")).toExist()
+          yield* play.expect(Locator.testId("app-home-local-unsupported")).toExist()
+          yield* play.expect(Locator.testId("app-home-local-signin-primary-btn")).toExist()
           // Restore supported snapshot and open Local settings via footer link
           emitIdeEvent({ kind: "local_model", snapshot: currentSnap })
           yield* TestHost.settle
-          yield* play.click(Locator.testId("bare-home-local-settings-link"))
+          yield* play.click(Locator.testId("app-home-local-settings-link"))
           yield* TestHost.settle
-          yield* play.expect(Locator.testId("bare-settings-view")).toExist()
-          yield* play.expect(Locator.testId("bare-settings-local-models")).toExist()
+          yield* play.expect(Locator.testId("app-settings-view")).toExist()
+          yield* play.expect(Locator.testId("app-settings-local-models")).toExist()
 
           // Settings -> Account shows "Sign in for Cloud Models & Sync" button in local_only mode
-          yield* play.expect(Locator.testId("bare-settings-signin-btn")).toExist()
+          yield* play.expect(Locator.testId("app-settings-signin-btn")).toExist()
           yield* play
-            .expect(Locator.testId("bare-settings-signin-btn"))
+            .expect(Locator.testId("app-settings-signin-btn"))
             .toHaveText("Sign in for Cloud Models & Sync")
 
           // Verify DSpark switch starts OFF while not installed (never falsely checked)
-          yield* play.expect(Locator.testId("bare-local-model-dspark")).toExist()
-          yield* play.expect(Locator.testId("bare-local-model-dspark-install-btn")).toExist()
+          yield* play.expect(Locator.testId("app-local-model-dspark")).toExist()
+          yield* play.expect(Locator.testId("app-local-model-dspark-install-btn")).toExist()
           yield* play
-            .expect(Locator.testId("bare-local-model-dspark-switch"))
+            .expect(Locator.testId("app-local-model-dspark-switch"))
             .toHaveAttribute("aria-checked", "false")
 
           // Verify DSpark download while base model is paused does NOT clobber Model Variant progress or Resume button
@@ -3853,28 +3853,28 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             })
           })
           yield* TestHost.settle
-          yield* play.expect(Locator.testId("bare-local-model-resume-btn")).toExist()
-          yield* play.expect(Locator.testId("bare-local-model-pause-btn")).toBeAbsent()
-          yield* play.expect(Locator.testId("bare-local-model-dspark-progress")).toExist()
+          yield* play.expect(Locator.testId("app-local-model-resume-btn")).toExist()
+          yield* play.expect(Locator.testId("app-local-model-pause-btn")).toBeAbsent()
+          yield* play.expect(Locator.testId("app-local-model-dspark-progress")).toExist()
           yield* play.expect(Locator.text("Paused · 524.3 MB / 17.63 GB (3%)")).toExist()
           // Composer banner labels DSpark download explicitly instead of Inkling 2 Mini
-          yield* play.click(Locator.testId("bare-settings-back"))
+          yield* play.click(Locator.testId("app-settings-back"))
           yield* TestHost.settle
           yield* play
-            .expect(Locator.testId("bare-local-download-banner"))
+            .expect(Locator.testId("app-local-download-banner"))
             .toHaveText(/Downloading Fast Decode \(DSpark\)…/)
           // Return to Settings and restore idle snapshot before 1-click Install DSpark
-          yield* play.click(Locator.testId("bare-local-composer-settings-btn"))
+          yield* play.click(Locator.testId("app-local-composer-settings-btn"))
           yield* TestHost.settle
           emitIdeEvent({ kind: "local_model", snapshot: currentSnap })
           yield* TestHost.settle
 
           // Verify DSpark 1-click Install -> Active badge -> live telemetry readout -> Switch OFF -> Remove DSpark
-          yield* play.click(Locator.testId("bare-local-model-dspark-install-btn"))
+          yield* play.click(Locator.testId("app-local-model-dspark-install-btn"))
           yield* TestHost.settle
           assert.ok(ideCalls.some((c) => c.method === "localModelDownloadDspark"))
-          yield* play.expect(Locator.testId("bare-local-model-dspark-badge")).toHaveText("Active")
-          yield* play.expect(Locator.testId("bare-local-model-dspark-remove-btn")).toExist()
+          yield* play.expect(Locator.testId("app-local-model-dspark-badge")).toHaveText("Active")
+          yield* play.expect(Locator.testId("app-local-model-dspark-remove-btn")).toExist()
 
           // Push live Psionic turn telemetry via IDE_EVENT -> verify formatted readout
           currentSnap = makeLocalSnap({
@@ -3906,18 +3906,18 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           emitIdeEvent({ kind: "local_model", snapshot: currentSnap })
           yield* TestHost.settle
           yield* play
-            .expect(Locator.testId("bare-local-model-telemetry"))
+            .expect(Locator.testId("app-local-model-telemetry"))
             .toHaveText("Last turn: 142.0 tok/s · 94% prefix cache hit · $0.00 · DSpark")
 
           // Toggle DSpark switch OFF -> invokes localModelToggleDspark({ enabled: false })
-          yield* play.click(Locator.testId("bare-local-model-dspark-switch"))
+          yield* play.click(Locator.testId("app-local-model-dspark-switch"))
           yield* TestHost.settle
           assert.ok(
             ideCalls.some(
               (c) => c.method === "localModelToggleDspark" && c.params?.["enabled"] === false
             )
           )
-          yield* play.expect(Locator.testId("bare-local-model-dspark-badge")).toHaveText("Installed (Off)")
+          yield* play.expect(Locator.testId("app-local-model-dspark-badge")).toHaveText("Installed (Off)")
 
           // While server is restarting (starting), DSpark switch is disabled to avoid dropped toggles
           emitIdeEvent({
@@ -3929,44 +3929,44 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           })
           yield* TestHost.settle
           yield* play
-            .expect(Locator.testId("bare-local-model-dspark-switch"))
+            .expect(Locator.testId("app-local-model-dspark-switch"))
             .toHaveAttribute("disabled", "")
           emitIdeEvent({ kind: "local_model", snapshot: currentSnap })
           yield* TestHost.settle
 
           // Click Remove DSpark -> invokes localModelDeleteDspark
-          yield* play.click(Locator.testId("bare-local-model-dspark-remove-btn"))
+          yield* play.click(Locator.testId("app-local-model-dspark-remove-btn"))
           yield* TestHost.settle
           assert.ok(ideCalls.some((c) => c.method === "localModelDeleteDspark"))
-          yield* play.expect(Locator.testId("bare-local-model-dspark-install-btn")).toExist()
+          yield* play.expect(Locator.testId("app-local-model-dspark-install-btn")).toExist()
 
           // Return to Chat in local_only mode -> installed weights clear the centered setup widget & chat works offline with zero cloud writes or $0 claim gate
-          yield* play.click(Locator.testId("bare-settings-back"))
+          yield* play.click(Locator.testId("app-settings-back"))
           yield* TestHost.settle
-          yield* play.expect(Locator.testId("bare-home-local-setup")).toBeAbsent()
-          yield* play.expect(Locator.testId("bare-claim-credits-gate")).toBeAbsent()
-          yield* play.expect(Locator.testId("bare-sidebar-credits-amount")).toHaveText("$0.00 (Local)")
+          yield* play.expect(Locator.testId("app-home-local-setup")).toBeAbsent()
+          yield* play.expect(Locator.testId("app-claim-credits-gate")).toBeAbsent()
+          yield* play.expect(Locator.testId("app-sidebar-credits-amount")).toHaveText("$0.00 (Local)")
 
           // Selecting a Cloud model in local_only mode displays inline sign-in / switch-to-local CTA and blocks black-holing
-          yield* play.click(Locator.testId("bare-model-trigger"))
+          yield* play.click(Locator.testId("app-model-trigger"))
           yield* TestHost.settle
           yield* play.click(Locator.testId("model-picker-row-google/gemini-4-neon"))
           yield* TestHost.settle
-          yield* play.expect(Locator.testId("bare-local-cloud-auth-banner")).toExist()
+          yield* play.expect(Locator.testId("app-local-cloud-auth-banner")).toExist()
           yield* play
-            .expect(Locator.testId("bare-local-cloud-auth-banner"))
+            .expect(Locator.testId("app-local-cloud-auth-banner"))
             .toHaveText(/Sign in to run Gemini 4 Neon on OpenAgents Cloud/)
-          yield* play.type(Locator.testId("bare-input"), "Refactor foo.ts locally")
-          yield* play.expect(Locator.testId("bare-submit")).toHaveAttribute("aria-disabled", "true")
+          yield* play.type(Locator.testId("app-input"), "Refactor foo.ts locally")
+          yield* play.expect(Locator.testId("app-submit")).toHaveAttribute("aria-disabled", "true")
           // Clicking "Use Inkling 2 Mini ($0)" switches back to local and preserves the user's draft
-          yield* play.click(Locator.testId("bare-local-cloud-switch-local-btn"))
+          yield* play.click(Locator.testId("app-local-cloud-switch-local-btn"))
           yield* TestHost.settle
-          yield* play.expect(Locator.testId("bare-local-cloud-auth-banner")).toBeAbsent()
-          yield* play.click(Locator.testId("bare-submit"))
+          yield* play.expect(Locator.testId("app-local-cloud-auth-banner")).toBeAbsent()
+          yield* play.click(Locator.testId("app-submit"))
           yield* TestHost.settle
           assert.deepStrictEqual(submitted, ["Refactor foo.ts locally"])
-          dispatchBareWorkerEvent({ kind: "reply", text: "Done offline with Inkling 2 Mini." })
-          dispatchBareWorkerEvent({
+          dispatchAppWorkerEvent({ kind: "reply", text: "Done offline with Inkling 2 Mini." })
+          dispatchAppWorkerEvent({
             kind: "ended",
             ending: "finished",
             text: "Done offline with Inkling 2 Mini."
@@ -3977,7 +3977,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           assert.strictEqual(spy.savedAssistantTurns.length, 0)
 
           // Start New Chat and switch back to offline conversation via sidebar
-          yield* play.click(Locator.testId("bare-new-chat"))
+          yield* play.click(Locator.testId("app-new-chat"))
           yield* TestHost.settle
           yield* play.expect(Locator.text("Done offline with Inkling 2 Mini.")).toBeAbsent()
           yield* play.click(HtmlLocator.role("button", { name: "Refactor foo.ts locally" }))
@@ -3985,18 +3985,18 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           yield* play.expect(Locator.text("Done offline with Inkling 2 Mini.")).toExist()
 
           // Account menu in local_only mode exposes "Sign in for Cloud Models & Sync" -> returns to login gate
-          yield* play.click(Locator.testId("bare-account-menu-trigger"))
+          yield* play.click(Locator.testId("app-account-menu-trigger"))
           yield* TestHost.settle
           yield* play.expect(Locator.testId("account-menu-item-sign-in")).toExist()
           yield* play.click(Locator.testId("account-menu-item-sign-in"))
           yield* TestHost.settle
-          yield* play.expect(Locator.testId("bare-login-gate")).toExist()
+          yield* play.expect(Locator.testId("app-login-gate")).toExist()
           assert.ok(postedMessages.some((m) => m["method"] === "exitLocalOnly"))
         }).pipe(
           Effect.provide(testLayer),
           Effect.ensuring(
             Effect.sync(() => {
-              resetBareNativeBridgeForTests()
+              resetAppNativeBridgeForTests()
               if (prevOverride === undefined) delete win["__oaDesktopPostMessage"]
               else win["__oaDesktopPostMessage"] = prevOverride
               if (prevIdeBridge === undefined) delete win["__oaIdeBridge"]
@@ -4013,7 +4013,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
     "renders OpenCode-style composer model picker with search, favorites, /model command, shortcut, and inline local weights download banner",
     () =>
       Effect.gen(function* () {
-        resetBareNativeBridgeForTests()
+        resetAppNativeBridgeForTests()
         const win = window as unknown as Record<string, unknown>
         const prevOverride = win["__oaDesktopPostMessage"]
         const prevIdeBridge = win["__oaIdeBridge"]
@@ -4033,7 +4033,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           for (const listener of ideListeners) listener(event)
         }
 
-        let currentSnap: BareLocalModelSnapshot = {
+        let currentSnap: AppLocalModelSnapshot = {
           hardware: {
             probed: true,
             supported: true,
@@ -4188,7 +4188,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           const method = String(rec["method"] ?? "")
           const id = String(rec["id"] ?? "")
           if (method === "getAuth") {
-            dispatchBareWorkerEvent({
+            dispatchAppWorkerEvent({
               kind: "auth",
               state: "signed_in",
               accountId: "wos_user_picker",
@@ -4199,27 +4199,27 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           }
           if (method === "creditsStatus") {
             queueMicrotask(() => {
-              const rpc = win["__oaBareRpc"] as ((id: string, res: unknown) => void) | undefined
+              const rpc = win["__oaAppRpc"] as ((id: string, res: unknown) => void) | undefined
               rpc?.(id, { ok: true, balanceUsdMicros: 50_000_000, starterClaimed: true })
             })
           }
         }
 
         const submitted: Array<string> = []
-        const testLayer = makeBareTestLayer(submitted)
+        const testLayer = makeAppTestLayer(submitted)
 
         yield* Effect.gen(function* () {
-          const play = yield* HtmlPlay.make(BareApp, {})
+          const play = yield* HtmlPlay.make(OpenAgentsApp, {})
           yield* TestHost.settle
 
           // 1. Composer shows the OpenCode-style model chip next to the working dir picker.
-          yield* play.expect(Locator.testId("bare-model-trigger")).toExist()
-          yield* play.expect(Locator.testId("bare-model-trigger")).toHaveText("Google/Gemini 4 Neon")
+          yield* play.expect(Locator.testId("app-model-trigger")).toExist()
+          yield* play.expect(Locator.testId("app-model-trigger")).toHaveText("Google/Gemini 4 Neon")
 
           // 2. Clicking the trigger opens the searchable grouped model picker dialog.
-          yield* play.click(Locator.testId("bare-model-trigger"))
+          yield* play.click(Locator.testId("app-model-trigger"))
           yield* TestHost.settle
-          yield* play.expect(Locator.testId("bare-model-picker-dialog")).toExist()
+          yield* play.expect(Locator.testId("app-model-picker-dialog")).toExist()
           yield* play.expect(Locator.testId("model-picker-section-provider:google")).toExist()
           yield* play.expect(Locator.testId("model-picker-section-provider:psionic")).toExist()
 
@@ -4227,7 +4227,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           yield* play.click(Locator.testId("model-picker-fav-psionic/inkling-2-mini"))
           yield* TestHost.settle
           yield* play.expect(Locator.testId("model-picker-section-favorite")).toExist()
-          yield* play.expect(Locator.testId("bare-model-picker-dialog")).toExist()
+          yield* play.expect(Locator.testId("app-model-picker-dialog")).toExist()
 
           // 4. Searching narrows to matching models (compact query works too).
           yield* play.type(Locator.testId("model-picker-search"), "2mini")
@@ -4240,48 +4240,48 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           // 5. Clicking Inkling 2 Mini selects it, syncs setModel, closes dialog, and shows inline download banner.
           yield* play.click(Locator.testId("model-picker-row-psionic/inkling-2-mini"))
           yield* TestHost.settle
-          yield* play.expect(Locator.testId("bare-model-picker-dialog")).toBeAbsent()
-          yield* play.expect(Locator.testId("bare-model-trigger")).toHaveText(/Inkling 2 Mini/)
+          yield* play.expect(Locator.testId("app-model-picker-dialog")).toBeAbsent()
+          yield* play.expect(Locator.testId("app-model-trigger")).toHaveText(/Inkling 2 Mini/)
           assert.ok(
             postedMessages.some(
               (m) => m["method"] === "setModel" && m["model"] === "psionic/inkling-2-mini"
             )
           )
-          yield* play.expect(Locator.testId("bare-local-download-banner")).toExist()
-          yield* play.expect(Locator.testId("bare-local-composer-download-btn")).toExist()
+          yield* play.expect(Locator.testId("app-local-download-banner")).toExist()
+          yield* play.expect(Locator.testId("app-local-composer-download-btn")).toExist()
 
           // 6. Clicking inline Download kicks off localModelStartDownload and shows live progress.
-          yield* play.click(Locator.testId("bare-local-composer-download-btn"))
+          yield* play.click(Locator.testId("app-local-composer-download-btn"))
           yield* TestHost.settle
           assert.ok(ideCalls.some((c) => c.method === "localModelStartDownload"))
-          yield* play.expect(Locator.testId("bare-local-download-banner")).toHaveText(/42%/)
-          yield* play.expect(Locator.testId("bare-local-composer-pause-btn")).toExist()
+          yield* play.expect(Locator.testId("app-local-download-banner")).toHaveText(/42%/)
+          yield* play.expect(Locator.testId("app-local-composer-pause-btn")).toExist()
 
           // 7. Typing /model opens the picker without submitting a prompt.
-          yield* play.type(Locator.testId("bare-input"), "/model")
-          yield* play.click(Locator.testId("bare-submit"))
+          yield* play.type(Locator.testId("app-input"), "/model")
+          yield* play.click(Locator.testId("app-submit"))
           yield* TestHost.settle
           assert.deepStrictEqual(submitted, [])
-          yield* play.expect(Locator.testId("bare-model-picker-dialog")).toExist()
+          yield* play.expect(Locator.testId("app-model-picker-dialog")).toExist()
 
           // 8. Clicking the Manage (sliders) button opens Settings with Local Models visible.
           yield* play.click(Locator.testId("model-picker-manage-btn"))
           yield* TestHost.settle
-          yield* play.expect(Locator.testId("bare-model-picker-dialog")).toBeAbsent()
-          yield* play.expect(Locator.testId("bare-settings-view")).toExist()
-          yield* play.expect(Locator.testId("bare-settings-local-models")).toExist()
+          yield* play.expect(Locator.testId("app-model-picker-dialog")).toBeAbsent()
+          yield* play.expect(Locator.testId("app-settings-view")).toExist()
+          yield* play.expect(Locator.testId("app-settings-local-models")).toExist()
 
           // 9. Returning to chat and dispatching Electron menu shortcut opens the picker.
-          yield* play.click(Locator.testId("bare-settings-back"))
+          yield* play.click(Locator.testId("app-settings-back"))
           yield* TestHost.settle
-          dispatchBareOpenModelPicker()
+          dispatchAppOpenModelPicker()
           yield* TestHost.settle
-          yield* play.expect(Locator.testId("bare-model-picker-dialog")).toExist()
+          yield* play.expect(Locator.testId("app-model-picker-dialog")).toExist()
         }).pipe(
           Effect.provide(testLayer),
           Effect.ensuring(
             Effect.sync(() => {
-              resetBareNativeBridgeForTests()
+              resetAppNativeBridgeForTests()
               try {
                 window.localStorage?.removeItem?.("oa.modelPicker.favorites.v1")
                 window.localStorage?.removeItem?.("oa.modelPicker.recent.v1")
@@ -4305,67 +4305,67 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
     () =>
       Effect.gen(function* () {
         const submitted: Array<string> = []
-        const testLayer = makeBareTestLayer(submitted)
+        const testLayer = makeAppTestLayer(submitted)
 
         yield* Effect.gen(function* () {
-          const play = yield* HtmlPlay.make(BareApp, {})
+          const play = yield* HtmlPlay.make(OpenAgentsApp, {})
           signInTestAccount()
           yield* TestHost.settle
 
-          yield* play.type(Locator.testId("bare-input"), "Write the spec")
-          yield* play.click(Locator.testId("bare-submit"))
+          yield* play.type(Locator.testId("app-input"), "Write the spec")
+          yield* play.click(Locator.testId("app-submit"))
           yield* TestHost.settle
 
           const haltSummary =
             "[FireLoop] Stopped this turn automatically at the per-turn step cap.\n- Reason: Per-turn LLM step cap reached (80 steps without completing turn)."
-          dispatchBareWorkerEvent({
+          dispatchAppWorkerEvent({
             kind: "ask",
             command: "write docs/projects/spec.md",
             ticket: 1
           })
-          dispatchBareWorkerEvent({
+          dispatchAppWorkerEvent({
             kind: "fire_loop_halted",
             sessionId: "ses_test_cap",
             triggerKind: "step_cap",
             reason: "Per-turn LLM step cap reached (80 steps without completing turn).",
             summary: haltSummary
           })
-          dispatchBareWorkerEvent({
+          dispatchAppWorkerEvent({
             kind: "command",
             command: "write docs/projects/spec.md",
             exit: 1,
             timed_out: false,
             output: haltSummary
           })
-          dispatchBareWorkerEvent({
+          dispatchAppWorkerEvent({
             kind: "reply",
             text: haltSummary
           })
-          dispatchBareWorkerEvent({
+          dispatchAppWorkerEvent({
             kind: "ended",
             ending: "interrupted",
             text: haltSummary
           })
           yield* TestHost.settle
 
-          yield* play.expect(Locator.testId("bare-reply")).toExist()
+          yield* play.expect(Locator.testId("app-reply")).toExist()
           yield* play.expect(Locator.text("per-turn step cap")).toExist()
-          yield* play.expect(Locator.testId("bare-error")).toBeAbsent()
+          yield* play.expect(Locator.testId("app-error")).toBeAbsent()
 
           // Fallback: if an interrupted turn arrives with ended.text and no reply event,
-          // BareApp still renders the explanation in bare-error and Convex sync persists it.
-          yield* play.type(Locator.testId("bare-input"), "Second prompt")
-          yield* play.click(Locator.testId("bare-submit"))
+          // OpenAgentsApp still renders the explanation in app-error and Convex sync persists it.
+          yield* play.type(Locator.testId("app-input"), "Second prompt")
+          yield* play.click(Locator.testId("app-submit"))
           yield* TestHost.settle
 
-          dispatchBareWorkerEvent({
+          dispatchAppWorkerEvent({
             kind: "ended",
             ending: "interrupted",
             text: "Stopped due to per-turn step cap."
           })
           yield* TestHost.settle
 
-          yield* play.expect(Locator.testId("bare-error")).toExist()
+          yield* play.expect(Locator.testId("app-error")).toExist()
           yield* play.expect(Locator.text("Stopped due to per-turn step cap.")).toExist()
 
           const syncedEvents = buildAssistantTurnSyncEvents({
@@ -4378,7 +4378,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           const terminal = syncedEvents[syncedEvents.length - 1]
           assert.strictEqual(terminal?.kind, "cancelled")
           assert.strictEqual(terminal?.text, "Stopped due to per-turn step cap.")
-          const reconstructed = mapConvexEventsToBareMessages(
+          const reconstructed = mapConvexEventsToAppMessages(
             syncedEvents.map((ev, idx) => ({
               ...ev,
               turnId: "turn-1",
@@ -4394,7 +4394,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
     "renders background jobs header pill, live strip, split-pane log viewer, stop action, and mode tabs",
     () =>
       Effect.gen(function* () {
-        resetBareNativeBridgeForTests()
+        resetAppNativeBridgeForTests()
         const win = window as unknown as Record<string, unknown>
         const prevOverride = win["__oaDesktopPostMessage"]
         const detailRequests: Array<string> = []
@@ -4408,12 +4408,12 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           const method = String(rec["method"] ?? "")
           const reply = (payload: unknown) => {
             queueMicrotask(() => {
-              const rpc = win["__oaBareRpc"] as ((rpcId: string, res: unknown) => void) | undefined
+              const rpc = win["__oaAppRpc"] as ((rpcId: string, res: unknown) => void) | undefined
               rpc?.(id, payload)
             })
           }
           if (method === "getAuth") {
-            dispatchBareWorkerEvent({
+            dispatchAppWorkerEvent({
               kind: "auth",
               state: "signed_in",
               accountId: "acc_bg_jobs",
@@ -4508,15 +4508,15 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           }
         }
 
-        const testLayer = makeBareTestLayer([])
+        const testLayer = makeAppTestLayer([])
 
         try {
           yield* Effect.gen(function* () {
-            const play = yield* HtmlPlay.make(BareApp, {})
+            const play = yield* HtmlPlay.make(OpenAgentsApp, {})
             yield* TestHost.settle
 
             // Emit a running background shell job (as emitted when OpenCode backgrounds gcloud/bench).
-            dispatchBareWorkerEvent({
+            dispatchAppWorkerEvent({
               kind: "job_update",
               job: {
                 id: "sh_ergo_tp16",
@@ -4542,34 +4542,34 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             yield* TestHost.settle
 
             // Header pill & auto-expanded live strip appear immediately.
-            yield* play.expect(Locator.testId("bare-header-jobs-btn")).toHaveText("1 job running")
-            yield* play.expect(Locator.testId("bare-jobs-strip")).toExist()
-            yield* play.expect(Locator.testId("bare-job-card-sh_ergo_tp16")).toExist()
-            yield* play.expect(Locator.testId("bare-job-stop-sh_ergo_tp16")).toExist()
+            yield* play.expect(Locator.testId("app-header-jobs-btn")).toHaveText("1 job running")
+            yield* play.expect(Locator.testId("app-jobs-strip")).toExist()
+            yield* play.expect(Locator.testId("app-job-card-sh_ergo_tp16")).toExist()
+            yield* play.expect(Locator.testId("app-job-stop-sh_ergo_tp16")).toExist()
 
             // Clicking the card opens the right split pane in "jobs" mode and loads live output.
-            yield* play.click(Locator.testId("bare-job-open-sh_ergo_tp16"))
+            yield* play.click(Locator.testId("app-job-open-sh_ergo_tp16"))
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("bare-job-pane")).toExist()
-            yield* play.expect(Locator.testId("bare-job-command")).toExist()
-            yield* play.expect(Locator.testId("bare-job-truncated")).toExist()
+            yield* play.expect(Locator.testId("app-job-pane")).toExist()
+            yield* play.expect(Locator.testId("app-job-command")).toExist()
+            yield* play.expect(Locator.testId("app-job-truncated")).toExist()
             yield* play.expect(
               Locator.inside(
-                Locator.testId("bare-job-scroll"),
+                Locator.testId("app-job-scroll"),
                 Locator.text("Loading 626 GB checkpoint shard 12/16")
               )
             ).toExist()
             assert.deepStrictEqual(detailRequests, ["sh_ergo_tp16"])
 
             // Clicking Refresh fetches updated live tail output.
-            yield* play.click(Locator.testId("bare-job-pane-refresh"))
+            yield* play.click(Locator.testId("app-job-pane-refresh"))
             yield* TestHost.settle
             yield* play.expect(
-              Locator.inside(Locator.testId("bare-job-scroll"), Locator.text("284.4 tok/s"))
+              Locator.inside(Locator.testId("app-job-scroll"), Locator.text("284.4 tok/s"))
             ).toExist()
 
             // Add a second job + a subagent so both job tabs and right-pane mode tabs appear.
-            dispatchBareWorkerEvent({
+            dispatchAppWorkerEvent({
               kind: "job_update",
               job: {
                 id: "img_hero_1",
@@ -4592,7 +4592,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
                 outputPreview: ""
               }
             })
-            dispatchBareWorkerEvent({
+            dispatchAppWorkerEvent({
               kind: "subagent_update",
               subagent: {
                 id: "ses_sub_alongside",
@@ -4614,29 +4614,29 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             })
             yield* TestHost.settle
 
-            yield* play.expect(Locator.testId("bare-job-tabs")).toExist()
-            yield* play.expect(Locator.testId("bare-right-pane-tab-jobs")).toExist()
-            yield* play.expect(Locator.testId("bare-right-pane-tab-subagent")).toExist()
+            yield* play.expect(Locator.testId("app-job-tabs")).toExist()
+            yield* play.expect(Locator.testId("app-right-pane-tab-jobs")).toExist()
+            yield* play.expect(Locator.testId("app-right-pane-tab-subagent")).toExist()
 
             // Switch to Subagents mode tab and back to Jobs mode tab.
-            yield* play.click(Locator.testId("bare-right-pane-tab-subagent"))
+            yield* play.click(Locator.testId("app-right-pane-tab-subagent"))
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("bare-subagent-pane")).toExist()
+            yield* play.expect(Locator.testId("app-subagent-pane")).toExist()
 
-            yield* play.click(Locator.testId("bare-right-pane-tab-jobs"))
+            yield* play.click(Locator.testId("app-right-pane-tab-jobs"))
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("bare-job-pane")).toExist()
+            yield* play.expect(Locator.testId("app-job-pane")).toExist()
 
             // Stop the running shell job from the right pane.
-            yield* play.click(Locator.testId("bare-job-pane-stop"))
+            yield* play.click(Locator.testId("app-job-pane-stop"))
             yield* TestHost.settle
             assert.deepStrictEqual(stoppedJobIds, ["sh_ergo_tp16"])
-            yield* play.expect(Locator.testId("bare-header-jobs-btn")).toHaveText("2 jobs")
+            yield* play.expect(Locator.testId("app-header-jobs-btn")).toHaveText("2 jobs")
 
             // Close the jobs pane cleanly.
-            yield* play.click(Locator.testId("bare-job-pane-close"))
+            yield* play.click(Locator.testId("app-job-pane-close"))
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("bare-job-pane")).toBeAbsent()
+            yield* play.expect(Locator.testId("app-job-pane")).toBeAbsent()
           }).pipe(Effect.provide(testLayer))
         } finally {
           if (prevOverride === undefined) {
@@ -4644,7 +4644,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           } else {
             win["__oaDesktopPostMessage"] = prevOverride
           }
-          resetBareNativeBridgeForTests()
+          resetAppNativeBridgeForTests()
         }
       })
   )
@@ -4743,7 +4743,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
         }
 
         const submitted: Array<string> = []
-        const testLayer = makeBareTestLayer(submitted, {
+        const testLayer = makeAppTestLayer(submitted, {
           hydratedConversation: {
             conversationId: "conv-ergo-live",
             messages: []
@@ -4752,34 +4752,34 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
 
         try {
           yield* Effect.gen(function* () {
-            const play = yield* HtmlPlay.make(BareApp, {})
+            const play = yield* HtmlPlay.make(OpenAgentsApp, {})
             signInTestAccount()
             yield* TestHost.settle
 
             // Open Settings -> configure Amazon Ergo 1.1T server URL
-            yield* play.click(Locator.testId("bare-account-menu-trigger"))
+            yield* play.click(Locator.testId("app-account-menu-trigger"))
             yield* TestHost.settle
             yield* play.click(Locator.testId("account-menu-item-settings"))
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("bare-settings-ergo-server")).toExist()
-            yield* play.type(Locator.testId("bare-ergo-url-input"), "http://127.0.0.1:8091/v1")
-            yield* play.click(Locator.testId("bare-ergo-save-btn"))
+            yield* play.expect(Locator.testId("app-settings-ergo-server")).toExist()
+            yield* play.type(Locator.testId("app-ergo-url-input"), "http://127.0.0.1:8091/v1")
+            yield* play.click(Locator.testId("app-ergo-save-btn"))
             yield* TestHost.settle
 
             assert.deepStrictEqual(savedEndpoints, ["http://127.0.0.1:8091/v1"])
-            yield* play.expect(Locator.testId("bare-ergo-status-badge")).toHaveText("Connected")
-            yield* play.expect(Locator.testId("bare-ergo-meta")).toHaveText(
+            yield* play.expect(Locator.testId("app-ergo-status-badge")).toHaveText("Connected")
+            yield* play.expect(Locator.testId("app-ergo-meta")).toHaveText(
               "Ready: 16× GPU · psionic-cuda-tp16-dspark · DSpark K=7 · 32K ctx · 14ms"
             )
 
             // Close Settings, submit a prompt, and complete with exact Ergo tok/s & TTFT stats
-            yield* play.click(Locator.testId("bare-settings-back"))
+            yield* play.click(Locator.testId("app-settings-back"))
             yield* TestHost.settle
-            yield* play.type(Locator.testId("bare-input"), "Explain Ergo MoE routing")
-            yield* play.click(Locator.testId("bare-submit"))
+            yield* play.type(Locator.testId("app-input"), "Explain Ergo MoE routing")
+            yield* play.click(Locator.testId("app-submit"))
             yield* TestHost.settle
 
-            dispatchBareWorkerEvent(
+            dispatchAppWorkerEvent(
               {
                 kind: "reply",
                 conversationId: "conv-ergo-live",
@@ -4787,7 +4787,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
               },
               1000
             )
-            dispatchBareWorkerEvent(
+            dispatchAppWorkerEvent(
               {
                 kind: "ended",
                 conversationId: "conv-ergo-live",
@@ -4807,16 +4807,16 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             )
             yield* TestHost.settle
 
-            yield* play.expect(Locator.testId("bare-msg-footer")).toExist()
+            yield* play.expect(Locator.testId("app-msg-footer")).toExist()
             yield* play
-              .expect(Locator.testId("bare-msg-metrics"))
+              .expect(Locator.testId("app-msg-metrics"))
               .toHaveText("Psionic · Ergo 1.1T · 125.9 tok/s · 410ms TTFT · DSpark")
 
-            // Regression: Convex live snapshot arrives ~200ms after SaveBareAssistantTurn with
+            // Regression: Convex live snapshot arrives ~200ms after SaveAppAssistantTurn with
             // server-assigned Convex IDs and no wire stats. Metrics must stay visible immediately
             // without switching away and back (even if localStorage is unavailable/cleared).
             window.localStorage.clear()
-            dispatchBareLiveSnapshot({
+            dispatchAppLiveSnapshot({
               accountId: "wos_user_test",
               conversationId: "conv-ergo-live",
               lastEventSeq: 4,
@@ -4851,13 +4851,13 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             })
             yield* TestHost.settle
 
-            yield* play.expect(Locator.testId("bare-msg-footer")).toExist()
+            yield* play.expect(Locator.testId("app-msg-footer")).toExist()
             yield* play
-              .expect(Locator.testId("bare-msg-metrics"))
+              .expect(Locator.testId("app-msg-metrics"))
               .toHaveText("Psionic · Ergo 1.1T · 125.9 tok/s · 410ms TTFT · DSpark")
           }).pipe(Effect.provide(testLayer))
         } finally {
-          resetBareNativeBridgeForTests()
+          resetAppNativeBridgeForTests()
           if (prevIdeBridge === undefined) delete win["__oaIdeBridge"]
           else win["__oaIdeBridge"] = prevIdeBridge
           if (prevHostAttr === null) document.documentElement.removeAttribute("data-desktop-host")
@@ -4869,7 +4869,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
   it.effect("drops tentative empty assistant bubbles when an autonomous wakeup ends with ending='acknowledged' (#14251)", () =>
     Effect.gen(function* () {
       const submitted: Array<string> = []
-      const spy: BareTestSpy = {
+      const spy: AppTestSpy = {
         savedUserMessages: [],
         savedAssistantTurns: [],
         magicStarts: [],
@@ -4877,34 +4877,34 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
         oauthStarts: [],
         hydrateCalls: []
       }
-      const testLayer = makeBareTestLayer(submitted, { spy })
+      const testLayer = makeAppTestLayer(submitted, { spy })
 
       yield* Effect.gen(function* () {
-        const play = yield* HtmlPlay.make(BareApp, {})
+        const play = yield* HtmlPlay.make(OpenAgentsApp, {})
         signInTestAccount()
         yield* TestHost.settle
 
         // 1. Complete a normal user turn
-        yield* play.type(Locator.testId("bare-input"), "Start background task")
-        yield* play.click(Locator.testId("bare-submit"))
-        dispatchBareWorkerEvent({ kind: "reply", text: "Started task in background." }, 1000)
-        dispatchBareWorkerEvent({ kind: "ended", ending: "finished", text: "" }, 1200)
+        yield* play.type(Locator.testId("app-input"), "Start background task")
+        yield* play.click(Locator.testId("app-submit"))
+        dispatchAppWorkerEvent({ kind: "reply", text: "Started task in background." }, 1000)
+        dispatchAppWorkerEvent({ kind: "ended", ending: "finished", text: "" }, 1200)
         yield* TestHost.settle
 
         assert.strictEqual(spy.savedAssistantTurns.length, 1)
-        const assistantBubblesBefore = document.querySelectorAll('[data-testid="bare-assistant-msg"]').length
+        const assistantBubblesBefore = document.querySelectorAll('[data-testid="app-assistant-msg"]').length
 
         // 2. Autonomous wakeup opens, thinks briefly, and acknowledges quietly (`ending: "acknowledged"`)
-        dispatchBareWorkerEvent({ kind: "turn_started", sessionId: "ses_quiet_1", autonomous: true }, 2000)
-        dispatchBareWorkerEvent({ kind: "thought", text: "Background task finished cleanly; nothing to report." }, 2050)
+        dispatchAppWorkerEvent({ kind: "turn_started", sessionId: "ses_quiet_1", autonomous: true }, 2000)
+        dispatchAppWorkerEvent({ kind: "thought", text: "Background task finished cleanly; nothing to report." }, 2050)
         yield* TestHost.settle
-        dispatchBareWorkerEvent({ kind: "ended", ending: "acknowledged", text: "" }, 2150)
+        dispatchAppWorkerEvent({ kind: "ended", ending: "acknowledged", text: "" }, 2150)
         yield* TestHost.settle
 
         // Zero spurious empty assistant bubbles in DOM and zero extra Convex assistant saves!
         assert.strictEqual(spy.savedAssistantTurns.length, 1)
         assert.strictEqual(
-          document.querySelectorAll('[data-testid="bare-assistant-msg"]').length,
+          document.querySelectorAll('[data-testid="app-assistant-msg"]').length,
           assistantBubblesBefore
         )
         yield* play.expect(Locator.text("Background task finished cleanly; nothing to report.")).toBeAbsent()
@@ -4918,7 +4918,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
     () =>
       Effect.gen(function* () {
         const submitted: Array<string> = []
-        const testLayer = makeBareTestLayer(submitted)
+        const testLayer = makeAppTestLayer(submitted)
         const win = window as unknown as Record<string, unknown>
         const prevBridge = win["__oaIdeBridge"]
         const idePrefsCalls: Array<Record<string, unknown>> = []
@@ -4947,7 +4947,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
 
         try {
           yield* Effect.gen(function* () {
-            const play = yield* HtmlPlay.make(BareApp, {})
+            const play = yield* HtmlPlay.make(OpenAgentsApp, {})
             signInTestAccount()
             yield* TestHost.settle
 
@@ -4959,13 +4959,13 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             assert.strictEqual(document.documentElement.getAttribute("data-theme"), "dark")
 
             // Open Settings via Account menu
-            yield* play.click(Locator.testId("bare-account-menu-trigger"))
+            yield* play.click(Locator.testId("app-account-menu-trigger"))
             yield* TestHost.settle
             yield* play.click(Locator.testId("account-menu-item-settings"))
             yield* TestHost.settle
 
-            yield* play.expect(Locator.testId("bare-settings-view")).toExist()
-            yield* play.expect(Locator.testId("bare-settings-appearance")).toExist()
+            yield* play.expect(Locator.testId("app-settings-view")).toExist()
+            yield* play.expect(Locator.testId("app-settings-appearance")).toExist()
             yield* play
               .expect(Locator.testId("appearance-theme-select-institute-noir"))
               .toHaveAttribute("aria-checked", "true")
@@ -5034,7 +5034,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
               document.documentElement.getAttribute("data-color-theme"),
               "light-high-contrast"
             )
-            yield* play.click(Locator.testId("bare-settings-back"))
+            yield* play.click(Locator.testId("app-settings-back"))
             yield* TestHost.settle
             assert.strictEqual(
               document.documentElement.getAttribute("data-color-theme"),
@@ -5043,7 +5043,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             assert.strictEqual(document.documentElement.getAttribute("data-theme"), "dark")
 
             // Re-open Settings and select each of the 8 themes, verifying persistence + IPC sync
-            yield* play.click(Locator.testId("bare-account-menu-trigger"))
+            yield* play.click(Locator.testId("app-account-menu-trigger"))
             yield* TestHost.settle
             yield* play.click(Locator.testId("account-menu-item-settings"))
             yield* TestHost.settle
@@ -5084,13 +5084,13 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
   )
 
   it.effect("syncs live Convex credit status updates directly into the sidebar balance", () => {
-    const testLayer = makeBareTestLayer([])
+    const testLayer = makeAppTestLayer([])
     return Effect.gen(function* () {
-      resetBareNativeBridgeForTests()
-      const play = yield* HtmlPlay.make(BareApp, {})
+      resetAppNativeBridgeForTests()
+      const play = yield* HtmlPlay.make(OpenAgentsApp, {})
       yield* TestHost.settle
 
-      dispatchBareWorkerEvent({
+      dispatchAppWorkerEvent({
         kind: "auth",
         state: "signed_in",
         accountId: "acct_live_credits",
@@ -5100,7 +5100,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
       yield* TestHost.settle
 
       // Initial live push shows $17.91
-      dispatchBareLiveCredits("acct_live_credits", {
+      dispatchAppLiveCredits("acct_live_credits", {
         balanceUsdMicros: 17_910_000,
         starterClaimed: true,
         starterClaimsUsed: 18,
@@ -5112,10 +5112,10 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
         githubLogin: "AtlantisPleb"
       })
       yield* TestHost.settle
-      yield* play.expect(Locator.testId("bare-sidebar-credits-amount")).toHaveText("$17.91")
+      yield* play.expect(Locator.testId("app-sidebar-credits-amount")).toHaveText("$17.91")
 
       // Out-of-band Convex grant (+$500) pushes $517.91 immediately
-      dispatchBareLiveCredits("acct_live_credits", {
+      dispatchAppLiveCredits("acct_live_credits", {
         balanceUsdMicros: 517_910_000,
         starterClaimed: true,
         starterClaimsUsed: 18,
@@ -5127,10 +5127,10 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
         githubLogin: "AtlantisPleb"
       })
       yield* TestHost.settle
-      yield* play.expect(Locator.testId("bare-sidebar-credits-amount")).toHaveText("$517.91")
+      yield* play.expect(Locator.testId("app-sidebar-credits-amount")).toHaveText("$517.91")
 
       // Updates for a different account are ignored
-      dispatchBareLiveCredits("acct_other", {
+      dispatchAppLiveCredits("acct_other", {
         balanceUsdMicros: 1_000_000,
         starterClaimed: true,
         starterClaimsUsed: 18,
@@ -5142,16 +5142,16 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
         githubLogin: null
       })
       yield* TestHost.settle
-      yield* play.expect(Locator.testId("bare-sidebar-credits-amount")).toHaveText("$517.91")
+      yield* play.expect(Locator.testId("app-sidebar-credits-amount")).toHaveText("$517.91")
     }).pipe(Effect.provide(testLayer))
   })
 
-  it("BareConvexLiveConnection.refreshNow fetches accounts:getCreditStatus and delivers onCreditsStatus", async () => {
-    const { BareConvexLiveConnection, BareConvexSyncClient } = await import(
-      "../client/services/BareConvexSync.ts"
+  it("AppConvexLiveConnection.refreshNow fetches accounts:getCreditStatus and delivers onCreditsStatus", async () => {
+    const { AppConvexLiveConnection, AppConvexSyncClient } = await import(
+      "../client/services/AppConvexSync.ts"
     )
     const calledPaths: Array<string> = []
-    const syncClient = new BareConvexSyncClient({
+    const syncClient = new AppConvexSyncClient({
       getSyncToken: async () => ({
         token: "tok_test",
         expiresAtMs: Date.now() + 300_000,
@@ -5185,7 +5185,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
     })
 
     const received: Array<{ accountId: string; balanceUsdMicros: number; githubLogin: string | null }> = []
-    const conn = new BareConvexLiveConnection({
+    const conn = new AppConvexLiveConnection({
       syncClient,
       onConversations: () => {},
       onSnapshot: () => {},
@@ -5214,13 +5214,13 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
   it.effect(
     "live-syncs teams, projects, project workspace, team details, GitHub status, and account profile",
     () => {
-      const testLayer = makeBareTestLayer([])
+      const testLayer = makeAppTestLayer([])
       return Effect.gen(function* () {
-        resetBareNativeBridgeForTests()
-        const play = yield* HtmlPlay.make(BareApp, {})
+        resetAppNativeBridgeForTests()
+        const play = yield* HtmlPlay.make(OpenAgentsApp, {})
         yield* TestHost.settle
 
-        dispatchBareWorkerEvent({
+        dispatchAppWorkerEvent({
           kind: "auth",
           state: "signed_in",
           accountId: "acct_live_all",
@@ -5230,7 +5230,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
         yield* TestHost.settle
 
         // Live account profile update updates sidebar label
-        dispatchBareLiveAccountProfile("acct_live_all", {
+        dispatchAppLiveAccountProfile("acct_live_all", {
           accountId: "acct_live_all",
           email: "chris@openagents.com",
           displayName: "Christopher David"
@@ -5239,7 +5239,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
         yield* play.expect(Locator.text("Christopher David")).toExist()
 
         // Live teams + projects + cached repos update sidebar projects without HTTP fetch
-        dispatchBareLiveTeams("acct_live_all", {
+        dispatchAppLiveTeams("acct_live_all", {
           teams: [
             {
               id: "team_core",
@@ -5257,7 +5257,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           pendingInvitations: []
         })
         yield* TestHost.settle
-        dispatchBareLiveProjects("acct_live_all", "team_core", [
+        dispatchAppLiveProjects("acct_live_all", "team_core", [
           {
             projectId: "proj_live_1",
             teamId: "team_core",
@@ -5267,18 +5267,18 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             updatedMs: 1_796_235_100_000
           }
         ])
-        dispatchBareLiveCachedRepos("acct_live_all", ["OpenAgentsInc/openagents"])
+        dispatchAppLiveCachedRepos("acct_live_all", ["OpenAgentsInc/openagents"])
         yield* TestHost.settle
         yield* play.expect(Locator.text("Live Sync Project")).toExist()
 
         // Live GitHub status update flips connected state
-        dispatchBareLiveGitHubStatus("acct_live_all", {
+        dispatchAppLiveGitHubStatus("acct_live_all", {
           connected: true,
           login: "AtlantisPleb",
           needsReauth: false
         })
         // Live team details & project workspace updates don't throw and respect account isolation
-        dispatchBareLiveTeamDetails("acct_live_all", {
+        dispatchAppLiveTeamDetails("acct_live_all", {
           teamId: "team_core",
           members: [
             {
@@ -5292,7 +5292,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           ],
           invitations: []
         })
-        dispatchBareLiveProjectWorkspace("acct_live_all", "proj_live_1", {
+        dispatchAppLiveProjectWorkspace("acct_live_all", "proj_live_1", {
           project: {
             projectId: "proj_live_1",
             teamId: "team_core",
@@ -5315,7 +5315,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
         yield* TestHost.settle
 
         // Account isolation: profile update for another account is ignored
-        dispatchBareLiveAccountProfile("acct_other", {
+        dispatchAppLiveAccountProfile("acct_other", {
           accountId: "acct_other",
           email: "other@example.com",
           displayName: "Wrong User"
@@ -5327,12 +5327,12 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
     }
   )
 
-  it("BareConvexLiveConnection.refreshNow fetches teams, projects, environments, workspace, team details, GitHub status, and profile", async () => {
-    const { BareConvexLiveConnection, BareConvexSyncClient } = await import(
-      "../client/services/BareConvexSync.ts"
+  it("AppConvexLiveConnection.refreshNow fetches teams, projects, environments, workspace, team details, GitHub status, and profile", async () => {
+    const { AppConvexLiveConnection, AppConvexSyncClient } = await import(
+      "../client/services/AppConvexSync.ts"
     )
     const calledPaths: Array<string> = []
-    const syncClient = new BareConvexSyncClient({
+    const syncClient = new AppConvexSyncClient({
       getSyncToken: async () => ({
         token: "tok_test",
         expiresAtMs: Date.now() + 300_000,
@@ -5422,7 +5422,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
     let ghLogin: string | null = null
     let displayName: string | null = null
 
-    const conn = new BareConvexLiveConnection({
+    const conn = new AppConvexLiveConnection({
       syncClient,
       onConversations: () => {},
       onSnapshot: () => {},
@@ -5475,14 +5475,14 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
     "renders header voice button next to sidebar toggle and connects to Sarah (Sulafat) on Gemini 4 Live",
     () =>
       Effect.gen(function* () {
-        resetBareNativeBridgeForTests()
+        resetAppNativeBridgeForTests()
         const win = window as unknown as Record<string, unknown>
         const prevPost = win["__oaDesktopPostMessage"]
         const prevElectron = win["electron"]
         const prevWebSocket = globalThis.WebSocket
 
         const mintedMethods: Array<string> = []
-        const testLayer = makeBareTestLayer([])
+        const testLayer = makeAppTestLayer([])
         const sentWsPayloads: Array<Record<string, unknown>> = []
         let lastSocket: {
           readonly emitMessage: (payload: Record<string, unknown>) => void
@@ -5562,7 +5562,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           win["__oaDesktopPostMessage"] = (payload: unknown) => {
             const rec = payload as Record<string, unknown>
             if (rec["method"] === "getAuth") {
-              dispatchBareWorkerEvent({
+              dispatchAppWorkerEvent({
                 kind: "auth",
                 state: "signed_in",
                 accountId: "wos_voice_user",
@@ -5573,20 +5573,20 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           }
 
           yield* Effect.gen(function* () {
-            const play = yield* HtmlPlay.make(BareApp, {})
+            const play = yield* HtmlPlay.make(OpenAgentsApp, {})
             signInTestAccount()
             yield* TestHost.settle
 
             // Voice button sits right next to the sidebar toggle in the header.
-            yield* play.expect(Locator.testId("bare-sidebar-toggle")).toExist()
-            yield* play.expect(Locator.testId("bare-header-voice-btn")).toExist()
+            yield* play.expect(Locator.testId("app-sidebar-toggle")).toExist()
+            yield* play.expect(Locator.testId("app-header-voice-btn")).toExist()
 
             // Clicking the voice button opens the voice screen and auto-connects to Sulafat.
-            yield* play.click(Locator.testId("bare-header-voice-btn"))
+            yield* play.click(Locator.testId("app-header-voice-btn"))
             yield* TestHost.settle
             yield* TestHost.settle
 
-            yield* play.expect(Locator.testId("bare-voice-screen")).toExist()
+            yield* play.expect(Locator.testId("app-voice-screen")).toExist()
             assert.ok(mintedMethods.includes("voiceMintSessionToken"))
             const setupPayload = sentWsPayloads.find((p) => "setup" in p)
             assert.ok(setupPayload !== undefined)
@@ -5621,12 +5621,12 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             yield* TestHost.settle
             yield* TestHost.settle
             assert.ok(mintedMethods.includes("ideGitStatus"))
-            yield* play.expect(Locator.testId("bare-voice-actions")).toExist()
-            yield* play.expect(Locator.testId("bare-voice-action-tc_git_1")).toExist()
+            yield* play.expect(Locator.testId("app-voice-actions")).toExist()
+            yield* play.expect(Locator.testId("app-voice-action-tc_git_1")).toExist()
             assert.ok(sentWsPayloads.some((p) => "toolResponse" in p))
 
             // Send a live demo prompt and receive Sulafat transcript + audio.
-            yield* play.click(Locator.testId("bare-voice-demo-chip-0"))
+            yield* play.click(Locator.testId("app-voice-demo-chip-0"))
             yield* TestHost.settle
             lastSocket?.emitMessage({
               serverContent: {
@@ -5640,22 +5640,22 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             yield* TestHost.settle
 
             yield* play.expect(Locator.text("Hey! Sarah here on Sulafat.")).toExist()
-            yield* play.expect(Locator.testId("bare-voice-ttfa-badge")).toExist()
+            yield* play.expect(Locator.testId("app-voice-ttfa-badge")).toExist()
 
             // Navigate back to chat while connected -> floating header voice mini-pill stays live!
-            yield* play.click(Locator.testId("bare-header-voice-btn"))
+            yield* play.click(Locator.testId("app-header-voice-btn"))
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("bare-voice-mini-pill")).toExist()
-            yield* play.click(Locator.testId("bare-voice-mini-expand"))
+            yield* play.expect(Locator.testId("app-voice-mini-pill")).toExist()
+            yield* play.click(Locator.testId("app-voice-mini-expand"))
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("bare-voice-screen")).toExist()
+            yield* play.expect(Locator.testId("app-voice-screen")).toExist()
 
             // Toggle mute & end session cleanly.
-            yield* play.click(Locator.testId("bare-voice-mute-btn"))
+            yield* play.click(Locator.testId("app-voice-mute-btn"))
             yield* TestHost.settle
-            yield* play.click(Locator.testId("bare-voice-disconnect-btn"))
+            yield* play.click(Locator.testId("app-voice-disconnect-btn"))
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("bare-voice-connect-btn")).toExist()
+            yield* play.expect(Locator.testId("app-voice-connect-btn")).toExist()
           }).pipe(Effect.provide(testLayer))
         } finally {
           ;(globalThis as unknown as { WebSocket: unknown }).WebSocket = prevWebSocket
@@ -5663,7 +5663,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           else win["electron"] = prevElectron
           if (prevPost === undefined) delete win["__oaDesktopPostMessage"]
           else win["__oaDesktopPostMessage"] = prevPost
-          resetBareNativeBridgeForTests()
+          resetAppNativeBridgeForTests()
         }
       })
   )
@@ -5672,7 +5672,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
     "streams voice-dispatched coding chats in backgroundThreads, opens the exact coding chat via open_view, and notifies Sarah on completion",
     () =>
       Effect.gen(function* () {
-        resetBareNativeBridgeForTests()
+        resetAppNativeBridgeForTests()
         const win = window as unknown as Record<string, unknown>
         const prevElectron = win["electron"]
         const prevPost = win["__oaDesktopPostMessage"]
@@ -5680,7 +5680,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
 
         const submitted: Array<string> = []
         const setConversations: Array<string> = []
-        const spy: BareTestSpy = {
+        const spy: AppTestSpy = {
           savedUserMessages: [],
           submittedPayloads: [],
           savedAssistantTurns: [],
@@ -5689,7 +5689,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           oauthStarts: [],
           hydrateCalls: []
         }
-        const testLayer = makeBareTestLayer(submitted, {
+        const testLayer = makeAppTestLayer(submitted, {
           spy,
           onSetConversation: (convId) => {
             setConversations.push(convId)
@@ -5773,7 +5773,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           win["__oaDesktopPostMessage"] = (payload: unknown) => {
             const rec = payload as Record<string, unknown>
             if (rec["method"] === "getAuth") {
-              dispatchBareWorkerEvent({
+              dispatchAppWorkerEvent({
                 kind: "auth",
                 state: "signed_in",
                 accountId: "wos_voice_user",
@@ -5784,15 +5784,15 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           }
 
           yield* Effect.gen(function* () {
-            const play = yield* HtmlPlay.make(BareApp, {})
+            const play = yield* HtmlPlay.make(OpenAgentsApp, {})
             signInTestAccount()
             yield* TestHost.settle
 
             // Open Voice screen and connect to Sarah (Sulafat).
-            yield* play.click(Locator.testId("bare-header-voice-btn"))
+            yield* play.click(Locator.testId("app-header-voice-btn"))
             yield* TestHost.settle
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("bare-voice-screen")).toExist()
+            yield* play.expect(Locator.testId("app-voice-screen")).toExist()
 
             // Phase 1: User speaks -> Sarah invokes start_coding_chat -> Gemini emits first turnComplete (no speech yet).
             lastSocket?.emitMessage({
@@ -5813,7 +5813,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             yield* TestHost.settle
             yield* TestHost.settle
 
-            // Verify real SubmitBarePrompt + SaveBareUserMessage fired through BareApp's state machine!
+            // Verify real SubmitAppPrompt + SaveAppUserMessage fired through OpenAgentsApp's state machine!
             const submitEntry = spy.submittedPayloads?.[0]
             assert.ok(submitEntry !== undefined)
             const spawnedConvId = String(submitEntry.conversationId ?? "")
@@ -5838,7 +5838,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             assert.ok(JSON.stringify(codeToolRes).includes(spawnedConvId))
 
             // Simulate coding agent streaming live into backgroundThreads[spawnedConvId]!
-            dispatchBareWorkerEvent({
+            dispatchAppWorkerEvent({
               kind: "reply",
               conversationId: spawnedConvId,
               text: "Implemented file upload component for Studio Business."
@@ -5872,8 +5872,8 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             )
             assert.ok(JSON.stringify(readToolRes).includes('"status":"streaming"'))
 
-            // Coding agent finishes -> BareApp persists SaveBareAssistantTurn AND notifies Sarah via context update!
-            dispatchBareWorkerEvent({
+            // Coding agent finishes -> OpenAgentsApp persists SaveAppAssistantTurn AND notifies Sarah via context update!
+            dispatchAppWorkerEvent({
               kind: "ended",
               conversationId: spawnedConvId,
               ending: "finished",
@@ -5912,17 +5912,17 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             yield* TestHost.settle
 
             // Now on chat view showing the exact spawned coding chat + floating voice mini-pill!
-            yield* play.expect(Locator.testId("bare-voice-mini-pill")).toExist()
+            yield* play.expect(Locator.testId("app-voice-mini-pill")).toExist()
             yield* play.expect(Locator.text("Add a file upload feature to Studio Business")).toExist()
             yield* play.expect(
               Locator.text("Implemented file upload component for Studio Business.")
             ).toExist()
 
-            // Verify SetBareConversation was sent for the spawned coding chat!
+            // Verify SetAppConversation was sent for the spawned coding chat!
             assert.ok(setConversations.includes(spawnedConvId))
 
             // Clean up voice session.
-            yield* play.click(Locator.testId("bare-voice-mini-end"))
+            yield* play.click(Locator.testId("app-voice-mini-end"))
             yield* TestHost.settle
           }).pipe(Effect.provide(testLayer))
         } finally {
@@ -5931,7 +5931,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           else win["electron"] = prevElectron
           if (prevPost === undefined) delete win["__oaDesktopPostMessage"]
           else win["__oaDesktopPostMessage"] = prevPost
-          resetBareNativeBridgeForTests()
+          resetAppNativeBridgeForTests()
         }
       })
   )

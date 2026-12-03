@@ -11,15 +11,15 @@ import {
   readStoredColorTheme
 } from "@openagentsinc/ui/tokens"
 import {
-  dispatchBareAck,
-  dispatchBareNewChat,
-  dispatchBareOpenModelPicker,
-  dispatchBareOpenSettings,
-  dispatchBareRpc,
-  dispatchBareToggleSidebar,
-  dispatchBareWorkerEvent,
+  dispatchAppAck,
+  dispatchAppNewChat,
+  dispatchAppOpenModelPicker,
+  dispatchAppOpenSettings,
+  dispatchAppRpc,
+  dispatchAppToggleSidebar,
+  dispatchAppWorkerEvent,
   ensureNativeDispatchers,
-  focusBareInput
+  focusAppInput
 } from "../app/bridge.ts"
 
 interface LegacyElectronBridgeApi {
@@ -80,13 +80,13 @@ function applyNativeThemeAttributes(snapshot: DesktopNativeThemeSnapshot): void 
 }
 
 function handleShortcutAction(action: string): void {
-  if (action === "new-chat") dispatchBareNewChat()
-  else if (action === "toggle-sidebar") dispatchBareToggleSidebar()
-  else if (action === "choose-model") dispatchBareOpenModelPicker()
-  else if (action === "open-settings") dispatchBareOpenSettings()
+  if (action === "new-chat") dispatchAppNewChat()
+  else if (action === "toggle-sidebar") dispatchAppToggleSidebar()
+  else if (action === "choose-model") dispatchAppOpenModelPicker()
+  else if (action === "open-settings") dispatchAppOpenSettings()
 }
 
-function applyBootstrapStateToBareHost(state: DesktopBootstrapState): void {
+function applyBootstrapStateToAppHost(state: DesktopBootstrapState): void {
   const root = document.documentElement
   root.setAttribute("data-desktop-host", "electron")
   root.setAttribute("data-desktop-os", state.os)
@@ -101,14 +101,14 @@ function applyBootstrapStateToBareHost(state: DesktopBootstrapState): void {
       isDevBuild: state.isDevBuild
     })
   if (versionLabel) {
-    dispatchBareWorkerEvent({ kind: "appVersion", version: versionLabel })
+    dispatchAppWorkerEvent({ kind: "appVersion", version: versionLabel })
   }
   if (state.cwd) {
-    dispatchBareWorkerEvent({ kind: "cwd", cwd: state.cwd, recentCwds: state.recentCwds })
+    dispatchAppWorkerEvent({ kind: "cwd", cwd: state.cwd, recentCwds: state.recentCwds })
   }
   if (isUiColorThemeId(state.theme.id)) {
     applyColorTheme(state.theme.id, { persist: true })
-    dispatchBareWorkerEvent({ kind: "colorTheme", colorTheme: state.theme.id })
+    dispatchAppWorkerEvent({ kind: "colorTheme", colorTheme: state.theme.id })
   }
 }
 
@@ -126,19 +126,19 @@ export function installDesktopHost(): boolean {
 
   if (bridge) {
     installed = true
-    applyBootstrapStateToBareHost(bridge.initialState)
+    applyBootstrapStateToAppHost(bridge.initialState)
 
     bridge.agent.onEvent((event) => {
-      dispatchBareWorkerEvent(event)
+      dispatchAppWorkerEvent(event)
     })
     bridge.agent.onAck(({ id, accepted }) => {
-      dispatchBareAck(id, accepted)
+      dispatchAppAck(id, accepted)
     })
     bridge.agent.onRpc(({ id, result }) => {
-      dispatchBareRpc(id, result)
+      dispatchAppRpc(id, result)
     })
     bridge.window.onFocus(() => {
-      focusBareInput(true)
+      focusAppInput(true)
     })
     bridge.window.onFullScreenChange((isFullScreen) => {
       document.documentElement.setAttribute(
@@ -177,10 +177,10 @@ export function installDesktopHost(): boolean {
     }
 
     ensureNativeDispatchers()
-    legacy.onEvent((event) => dispatchBareWorkerEvent(event))
-    legacy.onAck(({ id, accepted }) => dispatchBareAck(id, accepted))
-    legacy.onRpc(({ id, result }) => dispatchBareRpc(id, result))
-    legacy.onFocus(() => focusBareInput(true))
+    legacy.onEvent((event) => dispatchAppWorkerEvent(event))
+    legacy.onAck(({ id, accepted }) => dispatchAppAck(id, accepted))
+    legacy.onRpc(({ id, result }) => dispatchAppRpc(id, result))
+    legacy.onFocus(() => focusAppInput(true))
     legacy.onShortcut((action) => handleShortcutAction(action))
 
     void legacy.initialState.then((state) => {
@@ -196,14 +196,14 @@ export function installDesktopHost(): boolean {
           isDevBuild: state.isDevBuild
         })
       if (versionLabel) {
-        dispatchBareWorkerEvent({ kind: "appVersion", version: versionLabel })
+        dispatchAppWorkerEvent({ kind: "appVersion", version: versionLabel })
       }
       if (state.cwd) {
-        dispatchBareWorkerEvent({ kind: "cwd", cwd: state.cwd, recentCwds: state.recentCwds })
+        dispatchAppWorkerEvent({ kind: "cwd", cwd: state.cwd, recentCwds: state.recentCwds })
       }
       if (isUiColorThemeId(state.colorTheme)) {
         applyColorTheme(state.colorTheme, { persist: true })
-        dispatchBareWorkerEvent({ kind: "colorTheme", colorTheme: state.colorTheme })
+        dispatchAppWorkerEvent({ kind: "colorTheme", colorTheme: state.colorTheme })
       }
     })
     return true

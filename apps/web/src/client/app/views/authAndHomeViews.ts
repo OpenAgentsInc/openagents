@@ -9,7 +9,7 @@ import {
 import { Alert, Badge, Button, Input, LoadingIndicator, Select } from "@openagentsinc/ui/primitives"
 import { AppleMark, GoogleMark, Icon, OpenAgentsMark } from "@openagentsinc/ui/icons"
 export { AppleMark, GoogleMark, OpenAgentsMark } from "@openagentsinc/ui/icons"
-import { type BareModel } from "../schemas.ts"
+import { type AppModel } from "../schemas.ts"
 import {
   formatContextK,
   formatLocalBytes,
@@ -17,10 +17,10 @@ import {
   formatLocalHardwareSummary,
   formatLocalSpeed
 } from "../helpers.ts"
-import { BareMsg } from "../msg.ts"
+import { AppMsg } from "../msg.ts"
 import { isElectronLocalModelHost } from "../bridge.ts"
 
-export const getBareAccountInitials = (who: string): string => {
+export const getAppAccountInitials = (who: string): string => {
   const cleaned = who.trim()
   if (cleaned.length === 0) return "OA"
   const parts = cleaned.split(/[\s@._-]+/).filter((p) => p.length > 0)
@@ -30,14 +30,14 @@ export const getBareAccountInitials = (who: string): string => {
   return cleaned.slice(0, 2).toUpperCase()
 }
 
-export const renderClaimCreditsGate = (h: Html.H<BareMsg>, model: BareModel) => {
+export const renderClaimCreditsGate = (h: Html.H<AppMsg>, model: AppModel) => {
   const cr = model.credits
   const expiryText = formatCreditExpiryRemaining(cr.nearestExpiryMs)
   const busy = model.creditsClaimBusy
 
   return h.main
     .class("lw-page")
-    .attrs({ "data-testid": "bare-claim-credits-gate" })
+    .attrs({ "data-testid": "app-claim-credits-gate" })
     .children(
       h.div.class("lw-card").children(
         h.div.class("lw-brand").children(
@@ -46,7 +46,7 @@ export const renderClaimCreditsGate = (h: Html.H<BareMsg>, model: BareModel) => 
         ),
         h.h1
           .class("m-0 text-[22px] font-semibold tracking-tight text-primary")
-          .attrs({ "data-testid": "bare-claim-heading" })
+          .attrs({ "data-testid": "app-claim-heading" })
           .children(`Claim $${STARTER_CREDIT_DOLLARS} of credits`),
         h.p.class("m-0 text-[13px] leading-relaxed text-secondary").children(
           `Connect your GitHub account to claim $${STARTER_CREDIT_DOLLARS} in OpenAgents credits (limited to the first ${cr.starterClaimsCap} open beta testers). One $${STARTER_CREDIT_DOLLARS} batch per GitHub account (accounts must be at least ${STARTER_GITHUB_MIN_AGE_DAYS} days old). Credits expire after ${STARTER_CREDIT_EXPIRY_DAYS} days.`
@@ -54,7 +54,7 @@ export const renderClaimCreditsGate = (h: Html.H<BareMsg>, model: BareModel) => 
         !cr.starterClaimed
           ? h.div
               .class("flex items-center justify-between rounded-lg border border-subtle px-3 py-1.5 text-xs text-secondary")
-              .attrs({ "data-testid": "bare-claim-spots-status" })
+              .attrs({ "data-testid": "app-claim-spots-status" })
               .children(
                 h.span.children("Open beta grant pool"),
                 h.span.class("font-mono text-primary tabular-nums").children(
@@ -71,7 +71,7 @@ export const renderClaimCreditsGate = (h: Html.H<BareMsg>, model: BareModel) => 
               variant: "soft",
               title: "Cannot claim credits",
               description: model.creditsClaimError,
-              attrs: { "data-testid": "bare-claim-error" }
+              attrs: { "data-testid": "app-claim-error" }
             })
           : model.creditsClaimInfo !== null
             ? Alert(h, {
@@ -79,7 +79,7 @@ export const renderClaimCreditsGate = (h: Html.H<BareMsg>, model: BareModel) => 
                 variant: "soft",
                 title: "Credits",
                 description: model.creditsClaimInfo,
-                attrs: { "data-testid": "bare-claim-info" }
+                attrs: { "data-testid": "app-claim-info" }
               })
             : null,
 
@@ -99,8 +99,8 @@ export const renderClaimCreditsGate = (h: Html.H<BareMsg>, model: BareModel) => 
                 size: "lg",
                 block: true,
                 className: "lw-primary",
-                attrs: { "data-testid": "bare-claim-continue-btn" },
-                onClick: BareMsg.CreditsClickedSkip() as BareMsg,
+                attrs: { "data-testid": "app-claim-continue-btn" },
+                onClick: AppMsg.CreditsClickedSkip() as AppMsg,
                 children: "Start coding"
               })
             )
@@ -111,7 +111,7 @@ export const renderClaimCreditsGate = (h: Html.H<BareMsg>, model: BareModel) => 
                   variant: "soft",
                   title: `All ${cr.starterClaimsCap} open beta spots claimed`,
                   description: `The first ${cr.starterClaimsCap} testers have claimed this $${STARTER_CREDIT_DOLLARS} open beta batch. Follow @OpenAgentsInc for the next batch.`,
-                  attrs: { "data-testid": "bare-claim-cap-reached" }
+                  attrs: { "data-testid": "app-claim-cap-reached" }
                 }),
                 Button(h, {
                   color: "primary",
@@ -119,8 +119,8 @@ export const renderClaimCreditsGate = (h: Html.H<BareMsg>, model: BareModel) => 
                   size: "lg",
                   block: true,
                   className: "lw-primary",
-                  attrs: { "data-testid": "bare-claim-skip-btn" },
-                  onClick: BareMsg.CreditsClickedSkip() as BareMsg,
+                  attrs: { "data-testid": "app-claim-skip-btn" },
+                  onClick: AppMsg.CreditsClickedSkip() as AppMsg,
                   children: "Continue to app"
                 })
               )
@@ -133,8 +133,8 @@ export const renderClaimCreditsGate = (h: Html.H<BareMsg>, model: BareModel) => 
                   block: true,
                   disabled: busy,
                   className: "lw-primary",
-                  attrs: { "data-testid": "bare-claim-connect-github-btn" },
-                  onClick: BareMsg.CreditsClickedConnectGitHub() as BareMsg,
+                  attrs: { "data-testid": "app-claim-connect-github-btn" },
+                  onClick: AppMsg.CreditsClickedConnectGitHub() as AppMsg,
                   children: busy
                     ? "Opening GitHub…"
                     : `Connect GitHub to claim $${STARTER_CREDIT_DOLLARS}`
@@ -145,8 +145,8 @@ export const renderClaimCreditsGate = (h: Html.H<BareMsg>, model: BareModel) => 
                   size: "md",
                   block: true,
                   disabled: busy,
-                  attrs: { "data-testid": "bare-claim-refresh-btn" },
-                  onClick: BareMsg.CreditsClickedRefresh() as BareMsg,
+                  attrs: { "data-testid": "app-claim-refresh-btn" },
+                  onClick: AppMsg.CreditsClickedRefresh() as AppMsg,
                   children: "I connected GitHub — Refresh"
                 }),
                 Button(h, {
@@ -154,8 +154,8 @@ export const renderClaimCreditsGate = (h: Html.H<BareMsg>, model: BareModel) => 
                   variant: "ghost",
                   size: "sm",
                   block: true,
-                  attrs: { "data-testid": "bare-claim-skip-btn" },
-                  onClick: BareMsg.CreditsClickedSkip() as BareMsg,
+                  attrs: { "data-testid": "app-claim-skip-btn" },
+                  onClick: AppMsg.CreditsClickedSkip() as AppMsg,
                   children: "Skip for now"
                 })
               )
@@ -166,7 +166,7 @@ export const renderClaimCreditsGate = (h: Html.H<BareMsg>, model: BareModel) => 
                     variant: "soft",
                     title: "GitHub account already claimed",
                     description: `GitHub account @${cr.githubLogin ?? "connected"} has already claimed its $${STARTER_CREDIT_DOLLARS} credit batch.`,
-                    attrs: { "data-testid": "bare-claim-already-used" }
+                    attrs: { "data-testid": "app-claim-already-used" }
                   }),
                   Button(h, {
                     color: "secondary",
@@ -174,8 +174,8 @@ export const renderClaimCreditsGate = (h: Html.H<BareMsg>, model: BareModel) => 
                     size: "md",
                     block: true,
                     disabled: busy,
-                    attrs: { "data-testid": "bare-claim-refresh-btn" },
-                    onClick: BareMsg.CreditsClickedRefresh() as BareMsg,
+                    attrs: { "data-testid": "app-claim-refresh-btn" },
+                    onClick: AppMsg.CreditsClickedRefresh() as AppMsg,
                     children: "Refresh status"
                   }),
                   Button(h, {
@@ -183,8 +183,8 @@ export const renderClaimCreditsGate = (h: Html.H<BareMsg>, model: BareModel) => 
                     variant: "ghost",
                     size: "sm",
                     block: true,
-                    attrs: { "data-testid": "bare-claim-skip-btn" },
-                    onClick: BareMsg.CreditsClickedSkip() as BareMsg,
+                    attrs: { "data-testid": "app-claim-skip-btn" },
+                    onClick: AppMsg.CreditsClickedSkip() as AppMsg,
                     children: "Continue to app"
                   })
                 )
@@ -198,15 +198,15 @@ export const renderClaimCreditsGate = (h: Html.H<BareMsg>, model: BareModel) => 
                         cr.githubAccountAgeDays !== null
                           ? `GitHub account @${cr.githubLogin ?? ""} is ${cr.githubAccountAgeDays} day${cr.githubAccountAgeDays === 1 ? "" : "s"} old. Starter credits require an account at least ${STARTER_GITHUB_MIN_AGE_DAYS} days old.`
                           : `Starter credits require a GitHub account at least ${STARTER_GITHUB_MIN_AGE_DAYS} days old.`,
-                      attrs: { "data-testid": "bare-claim-too-new" }
+                      attrs: { "data-testid": "app-claim-too-new" }
                     }),
                     Button(h, {
                       color: "secondary",
                       variant: "ghost",
                       size: "sm",
                       block: true,
-                      attrs: { "data-testid": "bare-claim-skip-btn" },
-                      onClick: BareMsg.CreditsClickedSkip() as BareMsg,
+                      attrs: { "data-testid": "app-claim-skip-btn" },
+                      onClick: AppMsg.CreditsClickedSkip() as AppMsg,
                       children: "Continue to app"
                     })
                   )
@@ -222,8 +222,8 @@ export const renderClaimCreditsGate = (h: Html.H<BareMsg>, model: BareModel) => 
                       block: true,
                       disabled: busy,
                       className: "lw-primary",
-                      attrs: { "data-testid": "bare-claim-submit-btn" },
-                      onClick: BareMsg.CreditsClickedClaim() as BareMsg,
+                      attrs: { "data-testid": "app-claim-submit-btn" },
+                      onClick: AppMsg.CreditsClickedClaim() as AppMsg,
                       children: busy
                         ? "Claiming credits…"
                         : `Claim $${STARTER_CREDIT_DOLLARS} of credits`
@@ -233,8 +233,8 @@ export const renderClaimCreditsGate = (h: Html.H<BareMsg>, model: BareModel) => 
                       variant: "ghost",
                       size: "sm",
                       block: true,
-                      attrs: { "data-testid": "bare-claim-skip-btn" },
-                      onClick: BareMsg.CreditsClickedSkip() as BareMsg,
+                      attrs: { "data-testid": "app-claim-skip-btn" },
+                      onClick: AppMsg.CreditsClickedSkip() as AppMsg,
                       children: "Skip for now"
                     })
                   )
@@ -242,7 +242,7 @@ export const renderClaimCreditsGate = (h: Html.H<BareMsg>, model: BareModel) => 
     )
 }
 
-export const renderLoginGate = (h: Html.H<BareMsg>, model: BareModel) => {
+export const renderLoginGate = (h: Html.H<AppMsg>, model: AppModel) => {
   const pending = model.loginPendingAction
   const anyBusy = pending !== "none"
   const subtitle =
@@ -253,7 +253,7 @@ export const renderLoginGate = (h: Html.H<BareMsg>, model: BareModel) => {
 
   return h.main
     .class("lw-page")
-    .attrs({ "data-testid": "bare-login-gate" })
+    .attrs({ "data-testid": "app-login-gate" })
     .children(
       h.section.class("lw-box").children(
         h.header.class("lw-head").children(
@@ -304,10 +304,10 @@ export const renderLoginGate = (h: Html.H<BareMsg>, model: BareModel) => {
                   inputmode: "numeric",
                   maxlength: "6"
                 },
-                onInput: (value) => BareMsg.LoginCodeChanged({ value }),
+                onInput: (value) => AppMsg.LoginCodeChanged({ value }),
                 onKeyDown: (evt) =>
                   evt.key === "Enter" && !evt.composing
-                    ? BareMsg.LoginSubmittedCode()
+                    ? AppMsg.LoginSubmittedCode()
                     : undefined
               }),
               Button(h, {
@@ -318,7 +318,7 @@ export const renderLoginGate = (h: Html.H<BareMsg>, model: BareModel) => {
                 disabled: anyBusy,
                 className: "lw-primary",
                 attrs: { "data-testid": "login-submit-code" },
-                onClick: BareMsg.LoginSubmittedCode(),
+                onClick: AppMsg.LoginSubmittedCode(),
                 children:
                   pending === "verify"
                     ? [LoadingIndicator(h, { size: 14 }), h.span("Verifying…")]
@@ -332,7 +332,7 @@ export const renderLoginGate = (h: Html.H<BareMsg>, model: BareModel) => {
                   disabled: anyBusy,
                   className: "lw-ghost-btn",
                   attrs: { "data-testid": "login-resend-btn" },
-                  onClick: BareMsg.LoginClickedResend(),
+                  onClick: AppMsg.LoginClickedResend(),
                   children: pending === "resend" ? "Sending…" : "Resend code"
                 }),
                 Button(h, {
@@ -342,7 +342,7 @@ export const renderLoginGate = (h: Html.H<BareMsg>, model: BareModel) => {
                   disabled: anyBusy,
                   className: "lw-ghost-btn",
                   attrs: { "data-testid": "login-change-email-btn" },
-                  onClick: BareMsg.LoginClickedChangeEmail(),
+                  onClick: AppMsg.LoginClickedChangeEmail(),
                   children: "Change email"
                 })
               )
@@ -357,7 +357,7 @@ export const renderLoginGate = (h: Html.H<BareMsg>, model: BareModel) => {
                   disabled: anyBusy,
                   className: "lw-oauth-btn",
                   attrs: { "data-testid": "login-oauth-google" },
-                  onClick: BareMsg.LoginClickedOAuth({ provider: "GoogleOAuth" }),
+                  onClick: AppMsg.LoginClickedOAuth({ provider: "GoogleOAuth" }),
                   children:
                     pending === "google"
                       ? [LoadingIndicator(h, { size: 14 }), h.span("Continue with Google")]
@@ -371,7 +371,7 @@ export const renderLoginGate = (h: Html.H<BareMsg>, model: BareModel) => {
                   disabled: anyBusy,
                   className: "lw-oauth-btn",
                   attrs: { "data-testid": "login-oauth-apple" },
-                  onClick: BareMsg.LoginClickedOAuth({ provider: "AppleOAuth" }),
+                  onClick: AppMsg.LoginClickedOAuth({ provider: "AppleOAuth" }),
                   children:
                     pending === "apple"
                       ? [LoadingIndicator(h, { size: 14 }), h.span("Continue with Apple")]
@@ -395,10 +395,10 @@ export const renderLoginGate = (h: Html.H<BareMsg>, model: BareModel) => {
                   autocomplete: "email",
                   inputmode: "email"
                 },
-                onInput: (value) => BareMsg.LoginEmailChanged({ value }),
+                onInput: (value) => AppMsg.LoginEmailChanged({ value }),
                 onKeyDown: (evt) =>
                   evt.key === "Enter" && !evt.composing
-                    ? BareMsg.LoginSubmittedEmail()
+                    ? AppMsg.LoginSubmittedEmail()
                     : undefined
               }),
               Button(h, {
@@ -409,7 +409,7 @@ export const renderLoginGate = (h: Html.H<BareMsg>, model: BareModel) => {
                 disabled: anyBusy,
                 className: "lw-primary",
                 attrs: { "data-testid": "login-submit-email" },
-                onClick: BareMsg.LoginSubmittedEmail(),
+                onClick: AppMsg.LoginSubmittedEmail(),
                 children:
                   pending === "email"
                     ? [LoadingIndicator(h, { size: 14 }), h.span("Sending code…")]
@@ -424,8 +424,8 @@ export const renderLoginGate = (h: Html.H<BareMsg>, model: BareModel) => {
                 size: "xs",
                 disabled: anyBusy,
                 className: "lw-local-only-link",
-                attrs: { "data-testid": "bare-local-only-btn" },
-                onClick: BareMsg.LoginClickedUseLocally(),
+                attrs: { "data-testid": "app-local-only-btn" },
+                onClick: AppMsg.LoginClickedUseLocally(),
                 children: "Skip sign-in and use local only"
               })
             )
@@ -434,7 +434,7 @@ export const renderLoginGate = (h: Html.H<BareMsg>, model: BareModel) => {
     )
 }
 
-export const renderLocalOnlyHomeWidget = (h: Html.H<BareMsg>, model: BareModel) => {
+export const renderLocalOnlyHomeWidget = (h: Html.H<AppMsg>, model: AppModel) => {
   const lm = model.localModel
   const hw = lm?.hardware ?? null
   const activeVariant =
@@ -562,24 +562,24 @@ export const renderLocalOnlyHomeWidget = (h: Html.H<BareMsg>, model: BareModel) 
     state: "done" | "active" | "pending"
   ) =>
     h.div
-      .class("oa-bare-local-setup-step")
+      .class("oa-app-local-setup-step")
       .attrs({ "data-step-state": state })
       .children(
         h.span
-          .class("oa-bare-local-setup-step-dot")
+          .class("oa-app-local-setup-step-dot")
           .children(state === "done" ? Icon(h, { name: "check", size: 11 }) : num),
         h.span(label)
       )
 
   return h.div
-    .key("bare-home-local-stage")
-    .class("oa-bare-home-stage")
-    .attrs({ "data-testid": "bare-home-local-stage" })
+    .key("app-home-local-stage")
+    .class("oa-app-home-stage")
+    .attrs({ "data-testid": "app-home-local-stage" })
     .children(
       h.section
-        .class("oa-bare-local-setup")
+        .class("oa-app-local-setup")
         .attrs({
-          "data-testid": "bare-home-local-setup",
+          "data-testid": "app-home-local-setup",
           "data-setup-phase": !hwProbed
             ? "probing"
             : !hwSupported
@@ -595,44 +595,44 @@ export const renderLocalOnlyHomeWidget = (h: Html.H<BareMsg>, model: BareModel) 
         .children(
           // Guided 3-step progress rail
           h.div
-            .class("oa-bare-local-setup-steps")
-            .attrs({ "data-testid": "bare-home-local-steps", "aria-label": "Local setup steps" })
+            .class("oa-app-local-setup-steps")
+            .attrs({ "data-testid": "app-home-local-steps", "aria-label": "Local setup steps" })
             .children(
               renderStep("1", "Hardware", step1State),
               h.span
-                .class("oa-bare-local-setup-step-line")
+                .class("oa-app-local-setup-step-line")
                 .attrs({ "data-done": step1State === "done" ? "true" : "false", "aria-hidden": "true" }),
               renderStep("2", "Download", step2State),
               h.span
-                .class("oa-bare-local-setup-step-line")
+                .class("oa-app-local-setup-step-line")
                 .attrs({ "data-done": "false", "aria-hidden": "true" }),
               renderStep("3", "Start coding", step3State)
             ),
 
           // Title + cost badge + concise guidance
-          h.div.class("oa-bare-local-setup-head").children(
-            h.div.class("oa-bare-local-setup-title-row").children(
+          h.div.class("oa-app-local-setup-head").children(
+            h.div.class("oa-app-local-setup-title-row").children(
               h.h2
-                .class("oa-bare-local-setup-title")
-                .attrs({ "data-testid": "bare-home-local-title" })
+                .class("oa-app-local-setup-title")
+                .attrs({ "data-testid": "app-home-local-title" })
                 .children(heading),
               Badge(h, {
                 color: "secondary",
                 variant: "soft",
                 size: "sm",
                 pill: true,
-                attrs: { "data-testid": "bare-home-local-cost-badge" },
+                attrs: { "data-testid": "app-home-local-cost-badge" },
                 children: "$0.00 Local"
               })
             ),
-            h.p.class("oa-bare-local-setup-sub").children(subtitle)
+            h.p.class("oa-app-local-setup-sub").children(subtitle)
           ),
 
           // Hardware summary row
           !hwProbed
             ? h.div
-                .class("oa-bare-local-hw-row")
-                .attrs({ "data-testid": "bare-home-local-hardware" })
+                .class("oa-app-local-hw-row")
+                .attrs({ "data-testid": "app-home-local-hardware" })
                 .children(
                   h.div.class("flex items-center gap-2 min-w-0").children(
                     LoadingIndicator(h, { size: 13, label: "Checking hardware" }),
@@ -641,8 +641,8 @@ export const renderLocalOnlyHomeWidget = (h: Html.H<BareMsg>, model: BareModel) 
                 )
             : hwSupported && hw !== null
               ? h.div
-                  .class("oa-bare-local-hw-row")
-                  .attrs({ "data-testid": "bare-home-local-hardware" })
+                  .class("oa-app-local-hw-row")
+                  .attrs({ "data-testid": "app-home-local-hardware" })
                   .children(
                     h.div.class("flex items-center gap-2 min-w-0").children(
                       Icon(h, { name: "laptop", size: 14 }),
@@ -666,16 +666,16 @@ export const renderLocalOnlyHomeWidget = (h: Html.H<BareMsg>, model: BareModel) 
                     hw?.reason && hw.reason.trim().length > 0
                       ? hw.reason
                       : "Sign in to use cloud models, or import a compatible local .gguf file.",
-                  attrs: { "data-testid": "bare-home-local-unsupported" }
+                  attrs: { "data-testid": "app-home-local-unsupported" }
                 }),
 
           // Active download / verify / paused progress panel OR model details & variant selector
           hwSupported && showProgress
             ? h.div
-                .class("oa-bare-local-setup-panel")
-                .attrs({ "data-testid": "bare-home-local-progress" })
+                .class("oa-app-local-setup-panel")
+                .attrs({ "data-testid": "app-home-local-progress" })
                 .children(
-                  h.div.class("oa-bare-local-setup-progress-head").children(
+                  h.div.class("oa-app-local-setup-progress-head").children(
                     h.div.class("flex items-center gap-2 text-xs font-medium text-primary").children(
                       isPaused
                         ? Icon(h, { name: "download", size: 13 })
@@ -692,12 +692,12 @@ export const renderLocalOnlyHomeWidget = (h: Html.H<BareMsg>, model: BareModel) 
                       )
                     ),
                     h.span
-                      .class("oa-bare-local-setup-progress-pct")
-                      .attrs({ "data-testid": "bare-home-local-progress-pct" })
+                      .class("oa-app-local-setup-progress-pct")
+                      .attrs({ "data-testid": "app-home-local-progress-pct" })
                       .children(`${progressPct}%`)
                   ),
                   h.div
-                    .class("oa-bare-local-setup-progress-track")
+                    .class("oa-app-local-setup-progress-track")
                     .attrs({
                       role: "progressbar",
                       "aria-valuemin": "0",
@@ -707,26 +707,26 @@ export const renderLocalOnlyHomeWidget = (h: Html.H<BareMsg>, model: BareModel) 
                     })
                     .children(
                       h.div
-                        .class("oa-bare-local-progress-fill")
+                        .class("oa-app-local-progress-fill")
                         .style({ width: `${progressPct}%` })
                     ),
                   h.div
-                    .class("oa-bare-local-progress-meta")
-                    .attrs({ "data-testid": "bare-home-local-progress-meta" })
+                    .class("oa-app-local-progress-meta")
+                    .attrs({ "data-testid": "app-home-local-progress-meta" })
                     .children(progressMeta)
                 )
             : hwSupported && activeVariant !== null && lm !== null
               ? h.div
-                  .class("oa-bare-local-setup-panel")
-                  .attrs({ "data-testid": "bare-home-local-model-card" })
+                  .class("oa-app-local-setup-panel")
+                  .attrs({ "data-testid": "app-home-local-model-card" })
                   .children(
-                    h.div.class("oa-bare-local-setup-meta-row").children(
+                    h.div.class("oa-app-local-setup-meta-row").children(
                       h.span.class("text-xs font-medium text-primary").children(activeVariant.name),
                       sizeLabel !== null
                         ? h.span.class("font-mono text-xs text-secondary tabular-nums").children(sizeLabel)
                         : null
                     ),
-                    h.div.class("oa-bare-local-setup-specs").children(
+                    h.div.class("oa-app-local-setup-specs").children(
                       h.span(activeVariant.quantization || "GGUF"),
                       h.span("·"),
                       h.span(ctxLabel || "32K ctx"),
@@ -736,7 +736,7 @@ export const renderLocalOnlyHomeWidget = (h: Html.H<BareMsg>, model: BareModel) 
                     ),
                     variantItems.length > 1
                       ? Select(h, {
-                          key: "bare-home-local-variant-select",
+                          key: "app-home-local-variant-select",
                           props: {
                             value: lm.activeVariantId,
                             items: variantItems,
@@ -744,11 +744,11 @@ export const renderLocalOnlyHomeWidget = (h: Html.H<BareMsg>, model: BareModel) 
                             variant: "outline",
                             block: true,
                             ariaLabel: "Choose local model variant",
-                            testId: "bare-home-local-variant-select"
+                            testId: "app-home-local-variant-select"
                           },
                           onEmit: {
                             Picked: ({ value }) =>
-                              BareMsg.LocalModelSelectedVariant({ variantId: value })
+                              AppMsg.LocalModelSelectedVariant({ variantId: value })
                           }
                         })
                       : null,
@@ -761,13 +761,13 @@ export const renderLocalOnlyHomeWidget = (h: Html.H<BareMsg>, model: BareModel) 
           // Inline Hugging Face token prompt if a gated variant is selected
           hwSupported && needsHfToken
             ? h.div
-                .class("oa-bare-local-setup-hf")
-                .attrs({ "data-testid": "bare-home-local-hf-prompt" })
+                .class("oa-app-local-setup-hf")
+                .attrs({ "data-testid": "app-home-local-hf-prompt" })
                 .children(
                   h.span
                     .class("text-xs text-secondary")
                     .children("This variant requires a Hugging Face read token:"),
-                  h.div.class("oa-bare-local-setup-hf-row").children(
+                  h.div.class("oa-app-local-setup-hf-row").children(
                     h.div.class("flex-1 min-w-0").children(
                       Input(h, {
                         value: model.localModelHfTokenDraft,
@@ -776,8 +776,8 @@ export const renderLocalOnlyHomeWidget = (h: Html.H<BareMsg>, model: BareModel) 
                         size: "sm",
                         variant: "outline",
                         ariaLabel: "Hugging Face read token",
-                        testId: "bare-home-local-hf-input",
-                        onInput: (value) => BareMsg.LocalModelHfTokenDraftChanged({ value })
+                        testId: "app-home-local-hf-input",
+                        onInput: (value) => AppMsg.LocalModelHfTokenDraftChanged({ value })
                       })
                     ),
                     Button(h, {
@@ -786,8 +786,8 @@ export const renderLocalOnlyHomeWidget = (h: Html.H<BareMsg>, model: BareModel) 
                       size: "sm",
                       disabled:
                         model.localModelActionBusy || model.localModelHfTokenDraft.trim().length === 0,
-                      attrs: { "data-testid": "bare-home-local-hf-save" },
-                      onClick: BareMsg.LocalModelClickedSaveHfToken(),
+                      attrs: { "data-testid": "app-home-local-hf-save" },
+                      onClick: AppMsg.LocalModelClickedSaveHfToken(),
                       children: "Save token"
                     })
                   )
@@ -805,10 +805,10 @@ export const renderLocalOnlyHomeWidget = (h: Html.H<BareMsg>, model: BareModel) 
                   color: "secondary",
                   variant: "ghost",
                   size: "xs",
-                  onClick: BareMsg.LocalModelDismissedError(),
+                  onClick: AppMsg.LocalModelDismissedError(),
                   children: "Dismiss"
                 }),
-                attrs: { "data-testid": "bare-home-local-error" }
+                attrs: { "data-testid": "app-home-local-error" }
               })
             : null,
 
@@ -816,45 +816,45 @@ export const renderLocalOnlyHomeWidget = (h: Html.H<BareMsg>, model: BareModel) 
           !hwProbed
             ? null
             : !hwSupported
-              ? h.div.class("oa-bare-local-setup-actions").children(
+              ? h.div.class("oa-app-local-setup-actions").children(
                   Button(h, {
                     color: "primary",
                     variant: "solid",
                     size: "md",
                     block: true,
-                    attrs: { "data-testid": "bare-home-local-signin-primary-btn" },
-                    onClick: BareMsg.RequestedSignInFromLocalOnly(),
+                    attrs: { "data-testid": "app-home-local-signin-primary-btn" },
+                    onClick: AppMsg.RequestedSignInFromLocalOnly(),
                     children: "Sign in for cloud models"
                   })
                 )
               : isDownloading
-                ? h.div.class("oa-bare-local-setup-actions").children(
+                ? h.div.class("oa-app-local-setup-actions").children(
                     Button(h, {
                       color: "secondary",
                       variant: "outline",
                       size: "md",
-                      attrs: { "data-testid": "bare-home-local-pause-btn" },
-                      onClick: BareMsg.LocalModelClickedPause(),
+                      attrs: { "data-testid": "app-home-local-pause-btn" },
+                      onClick: AppMsg.LocalModelClickedPause(),
                       children: "Pause download"
                     }),
                     Button(h, {
                       color: "danger",
                       variant: "outline",
                       size: "md",
-                      attrs: { "data-testid": "bare-home-local-cancel-btn" },
-                      onClick: BareMsg.LocalModelClickedCancel(),
+                      attrs: { "data-testid": "app-home-local-cancel-btn" },
+                      onClick: AppMsg.LocalModelClickedCancel(),
                       children: "Cancel"
                     })
                   )
                 : isVerifying
-                  ? h.div.class("oa-bare-local-setup-actions").children(
+                  ? h.div.class("oa-app-local-setup-actions").children(
                       Button(h, {
                         color: "secondary",
                         variant: "outline",
                         size: "md",
                         block: true,
                         disabled: true,
-                        attrs: { "data-testid": "bare-home-local-verifying-btn" },
+                        attrs: { "data-testid": "app-home-local-verifying-btn" },
                         children: [
                           LoadingIndicator(h, { size: 13, label: "Verifying weights" }),
                           h.span("Verifying SHA-256…")
@@ -862,14 +862,14 @@ export const renderLocalOnlyHomeWidget = (h: Html.H<BareMsg>, model: BareModel) 
                       })
                     )
                   : isPaused
-                    ? h.div.class("oa-bare-local-setup-actions").children(
+                    ? h.div.class("oa-app-local-setup-actions").children(
                         Button(h, {
                           color: "primary",
                           variant: "solid",
                           size: "md",
                           disabled: dsparkBusy || model.localModelActionBusy,
-                          attrs: { "data-testid": "bare-home-local-resume-btn" },
-                          onClick: BareMsg.LocalModelClickedResume({
+                          attrs: { "data-testid": "app-home-local-resume-btn" },
+                          onClick: AppMsg.LocalModelClickedResume({
                             variantId: activeVariant?.id
                           }),
                           children: "Resume download"
@@ -879,36 +879,36 @@ export const renderLocalOnlyHomeWidget = (h: Html.H<BareMsg>, model: BareModel) 
                           variant: "outline",
                           size: "md",
                           disabled: dsparkBusy || model.localModelActionBusy,
-                          attrs: { "data-testid": "bare-home-local-cancel-btn" },
-                          onClick: BareMsg.LocalModelClickedCancel(),
+                          attrs: { "data-testid": "app-home-local-cancel-btn" },
+                          onClick: AppMsg.LocalModelClickedCancel(),
                           children: "Cancel"
                         })
                       )
                     : activeVariant?.isCustom
-                      ? h.div.class("oa-bare-local-setup-actions").children(
+                      ? h.div.class("oa-app-local-setup-actions").children(
                           Button(h, {
                             color: "primary",
                             variant: "solid",
                             size: "md",
                             block: true,
                             disabled: model.localModelActionBusy,
-                            attrs: { "data-testid": "bare-home-local-import-primary-btn" },
-                            onClick: BareMsg.LocalModelClickedImportGguf(),
+                            attrs: { "data-testid": "app-home-local-import-primary-btn" },
+                            onClick: AppMsg.LocalModelClickedImportGguf(),
                             children: [
                               Icon(h, { name: "upload", size: 14 }),
                               h.span("Import local .gguf…")
                             ]
                           })
                         )
-                      : h.div.class("oa-bare-local-setup-actions").children(
+                      : h.div.class("oa-app-local-setup-actions").children(
                           Button(h, {
                             color: "primary",
                             variant: "solid",
                             size: "md",
                             block: true,
                             disabled: downloadDisabled,
-                            attrs: { "data-testid": "bare-home-local-download-btn" },
-                            onClick: BareMsg.LocalModelClickedDownload({
+                            attrs: { "data-testid": "app-home-local-download-btn" },
+                            onClick: AppMsg.LocalModelClickedDownload({
                               variantId: activeVariant?.id
                             }),
                             children: [
@@ -923,39 +923,39 @@ export const renderLocalOnlyHomeWidget = (h: Html.H<BareMsg>, model: BareModel) 
                         ),
 
           // Quiet footer text links
-          h.div.class("oa-bare-local-setup-foot").children(
+          h.div.class("oa-app-local-setup-foot").children(
             !showProgress
               ? Button(h, {
                   color: "secondary",
                   variant: "ghost",
                   size: "xs",
                   disabled: model.localModelActionBusy,
-                  className: "oa-bare-local-setup-link",
-                  attrs: { "data-testid": "bare-home-local-import-link" },
-                  onClick: BareMsg.LocalModelClickedImportGguf(),
+                  className: "oa-app-local-setup-link",
+                  attrs: { "data-testid": "app-home-local-import-link" },
+                  onClick: AppMsg.LocalModelClickedImportGguf(),
                   children: "Import .gguf"
                 })
               : null,
             !showProgress
-              ? h.span.class("oa-bare-local-setup-sep").attrs({ "aria-hidden": "true" }).children("·")
+              ? h.span.class("oa-app-local-setup-sep").attrs({ "aria-hidden": "true" }).children("·")
               : null,
             Button(h, {
               color: "secondary",
               variant: "ghost",
               size: "xs",
-              className: "oa-bare-local-setup-link",
-              attrs: { "data-testid": "bare-home-local-settings-link" },
-              onClick: BareMsg.RequestedOpenLocalModelsSettings(),
+              className: "oa-app-local-setup-link",
+              attrs: { "data-testid": "app-home-local-settings-link" },
+              onClick: AppMsg.RequestedOpenLocalModelsSettings(),
               children: "Local settings"
             }),
-            h.span.class("oa-bare-local-setup-sep").attrs({ "aria-hidden": "true" }).children("·"),
+            h.span.class("oa-app-local-setup-sep").attrs({ "aria-hidden": "true" }).children("·"),
             Button(h, {
               color: "secondary",
               variant: "ghost",
               size: "xs",
-              className: "oa-bare-local-setup-link",
-              attrs: { "data-testid": "bare-home-local-signin-link" },
-              onClick: BareMsg.RequestedSignInFromLocalOnly(),
+              className: "oa-app-local-setup-link",
+              attrs: { "data-testid": "app-home-local-signin-link" },
+              onClick: AppMsg.RequestedSignInFromLocalOnly(),
               children: "Sign in instead"
             })
           )

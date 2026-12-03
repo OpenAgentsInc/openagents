@@ -4,7 +4,7 @@ import type {
   ProjectVisibility,
   UpsertProjectRequest
 } from "@openagentsinc/shared/teams-projects.ts"
-import { normalizeRepoSlug } from "../../components/BareTeamsProjects.ts"
+import { normalizeRepoSlug } from "../../components/AppTeamsProjects.ts"
 import {
   syncAvailableModelsWithLocalSnapshot,
 } from "../helpers.ts"
@@ -12,32 +12,32 @@ import {
   clampRightPaneWidthPx,
 } from "../bridge.ts"
 import {
-  fetchBareJobDetailCmd,
-  fetchBareProjectWorkspaceCmd,
-  fetchBareSubagentDetailCmd,
-  fetchBareTeamsProjectsCmd,
-  LoadBareConversation,
-  runBareProjectMutationCmd,
+  fetchAppJobDetailCmd,
+  fetchAppProjectWorkspaceCmd,
+  fetchAppSubagentDetailCmd,
+  fetchAppTeamsProjectsCmd,
+  LoadAppConversation,
+  runAppProjectMutationCmd,
   runLocalModelActionCmd,
-  sendBareCoordinatorMessageCmd,
-  sendBareSubagentMessageCmd,
-  SetBareConversation,
-  spawnBareProjectThreadCmd,
-  stopBareJobCmd,
-  stopBareSubagentCmd
+  sendAppCoordinatorMessageCmd,
+  sendAppSubagentMessageCmd,
+  SetAppConversation,
+  spawnAppProjectThreadCmd,
+  stopAppJobCmd,
+  stopAppSubagentCmd
 } from "../commands.ts"
 import {
   scrollJobPaneToBottom,
   scrollSubagentPaneToBottom,
   stashForegroundIfBusy,
   syncSubagentsOntoMessages,
-  upsertBareBackgroundJobDetail,
-  upsertBareSubagentDetail,
-  upsertBareSubagentSnapshot
+  upsertAppBackgroundJobDetail,
+  upsertAppSubagentDetail,
+  upsertAppSubagentSnapshot
 } from "../subagentsAndJobsReducer.ts"
-import { defineBareUpdateHandlers } from "./types.ts"
+import { defineAppUpdateHandlers } from "./types.ts"
 
-export const projectsSubagentsAndLocalModelHandlers = defineBareUpdateHandlers({
+export const projectsSubagentsAndLocalModelHandlers = defineAppUpdateHandlers({
     TpCancelledProjectForm: ($) =>
       $.evolve({
         tp: {
@@ -130,7 +130,7 @@ export const projectsSubagentsAndLocalModelHandlers = defineBareUpdateHandlers({
       return $.evolve({
         tp: { ...$.model.tp, busy: true, error: null, notice: null }
       }).run(
-        runBareProjectMutationCmd.make({
+        runAppProjectMutationCmd.make({
           method,
           path,
           bodyJson: JSON.stringify(body),
@@ -147,7 +147,7 @@ export const projectsSubagentsAndLocalModelHandlers = defineBareUpdateHandlers({
       return $.evolve({
         tp: { ...$.model.tp, busy: true, error: null, notice: null }
       }).run(
-        runBareProjectMutationCmd.make({
+        runAppProjectMutationCmd.make({
           method: "PATCH",
           path: `/api/projects/${encodeURIComponent(projectId)}`,
           bodyJson: JSON.stringify(body),
@@ -163,7 +163,7 @@ export const projectsSubagentsAndLocalModelHandlers = defineBareUpdateHandlers({
       return $.evolve({
         tp: { ...$.model.tp, busy: true, error: null, notice: null }
       }).run(
-        runBareProjectMutationCmd.make({
+        runAppProjectMutationCmd.make({
           method: "DELETE",
           path: `/api/projects/${encodeURIComponent(projectId)}`,
           bodyJson: "",
@@ -189,12 +189,12 @@ export const projectsSubagentsAndLocalModelHandlers = defineBareUpdateHandlers({
           ? ("project" as const)
           : $.model.activeView
       const cmds = [
-        fetchBareTeamsProjectsCmd.make({
+        fetchAppTeamsProjectsCmd.make({
           teamId: $.model.tp.activeTeamId,
           initialAutoPick: false
         }),
         ...(nextView === "project" && nextActiveProjectId
-          ? [fetchBareProjectWorkspaceCmd.make({ projectId: nextActiveProjectId })]
+          ? [fetchAppProjectWorkspaceCmd.make({ projectId: nextActiveProjectId })]
           : [])
       ]
       return $.evolve({
@@ -242,7 +242,7 @@ export const projectsSubagentsAndLocalModelHandlers = defineBareUpdateHandlers({
       if (!pid) return $.model
       return $.evolve({
         tp: { ...$.model.tp, workspaceLoading: true, error: null }
-      }).run(fetchBareProjectWorkspaceCmd.make({ projectId: pid }))
+      }).run(fetchAppProjectWorkspaceCmd.make({ projectId: pid }))
     },
 
     TpProjectWorkspaceLoaded: ($, { error, workspace }) => {
@@ -278,7 +278,7 @@ export const projectsSubagentsAndLocalModelHandlers = defineBareUpdateHandlers({
       if (!pid || text.length === 0 || $.model.tp.busy) return $.model
       return $.evolve({
         tp: { ...$.model.tp, busy: true, error: null, notice: null }
-      }).run(sendBareCoordinatorMessageCmd.make({ projectId: pid, text }))
+      }).run(sendAppCoordinatorMessageCmd.make({ projectId: pid, text }))
     },
 
     TpCoordinatorMessageSettled: ($, msg) => {
@@ -293,7 +293,7 @@ export const projectsSubagentsAndLocalModelHandlers = defineBareUpdateHandlers({
         }
       })
       return msg.ok && pid
-        ? tr.run(fetchBareProjectWorkspaceCmd.make({ projectId: pid }))
+        ? tr.run(fetchAppProjectWorkspaceCmd.make({ projectId: pid }))
         : tr
     },
 
@@ -315,7 +315,7 @@ export const projectsSubagentsAndLocalModelHandlers = defineBareUpdateHandlers({
       }
       return $.evolve({
         tp: { ...$.model.tp, busy: true, error: null, notice: null }
-      }).run(spawnBareProjectThreadCmd.make({ projectId: pid, title, prompt }))
+      }).run(spawnAppProjectThreadCmd.make({ projectId: pid, title, prompt }))
     },
 
     TpSpawnedThreadSettled: ($, msg) => {
@@ -349,13 +349,13 @@ export const projectsSubagentsAndLocalModelHandlers = defineBareUpdateHandlers({
             threadDraftPrompt: ""
           }
         }).run(
-          SetBareConversation.make({ conversationId: convId }),
-          LoadBareConversation.make({
+          SetAppConversation.make({ conversationId: convId }),
+          LoadAppConversation.make({
             accountId: $.model.authAccountId,
             conversationId: convId,
             gen: nextGen
           }),
-          ...(pid ? [fetchBareProjectWorkspaceCmd.make({ projectId: pid })] : [])
+          ...(pid ? [fetchAppProjectWorkspaceCmd.make({ projectId: pid })] : [])
         )
       }
       const tr = $.evolve({
@@ -368,7 +368,7 @@ export const projectsSubagentsAndLocalModelHandlers = defineBareUpdateHandlers({
           threadDraftPrompt: ""
         }
       })
-      return pid ? tr.run(fetchBareProjectWorkspaceCmd.make({ projectId: pid })) : tr
+      return pid ? tr.run(fetchAppProjectWorkspaceCmd.make({ projectId: pid })) : tr
     },
 
     OpenedSubagent: ($, { id }) => {
@@ -377,7 +377,7 @@ export const projectsSubagentsAndLocalModelHandlers = defineBareUpdateHandlers({
       const hasExisting = $.model.subagents.some((s) => s.id === cleanId)
       const nextSubagents = hasExisting
         ? $.model.subagents
-        : upsertBareSubagentSnapshot($.model.subagents, {
+        : upsertAppSubagentSnapshot($.model.subagents, {
             id: cleanId,
             parentSessionId: "",
             agent: "general",
@@ -401,7 +401,7 @@ export const projectsSubagentsAndLocalModelHandlers = defineBareUpdateHandlers({
         rightPaneMode: "subagent" as const,
         subagents: nextSubagents,
         subagentDraft: ""
-      }).run(fetchBareSubagentDetailCmd.make({ subagentId: cleanId }))
+      }).run(fetchAppSubagentDetailCmd.make({ subagentId: cleanId }))
     },
 
     ClosedSubagentPane: ($) =>
@@ -434,7 +434,7 @@ export const projectsSubagentsAndLocalModelHandlers = defineBareUpdateHandlers({
         activeSubagentId: target.id,
         rightPaneMode: "subagent" as const,
         subagentDraft: ""
-      }).run(fetchBareSubagentDetailCmd.make({ subagentId: target.id }))
+      }).run(fetchAppSubagentDetailCmd.make({ subagentId: target.id }))
     },
 
     ToggledSubagentsStrip: ($) => {
@@ -448,7 +448,7 @@ export const projectsSubagentsAndLocalModelHandlers = defineBareUpdateHandlers({
 
     SubagentDetailLoaded: ($, { subagent }) => {
       if (!subagent) return $.model
-      const nextSubagents = upsertBareSubagentDetail($.model.subagents, subagent)
+      const nextSubagents = upsertAppSubagentDetail($.model.subagents, subagent)
       const nextMessages = syncSubagentsOntoMessages($.model.messages, nextSubagents, Date.now())
       if ($.model.activeSubagentId === subagent.id) {
         scrollSubagentPaneToBottom()
@@ -463,7 +463,7 @@ export const projectsSubagentsAndLocalModelHandlers = defineBareUpdateHandlers({
       const cleanId = id.trim()
       if (cleanId.length === 0 || $.model.subagentStoppingId === cleanId) return $.model
       return $.evolve({ subagentStoppingId: cleanId }).run(
-        stopBareSubagentCmd.make({ subagentId: cleanId })
+        stopAppSubagentCmd.make({ subagentId: cleanId })
       )
     },
 
@@ -497,7 +497,7 @@ export const projectsSubagentsAndLocalModelHandlers = defineBareUpdateHandlers({
       return $.evolve({
         subagentDraft: "",
         subagentSubmitting: true
-      }).run(sendBareSubagentMessageCmd.make({ subagentId: subId, text }))
+      }).run(sendAppSubagentMessageCmd.make({ subagentId: subId, text }))
     },
 
     SubagentMessageSettled: ($) => $.evolve({ subagentSubmitting: false }),
@@ -517,7 +517,7 @@ export const projectsSubagentsAndLocalModelHandlers = defineBareUpdateHandlers({
         activeJobId: cleanId,
         rightPaneMode: "jobs" as const,
         jobLoadingId: cleanId
-      }).run(fetchBareJobDetailCmd.make({ jobId: cleanId }))
+      }).run(fetchAppJobDetailCmd.make({ jobId: cleanId }))
     },
 
     ClosedJobPane: ($) =>
@@ -550,7 +550,7 @@ export const projectsSubagentsAndLocalModelHandlers = defineBareUpdateHandlers({
         activeJobId: target.id,
         rightPaneMode: "jobs" as const,
         jobLoadingId: target.id
-      }).run(fetchBareJobDetailCmd.make({ jobId: target.id }))
+      }).run(fetchAppJobDetailCmd.make({ jobId: target.id }))
     },
 
     ToggledJobsStrip: ($) => {
@@ -564,7 +564,7 @@ export const projectsSubagentsAndLocalModelHandlers = defineBareUpdateHandlers({
       const cleanId = id.trim()
       if (cleanId.length === 0) return $.model
       return $.evolve({ jobLoadingId: cleanId }).run(
-        fetchBareJobDetailCmd.make({ jobId: cleanId })
+        fetchAppJobDetailCmd.make({ jobId: cleanId })
       )
     },
 
@@ -575,7 +575,7 @@ export const projectsSubagentsAndLocalModelHandlers = defineBareUpdateHandlers({
           ? $.evolve({ jobLoadingId: nextLoadingId })
           : $.model
       }
-      const nextJobs = upsertBareBackgroundJobDetail($.model.jobs, job)
+      const nextJobs = upsertAppBackgroundJobDetail($.model.jobs, job)
       if ($.model.activeJobId === job.id) {
         scrollJobPaneToBottom()
       }
@@ -591,7 +591,7 @@ export const projectsSubagentsAndLocalModelHandlers = defineBareUpdateHandlers({
     RequestedStopJob: ($, { id }) => {
       const cleanId = id.trim()
       if (cleanId.length === 0 || $.model.jobStoppingId === cleanId) return $.model
-      return $.evolve({ jobStoppingId: cleanId }).run(stopBareJobCmd.make({ jobId: cleanId }))
+      return $.evolve({ jobStoppingId: cleanId }).run(stopAppJobCmd.make({ jobId: cleanId }))
     },
 
     StopJobSettled: ($, { id, ok }) => {
@@ -611,7 +611,7 @@ export const projectsSubagentsAndLocalModelHandlers = defineBareUpdateHandlers({
         jobStoppingId: $.model.jobStoppingId === id ? null : $.model.jobStoppingId
       })
       return ok && $.model.rightPaneMode === "jobs" && $.model.activeJobId === id
-        ? tr.run(fetchBareJobDetailCmd.make({ jobId: id }))
+        ? tr.run(fetchAppJobDetailCmd.make({ jobId: id }))
         : tr
     },
 
@@ -619,7 +619,7 @@ export const projectsSubagentsAndLocalModelHandlers = defineBareUpdateHandlers({
       if ($.model.rightPaneMode !== "jobs" || $.model.activeJobId !== jobId) return $.model
       const current = $.model.jobs.find((j) => j.id === jobId)
       if (!current || current.status !== "running") return $.model
-      return $.run(fetchBareJobDetailCmd.make({ jobId }))
+      return $.run(fetchAppJobDetailCmd.make({ jobId }))
     },
 
     // Electron-only Psionic Local Models update handlers
@@ -872,7 +872,7 @@ export const projectsSubagentsAndLocalModelHandlers = defineBareUpdateHandlers({
           activeJobId: target.id,
           rightPaneMode: "jobs" as const,
           jobLoadingId: target.id
-        }).run(fetchBareJobDetailCmd.make({ jobId: target.id }))
+        }).run(fetchAppJobDetailCmd.make({ jobId: target.id }))
       }
       const target =
         ($.model.activeSubagentId !== null
@@ -887,7 +887,7 @@ export const projectsSubagentsAndLocalModelHandlers = defineBareUpdateHandlers({
         activeSubagentId: target.id,
         rightPaneMode: "subagent" as const,
         subagentDraft: ""
-      }).run(fetchBareSubagentDetailCmd.make({ subagentId: target.id }))
+      }).run(fetchAppSubagentDetailCmd.make({ subagentId: target.id }))
     },
 
     ToggledRightPaneExpanded: ($) =>

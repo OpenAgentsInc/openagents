@@ -8,25 +8,25 @@ import {
 } from "@openagentsinc/ui/tokens"
 import { type UiColorThemeId } from "@openagentsinc/ui/contracts"
 import {
-  BareConvexLiveConnection,
-  BareConvexSyncClient,
-  type BareConvexSyncToken,
-  type BareLiveAccountProfile,
-  type BareLiveCreditStatus,
-  type BareLiveGitHubStatus,
-  type BareLiveTeamDetails,
-  type BareLiveTeamsBundle,
+  AppConvexLiveConnection,
+  AppConvexSyncClient,
+  type AppConvexSyncToken,
+  type AppLiveAccountProfile,
+  type AppLiveCreditStatus,
+  type AppLiveGitHubStatus,
+  type AppLiveTeamDetails,
+  type AppLiveTeamsBundle,
   DEFAULT_CONVEX_URL
-} from "../services/BareConvexSync.ts"
+} from "../services/AppConvexSync.ts"
 import {
   asNumber,
   asString,
-  type BareConversationItem,
-  type BareConversationSyncPayload,
-  type BareWorkerEvent,
-  parseBareWorkerEvent
+  type AppConversationItem,
+  type AppConversationSyncPayload,
+  type AppWorkerEvent,
+  parseAppWorkerEvent
 } from "./schemas.ts"
-import { toBareMessages } from "./helpers.ts"
+import { toAppMessages } from "./helpers.ts"
 
 export const IMAGE_ACCEPT_ATTR = IMAGE_ATTACHMENT_MIME_TYPES.join(",")
 
@@ -65,22 +65,22 @@ export interface NativeDesktopWindow {
   } | undefined
   readonly webkit?: {
     readonly messageHandlers?: {
-      // iOS WKWebView bare-session message handler (`MobileBridgeHost.bareHandlerName`).
+      // iOS WKWebView app-session message handler (`MobileBridgeHost.bareHandlerName`).
       readonly oaDesktop?: NativeDesktopMessageHandler | undefined
     } | undefined
   } | undefined
   readonly __OA_DESKTOP_INIT__?: Record<string, unknown> | undefined
   readonly __OA_MOBILE_INIT__?: Record<string, unknown> | undefined
-  __oaBareAck?: ((id: string, accepted: boolean) => void) | undefined
-  __oaBareRpc?: ((id: string, result: unknown) => void) | undefined
-  __oaBareEvent?: ((raw: unknown) => void) | undefined
-  __oaBareFocus?: (() => void) | undefined
-  __oaBareInitialCwd?: unknown
-  __oaBareInitialAppVersion?: string | undefined
-  __oaBareInitialColorTheme?: string | undefined
+  __oaAppAck?: ((id: string, accepted: boolean) => void) | undefined
+  __oaAppRpc?: ((id: string, result: unknown) => void) | undefined
+  __oaAppEvent?: ((raw: unknown) => void) | undefined
+  __oaAppFocus?: (() => void) | undefined
+  __oaAppInitialCwd?: unknown
+  __oaAppInitialAppVersion?: string | undefined
+  __oaAppInitialColorTheme?: string | undefined
 }
 
-export const getBareIdeBridge = (): IdeHostBridge | null => {
+export const getAppIdeBridge = (): IdeHostBridge | null => {
   if (typeof window === "undefined") return null
   const w = window as unknown as NativeDesktopWindow
   if (typeof w.__oaIdeBridge?.invokeIde === "function") return w.__oaIdeBridge
@@ -96,10 +96,10 @@ export const getBareIdeBridge = (): IdeHostBridge | null => {
   return null
 }
 
-export const hasElectronIdeBridge = (): boolean => getBareIdeBridge() !== null
+export const hasElectronIdeBridge = (): boolean => getAppIdeBridge() !== null
 
 export const syncDesktopIdePreferences = (patch: DesktopIdeExternalPrefsPatch): void => {
-  const bridge = getBareIdeBridge()
+  const bridge = getAppIdeBridge()
   if (!bridge?.invokeIde) return
   const params: Record<string, unknown> = {}
   if (patch.selectedModel !== undefined) params["selectedModel"] = patch.selectedModel
@@ -113,13 +113,13 @@ export const syncDesktopIdePreferences = (patch: DesktopIdeExternalPrefsPatch): 
 }
 
 export const previewDesktopIdeTheme = (colorTheme: string): void => {
-  const bridge = getBareIdeBridge()
+  const bridge = getAppIdeBridge()
   if (bridge?.invokeIde) {
     void bridge.invokeIde("idePreviewTheme", { colorTheme }).catch(() => undefined)
   }
 }
 
-export const focusBareInput = (force = true): void => {
+export const focusAppInput = (force = true): void => {
   if (typeof document === "undefined") return
   const focusNow = () => {
     if (!force && typeof window !== "undefined") {
@@ -128,7 +128,7 @@ export const focusBareInput = (force = true): void => {
     }
     const el =
       document.querySelector<HTMLElement>('.oa-composer-pm-editor[contenteditable="true"]') ??
-      document.querySelector<HTMLTextAreaElement>('[data-testid="bare-input"]') ??
+      document.querySelector<HTMLTextAreaElement>('[data-testid="app-input"]') ??
       document.querySelector<HTMLInputElement>('[data-testid="login-code-input"]') ??
       document.querySelector<HTMLInputElement>('[data-testid="login-email-input"]')
     if (el && document.activeElement !== el) {
@@ -155,24 +155,24 @@ export const focusLoginField = (testId: "login-email-input" | "login-code-input"
 
 export const pendingAcks = new Map<string, (accepted: boolean) => void>()
 export const pendingRpcs = new Map<string, (result: unknown) => void>()
-export const eventListeners = new Set<(event: BareWorkerEvent, at: number) => void>()
+export const eventListeners = new Set<(event: AppWorkerEvent, at: number) => void>()
 export const sidebarToggleListeners = new Set<() => void>()
 export const newChatListeners = new Set<() => void>()
 export const modelPickerListeners = new Set<() => void>()
 export const openSettingsListeners = new Set<() => void>()
 export const openEnvironmentsListeners = new Set<() => void>()
 export const liveConversationsListeners = new Set<
-  (accountId: string, conversations: ReadonlyArray<BareConversationItem>) => void
+  (accountId: string, conversations: ReadonlyArray<AppConversationItem>) => void
 >()
-export const liveSnapshotListeners = new Set<(snapshot: BareConversationSyncPayload) => void>()
+export const liveSnapshotListeners = new Set<(snapshot: AppConversationSyncPayload) => void>()
 export const liveCreditsListeners = new Set<
-  (accountId: string, credits: BareLiveCreditStatus) => void
+  (accountId: string, credits: AppLiveCreditStatus) => void
 >()
 export const liveTeamsListeners = new Set<
-  (accountId: string, bundle: BareLiveTeamsBundle) => void
+  (accountId: string, bundle: AppLiveTeamsBundle) => void
 >()
 export const liveTeamDetailsListeners = new Set<
-  (accountId: string, details: BareLiveTeamDetails) => void
+  (accountId: string, details: AppLiveTeamDetails) => void
 >()
 export const liveProjectsListeners = new Set<
   (accountId: string, teamId: string | null, projects: ReadonlyArray<unknown>) => void
@@ -184,10 +184,10 @@ export const liveProjectWorkspaceListeners = new Set<
   (accountId: string, projectId: string, rawWorkspace: unknown) => void
 >()
 export const liveGitHubStatusListeners = new Set<
-  (accountId: string, status: BareLiveGitHubStatus) => void
+  (accountId: string, status: AppLiveGitHubStatus) => void
 >()
 export const liveAccountProfileListeners = new Set<
-  (accountId: string, profile: BareLiveAccountProfile) => void
+  (accountId: string, profile: AppLiveAccountProfile) => void
 >()
 export const scanByMessageId = new Map<string, AssistantTextScan>()
 
@@ -205,9 +205,9 @@ export const clampRightPaneWidthPx = (widthPx: number, viewportWidthPx = 0): num
   return Math.max(RIGHT_PANE_MIN_WIDTH_PX, Math.min(upper, raw))
 }
 
-let liveConvexConnection: BareConvexLiveConnection | null = null
+let liveConvexConnection: AppConvexLiveConnection | null = null
 let liveSyncStreamDeltasEnabled = false
-let liveStreamSyncClient: BareConvexSyncClient | null = null
+let liveStreamSyncClient: AppConvexSyncClient | null = null
 let lastFocusRefreshAt = 0
 
 export interface PendingStreamDeltaBuffer {
@@ -257,7 +257,7 @@ export const flushStreamBuffer = (conversationId: string): void => {
   }
 }
 
-export const clearBareStreamDeltaBuffer = (conversationId?: string): void => {
+export const clearAppStreamDeltaBuffer = (conversationId?: string): void => {
   if (conversationId !== undefined && conversationId.length > 0) {
     const buf = streamBuffersByConv.get(conversationId)
     if (buf?.timer !== null && buf?.timer !== undefined) {
@@ -274,7 +274,7 @@ export const clearBareStreamDeltaBuffer = (conversationId?: string): void => {
   streamBuffersByConv.clear()
 }
 
-export const queueBareStreamDelta = (
+export const queueAppStreamDelta = (
   conversationId: string,
   turnId: string,
   kind: "thinking_delta" | "text_delta",
@@ -291,7 +291,7 @@ export const queueBareStreamDelta = (
   }
   let buf = streamBuffersByConv.get(conversationId)
   if (!buf || buf.turnId !== turnId) {
-    clearBareStreamDeltaBuffer(conversationId)
+    clearAppStreamDeltaBuffer(conversationId)
     buf = {
       conversationId,
       turnId,
@@ -319,49 +319,49 @@ export const queueBareStreamDelta = (
   }
 }
 
-export const dispatchBareLiveConversations = (
+export const dispatchAppLiveConversations = (
   accountId: string,
-  conversations: ReadonlyArray<BareConversationItem>
+  conversations: ReadonlyArray<AppConversationItem>
 ): void => {
   for (const listener of liveConversationsListeners) {
     listener(accountId, conversations)
   }
 }
 
-export const dispatchBareLiveSnapshot = (snapshot: BareConversationSyncPayload): void => {
+export const dispatchAppLiveSnapshot = (snapshot: AppConversationSyncPayload): void => {
   for (const listener of liveSnapshotListeners) {
     listener(snapshot)
   }
 }
 
-export const dispatchBareLiveCredits = (
+export const dispatchAppLiveCredits = (
   accountId: string,
-  credits: BareLiveCreditStatus
+  credits: AppLiveCreditStatus
 ): void => {
   for (const listener of liveCreditsListeners) {
     listener(accountId, credits)
   }
 }
 
-export const dispatchBareLiveTeams = (
+export const dispatchAppLiveTeams = (
   accountId: string,
-  bundle: BareLiveTeamsBundle
+  bundle: AppLiveTeamsBundle
 ): void => {
   for (const listener of liveTeamsListeners) {
     listener(accountId, bundle)
   }
 }
 
-export const dispatchBareLiveTeamDetails = (
+export const dispatchAppLiveTeamDetails = (
   accountId: string,
-  details: BareLiveTeamDetails
+  details: AppLiveTeamDetails
 ): void => {
   for (const listener of liveTeamDetailsListeners) {
     listener(accountId, details)
   }
 }
 
-export const dispatchBareLiveProjects = (
+export const dispatchAppLiveProjects = (
   accountId: string,
   teamId: string | null,
   projects: ReadonlyArray<unknown>
@@ -371,7 +371,7 @@ export const dispatchBareLiveProjects = (
   }
 }
 
-export const dispatchBareLiveCachedRepos = (
+export const dispatchAppLiveCachedRepos = (
   accountId: string,
   repos: ReadonlyArray<string>
 ): void => {
@@ -380,7 +380,7 @@ export const dispatchBareLiveCachedRepos = (
   }
 }
 
-export const dispatchBareLiveProjectWorkspace = (
+export const dispatchAppLiveProjectWorkspace = (
   accountId: string,
   projectId: string,
   rawWorkspace: unknown
@@ -390,25 +390,25 @@ export const dispatchBareLiveProjectWorkspace = (
   }
 }
 
-export const dispatchBareLiveGitHubStatus = (
+export const dispatchAppLiveGitHubStatus = (
   accountId: string,
-  status: BareLiveGitHubStatus
+  status: AppLiveGitHubStatus
 ): void => {
   for (const listener of liveGitHubStatusListeners) {
     listener(accountId, status)
   }
 }
 
-export const dispatchBareLiveAccountProfile = (
+export const dispatchAppLiveAccountProfile = (
   accountId: string,
-  profile: BareLiveAccountProfile
+  profile: AppLiveAccountProfile
 ): void => {
   for (const listener of liveAccountProfileListeners) {
     listener(accountId, profile)
   }
 }
 
-export const requestBareLiveRefresh = (force = false): void => {
+export const requestAppLiveRefresh = (force = false): void => {
   if (liveConvexConnection === null) return
   const now = Date.now()
   if (!force && now - lastFocusRefreshAt < 1_000) return
@@ -416,8 +416,8 @@ export const requestBareLiveRefresh = (force = false): void => {
   void liveConvexConnection.refreshNow()
 }
 
-export const enableBareLiveConvexSync = (opts?: {
-  readonly syncClient?: BareConvexSyncClient | undefined
+export const enableAppLiveConvexSync = (opts?: {
+  readonly syncClient?: AppConvexSyncClient | undefined
   readonly streamDeltas?: boolean | undefined
 }): void => {
   const client = opts?.syncClient ?? defaultConvexSync
@@ -426,88 +426,88 @@ export const enableBareLiveConvexSync = (opts?: {
   if (liveConvexConnection !== null) {
     liveConvexConnection.stop()
   }
-  liveConvexConnection = new BareConvexLiveConnection({
+  liveConvexConnection = new AppConvexLiveConnection({
     syncClient: client,
     onConversations: (accountId, conversations) => {
-      dispatchBareLiveConversations(accountId, [...conversations])
+      dispatchAppLiveConversations(accountId, [...conversations])
     },
     onSnapshot: (accountId, snapshot) => {
-      dispatchBareLiveSnapshot({
+      dispatchAppLiveSnapshot({
         accountId,
         conversationId: snapshot.conversationId,
         lastEventSeq: snapshot.lastEventSeq,
         updatedMs: snapshot.updatedMs,
-        messages: toBareMessages(snapshot.messages, snapshot.conversationId),
+        messages: toAppMessages(snapshot.messages, snapshot.conversationId),
         remoteStreaming: snapshot.remoteStreaming
       })
     },
     onCreditsStatus: (accountId, credits) => {
-      dispatchBareLiveCredits(accountId, credits)
+      dispatchAppLiveCredits(accountId, credits)
     },
     onTeams: (accountId, bundle) => {
-      dispatchBareLiveTeams(accountId, bundle)
+      dispatchAppLiveTeams(accountId, bundle)
     },
     onTeamDetails: (accountId, details) => {
-      dispatchBareLiveTeamDetails(accountId, details)
+      dispatchAppLiveTeamDetails(accountId, details)
     },
     onProjects: (accountId, teamId, projects) => {
-      dispatchBareLiveProjects(accountId, teamId, projects)
+      dispatchAppLiveProjects(accountId, teamId, projects)
     },
     onCachedRepos: (accountId, repos) => {
-      dispatchBareLiveCachedRepos(accountId, repos)
+      dispatchAppLiveCachedRepos(accountId, repos)
     },
     onProjectWorkspace: (accountId, projectId, rawWorkspace) => {
-      dispatchBareLiveProjectWorkspace(accountId, projectId, rawWorkspace)
+      dispatchAppLiveProjectWorkspace(accountId, projectId, rawWorkspace)
     },
     onGitHubStatus: (accountId, status) => {
-      dispatchBareLiveGitHubStatus(accountId, status)
+      dispatchAppLiveGitHubStatus(accountId, status)
     },
     onAccountProfile: (accountId, profile) => {
-      dispatchBareLiveAccountProfile(accountId, profile)
+      dispatchAppLiveAccountProfile(accountId, profile)
     }
   })
 }
 
-export const dispatchBareToggleSidebar = (): void => {
+export const dispatchAppToggleSidebar = (): void => {
   for (const listener of sidebarToggleListeners) {
     listener()
   }
 }
 
-export const dispatchBareNewChat = (): void => {
+export const dispatchAppNewChat = (): void => {
   for (const listener of newChatListeners) {
     listener()
   }
 }
 
-export const dispatchBareOpenModelPicker = (): void => {
+export const dispatchAppOpenModelPicker = (): void => {
   for (const listener of modelPickerListeners) {
     listener()
   }
 }
 
-export const dispatchBareOpenSettings = (): void => {
+export const dispatchAppOpenSettings = (): void => {
   for (const listener of openSettingsListeners) {
     listener()
   }
 }
 
-export const dispatchBareOpenEnvironments = (): void => {
+export const dispatchAppOpenEnvironments = (): void => {
   for (const listener of openEnvironmentsListeners) {
     listener()
   }
 }
 
-export type BareAuthEvent = Extract<BareWorkerEvent, { readonly kind: "auth" }>
-export type BareCwdEvent = Extract<BareWorkerEvent, { readonly kind: "cwd" }>
-export type BareUpdateEvent = Extract<BareWorkerEvent, { readonly kind: "update" }>
-export type BareAppVersionEvent = Extract<BareWorkerEvent, { readonly kind: "appVersion" }>
-export type BareColorThemeEvent = Extract<BareWorkerEvent, { readonly kind: "colorTheme" }>
-let lastAuthEvent: { readonly event: BareAuthEvent; readonly at: number } | null = null
-let lastCwdEvent: { readonly event: BareCwdEvent; readonly at: number } | null = null
-let lastUpdateEvent: { readonly event: BareUpdateEvent; readonly at: number } | null = null
-let lastAppVersionEvent: { readonly event: BareAppVersionEvent; readonly at: number } | null = null
-let lastColorThemeEvent: { readonly event: BareColorThemeEvent; readonly at: number } | null = null
+export type AppAuthEvent = Extract<AppWorkerEvent, { readonly kind: "auth" }>
+export type AppCwdEvent = Extract<AppWorkerEvent, { readonly kind: "cwd" }>
+export type AppUpdateEvent = Extract<AppWorkerEvent, { readonly kind: "update" }>
+export type AppAppVersionEvent = Extract<AppWorkerEvent, { readonly kind: "appVersion" }>
+export type AppColorThemeEvent = Extract<AppWorkerEvent, { readonly kind: "colorTheme" }>
+let lastAuthEvent: { readonly event: AppAuthEvent; readonly at: number } | null = null
+let lastCwdEvent: { readonly event: AppCwdEvent; readonly at: number } | null = null
+let lastUpdateEvent: { readonly event: AppUpdateEvent; readonly at: number } | null = null
+let lastAppVersionEvent: { readonly event: AppAppVersionEvent; readonly at: number } | null = null
+let lastColorThemeEvent: { readonly event: AppColorThemeEvent; readonly at: number } | null = null
 let nextRequestSeq = 0
 
 export const postNativeMessage = (payload: unknown): boolean => {
@@ -530,7 +530,7 @@ export const postNativeMessage = (payload: unknown): boolean => {
 }
 
 export const normalizeCwdPayload = (
-  event: BareCwdEvent
+  event: AppCwdEvent
 ): { readonly cwd: string; readonly recentCwds: ReadonlyArray<string> } => {
   const cwd = event.cwd.trim()
   const recentCwds: Array<string> = []
@@ -549,8 +549,8 @@ export const normalizeCwdPayload = (
 export const readInitialCwdState = (): { readonly cwd: string; readonly recentCwds: ReadonlyArray<string> } => {
   if (typeof window !== "undefined") {
     const win = window as unknown as NativeDesktopWindow
-    if (win.__oaBareInitialCwd !== undefined) {
-      const parsed = parseBareWorkerEvent(win.__oaBareInitialCwd)
+    if (win.__oaAppInitialCwd !== undefined) {
+      const parsed = parseAppWorkerEvent(win.__oaAppInitialCwd)
       if (parsed !== null && parsed.kind === "cwd") {
         return normalizeCwdPayload(parsed)
       }
@@ -611,10 +611,10 @@ export const readExplicitInitialAppVersion = (): string | null => {
   if (typeof window !== "undefined") {
     const win = window as unknown as NativeDesktopWindow
     if (
-      typeof win.__oaBareInitialAppVersion === "string" &&
-      win.__oaBareInitialAppVersion.trim().length > 0
+      typeof win.__oaAppInitialAppVersion === "string" &&
+      win.__oaAppInitialAppVersion.trim().length > 0
     ) {
-      return win.__oaBareInitialAppVersion.trim()
+      return win.__oaAppInitialAppVersion.trim()
     }
   }
   if (lastAppVersionEvent !== null && lastAppVersionEvent.event.version.trim().length > 0) {
@@ -626,8 +626,8 @@ export const readExplicitInitialAppVersion = (): string | null => {
 export const readInitialColorTheme = (): UiColorThemeId => {
   if (typeof window !== "undefined") {
     const win = window as unknown as NativeDesktopWindow
-    if (isUiColorThemeId(win.__oaBareInitialColorTheme)) {
-      return win.__oaBareInitialColorTheme
+    if (isUiColorThemeId(win.__oaAppInitialColorTheme)) {
+      return win.__oaAppInitialColorTheme
     }
   }
   if (lastColorThemeEvent !== null) {
@@ -638,7 +638,7 @@ export const readInitialColorTheme = (): UiColorThemeId => {
   return getActiveColorTheme()
 }
 
-export const resetBareNativeBridgeForTests = (): void => {
+export const resetAppNativeBridgeForTests = (): void => {
   lastAuthEvent = null
   lastCwdEvent = null
   lastUpdateEvent = null
@@ -646,7 +646,7 @@ export const resetBareNativeBridgeForTests = (): void => {
   lastColorThemeEvent = null
   pendingAcks.clear()
   pendingRpcs.clear()
-  clearBareStreamDeltaBuffer()
+  clearAppStreamDeltaBuffer()
   if (liveConvexConnection !== null) {
     liveConvexConnection.stop()
     liveConvexConnection = null
@@ -656,14 +656,14 @@ export const resetBareNativeBridgeForTests = (): void => {
   lastFocusRefreshAt = 0
   if (typeof window !== "undefined") {
     const win = window as unknown as NativeDesktopWindow
-    delete win.__oaBareInitialCwd
-    delete win.__oaBareInitialAppVersion
-    delete win.__oaBareInitialColorTheme
+    delete win.__oaAppInitialCwd
+    delete win.__oaAppInitialAppVersion
+    delete win.__oaAppInitialColorTheme
   }
 }
 
-export const dispatchBareWorkerEvent = (raw: unknown, at = Date.now()): void => {
-  const ev = parseBareWorkerEvent(raw)
+export const dispatchAppWorkerEvent = (raw: unknown, at = Date.now()): void => {
+  const ev = parseAppWorkerEvent(raw)
   if (ev === null) return
   if (ev.kind === "auth") {
     lastAuthEvent = { event: ev, at }
@@ -685,7 +685,7 @@ export const dispatchBareWorkerEvent = (raw: unknown, at = Date.now()): void => 
   }
 }
 
-export const dispatchBareAck = (id: string, accepted: boolean): void => {
+export const dispatchAppAck = (id: string, accepted: boolean): void => {
   const resolve = pendingAcks.get(id)
   if (resolve) {
     pendingAcks.delete(id)
@@ -693,7 +693,7 @@ export const dispatchBareAck = (id: string, accepted: boolean): void => {
   }
 }
 
-export const dispatchBareRpc = (id: string, result: unknown): void => {
+export const dispatchAppRpc = (id: string, result: unknown): void => {
   const resolve = pendingRpcs.get(id)
   if (resolve) {
     pendingRpcs.delete(id)
@@ -704,20 +704,20 @@ export const dispatchBareRpc = (id: string, result: unknown): void => {
 export const ensureNativeDispatchers = (): void => {
   if (typeof window === "undefined") return
   const win = window as unknown as NativeDesktopWindow
-  if (win.__oaBareAck === undefined) {
-    win.__oaBareAck = dispatchBareAck
+  if (win.__oaAppAck === undefined) {
+    win.__oaAppAck = dispatchAppAck
   }
-  if (win.__oaBareRpc === undefined) {
-    win.__oaBareRpc = dispatchBareRpc
+  if (win.__oaAppRpc === undefined) {
+    win.__oaAppRpc = dispatchAppRpc
   }
-  if (win.__oaBareEvent === undefined) {
-    win.__oaBareEvent = (raw: unknown) => {
-      dispatchBareWorkerEvent(raw)
+  if (win.__oaAppEvent === undefined) {
+    win.__oaAppEvent = (raw: unknown) => {
+      dispatchAppWorkerEvent(raw)
     }
   }
-  if (win.__oaBareFocus === undefined) {
-    win.__oaBareFocus = () => {
-      focusBareInput(false)
+  if (win.__oaAppFocus === undefined) {
+    win.__oaAppFocus = () => {
+      focusAppInput(false)
     }
   }
 }
@@ -746,8 +746,8 @@ export const invokeNativeRpc = <T = Record<string, unknown>>(
     }
   })
 
-export const defaultConvexSync = new BareConvexSyncClient({
-  getSyncToken: async (forceRefresh): Promise<BareConvexSyncToken | null> => {
+export const defaultConvexSync = new AppConvexSyncClient({
+  getSyncToken: async (forceRefresh): Promise<AppConvexSyncToken | null> => {
     const res = await invokeNativeRpc<Record<string, unknown>>(
       "authSyncToken",
       { forceRefresh },
@@ -785,19 +785,19 @@ export const requestNativeAuth = (): void => {
   ensureNativeDispatchers()
   if (!postNativeMessage({ method: "getAuth" }) && lastAuthEvent === null) {
     // Without a native host bridge, stay strictly locked on the WorkOS Login Gate.
-    dispatchBareWorkerEvent({ kind: "auth", state: "signed_out", accountId: "", email: "", label: "" })
+    dispatchAppWorkerEvent({ kind: "auth", state: "signed_out", accountId: "", email: "", label: "" })
   }
 }
 
-export type BareIdeBridgeApi = IdeHostBridge
+export type AppIdeBridgeApi = IdeHostBridge
 
 export const isElectronLocalModelHost = (): boolean => {
   if (typeof window === "undefined") return false
   const w = window as unknown as {
-    readonly electron?: BareIdeBridgeApi | undefined
-    readonly __oaIdeBridge?: BareIdeBridgeApi | undefined
+    readonly electron?: AppIdeBridgeApi | undefined
+    readonly __oaIdeBridge?: AppIdeBridgeApi | undefined
   }
-  const bridge = getBareIdeBridge()
+  const bridge = getAppIdeBridge()
   if (!bridge) return false
   if (
     bridge.platform === "web" ||
@@ -829,7 +829,7 @@ export const installThreadScrollTracking = (): void => {
     (event) => {
       if (programmaticScroll) return
       const target = event.target
-      if (target instanceof HTMLElement && target.dataset.testid === "bare-thread") {
+      if (target instanceof HTMLElement && target.dataset.testid === "app-thread") {
         const distanceFromBottom = target.scrollHeight - target.scrollTop - target.clientHeight
         if (distanceFromBottom < 48) {
           threadStickyBottom = true
@@ -857,7 +857,7 @@ export const scrollThreadToBottom = (force = false, smooth = false): void => {
   }
   const useSmooth = smooth && !force && !prefersReducedMotion()
   const applyScroll = () => {
-    const el = document.querySelector<HTMLElement>('[data-testid="bare-thread"]')
+    const el = document.querySelector<HTMLElement>('[data-testid="app-thread"]')
     if (!el) return
     if (!force && !threadStickyBottom) return
     programmaticScroll = true
@@ -888,7 +888,7 @@ export const scrollThreadToBottom = (force = false, smooth = false): void => {
   }
 }
 
-export const nextBareRequestId = (prefix: string): string => `${prefix}_${++nextRequestSeq}`
+export const nextAppRequestId = (prefix: string): string => `${prefix}_${++nextRequestSeq}`
 
 export const getLastBridgeEvents = () => ({
   lastAuthEvent,
@@ -898,4 +898,4 @@ export const getLastBridgeEvents = () => ({
   lastColorThemeEvent
 })
 
-export const getLiveConvexConnection = (): BareConvexLiveConnection | null => liveConvexConnection
+export const getLiveConvexConnection = (): AppConvexLiveConnection | null => liveConvexConnection

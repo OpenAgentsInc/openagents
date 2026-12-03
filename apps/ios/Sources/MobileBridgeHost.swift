@@ -49,8 +49,8 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
 
     func attach(to webView: WKWebView) {
         self.webView = webView
-        sessionBridge.onBareEvent = { [weak self] event in
-            self?.pushBareEvent(event)
+        sessionBridge.onAppEvent = { [weak self] event in
+            self?.pushAppEvent(event)
         }
         sessionBridge.onIdeEvent = { [weak self] event in
             self?.pushEvent(topic: "ide.event", payload: event)
@@ -61,7 +61,7 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
         }
     }
 
-    func syncBareAuthIfUnverified() {
+    func syncAppAuthIfUnverified() {
         guard !sessionBridge.authVerified else { return }
         Task { @MainActor [weak self] in
             await self?.sessionBridge.verifyOrRefreshAuth()
@@ -69,7 +69,7 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
     }
 
     func notifyCreditsRefresh(autoClaim: Bool = false) {
-        pushBareEvent(["kind": "creditsRefresh", "autoClaim": autoClaim])
+        pushAppEvent(["kind": "creditsRefresh", "autoClaim": autoClaim])
     }
 
     // MARK: - Native iOS Voice & Bi-Directional Duplex Bridge (#14177)
@@ -142,28 +142,28 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
         voice.stop()
     }
 
-    func pushBareEvent(_ event: [String: Any]) {
+    func pushAppEvent(_ event: [String: Any]) {
         guard let webView,
               JSONSerialization.isValidJSONObject(event),
               let data = try? JSONSerialization.data(withJSONObject: event),
               let jsonStr = String(data: data, encoding: .utf8) else {
             return
         }
-        let js = "window.__oaBareEvent && window.__oaBareEvent(\(jsonStr));"
+        let js = "window.__oaAppEvent && window.__oaAppEvent(\(jsonStr));"
         webView.evaluateJavaScript(js) { _, _ in }
     }
 
-    private func sendBareAck(id: String, accepted: Bool) {
+    private func sendAppAck(id: String, accepted: Bool) {
         guard let webView,
               let idData = try? JSONSerialization.data(withJSONObject: [id]),
               let idList = String(data: idData, encoding: .utf8) else {
             return
         }
-        let js = "window.__oaBareAck && window.__oaBareAck(\(idList)[0], \(accepted ? "true" : "false"));"
+        let js = "window.__oaAppAck && window.__oaAppAck(\(idList)[0], \(accepted ? "true" : "false"));"
         webView.evaluateJavaScript(js) { _, _ in }
     }
 
-    private func sendBareRpcReply(id: String, payload: [String: Any]) {
+    private func sendAppRpcReply(id: String, payload: [String: Any]) {
         guard let webView,
               JSONSerialization.isValidJSONObject(payload),
               let idData = try? JSONSerialization.data(withJSONObject: [id]),
@@ -172,7 +172,7 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
               let payloadStr = String(data: payloadData, encoding: .utf8) else {
             return
         }
-        let js = "window.__oaBareRpc && window.__oaBareRpc(\(idList)[0], \(payloadStr));"
+        let js = "window.__oaAppRpc && window.__oaAppRpc(\(idList)[0], \(payloadStr));"
         webView.evaluateJavaScript(js) { _, _ in }
     }
 
@@ -277,7 +277,7 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 let res = await self.sessionBridge.startMagicAuth(email: email)
-                self.sendBareRpcReply(id: id, payload: res)
+                self.sendAppRpcReply(id: id, payload: res)
             }
         case "authMagicVerify":
             let id = (msg["id"] as? String) ?? ""
@@ -286,7 +286,7 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 let res = await self.sessionBridge.verifyMagicAuth(email: email, code: code)
-                self.sendBareRpcReply(id: id, payload: res)
+                self.sendAppRpcReply(id: id, payload: res)
             }
         case "authOAuth":
             let id = (msg["id"] as? String) ?? ""
@@ -300,7 +300,7 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
                     emailHint: emailHint,
                     anchorWindow: anchorWindow
                 )
-                self.sendBareRpcReply(id: id, payload: res)
+                self.sendAppRpcReply(id: id, payload: res)
             }
         case "authSyncToken":
             let id = (msg["id"] as? String) ?? ""
@@ -308,35 +308,35 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 let res = await self.sessionBridge.getSyncToken(forceRefresh: forceRefresh)
-                self.sendBareRpcReply(id: id, payload: res)
+                self.sendAppRpcReply(id: id, payload: res)
             }
         case "authLogout":
             let id = (msg["id"] as? String) ?? ""
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 let res = await self.sessionBridge.logout()
-                self.sendBareRpcReply(id: id, payload: res)
+                self.sendAppRpcReply(id: id, payload: res)
             }
         case "creditsStatus":
             let id = (msg["id"] as? String) ?? ""
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 let res = await self.sessionBridge.getCreditsStatus()
-                self.sendBareRpcReply(id: id, payload: res)
+                self.sendAppRpcReply(id: id, payload: res)
             }
         case "creditsClaim":
             let id = (msg["id"] as? String) ?? ""
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 let res = await self.sessionBridge.claimStarterCredits()
-                self.sendBareRpcReply(id: id, payload: res)
+                self.sendAppRpcReply(id: id, payload: res)
             }
         case "connectGitHub":
             let id = (msg["id"] as? String) ?? ""
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 let res = await self.sessionBridge.connectGitHub()
-                self.sendBareRpcReply(id: id, payload: res)
+                self.sendAppRpcReply(id: id, payload: res)
             }
         case "cloudApi":
             let id = (msg["id"] as? String) ?? ""
@@ -346,7 +346,7 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 let res = await self.sessionBridge.cloudApiRequest(method: httpMethod, path: path, body: reqBody)
-                self.sendBareRpcReply(id: id, payload: res)
+                self.sendAppRpcReply(id: id, payload: res)
             }
         case "setConversation":
             if let conversationId = msg["conversationId"] as? String {
@@ -366,7 +366,7 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
                 selectionHaptic.selectionChanged()
             }
             if let id = msg["id"] as? String, !id.isEmpty {
-                sendBareRpcReply(id: id, payload: ["ok": true, "colorTheme": shell.activeColorTheme.id])
+                sendAppRpcReply(id: id, payload: ["ok": true, "colorTheme": shell.activeColorTheme.id])
             }
         case "previewColorTheme":
             if let themeId = msg["colorTheme"] as? String {
@@ -382,7 +382,7 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
                 desktopHostId: hostId
             )
             if let id = msg["id"] as? String, !id.isEmpty {
-                sendBareRpcReply(id: id, payload: ["ok": true])
+                sendAppRpcReply(id: id, payload: ["ok": true])
             }
         case "submit":
             let id = (msg["id"] as? String) ?? ""
@@ -397,7 +397,7 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
             if accepted {
                 lightHaptic.impactOccurred()
             }
-            sendBareAck(id: id, accepted: accepted)
+            sendAppAck(id: id, accepted: accepted)
         case "interrupt":
             if sessionBridge.authVerified {
                 mediumHaptic.impactOccurred()
@@ -406,7 +406,7 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
             sessionBridge.interruptTurn(conversationId: conversationId)
         case "getUpdateState":
             if let payload = updateStatePayload {
-                pushBareEvent(payload)
+                pushAppEvent(payload)
             } else {
                 Task { @MainActor [weak self] in
                     await self?.checkForIosUpdate(force: false)
@@ -950,7 +950,7 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
             "detail": ""
         ]
         updateStatePayload = payload
-        pushBareEvent(payload)
+        pushAppEvent(payload)
     }
 
     private func applyIosUpdate() {

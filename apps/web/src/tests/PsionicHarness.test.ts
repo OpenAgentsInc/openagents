@@ -354,14 +354,14 @@ describe("Phase 1c Psionic 32K local harness core algorithms (#14197)", () => {
     fs.mkdirSync(path.join(ws, "apps/desktop/windows"), { recursive: true })
     fs.writeFileSync(path.join(ws, "apps/desktop/linux/main.c"), `// linux ${"x".repeat(4000)}\n`, "utf8")
     fs.writeFileSync(path.join(ws, "apps/desktop/windows/main.c"), `// windows ${"y".repeat(4000)}\n`, "utf8")
-    const sessionEdited = path.join(ws, "BareApp.ts")
-    const newlyDirtied = path.join(ws, "BareFooter.ts")
+    const sessionEdited = path.join(ws, "OpenAgentsApp.ts")
+    const newlyDirtied = path.join(ws, "AppFooter.ts")
     fs.writeFileSync(sessionEdited, `export const renderFooter = () => "tok/s"\n`, "utf8")
     fs.writeFileSync(newlyDirtied, `export const formatTokPerSec = (n: number) => \`\${n} tok/s\`\n`, "utf8")
     const disk = hashFileOnDisk(sessionEdited)
     const tracked: Array<TrackedWorkspaceFile> = [
       {
-        relPath: "BareApp.ts",
+        relPath: "OpenAgentsApp.ts",
         absPath: sessionEdited,
         edited: true,
         editCount: 1,
@@ -373,8 +373,8 @@ describe("Phase 1c Psionic 32K local harness core algorithms (#14197)", () => {
     const porcelain = [
       " M apps/desktop/linux/main.c",
       " M apps/desktop/windows/main.c",
-      " M BareApp.ts",
-      " M BareFooter.ts"
+      " M OpenAgentsApp.ts",
+      " M AppFooter.ts"
     ].join("\n")
     const initialDirty = new Set(["apps/desktop/linux/main.c", "apps/desktop/windows/main.c"])
 
@@ -382,7 +382,7 @@ describe("Phase 1c Psionic 32K local harness core algorithms (#14197)", () => {
     const manyAnchors = Array.from({ length: 35 }, (_, i) => `ANCHOR_KEY_${i + 100}=VAL_${i + 200}`).join(" ")
     const built = buildCompactBenchSummary({
       messages: [
-        { role: "user", text: "Render model name and tok/s footer in BareApp.ts" },
+        { role: "user", text: "Render model name and tok/s footer in OpenAgentsApp.ts" },
         {
           role: "tool",
           text: "",
@@ -420,8 +420,8 @@ describe("Phase 1c Psionic 32K local harness core algorithms (#14197)", () => {
     expect(wsSection).not.toContain("apps/desktop/linux/main.c")
     expect(wsSection).not.toContain("apps/desktop/windows/main.c")
     // Session-edited and newly dirtied files MUST be restored
-    expect(wsSection).toContain("BareApp.ts")
-    expect(wsSection).toContain("BareFooter.ts")
+    expect(wsSection).toContain("OpenAgentsApp.ts")
+    expect(wsSection).toContain("AppFooter.ts")
 
     // Identifier cap <= 20 on <= 32K windows
     const anchorItems = idLine!.replace("[Preserved Exact Identifiers & Paths]: ", "").split(", ").filter(Boolean)

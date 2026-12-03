@@ -1,32 +1,32 @@
 import { BrowserHost } from "effect/ui/html"
 import { Effect, Layer } from "effect"
 import {
-  ApplyBareUpdate,
-  BareApp,
-  CheckBareUpdate,
-  dispatchBareNewChat,
-  dispatchBareToggleSidebar,
-  enableBareLiveConvexSync,
+  ApplyAppUpdate,
+  OpenAgentsApp,
+  CheckAppUpdate,
+  dispatchAppNewChat,
+  dispatchAppToggleSidebar,
+  enableAppLiveConvexSync,
   ensureNativeDispatchers,
-  focusBareInput,
-  HydrateBareConvex,
+  focusAppInput,
+  HydrateAppConvex,
   installThreadScrollTracking,
-  InterruptBareTurn,
-  LoadBareConversation,
-  PickBareCwd,
+  InterruptAppTurn,
+  LoadAppConversation,
+  PickAppCwd,
   postNativeMessage,
-  ProcessBareImages,
-  SaveBareAssistantTurn,
-  SaveBareUserMessage,
-  ScheduleBareFadeSettle,
-  ScheduleBareStreamFlush,
-  SetBareConversation,
-  SetBareCwd,
-  StartBareMagicAuth,
-  StartBareOAuth,
-  SubmitBarePrompt,
-  VerifyBareMagicAuth
-} from "./BareApp.ts"
+  ProcessAppImages,
+  SaveAppAssistantTurn,
+  SaveAppUserMessage,
+  ScheduleAppFadeSettle,
+  ScheduleAppStreamFlush,
+  SetAppConversation,
+  SetAppCwd,
+  StartAppMagicAuth,
+  StartAppOAuth,
+  SubmitAppPrompt,
+  VerifyAppMagicAuth
+} from "./OpenAgentsApp.ts"
 import { installDesktopHost } from "./services/DesktopHost.ts"
 import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
 import { initSpinnerEpoch, installWindowRefocusGuard } from "@openagentsinc/ui/dom"
@@ -47,7 +47,7 @@ const installSubmitFocusGuard = () => {
   document.addEventListener("mousedown", (event) => {
     if (event.button !== 0) return
     const target = event.target
-    if (target instanceof Element && target.closest(".oa-bare-submit")) {
+    if (target instanceof Element && target.closest(".oa-app-submit")) {
       // Keep focus in the textarea when clicking the submit/stop button.
       event.preventDefault()
     }
@@ -64,18 +64,18 @@ const installKeyboardShortcuts = () => {
         const lower = event.key.toLowerCase()
         if (lower === "b") {
           event.preventDefault()
-          dispatchBareToggleSidebar()
+          dispatchAppToggleSidebar()
           return
         }
         if (lower === "n") {
           event.preventDefault()
-          dispatchBareNewChat()
+          dispatchAppNewChat()
           return
         }
       }
       if (event.key !== "Enter" || event.shiftKey) return
       const target = event.target
-      if (target instanceof HTMLTextAreaElement && target.dataset.testid === "bare-input") {
+      if (target instanceof HTMLTextAreaElement && target.dataset.testid === "app-input") {
         event.preventDefault()
       }
     },
@@ -84,10 +84,10 @@ const installKeyboardShortcuts = () => {
 }
 
 const webIdeBridge = installWebIdeBridgeIfBrowser({
-  postBareNative: (msg) => postNativeMessage(msg)
+  postAppNative: (msg) => postNativeMessage(msg)
 })
 
-const BareSetConversationLayer = SetBareConversation.toLayer(({ conversationId }) =>
+const AppSetConversationLayer = SetAppConversation.toLayer(({ conversationId }) =>
   Effect.sync(() => {
     ensureNativeDispatchers()
     postNativeMessage({ method: "setConversation", conversationId })
@@ -100,42 +100,42 @@ const BareSetConversationLayer = SetBareConversation.toLayer(({ conversationId }
   })
 )
 
-const BareServices = Layer.mergeAll(
-  StartBareMagicAuth.layer,
-  VerifyBareMagicAuth.layer,
-  StartBareOAuth.layer,
-  HydrateBareConvex.layer,
-  LoadBareConversation.layer,
-  BareSetConversationLayer,
-  SaveBareUserMessage.layer,
-  SaveBareAssistantTurn.layer,
-  SubmitBarePrompt.layer,
-  InterruptBareTurn.layer,
-  PickBareCwd.layer,
-  ProcessBareImages.layer,
-  SetBareCwd.layer,
-  CheckBareUpdate.layer,
-  ApplyBareUpdate.layer,
-  ScheduleBareStreamFlush.layer,
-  ScheduleBareFadeSettle.layer
+const AppServices = Layer.mergeAll(
+  StartAppMagicAuth.layer,
+  VerifyAppMagicAuth.layer,
+  StartAppOAuth.layer,
+  HydrateAppConvex.layer,
+  LoadAppConversation.layer,
+  AppSetConversationLayer,
+  SaveAppUserMessage.layer,
+  SaveAppAssistantTurn.layer,
+  SubmitAppPrompt.layer,
+  InterruptAppTurn.layer,
+  PickAppCwd.layer,
+  ProcessAppImages.layer,
+  SetAppCwd.layer,
+  CheckAppUpdate.layer,
+  ApplyAppUpdate.layer,
+  ScheduleAppStreamFlush.layer,
+  ScheduleAppFadeSettle.layer
 )
 
 const Main = Layer.effectDiscard(
   Effect.gen(function* () {
     ensureNativeDispatchers()
-    enableBareLiveConvexSync({ streamDeltas: true })
+    enableAppLiveConvexSync({ streamDeltas: true })
     installSubmitFocusGuard()
     installKeyboardShortcuts()
     installThreadScrollTracking()
     registerStaticAssetServiceWorker()
     if (typeof window !== "undefined") {
-      window.addEventListener("focus", () => focusBareInput(false))
+      window.addEventListener("focus", () => focusAppInput(false))
     }
     const rootEl = document.getElementById("app")
     if (!rootEl) return
-    yield* BrowserHost.mountEffect(BareApp, {}, rootEl)
+    yield* BrowserHost.mountEffect(OpenAgentsApp, {}, rootEl)
   })
-).pipe(Layer.provide(BareServices))
+).pipe(Layer.provide(AppServices))
 
 if (typeof document !== "undefined" && document.getElementById("app") !== null) {
   Layer.launch(Main).pipe(Effect.runFork)

@@ -188,7 +188,7 @@ export const createCloudIdeBridge = <P extends CloudIdePlatform = CloudIdePlatfo
   const { transport, prefsStorageKey, permsStorageKey, getHostInfo } = config
   const storage = config.storage !== undefined ? config.storage : defaultCloudStorage()
   const copyClipboard = config.copyClipboard ?? copyTextToClipboard
-  const postBareNative = config.postBareNative ?? (() => {})
+  const postAppNative = config.postAppNative ?? (() => {})
   const triggerHaptic = (style: CloudIdeHapticStyle = "light"): void => {
     config.onHaptic?.(style)
   }
@@ -304,8 +304,8 @@ export const createCloudIdeBridge = <P extends CloudIdePlatform = CloudIdePlatfo
   let activeTermId = ""
 
   if (config.syncPrefsOnBoot) {
-    postBareNative({ method: "setModel", model: prefs.selectedModel })
-    postBareNative({ method: "setGated", gated: prefs.interactiveApprovals })
+    postAppNative({ method: "setModel", model: prefs.selectedModel })
+    postAppNative({ method: "setGated", gated: prefs.interactiveApprovals })
   }
 
   const requireSessionId = (): string | null => {
@@ -679,7 +679,7 @@ export const createCloudIdeBridge = <P extends CloudIdePlatform = CloudIdePlatfo
         const theme =
           typeof params["colorTheme"] === "string" ? params["colorTheme"].trim() : ""
         if (theme.length > 0) {
-          postBareNative({ method: "previewColorTheme", colorTheme: theme })
+          postAppNative({ method: "previewColorTheme", colorTheme: theme })
         }
         return reply({ ok: true })
       }
@@ -705,12 +705,12 @@ export const createCloudIdeBridge = <P extends CloudIdePlatform = CloudIdePlatfo
         ) {
           next.selectedModel = params["selectedModel"]
           usageSnapshot = { ...usageSnapshot, model: next.selectedModel }
-          postBareNative({ method: "setModel", model: next.selectedModel })
+          postAppNative({ method: "setModel", model: next.selectedModel })
           triggerHaptic("selection")
         }
         if (typeof params["colorTheme"] === "string" && params["colorTheme"].trim().length > 0) {
           next.colorTheme = params["colorTheme"].trim()
-          postBareNative({ method: "setColorTheme", colorTheme: next.colorTheme })
+          postAppNative({ method: "setColorTheme", colorTheme: next.colorTheme })
           triggerHaptic("selection")
         }
         if (typeof params["notificationsEnabled"] === "boolean") {
@@ -718,7 +718,7 @@ export const createCloudIdeBridge = <P extends CloudIdePlatform = CloudIdePlatfo
         }
         if (typeof params["interactiveApprovals"] === "boolean") {
           next.interactiveApprovals = params["interactiveApprovals"]
-          postBareNative({ method: "setGated", gated: next.interactiveApprovals })
+          postAppNative({ method: "setGated", gated: next.interactiveApprovals })
           triggerHaptic("selection")
         }
         if (typeof params["fontSize"] === "number" && Number.isFinite(params["fontSize"])) {

@@ -10,20 +10,20 @@ import { WorkingRow } from "@openagentsinc/ui/ai"
 import { Textarea } from "@openagentsinc/ui/primitives"
 import { MarkdownView } from "@openagentsinc/ui/primitives"
 import {
-  type BareBackgroundJobKind,
-  type BareBackgroundJobState,
-  type BareMessage,
-  type BareModel,
-  type BareSubagentState
+  type AppBackgroundJobKind,
+  type AppBackgroundJobState,
+  type AppMessage,
+  type AppModel,
+  type AppSubagentState
 } from "../schemas.ts"
-import { BareMsg } from "../msg.ts"
+import { AppMsg } from "../msg.ts"
 import { formatLocalBytes } from "../helpers.ts"
 import { clampRightPaneWidthPx, RIGHT_PANE_MIN_WIDTH_PX } from "../bridge.ts"
 import { AttachRightPaneResize } from "../subscriptions.ts"
 
 export const bareMessagesEquivalent = (
-  a: ReadonlyArray<BareMessage>,
-  b: ReadonlyArray<BareMessage>
+  a: ReadonlyArray<AppMessage>,
+  b: ReadonlyArray<AppMessage>
 ): boolean => {
   if (a.length !== b.length) return false
   for (let i = 0; i < a.length; i += 1) {
@@ -66,7 +66,7 @@ export const subagentWorktreeLeaf = (dir: string): string => {
   return parts[parts.length - 1] ?? ""
 }
 
-export const formatSubagentElapsed = (sub: BareSubagentState, nowMs: number): string => {
+export const formatSubagentElapsed = (sub: AppSubagentState, nowMs: number): string => {
   if (sub.startedAtMs <= 0) return ""
   const end = sub.status === "running" ? Math.max(nowMs, sub.startedAtMs) : (sub.endedAtMs ?? sub.startedAtMs)
   const secs = Math.floor(Math.max(0, end - sub.startedAtMs) / 1000)
@@ -74,7 +74,7 @@ export const formatSubagentElapsed = (sub: BareSubagentState, nowMs: number): st
   return formatElapsedSeconds(secs)
 }
 
-export const formatSubagentStatusLabel = (sub: BareSubagentState): string => {
+export const formatSubagentStatusLabel = (sub: AppSubagentState): string => {
   if (sub.waitingPermission) return "Waiting for approval"
   switch (sub.status) {
     case "running":
@@ -90,7 +90,7 @@ export const formatSubagentStatusLabel = (sub: BareSubagentState): string => {
 
 export const renderSubagentGlyph = <Msg>(
   h: Html.H<Msg>,
-  sub: BareSubagentState,
+  sub: AppSubagentState,
   size = 13
 ) => {
   if (sub.status === "running") {
@@ -105,7 +105,7 @@ export const renderSubagentGlyph = <Msg>(
   return Icon(h, { name: "check-circle", size })
 }
 
-export const renderSubagentsLiveStrip = (h: Html.H<BareMsg>, model: BareModel) => {
+export const renderSubagentsLiveStrip = (h: Html.H<AppMsg>, model: AppModel) => {
   if (model.subagents.length === 0) return null
   const nowMs = model.subagentClockMs > 0 ? model.subagentClockMs : Date.now()
   const runningCount = model.subagents.filter((s) => s.status === "running").length
@@ -121,10 +121,10 @@ export const renderSubagentsLiveStrip = (h: Html.H<BareMsg>, model: BareModel) =
         : `${model.subagents.length} ${model.subagents.length === 1 ? "subagent" : "subagents"} completed`
 
   return h.section
-    .key("bare-subagents-strip")
+    .key("app-subagents-strip")
     .class("oa-subagents-strip")
     .attrs({
-      "data-testid": "bare-subagents-strip",
+      "data-testid": "app-subagents-strip",
       "data-running": runningCount > 0 ? "true" : "false",
       "data-expanded": expanded ? "true" : "false",
       "aria-label": "Subagents"
@@ -138,9 +138,9 @@ export const renderSubagentsLiveStrip = (h: Html.H<BareMsg>, model: BareModel) =
           className: "oa-subagents-strip-toggle",
           attrs: {
             "aria-expanded": String(expanded),
-            "data-testid": "bare-subagents-strip-toggle"
+            "data-testid": "app-subagents-strip-toggle"
           },
-          onClick: BareMsg.ToggledSubagentsStrip(),
+          onClick: AppMsg.ToggledSubagentsStrip(),
           children: [
             h.span
               .class("oa-subagents-strip-icon")
@@ -163,9 +163,9 @@ export const renderSubagentsLiveStrip = (h: Html.H<BareMsg>, model: BareModel) =
           size: "xs",
           className: "oa-subagents-strip-inspect",
           attrs: {
-            "data-testid": "bare-subagents-strip-open-pane"
+            "data-testid": "app-subagents-strip-open-pane"
           },
-          onClick: BareMsg.ToggledSubagentPane(),
+          onClick: AppMsg.ToggledSubagentPane(),
           children: h.span(
             model.rightPaneMode === "subagent" && model.activeSubagentId !== null
               ? "Hide pane"
@@ -196,7 +196,7 @@ export const renderSubagentsLiveStrip = (h: Html.H<BareMsg>, model: BareModel) =
                 .key(sub.id)
                 .class("oa-subagent-card")
                 .attrs({
-                  "data-testid": `bare-subagent-card-${sub.id}`,
+                  "data-testid": `app-subagent-card-${sub.id}`,
                   "data-status": sub.status,
                   "data-selected": isSelected ? "true" : undefined
                 })
@@ -207,9 +207,9 @@ export const renderSubagentsLiveStrip = (h: Html.H<BareMsg>, model: BareModel) =
                     size: "sm",
                     className: "oa-subagent-card-main",
                     attrs: {
-                      "data-testid": `bare-subagent-open-${sub.id}`
+                      "data-testid": `app-subagent-open-${sub.id}`
                     },
-                    onClick: BareMsg.OpenedSubagent({ id: sub.id }),
+                    onClick: AppMsg.OpenedSubagent({ id: sub.id }),
                     children: [
                       h.span
                         .class("oa-subagent-card-glyph")
@@ -227,7 +227,7 @@ export const renderSubagentsLiveStrip = (h: Html.H<BareMsg>, model: BareModel) =
                           sub.runtime
                             ? h.span
                                 .class("oa-subagent-card-wt")
-                                .attrs({ "data-testid": `bare-subagent-card-runtime-${sub.id}` })
+                                .attrs({ "data-testid": `app-subagent-card-runtime-${sub.id}` })
                                 .children(sub.runtime)
                             : null,
                           showWt
@@ -265,9 +265,9 @@ export const renderSubagentsLiveStrip = (h: Html.H<BareMsg>, model: BareModel) =
                         attrs: {
                           title: "Stop subagent",
                           "aria-label": `Stop ${sub.description || sub.title}`,
-                          "data-testid": `bare-subagent-stop-${sub.id}`
+                          "data-testid": `app-subagent-stop-${sub.id}`
                         },
-                        onClick: BareMsg.RequestedStopSubagent({ id: sub.id }),
+                        onClick: AppMsg.RequestedStopSubagent({ id: sub.id }),
                         children: Icon(h, { name: "square", size: 10 })
                       })
                     : null
@@ -279,9 +279,9 @@ export const renderSubagentsLiveStrip = (h: Html.H<BareMsg>, model: BareModel) =
 }
 
 export const renderSubagentTranscriptPane = (
-  h: Html.H<BareMsg>,
-  model: BareModel,
-  sub: BareSubagentState,
+  h: Html.H<AppMsg>,
+  model: AppModel,
+  sub: AppSubagentState,
   showExpandAction: boolean
 ) => {
   const nowMs = model.subagentClockMs > 0 ? model.subagentClockMs : Date.now()
@@ -298,10 +298,10 @@ export const renderSubagentTranscriptPane = (
       : undefined
 
   return h.div
-    .key("bare-subagent-pane")
+    .key("app-subagent-pane")
     .class("oa-subagent-pane")
     .attrs({
-      "data-testid": "bare-subagent-pane",
+      "data-testid": "app-subagent-pane",
       "data-status": sub.status,
       "aria-label": `Subagent ${sub.description || sub.title}`
     })
@@ -309,7 +309,7 @@ export const renderSubagentTranscriptPane = (
       model.subagents.length > 1
         ? h.div
             .class("oa-subagent-tabs")
-            .attrs({ "data-testid": "bare-subagent-tabs", role: "tablist" })
+            .attrs({ "data-testid": "app-subagent-tabs", role: "tablist" })
             .children(
               ...model.subagents.map((item) => {
                 const active = item.id === sub.id
@@ -325,10 +325,10 @@ export const renderSubagentTranscriptPane = (
                     "aria-selected": String(active),
                     "data-active": active ? "true" : undefined,
                     "data-status": item.status,
-                    "data-testid": `bare-subagent-tab-${item.id}`,
+                    "data-testid": `app-subagent-tab-${item.id}`,
                     title: item.description || item.title
                   },
-                  onClick: BareMsg.OpenedSubagent({ id: item.id }),
+                  onClick: AppMsg.OpenedSubagent({ id: item.id }),
                   children: [
                     h.span
                       .class("oa-subagent-tab-glyph")
@@ -357,8 +357,8 @@ export const renderSubagentTranscriptPane = (
                   variant: "outline",
                   color: "secondary",
                   disabled: stopping,
-                  attrs: { "data-testid": "bare-subagent-pane-stop" },
-                  onClick: BareMsg.RequestedStopSubagent({ id: sub.id }),
+                  attrs: { "data-testid": "app-subagent-pane-stop" },
+                  onClick: AppMsg.RequestedStopSubagent({ id: sub.id }),
                   children: [
                     Icon(h, { name: "square", size: 10 }),
                     h.span(stopping ? "Stopping…" : "Stop")
@@ -377,9 +377,9 @@ export const renderSubagentTranscriptPane = (
                       : "Expand right pane",
                     title: model.rightPaneExpanded ? "Restore width" : "Expand to 75%",
                     "data-expanded": model.rightPaneExpanded ? "true" : "false",
-                    "data-testid": "bare-right-pane-expand"
+                    "data-testid": "app-right-pane-expand"
                   },
-                  onClick: BareMsg.ToggledRightPaneExpanded(),
+                  onClick: AppMsg.ToggledRightPaneExpanded(),
                   children: Icon(h, {
                     name: model.rightPaneExpanded ? "minimize-2" : "maximize-2",
                     size: 13
@@ -393,9 +393,9 @@ export const renderSubagentTranscriptPane = (
               uniform: true,
               attrs: {
                 "aria-label": "Close subagent pane",
-                "data-testid": "bare-subagent-pane-close"
+                "data-testid": "app-subagent-pane-close"
               },
-              onClick: BareMsg.ClosedSubagentPane(),
+              onClick: AppMsg.ClosedSubagentPane(),
               children: Icon(h, { name: "x", size: 14 })
             })
           )
@@ -412,7 +412,7 @@ export const renderSubagentTranscriptPane = (
           sub.runtime
             ? h.span
                 .class("oa-subagent-meta-chip")
-                .attrs({ "data-testid": "bare-subagent-runtime-chip" })
+                .attrs({ "data-testid": "app-subagent-runtime-chip" })
                 .children(h.span(sub.runtime))
             : null,
           wt.length > 0
@@ -434,7 +434,7 @@ export const renderSubagentTranscriptPane = (
           sub.costUsd !== undefined && sub.costUsd > 0
             ? h.span
                 .class("oa-subagent-meta-text")
-                .attrs({ "data-testid": "bare-subagent-cost" })
+                .attrs({ "data-testid": "app-subagent-cost" })
                 .children(`$${sub.costUsd.toFixed(4)}`)
             : null,
           elapsed.length > 0
@@ -445,12 +445,12 @@ export const renderSubagentTranscriptPane = (
       h.div
         .key(`sub-scroll-${sub.id}`)
         .class("oa-subagent-pane-scroll")
-        .attrs({ "data-testid": "bare-subagent-scroll" })
+        .attrs({ "data-testid": "app-subagent-scroll" })
         .children(
           sub.prompt.trim().length > 0
             ? h.div
                 .class("oa-subagent-prompt-bubble")
-                .attrs({ "data-testid": "bare-subagent-prompt" })
+                .attrs({ "data-testid": "app-subagent-prompt" })
                 .children(sub.prompt)
             : null,
           sub.activity.length > 0
@@ -464,27 +464,27 @@ export const renderSubagentTranscriptPane = (
                   ...(durationMs !== undefined ? { durationMs } : {})
                 },
                 onEmit: {
-                  SelectedSubagent: ({ id }) => BareMsg.OpenedSubagent({ id }),
-                  StopSubagent: ({ id }) => BareMsg.RequestedStopSubagent({ id })
+                  SelectedSubagent: ({ id }) => AppMsg.OpenedSubagent({ id }),
+                  StopSubagent: ({ id }) => AppMsg.RequestedStopSubagent({ id })
                 }
               })
             : null,
           sub.reply.trim().length > 0
             ? h.div
                 .key(`sub-reply-${sub.id}`)
-                .attrs({ "data-testid": "bare-subagent-reply" })
+                .attrs({ "data-testid": "app-subagent-reply" })
                 .children(
                   MarkdownView(h, {
                     content: sub.reply,
-                    className: "oa-bare-reply",
+                    className: "oa-app-reply",
                     streaming: sub.status === "running"
                   })
                 )
             : null,
           sub.errorText.trim().length > 0
             ? h.div
-                .class("oa-bare-error")
-                .attrs({ "data-testid": "bare-subagent-error" })
+                .class("oa-app-error")
+                .attrs({ "data-testid": "app-subagent-error" })
                 .children(sub.errorText)
             : null,
           sub.status === "running"
@@ -497,8 +497,8 @@ export const renderSubagentTranscriptPane = (
         ),
       h.form
         .class("oa-subagent-composer")
-        .attrs({ "data-testid": "bare-subagent-composer" })
-        .on("submit", () => BareMsg.SubmittedSubagentMessage(), { preventDefault: true })
+        .attrs({ "data-testid": "app-subagent-composer" })
+        .on("submit", () => AppMsg.SubmittedSubagentMessage(), { preventDefault: true })
         .children(
           Textarea(h, {
             value: model.subagentDraft,
@@ -512,12 +512,12 @@ export const renderSubagentTranscriptPane = (
             variant: "outline",
             attrs: {
               "aria-label": "Message subagent",
-              "data-testid": "bare-subagent-input"
+              "data-testid": "app-subagent-input"
             },
-            onInput: (value): BareMsg => BareMsg.SubagentDraftChanged({ value }),
-            onKeyDown: (evt): BareMsg | undefined => {
+            onInput: (value): AppMsg => AppMsg.SubagentDraftChanged({ value }),
+            onKeyDown: (evt): AppMsg | undefined => {
               if (evt.key === "Enter" && !evt.shift && !evt.composing) {
-                return BareMsg.SubmittedSubagentMessage()
+                return AppMsg.SubmittedSubagentMessage()
               }
               return undefined
             }
@@ -532,7 +532,7 @@ export const renderSubagentTranscriptPane = (
             disabled: !canSendFollowUp,
             attrs: {
               "aria-label": "Send message to subagent",
-              "data-testid": "bare-subagent-send"
+              "data-testid": "app-subagent-send"
             },
             children: Icon(h, { name: "arrow-up", size: 13 })
           })
@@ -540,7 +540,7 @@ export const renderSubagentTranscriptPane = (
     )
 }
 
-export const formatBackgroundJobElapsed = (job: BareBackgroundJobState, nowMs: number): string => {
+export const formatBackgroundJobElapsed = (job: AppBackgroundJobState, nowMs: number): string => {
   if (job.startedAtMs <= 0) return ""
   const end =
     job.status === "running"
@@ -551,7 +551,7 @@ export const formatBackgroundJobElapsed = (job: BareBackgroundJobState, nowMs: n
   return formatElapsedSeconds(secs)
 }
 
-export const formatBackgroundJobKindLabel = (kind: BareBackgroundJobKind): string => {
+export const formatBackgroundJobKindLabel = (kind: AppBackgroundJobKind): string => {
   switch (kind) {
     case "shell":
       return "Shell"
@@ -564,7 +564,7 @@ export const formatBackgroundJobKindLabel = (kind: BareBackgroundJobKind): strin
   }
 }
 
-export const formatBackgroundJobStatusLabel = (job: BareBackgroundJobState): string => {
+export const formatBackgroundJobStatusLabel = (job: AppBackgroundJobState): string => {
   switch (job.status) {
     case "running":
       return "Running"
@@ -579,7 +579,7 @@ export const formatBackgroundJobStatusLabel = (job: BareBackgroundJobState): str
 
 export const renderBackgroundJobKindIcon = <Msg>(
   h: Html.H<Msg>,
-  kind: BareBackgroundJobKind,
+  kind: AppBackgroundJobKind,
   size = 11
 ) => {
   switch (kind) {
@@ -596,7 +596,7 @@ export const renderBackgroundJobKindIcon = <Msg>(
 
 export const renderBackgroundJobGlyph = <Msg>(
   h: Html.H<Msg>,
-  job: BareBackgroundJobState,
+  job: AppBackgroundJobState,
   size = 13
 ) => {
   if (job.status === "running") {
@@ -611,7 +611,7 @@ export const renderBackgroundJobGlyph = <Msg>(
   return Icon(h, { name: "check-circle", size })
 }
 
-export const renderBackgroundJobsLiveStrip = (h: Html.H<BareMsg>, model: BareModel) => {
+export const renderBackgroundJobsLiveStrip = (h: Html.H<AppMsg>, model: AppModel) => {
   if (model.jobs.length === 0) return null
   const nowMs = model.subagentClockMs > 0 ? model.subagentClockMs : Date.now()
   const runningCount = model.jobs.filter((j) => j.status === "running").length
@@ -630,10 +630,10 @@ export const renderBackgroundJobsLiveStrip = (h: Html.H<BareMsg>, model: BareMod
         : `${model.jobs.length} background ${model.jobs.length === 1 ? "job" : "jobs"} completed`
 
   return h.section
-    .key("bare-jobs-strip")
+    .key("app-jobs-strip")
     .class("oa-subagents-strip oa-jobs-strip")
     .attrs({
-      "data-testid": "bare-jobs-strip",
+      "data-testid": "app-jobs-strip",
       "data-running": runningCount > 0 ? "true" : "false",
       "data-expanded": expanded ? "true" : "false",
       "aria-label": "Background jobs"
@@ -647,9 +647,9 @@ export const renderBackgroundJobsLiveStrip = (h: Html.H<BareMsg>, model: BareMod
           className: "oa-subagents-strip-toggle",
           attrs: {
             "aria-expanded": String(expanded),
-            "data-testid": "bare-jobs-strip-toggle"
+            "data-testid": "app-jobs-strip-toggle"
           },
-          onClick: BareMsg.ToggledJobsStrip(),
+          onClick: AppMsg.ToggledJobsStrip(),
           children: [
             h.span
               .class("oa-subagents-strip-icon")
@@ -672,9 +672,9 @@ export const renderBackgroundJobsLiveStrip = (h: Html.H<BareMsg>, model: BareMod
           size: "xs",
           className: "oa-subagents-strip-inspect",
           attrs: {
-            "data-testid": "bare-jobs-strip-open-pane"
+            "data-testid": "app-jobs-strip-open-pane"
           },
-          onClick: BareMsg.ToggledJobPane(),
+          onClick: AppMsg.ToggledJobPane(),
           children: h.span(
             model.rightPaneMode === "jobs" && model.activeJobId !== null
               ? "Hide output"
@@ -704,7 +704,7 @@ export const renderBackgroundJobsLiveStrip = (h: Html.H<BareMsg>, model: BareMod
                 .key(job.id)
                 .class("oa-subagent-card oa-job-card")
                 .attrs({
-                  "data-testid": `bare-job-card-${job.id}`,
+                  "data-testid": `app-job-card-${job.id}`,
                   "data-status": job.status,
                   "data-job-kind": job.kind,
                   "data-selected": isSelected ? "true" : undefined
@@ -716,9 +716,9 @@ export const renderBackgroundJobsLiveStrip = (h: Html.H<BareMsg>, model: BareMod
                     size: "sm",
                     className: "oa-subagent-card-main",
                     attrs: {
-                      "data-testid": `bare-job-open-${job.id}`
+                      "data-testid": `app-job-open-${job.id}`
                     },
-                    onClick: BareMsg.OpenedJob({ id: job.id }),
+                    onClick: AppMsg.OpenedJob({ id: job.id }),
                     children: [
                       h.span
                         .class("oa-subagent-card-glyph")
@@ -778,9 +778,9 @@ export const renderBackgroundJobsLiveStrip = (h: Html.H<BareMsg>, model: BareMod
                         attrs: {
                           title: "Stop background job",
                           "aria-label": `Stop ${displayTitle}`,
-                          "data-testid": `bare-job-stop-${job.id}`
+                          "data-testid": `app-job-stop-${job.id}`
                         },
-                        onClick: BareMsg.RequestedStopJob({ id: job.id }),
+                        onClick: AppMsg.RequestedStopJob({ id: job.id }),
                         children: Icon(h, { name: "square", size: 10 })
                       })
                     : null
@@ -792,9 +792,9 @@ export const renderBackgroundJobsLiveStrip = (h: Html.H<BareMsg>, model: BareMod
 }
 
 export const renderBackgroundJobPane = (
-  h: Html.H<BareMsg>,
-  model: BareModel,
-  job: BareBackgroundJobState,
+  h: Html.H<AppMsg>,
+  model: AppModel,
+  job: AppBackgroundJobState,
   showExpandAction: boolean
 ) => {
   const nowMs = model.subagentClockMs > 0 ? model.subagentClockMs : Date.now()
@@ -812,10 +812,10 @@ export const renderBackgroundJobPane = (
         : ""
 
   return h.div
-    .key("bare-job-pane")
+    .key("app-job-pane")
     .class("oa-subagent-pane oa-job-pane")
     .attrs({
-      "data-testid": "bare-job-pane",
+      "data-testid": "app-job-pane",
       "data-status": job.status,
       "data-job-kind": job.kind,
       "aria-label": `Background job ${displayTitle}`
@@ -824,7 +824,7 @@ export const renderBackgroundJobPane = (
       model.jobs.length > 1
         ? h.div
             .class("oa-subagent-tabs")
-            .attrs({ "data-testid": "bare-job-tabs", role: "tablist" })
+            .attrs({ "data-testid": "app-job-tabs", role: "tablist" })
             .children(
               ...model.jobs.map((item) => {
                 const active = item.id === job.id
@@ -841,10 +841,10 @@ export const renderBackgroundJobPane = (
                     "aria-selected": String(active),
                     "data-active": active ? "true" : undefined,
                     "data-status": item.status,
-                    "data-testid": `bare-job-tab-${item.id}`,
+                    "data-testid": `app-job-tab-${item.id}`,
                     title: item.command || tabLabel
                   },
-                  onClick: BareMsg.OpenedJob({ id: item.id }),
+                  onClick: AppMsg.OpenedJob({ id: item.id }),
                   children: [
                     h.span
                       .class("oa-subagent-tab-glyph")
@@ -876,9 +876,9 @@ export const renderBackgroundJobPane = (
               attrs: {
                 "aria-label": "Refresh job output",
                 title: "Refresh live output",
-                "data-testid": "bare-job-pane-refresh"
+                "data-testid": "app-job-pane-refresh"
               },
-              onClick: BareMsg.RefreshedJobDetail({ id: job.id }),
+              onClick: AppMsg.RefreshedJobDetail({ id: job.id }),
               children: Icon(h, {
                 name: "refresh",
                 size: 12,
@@ -891,8 +891,8 @@ export const renderBackgroundJobPane = (
                   variant: "outline",
                   color: "secondary",
                   disabled: stopping,
-                  attrs: { "data-testid": "bare-job-pane-stop" },
-                  onClick: BareMsg.RequestedStopJob({ id: job.id }),
+                  attrs: { "data-testid": "app-job-pane-stop" },
+                  onClick: AppMsg.RequestedStopJob({ id: job.id }),
                   children: [
                     Icon(h, { name: "square", size: 10 }),
                     h.span(stopping ? "Stopping…" : "Stop")
@@ -911,9 +911,9 @@ export const renderBackgroundJobPane = (
                       : "Expand right pane",
                     title: model.rightPaneExpanded ? "Restore width" : "Expand to 75%",
                     "data-expanded": model.rightPaneExpanded ? "true" : "false",
-                    "data-testid": "bare-right-pane-expand"
+                    "data-testid": "app-right-pane-expand"
                   },
-                  onClick: BareMsg.ToggledRightPaneExpanded(),
+                  onClick: AppMsg.ToggledRightPaneExpanded(),
                   children: Icon(h, {
                     name: model.rightPaneExpanded ? "minimize-2" : "maximize-2",
                     size: 13
@@ -927,9 +927,9 @@ export const renderBackgroundJobPane = (
               uniform: true,
               attrs: {
                 "aria-label": "Close background jobs pane",
-                "data-testid": "bare-job-pane-close"
+                "data-testid": "app-job-pane-close"
               },
-              onClick: BareMsg.ClosedJobPane(),
+              onClick: AppMsg.ClosedJobPane(),
               children: Icon(h, { name: "x", size: 14 })
             })
           )
@@ -964,7 +964,7 @@ export const renderBackgroundJobPane = (
         job.command.trim().length > 0
           ? h.div
               .class("oa-job-command-block")
-              .attrs({ "data-testid": "bare-job-command" })
+              .attrs({ "data-testid": "app-job-command" })
               .children(
                 h.span.class("oa-job-command-prompt").children("$"),
                 h.code.class("oa-job-command-code").children(job.command)
@@ -982,7 +982,7 @@ export const renderBackgroundJobPane = (
         job.outputTruncated
           ? h.div
               .class("oa-job-truncated-note")
-              .attrs({ "data-testid": "bare-job-truncated" })
+              .attrs({ "data-testid": "app-job-truncated" })
               .children(
                 `Showing latest tail (${formatLocalBytes(job.outputBytes)} total)`
               )
@@ -990,16 +990,16 @@ export const renderBackgroundJobPane = (
         h.div
           .key(`job-scroll-${job.id}`)
           .class("oa-job-output-scroll")
-          .attrs({ "data-testid": "bare-job-scroll" })
+          .attrs({ "data-testid": "app-job-scroll" })
           .children(
             outputBody.length > 0
               ? h.pre
                   .class("oa-job-output-pre")
-                  .attrs({ "data-testid": "bare-job-output" })
+                  .attrs({ "data-testid": "app-job-output" })
                   .children(outputBody)
               : h.div
                   .class("oa-job-output-empty")
-                  .attrs({ "data-testid": "bare-job-output-empty" })
+                  .attrs({ "data-testid": "app-job-output-empty" })
                   .children(
                     refreshing && !job.detailLoaded
                       ? "Loading output…"
@@ -1033,12 +1033,12 @@ export const renderBackgroundJobPane = (
 }
 
 export const renderRightSplitPane = (
-  h: Html.H<BareMsg>,
-  model: BareModel,
+  h: Html.H<AppMsg>,
+  model: AppModel,
   opts: {
     readonly effectiveMode: "subagent" | "jobs"
-    readonly activeSubagent: BareSubagentState | null
-    readonly activeJob: BareBackgroundJobState | null
+    readonly activeSubagent: AppSubagentState | null
+    readonly activeJob: AppBackgroundJobState | null
   }
 ) => {
   const { activeJob, activeSubagent, effectiveMode } = opts
@@ -1053,7 +1053,7 @@ export const renderRightSplitPane = (
   const showModeStrip = availableModesCount >= 2
 
   const expandButton = Button(h, {
-    key: "bare-right-pane-expand",
+    key: "app-right-pane-expand",
     size: "xs",
     variant: "ghost",
     color: "secondary",
@@ -1063,9 +1063,9 @@ export const renderRightSplitPane = (
       "aria-label": model.rightPaneExpanded ? "Restore right pane width" : "Expand right pane",
       title: model.rightPaneExpanded ? "Restore width" : "Expand to 75%",
       "data-expanded": model.rightPaneExpanded ? "true" : "false",
-      "data-testid": "bare-right-pane-expand"
+      "data-testid": "app-right-pane-expand"
     },
-    onClick: BareMsg.ToggledRightPaneExpanded(),
+    onClick: AppMsg.ToggledRightPaneExpanded(),
     children: Icon(h, {
       name: model.rightPaneExpanded ? "minimize-2" : "maximize-2",
       size: 12
@@ -1073,11 +1073,11 @@ export const renderRightSplitPane = (
   })
 
   return h.aside
-    .key("bare-right-pane")
+    .key("app-right-pane")
     .class("oa-right-pane")
     .style(paneStyle)
     .attrs({
-      "data-testid": "bare-right-pane",
+      "data-testid": "app-right-pane",
       "data-pane-mode": effectiveMode,
       "data-expanded": model.rightPaneExpanded ? "true" : "false",
       "data-width-px": String(clampedWidthPx),
@@ -1085,7 +1085,7 @@ export const renderRightSplitPane = (
     })
     .children(
       h.div
-        .key("bare-right-pane-splitter")
+        .key("app-right-pane-splitter")
         .class("oa-right-pane-splitter")
         .attrs({
           role: "separator",
@@ -1095,19 +1095,19 @@ export const renderRightSplitPane = (
           "aria-valuenow": String(clampedWidthPx),
           tabindex: "0",
           "data-width-px": String(clampedWidthPx),
-          "data-testid": "bare-right-pane-splitter"
+          "data-testid": "app-right-pane-splitter"
         })
         .onMount(
           AttachRightPaneResize({}).pipe(
-            Mount.map(({ commit, widthPx }) => BareMsg.RightPaneResized({ widthPx, commit }))
+            Mount.map(({ commit, widthPx }) => AppMsg.RightPaneResized({ widthPx, commit }))
           )
         ),
       showModeStrip
         ? h.div
-            .key("bare-right-pane-mode-strip")
+            .key("app-right-pane-mode-strip")
             .class("oa-right-pane-mode-strip")
             .attrs({
-              "data-testid": "bare-right-pane-mode-strip",
+              "data-testid": "app-right-pane-mode-strip",
               role: "tablist",
               "aria-label": "Right pane mode"
             })
@@ -1125,9 +1125,9 @@ export const renderRightSplitPane = (
                         role: "tab",
                         "aria-selected": String(effectiveMode === "jobs"),
                         "data-active": effectiveMode === "jobs" ? "true" : undefined,
-                        "data-testid": "bare-right-pane-tab-jobs"
+                        "data-testid": "app-right-pane-tab-jobs"
                       },
-                      onClick: BareMsg.SwitchedRightPaneMode({ mode: "jobs" }),
+                      onClick: AppMsg.SwitchedRightPaneMode({ mode: "jobs" }),
                       children: [
                         Icon(h, { name: "terminal", size: 11 }),
                         h.span(`Jobs (${model.jobs.length})`)
@@ -1146,9 +1146,9 @@ export const renderRightSplitPane = (
                         role: "tab",
                         "aria-selected": String(effectiveMode === "subagent"),
                         "data-active": effectiveMode === "subagent" ? "true" : undefined,
-                        "data-testid": "bare-right-pane-tab-subagent"
+                        "data-testid": "app-right-pane-tab-subagent"
                       },
-                      onClick: BareMsg.SwitchedRightPaneMode({ mode: "subagent" }),
+                      onClick: AppMsg.SwitchedRightPaneMode({ mode: "subagent" }),
                       children: [
                         Icon(h, { name: "bot", size: 11 }),
                         h.span(`Subagents (${model.subagents.length})`)

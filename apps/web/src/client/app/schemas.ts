@@ -10,30 +10,30 @@ import { STARTER_MAX_CLAIMS } from "@openagentsinc/shared/credits.ts"
 import { isUiColorThemeId } from "@openagentsinc/ui/tokens"
 import { UiColorThemeId } from "@openagentsinc/ui/contracts"
 import {
-  BareTeamsProjectsState,
-  BareWorkspaceView
-} from "../components/BareTeamsProjects.ts"
-import { BareEnvironmentsState } from "../components/BareEnvironments.ts"
-import { BareVoiceState } from "../components/BareVoiceScreen.ts"
+  AppTeamsProjectsState,
+  AppWorkspaceView
+} from "../components/AppTeamsProjects.ts"
+import { AppEnvironmentsState } from "../components/AppEnvironments.ts"
+import { AppVoiceState } from "../components/AppVoiceScreen.ts"
 
 export const asString = (v: unknown, fallback = ""): string => (typeof v === "string" ? v : fallback)
 export const asNumber = (v: unknown, fallback = 0): number =>
   typeof v === "number" && Number.isFinite(v) ? v : fallback
 export const asBool = (v: unknown, fallback = false): boolean => (typeof v === "boolean" ? v : fallback)
 
-export const BareAuthState = Schema.Literals(["checking", "signed_out", "signed_in", "local_only"])
-export type BareAuthState = typeof BareAuthState.Type
+export const AppAuthState = Schema.Literals(["checking", "signed_out", "signed_in", "local_only"])
+export type AppAuthState = typeof AppAuthState.Type
 
-export const isBareInteractiveAuth = (state: BareAuthState): boolean =>
+export const isAppInteractiveAuth = (state: AppAuthState): boolean =>
   state === "signed_in" || state === "local_only"
 
-export const BareOAuthProvider = Schema.Literals(["GoogleOAuth", "AppleOAuth"])
-export type BareOAuthProvider = typeof BareOAuthProvider.Type
+export const AppOAuthProvider = Schema.Literals(["GoogleOAuth", "AppleOAuth"])
+export type AppOAuthProvider = typeof AppOAuthProvider.Type
 
-export const BareSubagentStatus = Schema.Literals(["running", "completed", "failed", "stopped"])
-export type BareSubagentStatus = typeof BareSubagentStatus.Type
+export const AppSubagentStatus = Schema.Literals(["running", "completed", "failed", "stopped"])
+export type AppSubagentStatus = typeof AppSubagentStatus.Type
 
-export const BareSubagentState = Schema.Struct({
+export const AppSubagentState = Schema.Struct({
   id: Schema.String,
   parentSessionId: Schema.String,
   agent: Schema.String,
@@ -41,7 +41,7 @@ export const BareSubagentState = Schema.Struct({
   description: Schema.String,
   prompt: Schema.String,
   directory: Schema.String,
-  status: BareSubagentStatus,
+  status: AppSubagentStatus,
   startedAtMs: Schema.Number,
   endedAtMs: Schema.NullOr(Schema.Number),
   toolCount: Schema.Number,
@@ -55,9 +55,9 @@ export const BareSubagentState = Schema.Struct({
   worktreePath: Schema.optional(Schema.String),
   activity: Schema.Array(ActivityItem)
 })
-export type BareSubagentState = typeof BareSubagentState.Type
+export type AppSubagentState = typeof AppSubagentState.Type
 
-export const BareSubagentSnapshot = Schema.Struct({
+export const AppSubagentSnapshot = Schema.Struct({
   id: Schema.String,
   parentSessionId: Schema.String,
   agent: Schema.String,
@@ -65,7 +65,7 @@ export const BareSubagentSnapshot = Schema.Struct({
   description: Schema.String,
   prompt: Schema.String,
   directory: Schema.String,
-  status: BareSubagentStatus,
+  status: AppSubagentStatus,
   startedAtMs: Schema.Number,
   endedAtMs: Schema.NullOr(Schema.Number),
   toolCount: Schema.Number,
@@ -78,9 +78,9 @@ export const BareSubagentSnapshot = Schema.Struct({
   turns: Schema.optional(Schema.Number),
   worktreePath: Schema.optional(Schema.String)
 })
-export type BareSubagentSnapshot = typeof BareSubagentSnapshot.Type
+export type AppSubagentSnapshot = typeof AppSubagentSnapshot.Type
 
-export const BareSubagentActivityDelta = Schema.Union([
+export const AppSubagentActivityDelta = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("thought"), text: Schema.String }),
   Schema.Struct({
     kind: Schema.Literal("ask"),
@@ -106,20 +106,20 @@ export const BareSubagentActivityDelta = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("moved"), directory: Schema.String }),
   Schema.Struct({
     kind: Schema.Literal("status"),
-    status: BareSubagentStatus,
+    status: AppSubagentStatus,
     errorText: Schema.optional(Schema.String)
   })
 ])
-export type BareSubagentActivityDelta = typeof BareSubagentActivityDelta.Type
+export type AppSubagentActivityDelta = typeof AppSubagentActivityDelta.Type
 
-export const parseBareSubagentStatus = (raw: unknown): BareSubagentStatus => {
+export const parseAppSubagentStatus = (raw: unknown): AppSubagentStatus => {
   if (raw === "completed" || raw === "failed" || raw === "stopped") return raw
   if (raw === "error") return "failed"
   if (raw === "cancelled" || raw === "interrupted") return "stopped"
   return "running"
 }
 
-export const parseBareActivityItem = (raw: unknown, fallbackId: string): ActivityItem | null => {
+export const parseAppActivityItem = (raw: unknown, fallbackId: string): ActivityItem | null => {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
   const r = raw as Record<string, unknown>
   const kind = r["kind"]
@@ -160,7 +160,7 @@ export const parseBareActivityItem = (raw: unknown, fallbackId: string): Activit
   }
 }
 
-export const parseBareSubagentSnapshot = (raw: unknown): BareSubagentSnapshot | null => {
+export const parseAppSubagentSnapshot = (raw: unknown): AppSubagentSnapshot | null => {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
   const r = raw as Record<string, unknown>
   const id = asString(r["id"]).trim()
@@ -178,7 +178,7 @@ export const parseBareSubagentSnapshot = (raw: unknown): BareSubagentSnapshot | 
     description,
     prompt: asString(r["prompt"]),
     directory: asString(r["directory"]),
-    status: parseBareSubagentStatus(r["status"]),
+    status: parseAppSubagentStatus(r["status"]),
     startedAtMs: asNumber(r["startedAtMs"], 0),
     endedAtMs,
     toolCount: Math.max(0, Math.trunc(asNumber(r["toolCount"], 0))),
@@ -201,31 +201,31 @@ export const parseBareSubagentSnapshot = (raw: unknown): BareSubagentSnapshot | 
   }
 }
 
-export const parseBareSubagentDetail = (raw: unknown): BareSubagentState | null => {
-  const snap = parseBareSubagentSnapshot(raw)
+export const parseAppSubagentDetail = (raw: unknown): AppSubagentState | null => {
+  const snap = parseAppSubagentSnapshot(raw)
   if (!snap) return null
   const r = raw as Record<string, unknown>
   const rawActivity = Array.isArray(r["activity"]) ? r["activity"] : []
   const activity: Array<ActivityItem> = []
   for (let i = 0; i < rawActivity.length; i += 1) {
-    const parsed = parseBareActivityItem(rawActivity[i], `${snap.id}-act-${i + 1}`)
+    const parsed = parseAppActivityItem(rawActivity[i], `${snap.id}-act-${i + 1}`)
     if (parsed) activity.push(parsed)
   }
   return { ...snap, activity }
 }
 
-export const BareBackgroundJobKind = Schema.Literals(["shell", "image", "video", "codemode"])
-export type BareBackgroundJobKind = typeof BareBackgroundJobKind.Type
+export const AppBackgroundJobKind = Schema.Literals(["shell", "image", "video", "codemode"])
+export type AppBackgroundJobKind = typeof AppBackgroundJobKind.Type
 
-export const BareBackgroundJobStatus = Schema.Literals(["running", "completed", "failed", "stopped"])
-export type BareBackgroundJobStatus = typeof BareBackgroundJobStatus.Type
+export const AppBackgroundJobStatus = Schema.Literals(["running", "completed", "failed", "stopped"])
+export type AppBackgroundJobStatus = typeof AppBackgroundJobStatus.Type
 
-export const BareBackgroundJobSnapshot = Schema.Struct({
+export const AppBackgroundJobSnapshot = Schema.Struct({
   id: Schema.String,
   sessionId: Schema.String,
   conversationId: Schema.String,
-  kind: BareBackgroundJobKind,
-  status: BareBackgroundJobStatus,
+  kind: AppBackgroundJobKind,
+  status: AppBackgroundJobStatus,
   title: Schema.String,
   command: Schema.String,
   shellId: Schema.String,
@@ -240,14 +240,14 @@ export const BareBackgroundJobSnapshot = Schema.Struct({
   endedAtMs: Schema.NullOr(Schema.Number),
   outputPreview: Schema.String
 })
-export type BareBackgroundJobSnapshot = typeof BareBackgroundJobSnapshot.Type
+export type AppBackgroundJobSnapshot = typeof AppBackgroundJobSnapshot.Type
 
-export const BareBackgroundJobState = Schema.Struct({
+export const AppBackgroundJobState = Schema.Struct({
   id: Schema.String,
   sessionId: Schema.String,
   conversationId: Schema.String,
-  kind: BareBackgroundJobKind,
-  status: BareBackgroundJobStatus,
+  kind: AppBackgroundJobKind,
+  status: AppBackgroundJobStatus,
   title: Schema.String,
   command: Schema.String,
   shellId: Schema.String,
@@ -266,26 +266,26 @@ export const BareBackgroundJobState = Schema.Struct({
   outputTruncated: Schema.Boolean,
   detailLoaded: Schema.Boolean
 })
-export type BareBackgroundJobState = typeof BareBackgroundJobState.Type
+export type AppBackgroundJobState = typeof AppBackgroundJobState.Type
 
-export const parseBareBackgroundJobKind = (raw: unknown): BareBackgroundJobKind => {
+export const parseAppBackgroundJobKind = (raw: unknown): AppBackgroundJobKind => {
   if (raw === "image" || raw === "video" || raw === "codemode") return raw
   return "shell"
 }
 
-export const parseBareBackgroundJobStatus = (raw: unknown): BareBackgroundJobStatus => {
+export const parseAppBackgroundJobStatus = (raw: unknown): AppBackgroundJobStatus => {
   if (raw === "completed" || raw === "failed" || raw === "stopped") return raw
   if (raw === "error") return "failed"
   if (raw === "cancelled" || raw === "interrupted" || raw === "killed") return "stopped"
   return "running"
 }
 
-export const parseBareBackgroundJobSnapshot = (raw: unknown): BareBackgroundJobSnapshot | null => {
+export const parseAppBackgroundJobSnapshot = (raw: unknown): AppBackgroundJobSnapshot | null => {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
   const r = raw as Record<string, unknown>
   const id = asString(r["id"]).trim()
   if (id.length === 0) return null
-  const kind = parseBareBackgroundJobKind(r["kind"])
+  const kind = parseAppBackgroundJobKind(r["kind"])
   const pidRaw = r["pid"]
   const pid = typeof pidRaw === "number" && Number.isFinite(pidRaw) ? Math.trunc(pidRaw) : null
   const exitRaw = r["exitCode"]
@@ -312,7 +312,7 @@ export const parseBareBackgroundJobSnapshot = (raw: unknown): BareBackgroundJobS
     sessionId: asString(r["sessionId"]).trim(),
     conversationId: asString(r["conversationId"]).trim(),
     kind,
-    status: parseBareBackgroundJobStatus(r["status"]),
+    status: parseAppBackgroundJobStatus(r["status"]),
     title,
     command,
     shellId: asString(r["shellId"]).trim(),
@@ -329,8 +329,8 @@ export const parseBareBackgroundJobSnapshot = (raw: unknown): BareBackgroundJobS
   }
 }
 
-export const parseBareBackgroundJobDetail = (raw: unknown): BareBackgroundJobState | null => {
-  const snap = parseBareBackgroundJobSnapshot(raw)
+export const parseAppBackgroundJobDetail = (raw: unknown): AppBackgroundJobState | null => {
+  const snap = parseAppBackgroundJobSnapshot(raw)
   if (!snap) return null
   const r = raw as Record<string, unknown>
   return {
@@ -342,7 +342,7 @@ export const parseBareBackgroundJobDetail = (raw: unknown): BareBackgroundJobSta
   }
 }
 
-export const BareAutonomousWakeup = Schema.Struct({
+export const AppAutonomousWakeup = Schema.Struct({
   id: Schema.String,
   text: Schema.String,
   activity: Schema.Array(ActivityItem),
@@ -352,9 +352,9 @@ export const BareAutonomousWakeup = Schema.Struct({
   createdMs: Schema.Number,
   durationMs: Schema.NullOr(Schema.Number)
 })
-export type BareAutonomousWakeup = typeof BareAutonomousWakeup.Type
+export type AppAutonomousWakeup = typeof AppAutonomousWakeup.Type
 
-export const parseBareAutonomousWakeup = (raw: unknown): BareAutonomousWakeup | null => {
+export const parseAppAutonomousWakeup = (raw: unknown): AppAutonomousWakeup | null => {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
   const r = raw as Record<string, unknown>
   const id = asString(r["id"]).trim()
@@ -362,7 +362,7 @@ export const parseBareAutonomousWakeup = (raw: unknown): BareAutonomousWakeup | 
   const rawActivity = Array.isArray(r["activity"]) ? r["activity"] : []
   const activity: Array<ActivityItem> = []
   for (let i = 0; i < rawActivity.length; i += 1) {
-    const parsed = parseBareActivityItem(rawActivity[i], `wakeup-${id}-act-${i + 1}`)
+    const parsed = parseAppActivityItem(rawActivity[i], `wakeup-${id}-act-${i + 1}`)
     if (parsed) activity.push(parsed)
   }
   const durRaw = r["durationMs"]
@@ -382,7 +382,7 @@ export const parseBareAutonomousWakeup = (raw: unknown): BareAutonomousWakeup | 
   }
 }
 
-export const parseBareSubagentDelta = (raw: unknown): BareSubagentActivityDelta | null => {
+export const parseAppSubagentDelta = (raw: unknown): AppSubagentActivityDelta | null => {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
   const r = raw as Record<string, unknown>
   switch (r["kind"]) {
@@ -419,7 +419,7 @@ export const parseBareSubagentDelta = (raw: unknown): BareSubagentActivityDelta 
       const err = asString(r["errorText"])
       return {
         kind: "status",
-        status: parseBareSubagentStatus(r["status"]),
+        status: parseAppSubagentStatus(r["status"]),
         ...(err.length > 0 ? { errorText: err } : {})
       }
     }
@@ -428,7 +428,7 @@ export const parseBareSubagentDelta = (raw: unknown): BareSubagentActivityDelta 
   }
 }
 
-export const BareTurnStats = Schema.Struct({
+export const AppTurnStats = Schema.Struct({
   model: Schema.String,
   ttftMs: Schema.Number,
   decodeMs: Schema.Number,
@@ -440,9 +440,9 @@ export const BareTurnStats = Schema.Struct({
   dsparkActive: Schema.optional(Schema.Boolean),
   avgAccept: Schema.optional(Schema.Number)
 })
-export type BareTurnStats = typeof BareTurnStats.Type
+export type AppTurnStats = typeof AppTurnStats.Type
 
-export const parseBareTurnStats = (raw: unknown): BareTurnStats | undefined => {
+export const parseAppTurnStats = (raw: unknown): AppTurnStats | undefined => {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined
   const obj = raw as Record<string, unknown>
   const ttftMs = Math.max(0, Math.round(asNumber(obj["ttftMs"], 0)))
@@ -474,10 +474,10 @@ export const parseBareTurnStats = (raw: unknown): BareTurnStats | undefined => {
   }
 }
 
-export const BareWorkerEvent = Schema.Union([
+export const AppWorkerEvent = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("auth"),
-    state: BareAuthState,
+    state: AppAuthState,
     accountId: Schema.String,
     email: Schema.String,
     label: Schema.String
@@ -522,7 +522,7 @@ export const BareWorkerEvent = Schema.Union([
     kind: Schema.Literal("ended"),
     ending: Schema.String,
     text: Schema.String,
-    stats: Schema.optional(BareTurnStats),
+    stats: Schema.optional(AppTurnStats),
     conversationId: Schema.optional(Schema.String)
   }),
   Schema.Struct({
@@ -542,38 +542,38 @@ export const BareWorkerEvent = Schema.Union([
     description: Schema.String,
     prompt: Schema.String,
     directory: Schema.String,
-    status: BareSubagentStatus,
+    status: AppSubagentStatus,
     output: Schema.String,
     conversationId: Schema.optional(Schema.String)
   }),
   Schema.Struct({
     kind: Schema.Literal("subagent_update"),
-    subagent: BareSubagentSnapshot
+    subagent: AppSubagentSnapshot
   }),
   Schema.Struct({
     kind: Schema.Literal("subagent_activity"),
     subagentId: Schema.String,
-    delta: BareSubagentActivityDelta
+    delta: AppSubagentActivityDelta
   }),
   Schema.Struct({
     kind: Schema.Literal("subagents_sync"),
     parentSessionId: Schema.String,
-    subagents: Schema.Array(BareSubagentState)
+    subagents: Schema.Array(AppSubagentState)
   }),
   Schema.Struct({
     kind: Schema.Literal("job_update"),
-    job: BareBackgroundJobSnapshot
+    job: AppBackgroundJobSnapshot
   }),
   Schema.Struct({
     kind: Schema.Literal("jobs_sync"),
     parentSessionId: Schema.String,
-    jobs: Schema.Array(BareBackgroundJobSnapshot)
+    jobs: Schema.Array(AppBackgroundJobSnapshot)
   }),
   Schema.Struct({
     kind: Schema.Literal("session_wakeups_sync"),
     conversationId: Schema.String,
     sessionId: Schema.String,
-    wakeups: Schema.Array(BareAutonomousWakeup),
+    wakeups: Schema.Array(AppAutonomousWakeup),
     notify: Schema.Boolean
   }),
   Schema.Struct({
@@ -598,9 +598,9 @@ export const BareWorkerEvent = Schema.Union([
     autoClaim: Schema.Boolean
   })
 ])
-export type BareWorkerEvent = typeof BareWorkerEvent.Type
+export type AppWorkerEvent = typeof AppWorkerEvent.Type
 
-export const parseBareWorkerEvent = (raw: unknown): BareWorkerEvent | null => {
+export const parseAppWorkerEvent = (raw: unknown): AppWorkerEvent | null => {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
   const obj = raw as Record<string, unknown>
   const convId = asString(obj["conversationId"]).trim()
@@ -608,7 +608,7 @@ export const parseBareWorkerEvent = (raw: unknown): BareWorkerEvent | null => {
   switch (obj["kind"]) {
     case "auth": {
       const rawState = asString(obj["state"], "signed_out")
-      const state: BareAuthState =
+      const state: AppAuthState =
         rawState === "signed_in" || rawState === "checking" || rawState === "local_only"
           ? rawState
           : "signed_out"
@@ -650,7 +650,7 @@ export const parseBareWorkerEvent = (raw: unknown): BareWorkerEvent | null => {
     case "reply":
       return { kind: "reply", text: asString(obj["text"]), ...convField }
     case "ended": {
-      const stats = parseBareTurnStats(obj["stats"])
+      const stats = parseAppTurnStats(obj["stats"])
       return {
         kind: "ended",
         ending: asString(obj["ending"], "finished"),
@@ -678,26 +678,26 @@ export const parseBareWorkerEvent = (raw: unknown): BareWorkerEvent | null => {
         description: asString(obj["description"], "Subagent"),
         prompt: asString(obj["prompt"]),
         directory: asString(obj["directory"]),
-        status: parseBareSubagentStatus(obj["status"]),
+        status: parseAppSubagentStatus(obj["status"]),
         output: asString(obj["output"]),
         ...convField
       }
     case "subagent_update": {
-      const subagent = parseBareSubagentSnapshot(obj["subagent"])
+      const subagent = parseAppSubagentSnapshot(obj["subagent"])
       if (!subagent) return null
       return { kind: "subagent_update", subagent }
     }
     case "subagent_activity": {
       const subagentId = asString(obj["subagentId"]).trim()
-      const delta = parseBareSubagentDelta(obj["delta"])
+      const delta = parseAppSubagentDelta(obj["delta"])
       if (subagentId.length === 0 || !delta) return null
       return { kind: "subagent_activity", subagentId, delta }
     }
     case "subagents_sync": {
       const rawList = Array.isArray(obj["subagents"]) ? obj["subagents"] : []
-      const subagents: Array<BareSubagentState> = []
+      const subagents: Array<AppSubagentState> = []
       for (const item of rawList) {
-        const parsed = parseBareSubagentDetail(item)
+        const parsed = parseAppSubagentDetail(item)
         if (parsed) subagents.push(parsed)
       }
       return {
@@ -707,15 +707,15 @@ export const parseBareWorkerEvent = (raw: unknown): BareWorkerEvent | null => {
       }
     }
     case "job_update": {
-      const job = parseBareBackgroundJobSnapshot(obj["job"])
+      const job = parseAppBackgroundJobSnapshot(obj["job"])
       if (!job) return null
       return { kind: "job_update", job }
     }
     case "jobs_sync": {
       const rawList = Array.isArray(obj["jobs"]) ? obj["jobs"] : []
-      const jobs: Array<BareBackgroundJobSnapshot> = []
+      const jobs: Array<AppBackgroundJobSnapshot> = []
       for (const item of rawList) {
-        const parsed = parseBareBackgroundJobSnapshot(item)
+        const parsed = parseAppBackgroundJobSnapshot(item)
         if (parsed) jobs.push(parsed)
       }
       return {
@@ -726,9 +726,9 @@ export const parseBareWorkerEvent = (raw: unknown): BareWorkerEvent | null => {
     }
     case "session_wakeups_sync": {
       const rawList = Array.isArray(obj["wakeups"]) ? obj["wakeups"] : []
-      const wakeups: Array<BareAutonomousWakeup> = []
+      const wakeups: Array<AppAutonomousWakeup> = []
       for (const item of rawList) {
-        const parsed = parseBareAutonomousWakeup(item)
+        const parsed = parseAppAutonomousWakeup(item)
         if (parsed) wakeups.push(parsed)
       }
       return {
@@ -813,7 +813,7 @@ export const parseBareWorkerEvent = (raw: unknown): BareWorkerEvent | null => {
   }
 }
 
-export const BareMessage = Schema.Struct({
+export const AppMessage = Schema.Struct({
   id: Schema.String,
   role: Schema.Literals(["user", "assistant"]),
   text: Schema.String,
@@ -825,13 +825,13 @@ export const BareMessage = Schema.Struct({
   firstTokenAtMs: Schema.optional(Schema.Number),
   durationMs: Schema.NullOr(Schema.Number),
   model: Schema.optional(Schema.String),
-  stats: Schema.optional(BareTurnStats),
+  stats: Schema.optional(AppTurnStats),
   streaming: Schema.Boolean,
   fadeActive: Schema.Boolean
 })
-export type BareMessage = typeof BareMessage.Type
+export type AppMessage = typeof AppMessage.Type
 
-export const BareAuthRpcAck = Schema.Struct({
+export const AppAuthRpcAck = Schema.Struct({
   ok: Schema.Boolean,
   cancelled: Schema.optional(Schema.Boolean),
   message: Schema.optional(Schema.String),
@@ -839,47 +839,47 @@ export const BareAuthRpcAck = Schema.Struct({
   email: Schema.optional(Schema.String),
   label: Schema.optional(Schema.String)
 })
-export type BareAuthRpcAck = typeof BareAuthRpcAck.Type
+export type AppAuthRpcAck = typeof AppAuthRpcAck.Type
 
-export const BareConversationItem = Schema.Struct({
+export const AppConversationItem = Schema.Struct({
   id: Schema.String,
   title: Schema.String,
   workspace: Schema.String,
   sourceDevice: Schema.String,
   updatedMs: Schema.Number
 })
-export type BareConversationItem = typeof BareConversationItem.Type
+export type AppConversationItem = typeof AppConversationItem.Type
 
-export const BareConvexHydrateResult = Schema.Struct({
+export const AppConvexHydrateResult = Schema.Struct({
   accountId: Schema.String,
   conversationId: Schema.String,
   lastEventSeq: Schema.optional(Schema.Number),
-  conversations: Schema.optional(Schema.Array(BareConversationItem)),
-  messages: Schema.Array(BareMessage)
+  conversations: Schema.optional(Schema.Array(AppConversationItem)),
+  messages: Schema.Array(AppMessage)
 })
-export type BareConvexHydrateResult = typeof BareConvexHydrateResult.Type
+export type AppConvexHydrateResult = typeof AppConvexHydrateResult.Type
 
-export const BareConversationLoadResult = Schema.Struct({
+export const AppConversationLoadResult = Schema.Struct({
   accountId: Schema.String,
   conversationId: Schema.String,
   gen: Schema.Number,
   ok: Schema.Boolean,
   lastEventSeq: Schema.optional(Schema.Number),
-  messages: Schema.Array(BareMessage)
+  messages: Schema.Array(AppMessage)
 })
-export type BareConversationLoadResult = typeof BareConversationLoadResult.Type
+export type AppConversationLoadResult = typeof AppConversationLoadResult.Type
 
-export const BareConversationSyncPayload = Schema.Struct({
+export const AppConversationSyncPayload = Schema.Struct({
   accountId: Schema.String,
   conversationId: Schema.String,
   lastEventSeq: Schema.Number,
   updatedMs: Schema.Number,
-  messages: Schema.Array(BareMessage),
+  messages: Schema.Array(AppMessage),
   remoteStreaming: Schema.Boolean
 })
-export type BareConversationSyncPayload = typeof BareConversationSyncPayload.Type
+export type AppConversationSyncPayload = typeof AppConversationSyncPayload.Type
 
-export const BareCreditsSnapshot = Schema.Struct({
+export const AppCreditsSnapshot = Schema.Struct({
   loaded: Schema.Boolean,
   balanceUsdMicros: Schema.Number,
   starterClaimed: Schema.Boolean,
@@ -896,9 +896,9 @@ export const BareCreditsSnapshot = Schema.Struct({
   nearestExpiryMs: Schema.NullOr(Schema.Number),
   expired: Schema.Boolean
 })
-export type BareCreditsSnapshot = typeof BareCreditsSnapshot.Type
+export type AppCreditsSnapshot = typeof AppCreditsSnapshot.Type
 
-export const BareLiveCreditsPayload = Schema.Struct({
+export const AppLiveCreditsPayload = Schema.Struct({
   balanceUsdMicros: Schema.Number,
   starterClaimed: Schema.Boolean,
   starterClaimsUsed: Schema.Number,
@@ -910,7 +910,7 @@ export const BareLiveCreditsPayload = Schema.Struct({
   githubLogin: Schema.NullOr(Schema.String)
 })
 
-export const EMPTY_BARE_CREDITS: BareCreditsSnapshot = {
+export const EMPTY_APP_CREDITS: AppCreditsSnapshot = {
   loaded: false,
   balanceUsdMicros: 0,
   starterClaimed: false,
@@ -928,7 +928,7 @@ export const EMPTY_BARE_CREDITS: BareCreditsSnapshot = {
   expired: false
 }
 
-export const parseBareCreditsPayload = (raw: unknown): BareCreditsSnapshot | null => {
+export const parseAppCreditsPayload = (raw: unknown): AppCreditsSnapshot | null => {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
   const rec = raw as Record<string, unknown>
   if (rec["ok"] === false && rec["status"] === undefined && rec["balanceUsdMicros"] === undefined) {
@@ -991,7 +991,7 @@ export const parseBareCreditsPayload = (raw: unknown): BareCreditsSnapshot | nul
   }
 }
 
-export const BareErgoEndpointStatus = Schema.Struct({
+export const AppErgoEndpointStatus = Schema.Struct({
   url: Schema.String,
   configured: Schema.Boolean,
   reachable: Schema.Boolean,
@@ -1005,9 +1005,9 @@ export const BareErgoEndpointStatus = Schema.Struct({
   hasApiKey: Schema.Boolean,
   checkedAtMs: Schema.Number
 })
-export type BareErgoEndpointStatus = typeof BareErgoEndpointStatus.Type
+export type AppErgoEndpointStatus = typeof AppErgoEndpointStatus.Type
 
-export const parseErgoEndpointStatus = (raw: unknown): BareErgoEndpointStatus | null => {
+export const parseErgoEndpointStatus = (raw: unknown): AppErgoEndpointStatus | null => {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
   const r = raw as Record<string, unknown>
   if (typeof r["url"] !== "string" && typeof r["configured"] !== "boolean") return null
@@ -1031,7 +1031,7 @@ export const parseErgoEndpointStatus = (raw: unknown): BareErgoEndpointStatus | 
   }
 }
 
-export const BareSubqEndpointStatus = Schema.Struct({
+export const AppSubqEndpointStatus = Schema.Struct({
   baseUrl: Schema.String,
   configured: Schema.Boolean,
   reachable: Schema.Boolean,
@@ -1040,9 +1040,9 @@ export const BareSubqEndpointStatus = Schema.Struct({
   error: Schema.NullOr(Schema.String),
   checkedAtMs: Schema.Number
 })
-export type BareSubqEndpointStatus = typeof BareSubqEndpointStatus.Type
+export type AppSubqEndpointStatus = typeof AppSubqEndpointStatus.Type
 
-export const parseSubqEndpointStatus = (raw: unknown): BareSubqEndpointStatus | null => {
+export const parseSubqEndpointStatus = (raw: unknown): AppSubqEndpointStatus | null => {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
   const r = raw as Record<string, unknown>
   if (typeof r["configured"] !== "boolean" && typeof r["baseUrl"] !== "string") return null
@@ -1063,7 +1063,7 @@ export const parseSubqEndpointStatus = (raw: unknown): BareSubqEndpointStatus | 
 
 export const FIREWORKS_DEEPSEEK_WIRE_MODEL = "accounts/fireworks/routers/deepseek-v4p1-flash-1017-ultrafast"
 
-export const BareFireworksEndpointStatus = Schema.Struct({
+export const AppFireworksEndpointStatus = Schema.Struct({
   baseUrl: Schema.String,
   configured: Schema.Boolean,
   reachable: Schema.Boolean,
@@ -1076,9 +1076,9 @@ export const BareFireworksEndpointStatus = Schema.Struct({
   keySource: Schema.Literals(["desktop_secret", "env", "opencode_auth", "none"]),
   checkedAtMs: Schema.Number
 })
-export type BareFireworksEndpointStatus = typeof BareFireworksEndpointStatus.Type
+export type AppFireworksEndpointStatus = typeof AppFireworksEndpointStatus.Type
 
-export const parseFireworksEndpointStatus = (raw: unknown): BareFireworksEndpointStatus | null => {
+export const parseFireworksEndpointStatus = (raw: unknown): AppFireworksEndpointStatus | null => {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
   const r = raw as Record<string, unknown>
   if (typeof r["configured"] !== "boolean" && typeof r["hasApiKey"] !== "boolean") return null
@@ -1087,7 +1087,7 @@ export const parseFireworksEndpointStatus = (raw: unknown): BareFireworksEndpoin
   const numOrNull = (v: unknown): number | null =>
     typeof v === "number" && Number.isFinite(v) ? v : null
   const rawSource = asString(r["keySource"]).trim()
-  const keySource: BareFireworksEndpointStatus["keySource"] =
+  const keySource: AppFireworksEndpointStatus["keySource"] =
     rawSource === "desktop_secret" || rawSource === "env" || rawSource === "opencode_auth"
       ? rawSource
       : "none"
@@ -1106,46 +1106,46 @@ export const parseFireworksEndpointStatus = (raw: unknown): BareFireworksEndpoin
   }
 }
 
-export const BareClaudeDelegateAuthMode = Schema.Literals(["local_cli", "api_key"])
-export type BareClaudeDelegateAuthMode = typeof BareClaudeDelegateAuthMode.Type
+export const AppClaudeDelegateAuthMode = Schema.Literals(["local_cli", "api_key"])
+export type AppClaudeDelegateAuthMode = typeof AppClaudeDelegateAuthMode.Type
 
-export const BareClaudeDelegatePermissionMode = Schema.Literals(["default", "acceptEdits", "plan"])
-export type BareClaudeDelegatePermissionMode = typeof BareClaudeDelegatePermissionMode.Type
+export const AppClaudeDelegatePermissionMode = Schema.Literals(["default", "acceptEdits", "plan"])
+export type AppClaudeDelegatePermissionMode = typeof AppClaudeDelegatePermissionMode.Type
 
-export const BareClaudeDelegateStatus = Schema.Struct({
+export const AppClaudeDelegateStatus = Schema.Struct({
   enabled: Schema.Boolean,
   configured: Schema.Boolean,
   ready: Schema.Boolean,
   binaryPath: Schema.NullOr(Schema.String),
   detectedVersion: Schema.NullOr(Schema.String),
   minMcpInitializeVersionMet: Schema.Boolean,
-  authMode: BareClaudeDelegateAuthMode,
+  authMode: AppClaudeDelegateAuthMode,
   hasApiKey: Schema.Boolean,
   hasLocalCliAuth: Schema.Boolean,
   activeRuns: Schema.Number,
   error: Schema.NullOr(Schema.String),
   checkedAtMs: Schema.Number
 })
-export type BareClaudeDelegateStatus = typeof BareClaudeDelegateStatus.Type
+export type AppClaudeDelegateStatus = typeof AppClaudeDelegateStatus.Type
 
-export const BareClaudeDelegatePrefsSnapshot = Schema.Struct({
+export const AppClaudeDelegatePrefsSnapshot = Schema.Struct({
   enabled: Schema.Boolean,
   binaryPath: Schema.String,
-  authMode: BareClaudeDelegateAuthMode,
+  authMode: AppClaudeDelegateAuthMode,
   model: Schema.String,
-  permissionMode: BareClaudeDelegatePermissionMode,
+  permissionMode: AppClaudeDelegatePermissionMode,
   maxBudgetUsd: Schema.Number,
   worktreeByDefault: Schema.Boolean
 })
-export type BareClaudeDelegatePrefsSnapshot = typeof BareClaudeDelegatePrefsSnapshot.Type
+export type AppClaudeDelegatePrefsSnapshot = typeof AppClaudeDelegatePrefsSnapshot.Type
 
-export const parseClaudeDelegateStatus = (raw: unknown): BareClaudeDelegateStatus | null => {
+export const parseClaudeDelegateStatus = (raw: unknown): AppClaudeDelegateStatus | null => {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
   const r = raw as Record<string, unknown>
   if (typeof r["enabled"] !== "boolean" && typeof r["ready"] !== "boolean") return null
   const strOrNull = (v: unknown): string | null =>
     typeof v === "string" && v.trim().length > 0 ? v.trim() : null
-  const authMode: BareClaudeDelegateAuthMode =
+  const authMode: AppClaudeDelegateAuthMode =
     r["authMode"] === "api_key" ? "api_key" : "local_cli"
   return {
     enabled: asBool(r["enabled"]),
@@ -1163,13 +1163,13 @@ export const parseClaudeDelegateStatus = (raw: unknown): BareClaudeDelegateStatu
   }
 }
 
-export const parseClaudeDelegatePrefs = (raw: unknown): BareClaudeDelegatePrefsSnapshot | null => {
+export const parseClaudeDelegatePrefs = (raw: unknown): AppClaudeDelegatePrefsSnapshot | null => {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
   const r = raw as Record<string, unknown>
   if (typeof r["claudeDelegateEnabled"] !== "boolean") return null
-  const authMode: BareClaudeDelegateAuthMode =
+  const authMode: AppClaudeDelegateAuthMode =
     r["claudeDelegateAuthMode"] === "api_key" ? "api_key" : "local_cli"
-  const permissionMode: BareClaudeDelegatePermissionMode =
+  const permissionMode: AppClaudeDelegatePermissionMode =
     r["claudeDelegatePermissionMode"] === "acceptEdits" ||
     r["claudeDelegatePermissionMode"] === "plan"
       ? r["claudeDelegatePermissionMode"]
@@ -1186,7 +1186,7 @@ export const parseClaudeDelegatePrefs = (raw: unknown): BareClaudeDelegatePrefsS
   }
 }
 
-export const BareLocalModelHardware = Schema.Struct({
+export const AppLocalModelHardware = Schema.Struct({
   probed: Schema.Boolean,
   supported: Schema.Boolean,
   verdict: Schema.String,
@@ -1205,9 +1205,9 @@ export const BareLocalModelHardware = Schema.Struct({
   binaryAvailable: Schema.Boolean,
   probeError: Schema.NullOr(Schema.String)
 })
-export type BareLocalModelHardware = typeof BareLocalModelHardware.Type
+export type AppLocalModelHardware = typeof AppLocalModelHardware.Type
 
-export const BareLocalModelVariant = Schema.Struct({
+export const AppLocalModelVariant = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
   shortLabel: Schema.String,
@@ -1236,9 +1236,9 @@ export const BareLocalModelVariant = Schema.Struct({
   verifyPct: Schema.Number,
   error: Schema.NullOr(Schema.String)
 })
-export type BareLocalModelVariant = typeof BareLocalModelVariant.Type
+export type AppLocalModelVariant = typeof AppLocalModelVariant.Type
 
-export const BareLocalModelDownload = Schema.Struct({
+export const AppLocalModelDownload = Schema.Struct({
   active: Schema.Boolean,
   variantId: Schema.NullOr(Schema.String),
   phase: Schema.Literals(["idle", "downloading", "verifying", "paused"]),
@@ -1250,7 +1250,7 @@ export const BareLocalModelDownload = Schema.Struct({
   verifyPct: Schema.Number
 })
 
-export const BareLocalModelDspark = Schema.Struct({
+export const AppLocalModelDspark = Schema.Struct({
   enabled: Schema.Boolean,
   installed: Schema.Boolean,
   active: Schema.optional(Schema.Boolean),
@@ -1266,7 +1266,7 @@ export const BareLocalModelDspark = Schema.Struct({
   error: Schema.optional(Schema.NullOr(Schema.String))
 })
 
-export const BareLocalModelTelemetry = Schema.Struct({
+export const AppLocalModelTelemetry = Schema.Struct({
   decodeTokPerSec: Schema.Number,
   promptTokens: Schema.Number,
   cachedTokens: Schema.Number,
@@ -1281,7 +1281,7 @@ export const BareLocalModelTelemetry = Schema.Struct({
   atMs: Schema.Number
 })
 
-export const BareLocalModelServer = Schema.Struct({
+export const AppLocalModelServer = Schema.Struct({
   state: Schema.Literals(["idle", "starting", "ready", "failed"]),
   port: Schema.NullOr(Schema.Number),
   baseUrl: Schema.NullOr(Schema.String),
@@ -1294,27 +1294,27 @@ export const BareLocalModelServer = Schema.Struct({
   error: Schema.NullOr(Schema.String)
 })
 
-export const BareLocalModelSnapshot = Schema.Struct({
-  hardware: BareLocalModelHardware,
+export const AppLocalModelSnapshot = Schema.Struct({
+  hardware: AppLocalModelHardware,
   activeVariantId: Schema.String,
   selectedVariantId: Schema.String,
   contextTokens: Schema.Number,
   effectiveContextTokens: Schema.Number,
   reasoningEffort: Schema.Literals(["low", "medium", "high"]),
   prewarm: Schema.Boolean,
-  variants: Schema.Array(BareLocalModelVariant),
-  download: BareLocalModelDownload,
+  variants: Schema.Array(AppLocalModelVariant),
+  download: AppLocalModelDownload,
   verifyPct: Schema.Number,
-  dspark: BareLocalModelDspark,
-  server: BareLocalModelServer,
-  telemetry: Schema.optional(Schema.NullOr(BareLocalModelTelemetry)),
+  dspark: AppLocalModelDspark,
+  server: AppLocalModelServer,
+  telemetry: Schema.optional(Schema.NullOr(AppLocalModelTelemetry)),
   logPath: Schema.String,
   modelsRootDir: Schema.String,
   hfTokenConfigured: Schema.Boolean
 })
-export type BareLocalModelSnapshot = typeof BareLocalModelSnapshot.Type
+export type AppLocalModelSnapshot = typeof AppLocalModelSnapshot.Type
 
-export const BareModelOption = Schema.Struct({
+export const AppModelOption = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
   contextLimit: Schema.optional(Schema.Number),
@@ -1322,15 +1322,15 @@ export const BareModelOption = Schema.Struct({
   local: Schema.optional(Schema.Boolean),
   ready: Schema.optional(Schema.Boolean)
 })
-export type BareModelOption = typeof BareModelOption.Type
+export type AppModelOption = typeof AppModelOption.Type
 
-export const DEFAULT_BARE_MODELS: ReadonlyArray<BareModelOption> = [
+export const DEFAULT_APP_MODELS: ReadonlyArray<AppModelOption> = [
   { id: "google/gemini-4-neon", name: "Gemini 4 Neon", contextLimit: 1_000_000, outputLimit: 65_536 },
   { id: "google/gemini-4-carbon", name: "Gemini 4 Carbon", contextLimit: 1_000_000, outputLimit: 65_536 },
   { id: "google/gemini-4-hydrogen", name: "Gemini 4 Hydrogen", contextLimit: 1_000_000, outputLimit: 65_536 }
 ]
 
-export const BareLoginPendingAction = Schema.Literals([
+export const AppLoginPendingAction = Schema.Literals([
   "none",
   "google",
   "apple",
@@ -1338,21 +1338,21 @@ export const BareLoginPendingAction = Schema.Literals([
   "verify",
   "resend"
 ])
-export type BareLoginPendingAction = typeof BareLoginPendingAction.Type
+export type AppLoginPendingAction = typeof AppLoginPendingAction.Type
 
-export const BareThreadSnapshot = Schema.Struct({
+export const AppThreadSnapshot = Schema.Struct({
   conversationId: Schema.String,
   activeTurnId: Schema.String,
   submitting: Schema.Boolean,
   streaming: Schema.Boolean,
   cwd: Schema.String,
   lastSyncedSeq: Schema.Number,
-  messages: Schema.Array(BareMessage)
+  messages: Schema.Array(AppMessage)
 })
-export type BareThreadSnapshot = typeof BareThreadSnapshot.Type
+export type AppThreadSnapshot = typeof AppThreadSnapshot.Type
 
-export const BareModel = Schema.Struct({
-  authState: BareAuthState,
+export const AppModel = Schema.Struct({
+  authState: AppAuthState,
   authAccountId: Schema.String,
   authEmail: Schema.String,
   authLabel: Schema.String,
@@ -1360,10 +1360,10 @@ export const BareModel = Schema.Struct({
   loginEmail: Schema.String,
   loginSentEmail: Schema.String,
   loginCode: Schema.String,
-  loginPendingAction: BareLoginPendingAction,
+  loginPendingAction: AppLoginPendingAction,
   loginError: Schema.NullOr(Schema.String),
   loginInfo: Schema.NullOr(Schema.String),
-  credits: BareCreditsSnapshot,
+  credits: AppCreditsSnapshot,
   creditsClaimBusy: Schema.Boolean,
   creditsClaimError: Schema.NullOr(Schema.String),
   creditsClaimInfo: Schema.NullOr(Schema.String),
@@ -1373,7 +1373,7 @@ export const BareModel = Schema.Struct({
   activeTurnId: Schema.String,
   hydratedAccountId: Schema.String,
   lastSyncedSeq: Schema.Number,
-  conversations: Schema.Array(BareConversationItem),
+  conversations: Schema.Array(AppConversationItem),
   conversationsLoading: Schema.Boolean,
   loadingConversationId: Schema.String,
   conversationLoadGen: Schema.Number,
@@ -1381,43 +1381,43 @@ export const BareModel = Schema.Struct({
   recentCollapsed: Schema.Boolean,
   olderConversationsRevealed: Schema.Number,
   settingsOpen: Schema.Boolean,
-  activeView: BareWorkspaceView,
-  tp: BareTeamsProjectsState,
-  env: BareEnvironmentsState,
-  voice: BareVoiceState,
+  activeView: AppWorkspaceView,
+  tp: AppTeamsProjectsState,
+  env: AppEnvironmentsState,
+  voice: AppVoiceState,
   colorTheme: UiColorThemeId,
   previewColorTheme: Schema.NullOr(UiColorThemeId),
   pinnedPreviewColorTheme: Schema.Boolean,
   selectedModel: Schema.String,
   interactiveApprovals: Schema.Boolean,
-  availableModels: Schema.Array(BareModelOption),
+  availableModels: Schema.Array(AppModelOption),
   modelPickerOpen: Schema.Boolean,
   favoriteModels: Schema.Array(Schema.String),
   recentModels: Schema.Array(Schema.String),
-  localModel: Schema.NullOr(BareLocalModelSnapshot),
+  localModel: Schema.NullOr(AppLocalModelSnapshot),
   localModelActionBusy: Schema.Boolean,
   localModelError: Schema.NullOr(Schema.String),
   localModelAdvancedOpen: Schema.Boolean,
   localModelHighlight: Schema.Boolean,
   localModelHfTokenDraft: Schema.String,
-  ergoStatus: Schema.NullOr(BareErgoEndpointStatus),
+  ergoStatus: Schema.NullOr(AppErgoEndpointStatus),
   ergoUrlDraft: Schema.String,
   ergoApiKeyDraft: Schema.String,
   ergoActionBusy: Schema.Boolean,
   ergoError: Schema.NullOr(Schema.String),
-  subqStatus: Schema.NullOr(BareSubqEndpointStatus),
+  subqStatus: Schema.NullOr(AppSubqEndpointStatus),
   subqApiKeyDraft: Schema.String,
   subqActionBusy: Schema.Boolean,
   subqError: Schema.NullOr(Schema.String),
-  fireworksStatus: Schema.NullOr(BareFireworksEndpointStatus),
+  fireworksStatus: Schema.NullOr(AppFireworksEndpointStatus),
   fireworksApiKeyDraft: Schema.String,
   fireworksActionBusy: Schema.Boolean,
   fireworksError: Schema.NullOr(Schema.String),
-  claudeDelegateStatus: Schema.NullOr(BareClaudeDelegateStatus),
+  claudeDelegateStatus: Schema.NullOr(AppClaudeDelegateStatus),
   claudeDelegateBinaryPathDraft: Schema.String,
   claudeDelegateModelDraft: Schema.String,
   claudeDelegateMaxBudgetDraft: Schema.String,
-  claudeDelegatePermissionMode: BareClaudeDelegatePermissionMode,
+  claudeDelegatePermissionMode: AppClaudeDelegatePermissionMode,
   claudeDelegateWorktreeByDefault: Schema.Boolean,
   claudeDelegateApiKeyDraft: Schema.String,
   claudeDelegateActionBusy: Schema.Boolean,
@@ -1439,11 +1439,11 @@ export const BareModel = Schema.Struct({
   flushGen: Schema.Number,
   idleTimerArmed: Schema.Boolean,
   idleFlushDueAt: Schema.Number,
-  messages: Schema.Array(BareMessage),
-  backgroundThreads: Schema.Record(Schema.String, BareThreadSnapshot),
-  subagents: Schema.Array(BareSubagentState),
+  messages: Schema.Array(AppMessage),
+  backgroundThreads: Schema.Record(Schema.String, AppThreadSnapshot),
+  subagents: Schema.Array(AppSubagentState),
   activeSubagentId: Schema.NullOr(Schema.String),
-  jobs: Schema.Array(BareBackgroundJobState),
+  jobs: Schema.Array(AppBackgroundJobState),
   activeJobId: Schema.NullOr(Schema.String),
   jobsStripExpanded: Schema.NullOr(Schema.Boolean),
   jobStoppingId: Schema.NullOr(Schema.String),
@@ -1459,8 +1459,8 @@ export const BareModel = Schema.Struct({
   pendingWakeups: Schema.NullOr(
     Schema.Struct({
       conversationId: Schema.String,
-      wakeups: Schema.Array(BareAutonomousWakeup)
+      wakeups: Schema.Array(AppAutonomousWakeup)
     })
   )
 })
-export type BareModel = typeof BareModel.Type
+export type AppModel = typeof AppModel.Type

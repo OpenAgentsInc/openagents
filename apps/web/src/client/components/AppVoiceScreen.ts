@@ -35,9 +35,9 @@ import {
   type VoiceAccountContextInput,
   type VoiceAccountConversationSummary,
   type VoiceToolHostDeps
-} from "../services/BareVoiceTools.ts"
+} from "../services/AppVoiceTools.ts"
 
-export const BareVoiceState = Schema.Struct({
+export const AppVoiceState = Schema.Struct({
   status: VoiceConnectionStatus,
   activity: VoiceActivityState,
   model: Schema.String,
@@ -64,9 +64,9 @@ export const BareVoiceState = Schema.Struct({
   apiKeyDraft: Schema.String,
   keyBusy: Schema.Boolean
 })
-export type BareVoiceState = typeof BareVoiceState.Type
+export type AppVoiceState = typeof AppVoiceState.Type
 
-export function makeInitialBareVoiceState(): BareVoiceState {
+export function makeInitialAppVoiceState(): AppVoiceState {
   const prefs = readStoredVoicePrefs()
   return {
     status: "idle",
@@ -97,9 +97,9 @@ export function makeInitialBareVoiceState(): BareVoiceState {
   }
 }
 
-export const INITIAL_BARE_VOICE_STATE: BareVoiceState = makeInitialBareVoiceState()
+export const INITIAL_APP_VOICE_STATE: AppVoiceState = makeInitialAppVoiceState()
 
-export interface BareVoiceConfigResult {
+export interface AppVoiceConfigResult {
   readonly configured: boolean
   readonly source: VoiceKeySource
   readonly model: string
@@ -132,12 +132,12 @@ function parseKeySource(raw: unknown): VoiceKeySource {
   return "none"
 }
 
-function parseMicPermission(raw: unknown): BareVoiceConfigResult["micPermission"] {
+function parseMicPermission(raw: unknown): AppVoiceConfigResult["micPermission"] {
   if (raw === "granted" || raw === "denied" || raw === "not-determined") return raw
   return "unknown"
 }
 
-export interface BareVoiceSnapshotPatch {
+export interface AppVoiceSnapshotPatch {
   readonly status: VoiceConnectionStatus
   readonly activity: VoiceActivityState
   readonly model: string
@@ -157,7 +157,7 @@ export interface BareVoiceSnapshotPatch {
   readonly savedTurnCount: number
 }
 
-export interface BareVoiceHostHooks extends VoiceToolHostDeps {
+export interface AppVoiceHostHooks extends VoiceToolHostDeps {
   readonly saveVoiceTurn: (options: {
     readonly conversationId: string
     readonly turn: CompletedVoiceTurn
@@ -170,7 +170,7 @@ function toSnapshotPatch(
   s: VoiceSessionSnapshot,
   voiceConversationId: string | null,
   savedTurnCount: number
-): BareVoiceSnapshotPatch {
+): AppVoiceSnapshotPatch {
   return {
     status: s.status,
     activity: s.activity,
@@ -192,11 +192,11 @@ function toSnapshotPatch(
   }
 }
 
-class BareVoiceRuntime {
+class AppVoiceRuntime {
   private session: GeminiLiveVoiceSession | null = null
   private sessionUnsub: (() => void) | null = null
-  private hostHooks: BareVoiceHostHooks | null = null
-  private readonly listeners = new Set<(snapshot: BareVoiceSnapshotPatch) => void>()
+  private hostHooks: AppVoiceHostHooks | null = null
+  private readonly listeners = new Set<(snapshot: AppVoiceSnapshotPatch) => void>()
   private connectGen = 0
   private inMemoryWebKey: string | null = null
   private voiceConversationId: string | null = null
@@ -205,7 +205,7 @@ class BareVoiceRuntime {
   private lastDispatchedConversationId: string | null = null
   private recentDispatchedConversations: Array<VoiceAccountConversationSummary> = []
 
-  setHostHooks(hooks: BareVoiceHostHooks | null): void {
+  setHostHooks(hooks: AppVoiceHostHooks | null): void {
     this.hostHooks = hooks
   }
 
@@ -219,7 +219,7 @@ class BareVoiceRuntime {
     ].slice(0, 20)
   }
 
-  private buildRuntimeHooks(base: BareVoiceHostHooks): BareVoiceHostHooks {
+  private buildRuntimeHooks(base: AppVoiceHostHooks): AppVoiceHostHooks {
     return {
       ...base,
       getContext: () => ({
@@ -230,7 +230,7 @@ class BareVoiceRuntime {
     }
   }
 
-  subscribe(listener: (snapshot: BareVoiceSnapshotPatch) => void): () => void {
+  subscribe(listener: (snapshot: AppVoiceSnapshotPatch) => void): () => void {
     this.listeners.add(listener)
     if (this.session) {
       listener(
@@ -249,7 +249,7 @@ class BareVoiceRuntime {
     }
   }
 
-  async fetchConfig(): Promise<BareVoiceConfigResult> {
+  async fetchConfig(): Promise<AppVoiceConfigResult> {
     const bridge = getElectronVoiceBridge()
     if (bridge?.invokeIde) {
       try {
@@ -280,7 +280,7 @@ class BareVoiceRuntime {
     }
   }
 
-  async saveApiKey(apiKey: string): Promise<BareVoiceConfigResult> {
+  async saveApiKey(apiKey: string): Promise<AppVoiceConfigResult> {
     const trimmed = apiKey.trim()
     const bridge = getElectronVoiceBridge()
     if (bridge?.invokeIde) {
@@ -305,7 +305,7 @@ class BareVoiceRuntime {
     return this.fetchConfig()
   }
 
-  async clearApiKey(): Promise<BareVoiceConfigResult> {
+  async clearApiKey(): Promise<AppVoiceConfigResult> {
     const bridge = getElectronVoiceBridge()
     if (bridge?.invokeIde) {
       const res = await bridge.invokeIde<Record<string, unknown>>("voiceClearApiKey")
@@ -332,8 +332,8 @@ class BareVoiceRuntime {
     readonly thinkingLevel: VoiceThinkingLevel
     readonly preserveConversation?: boolean | undefined
   }): Promise<
-    | { readonly ok: true; readonly config: BareVoiceConfigResult }
-    | { readonly ok: false; readonly error: string; readonly config?: BareVoiceConfigResult }
+    | { readonly ok: true; readonly config: AppVoiceConfigResult }
+    | { readonly ok: false; readonly error: string; readonly config?: AppVoiceConfigResult }
   > {
     const gen = ++this.connectGen
     await this.disconnectInternal()
@@ -348,7 +348,7 @@ class BareVoiceRuntime {
     const bridge = getElectronVoiceBridge()
     let authToken: string | undefined
     let apiKey: string | undefined
-    let config: BareVoiceConfigResult = {
+    let config: AppVoiceConfigResult = {
       configured: false,
       source: "none",
       model: GEMINI_LIVE_DEFAULT_MODEL,
@@ -529,9 +529,9 @@ class BareVoiceRuntime {
   }
 }
 
-export const bareVoiceRuntime = new BareVoiceRuntime()
+export const bareVoiceRuntime = new AppVoiceRuntime()
 
-export interface BareVoiceScreenCallbacks<Msg> {
+export interface AppVoiceScreenCallbacks<Msg> {
   readonly onConnect: () => Msg
   readonly onDisconnect: () => Msg
   readonly onToggleMute: () => Msg
@@ -581,7 +581,7 @@ function formatKeySourceLabel(source: VoiceKeySource): string | null {
   }
 }
 
-function voiceStatusPresentation(voice: BareVoiceState): {
+function voiceStatusPresentation(voice: AppVoiceState): {
   readonly label: string
   readonly subtitle: string
   readonly orbState: string
@@ -654,9 +654,9 @@ function voiceStatusPresentation(voice: BareVoiceState): {
   }
 }
 
-export const renderBareVoiceMiniPill = <Msg>(
+export const renderAppVoiceMiniPill = <Msg>(
   h: Html.H<Msg>,
-  voice: BareVoiceState,
+  voice: AppVoiceState,
   cb: {
     readonly onExpand: () => Msg
     readonly onToggleMute: () => Msg
@@ -665,10 +665,10 @@ export const renderBareVoiceMiniPill = <Msg>(
 ) => {
   const pres = voiceStatusPresentation(voice)
   return h.div
-    .key("bare-voice-mini-pill")
+    .key("app-voice-mini-pill")
     .class("oa-voice-mini-pill")
     .attrs({
-      "data-testid": "bare-voice-mini-pill",
+      "data-testid": "app-voice-mini-pill",
       "data-voice-status": voice.status,
       "data-voice-activity": voice.activity
     })
@@ -680,7 +680,7 @@ export const renderBareVoiceMiniPill = <Msg>(
         pill: true,
         className: "oa-voice-mini-pill-main",
         attrs: {
-          "data-testid": "bare-voice-mini-expand",
+          "data-testid": "app-voice-mini-expand",
           title: "Return to live Voice screen"
         },
         onClick: cb.onExpand,
@@ -697,7 +697,7 @@ export const renderBareVoiceMiniPill = <Msg>(
             uniform: true,
             pill: true,
             attrs: {
-              "data-testid": "bare-voice-mini-mute",
+              "data-testid": "app-voice-mini-mute",
               "aria-label": voice.muted ? "Unmute microphone" : "Mute microphone",
               title: voice.muted ? "Unmute" : "Mute"
             },
@@ -712,7 +712,7 @@ export const renderBareVoiceMiniPill = <Msg>(
         uniform: true,
         pill: true,
         attrs: {
-          "data-testid": "bare-voice-mini-end",
+          "data-testid": "app-voice-mini-end",
           "aria-label": "End voice session",
           title: "End voice"
         },
@@ -722,10 +722,10 @@ export const renderBareVoiceMiniPill = <Msg>(
     )
 }
 
-export const renderBareVoiceScreen = <Msg>(
+export const renderAppVoiceScreen = <Msg>(
   h: Html.H<Msg>,
-  voice: BareVoiceState,
-  cb: BareVoiceScreenCallbacks<Msg>
+  voice: AppVoiceState,
+  cb: AppVoiceScreenCallbacks<Msg>
 ) => {
   const pres = voiceStatusPresentation(voice)
   const activePreset =
@@ -736,10 +736,10 @@ export const renderBareVoiceScreen = <Msg>(
   const showKeyPanel = voice.keyPanelOpen || (voice.configLoaded && !voice.configured)
 
   return h.section
-    .key("bare-voice-screen")
+    .key("app-voice-screen")
     .class("oa-voice-screen")
     .attrs({
-      "data-testid": "bare-voice-screen",
+      "data-testid": "app-voice-screen",
       "data-voice-status": voice.status,
       "data-voice-activity": voice.activity
     })
@@ -753,7 +753,7 @@ export const renderBareVoiceScreen = <Msg>(
             variant: "soft",
             size: "sm",
             pill: true,
-            attrs: { "data-testid": "bare-voice-status-badge" },
+            attrs: { "data-testid": "app-voice-status-badge" },
             children: pres.label
           }),
           Badge(h, {
@@ -768,7 +768,7 @@ export const renderBareVoiceScreen = <Msg>(
             variant: "soft",
             size: "sm",
             pill: true,
-            attrs: { "data-testid": "bare-voice-tools-badge" },
+            attrs: { "data-testid": "app-voice-tools-badge" },
             children: `${VOICE_AGENT_TOOLS.length} tools + Search`
           }),
           voice.ttfaMs !== null
@@ -777,7 +777,7 @@ export const renderBareVoiceScreen = <Msg>(
                 variant: "soft",
                 size: "sm",
                 pill: true,
-                attrs: { "data-testid": "bare-voice-ttfa-badge" },
+                attrs: { "data-testid": "app-voice-ttfa-badge" },
                 children: `${Math.round(voice.ttfaMs)} ms TTFA`
               })
             : null,
@@ -797,7 +797,7 @@ export const renderBareVoiceScreen = <Msg>(
                 color: "secondary",
                 pill: true,
                 attrs: {
-                  "data-testid": "bare-voice-saved-chat-btn",
+                  "data-testid": "app-voice-saved-chat-btn",
                   title: "Open this saved voice conversation in Chat"
                 },
                 onClick: () => cb.onOpenSavedConversation(voice.voiceConversationId!),
@@ -810,13 +810,13 @@ export const renderBareVoiceScreen = <Msg>(
         ),
         h.div.class("oa-voice-selectors").children(
           Select(h, {
-            key: "bare-voice-preset-select",
+            key: "app-voice-preset-select",
             props: {
               value: voice.voiceName,
               size: "xs",
               variant: "outline",
               ariaLabel: "Voice preset",
-              testId: "bare-voice-preset-select",
+              testId: "app-voice-preset-select",
               items: VOICE_PRESETS.map((preset) => ({
                 value: preset.voiceName,
                 label: `${preset.name} · ${preset.tone}`
@@ -827,13 +827,13 @@ export const renderBareVoiceScreen = <Msg>(
             }
           }),
           Select(h, {
-            key: "bare-voice-thinking-select",
+            key: "app-voice-thinking-select",
             props: {
               value: voice.thinkingLevel,
               size: "xs",
               variant: "outline",
               ariaLabel: "Thinking level",
-              testId: "bare-voice-thinking-select",
+              testId: "app-voice-thinking-select",
               items: THINKING_OPTIONS.map((opt) => ({
                 value: opt.value,
                 label: opt.label
@@ -857,7 +857,7 @@ export const renderBareVoiceScreen = <Msg>(
             size: "xs",
             variant: "ghost",
             color: "secondary",
-            attrs: { "data-testid": "bare-voice-key-toggle" },
+            attrs: { "data-testid": "app-voice-key-toggle" },
             onClick: cb.onToggleKeyPanel,
             children: [Icon(h, { name: "key", size: 12 }), h.span("API Key")]
           })
@@ -866,7 +866,7 @@ export const renderBareVoiceScreen = <Msg>(
 
       // Optional API key card (shown only when unconfigured or explicitly toggled)
       showKeyPanel
-        ? h.div.class("oa-voice-key-card").attrs({ "data-testid": "bare-voice-key-panel" }).children(
+        ? h.div.class("oa-voice-key-card").attrs({ "data-testid": "app-voice-key-panel" }).children(
             h.div.class("oa-voice-key-header").children(
               h.span.class("oa-voice-key-title").children("Gemini Live API Key"),
               h.span.class("oa-voice-key-hint").children(
@@ -881,7 +881,7 @@ export const renderBareVoiceScreen = <Msg>(
                   value: voice.apiKeyDraft,
                   placeholder: "Paste Gemini API key (AIza...)",
                   ariaLabel: "Gemini API key",
-                  testId: "bare-voice-apikey-input",
+                  testId: "app-voice-apikey-input",
                   disabled: voice.keyBusy,
                   onInput: (value) => cb.onChangeApiKeyDraft(value),
                   onKeyDown: (ev) =>
@@ -895,7 +895,7 @@ export const renderBareVoiceScreen = <Msg>(
                 color: "primary",
                 loading: voice.keyBusy,
                 disabled: voice.apiKeyDraft.trim().length === 0,
-                attrs: { "data-testid": "bare-voice-apikey-save" },
+                attrs: { "data-testid": "app-voice-apikey-save" },
                 onClick: cb.onSaveApiKey,
                 children: "Save & Connect"
               }),
@@ -905,7 +905,7 @@ export const renderBareVoiceScreen = <Msg>(
                     variant: "outline",
                     color: "secondary",
                     disabled: voice.keyBusy,
-                    attrs: { "data-testid": "bare-voice-apikey-clear" },
+                    attrs: { "data-testid": "app-voice-apikey-clear" },
                     onClick: cb.onClearApiKey,
                     children: "Clear"
                   })
@@ -955,7 +955,7 @@ export const renderBareVoiceScreen = <Msg>(
         VoiceActionRail(h, {
           actions: voice.actions,
           maxVisible: 6,
-          testIdPrefix: "bare-voice",
+          testIdPrefix: "app-voice",
           onOpenTarget: (target) => cb.onOpenActionTarget(target)
         }),
         LiveVoiceTranscript(h, {
@@ -966,7 +966,7 @@ export const renderBareVoiceScreen = <Msg>(
             : "Live conversation transcript will stream here and save to Recent chats.",
           showQuickChips: isConnected,
           quickChips: DEMO_PROMPTS,
-          testIdPrefix: "bare-voice",
+          testIdPrefix: "app-voice",
           onQuickPrompt: (text) => cb.onQuickPrompt(text)
         })
       ),
@@ -983,7 +983,7 @@ export const renderBareVoiceScreen = <Msg>(
         promptPlaceholder: isConnected
           ? `Speak aloud or type a task for ${voice.voiceName}...`
           : `Connect to ${voice.voiceName} to start talking...`,
-        testIdPrefix: "bare-voice",
+        testIdPrefix: "app-voice",
         onConnect: cb.onConnect,
         onDisconnect: cb.onDisconnect,
         onToggleMute: cb.onToggleMute,

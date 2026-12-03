@@ -330,11 +330,11 @@ final class MobileCoreTests: XCTestCase {
         XCTAssertEqual(MobileBridgeHost.bareHandlerName, "oaDesktop")
     }
 
-    func testBareSSEFrameParserAndSessionSnapshotDiffer() throws {
+    func testAppSSEFrameParserAndSessionSnapshotDiffer() throws {
         // 1. Byte-safe SSE parser preserves frame boundaries, ignores pings, and handles split UTF-8.
-        var sse = BareSSEFrameParser()
+        var sse = AppSSEFrameParser()
         let rawSSE = ": ping\r\n\r\nevent: snapshot\r\nid: 1\r\ndata: {\"ok\":true,\r\ndata: \"emoji\":\"🚀\"}\r\n\r\n"
-        var frames: [BareSSEFrame] = []
+        var frames: [AppSSEFrame] = []
         for byte in Data(rawSSE.utf8) {
             if let f = sse.append(byte: byte) { frames.append(f) }
         }
@@ -343,7 +343,7 @@ final class MobileCoreTests: XCTestCase {
         XCTAssertEqual(frames[0].data, "{\"ok\":true,\n\"emoji\":\"🚀\"}")
 
         // 2. Streaming thought deltas -> incremental reply deltas -> finished with zero duplication.
-        let startSnap = try XCTUnwrap(BareSessionSnapshot.parse([
+        let startSnap = try XCTUnwrap(AppSessionSnapshot.parse([
             "sessionId": "conv-1",
             "seq": 1,
             "status": "running",
@@ -352,9 +352,9 @@ final class MobileCoreTests: XCTestCase {
                 ["id": "m1", "role": "user", "turn": 1, "thinking": "", "text": "Who are you", "tools": [], "ending": NSNull(), "streaming": false],
             ],
         ]))
-        var differ = BareSessionSnapshotDiffer.fromTurnStartSnapshot(startSnap)
+        var differ = AppSessionSnapshotDiffer.fromTurnStartSnapshot(startSnap)
 
-        let snap1 = try XCTUnwrap(BareSessionSnapshot.parse([
+        let snap1 = try XCTUnwrap(AppSessionSnapshot.parse([
             "sessionId": "conv-1",
             "seq": 2,
             "status": "running",
@@ -376,7 +376,7 @@ final class MobileCoreTests: XCTestCase {
         XCTAssertEqual(ev1[0]["kind"] as? String, "thought")
         XCTAssertEqual(ev1[0]["text"] as? String, "Thinking")
 
-        let snap2 = try XCTUnwrap(BareSessionSnapshot.parse([
+        let snap2 = try XCTUnwrap(AppSessionSnapshot.parse([
             "sessionId": "conv-1",
             "seq": 3,
             "status": "running",
@@ -401,7 +401,7 @@ final class MobileCoreTests: XCTestCase {
         // Re-applying identical snapshot emits zero duplicate events (idempotent on reconnect).
         XCTAssertTrue(differ.apply(snap2).isEmpty)
 
-        let snap3 = try XCTUnwrap(BareSessionSnapshot.parse([
+        let snap3 = try XCTUnwrap(AppSessionSnapshot.parse([
             "sessionId": "conv-1",
             "seq": 4,
             "status": "ready",
@@ -425,7 +425,7 @@ final class MobileCoreTests: XCTestCase {
         XCTAssertTrue(differ.isFinished)
 
         // 3. Follow-up turn #2 ignores turn #1 assistant message and diffs multi-step tools cleanly.
-        let turn2Start = try XCTUnwrap(BareSessionSnapshot.parse([
+        let turn2Start = try XCTUnwrap(AppSessionSnapshot.parse([
             "sessionId": "conv-1",
             "seq": 5,
             "status": "running",
@@ -436,10 +436,10 @@ final class MobileCoreTests: XCTestCase {
                 ["id": "m3", "role": "user", "turn": 2, "thinking": "", "text": "List files", "tools": [], "ending": NSNull(), "streaming": false],
             ],
         ]))
-        var differ2 = BareSessionSnapshotDiffer.fromTurnStartSnapshot(turn2Start)
+        var differ2 = AppSessionSnapshotDiffer.fromTurnStartSnapshot(turn2Start)
         XCTAssertTrue(differ2.apply(turn2Start).isEmpty)
 
-        let turn2Running = try XCTUnwrap(BareSessionSnapshot.parse([
+        let turn2Running = try XCTUnwrap(AppSessionSnapshot.parse([
             "sessionId": "conv-1",
             "seq": 6,
             "status": "running",
@@ -464,7 +464,7 @@ final class MobileCoreTests: XCTestCase {
         XCTAssertEqual(t2Ev1[0]["text"] as? String, "Checking files.")
         XCTAssertEqual(t2Ev1[1]["command"] as? String, "ls -la")
 
-        let turn2Done = try XCTUnwrap(BareSessionSnapshot.parse([
+        let turn2Done = try XCTUnwrap(AppSessionSnapshot.parse([
             "sessionId": "conv-1",
             "seq": 7,
             "status": "ready",
@@ -493,7 +493,7 @@ final class MobileCoreTests: XCTestCase {
         XCTAssertEqual(t2Ev2[3]["ending"] as? String, "finished")
 
         // 4. Fallback synthesis from thinking + tools when `activity` is absent.
-        let legacySnap = try XCTUnwrap(BareSessionSnapshot.parse([
+        let legacySnap = try XCTUnwrap(AppSessionSnapshot.parse([
             "sessionId": "conv-legacy",
             "seq": 2,
             "status": "ready",
@@ -509,12 +509,12 @@ final class MobileCoreTests: XCTestCase {
                 ],
             ],
         ]))
-        var legacyDiffer = BareSessionSnapshotDiffer(targetTurn: 1, baselineAssistantCount: 0)
+        var legacyDiffer = AppSessionSnapshotDiffer(targetTurn: 1, baselineAssistantCount: 0)
         let legacyEvs = legacyDiffer.apply(legacySnap)
         XCTAssertEqual(legacyEvs.map { $0["kind"] as? String }, ["thought", "command", "reply", "ended"])
 
         // 5. Error turn does not duplicate lastError into reply prose.
-        let errSnap = try XCTUnwrap(BareSessionSnapshot.parse([
+        let errSnap = try XCTUnwrap(AppSessionSnapshot.parse([
             "sessionId": "conv-err",
             "seq": 2,
             "status": "error",
@@ -528,7 +528,7 @@ final class MobileCoreTests: XCTestCase {
                 ],
             ],
         ]))
-        var errDiffer = BareSessionSnapshotDiffer(targetTurn: 1, baselineAssistantCount: 0)
+        var errDiffer = AppSessionSnapshotDiffer(targetTurn: 1, baselineAssistantCount: 0)
         let errEvs = errDiffer.apply(errSnap)
         XCTAssertEqual(errEvs.map { $0["kind"] as? String }, ["ended"])
         XCTAssertEqual(errEvs[0]["ending"] as? String, "error")
@@ -544,7 +544,7 @@ final class MobileCoreTests: XCTestCase {
         let acct = MobileAccountController(auth: unauthedAuth)
         let bridge = MobileCloudSessionBridge(account: acct)
         var events: [[String: Any]] = []
-        bridge.onBareEvent = { events.append($0) }
+        bridge.onAppEvent = { events.append($0) }
 
         // Strict zero-unauthed-inference: submitPrompt MUST refuse and emit signed_out.
         XCTAssertFalse(bridge.submitPrompt("Who are you"))
@@ -558,7 +558,7 @@ final class MobileCoreTests: XCTestCase {
     }
 
     func testMobileIdeModelStatsAndApprovalBridge() throws {
-        let snap = try XCTUnwrap(BareSessionSnapshot.parse([
+        let snap = try XCTUnwrap(AppSessionSnapshot.parse([
             "sessionId": "550e8400-e29b-41d4-a716-446655440000",
             "seq": 4,
             "status": "ready",

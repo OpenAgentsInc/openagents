@@ -9,20 +9,20 @@ import type {
   UpdateTeamRequest
 } from "@openagentsinc/shared/teams-projects.ts"
 import { previewDesktopIdeTheme } from "../bridge.ts"
-import { deriveBareTitle, detectBareSourceDevice } from "../../services/BareConvexSync.ts"
+import { deriveAppTitle, detectAppSourceDevice } from "../../services/AppConvexSync.ts"
 import {
-  BARE_PERSONAL_TEAM_VALUE,
-  type BareTeamsProjectsState,
-} from "../../components/BareTeamsProjects.ts"
+  APP_PERSONAL_TEAM_VALUE,
+  type AppTeamsProjectsState,
+} from "../../components/AppTeamsProjects.ts"
 import {
   bareVoiceRuntime,
-  type BareVoiceState
-} from "../../components/BareVoiceScreen.ts"
-import { writeStoredVoicePrefs } from "../../services/BareVoiceTools.ts"
+  type AppVoiceState
+} from "../../components/AppVoiceScreen.ts"
+import { writeStoredVoicePrefs } from "../../services/AppVoiceTools.ts"
 import {
-  type BareMessage,
-  type BareThreadSnapshot,
-  isBareInteractiveAuth
+  type AppMessage,
+  type AppThreadSnapshot,
+  isAppInteractiveAuth
 } from "../schemas.ts"
 import {
   isAnyPsionicModel,
@@ -30,24 +30,24 @@ import {
   upsertConversationChronological
 } from "../helpers.ts"
 import {
-  focusBareInput,
+  focusAppInput,
   scrollThreadToBottom,
-  requestBareLiveRefresh
+  requestAppLiveRefresh
 } from "../bridge.ts"
 import {
-  fetchBareTeamDetailsCmd,
+  fetchAppTeamDetailsCmd,
   extractKnownSubagentIdsFromMessages,
-  fetchBareProjectWorkspaceCmd,
-  fetchBareTeamsProjectsCmd,
-  LoadBareConversation,
-  SaveBareUserMessage,
-  SetBareConversation,
-  SubmitBarePrompt,
-  persistBareTeamId,
-  runBareTeamMutationCmd
+  fetchAppProjectWorkspaceCmd,
+  fetchAppTeamsProjectsCmd,
+  LoadAppConversation,
+  SaveAppUserMessage,
+  SetAppConversation,
+  SubmitAppPrompt,
+  persistAppTeamId,
+  runAppTeamMutationCmd
 } from "../commands.ts"
 import {
-  setLatestBareVoiceModel,
+  setLatestAppVoiceModel,
   voiceClearApiKeyCmd,
   voiceConnectCmd,
   voiceDisconnectCmd,
@@ -57,15 +57,15 @@ import {
   omitBackgroundThread,
   stashForegroundIfBusy
 } from "../subagentsAndJobsReducer.ts"
-import { defineBareUpdateHandlers } from "./types.ts"
+import { defineAppUpdateHandlers } from "./types.ts"
 
-export const voiceAndTeamsHandlers = defineBareUpdateHandlers({
+export const voiceAndTeamsHandlers = defineAppUpdateHandlers({
     InsertedMentionText: ($, { text }) => {
       const current = $.model.draft
       const sep = current.length > 0 && !current.endsWith(" ") && !current.endsWith("\n") ? " " : ""
       queueMicrotask(() => {
         dispatchComposerPrefill(`${sep}${text}`, true)
-        focusBareInput(true)
+        focusAppInput(true)
       })
       return $.evolve({ draft: `${current}${sep}${text}` })
     },
@@ -81,7 +81,7 @@ export const voiceAndTeamsHandlers = defineBareUpdateHandlers({
         $.model.tp.activeTeamId ??
         $.model.tp.teams.find((t) => t.status !== "archived")?.id ??
         null
-      const nextTp: BareTeamsProjectsState = {
+      const nextTp: AppTeamsProjectsState = {
         ...$.model.tp,
         loading: true,
         error: null,
@@ -89,11 +89,11 @@ export const voiceAndTeamsHandlers = defineBareUpdateHandlers({
         inspectedTeamId: nextInspected
       }
       const cmds = [
-        fetchBareTeamsProjectsCmd.make({
+        fetchAppTeamsProjectsCmd.make({
           teamId: $.model.tp.activeTeamId,
           initialAutoPick: !$.model.tp.loaded
         }),
-        ...(nextInspected ? [fetchBareTeamDetailsCmd.make({ teamId: nextInspected })] : [])
+        ...(nextInspected ? [fetchAppTeamDetailsCmd.make({ teamId: nextInspected })] : [])
       ]
       return $.evolve({
         settingsOpen: false,
@@ -125,7 +125,7 @@ export const voiceAndTeamsHandlers = defineBareUpdateHandlers({
         },
         ...(closeAfter ? { sidebarOpen: false } : {})
       }).run(
-        fetchBareTeamsProjectsCmd.make({
+        fetchAppTeamsProjectsCmd.make({
           teamId: $.model.tp.activeTeamId,
           initialAutoPick: !$.model.tp.loaded
         })
@@ -166,7 +166,7 @@ export const voiceAndTeamsHandlers = defineBareUpdateHandlers({
           projectDraftPinned: proj?.pinned ?? false
         },
         ...(closeAfter ? { sidebarOpen: false } : {})
-      }).run(fetchBareProjectWorkspaceCmd.make({ projectId: pid }))
+      }).run(fetchAppProjectWorkspaceCmd.make({ projectId: pid }))
     },
 
     TpBackToChat: ($) => {
@@ -183,7 +183,7 @@ export const voiceAndTeamsHandlers = defineBareUpdateHandlers({
     },
 
     ToggledVoiceView: ($) => {
-      setLatestBareVoiceModel($.model)
+      setLatestAppVoiceModel($.model)
       if ($.model.previewColorTheme !== null || $.model.pinnedPreviewColorTheme) {
         applyColorTheme($.model.colorTheme, { persist: false })
         previewDesktopIdeTheme($.model.colorTheme)
@@ -199,7 +199,7 @@ export const voiceAndTeamsHandlers = defineBareUpdateHandlers({
       const closeAfter = isNarrowViewport()
       const shouldAutoConnect =
         $.model.voice.status === "idle" || $.model.voice.status === "error"
-      const nextVoice: BareVoiceState = {
+      const nextVoice: AppVoiceState = {
         ...$.model.voice,
         ...(shouldAutoConnect
           ? { status: "connecting" as const, error: null }
@@ -260,7 +260,7 @@ export const voiceAndTeamsHandlers = defineBareUpdateHandlers({
       }),
 
     VoiceConnectRequested: ($) => {
-      setLatestBareVoiceModel($.model)
+      setLatestAppVoiceModel($.model)
       return $.evolve({
         voice: {
           ...$.model.voice,
@@ -339,7 +339,7 @@ export const voiceAndTeamsHandlers = defineBareUpdateHandlers({
         voiceName: clean,
         thinkingLevel: $.model.voice.thinkingLevel
       })
-      setLatestBareVoiceModel($.model)
+      setLatestAppVoiceModel($.model)
       const shouldReconnect =
         $.model.voice.status === "connected" || $.model.voice.status === "connecting"
       const evolved = $.evolve({
@@ -366,7 +366,7 @@ export const voiceAndTeamsHandlers = defineBareUpdateHandlers({
         voiceName: $.model.voice.voiceName,
         thinkingLevel
       })
-      setLatestBareVoiceModel($.model)
+      setLatestAppVoiceModel($.model)
       const shouldReconnect =
         $.model.voice.status === "connected" || $.model.voice.status === "connecting"
       const evolved = $.evolve({
@@ -480,12 +480,12 @@ export const voiceAndTeamsHandlers = defineBareUpdateHandlers({
       const cleanConvId = conversationId?.trim() ?? ""
       const cleanProjId = projectId?.trim() ?? ""
       if (cleanConvId.length > 0 && (view === "conversation" || !view || view === "chat")) {
-        if (!isBareInteractiveAuth($.model.authState)) return $.model
+        if (!isAppInteractiveAuth($.model.authState)) return $.model
         const isSignedIn = $.model.authState === "signed_in"
         const closeAfter = isNarrowViewport()
         if (cleanConvId === $.model.conversationId && $.model.loadingConversationId.length === 0) {
           if (!isSignedIn || $.model.submitting || $.model.streaming) {
-            queueMicrotask(() => focusBareInput(true))
+            queueMicrotask(() => focusAppInput(true))
             return $.evolve({
               settingsOpen: false,
               activeView: "chat" as const,
@@ -493,15 +493,15 @@ export const voiceAndTeamsHandlers = defineBareUpdateHandlers({
             })
           }
           const nextGen = $.model.conversationLoadGen + 1
-          requestBareLiveRefresh(true)
-          queueMicrotask(() => focusBareInput(true))
+          requestAppLiveRefresh(true)
+          queueMicrotask(() => focusAppInput(true))
           return $.evolve({
             settingsOpen: false,
             activeView: "chat" as const,
             conversationLoadGen: nextGen,
             ...(closeAfter ? { sidebarOpen: false } : {})
           }).run(
-            LoadBareConversation.make({
+            LoadAppConversation.make({
               accountId: $.model.authAccountId,
               conversationId: cleanConvId,
               gen: nextGen
@@ -517,7 +517,7 @@ export const voiceAndTeamsHandlers = defineBareUpdateHandlers({
           scrollThreadToBottom(true)
           queueMicrotask(() => {
             scrollThreadToBottom(true)
-            focusBareInput(true)
+            focusAppInput(true)
           })
           const next = $.evolve({
             settingsOpen: false,
@@ -559,7 +559,7 @@ export const voiceAndTeamsHandlers = defineBareUpdateHandlers({
             ...(closeAfter ? { sidebarOpen: false } : {})
           })
           const cachedKnownChildIds = extractKnownSubagentIdsFromMessages(cached.messages)
-          const setConvCmd = SetBareConversation.make({
+          const setConvCmd = SetAppConversation.make({
             conversationId: cleanConvId,
             ...(cachedKnownChildIds.length > 0 ? { knownChildIds: [...cachedKnownChildIds] } : {})
           })
@@ -567,7 +567,7 @@ export const voiceAndTeamsHandlers = defineBareUpdateHandlers({
             ? next.run(setConvCmd)
             : next.run(
                 setConvCmd,
-                LoadBareConversation.make({
+                LoadAppConversation.make({
                   accountId: $.model.authAccountId,
                   conversationId: cleanConvId,
                   gen: nextGen
@@ -614,12 +614,12 @@ export const voiceAndTeamsHandlers = defineBareUpdateHandlers({
           ...(closeAfter ? { sidebarOpen: false } : {})
         })
         if (!isSignedIn) {
-          queueMicrotask(() => focusBareInput(true))
-          return switched.run(SetBareConversation.make({ conversationId: cleanConvId }))
+          queueMicrotask(() => focusAppInput(true))
+          return switched.run(SetAppConversation.make({ conversationId: cleanConvId }))
         }
         return switched.run(
-          SetBareConversation.make({ conversationId: cleanConvId }),
-          LoadBareConversation.make({
+          SetAppConversation.make({ conversationId: cleanConvId }),
+          LoadAppConversation.make({
             accountId: $.model.authAccountId,
             conversationId: cleanConvId,
             gen: nextGen
@@ -647,14 +647,14 @@ export const voiceAndTeamsHandlers = defineBareUpdateHandlers({
             projectDraftInstructions: proj?.instructions ?? "",
             projectDraftRepos: proj ? [...proj.repos] : []
           }
-        }).run(fetchBareProjectWorkspaceCmd.make({ projectId: cleanProjId }))
+        }).run(fetchAppProjectWorkspaceCmd.make({ projectId: cleanProjId }))
       }
       if (view === "projects") {
         return $.evolve({
           settingsOpen: false,
           activeView: "projects" as const
         }).run(
-          fetchBareTeamsProjectsCmd.make({
+          fetchAppTeamsProjectsCmd.make({
             teamId: $.model.tp.activeTeamId,
             initialAutoPick: !$.model.tp.loaded
           })
@@ -687,7 +687,7 @@ export const voiceAndTeamsHandlers = defineBareUpdateHandlers({
     VoiceStartedCodingChat: ($, { conversationId, openOnScreen, prompt, turnId }) => {
       const convId = conversationId.trim()
       const trimmed = prompt.trim()
-      if (!convId || !trimmed || !isBareInteractiveAuth($.model.authState)) {
+      if (!convId || !trimmed || !isAppInteractiveAuth($.model.authState)) {
         return $.model
       }
       if ($.model.authState === "local_only" && !isAnyPsionicModel($.model.selectedModel)) {
@@ -704,14 +704,14 @@ export const voiceAndTeamsHandlers = defineBareUpdateHandlers({
         title:
           existingConv && existingConv.title.trim().length > 0
             ? existingConv.title
-            : deriveBareTitle(trimmed),
+            : deriveAppTitle(trimmed),
         workspace: $.model.cwd || existingConv?.workspace || "",
-        sourceDevice: existingConv?.sourceDevice || detectBareSourceDevice(),
+        sourceDevice: existingConv?.sourceDevice || detectAppSourceDevice(),
         updatedMs: now
       })
       const userSeq = $.model.nextSeq + 1
       const assistantSeq = userSeq + 1
-      const nextMessages: ReadonlyArray<BareMessage> = [
+      const nextMessages: ReadonlyArray<AppMessage> = [
         ...baseMessages,
         {
           id: `msg-${userSeq}`,
@@ -739,13 +739,13 @@ export const voiceAndTeamsHandlers = defineBareUpdateHandlers({
           fadeActive: openOnScreen || isForeground
         }
       ]
-      const submitCmd = SubmitBarePrompt.make({
+      const submitCmd = SubmitAppPrompt.make({
         conversationId: convId,
         text: trimmed
       })
       const saveUserCmd =
         $.model.authState === "signed_in"
-          ? SaveBareUserMessage.make({
+          ? SaveAppUserMessage.make({
               conversationId: convId,
               turnId,
               text: trimmed,
@@ -762,7 +762,7 @@ export const voiceAndTeamsHandlers = defineBareUpdateHandlers({
         scrollThreadToBottom(true)
         queueMicrotask(() => {
           scrollThreadToBottom(true)
-          if (openOnScreen) focusBareInput(true)
+          if (openOnScreen) focusAppInput(true)
         })
         const nextTransition = $.evolve({
           ...(openOnScreen ? { settingsOpen: false, activeView: "chat" as const } : {}),
@@ -781,14 +781,14 @@ export const voiceAndTeamsHandlers = defineBareUpdateHandlers({
           messages: nextMessages,
           backgroundThreads: nextBg
         })
-        const setConvCmd = SetBareConversation.make({ conversationId: convId })
+        const setConvCmd = SetAppConversation.make({ conversationId: convId })
         if (saveUserCmd) {
           return nextTransition.run(setConvCmd, submitCmd, saveUserCmd)
         }
         return nextTransition.run(setConvCmd, submitCmd)
       }
 
-      const nextBgEntry: BareThreadSnapshot = {
+      const nextBgEntry: AppThreadSnapshot = {
         conversationId: convId,
         activeTurnId: turnId,
         submitting: true,
@@ -820,8 +820,8 @@ export const voiceAndTeamsHandlers = defineBareUpdateHandlers({
       }),
 
     TpPickedTeamContext: ($, { value }) => {
-      const nextTeamId = value === BARE_PERSONAL_TEAM_VALUE ? null : value.trim() || null
-      persistBareTeamId(nextTeamId)
+      const nextTeamId = value === APP_PERSONAL_TEAM_VALUE ? null : value.trim() || null
+      persistAppTeamId(nextTeamId)
       const nextView =
         $.model.activeView === "project" ? ("projects" as const) : $.model.activeView
       return $.evolve({
@@ -835,21 +835,21 @@ export const voiceAndTeamsHandlers = defineBareUpdateHandlers({
           error: null,
           notice: null
         }
-      }).run(fetchBareTeamsProjectsCmd.make({ teamId: nextTeamId, initialAutoPick: false }))
+      }).run(fetchAppTeamsProjectsCmd.make({ teamId: nextTeamId, initialAutoPick: false }))
     },
 
     TpRefreshedAll: ($) =>
       $.evolve({
         tp: { ...$.model.tp, loading: true, error: null, notice: null }
       }).run(
-        fetchBareTeamsProjectsCmd.make({
+        fetchAppTeamsProjectsCmd.make({
           teamId: $.model.tp.activeTeamId,
           initialAutoPick: false
         })
       ),
 
     TpWorkspaceDataLoaded: ($, msg) => {
-      persistBareTeamId(msg.activeTeamId)
+      persistAppTeamId(msg.activeTeamId)
       const activeTeams = msg.teams.filter((t) => t.status !== "archived")
       const nextInspected =
         $.model.tp.inspectedTeamId &&
@@ -886,7 +886,7 @@ export const voiceAndTeamsHandlers = defineBareUpdateHandlers({
         }
       })
       if (tab === "members" && targetTeamId) {
-        return tr.run(fetchBareTeamDetailsCmd.make({ teamId: targetTeamId }))
+        return tr.run(fetchAppTeamDetailsCmd.make({ teamId: targetTeamId }))
       }
       return tr
     },
@@ -901,7 +901,7 @@ export const voiceAndTeamsHandlers = defineBareUpdateHandlers({
           error: null,
           notice: null
         }
-      }).run(fetchBareTeamDetailsCmd.make({ teamId })),
+      }).run(fetchAppTeamDetailsCmd.make({ teamId })),
 
     TpTeamDetailsLoaded: ($, { details, error }) =>
       $.evolve({
@@ -990,7 +990,7 @@ export const voiceAndTeamsHandlers = defineBareUpdateHandlers({
       return $.evolve({
         tp: { ...$.model.tp, busy: true, error: null, notice: null }
       }).run(
-        runBareTeamMutationCmd.make({
+        runAppTeamMutationCmd.make({
           method,
           path,
           bodyJson: JSON.stringify(body),
@@ -1006,7 +1006,7 @@ export const voiceAndTeamsHandlers = defineBareUpdateHandlers({
       return $.evolve({
         tp: { ...$.model.tp, busy: true, error: null, notice: null }
       }).run(
-        runBareTeamMutationCmd.make({
+        runAppTeamMutationCmd.make({
           method: "PATCH",
           path: `/api/teams/${encodeURIComponent(teamId)}`,
           bodyJson: JSON.stringify(archiveBody),
@@ -1038,7 +1038,7 @@ export const voiceAndTeamsHandlers = defineBareUpdateHandlers({
       return $.evolve({
         tp: { ...$.model.tp, busy: true, error: null, notice: null }
       }).run(
-        runBareTeamMutationCmd.make({
+        runAppTeamMutationCmd.make({
           method: "POST",
           path: `/api/teams/${encodeURIComponent(teamId)}/members`,
           bodyJson: JSON.stringify(inviteBody),
@@ -1060,7 +1060,7 @@ export const voiceAndTeamsHandlers = defineBareUpdateHandlers({
       return $.evolve({
         tp: { ...$.model.tp, busy: true, error: null, notice: null }
       }).run(
-        runBareTeamMutationCmd.make({
+        runAppTeamMutationCmd.make({
           method: "PATCH",
           path: `/api/teams/${encodeURIComponent(teamId)}/members/${encodeURIComponent(memberAccountId)}`,
           bodyJson: JSON.stringify(roleBody),
@@ -1077,7 +1077,7 @@ export const voiceAndTeamsHandlers = defineBareUpdateHandlers({
       return $.evolve({
         tp: { ...$.model.tp, busy: true, error: null, notice: null }
       }).run(
-        runBareTeamMutationCmd.make({
+        runAppTeamMutationCmd.make({
           method: "DELETE",
           path: `/api/teams/${encodeURIComponent(teamId)}/members/${encodeURIComponent(memberAccountId)}`,
           bodyJson: "",
@@ -1093,7 +1093,7 @@ export const voiceAndTeamsHandlers = defineBareUpdateHandlers({
       return $.evolve({
         tp: { ...$.model.tp, busy: true, error: null, notice: null }
       }).run(
-        runBareTeamMutationCmd.make({
+        runAppTeamMutationCmd.make({
           method: "POST",
           path: `/api/teams/invitations/${encodeURIComponent(inviteId)}/accept`,
           bodyJson: "{}",
@@ -1109,7 +1109,7 @@ export const voiceAndTeamsHandlers = defineBareUpdateHandlers({
       return $.evolve({
         tp: { ...$.model.tp, busy: true, error: null, notice: null }
       }).run(
-        runBareTeamMutationCmd.make({
+        runAppTeamMutationCmd.make({
           method: "DELETE",
           path: `/api/teams/invitations/${encodeURIComponent(inviteId)}`,
           bodyJson: "",
@@ -1124,9 +1124,9 @@ export const voiceAndTeamsHandlers = defineBareUpdateHandlers({
       const nextTeamId =
         msg.ok && msg.selectTeamId !== undefined ? msg.selectTeamId : $.model.tp.activeTeamId
       if (msg.ok && msg.selectTeamId !== undefined) {
-        persistBareTeamId(nextTeamId)
+        persistAppTeamId(nextTeamId)
       }
-      const nextTp: BareTeamsProjectsState = {
+      const nextTp: AppTeamsProjectsState = {
         ...$.model.tp,
         busy: false,
         error: msg.error,
@@ -1144,8 +1144,8 @@ export const voiceAndTeamsHandlers = defineBareUpdateHandlers({
         return $.evolve({ tp: nextTp })
       }
       const cmds = [
-        fetchBareTeamsProjectsCmd.make({ teamId: nextTeamId, initialAutoPick: false }),
-        ...(msg.reloadTeamId ? [fetchBareTeamDetailsCmd.make({ teamId: msg.reloadTeamId })] : [])
+        fetchAppTeamsProjectsCmd.make({ teamId: nextTeamId, initialAutoPick: false }),
+        ...(msg.reloadTeamId ? [fetchAppTeamDetailsCmd.make({ teamId: msg.reloadTeamId })] : [])
       ]
       return $.evolve({ tp: nextTp }).run(...cmds)
     },

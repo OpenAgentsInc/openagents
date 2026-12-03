@@ -39,17 +39,17 @@ export const ComposerBar = <Msg>(
   options: ComposerBarOptions<Msg>
 ) =>
   h.div
-    .class("oa-bare-bar")
+    .class("oa-app-bar")
     .attrs({
       "data-dragging": options.draggingImages ? "true" : "false",
-      "data-testid": "bare-composer-bar"
+      "data-testid": "app-composer-bar"
     })
     .children(
       options.draggingImages
         ? h.div
-            .key("bare-drop-banner")
-            .class("oa-bare-drop-banner")
-            .attrs({ "data-testid": "bare-drop-banner" })
+            .key("app-drop-banner")
+            .class("oa-app-drop-banner")
+            .attrs({ "data-testid": "app-drop-banner" })
             .children(
               Icon(h, { name: "image", size: 14 }),
               h.span("Drop images to attach")
@@ -57,30 +57,30 @@ export const ComposerBar = <Msg>(
         : null,
       options.attachments.length > 0 || options.processingImages
         ? h.div
-            .key("bare-attachments")
-            .class("oa-bare-attachments")
-            .attrs({ "data-testid": "bare-composer-attachments" })
+            .key("app-attachments")
+            .class("oa-app-attachments")
+            .attrs({ "data-testid": "app-composer-attachments" })
             .children(
               ...options.attachments.map((att) => {
                 const src = attachmentPreviewUrl(att)
                 return h.div
                   .key(att.id)
-                  .class("oa-bare-thumb")
+                  .class("oa-app-thumb")
                   .attrs({
                     title: att.name,
-                    "data-testid": "bare-composer-thumb"
+                    "data-testid": "app-composer-thumb"
                   })
                   .children(
                     src.length > 0
-                      ? h.img.class("oa-bare-thumb-img").attrs({
+                      ? h.img.class("oa-app-thumb-img").attrs({
                           src,
                           alt: att.name
                         })
                       : null,
                     ImageAttachmentActionButton(h, {
-                      className: "oa-bare-thumb-remove",
+                      className: "oa-app-thumb-remove",
                       ariaLabel: `Remove ${att.name}`,
-                      testId: "bare-composer-thumb-remove",
+                      testId: "app-composer-thumb-remove",
                       iconSize: 11,
                       onClick: options.onRemovedAttachment(att.id)
                     })
@@ -88,9 +88,9 @@ export const ComposerBar = <Msg>(
               }),
               options.processingImages
                 ? h.div
-                    .key("bare-att-processing")
-                    .class("oa-bare-att-processing")
-                    .attrs({ "data-testid": "bare-att-processing" })
+                    .key("app-att-processing")
+                    .class("oa-app-att-processing")
+                    .attrs({ "data-testid": "app-att-processing" })
                     .children(
                       LoadingIndicator(h, { size: 12, label: "Processing image" }),
                       h.span("Optimizing…")
@@ -100,39 +100,39 @@ export const ComposerBar = <Msg>(
         : null,
       options.attachmentError !== null
         ? h.div
-            .key("bare-att-error")
-            .class("oa-bare-att-error")
+            .key("app-att-error")
+            .class("oa-app-att-error")
             .attrs({
               role: "alert",
-              "data-testid": "bare-attachment-error"
+              "data-testid": "app-attachment-error"
             })
             .children(
               h.span(options.attachmentError),
               ImageAttachmentActionButton(h, {
-                className: "oa-bare-att-error-close",
+                className: "oa-app-att-error-close",
                 ariaLabel: "Dismiss attachment error",
                 iconSize: 13,
                 onClick: options.onDismissedAttachmentError
               })
             )
         : null,
-      h.div.class("oa-bare-bar-row").children(
+      h.div.class("oa-app-bar-row").children(
         h.label
-          .class("oa-bare-attach-btn")
+          .class("oa-app-attach-btn")
           .attrs({
             "data-disabled": options.attachDisabled ? "true" : "false",
-            "data-testid": "bare-attach-image-btn",
+            "data-testid": "app-attach-image-btn",
             title: options.attachTitle,
             "aria-label": options.attachAriaLabel
           })
           .children(
             Icon(h, { name: "image", size: 16 }),
             ImageFilePickerControl(h, {
-              className: "oa-bare-attach-input",
+              className: "oa-app-attach-input",
               accept: IMAGE_ACCEPT_ATTR,
               disabled: options.attachDisabled,
               ariaLabel: "Attach images",
-              testId: "bare-attach-image-input",
+              testId: "app-attach-image-input",
               onFiles: options.onAddedImageFiles
             })
           ),
@@ -146,7 +146,7 @@ export const ComposerBar = <Msg>(
           variant: "outline",
           attrs: {
             "aria-label": "Message",
-            "data-testid": "bare-input"
+            "data-testid": "app-input"
           },
           onInput: options.onDraftChanged,
           onKeyDown: (evt): Msg | undefined => {
@@ -164,11 +164,11 @@ export const ComposerBar = <Msg>(
               size: "sm",
               pill: true,
               uniform: true,
-              className: "oa-bare-submit",
+              className: "oa-app-submit",
               onClick: options.onInterrupt,
               attrs: {
                 "aria-label": "Stop",
-                "data-testid": "bare-stop"
+                "data-testid": "app-stop"
               },
               children: Icon(h, { name: "stop", size: 14 })
             })
@@ -180,10 +180,10 @@ export const ComposerBar = <Msg>(
               pill: true,
               uniform: true,
               disabled: !options.canSubmit,
-              className: "oa-bare-submit",
+              className: "oa-app-submit",
               attrs: {
                 "aria-label": "Submit",
-                "data-testid": "bare-submit"
+                "data-testid": "app-submit"
               },
               children: Icon(h, { name: "arrow-up", size: 16 })
             })

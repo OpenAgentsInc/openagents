@@ -5,12 +5,12 @@
   --oa-ide-code-size: 12px;
 }
 
-/* Top-right Institute Noir IDE toolbar docked inside .oa-bare-header */
+/* Top-right Institute Noir IDE toolbar docked inside .oa-app-header */
 .oa-ide-topbar {
   position: fixed;
   top: 0;
   right: 12px;
-  height: var(--oa-bare-header-height, 44px);
+  height: var(--oa-app-header-height, 44px);
   z-index: 25;
   display: inline-flex;
   align-items: center;
@@ -63,7 +63,7 @@
 
 .oa-ide-dock-header {
   flex: 0 0 auto;
-  height: var(--oa-bare-header-height, 44px);
+  height: var(--oa-app-header-height, 44px);
   padding: 0 10px;
   display: flex;
   align-items: center;

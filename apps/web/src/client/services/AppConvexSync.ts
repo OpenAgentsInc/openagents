@@ -9,14 +9,14 @@ import {
   type ImageAttachment
 } from "@openagentsinc/shared/wire.ts"
 import {
-  type BareConversationSnapshot,
-  type BareConversationSummary,
-  type BareLiveAccountProfile,
-  type BareLiveCreditStatus,
-  type BareLiveGitHubStatus,
-  type BareLiveTeamDetails,
-  type BareLiveTeamsBundle,
-  type BareSavedMessage,
+  type AppConversationSnapshot,
+  type AppConversationSummary,
+  type AppLiveAccountProfile,
+  type AppLiveCreditStatus,
+  type AppLiveGitHubStatus,
+  type AppLiveTeamDetails,
+  type AppLiveTeamsBundle,
+  type AppSavedMessage,
   type ConvexConversationSummary,
   type ConvexLatestTurnWire,
   type ConvexSessionSnapshotWire,
@@ -24,8 +24,8 @@ import {
   type ConvexTurnEventWire,
   DEFAULT_CONVEX_URL,
   extractConvexEnvironmentRepos,
-  mapConvexEventsToBareMessages,
-  mapConvexSnapshotToBareMessages,
+  mapConvexEventsToAppMessages,
+  mapConvexSnapshotToAppMessages,
   normalizeConvexAccountProfile,
   normalizeConvexConversations,
   normalizeConvexCreditStatus,
@@ -35,14 +35,14 @@ import {
 } from "./SharedSyncNormalizer.ts"
 
 export {
-  type BareConversationSnapshot,
-  type BareConversationSummary,
-  type BareLiveAccountProfile,
-  type BareLiveCreditStatus,
-  type BareLiveGitHubStatus,
-  type BareLiveTeamDetails,
-  type BareLiveTeamsBundle,
-  type BareSavedMessage,
+  type AppConversationSnapshot,
+  type AppConversationSummary,
+  type AppLiveAccountProfile,
+  type AppLiveCreditStatus,
+  type AppLiveGitHubStatus,
+  type AppLiveTeamDetails,
+  type AppLiveTeamsBundle,
+  type AppSavedMessage,
   type ConvexConversationSummary,
   type ConvexLatestTurnWire,
   type ConvexSessionSnapshotWire,
@@ -50,8 +50,8 @@ export {
   type ConvexTurnEventWire,
   DEFAULT_CONVEX_URL,
   extractConvexEnvironmentRepos,
-  mapConvexEventsToBareMessages,
-  mapConvexSnapshotToBareMessages,
+  mapConvexEventsToAppMessages,
+  mapConvexSnapshotToAppMessages,
   normalizeConvexAccountProfile,
   normalizeConvexConversations,
   normalizeConvexCreditStatus,
@@ -70,7 +70,7 @@ const LIST_EVENTS_PAGE_LIMIT = 500
 const LIST_EVENTS_MAX_PAGES = 50
 const FALLBACK_POLL_INTERVAL_MS = 5_000
 
-export interface BareConvexSyncToken {
+export interface AppConvexSyncToken {
   readonly token: string
   readonly expiresAtMs: number
   readonly accountId: string
@@ -172,7 +172,7 @@ export const clipUtf8Bytes = (text: string, maxBytes = MAX_INLINE_TEXT_BYTES): s
   return text.slice(0, lo)
 }
 
-export const generateBareUuid = (): string => {
+export const generateAppUuid = (): string => {
   if (typeof globalThis.crypto?.randomUUID === "function") {
     return globalThis.crypto.randomUUID()
   }
@@ -180,7 +180,7 @@ export const generateBareUuid = (): string => {
   return `${hex()}-${hex().slice(0, 4)}-4${hex().slice(0, 3)}-8${hex().slice(0, 3)}-${hex()}${hex().slice(0, 4)}`
 }
 
-export const detectBareSourceDevice = (): string => {
+export const detectAppSourceDevice = (): string => {
   if (typeof document !== "undefined") {
     const os = document.documentElement?.getAttribute("data-desktop-os")
     if (os === "macos" || os === "linux" || os === "windows" || os === "ios" || os === "android") {
@@ -190,7 +190,7 @@ export const detectBareSourceDevice = (): string => {
   return "desktop"
 }
 
-export const deriveBareTitle = (prompt: string): string => {
+export const deriveAppTitle = (prompt: string): string => {
   const single = prompt.replace(/\s+/g, " ").trim()
   return single.length <= 72 ? single : `${single.slice(0, 69)}...`
 }
@@ -421,7 +421,7 @@ export const buildAssistantTurnSyncEvents = (params: {
   return events
 }
 
-export type SyncTokenFetcher = (forceRefresh: boolean) => Promise<BareConvexSyncToken | null>
+export type SyncTokenFetcher = (forceRefresh: boolean) => Promise<AppConvexSyncToken | null>
 
 const sleepMs = (ms: number): Promise<void> =>
   ms <= 0 ? Promise.resolve() : new Promise((resolve) => setTimeout(resolve, ms))
@@ -429,8 +429,8 @@ const sleepMs = (ms: number): Promise<void> =>
 const isTransientHttpStatus = (status: number): boolean =>
   status === 408 || status === 425 || status === 429 || status >= 500
 
-export class BareConvexSyncClient {
-  private cachedToken: BareConvexSyncToken | null = null
+export class AppConvexSyncClient {
+  private cachedToken: AppConvexSyncToken | null = null
   private readonly getSyncToken: SyncTokenFetcher
   private readonly fetchImpl: typeof fetch
   private readonly retryDelaysMs: ReadonlyArray<number>
@@ -471,11 +471,11 @@ export class BareConvexSyncClient {
     }
   }
 
-  async getToken(forceRefresh = false): Promise<BareConvexSyncToken | null> {
+  async getToken(forceRefresh = false): Promise<AppConvexSyncToken | null> {
     return this.resolveToken(forceRefresh)
   }
 
-  private async resolveToken(forceRefresh = false): Promise<BareConvexSyncToken | null> {
+  private async resolveToken(forceRefresh = false): Promise<AppConvexSyncToken | null> {
     const now = Date.now()
     if (
       !forceRefresh &&
@@ -664,19 +664,19 @@ export class BareConvexSyncClient {
       }
       const resolvedModel = (params.model ?? "").trim() || "google/gemini-4-neon"
       const args: Record<string, unknown> = {
-        operation: `bare-u:${params.conversationId}:${params.turnId}`,
+        operation: `app-u:${params.conversationId}:${params.turnId}`,
         conversation: params.conversationId,
         turn: params.turnId,
         compute: "local",
         model: resolvedModel,
         costMsat: 0,
-        sourceDevice: params.sourceDevice ?? detectBareSourceDevice(),
+        sourceDevice: params.sourceDevice ?? detectAppSourceDevice(),
         workspace: params.cwd,
         userText: clipped,
         events
       }
       if (params.isFirstMessage) {
-        args["title"] = deriveBareTitle(clipped)
+        args["title"] = deriveAppTitle(clipped)
       }
       const res = await this.callConvex<Record<string, unknown>>("mutation", "sync:applySync", args)
       this.recordCommittedSeq(params.conversationId, res)
@@ -761,7 +761,7 @@ export class BareConvexSyncClient {
         compute: "local",
         model: resolvedModel,
         costMsat: 0,
-        sourceDevice: params.sourceDevice ?? detectBareSourceDevice(),
+        sourceDevice: params.sourceDevice ?? detectAppSourceDevice(),
         workspace: params.cwd,
         output: clippedOutput,
         stopReason: params.ending || "finished"
@@ -772,7 +772,7 @@ export class BareConvexSyncClient {
 
       const fullRes = await this.callConvex<Record<string, unknown>>("mutation", "sync:applySync", {
         ...baseArgs,
-        operation: `bare-a:${params.conversationId}:${params.turnId}`,
+        operation: `app-a:${params.conversationId}:${params.turnId}`,
         events
       })
       if (fullRes !== null) {
@@ -790,7 +790,7 @@ export class BareConvexSyncClient {
         })
         const minimalRes = await this.callConvex<Record<string, unknown>>("mutation", "sync:applySync", {
           ...baseArgs,
-          operation: `bare-a:${params.conversationId}:${params.turnId}:min`,
+          operation: `app-a:${params.conversationId}:${params.turnId}:min`,
           events: minimalEvents
         })
         if (minimalRes !== null) {
@@ -803,7 +803,7 @@ export class BareConvexSyncClient {
     })
   }
 
-  async listConversations(limit = 50): Promise<ReadonlyArray<BareConversationSummary> | null> {
+  async listConversations(limit = 50): Promise<ReadonlyArray<AppConversationSummary> | null> {
     const list = await this.callConvex<ReadonlyArray<ConvexConversationSummary>>(
       "query",
       "conversations:list",
@@ -850,15 +850,15 @@ export class BareConvexSyncClient {
     return allEvents
   }
 
-  async loadConversation(conversationId: string): Promise<ReadonlyArray<BareSavedMessage> | null> {
+  async loadConversation(conversationId: string): Promise<ReadonlyArray<AppSavedMessage> | null> {
     const events = await this.loadConversationEvents(conversationId)
     if (events === null) return null
-    return mapConvexEventsToBareMessages(events)
+    return mapConvexEventsToAppMessages(events)
   }
 
   async loadConversationSnapshot(
     conversationId: string
-  ): Promise<BareConversationSnapshot | null> {
+  ): Promise<AppConversationSnapshot | null> {
     const id = conversationId.trim()
     if (id.length === 0) {
       return {
@@ -892,7 +892,7 @@ export class BareConvexSyncClient {
           events.push(...tail)
         }
       }
-      return mapConvexSnapshotToBareMessages(
+      return mapConvexSnapshotToAppMessages(
         {
           ...rawSnap,
           events
@@ -913,12 +913,12 @@ export class BareConvexSyncClient {
       conversationId: id,
       lastEventSeq: maxSeq,
       updatedMs: maxMs,
-      messages: mapConvexEventsToBareMessages(fallbackEvents),
+      messages: mapConvexEventsToAppMessages(fallbackEvents),
       remoteStreaming: false
     }
   }
 
-  async getCreditStatus(): Promise<BareLiveCreditStatus | null> {
+  async getCreditStatus(): Promise<AppLiveCreditStatus | null> {
     const raw = await this.callConvex<ConvexCreditStatusWire>(
       "query",
       "accounts:getCreditStatus",
@@ -927,12 +927,12 @@ export class BareConvexSyncClient {
     return normalizeConvexCreditStatus(raw)
   }
 
-  async listTeams(): Promise<BareLiveTeamsBundle | null> {
+  async listTeams(): Promise<AppLiveTeamsBundle | null> {
     const raw = await this.callConvex<unknown>("query", "teams:list", {})
     return normalizeConvexTeamsBundle(raw)
   }
 
-  async getTeamDetails(teamId: string): Promise<BareLiveTeamDetails | null> {
+  async getTeamDetails(teamId: string): Promise<AppLiveTeamDetails | null> {
     const clean = teamId.trim()
     if (clean.length === 0) return null
     const raw = await this.callConvex<unknown>("query", "teams:get", { teamId: clean })
@@ -960,22 +960,22 @@ export class BareConvexSyncClient {
     })
   }
 
-  async getGitHubStatus(): Promise<BareLiveGitHubStatus | null> {
+  async getGitHubStatus(): Promise<AppLiveGitHubStatus | null> {
     const raw = await this.callConvex<unknown>("query", "github:getStatus", {})
     if (raw === null) return { connected: false, login: null, needsReauth: false }
     return normalizeConvexGitHubStatus(raw)
   }
 
-  async getAccountProfile(): Promise<BareLiveAccountProfile | null> {
+  async getAccountProfile(): Promise<AppLiveAccountProfile | null> {
     const raw = await this.callConvex<unknown>("query", "accounts:me", {})
     return normalizeConvexAccountProfile(raw)
   }
 
   async loadLatestConversation(): Promise<{
-    readonly conversations: ReadonlyArray<BareConversationSummary>
+    readonly conversations: ReadonlyArray<AppConversationSummary>
     readonly conversationId: string
     readonly lastEventSeq: number
-    readonly messages: ReadonlyArray<BareSavedMessage>
+    readonly messages: ReadonlyArray<AppSavedMessage>
   } | null> {
     const conversations = await this.listConversations(50)
     if (conversations === null) return null
@@ -998,24 +998,24 @@ export class BareConvexSyncClient {
   }
 }
 
-export class BareConvexLiveConnection {
-  private readonly syncClient: BareConvexSyncClient
+export class AppConvexLiveConnection {
+  private readonly syncClient: AppConvexSyncClient
   private readonly onConversations: (
     accountId: string,
-    conversations: ReadonlyArray<BareConversationSummary>
+    conversations: ReadonlyArray<AppConversationSummary>
   ) => void
   private readonly onSnapshot: (
     accountId: string,
-    snapshot: BareConversationSnapshot
+    snapshot: AppConversationSnapshot
   ) => void
   private readonly onCreditsStatus:
-    | ((accountId: string, credits: BareLiveCreditStatus) => void)
+    | ((accountId: string, credits: AppLiveCreditStatus) => void)
     | undefined
   private readonly onTeams:
-    | ((accountId: string, bundle: BareLiveTeamsBundle) => void)
+    | ((accountId: string, bundle: AppLiveTeamsBundle) => void)
     | undefined
   private readonly onTeamDetails:
-    | ((accountId: string, details: BareLiveTeamDetails) => void)
+    | ((accountId: string, details: AppLiveTeamDetails) => void)
     | undefined
   private readonly onProjects:
     | ((accountId: string, teamId: string | null, projects: ReadonlyArray<unknown>) => void)
@@ -1027,10 +1027,10 @@ export class BareConvexLiveConnection {
     | ((accountId: string, projectId: string, rawWorkspace: unknown) => void)
     | undefined
   private readonly onGitHubStatus:
-    | ((accountId: string, status: BareLiveGitHubStatus) => void)
+    | ((accountId: string, status: AppLiveGitHubStatus) => void)
     | undefined
   private readonly onAccountProfile:
-    | ((accountId: string, profile: BareLiveAccountProfile) => void)
+    | ((accountId: string, profile: AppLiveAccountProfile) => void)
     | undefined
   private accountId = ""
   private watchedConversationId = ""
@@ -1057,23 +1057,23 @@ export class BareConvexLiveConnection {
   private wsConnected = false
 
   constructor(opts: {
-    readonly syncClient: BareConvexSyncClient
+    readonly syncClient: AppConvexSyncClient
     readonly onConversations: (
       accountId: string,
-      conversations: ReadonlyArray<BareConversationSummary>
+      conversations: ReadonlyArray<AppConversationSummary>
     ) => void
     readonly onSnapshot: (
       accountId: string,
-      snapshot: BareConversationSnapshot
+      snapshot: AppConversationSnapshot
     ) => void
     readonly onCreditsStatus?:
-      | ((accountId: string, credits: BareLiveCreditStatus) => void)
+      | ((accountId: string, credits: AppLiveCreditStatus) => void)
       | undefined
     readonly onTeams?:
-      | ((accountId: string, bundle: BareLiveTeamsBundle) => void)
+      | ((accountId: string, bundle: AppLiveTeamsBundle) => void)
       | undefined
     readonly onTeamDetails?:
-      | ((accountId: string, details: BareLiveTeamDetails) => void)
+      | ((accountId: string, details: AppLiveTeamDetails) => void)
       | undefined
     readonly onProjects?:
       | ((accountId: string, teamId: string | null, projects: ReadonlyArray<unknown>) => void)
@@ -1085,10 +1085,10 @@ export class BareConvexLiveConnection {
       | ((accountId: string, projectId: string, rawWorkspace: unknown) => void)
       | undefined
     readonly onGitHubStatus?:
-      | ((accountId: string, status: BareLiveGitHubStatus) => void)
+      | ((accountId: string, status: AppLiveGitHubStatus) => void)
       | undefined
     readonly onAccountProfile?:
-      | ((accountId: string, profile: BareLiveAccountProfile) => void)
+      | ((accountId: string, profile: AppLiveAccountProfile) => void)
       | undefined
   }) {
     this.syncClient = opts.syncClient
@@ -1647,7 +1647,7 @@ export class BareConvexLiveConnection {
           return
         }
 
-        const mapped = mapConvexSnapshotToBareMessages(rawSnap, { conversationId })
+        const mapped = mapConvexSnapshotToAppMessages(rawSnap, { conversationId })
         this.deliverSnapshot(accountId, mapped)
       },
       () => {
@@ -1681,7 +1681,7 @@ export class BareConvexLiveConnection {
     this.deliverSnapshot(accountId, snapshot)
   }
 
-  private deliverSnapshot(accountId: string, snapshot: BareConversationSnapshot): void {
+  private deliverSnapshot(accountId: string, snapshot: AppConversationSnapshot): void {
     const convId = snapshot.conversationId
     if (convId.length === 0) return
     const minCommitted = this.syncClient.getMinCommittedSeq(convId)

@@ -623,7 +623,7 @@ export const ModelPicker = Html.component({
                 "aria-label": `Choose model: ${chipLabel.provider ? `${chipLabel.provider} / ` : ""}${chipLabel.model}`,
                 "aria-haspopup": "dialog",
                 "aria-expanded": props.open ? "true" : "false",
-                "data-testid": props.testId ?? "bare-model-trigger",
+                "data-testid": props.testId ?? "app-model-trigger",
                 "data-local": currentOption?.local ? "true" : undefined
               })
               .prop("disabled", isDisabled)
@@ -658,7 +658,7 @@ export const ModelPicker = Html.component({
 
       // OpenCode-style searchable grouped model picker dialog
       Dialog(h, {
-        key: "bare-model-picker-dialog",
+        key: "app-model-picker-dialog",
         open: props.open,
         onClose: ModelPickerMessage.ClosedDialog(),
         title: "Choose model",
@@ -666,7 +666,7 @@ export const ModelPicker = Html.component({
         placement: "top",
         size: "md",
         className: "oa-model-dialog",
-        testId: "bare-model-picker-dialog",
+        testId: "app-model-picker-dialog",
         children: [
           // Top search row with hairline divider + trailing Manage button (OpenCode pattern)
           h.div.class("oa-model-dialog-search-wrap").children(

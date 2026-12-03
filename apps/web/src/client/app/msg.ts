@@ -7,16 +7,16 @@ import {
 } from "@openagentsinc/shared/wire.ts"
 import { UiColorThemeId } from "@openagentsinc/ui/contracts"
 import {
-  BareProjectItem,
-  BareProjectWorkspaceData,
-  BareTeamDetails,
-  BareTeamInvitationItem,
-  BareTeamItem,
-} from "../components/BareTeamsProjects.ts"
+  AppProjectItem,
+  AppProjectWorkspaceData,
+  AppTeamDetails,
+  AppTeamInvitationItem,
+  AppTeamItem,
+} from "../components/AppTeamsProjects.ts"
 import {
-  BareDesktopHostItem,
-  BareEnvironmentsTab
-} from "../components/BareEnvironments.ts"
+  AppDesktopHostItem,
+  AppEnvironmentsTab
+} from "../components/AppEnvironments.ts"
 import { SandboxEnvironment } from "@openagentsinc/shared/environments.ts"
 import {
   VoiceActionRecord,
@@ -27,47 +27,47 @@ import {
   VoiceTranscriptEntry
 } from "@openagentsinc/voice"
 import {
-  BareAuthRpcAck,
-  BareBackgroundJobState,
-  BareClaudeDelegateAuthMode,
-  BareClaudeDelegatePermissionMode,
-  BareClaudeDelegatePrefsSnapshot,
-  BareClaudeDelegateStatus,
-  BareConversationItem,
-  BareConversationLoadResult,
-  BareConversationSyncPayload,
-  BareConvexHydrateResult,
-  BareCreditsSnapshot,
-  BareErgoEndpointStatus,
-  BareFireworksEndpointStatus,
-  BareLocalModelSnapshot,
-  BareModelOption,
-  BareOAuthProvider,
-  BareLiveCreditsPayload,
-  BareSubagentState,
-  BareSubqEndpointStatus,
-  BareWorkerEvent
+  AppAuthRpcAck,
+  AppBackgroundJobState,
+  AppClaudeDelegateAuthMode,
+  AppClaudeDelegatePermissionMode,
+  AppClaudeDelegatePrefsSnapshot,
+  AppClaudeDelegateStatus,
+  AppConversationItem,
+  AppConversationLoadResult,
+  AppConversationSyncPayload,
+  AppConvexHydrateResult,
+  AppCreditsSnapshot,
+  AppErgoEndpointStatus,
+  AppFireworksEndpointStatus,
+  AppLocalModelSnapshot,
+  AppModelOption,
+  AppOAuthProvider,
+  AppLiveCreditsPayload,
+  AppSubagentState,
+  AppSubqEndpointStatus,
+  AppWorkerEvent
 } from "./schemas.ts"
 
-export const BareMsg = UiSchema.TaggedEnum({
+export const AppMsg = UiSchema.TaggedEnum({
   LoginEmailChanged: { value: Schema.String },
   LoginCodeChanged: { value: Schema.String },
   LoginSubmittedEmail: {},
   LoginClickedResend: {},
-  LoginMagicStartSettled: { result: BareAuthRpcAck },
+  LoginMagicStartSettled: { result: AppAuthRpcAck },
   LoginSubmittedCode: {},
   LoginClickedChangeEmail: {},
-  LoginClickedOAuth: { provider: BareOAuthProvider },
+  LoginClickedOAuth: { provider: AppOAuthProvider },
   LoginClickedUseLocally: {},
-  LoginAuthSettled: { result: BareAuthRpcAck },
+  LoginAuthSettled: { result: AppAuthRpcAck },
   RequestedSignInFromLocalOnly: {},
   CreditsStatusLoaded: {
-    credits: Schema.NullOr(BareCreditsSnapshot),
+    credits: Schema.NullOr(AppCreditsSnapshot),
     autoClaim: Schema.Boolean
   },
   CreditsLiveSynced: {
     accountId: Schema.String,
-    credits: BareLiveCreditsPayload
+    credits: AppLiveCreditsPayload
   },
   GitHubStatusLiveSynced: {
     accountId: Schema.String,
@@ -82,17 +82,17 @@ export const BareMsg = UiSchema.TaggedEnum({
   },
   TpTeamsLiveSynced: {
     accountId: Schema.String,
-    teams: Schema.Array(BareTeamItem),
-    pendingInvitations: Schema.Array(BareTeamInvitationItem)
+    teams: Schema.Array(AppTeamItem),
+    pendingInvitations: Schema.Array(AppTeamInvitationItem)
   },
   TpTeamDetailsLiveSynced: {
     accountId: Schema.String,
-    details: BareTeamDetails
+    details: AppTeamDetails
   },
   TpProjectsLiveSynced: {
     accountId: Schema.String,
     teamId: Schema.NullOr(Schema.String),
-    projects: Schema.Array(BareProjectItem)
+    projects: Schema.Array(AppProjectItem)
   },
   TpCachedReposLiveSynced: {
     accountId: Schema.String,
@@ -101,7 +101,7 @@ export const BareMsg = UiSchema.TaggedEnum({
   TpProjectWorkspaceLiveSynced: {
     accountId: Schema.String,
     projectId: Schema.String,
-    workspace: BareProjectWorkspaceData
+    workspace: AppProjectWorkspaceData
   },
   CreditsClickedConnectGitHub: {},
   CreditsGitHubConnectSettled: {
@@ -112,19 +112,19 @@ export const BareMsg = UiSchema.TaggedEnum({
   CreditsClaimSettled: {
     ok: Schema.Boolean,
     error: Schema.NullOr(Schema.String),
-    credits: Schema.NullOr(BareCreditsSnapshot)
+    credits: Schema.NullOr(AppCreditsSnapshot)
   },
   CreditsClickedRefresh: {},
   CreditsClickedSkip: {},
   CreditsClickedOpenClaim: {},
-  ConvexHydrated: { result: BareConvexHydrateResult },
+  ConvexHydrated: { result: AppConvexHydrateResult },
   ConversationsSynced: {
     accountId: Schema.String,
-    conversations: Schema.Array(BareConversationItem)
+    conversations: Schema.Array(AppConversationItem)
   },
-  ConversationSynced: { snapshot: BareConversationSyncPayload },
+  ConversationSynced: { snapshot: AppConversationSyncPayload },
   SelectedConversation: { id: Schema.String },
-  ConversationLoaded: { result: BareConversationLoadResult },
+  ConversationLoaded: { result: AppConversationLoadResult },
   StartedNewConversation: {},
   ToggledSidebar: {},
   ClosedSidebar: {},
@@ -150,7 +150,7 @@ export const BareMsg = UiSchema.TaggedEnum({
   },
   SubmitAck: { accepted: Schema.Boolean, conversationId: Schema.optional(Schema.String) },
   Interrupt: {},
-  WorkerEvent: { event: BareWorkerEvent, at: Schema.Number },
+  WorkerEvent: { event: AppWorkerEvent, at: Schema.Number },
   IdleFlushElapsed: { gen: Schema.Number, at: Schema.Number },
   FadeSettled: { messageId: Schema.String },
   RequestedPickCwd: {},
@@ -174,11 +174,11 @@ export const BareMsg = UiSchema.TaggedEnum({
   IdePreferencesSynced: {
     selectedModel: Schema.String,
     interactiveApprovals: Schema.Boolean,
-    models: Schema.Array(BareModelOption)
+    models: Schema.Array(AppModelOption)
   },
   ErgoStatusReceived: {
-    status: BareErgoEndpointStatus,
-    models: Schema.optional(Schema.Array(BareModelOption))
+    status: AppErgoEndpointStatus,
+    models: Schema.optional(Schema.Array(AppModelOption))
   },
   ErgoUrlDraftChanged: { value: Schema.String },
   ErgoApiKeyDraftChanged: { value: Schema.String },
@@ -186,14 +186,14 @@ export const BareMsg = UiSchema.TaggedEnum({
   ErgoClickedTest: {},
   ErgoActionSettled: {
     ok: Schema.Boolean,
-    status: Schema.NullOr(BareErgoEndpointStatus),
-    models: Schema.optional(Schema.Array(BareModelOption)),
+    status: Schema.NullOr(AppErgoEndpointStatus),
+    models: Schema.optional(Schema.Array(AppModelOption)),
     error: Schema.NullOr(Schema.String)
   },
   RequestedOpenErgoSettings: {},
   SubqStatusReceived: {
-    status: BareSubqEndpointStatus,
-    models: Schema.optional(Schema.Array(BareModelOption))
+    status: AppSubqEndpointStatus,
+    models: Schema.optional(Schema.Array(AppModelOption))
   },
   SubqApiKeyDraftChanged: { value: Schema.String },
   SubqClickedSaveAndTest: {},
@@ -201,15 +201,15 @@ export const BareMsg = UiSchema.TaggedEnum({
   SubqClickedTest: {},
   SubqActionSettled: {
     ok: Schema.Boolean,
-    status: Schema.NullOr(BareSubqEndpointStatus),
-    models: Schema.optional(Schema.Array(BareModelOption)),
+    status: Schema.NullOr(AppSubqEndpointStatus),
+    models: Schema.optional(Schema.Array(AppModelOption)),
     error: Schema.NullOr(Schema.String),
     clearDraft: Schema.optional(Schema.Boolean)
   },
   RequestedOpenSubqSettings: {},
   FireworksStatusReceived: {
-    status: BareFireworksEndpointStatus,
-    models: Schema.optional(Schema.Array(BareModelOption))
+    status: AppFireworksEndpointStatus,
+    models: Schema.optional(Schema.Array(AppModelOption))
   },
   FireworksApiKeyDraftChanged: { value: Schema.String },
   FireworksClickedSaveAndTest: {},
@@ -217,19 +217,19 @@ export const BareMsg = UiSchema.TaggedEnum({
   FireworksClickedClearApiKey: {},
   FireworksActionSettled: {
     ok: Schema.Boolean,
-    status: Schema.NullOr(BareFireworksEndpointStatus),
-    models: Schema.optional(Schema.Array(BareModelOption)),
+    status: Schema.NullOr(AppFireworksEndpointStatus),
+    models: Schema.optional(Schema.Array(AppModelOption)),
     clearDraft: Schema.optional(Schema.Boolean),
     error: Schema.NullOr(Schema.String)
   },
   RequestedOpenFireworksSettings: {},
   ClaudeDelegateStatusReceived: {
-    status: BareClaudeDelegateStatus,
-    prefs: Schema.optional(Schema.NullOr(BareClaudeDelegatePrefsSnapshot))
+    status: AppClaudeDelegateStatus,
+    prefs: Schema.optional(Schema.NullOr(AppClaudeDelegatePrefsSnapshot))
   },
   ClaudeDelegateToggledEnabled: { enabled: Schema.Boolean },
-  ClaudeDelegateAuthModeSelected: { authMode: BareClaudeDelegateAuthMode },
-  ClaudeDelegatePermissionModeSelected: { permissionMode: BareClaudeDelegatePermissionMode },
+  ClaudeDelegateAuthModeSelected: { authMode: AppClaudeDelegateAuthMode },
+  ClaudeDelegatePermissionModeSelected: { permissionMode: AppClaudeDelegatePermissionMode },
   ClaudeDelegateToggledWorktreeDefault: { worktreeByDefault: Schema.Boolean },
   ClaudeDelegateBinaryPathDraftChanged: { value: Schema.String },
   ClaudeDelegateModelDraftChanged: { value: Schema.String },
@@ -241,8 +241,8 @@ export const BareMsg = UiSchema.TaggedEnum({
   ClaudeDelegateClickedTest: {},
   ClaudeDelegateActionSettled: {
     ok: Schema.Boolean,
-    status: Schema.NullOr(BareClaudeDelegateStatus),
-    prefs: Schema.optional(Schema.NullOr(BareClaudeDelegatePrefsSnapshot)),
+    status: Schema.NullOr(AppClaudeDelegateStatus),
+    prefs: Schema.optional(Schema.NullOr(AppClaudeDelegatePrefsSnapshot)),
     clearApiKeyDraft: Schema.optional(Schema.Boolean),
     error: Schema.NullOr(Schema.String)
   },
@@ -261,11 +261,11 @@ export const BareMsg = UiSchema.TaggedEnum({
   EnvRefreshedAll: {},
   EnvDataLoaded: {
     environments: Schema.Array(SandboxEnvironment),
-    hosts: Schema.Array(BareDesktopHostItem),
+    hosts: Schema.Array(AppDesktopHostItem),
     cachedRepos: Schema.Array(Schema.String),
     error: Schema.NullOr(Schema.String)
   },
-  EnvTabSelected: { tab: BareEnvironmentsTab },
+  EnvTabSelected: { tab: AppEnvironmentsTab },
   EnvSelectedEnvironment: { envId: Schema.String },
   EnvSelectedDesktopHost: { hostId: Schema.String },
   EnvStartedCreate: {},
@@ -370,9 +370,9 @@ export const BareMsg = UiSchema.TaggedEnum({
   TpPickedTeamContext: { value: Schema.String },
   TpRefreshedAll: {},
   TpWorkspaceDataLoaded: {
-    teams: Schema.Array(BareTeamItem),
-    pendingInvitations: Schema.Array(BareTeamInvitationItem),
-    projects: Schema.Array(BareProjectItem),
+    teams: Schema.Array(AppTeamItem),
+    pendingInvitations: Schema.Array(AppTeamInvitationItem),
+    projects: Schema.Array(AppProjectItem),
     cachedRepos: Schema.Array(Schema.String),
     activeTeamId: Schema.NullOr(Schema.String),
     error: Schema.NullOr(Schema.String)
@@ -380,7 +380,7 @@ export const BareMsg = UiSchema.TaggedEnum({
   TpTeamsTabSelected: { tab: Schema.Literals(["teams", "members", "invitations"]) },
   TpInspectedTeam: { teamId: Schema.String },
   TpTeamDetailsLoaded: {
-    details: Schema.NullOr(BareTeamDetails),
+    details: Schema.NullOr(AppTeamDetails),
     error: Schema.NullOr(Schema.String)
   },
   TpStartedCreateTeam: {},
@@ -440,7 +440,7 @@ export const BareMsg = UiSchema.TaggedEnum({
   TpWorkspaceTabSelected: { tab: Schema.Literals(["coordinator", "threads", "settings"]) },
   TpRefreshedProjectWorkspace: {},
   TpProjectWorkspaceLoaded: {
-    workspace: Schema.NullOr(BareProjectWorkspaceData),
+    workspace: Schema.NullOr(AppProjectWorkspaceData),
     error: Schema.NullOr(Schema.String)
   },
   TpCoordinatorDraftChanged: { value: Schema.String },
@@ -465,7 +465,7 @@ export const BareMsg = UiSchema.TaggedEnum({
   ClosedSubagentPane: {},
   ToggledSubagentPane: {},
   ToggledSubagentsStrip: {},
-  SubagentDetailLoaded: { subagent: Schema.NullOr(BareSubagentState) },
+  SubagentDetailLoaded: { subagent: Schema.NullOr(AppSubagentState) },
   RequestedStopSubagent: { id: Schema.String },
   StopSubagentSettled: { id: Schema.String, ok: Schema.Boolean },
   SubagentDraftChanged: { value: Schema.String },
@@ -480,7 +480,7 @@ export const BareMsg = UiSchema.TaggedEnum({
   ToggledJobsStrip: {},
   RefreshedJobDetail: { id: Schema.String },
   JobDetailLoaded: {
-    job: Schema.NullOr(BareBackgroundJobState),
+    job: Schema.NullOr(AppBackgroundJobState),
     requestedId: Schema.String
   },
   RequestedStopJob: { id: Schema.String },
@@ -488,10 +488,10 @@ export const BareMsg = UiSchema.TaggedEnum({
   JobPollTick: { jobId: Schema.String },
 
   // Electron-only Psionic Local Models management
-  LocalModelSnapshotReceived: { snapshot: BareLocalModelSnapshot },
+  LocalModelSnapshotReceived: { snapshot: AppLocalModelSnapshot },
   LocalModelActionSettled: {
     ok: Schema.Boolean,
-    snapshot: Schema.NullOr(BareLocalModelSnapshot),
+    snapshot: Schema.NullOr(AppLocalModelSnapshot),
     error: Schema.NullOr(Schema.String),
     clearHfDraft: Schema.optional(Schema.Boolean)
   },
@@ -525,5 +525,5 @@ export const BareMsg = UiSchema.TaggedEnum({
   ToggledRightPaneExpanded: {},
   RightPaneResized: { widthPx: Schema.Number, commit: Schema.Boolean }
 })
-export type BareMsg = typeof BareMsg.Type
+export type AppMsg = typeof AppMsg.Type
 

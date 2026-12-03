@@ -6,41 +6,41 @@ import { applyColorTheme, DEFAULT_COLOR_THEME_ID, isUiColorThemeId, readStoredCo
 initSpinnerEpoch()
 installWindowRefocusGuard()
 import {
-  ApplyBareUpdate,
-  BareApp,
-  type BareMessage,
-  BareMsg,
-  CheckBareUpdate,
-  dispatchBareOpenEnvironments,
-  dispatchBareOpenSettings,
-  enableBareLiveConvexSync,
+  ApplyAppUpdate,
+  OpenAgentsApp,
+  type AppMessage,
+  AppMsg,
+  CheckAppUpdate,
+  dispatchAppOpenEnvironments,
+  dispatchAppOpenSettings,
+  enableAppLiveConvexSync,
   ensureNativeDispatchers,
-  HydrateBareConvex,
+  HydrateAppConvex,
   installThreadScrollTracking,
-  InterruptBareTurn,
+  InterruptAppTurn,
   invokeNativeRpc,
-  LoadBareConversation,
-  PickBareCwd,
+  LoadAppConversation,
+  PickAppCwd,
   postNativeMessage,
-  ProcessBareImages,
-  SaveBareAssistantTurn,
-  SaveBareUserMessage,
-  ScheduleBareFadeSettle,
-  ScheduleBareStreamFlush,
+  ProcessAppImages,
+  SaveAppAssistantTurn,
+  SaveAppUserMessage,
+  ScheduleAppFadeSettle,
+  ScheduleAppStreamFlush,
   scrollThreadToBottom,
-  SetBareConversation,
-  SetBareCwd,
-  StartBareMagicAuth,
-  StartBareOAuth,
-  SubmitBarePrompt,
-  VerifyBareMagicAuth
-} from "./BareApp.ts"
-import { readStoredBareEnvironmentPrefs } from "./components/BareEnvironments.ts"
+  SetAppConversation,
+  SetAppCwd,
+  StartAppMagicAuth,
+  StartAppOAuth,
+  SubmitAppPrompt,
+  VerifyAppMagicAuth
+} from "./OpenAgentsApp.ts"
+import { readStoredAppEnvironmentPrefs } from "./components/AppEnvironments.ts"
 import {
-  BareConvexSyncClient,
-  type BareConvexSyncToken,
+  AppConvexSyncClient,
+  type AppConvexSyncToken,
   DEFAULT_CONVEX_URL
-} from "./services/BareConvexSync.ts"
+} from "./services/AppConvexSync.ts"
 import {
   getInitialMobileMeta,
   invokeMobileRpc,
@@ -57,7 +57,7 @@ interface MobileBootstrapWindow extends Window {
   __oaDesktopPostMessage?: (payload: unknown) => void
   __oaAndroidBridge?: {
     readonly postMessage?: (jsonStr: string) => void
-    readonly postBareMessage?: (jsonStr: string) => void
+    readonly postAppMessage?: (jsonStr: string) => void
   }
 }
 
@@ -98,7 +98,7 @@ const applyMobileDocumentAttrs = (): void => {
   document.documentElement.setAttribute("data-mobile-os", os)
   const nativeInitial =
     typeof window !== "undefined"
-      ? (window as unknown as { readonly __oaBareInitialColorTheme?: unknown }).__oaBareInitialColorTheme
+      ? (window as unknown as { readonly __oaAppInitialColorTheme?: unknown }).__oaAppInitialColorTheme
       : undefined
   const resolvedTheme = isUiColorThemeId(nativeInitial)
     ? nativeInitial
@@ -116,11 +116,11 @@ const installSharedMobileBootstrap = (): void => {
   if (win.__OA_MOBILE_INIT__ || win.__oaAndroidBridge) {
     win.__OA_MOBILE_INIT__ = normalized
   }
-  if (!win.__oaDesktopPostMessage && win.__oaAndroidBridge?.postBareMessage) {
+  if (!win.__oaDesktopPostMessage && win.__oaAndroidBridge?.postAppMessage) {
     const androidBare = win.__oaAndroidBridge
     win.__oaDesktopPostMessage = (payload: unknown) => {
       try {
-        androidBare.postBareMessage?.(JSON.stringify(payload))
+        androidBare.postAppMessage?.(JSON.stringify(payload))
       } catch {
         // ignore serialization errors
       }
@@ -164,7 +164,7 @@ const installEnterSubmitGuard = (): void => {
     (event) => {
       if (event.key !== "Enter" || event.shiftKey || event.isComposing) return
       const target = event.target
-      if (target instanceof HTMLTextAreaElement && target.dataset.testid === "bare-input") {
+      if (target instanceof HTMLTextAreaElement && target.dataset.testid === "app-input") {
         event.preventDefault()
       }
     },
@@ -184,24 +184,24 @@ const installMobileKeyboardDismiss = (): void => {
   if (typeof document === "undefined") return
   document.addEventListener("click", (event) => {
     const active = document.activeElement
-    const isBareComposer =
-      active instanceof HTMLTextAreaElement && active.dataset.testid === "bare-input"
+    const isAppComposer =
+      active instanceof HTMLTextAreaElement && active.dataset.testid === "app-input"
     const isLoginInput =
       active instanceof HTMLInputElement &&
       (active.dataset.testid === "login-email-input" ||
         active.dataset.testid === "login-code-input")
-    if (!isBareComposer && !isLoginInput) {
+    if (!isAppComposer && !isLoginInput) {
       return
     }
     const target = event.target
     if (!(target instanceof Element)) return
-    if (target.closest(".oa-bare-composer-wrap")) return
+    if (target.closest(".oa-app-composer-wrap")) return
     if (target.closest("button, a, input, textarea, summary")) return
     const sel = typeof window !== "undefined" ? window.getSelection() : null
     if (sel && sel.toString().length > 0) return
     if (
-      target.closest(".oa-bare-thread") ||
-      target.classList.contains("oa-bare-shell") ||
+      target.closest(".oa-app-thread") ||
+      target.classList.contains("oa-app-shell") ||
       target.closest(".lw-page")
     ) {
       active.blur()
@@ -211,19 +211,19 @@ const installMobileKeyboardDismiss = (): void => {
 
 let lastHydratedAccountId = ""
 const mobileIdeBridge = installMobileIdeBridge({
-  postBareNative: (msg) => postNativeMessage(msg)
+  postAppNative: (msg) => postNativeMessage(msg)
 })
 
 subscribeMobileEvents((ev) => {
   if (ev.topic === "mobile.openSettings" || ev.topic === "mobile.openUsage") {
-    dispatchBareOpenSettings()
+    dispatchAppOpenSettings()
   } else if (ev.topic === "mobile.openEnvironments") {
-    dispatchBareOpenEnvironments()
+    dispatchAppOpenEnvironments()
   }
 })
 
-const mobileConvexSync = new BareConvexSyncClient({
-  getSyncToken: async (forceRefresh): Promise<BareConvexSyncToken | null> => {
+const mobileConvexSync = new AppConvexSyncClient({
+  getSyncToken: async (forceRefresh): Promise<AppConvexSyncToken | null> => {
     const res = await invokeNativeRpc<Record<string, unknown>>(
       "authSyncToken",
       { forceRefresh },
@@ -250,15 +250,15 @@ const mobileConvexSync = new BareConvexSyncClient({
  * Cloud Session bridge so follow-up turns continue the exact same conversation without creating
  * a duplicate thread.
  */
-const MobileHydrateBareConvexLayer = HydrateBareConvex.toLayer(({ accountId }) =>
-  Effect.promise<BareMsg>(async () => {
+const MobileHydrateAppConvexLayer = HydrateAppConvex.toLayer(({ accountId }) =>
+  Effect.promise<AppMsg>(async () => {
     if (accountId !== lastHydratedAccountId) {
       mobileConvexSync.clearToken()
       lastHydratedAccountId = accountId
     }
     const loaded = await mobileConvexSync.loadLatestConversation()
     if (!loaded) {
-      return BareMsg.ConvexHydrated({
+      return AppMsg.ConvexHydrated({
         result: { accountId, conversationId: "", conversations: [], messages: [] }
       })
     }
@@ -266,7 +266,7 @@ const MobileHydrateBareConvexLayer = HydrateBareConvex.toLayer(({ accountId }) =
       postNativeMessage({ method: "setConversation", conversationId: loaded.conversationId })
       mobileIdeBridge.setActiveConversation(loaded.conversationId)
     }
-    const messages: ReadonlyArray<BareMessage> = loaded.messages.map((m) => ({
+    const messages: ReadonlyArray<AppMessage> = loaded.messages.map((m) => ({
       id: m.id,
       role: m.role,
       text: m.text,
@@ -280,7 +280,7 @@ const MobileHydrateBareConvexLayer = HydrateBareConvex.toLayer(({ accountId }) =
       fadeActive: false
     }))
     mobileIdeBridge.setTranscriptMessages(messages)
-    return BareMsg.ConvexHydrated({
+    return AppMsg.ConvexHydrated({
       result: {
         accountId,
         conversationId: loaded.conversationId,
@@ -292,20 +292,20 @@ const MobileHydrateBareConvexLayer = HydrateBareConvex.toLayer(({ accountId }) =
   })
 )
 
-const MobileLoadBareConversationLayer = LoadBareConversation.toLayer(
+const MobileLoadAppConversationLayer = LoadAppConversation.toLayer(
   ({ accountId, conversationId, gen }) =>
-    Effect.promise<BareMsg>(async () => {
+    Effect.promise<AppMsg>(async () => {
       if (accountId !== lastHydratedAccountId) {
         mobileConvexSync.clearToken()
         lastHydratedAccountId = accountId
       }
       const loaded = await mobileConvexSync.loadConversationSnapshot(conversationId)
       if (loaded === null) {
-        return BareMsg.ConversationLoaded({
+        return AppMsg.ConversationLoaded({
           result: { accountId, conversationId, gen, ok: false, lastEventSeq: 0, messages: [] }
         })
       }
-      const messages: ReadonlyArray<BareMessage> = loaded.messages.map((m) => ({
+      const messages: ReadonlyArray<AppMessage> = loaded.messages.map((m) => ({
         id: m.id,
         role: m.role,
         text: m.text,
@@ -320,7 +320,7 @@ const MobileLoadBareConversationLayer = LoadBareConversation.toLayer(
       }))
       mobileIdeBridge.setActiveConversation(conversationId)
       mobileIdeBridge.setTranscriptMessages(messages)
-      return BareMsg.ConversationLoaded({
+      return AppMsg.ConversationLoaded({
         result: {
           accountId,
           conversationId,
@@ -333,7 +333,7 @@ const MobileLoadBareConversationLayer = LoadBareConversation.toLayer(
     })
 )
 
-const MobileSetBareConversationLayer = SetBareConversation.toLayer(({ conversationId }) =>
+const MobileSetAppConversationLayer = SetAppConversation.toLayer(({ conversationId }) =>
   Effect.sync(() => {
     ensureNativeDispatchers()
     postNativeMessage({ method: "setConversation", conversationId })
@@ -350,7 +350,7 @@ const MobileSetBareConversationLayer = SetBareConversation.toLayer(({ conversati
  * server-side. Suppress duplicate client-side `sync:applySync` writes from the mobile WebView
  * while keeping the Mobile IDE workbench transcript & recent tools up to date.
  */
-const MobileTrackUserMessageLayer = SaveBareUserMessage.toLayer((args) =>
+const MobileTrackUserMessageLayer = SaveAppUserMessage.toLayer((args) =>
   Effect.sync(() => {
     if (args.conversationId) {
       mobileIdeBridge.setActiveConversation(args.conversationId)
@@ -371,7 +371,7 @@ const MobileTrackUserMessageLayer = SaveBareUserMessage.toLayer((args) =>
   })
 )
 
-const MobileTrackAssistantTurnLayer = SaveBareAssistantTurn.toLayer((args) =>
+const MobileTrackAssistantTurnLayer = SaveAppAssistantTurn.toLayer((args) =>
   Effect.sync(() => {
     if (args.conversationId) {
       mobileIdeBridge.setActiveConversation(args.conversationId)
@@ -391,32 +391,32 @@ const MobileTrackAssistantTurnLayer = SaveBareAssistantTurn.toLayer((args) =>
   })
 )
 
-const BareMobileServices = Layer.mergeAll(
-  StartBareMagicAuth.layer,
-  VerifyBareMagicAuth.layer,
-  StartBareOAuth.layer,
-  MobileHydrateBareConvexLayer,
-  MobileLoadBareConversationLayer,
-  MobileSetBareConversationLayer,
+const AppMobileServices = Layer.mergeAll(
+  StartAppMagicAuth.layer,
+  VerifyAppMagicAuth.layer,
+  StartAppOAuth.layer,
+  MobileHydrateAppConvexLayer,
+  MobileLoadAppConversationLayer,
+  MobileSetAppConversationLayer,
   MobileTrackUserMessageLayer,
   MobileTrackAssistantTurnLayer,
-  SubmitBarePrompt.layer,
-  InterruptBareTurn.layer,
-  PickBareCwd.layer,
-  ProcessBareImages.layer,
-  SetBareCwd.layer,
-  CheckBareUpdate.layer,
-  ApplyBareUpdate.layer,
-  ScheduleBareStreamFlush.layer,
-  ScheduleBareFadeSettle.layer
+  SubmitAppPrompt.layer,
+  InterruptAppTurn.layer,
+  PickAppCwd.layer,
+  ProcessAppImages.layer,
+  SetAppCwd.layer,
+  CheckAppUpdate.layer,
+  ApplyAppUpdate.layer,
+  ScheduleAppStreamFlush.layer,
+  ScheduleAppFadeSettle.layer
 )
 
 const Main = Layer.effectDiscard(
   Effect.gen(function* () {
     ensureNativeDispatchers()
-    enableBareLiveConvexSync({ syncClient: mobileConvexSync, streamDeltas: false })
+    enableAppLiveConvexSync({ syncClient: mobileConvexSync, streamDeltas: false })
     applyMobileDocumentAttrs()
-    const envPrefs = readStoredBareEnvironmentPrefs()
+    const envPrefs = readStoredAppEnvironmentPrefs()
     postNativeMessage({
       method: "setEnvironment",
       environmentId: envPrefs.activeEnvId,
@@ -429,9 +429,9 @@ const Main = Layer.effectDiscard(
     installMobileKeyboardDismiss()
     const rootEl = document.getElementById("app")
     if (!rootEl) return
-    yield* BrowserHost.mountEffect(BareApp, {}, rootEl)
+    yield* BrowserHost.mountEffect(OpenAgentsApp, {}, rootEl)
   })
-).pipe(Layer.provide(BareMobileServices))
+).pipe(Layer.provide(AppMobileServices))
 
 if (typeof document !== "undefined" && document.getElementById("app") !== null) {
   Layer.launch(Main).pipe(Effect.runFork)

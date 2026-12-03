@@ -254,10 +254,10 @@ export const SettingsProviderEndpointCard = <Msg>(
 ) =>
   h.section
     .key(options.cardKey)
-    .class("oa-bare-local-card")
+    .class("oa-app-local-card")
     .attrs({ "data-testid": options.testId })
     .children(
-      h.div.class("oa-bare-local-header").children(
+      h.div.class("oa-app-local-header").children(
         h.div.class("flex flex-col gap-0.5 min-w-0").children(
           h.div.class("flex items-center gap-2").children(
             h.h3.class("text-sm font-semibold text-primary").children(options.title),

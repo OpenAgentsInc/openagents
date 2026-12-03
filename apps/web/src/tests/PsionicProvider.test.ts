@@ -203,7 +203,7 @@ describe("Psionic Local Provider Plugin & OpenAgentsEngine routing", () => {
   it("detects consecutive normalized reasoning repeats and auto-bumps sampling temperature + presence_penalty (#14226)", async () => {
     const repeatedReasoning1 = "I have repeated the same grep 3 times. Let me stop and check git diff carefully."
     const repeatedReasoning2 = "I have repeated the same grep 4 times.   Let me stop and check git diff carefully."
-    const distinctReasoning = "Now I will edit BareApp.ts directly to add the model name and tok/s footer."
+    const distinctReasoning = "Now I will edit OpenAgentsApp.ts directly to add the model name and tok/s footer."
 
     expect(computeNormalizedReasoningHash(repeatedReasoning1)).toBe(
       computeNormalizedReasoningHash(repeatedReasoning2)

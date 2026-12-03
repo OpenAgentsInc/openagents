@@ -17,7 +17,7 @@
     "./app": "./src/client/App.ts",
     "./client/*.ts": "./src/client/*.ts",
     "./client/*": "./src/client/*.ts",
-    "./styles.bare.css": "./src/styles.bare.css",
+    "./styles.app.css": "./src/styles.app.css",
     "./styles.css": "./src/styles.css"
   },
   "scripts": {
@@ -37,7 +37,6 @@
     "build": "vite build",
     "build:standalone": "node scripts/build-standalone-clis.mjs",
     "build:app": "vite build --config vite.app.config.ts && node scripts/build-app.mjs",
-    "build:bare": "pnpm run build:app",
     "build:mobile": "vite build --config vite.mobile.config.ts && node scripts/build-mobile.mjs",
     "eval:ade": "node --experimental-strip-types evals/ade-browser.eval.ts",
     "eval:truthfulness": "node --experimental-strip-types evals/multirepo-truthfulness.eval.ts",

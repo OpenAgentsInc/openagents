@@ -7,7 +7,7 @@ import { Input } from "@openagentsinc/ui/primitives"
 import { LoadingIndicator } from "@openagentsinc/ui/primitives"
 import { Select } from "@openagentsinc/ui/primitives"
 import { Switch } from "@openagentsinc/ui/primitives"
-import { type BareLocalModelSnapshot, type BareModel } from "../schemas.ts"
+import { type AppLocalModelSnapshot, type AppModel } from "../schemas.ts"
 import {
   formatContextK,
   formatLocalBytes,
@@ -16,12 +16,12 @@ import {
   formatLocalSpeed,
   formatServerEngineLabel
 } from "../helpers.ts"
-import { BareMsg } from "../msg.ts"
+import { AppMsg } from "../msg.ts"
 
 export const renderLocalModelsSettingsCard = (
-  h: Html.H<BareMsg>,
-  model: BareModel,
-  lm: BareLocalModelSnapshot
+  h: Html.H<AppMsg>,
+  model: AppModel,
+  lm: AppLocalModelSnapshot
 ) => {
   const hw = lm.hardware
   const activeVariant =
@@ -188,15 +188,15 @@ export const renderLocalModelsSettingsCard = (
     hw.freeDiskBytes > 0 ? ` · ${formatLocalBytes(hw.freeDiskBytes)} free` : ""
 
   return h.section
-    .key("bare-settings-local-models")
-    .class("oa-bare-local-card")
+    .key("app-settings-local-models")
+    .class("oa-app-local-card")
     .attrs({
-      "data-testid": "bare-settings-local-models",
+      "data-testid": "app-settings-local-models",
       "data-highlighted": model.localModelHighlight ? "true" : "false"
     })
     .children(
       // Header
-      h.div.class("oa-bare-local-header").children(
+      h.div.class("oa-app-local-header").children(
         h.div.class("flex flex-col gap-0.5 min-w-0").children(
           h.div.class("flex items-center gap-2").children(
             h.h3.class("text-sm font-semibold text-primary").children("Local Models (Psionic)"),
@@ -205,7 +205,7 @@ export const renderLocalModelsSettingsCard = (
               variant: "soft",
               size: "sm",
               pill: true,
-              attrs: { "data-testid": "bare-local-model-cost-badge" },
+              attrs: { "data-testid": "app-local-model-cost-badge" },
               children: "$0.00 (Local)"
             })
           ),
@@ -218,16 +218,16 @@ export const renderLocalModelsSettingsCard = (
       // Hardware row
       !hw.probed
         ? h.div
-            .class("oa-bare-local-hw-row")
-            .attrs({ "data-testid": "bare-local-model-hardware" })
+            .class("oa-app-local-hw-row")
+            .attrs({ "data-testid": "app-local-model-hardware" })
             .children(
               LoadingIndicator(h, { size: 12, label: "Probing hardware" }),
               h.span.class("text-xs text-secondary").children("Checking local GPU and memory…")
             )
         : hw.supported
           ? h.div
-              .class("oa-bare-local-hw-row")
-              .attrs({ "data-testid": "bare-local-model-hardware" })
+              .class("oa-app-local-hw-row")
+              .attrs({ "data-testid": "app-local-model-hardware" })
               .children(
                 h.div.class("flex items-center gap-2 min-w-0").children(
                   Icon(h, { name: "laptop", size: 14 }),
@@ -249,7 +249,7 @@ export const renderLocalModelsSettingsCard = (
               title: "Local inference unavailable on this device",
               description:
                 "Requires Apple Silicon ≥ 12 GB RAM or NVIDIA GPU ≥ 8 GB VRAM. OpenAgents Cloud remains available.",
-              attrs: { "data-testid": "bare-local-model-unsupported" }
+              attrs: { "data-testid": "app-local-model-unsupported" }
             }),
 
       // Highlight callout when user picks local model before weights are downloaded
@@ -259,14 +259,14 @@ export const renderLocalModelsSettingsCard = (
             variant: "soft",
             title: "Download required for local inference",
             description: `Download ${activeVariant.name} (${formatLocalBytes(activeVariant.expectedBytes)}) below to run Inkling 2 Mini locally at $0.00.`,
-            attrs: { "data-testid": "bare-local-model-download-callout" }
+            attrs: { "data-testid": "app-local-model-download-callout" }
           })
         : null,
 
       // Variant selector + primary action buttons
       h.div
-        .class("oa-bare-local-section")
-        .attrs({ "data-testid": "bare-local-model-variant-row" })
+        .class("oa-app-local-section")
+        .attrs({ "data-testid": "app-local-model-variant-row" })
         .children(
           h.div.class("flex items-center justify-between gap-2").children(
             h.span.class("text-xs font-medium text-secondary").children("Model Variant"),
@@ -275,14 +275,14 @@ export const renderLocalModelsSettingsCard = (
               variant: "soft",
               size: "sm",
               pill: true,
-              attrs: { "data-testid": "bare-local-model-variant-badge" },
+              attrs: { "data-testid": "app-local-model-variant-badge" },
               children: variantBadge.label
             })
           ),
-          h.div.class("oa-bare-local-controls").children(
+          h.div.class("oa-app-local-controls").children(
             h.div.class("min-w-0 flex-1").children(
               Select(h, {
-                key: "bare-local-model-variant-select",
+                key: "app-local-model-variant-select",
                 props: {
                   value: lm.activeVariantId,
                   items: variantItems,
@@ -291,10 +291,10 @@ export const renderLocalModelsSettingsCard = (
                   block: true,
                   disabled: isDownloading || isVerifying,
                   ariaLabel: "Local model variant",
-                  testId: "bare-local-model-variant-select"
+                  testId: "app-local-model-variant-select"
                 },
                 onEmit: {
-                  Picked: ({ value }) => BareMsg.LocalModelSelectedVariant({ variantId: value })
+                  Picked: ({ value }) => AppMsg.LocalModelSelectedVariant({ variantId: value })
                 }
               })
             ),
@@ -305,16 +305,16 @@ export const renderLocalModelsSettingsCard = (
                       color: "secondary",
                       variant: "outline",
                       size: "xs",
-                      attrs: { "data-testid": "bare-local-model-pause-btn" },
-                      onClick: BareMsg.LocalModelClickedPause(),
+                      attrs: { "data-testid": "app-local-model-pause-btn" },
+                      onClick: AppMsg.LocalModelClickedPause(),
                       children: "Pause"
                     }),
                     Button(h, {
                       color: "danger",
                       variant: "ghost",
                       size: "xs",
-                      attrs: { "data-testid": "bare-local-model-cancel-btn" },
-                      onClick: BareMsg.LocalModelClickedCancel(),
+                      attrs: { "data-testid": "app-local-model-cancel-btn" },
+                      onClick: AppMsg.LocalModelClickedCancel(),
                       children: "Cancel"
                     })
                   ]
@@ -325,7 +325,7 @@ export const renderLocalModelsSettingsCard = (
                         variant: "outline",
                         size: "xs",
                         disabled: true,
-                        attrs: { "data-testid": "bare-local-model-verifying-btn" },
+                        attrs: { "data-testid": "app-local-model-verifying-btn" },
                         children: [
                           LoadingIndicator(h, { size: 12, label: "Verifying" }),
                           h.span("Verifying…")
@@ -339,8 +339,8 @@ export const renderLocalModelsSettingsCard = (
                           variant: "solid",
                           size: "xs",
                           disabled: dsparkBusy || model.localModelActionBusy,
-                          attrs: { "data-testid": "bare-local-model-resume-btn" },
-                          onClick: BareMsg.LocalModelClickedResume({
+                          attrs: { "data-testid": "app-local-model-resume-btn" },
+                          onClick: AppMsg.LocalModelClickedResume({
                             variantId: activeVariant?.id
                           }),
                           children: "Resume"
@@ -350,8 +350,8 @@ export const renderLocalModelsSettingsCard = (
                           variant: "ghost",
                           size: "xs",
                           disabled: dsparkBusy || model.localModelActionBusy,
-                          attrs: { "data-testid": "bare-local-model-cancel-btn" },
-                          onClick: BareMsg.LocalModelClickedCancel(),
+                          attrs: { "data-testid": "app-local-model-cancel-btn" },
+                          onClick: AppMsg.LocalModelClickedCancel(),
                           children: "Cancel"
                         })
                       ]
@@ -362,8 +362,8 @@ export const renderLocalModelsSettingsCard = (
                             variant: "outline",
                             size: "xs",
                             disabled: model.localModelActionBusy,
-                            attrs: { "data-testid": "bare-local-model-verify-btn" },
-                            onClick: BareMsg.LocalModelClickedVerify({
+                            attrs: { "data-testid": "app-local-model-verify-btn" },
+                            onClick: AppMsg.LocalModelClickedVerify({
                               variantId: activeVariant.id
                             }),
                             children: "Verify SHA-256"
@@ -373,8 +373,8 @@ export const renderLocalModelsSettingsCard = (
                             variant: "ghost",
                             size: "xs",
                             disabled: model.localModelActionBusy,
-                            attrs: { "data-testid": "bare-local-model-delete-btn" },
-                            onClick: BareMsg.LocalModelClickedDelete({
+                            attrs: { "data-testid": "app-local-model-delete-btn" },
+                            onClick: AppMsg.LocalModelClickedDelete({
                               variantId: activeVariant.id
                             }),
                             children: "Delete"
@@ -387,8 +387,8 @@ export const renderLocalModelsSettingsCard = (
                               variant: "solid",
                               size: "xs",
                               disabled: !hw.supported || model.localModelActionBusy,
-                              attrs: { "data-testid": "bare-local-model-import-primary-btn" },
-                              onClick: BareMsg.LocalModelClickedImportGguf(),
+                              attrs: { "data-testid": "app-local-model-import-primary-btn" },
+                              onClick: AppMsg.LocalModelClickedImportGguf(),
                               children: "Import .gguf…"
                             })
                           ]
@@ -398,8 +398,8 @@ export const renderLocalModelsSettingsCard = (
                               variant: "solid",
                               size: "xs",
                               disabled: downloadDisabled,
-                              attrs: { "data-testid": "bare-local-model-download-btn" },
-                              onClick: BareMsg.LocalModelClickedDownload({
+                              attrs: { "data-testid": "app-local-model-download-btn" },
+                              onClick: AppMsg.LocalModelClickedDownload({
                                 variantId: activeVariant?.id
                               }),
                               children: [
@@ -429,18 +429,18 @@ export const renderLocalModelsSettingsCard = (
                 title: "Hugging Face token required",
                 description:
                   "This gated variant requires a Hugging Face read token. Open Advanced below to save your token.",
-                attrs: { "data-testid": "bare-local-model-hf-notice" }
+                attrs: { "data-testid": "app-local-model-hf-notice" }
               })
             : null,
 
           // Live download / verify progress bar
           showProgress
             ? h.div
-                .class("oa-bare-local-progress")
-                .attrs({ "data-testid": "bare-local-model-progress" })
+                .class("oa-app-local-progress")
+                .attrs({ "data-testid": "app-local-model-progress" })
                 .children(
                   h.div
-                    .class("oa-bare-local-progress-track")
+                    .class("oa-app-local-progress-track")
                     .attrs({
                       role: "progressbar",
                       "aria-valuemin": "0",
@@ -450,12 +450,12 @@ export const renderLocalModelsSettingsCard = (
                     })
                     .children(
                       h.div
-                        .class("oa-bare-local-progress-fill")
+                        .class("oa-app-local-progress-fill")
                         .style({ width: `${progressPct}%` })
                     ),
                   h.div
-                    .class("oa-bare-local-progress-meta")
-                    .attrs({ "data-testid": "bare-local-model-progress-text" })
+                    .class("oa-app-local-progress-meta")
+                    .attrs({ "data-testid": "app-local-model-progress-text" })
                     .children(progressLabel)
                 )
             : null,
@@ -470,18 +470,18 @@ export const renderLocalModelsSettingsCard = (
                   color: "secondary",
                   variant: "ghost",
                   size: "xs",
-                  onClick: BareMsg.LocalModelDismissedError(),
+                  onClick: AppMsg.LocalModelDismissedError(),
                   children: "Dismiss"
                 }),
-                attrs: { "data-testid": "bare-local-model-error" }
+                attrs: { "data-testid": "app-local-model-error" }
               })
             : null
         ),
 
       // Fast Decode (DSpark, +640 MB) 1-click companion control row
       h.div
-        .class("oa-bare-local-dspark-row")
-        .attrs({ "data-testid": "bare-local-model-dspark" })
+        .class("oa-app-local-dspark-row")
+        .attrs({ "data-testid": "app-local-model-dspark" })
         .children(
           h.div.class("flex flex-col gap-1 min-w-0 flex-1").children(
             h.div.class("flex items-center gap-2 flex-wrap").children(
@@ -494,7 +494,7 @@ export const renderLocalModelsSettingsCard = (
                 variant: "soft",
                 size: "sm",
                 pill: true,
-                attrs: { "data-testid": "bare-local-model-dspark-badge" },
+                attrs: { "data-testid": "app-local-model-dspark-badge" },
                 children: dsparkBadge.label
               })
             ),
@@ -509,11 +509,11 @@ export const renderLocalModelsSettingsCard = (
             ),
             dsparkBusy
               ? h.div
-                  .class("oa-bare-local-progress")
-                  .attrs({ "data-testid": "bare-local-model-dspark-progress" })
+                  .class("oa-app-local-progress")
+                  .attrs({ "data-testid": "app-local-model-dspark-progress" })
                   .children(
                     h.div
-                      .class("oa-bare-local-progress-track")
+                      .class("oa-app-local-progress-track")
                       .attrs({
                         role: "progressbar",
                         "aria-valuemin": "0",
@@ -525,12 +525,12 @@ export const renderLocalModelsSettingsCard = (
                       })
                       .children(
                         h.div
-                          .class("oa-bare-local-progress-fill")
+                          .class("oa-app-local-progress-fill")
                           .style({ width: `${dsparkProgressPct}%` })
                       ),
                     h.div
-                      .class("oa-bare-local-progress-meta")
-                      .attrs({ "data-testid": "bare-local-model-dspark-progress-text" })
+                      .class("oa-app-local-progress-meta")
+                      .attrs({ "data-testid": "app-local-model-dspark-progress-text" })
                       .children(dsparkProgressLabel)
                   )
               : null
@@ -541,8 +541,8 @@ export const renderLocalModelsSettingsCard = (
                   color: "danger",
                   variant: "ghost",
                   size: "xs",
-                  attrs: { "data-testid": "bare-local-model-dspark-cancel-btn" },
-                  onClick: BareMsg.LocalModelClickedCancel(),
+                  attrs: { "data-testid": "app-local-model-dspark-cancel-btn" },
+                  onClick: AppMsg.LocalModelClickedCancel(),
                   children: "Cancel"
                 })
               : lm.dspark.installed
@@ -551,8 +551,8 @@ export const renderLocalModelsSettingsCard = (
                     variant: "ghost",
                     size: "xs",
                     disabled: model.localModelActionBusy,
-                    attrs: { "data-testid": "bare-local-model-dspark-remove-btn" },
-                    onClick: BareMsg.LocalModelClickedRemoveDspark(),
+                    attrs: { "data-testid": "app-local-model-dspark-remove-btn" },
+                    onClick: AppMsg.LocalModelClickedRemoveDspark(),
                     children: "Remove DSpark"
                   })
                 : Button(h, {
@@ -560,24 +560,24 @@ export const renderLocalModelsSettingsCard = (
                     variant: "outline",
                     size: "xs",
                     disabled: !hw.supported || isDownloading || isVerifying || model.localModelActionBusy,
-                    attrs: { "data-testid": "bare-local-model-dspark-install-btn" },
-                    onClick: BareMsg.LocalModelClickedInstallDspark(),
+                    attrs: { "data-testid": "app-local-model-dspark-install-btn" },
+                    onClick: AppMsg.LocalModelClickedInstallDspark(),
                     children: [Icon(h, { name: "download", size: 12 }), h.span("Install DSpark")]
                   }),
             Switch(h, {
               checked: lm.dspark.installed && lm.dspark.enabled,
               disabled: !hw.supported || model.localModelActionBusy || lm.server.state === "starting",
               ariaLabel: "Enable Fast Decode (DSpark)",
-              testId: "bare-local-model-dspark-switch",
-              onCheckedChange: (checked) => BareMsg.LocalModelToggledDspark({ enabled: checked })
+              testId: "app-local-model-dspark-switch",
+              onCheckedChange: (checked) => AppMsg.LocalModelToggledDspark({ enabled: checked })
             })
           )
         ),
 
       // Server status row
       h.div
-        .class("oa-bare-local-server-row")
-        .attrs({ "data-testid": "bare-local-model-server" })
+        .class("oa-app-local-server-row")
+        .attrs({ "data-testid": "app-local-model-server" })
         .children(
           h.div.class("flex flex-col gap-1 min-w-0").children(
             h.div.class("flex items-center gap-2 flex-wrap").children(
@@ -587,20 +587,20 @@ export const renderLocalModelsSettingsCard = (
                 variant: "soft",
                 size: "sm",
                 pill: true,
-                attrs: { "data-testid": "bare-local-model-server-badge" },
+                attrs: { "data-testid": "app-local-model-server-badge" },
                 children: serverBadge.label
               })
             ),
             telemetryLine !== null
               ? h.span
-                  .class("oa-bare-local-telemetry")
-                  .attrs({ "data-testid": "bare-local-model-telemetry" })
+                  .class("oa-app-local-telemetry")
+                  .attrs({ "data-testid": "app-local-model-telemetry" })
                   .children(telemetryLine)
               : null,
             lm.server.state === "failed" && lm.server.error
               ? h.span
                   .class("text-xs text-tertiary break-words")
-                  .attrs({ "data-testid": "bare-local-model-server-error" })
+                  .attrs({ "data-testid": "app-local-model-server-error" })
                   .children(lm.server.error)
               : null
           ),
@@ -612,8 +612,8 @@ export const renderLocalModelsSettingsCard = (
                     variant: "outline",
                     size: "xs",
                     disabled: model.localModelActionBusy,
-                    attrs: { "data-testid": "bare-local-model-server-stop" },
-                    onClick: BareMsg.LocalModelClickedServerStop(),
+                    attrs: { "data-testid": "app-local-model-server-stop" },
+                    onClick: AppMsg.LocalModelClickedServerStop(),
                     children: "Stop"
                   }),
                   Button(h, {
@@ -621,8 +621,8 @@ export const renderLocalModelsSettingsCard = (
                     variant: "ghost",
                     size: "xs",
                     disabled: model.localModelActionBusy,
-                    attrs: { "data-testid": "bare-local-model-server-restart" },
-                    onClick: BareMsg.LocalModelClickedServerRestart(),
+                    attrs: { "data-testid": "app-local-model-server-restart" },
+                    onClick: AppMsg.LocalModelClickedServerRestart(),
                     children: "Restart"
                   })
                 ]
@@ -633,8 +633,8 @@ export const renderLocalModelsSettingsCard = (
                       variant: "solid",
                       size: "xs",
                       disabled: serverStartDisabled,
-                      attrs: { "data-testid": "bare-local-model-server-retry" },
-                      onClick: BareMsg.LocalModelClickedServerRestart(),
+                      attrs: { "data-testid": "app-local-model-server-retry" },
+                      onClick: AppMsg.LocalModelClickedServerRestart(),
                       children: "Retry"
                     })
                   ]
@@ -644,8 +644,8 @@ export const renderLocalModelsSettingsCard = (
                       variant: "outline",
                       size: "xs",
                       disabled: serverStartDisabled,
-                      attrs: { "data-testid": "bare-local-model-server-start" },
-                      onClick: BareMsg.LocalModelClickedServerStart(),
+                      attrs: { "data-testid": "app-local-model-server-start" },
+                      onClick: AppMsg.LocalModelClickedServerStart(),
                       children: "Start"
                     })
                   ],
@@ -653,24 +653,24 @@ export const renderLocalModelsSettingsCard = (
               color: "secondary",
               variant: "ghost",
               size: "xs",
-              attrs: { "data-testid": "bare-local-model-open-log" },
-              onClick: BareMsg.LocalModelClickedOpenLog(),
+              attrs: { "data-testid": "app-local-model-open-log" },
+              onClick: AppMsg.LocalModelClickedOpenLog(),
               children: "Open Log"
             })
           )
         ),
 
       // Collapsible Advanced drawer
-      h.div.class("oa-bare-local-advanced-wrap").children(
+      h.div.class("oa-app-local-advanced-wrap").children(
         Button(h, {
           color: "secondary",
           variant: "ghost",
           size: "xs",
           attrs: {
-            "data-testid": "bare-local-model-advanced-toggle",
+            "data-testid": "app-local-model-advanced-toggle",
             "aria-expanded": model.localModelAdvancedOpen ? "true" : "false"
           },
-          onClick: BareMsg.LocalModelToggledAdvanced(),
+          onClick: AppMsg.LocalModelToggledAdvanced(),
           children: [
             Icon(h, {
               name: model.localModelAdvancedOpen ? "chevron-up" : "chevron-down",
@@ -681,11 +681,11 @@ export const renderLocalModelsSettingsCard = (
         }),
         model.localModelAdvancedOpen
           ? h.div
-              .class("oa-bare-local-advanced")
-              .attrs({ "data-testid": "bare-local-model-advanced" })
+              .class("oa-app-local-advanced")
+              .attrs({ "data-testid": "app-local-model-advanced" })
               .children(
                 // Context window
-                h.div.class("oa-bare-local-adv-row").children(
+                h.div.class("oa-app-local-adv-row").children(
                   h.div.class("flex flex-col gap-0.5 min-w-0").children(
                     h.span.class("text-xs font-medium text-primary").children("Context Window"),
                     h.span
@@ -693,23 +693,23 @@ export const renderLocalModelsSettingsCard = (
                       .children("Tokens allocated to KV cache for local Inkling 2 Mini.")
                   ),
                   Select(h, {
-                    key: "bare-local-model-ctx-select",
+                    key: "app-local-model-ctx-select",
                     props: {
                       value: String(lm.contextTokens),
                       items: ctxItems,
                       size: "xs",
                       variant: "outline",
                       ariaLabel: "Local context window",
-                      testId: "bare-local-model-ctx-select"
+                      testId: "app-local-model-ctx-select"
                     },
                     onEmit: {
-                      Picked: ({ value }) => BareMsg.LocalModelSelectedContext({ value })
+                      Picked: ({ value }) => AppMsg.LocalModelSelectedContext({ value })
                     }
                   })
                 ),
 
                 // Reasoning effort
-                h.div.class("oa-bare-local-adv-row").children(
+                h.div.class("oa-app-local-adv-row").children(
                   h.div.class("flex flex-col gap-0.5 min-w-0").children(
                     h.span.class("text-xs font-medium text-primary").children("Reasoning Effort"),
                     h.span
@@ -717,23 +717,23 @@ export const renderLocalModelsSettingsCard = (
                       .children("Controls thinking depth on local turns.")
                   ),
                   Select(h, {
-                    key: "bare-local-model-effort-select",
+                    key: "app-local-model-effort-select",
                     props: {
                       value: lm.reasoningEffort,
                       items: effortItems,
                       size: "xs",
                       variant: "outline",
                       ariaLabel: "Local reasoning effort",
-                      testId: "bare-local-model-effort-select"
+                      testId: "app-local-model-effort-select"
                     },
                     onEmit: {
-                      Picked: ({ value }) => BareMsg.LocalModelSelectedReasoningEffort({ value })
+                      Picked: ({ value }) => AppMsg.LocalModelSelectedReasoningEffort({ value })
                     }
                   })
                 ),
 
                 // Prewarm on startup
-                h.div.class("oa-bare-local-adv-row").children(
+                h.div.class("oa-app-local-adv-row").children(
                   h.div.class("flex flex-col gap-0.5 min-w-0").children(
                     h.span.class("text-xs font-medium text-primary").children("Prewarm Server"),
                     h.span
@@ -743,9 +743,9 @@ export const renderLocalModelsSettingsCard = (
                   Switch(h, {
                     checked: lm.prewarm,
                     ariaLabel: "Prewarm local model server",
-                    testId: "bare-local-model-prewarm-switch",
+                    testId: "app-local-model-prewarm-switch",
                     onCheckedChange: (checked) =>
-                      BareMsg.LocalModelToggledPrewarm({ enabled: checked })
+                      AppMsg.LocalModelToggledPrewarm({ enabled: checked })
                   })
                 ),
 
@@ -761,7 +761,7 @@ export const renderLocalModelsSettingsCard = (
                           variant: "soft",
                           size: "sm",
                           pill: true,
-                          attrs: { "data-testid": "bare-local-model-hf-saved-badge" },
+                          attrs: { "data-testid": "app-local-model-hf-saved-badge" },
                           children: "Configured"
                         })
                       : null
@@ -776,8 +776,8 @@ export const renderLocalModelsSettingsCard = (
                           ? "Token configured (paste new token to replace)"
                           : "hf_… (optional, for gated variants)",
                         ariaLabel: "Hugging Face token",
-                        testId: "bare-local-model-hf-input",
-                        onInput: (value) => BareMsg.LocalModelHfTokenDraftChanged({ value })
+                        testId: "app-local-model-hf-input",
+                        onInput: (value) => AppMsg.LocalModelHfTokenDraftChanged({ value })
                       })
                     ),
                     Button(h, {
@@ -787,8 +787,8 @@ export const renderLocalModelsSettingsCard = (
                       disabled:
                         model.localModelHfTokenDraft.trim().length === 0 ||
                         model.localModelActionBusy,
-                      attrs: { "data-testid": "bare-local-model-hf-save" },
-                      onClick: BareMsg.LocalModelClickedSaveHfToken(),
+                      attrs: { "data-testid": "app-local-model-hf-save" },
+                      onClick: AppMsg.LocalModelClickedSaveHfToken(),
                       children: "Save"
                     }),
                     Button(h, {
@@ -796,8 +796,8 @@ export const renderLocalModelsSettingsCard = (
                       variant: "outline",
                       size: "xs",
                       disabled: !lm.hfTokenConfigured || model.localModelActionBusy,
-                      attrs: { "data-testid": "bare-local-model-hf-clear" },
-                      onClick: BareMsg.LocalModelClickedClearHfToken(),
+                      attrs: { "data-testid": "app-local-model-hf-clear" },
+                      onClick: AppMsg.LocalModelClickedClearHfToken(),
                       children: "Clear"
                     })
                   )
@@ -810,16 +810,16 @@ export const renderLocalModelsSettingsCard = (
                     variant: "outline",
                     size: "xs",
                     disabled: model.localModelActionBusy,
-                    attrs: { "data-testid": "bare-local-model-import-btn" },
-                    onClick: BareMsg.LocalModelClickedImportGguf(),
+                    attrs: { "data-testid": "app-local-model-import-btn" },
+                    onClick: AppMsg.LocalModelClickedImportGguf(),
                     children: [Icon(h, { name: "upload", size: 12 }), h.span("Import Local .gguf…")]
                   }),
                   Button(h, {
                     color: "secondary",
                     variant: "outline",
                     size: "xs",
-                    attrs: { "data-testid": "bare-local-model-reveal-btn" },
-                    onClick: BareMsg.LocalModelClickedRevealDir(),
+                    attrs: { "data-testid": "app-local-model-reveal-btn" },
+                    onClick: AppMsg.LocalModelClickedRevealDir(),
                     children: [Icon(h, { name: "folder", size: 12 }), h.span("Reveal Models Folder")]
                   })
                 )

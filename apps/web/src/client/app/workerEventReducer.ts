@@ -7,50 +7,50 @@ import {
   readyAssistantBoundary
 } from "@openagentsinc/ui/dom"
 import { applyColorTheme } from "@openagentsinc/ui/tokens"
-import { generateBareUuid } from "../services/BareConvexSync.ts"
+import { generateAppUuid } from "../services/AppConvexSync.ts"
 import {
-  type BareAutonomousWakeup,
-  type BareMessage,
-  type BareModel,
-  type BareSubagentState,
-  type BareWorkerEvent,
-  EMPTY_BARE_CREDITS,
-  isBareInteractiveAuth
+  type AppAutonomousWakeup,
+  type AppMessage,
+  type AppModel,
+  type AppSubagentState,
+  type AppWorkerEvent,
+  EMPTY_APP_CREDITS,
+  isAppInteractiveAuth
 } from "./schemas.ts"
 import {
   isLocalPsionicModel,
   upsertConversationChronological,
-  writeCachedBareMsgStats
+  writeCachedAppMsgStats
 } from "./helpers.ts"
 import {
-  clearBareStreamDeltaBuffer,
+  clearAppStreamDeltaBuffer,
   defaultConvexSync,
-  focusBareInput,
+  focusAppInput,
   focusLoginField,
   isElectronLocalModelHost,
-  queueBareStreamDelta,
+  queueAppStreamDelta,
   scanByMessageId,
   scrollThreadToBottom
 } from "./bridge.ts"
 import {
-  fetchBareJobDetailCmd,
-  HydrateBareConvex,
-  SaveBareAssistantTurn,
-  ScheduleBareFadeSettle,
-  ScheduleBareStreamFlush
+  fetchAppJobDetailCmd,
+  HydrateAppConvex,
+  SaveAppAssistantTurn,
+  ScheduleAppFadeSettle,
+  ScheduleAppStreamFlush
 } from "./commands.ts"
 import { notifyVoiceDispatchedOutcome } from "./subscriptions.ts"
 import {
   applyBackgroundWorkerEvent,
   applyDeltaToSubagent,
-  type BareStreamCommand,
+  type AppStreamCommand,
   closeRunningThoughts,
   durationBetween,
-  mergeBareBackgroundJobsSync,
+  mergeAppBackgroundJobsSync,
   scrollSubagentPaneToBottom,
   syncSubagentsOntoMessages,
-  upsertBareBackgroundJobSnapshot,
-  upsertBareSubagentSnapshot,
+  upsertAppBackgroundJobSnapshot,
+  upsertAppSubagentSnapshot,
   type WorkerUpdateResult
 } from "./subagentsAndJobsReducer.ts"
 
@@ -58,16 +58,16 @@ export const normalizeWakeupTextForMatch = (raw: string): string =>
   raw.replace(/\s+/g, " ").trim()
 
 export const reconcileAutonomousWakeups = (
-  model: BareModel,
+  model: AppModel,
   conversationId: string,
-  wakeups: ReadonlyArray<BareAutonomousWakeup>,
+  wakeups: ReadonlyArray<AppAutonomousWakeup>,
   at: number
 ): WorkerUpdateResult => {
   if (wakeups.length === 0) {
     return { model, commands: [] }
   }
   const nextMessages = [...model.messages]
-  const commands: Array<BareStreamCommand> = []
+  const commands: Array<AppStreamCommand> = []
   let addedAny = false
   let latestMs = 0
 
@@ -117,7 +117,7 @@ export const reconcileAutonomousWakeups = (
 
     if (model.authState === "signed_in" && conversationId.length > 0) {
       commands.push(
-        SaveBareAssistantTurn.make({
+        SaveAppAssistantTurn.make({
           conversationId,
           turnId,
           text: w.text,
@@ -162,10 +162,10 @@ export const reconcileAutonomousWakeups = (
   }
 }
 
-export const openAutonomousAssistantTurn = (model: BareModel, at: number): BareModel => {
+export const openAutonomousAssistantTurn = (model: AppModel, at: number): AppModel => {
   const assistantSeq = model.nextSeq + 1
-  const turnId = generateBareUuid()
-  const nextMessages: ReadonlyArray<BareMessage> = [
+  const turnId = generateAppUuid()
+  const nextMessages: ReadonlyArray<AppMessage> = [
     ...model.messages,
     {
       id: `msg-${assistantSeq}`,
@@ -194,8 +194,8 @@ export const openAutonomousAssistantTurn = (model: BareModel, at: number): BareM
   }
 }
 export const applyWorkerEvent = (
-  model: BareModel,
-  event: BareWorkerEvent,
+  model: AppModel,
+  event: AppWorkerEvent,
   at: number
 ): WorkerUpdateResult => {
   if (event.kind === "creditsRefresh") {
@@ -207,7 +207,7 @@ export const applyWorkerEvent = (
         event.accountId.length > 0 && event.accountId !== model.hydratedAccountId
       const shouldHydrate =
         changedAccount && model.messages.length === 0 && !model.streaming && !model.submitting
-      const nextModel: BareModel = {
+      const nextModel: AppModel = {
         ...model,
         authState: "signed_in",
         authAccountId: event.accountId,
@@ -224,10 +224,10 @@ export const applyWorkerEvent = (
             }
           : {})
       }
-      queueMicrotask(() => focusBareInput(true))
+      queueMicrotask(() => focusAppInput(true))
       return {
         model: nextModel,
-        commands: shouldHydrate ? [HydrateBareConvex.make({ accountId: event.accountId })] : []
+        commands: shouldHydrate ? [HydrateAppConvex.make({ accountId: event.accountId })] : []
       }
     }
 
@@ -253,7 +253,7 @@ export const applyWorkerEvent = (
               )
             }
           ]
-      queueMicrotask(() => focusBareInput(true))
+      queueMicrotask(() => focusAppInput(true))
       return {
         model: {
           ...model,
@@ -267,7 +267,7 @@ export const applyWorkerEvent = (
           loginError: null,
           loginInfo: null,
           loginCode: "",
-          credits: EMPTY_BARE_CREDITS,
+          credits: EMPTY_APP_CREDITS,
           creditsClaimModalOpen: false,
           conversationsLoading: false
         },
@@ -291,7 +291,7 @@ export const applyWorkerEvent = (
     }
 
     // Signed out: wipe live session state and strictly re-lock to the WorkOS Login Gate.
-    clearBareStreamDeltaBuffer()
+    clearAppStreamDeltaBuffer()
     defaultConvexSync.clearToken()
     scanByMessageId.clear()
     queueMicrotask(() => focusLoginField("login-email-input"))
@@ -307,7 +307,7 @@ export const applyWorkerEvent = (
         loginPendingAction: "none" as const,
         loginError: null,
         loginInfo: null,
-        credits: EMPTY_BARE_CREDITS,
+        credits: EMPTY_APP_CREDITS,
         creditsClaimBusy: false,
         creditsClaimError: null,
         creditsClaimInfo: null,
@@ -407,12 +407,12 @@ export const applyWorkerEvent = (
   }
 
   // Strict auth gate: never process or display inference/worker events while unauthenticated.
-  if (!isBareInteractiveAuth(model.authState)) {
+  if (!isAppInteractiveAuth(model.authState)) {
     return { model, commands: [] }
   }
 
   if (event.kind === "subagent_update") {
-    const nextSubagents = upsertBareSubagentSnapshot(model.subagents, event.subagent)
+    const nextSubagents = upsertAppSubagentSnapshot(model.subagents, event.subagent)
     const nextMessages = syncSubagentsOntoMessages(model.messages, nextSubagents, at > 0 ? at : Date.now())
     return {
       model: {
@@ -477,7 +477,7 @@ export const applyWorkerEvent = (
       return { model, commands: [] }
     }
     const prevJob = model.jobs.find((j) => j.id === event.job.id)
-    const nextJobs = upsertBareBackgroundJobSnapshot(model.jobs, event.job)
+    const nextJobs = upsertAppBackgroundJobSnapshot(model.jobs, event.job)
     const isViewingThisJob =
       model.rightPaneMode === "jobs" && model.activeJobId === event.job.id
     const transitionedToTerminal =
@@ -495,7 +495,7 @@ export const applyWorkerEvent = (
           : {})
       },
       commands: shouldRefreshDetail
-        ? [fetchBareJobDetailCmd.make({ jobId: event.job.id })]
+        ? [fetchAppJobDetailCmd.make({ jobId: event.job.id })]
         : []
     }
   }
@@ -507,7 +507,7 @@ export const applyWorkerEvent = (
             (j) => j.conversationId.length === 0 || j.conversationId === model.conversationId
           )
         : event.jobs
-    const nextJobs = mergeBareBackgroundJobsSync(model.jobs, scopedJobs)
+    const nextJobs = mergeAppBackgroundJobsSync(model.jobs, scopedJobs)
     const activeStillPresent =
       model.activeJobId !== null && nextJobs.some((j) => j.id === model.activeJobId)
     return {
@@ -547,10 +547,10 @@ export const applyWorkerEvent = (
       if (nonQuietWakeups.length === 0) {
         return { model, commands: [] }
       }
-      const commands: Array<BareStreamCommand> =
+      const commands: Array<AppStreamCommand> =
         model.authState === "signed_in"
           ? nonQuietWakeups.map((w) =>
-              SaveBareAssistantTurn.make({
+              SaveAppAssistantTurn.make({
                 conversationId: targetConvId,
                 turnId: `oc-wakeup-${w.id}`,
                 text: w.text,
@@ -650,7 +650,7 @@ export const applyWorkerEvent = (
   let idleTimerArmed = workingModel.idleTimerArmed
   let idleFlushDueAt = workingModel.idleFlushDueAt
   const activity = [...last.activity]
-  let nextSubagents: ReadonlyArray<BareSubagentState> = workingModel.subagents
+  let nextSubagents: ReadonlyArray<AppSubagentState> = workingModel.subagents
   let replyText = last.text
   let replyRawText = last.rawText
   let errorText = last.errorText
@@ -661,7 +661,7 @@ export const applyWorkerEvent = (
   let messageStats = last.stats
   let streaming = last.streaming
   let fadeActive = last.fadeActive
-  const commands: Array<BareStreamCommand> = []
+  const commands: Array<AppStreamCommand> = []
   let shouldScroll = false
   let smoothScroll = false
 
@@ -688,7 +688,7 @@ export const applyWorkerEvent = (
       if (event.text.length === 0) return { model: workingModel, commands: [] }
       if (firstTokenAtMs === undefined && at > 0) firstTokenAtMs = at
       if (workingModel.authState === "signed_in") {
-        queueBareStreamDelta(
+        queueAppStreamDelta(
           workingModel.conversationId,
           workingModel.activeTurnId,
           "thinking_delta",
@@ -796,7 +796,7 @@ export const applyWorkerEvent = (
       if (event.text.length === 0) return { model: workingModel, commands: [] }
       if (firstTokenAtMs === undefined && at > 0) firstTokenAtMs = at
       if (workingModel.authState === "signed_in") {
-        queueBareStreamDelta(
+        queueAppStreamDelta(
           workingModel.conversationId,
           workingModel.activeTurnId,
           "text_delta",
@@ -828,7 +828,7 @@ export const applyWorkerEvent = (
           flushGen += 1
           idleTimerArmed = true
           commands.push(
-            ScheduleBareStreamFlush.make({
+            ScheduleAppStreamFlush.make({
               gen: flushGen,
               delayMs: ASSISTANT_IDLE_FLUSH_MS,
               wakeAt: idleFlushDueAt
@@ -886,7 +886,7 @@ export const applyWorkerEvent = (
         activity.push(nextItem)
       }
       if (isRealSession) {
-        nextSubagents = upsertBareSubagentSnapshot(nextSubagents, {
+        nextSubagents = upsertAppSubagentSnapshot(nextSubagents, {
           id: event.id,
           parentSessionId: event.parentSessionId,
           agent: event.agent,
@@ -913,7 +913,7 @@ export const applyWorkerEvent = (
       break
     }
     case "ended": {
-      clearBareStreamDeltaBuffer(model.conversationId)
+      clearAppStreamDeltaBuffer(model.conversationId)
       closeRunningThoughts(activity, at)
       const flushed = replyText !== replyRawText
       replyText = replyRawText
@@ -962,7 +962,7 @@ export const applyWorkerEvent = (
           tokPerSec: 0
         }
       }
-      writeCachedBareMsgStats(workingModel.conversationId, replyText, messageStats)
+      writeCachedAppMsgStats(workingModel.conversationId, replyText, messageStats)
       const isErr =
         event.ending === "error" ||
         event.ending === "failed" ||
@@ -998,7 +998,7 @@ export const applyWorkerEvent = (
       }
       if (replyText.length > 0) {
         fadeActive = true
-        commands.push(ScheduleBareFadeSettle.make({ messageId: last.id }))
+        commands.push(ScheduleAppFadeSettle.make({ messageId: last.id }))
       } else {
         fadeActive = false
       }
@@ -1008,7 +1008,7 @@ export const applyWorkerEvent = (
         workingModel.activeTurnId.length > 0
       ) {
         commands.push(
-          SaveBareAssistantTurn.make({
+          SaveAppAssistantTurn.make({
             conversationId: workingModel.conversationId,
             turnId: workingModel.activeTurnId,
             text: replyText,

@@ -4,7 +4,7 @@
  * Thin native `MobileBridge` (`http.request` + `http.sseOpen`, haptics, Share Sheet, logout)
  * transport adapter over `CloudIdeBridge.ts`.
  */
-import type { BareMessage } from "../BareApp.ts"
+import type { AppMessage } from "../OpenAgentsApp.ts"
 import {
   CLOUD_IDE_NEON_MODELS,
   createCloudIdeBridge,
@@ -28,15 +28,15 @@ export interface MobileIdeBridgeHandle {
   ) => Promise<T>
   readonly onIdeEvent: (listener: (event: unknown) => void) => () => void
   readonly setActiveConversation: (conversationId: string) => void
-  readonly setTranscriptMessages: (messages: ReadonlyArray<BareMessage>) => void
-  readonly appendTranscriptMessage: (message: BareMessage) => void
+  readonly setTranscriptMessages: (messages: ReadonlyArray<AppMessage>) => void
+  readonly appendTranscriptMessage: (message: AppMessage) => void
   readonly dispose: () => void
 }
 
 export interface MobileIdeBridgeDeps {
   readonly invokeRpc?: typeof invokeMobileRpc
   readonly subscribeEvents?: typeof subscribeMobileEvents
-  readonly postBareNative?: (msg: Record<string, unknown>) => void
+  readonly postAppNative?: (msg: Record<string, unknown>) => void
   readonly getMeta?: typeof getInitialMobileMeta
   readonly storage?: Pick<Storage, "getItem" | "setItem"> | null
   readonly copyClipboard?: (text: string) => Promise<boolean>
@@ -47,7 +47,7 @@ export const MOBILE_NEON_MODELS = CLOUD_IDE_NEON_MODELS
 export const createMobileIdeBridge = (deps: MobileIdeBridgeDeps = {}): MobileIdeBridgeHandle => {
   const rpc = deps.invokeRpc ?? invokeMobileRpc
   const subscribe = deps.subscribeEvents ?? subscribeMobileEvents
-  const postBareNative = deps.postBareNative ?? (() => {})
+  const postAppNative = deps.postAppNative ?? (() => {})
   const getMeta = deps.getMeta ?? getInitialMobileMeta
 
   const activeStreams = new Map<string, { feed: (chunk: string) => void; onClose: () => void }>()
@@ -113,7 +113,7 @@ export const createMobileIdeBridge = (deps: MobileIdeBridgeDeps = {}): MobileIde
     syncPrefsOnBoot: true,
     storage: deps.storage,
     copyClipboard: deps.copyClipboard,
-    postBareNative,
+    postAppNative,
     unsupportedMethodLabel: "mobile",
     btwSystemPrompt:
       "You are OpenAgents Mobile Quick Side Question (/btw). Answer concisely and accurately without assuming edits were applied to the main session.",
@@ -126,10 +126,10 @@ export const createMobileIdeBridge = (deps: MobileIdeBridgeDeps = {}): MobileIde
       await rpc("mobile.shareText", { title, text })
     },
     onCheckUpdate: () => {
-      postBareNative({ method: "checkForUpdate" })
+      postAppNative({ method: "checkForUpdate" })
     },
     onLogout: async () => {
-      postBareNative({ method: "authLogout", id: `logout_${Date.now()}` })
+      postAppNative({ method: "authLogout", id: `logout_${Date.now()}` })
       await rpc("account.logout", {}).catch(() => undefined)
     },
     getHostInfo: () => {

@@ -13,8 +13,8 @@ import {
   UpdateTeamRequest,
   UpsertProjectRequest
 } from "@openagentsinc/shared/teams-projects.ts"
-import { parseBareProjectItem } from "../client/components/BareTeamsProjects.ts"
-import { executeVoiceToolCall, type VoiceToolHostDeps } from "../client/services/BareVoiceTools.ts"
+import { parseAppProjectItem } from "../client/components/AppTeamsProjects.ts"
+import { executeVoiceToolCall, type VoiceToolHostDeps } from "../client/services/AppVoiceTools.ts"
 import { ApiRoutes } from "../server/apiRoutes.ts"
 import { Auth } from "../server/Auth.ts"
 import { DesktopHostHub } from "../server/DesktopHostHub.ts"
@@ -28,9 +28,9 @@ import { TeamProjectStore } from "../server/TeamProjectStore.ts"
 import { WorkOSService } from "../server/WorkOSContract.ts"
 import { WorkspaceService } from "../server/WorkspaceService.ts"
 
-describe("BareTeamsProjects & BareVoiceTools wire contract against server schemas", () => {
+describe("AppTeamsProjects & AppVoiceTools wire contract against server schemas", () => {
   it("parses canonical EnvironmentRepo({ slug }) arrays without dropping secondary repos", () => {
-    const parsed = parseBareProjectItem({
+    const parsed = parseAppProjectItem({
       id: "proj_pqc",
       teamId: "team_pqc",
       name: "PQC 101",
@@ -55,7 +55,7 @@ describe("BareTeamsProjects & BareVoiceTools wire contract against server schema
   })
 
   it.effect(
-    "BareVoiceTools create_project and list_projects round-trip cleanly against real ApiRoutes",
+    "AppVoiceTools create_project and list_projects round-trip cleanly against real ApiRoutes",
     () =>
       Effect.promise(async () => {
         const syncLayer = Layer.sync(SyncTokenService, () => SyncTokenService.makeEphemeral())
@@ -202,7 +202,7 @@ describe("BareTeamsProjects & BareVoiceTools wire contract against server schema
           )
           expect(patchRes.status).toBe(200)
           const patched = (await patchRes.json()) as { project: ProjectRecord }
-          expect(parseBareProjectItem(patched.project)?.repos).toEqual([
+          expect(parseAppProjectItem(patched.project)?.repos).toEqual([
             "OpenAgentsInc/pqc",
             "OpenAgentsInc/coax"
           ])
@@ -215,7 +215,7 @@ describe("BareTeamsProjects & BareVoiceTools wire contract against server schema
             })
           ).toThrow()
 
-          // Confirm other mutation schemas remain aligned with BareApp request shapes
+          // Confirm other mutation schemas remain aligned with OpenAgentsApp request shapes
           expect(
             Schema.decodeUnknownSync(UpdateTeamRequest)({ name: "Open PQC", plan: "pro" }).name
           ).toBe("Open PQC")

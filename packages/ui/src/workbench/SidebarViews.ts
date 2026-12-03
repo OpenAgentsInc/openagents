@@ -100,7 +100,7 @@ export const SidebarTeamContextHeader = <Msg>(
     options.mode === "local"
       ? h.div
           .class("min-w-0 flex-1 pr-1 flex items-center gap-1.5 text-xs font-medium text-primary")
-          .attrs({ "data-testid": options.localBadgeTestId ?? "bare-sidebar-local-mode-badge" })
+          .attrs({ "data-testid": options.localBadgeTestId ?? "app-sidebar-local-mode-badge" })
           .children(
             Icon(h, { name: "laptop", size: 13 }),
             h.span.class("truncate").children(options.titleText ?? "Local Mode")
@@ -294,7 +294,7 @@ export const SidebarUpdateBanner = <Msg>(
   return h.div
     .attrs({
       "data-slot": "sidebar-footer",
-      "data-testid": options.testId ?? "bare-update-banner",
+      "data-testid": options.testId ?? "app-update-banner",
       "data-update-status": options.status
     })
     .children(
@@ -324,7 +324,7 @@ export const SidebarUpdateBanner = <Msg>(
                 variant: "soft",
                 color: "primary",
                 block: true,
-                attrs: { "data-testid": options.actionTestId ?? "bare-update-apply" },
+                attrs: { "data-testid": options.actionTestId ?? "app-update-apply" },
                 onClick: options.onApply,
                 children: actionLabel
               })
@@ -334,7 +334,7 @@ export const SidebarUpdateBanner = <Msg>(
                   variant: "soft",
                   color: "primary",
                   block: true,
-                  attrs: { "data-testid": options.retryTestId ?? "bare-update-retry" },
+                  attrs: { "data-testid": options.retryTestId ?? "app-update-retry" },
                   onClick: options.onRetry,
                   children: actionLabel
                 })

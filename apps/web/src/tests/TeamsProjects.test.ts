@@ -22,7 +22,7 @@ import { SyncTokenService } from "../server/SyncTokenService.ts"
 import { TeamProjectStore } from "../server/TeamProjectStore.ts"
 import { WorkOSService } from "../server/WorkOSContract.ts"
 import { WorkspaceService } from "../server/WorkspaceService.ts"
-import { parseBareProjectItem } from "../client/components/BareTeamsProjects.ts"
+import { parseAppProjectItem } from "../client/components/AppTeamsProjects.ts"
 import type { ProjectRecord, TeamSummary } from "@openagentsinc/shared/teams-projects.ts"
 
 const TestConfect = TestConfect_.TestConfect<typeof confectSchema>()
@@ -458,7 +458,7 @@ describe("Teams & Projects (Confect Domain + REST API)", () => {
         "OpenAgentsInc/openagents.com",
         "OpenAgentsInc/openagents"
       ])
-      const parsedBare = parseBareProjectItem(createdProjBody.project)
+      const parsedBare = parseAppProjectItem(createdProjBody.project)
       expect(parsedBare?.repos).toEqual([
         "OpenAgentsInc/openagents.com",
         "OpenAgentsInc/openagents"

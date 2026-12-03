@@ -100,7 +100,7 @@ import {
   type LocalModelSnapshot
 } from "../shared/ipc.ts"
 import { app, session, type BrowserWindow } from "electron"
-import { BareAuthManager, type BareAuthSession } from "./auth.ts"
+import { DesktopAuthManager, type DesktopAuthSession } from "./auth.ts"
 import {
   ERGO_MODEL_OPTION_ID,
   FIREWORKS_API_KEY_SECRET_NAME,
@@ -2104,7 +2104,7 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
     try {
       const origin = "https://openagents.com"
       let now = 1_800_000_000_000
-      const seedSession: BareAuthSession = {
+      const seedSession: DesktopAuthSession = {
         origin,
         accountId: "wos_user_test_refresh",
         email: "dev@example.test",
@@ -2154,7 +2154,7 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       }
 
       const observedTokens: Array<string | null> = []
-      const manager = new BareAuthManager({
+      const manager = new DesktopAuthManager({
         apiOrigin: origin,
         authFilePath: authFile,
         fetchImpl: fetchStub,
@@ -2192,7 +2192,7 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
         unblock = resolve
       })
       releaseRefresh = () => undefined
-      const gatedFetchManager = new BareAuthManager({
+      const gatedFetchManager = new DesktopAuthManager({
         apiOrigin: origin,
         authFilePath: authFile,
         nowMs: () => now,
@@ -2219,7 +2219,7 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
         unblockLogoutRace = resolve
       })
       const raceTokens: Array<string | null> = []
-      const raceManager = new BareAuthManager({
+      const raceManager = new DesktopAuthManager({
         apiOrigin: origin,
         authFilePath: authFile,
         nowMs: () => now,
@@ -2259,7 +2259,7 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       )
       throwOffline = true
       releaseRefresh = null
-      const offlineManager = new BareAuthManager({
+      const offlineManager = new DesktopAuthManager({
         apiOrigin: origin,
         authFilePath: authFile,
         fetchImpl: fetchStub,

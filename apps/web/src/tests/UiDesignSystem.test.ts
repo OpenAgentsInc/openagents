@@ -535,19 +535,19 @@ describe("OpenAgents UI Design System", () => {
         view: (h) =>
           h.div.children(
             h.div.attrs({ "data-testid": "static-table" }).children(
-              MarkdownView(h, { content: tableMarkdown, className: "oa-bare-reply" })
+              MarkdownView(h, { content: tableMarkdown, className: "oa-app-reply" })
             ),
             h.div.attrs({ "data-testid": "streaming-table" }).children(
               MarkdownView(h, {
                 content: tableMarkdown,
-                className: "oa-bare-reply",
+                className: "oa-app-reply",
                 streaming: true
               })
             ),
             h.div.attrs({ "data-testid": "highlighted-table" }).children(
               MarkdownView(h, {
                 content: tableMarkdown,
-                className: "oa-bare-reply",
+                className: "oa-app-reply",
                 highlightQuery: "14194",
                 activeHighlightIndex: 0
               })

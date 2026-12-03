@@ -12,15 +12,15 @@ import {
   type ImageAttachment
 } from "@openagentsinc/shared/wire.ts"
 import {
-  deriveBareTitle,
-  detectBareSourceDevice,
-  generateBareUuid
-} from "../../services/BareConvexSync.ts"
+  deriveAppTitle,
+  detectAppSourceDevice,
+  generateAppUuid
+} from "../../services/AppConvexSync.ts"
 import {
-  type BareMessage,
-  type BareModel,
-  EMPTY_BARE_CREDITS,
-  isBareInteractiveAuth
+  type AppMessage,
+  type AppModel,
+  EMPTY_APP_CREDITS,
+  isAppInteractiveAuth
 } from "../schemas.ts"
 import {
   isAnyPsionicModel,
@@ -34,42 +34,42 @@ import {
 } from "../helpers.ts"
 import { getDesktopComposer } from "../composerHost.ts"
 import {
-  clearBareStreamDeltaBuffer,
-  focusBareInput,
+  clearAppStreamDeltaBuffer,
+  focusAppInput,
   focusLoginField,
   isElectronLocalModelHost,
   postNativeMessage,
-  requestBareLiveRefresh,
+  requestAppLiveRefresh,
   scrollThreadToBottom
 } from "../bridge.ts"
 import {
   delegateDirectClaudeCmd,
   extractKnownSubagentIdsFromMessages,
-  fetchBareTeamsProjectsCmd,
+  fetchAppTeamsProjectsCmd,
   fetchLocalModelStateCmd,
-  HydrateBareConvex,
-  InterruptBareTurn,
-  LoadBareConversation,
-  mergeBareMessageClientMetadata,
-  ProcessBareImages,
-  SaveBareUserMessage,
-  SetBareConversation,
-  StartBareMagicAuth,
-  StartBareOAuth,
-  SubmitBarePrompt,
-  VerifyBareMagicAuth
+  HydrateAppConvex,
+  InterruptAppTurn,
+  LoadAppConversation,
+  mergeAppMessageClientMetadata,
+  ProcessAppImages,
+  SaveAppUserMessage,
+  SetAppConversation,
+  StartAppMagicAuth,
+  StartAppOAuth,
+  SubmitAppPrompt,
+  VerifyAppMagicAuth
 } from "../commands.ts"
 import {
-  type BareStreamCommand,
+  type AppStreamCommand,
   omitBackgroundThread,
   stashForegroundIfBusy,
   syncSubagentsOntoMessages
 } from "../subagentsAndJobsReducer.ts"
 import { reconcileAutonomousWakeups } from "../workerEventReducer.ts"
 import { bareMessagesEquivalent } from "../views/subagentsAndJobsViews.ts"
-import { fetchBareEnvironmentsCmd } from "../environmentCommands.ts"
-import { defineBareUpdateHandlers } from "./types.ts"
-import { type BareMsg } from "../msg.ts"
+import { fetchAppEnvironmentsCmd } from "../environmentCommands.ts"
+import { defineAppUpdateHandlers } from "./types.ts"
+import { type AppMsg } from "../msg.ts"
 
 const formatRichAttachmentsAndChips = (
   prompt: string,
@@ -101,8 +101,8 @@ const formatRichAttachmentsAndChips = (
   return blocks.join("\n\n").trim()
 }
 
-const submitBarePromptTransition = <Tag extends BareMsg["_tag"]>(
-  $: Component.Update<BareModel, BareMsg, never, {}, {}, Extract<BareMsg, { readonly _tag: Tag }>>,
+const submitAppPromptTransition = <Tag extends AppMsg["_tag"]>(
+  $: Component.Update<AppModel, AppMsg, never, {}, {}, Extract<AppMsg, { readonly _tag: Tag }>>,
   input: {
     readonly rawPrompt: string
     readonly rawAttachments: ReadonlyArray<ImageAttachment>
@@ -112,7 +112,7 @@ const submitBarePromptTransition = <Tag extends BareMsg["_tag"]>(
 ) => {
   // Strict client-side guard: never allow submitting prompts unless authenticated or local_only.
   if (
-    !isBareInteractiveAuth($.model.authState) ||
+    !isAppInteractiveAuth($.model.authState) ||
     $.model.submitting ||
     $.model.streaming ||
     $.model.processingImages ||
@@ -196,8 +196,8 @@ const submitBarePromptTransition = <Tag extends BareMsg["_tag"]>(
         : `${stagedAttachments.length} images`
   const isFirstMessage = $.model.messages.length === 0
   const conversationId =
-    $.model.conversationId.length > 0 ? $.model.conversationId : generateBareUuid()
-  const turnId = generateBareUuid()
+    $.model.conversationId.length > 0 ? $.model.conversationId : generateAppUuid()
+  const turnId = generateAppUuid()
   const now = Date.now()
   const existingConv = $.model.conversations.find((c) => c.id === conversationId)
   const nextConversations = upsertConversationChronological($.model.conversations, {
@@ -205,14 +205,14 @@ const submitBarePromptTransition = <Tag extends BareMsg["_tag"]>(
     title:
       existingConv && existingConv.title.trim().length > 0
         ? existingConv.title
-        : deriveBareTitle(titleSource),
+        : deriveAppTitle(titleSource),
     workspace: $.model.cwd || existingConv?.workspace || "",
-    sourceDevice: existingConv?.sourceDevice || detectBareSourceDevice(),
+    sourceDevice: existingConv?.sourceDevice || detectAppSourceDevice(),
     updatedMs: now
   })
   const userSeq = $.model.nextSeq + 1
   const assistantSeq = userSeq + 1
-  const nextMessages: ReadonlyArray<BareMessage> = [
+  const nextMessages: ReadonlyArray<AppMessage> = [
     ...$.model.messages,
     {
       id: `msg-${userSeq}`,
@@ -244,7 +244,7 @@ const submitBarePromptTransition = <Tag extends BareMsg["_tag"]>(
   scrollThreadToBottom(true)
   queueMicrotask(() => {
     scrollThreadToBottom(true)
-    focusBareInput(true)
+    focusAppInput(true)
   })
   const submitCmd =
     delegateParsed?.kind === "direct"
@@ -258,7 +258,7 @@ const submitBarePromptTransition = <Tag extends BareMsg["_tag"]>(
             ? { permissionMode: delegateParsed.permissionMode }
             : {})
         })
-      : SubmitBarePrompt.make({
+      : SubmitAppPrompt.make({
           conversationId,
           text: workerPrompt,
           ...(stagedAttachments.length > 0 ? { attachments: [...stagedAttachments] } : {})
@@ -286,7 +286,7 @@ const submitBarePromptTransition = <Tag extends BareMsg["_tag"]>(
   if ($.model.authState === "signed_in") {
     return nextTransition.run(
       submitCmd,
-      SaveBareUserMessage.make({
+      SaveAppUserMessage.make({
         conversationId,
         turnId,
         text: trimmed,
@@ -300,7 +300,7 @@ const submitBarePromptTransition = <Tag extends BareMsg["_tag"]>(
   return nextTransition.run(submitCmd)
 }
 
-export const authAndConversationHandlers = defineBareUpdateHandlers({
+export const authAndConversationHandlers = defineAppUpdateHandlers({
     LoginEmailChanged: ($, msg) =>
       $.evolve({ loginEmail: msg.value, loginError: null }),
 
@@ -318,7 +318,7 @@ export const authAndConversationHandlers = defineBareUpdateHandlers({
         loginSentEmail: email,
         loginError: null,
         loginInfo: null
-      }).run(StartBareMagicAuth.make({ email }))
+      }).run(StartAppMagicAuth.make({ email }))
     },
 
     LoginClickedResend: ($) => {
@@ -335,7 +335,7 @@ export const authAndConversationHandlers = defineBareUpdateHandlers({
         loginPendingAction: "resend" as const,
         loginError: null,
         loginInfo: null
-      }).run(StartBareMagicAuth.make({ email }))
+      }).run(StartAppMagicAuth.make({ email }))
     },
 
     LoginMagicStartSettled: ($, { result }) => {
@@ -370,7 +370,7 @@ export const authAndConversationHandlers = defineBareUpdateHandlers({
         loginPendingAction: "verify" as const,
         loginError: null,
         loginInfo: null
-      }).run(VerifyBareMagicAuth.make({ email, code: digits }))
+      }).run(VerifyAppMagicAuth.make({ email, code: digits }))
     },
 
     LoginClickedChangeEmail: ($) => {
@@ -393,7 +393,7 @@ export const authAndConversationHandlers = defineBareUpdateHandlers({
         loginError: null,
         loginInfo: null
       }).run(
-        StartBareOAuth.make({
+        StartAppOAuth.make({
           provider,
           ...(emailHint.length > 0 ? { emailHint } : {})
         })
@@ -424,7 +424,7 @@ export const authAndConversationHandlers = defineBareUpdateHandlers({
             }
           ]
       if (anyInstalled) {
-        queueMicrotask(() => focusBareInput(true))
+        queueMicrotask(() => focusAppInput(true))
       }
       return $.evolve({
         authState: "local_only" as const,
@@ -435,7 +435,7 @@ export const authAndConversationHandlers = defineBareUpdateHandlers({
         loginError: null,
         loginInfo: null,
         loginCode: "",
-        credits: EMPTY_BARE_CREDITS,
+        credits: EMPTY_APP_CREDITS,
         creditsClaimModalOpen: false,
         conversationsLoading: false,
         selectedModel: localModelId,
@@ -471,7 +471,7 @@ export const authAndConversationHandlers = defineBareUpdateHandlers({
           accountId.length > 0 &&
           accountId !== $.model.hydratedAccountId &&
           $.model.messages.length === 0
-        queueMicrotask(() => focusBareInput(true))
+        queueMicrotask(() => focusAppInput(true))
         const next = $.evolve({
           authState: "signed_in" as const,
           authAccountId: accountId,
@@ -490,13 +490,13 @@ export const authAndConversationHandlers = defineBareUpdateHandlers({
         })
         return shouldHydrate
           ? next.run(
-              HydrateBareConvex.make({ accountId }),
-              fetchBareTeamsProjectsCmd.make({ teamId: null, initialAutoPick: true }),
-              fetchBareEnvironmentsCmd.make({})
+              HydrateAppConvex.make({ accountId }),
+              fetchAppTeamsProjectsCmd.make({ teamId: null, initialAutoPick: true }),
+              fetchAppEnvironmentsCmd.make({})
             )
           : next.run(
-              fetchBareTeamsProjectsCmd.make({ teamId: null, initialAutoPick: true }),
-              fetchBareEnvironmentsCmd.make({})
+              fetchAppTeamsProjectsCmd.make({ teamId: null, initialAutoPick: true }),
+              fetchAppEnvironmentsCmd.make({})
             )
       }
       if (result.cancelled === true) {
@@ -549,9 +549,9 @@ export const authAndConversationHandlers = defineBareUpdateHandlers({
       queueMicrotask(() => scrollThreadToBottom(true))
       const hydratedMessages =
         result.conversationId === $.model.conversationId
-          ? mergeBareMessageClientMetadata($.model.messages, result.messages, result.conversationId)
-          : mergeBareMessageClientMetadata([], result.messages, result.conversationId)
-      const hydratedModel: BareModel = {
+          ? mergeAppMessageClientMetadata($.model.messages, result.messages, result.conversationId)
+          : mergeAppMessageClientMetadata([], result.messages, result.conversationId)
+      const hydratedModel: AppModel = {
         ...$.model,
         conversations: mergedConversations,
         conversationsLoading: false,
@@ -644,7 +644,7 @@ export const authAndConversationHandlers = defineBareUpdateHandlers({
             })()
           : $.model.conversations
 
-      const mergedSnapshotMessages = mergeBareMessageClientMetadata(
+      const mergedSnapshotMessages = mergeAppMessageClientMetadata(
         $.model.messages,
         snapshot.messages,
         snapshot.conversationId
@@ -681,7 +681,7 @@ export const authAndConversationHandlers = defineBareUpdateHandlers({
 
     SelectedConversation: ($, { id }) => {
       const targetId = id.trim()
-      if (targetId.length === 0 || !isBareInteractiveAuth($.model.authState)) {
+      if (targetId.length === 0 || !isAppInteractiveAuth($.model.authState)) {
         return $.model
       }
       if ($.model.previewColorTheme !== null || $.model.pinnedPreviewColorTheme) {
@@ -692,7 +692,7 @@ export const authAndConversationHandlers = defineBareUpdateHandlers({
       const closeAfter = isNarrowViewport()
       if (targetId === $.model.conversationId && $.model.loadingConversationId.length === 0) {
         if (!isSignedIn || $.model.submitting || $.model.streaming) {
-          queueMicrotask(() => focusBareInput(true))
+          queueMicrotask(() => focusAppInput(true))
           return $.evolve({
             settingsOpen: false,
             activeView: "chat" as const,
@@ -702,8 +702,8 @@ export const authAndConversationHandlers = defineBareUpdateHandlers({
           })
         }
         const nextGen = $.model.conversationLoadGen + 1
-        requestBareLiveRefresh(true)
-        queueMicrotask(() => focusBareInput(true))
+        requestAppLiveRefresh(true)
+        queueMicrotask(() => focusAppInput(true))
         return $.evolve({
           settingsOpen: false,
           activeView: "chat" as const,
@@ -712,7 +712,7 @@ export const authAndConversationHandlers = defineBareUpdateHandlers({
           conversationLoadGen: nextGen,
           ...(closeAfter ? { sidebarOpen: false } : {})
         }).run(
-          LoadBareConversation.make({
+          LoadAppConversation.make({
             accountId: $.model.authAccountId,
             conversationId: targetId,
             gen: nextGen
@@ -728,7 +728,7 @@ export const authAndConversationHandlers = defineBareUpdateHandlers({
         scrollThreadToBottom(true)
         queueMicrotask(() => {
           scrollThreadToBottom(true)
-          focusBareInput(true)
+          focusAppInput(true)
         })
         const next = $.evolve({
           settingsOpen: false,
@@ -772,7 +772,7 @@ export const authAndConversationHandlers = defineBareUpdateHandlers({
           ...(closeAfter ? { sidebarOpen: false } : {})
         })
         const cachedKnownChildIds = extractKnownSubagentIdsFromMessages(cached.messages)
-        const setConvCmd = SetBareConversation.make({
+        const setConvCmd = SetAppConversation.make({
           conversationId: targetId,
           ...(cachedKnownChildIds.length > 0 ? { knownChildIds: [...cachedKnownChildIds] } : {})
         })
@@ -780,7 +780,7 @@ export const authAndConversationHandlers = defineBareUpdateHandlers({
           ? next.run(setConvCmd)
           : next.run(
               setConvCmd,
-              LoadBareConversation.make({
+              LoadAppConversation.make({
                 accountId: $.model.authAccountId,
                 conversationId: targetId,
                 gen: nextGen
@@ -788,7 +788,7 @@ export const authAndConversationHandlers = defineBareUpdateHandlers({
             )
       }
       if (!isSignedIn) {
-        queueMicrotask(() => focusBareInput(true))
+        queueMicrotask(() => focusAppInput(true))
         return $.evolve({
           settingsOpen: false,
           activeView: "chat" as const,
@@ -829,7 +829,7 @@ export const authAndConversationHandlers = defineBareUpdateHandlers({
           subagentStoppingId: null,
           pendingWakeups: null,
           ...(closeAfter ? { sidebarOpen: false } : {})
-        }).run(SetBareConversation.make({ conversationId: targetId }))
+        }).run(SetAppConversation.make({ conversationId: targetId }))
       }
       return $.evolve({
         settingsOpen: false,
@@ -872,8 +872,8 @@ export const authAndConversationHandlers = defineBareUpdateHandlers({
         pendingWakeups: null,
         ...(closeAfter ? { sidebarOpen: false } : {})
       }).run(
-        SetBareConversation.make({ conversationId: targetId }),
-        LoadBareConversation.make({
+        SetAppConversation.make({ conversationId: targetId }),
+        LoadAppConversation.make({
           accountId: $.model.authAccountId,
           conversationId: targetId,
           gen: nextGen
@@ -901,7 +901,7 @@ export const authAndConversationHandlers = defineBareUpdateHandlers({
           return $.model
         }
         const nextSyncedSeq = Math.max($.model.lastSyncedSeq, result.lastEventSeq ?? 0)
-        const mergedLoadedMessages = mergeBareMessageClientMetadata(
+        const mergedLoadedMessages = mergeAppMessageClientMetadata(
           $.model.messages,
           result.messages,
           result.conversationId
@@ -922,14 +922,14 @@ export const authAndConversationHandlers = defineBareUpdateHandlers({
       scrollThreadToBottom(true)
       queueMicrotask(() => {
         scrollThreadToBottom(true)
-        focusBareInput(true)
+        focusAppInput(true)
       })
-      const loadedMessages = mergeBareMessageClientMetadata(
+      const loadedMessages = mergeAppMessageClientMetadata(
         [],
         result.messages,
         result.conversationId
       )
-      const loadedModel: BareModel = {
+      const loadedModel: AppModel = {
         ...$.model,
         loadingConversationId: "",
         lastSyncedSeq: Math.max($.model.lastSyncedSeq, result.lastEventSeq ?? 0),
@@ -944,13 +944,13 @@ export const authAndConversationHandlers = defineBareUpdateHandlers({
           : null
       const reconciled = pending
         ? reconcileAutonomousWakeups(loadedModel, result.conversationId, pending, Date.now())
-        : { model: loadedModel, commands: [] as ReadonlyArray<BareStreamCommand> }
+        : { model: loadedModel, commands: [] as ReadonlyArray<AppStreamCommand> }
       const cmds: Array<
-        BareStreamCommand | Command.Command<Component.Noop, SetBareConversation>
+        AppStreamCommand | Command.Command<Component.Noop, SetAppConversation>
       > = [...reconciled.commands]
       if (knownChildIds.length > 0) {
         cmds.push(
-          SetBareConversation.make({
+          SetAppConversation.make({
             conversationId: result.conversationId,
             knownChildIds: [...knownChildIds]
           })
@@ -960,7 +960,7 @@ export const authAndConversationHandlers = defineBareUpdateHandlers({
     },
 
     StartedNewConversation: ($) => {
-      if (!isBareInteractiveAuth($.model.authState)) {
+      if (!isAppInteractiveAuth($.model.authState)) {
         return $.model
       }
       if ($.model.previewColorTheme !== null || $.model.pinnedPreviewColorTheme) {
@@ -970,9 +970,9 @@ export const authAndConversationHandlers = defineBareUpdateHandlers({
       const closeAfter = isNarrowViewport()
       const stashed = stashForegroundIfBusy($.model)
       if (!$.model.streaming && !$.model.submitting && $.model.conversationId.length > 0) {
-        clearBareStreamDeltaBuffer($.model.conversationId)
+        clearAppStreamDeltaBuffer($.model.conversationId)
       }
-      queueMicrotask(() => focusBareInput(true))
+      queueMicrotask(() => focusAppInput(true))
       return $.evolve({
         settingsOpen: false,
         activeView: "chat" as const,
@@ -1013,11 +1013,11 @@ export const authAndConversationHandlers = defineBareUpdateHandlers({
         subagentStoppingId: null,
         pendingWakeups: null,
         ...(closeAfter ? { sidebarOpen: false } : {})
-      }).run(SetBareConversation.make({ conversationId: "" }))
+      }).run(SetAppConversation.make({ conversationId: "" }))
     },
 
     ToggledSidebar: ($) => {
-      if (!isBareInteractiveAuth($.model.authState)) return $.model
+      if (!isAppInteractiveAuth($.model.authState)) return $.model
       return $.evolve({ sidebarOpen: !$.model.sidebarOpen })
     },
 
@@ -1032,13 +1032,13 @@ export const authAndConversationHandlers = defineBareUpdateHandlers({
       }),
 
     DraftChanged: ($, msg) =>
-      !isBareInteractiveAuth($.model.authState) || $.model.submitting
+      !isAppInteractiveAuth($.model.authState) || $.model.submitting
         ? $.model
         : $.evolve({ draft: msg.value }),
 
     AddedImageFiles: ($, { files }) => {
       if (
-        !isBareInteractiveAuth($.model.authState) ||
+        !isAppInteractiveAuth($.model.authState) ||
         $.model.submitting ||
         $.model.streaming ||
         $.model.loadingConversationId.length > 0 ||
@@ -1064,7 +1064,7 @@ export const authAndConversationHandlers = defineBareUpdateHandlers({
         attachmentError: null,
         draggingImages: false
       }).run(
-        ProcessBareImages.make({
+        ProcessAppImages.make({
           gen: nextGen,
           files: [...files],
           existingCount: $.model.attachments.length
@@ -1073,7 +1073,7 @@ export const authAndConversationHandlers = defineBareUpdateHandlers({
     },
 
     ProcessedImages: ($, { attachments, error, gen }) => {
-      if (!isBareInteractiveAuth($.model.authState) || gen !== $.model.attachmentGen) {
+      if (!isAppInteractiveAuth($.model.authState) || gen !== $.model.attachmentGen) {
         return $.model
       }
       const nextAttachments = [...$.model.attachments, ...attachments].slice(
@@ -1097,7 +1097,7 @@ export const authAndConversationHandlers = defineBareUpdateHandlers({
       $.model.attachmentError !== null ? $.evolve({ attachmentError: null }) : $.model,
 
     DraggingImagesChanged: ($, { dragging }) => {
-      if (!isBareInteractiveAuth($.model.authState) || isAnyPsionicModel($.model.selectedModel)) {
+      if (!isAppInteractiveAuth($.model.authState) || isAnyPsionicModel($.model.selectedModel)) {
         return $.model.draggingImages ? $.evolve({ draggingImages: false }) : $.model
       }
       return $.model.draggingImages === dragging
@@ -1106,7 +1106,7 @@ export const authAndConversationHandlers = defineBareUpdateHandlers({
     },
 
     Submit: ($) =>
-      submitBarePromptTransition($, {
+      submitAppPromptTransition($, {
         rawPrompt: $.model.draft,
         rawAttachments: $.model.attachments
       }),
@@ -1117,7 +1117,7 @@ export const authAndConversationHandlers = defineBareUpdateHandlers({
           attachmentError: psionicTextOnlyTooltip($.model.selectedModel)
         })
       }
-      return submitBarePromptTransition($, {
+      return submitAppPromptTransition($, {
         rawPrompt: prompt,
         rawAttachments: attachments,
         fileAttachments,
@@ -1160,7 +1160,7 @@ export const authAndConversationHandlers = defineBareUpdateHandlers({
       scrollThreadToBottom(true)
       queueMicrotask(() => {
         scrollThreadToBottom(true)
-        focusBareInput(true)
+        focusAppInput(true)
       })
       if (msg.accepted) {
         return $.evolve({ submitting: false })
@@ -1189,9 +1189,9 @@ export const authAndConversationHandlers = defineBareUpdateHandlers({
     },
 
     Interrupt: ($) => {
-      if (!isBareInteractiveAuth($.model.authState) || !$.model.streaming) return $.model
+      if (!isAppInteractiveAuth($.model.authState) || !$.model.streaming) return $.model
       return $.run(
-        InterruptBareTurn.make({
+        InterruptAppTurn.make({
           ...($.model.conversationId.length > 0 ? { conversationId: $.model.conversationId } : {})
         })
       )

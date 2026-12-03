@@ -31,17 +31,17 @@ import {
   ItemDescription,
   ItemTitle
 } from "@openagentsinc/ui/ai"
-import { BARE_PERSONAL_TEAM_VALUE, type BareTeamItem } from "./BareTeamsProjects.ts"
+import { APP_PERSONAL_TEAM_VALUE, type AppTeamItem } from "./AppTeamsProjects.ts"
 
-export const BARE_ENV_PREFS_STORAGE_KEY = "oa.bare.environment.prefs.v1"
+export const APP_ENV_PREFS_STORAGE_KEY = "oa.bare.environment.prefs.v1"
 
-export const BareExecutionTargetKind = Schema.Literals(["cloud", "desktop"])
-export type BareExecutionTargetKind = typeof BareExecutionTargetKind.Type
+export const AppExecutionTargetKind = Schema.Literals(["cloud", "desktop"])
+export type AppExecutionTargetKind = typeof AppExecutionTargetKind.Type
 
-export const BareEnvironmentsTab = Schema.Literals(["sandboxes", "machines"])
-export type BareEnvironmentsTab = typeof BareEnvironmentsTab.Type
+export const AppEnvironmentsTab = Schema.Literals(["sandboxes", "machines"])
+export type AppEnvironmentsTab = typeof AppEnvironmentsTab.Type
 
-export const BareDesktopHostItem = Schema.Struct({
+export const AppDesktopHostItem = Schema.Struct({
   id: Schema.String,
   label: Schema.String,
   hostname: Schema.String,
@@ -53,20 +53,20 @@ export const BareDesktopHostItem = Schema.Struct({
   capabilities: Schema.Array(Schema.String),
   activeGrantsCount: Schema.Number
 })
-export type BareDesktopHostItem = typeof BareDesktopHostItem.Type
+export type AppDesktopHostItem = typeof AppDesktopHostItem.Type
 
-export const BareEnvironmentsState = Schema.Struct({
+export const AppEnvironmentsState = Schema.Struct({
   loaded: Schema.Boolean,
   loading: Schema.Boolean,
   busy: Schema.Boolean,
   error: Schema.NullOr(Schema.String),
   notice: Schema.NullOr(Schema.String),
-  activeTab: BareEnvironmentsTab,
+  activeTab: AppEnvironmentsTab,
   activeEnvId: Schema.String,
-  activeTargetKind: BareExecutionTargetKind,
+  activeTargetKind: AppExecutionTargetKind,
   activeDesktopHostId: Schema.NullOr(Schema.String),
   environments: Schema.Array(SandboxEnvironment),
-  hosts: Schema.Array(BareDesktopHostItem),
+  hosts: Schema.Array(AppDesktopHostItem),
   cachedRepos: Schema.Array(Schema.String),
   connectCommand: Schema.NullOr(Schema.String),
   mintingToken: Schema.Boolean,
@@ -80,23 +80,23 @@ export const BareEnvironmentsState = Schema.Struct({
   draftSetup: Schema.String,
   repoInput: Schema.String
 })
-export type BareEnvironmentsState = typeof BareEnvironmentsState.Type
+export type AppEnvironmentsState = typeof AppEnvironmentsState.Type
 
-export interface StoredBareEnvironmentPrefs {
+export interface StoredAppEnvironmentPrefs {
   readonly activeEnvId: string
-  readonly activeTargetKind: BareExecutionTargetKind
+  readonly activeTargetKind: AppExecutionTargetKind
   readonly activeDesktopHostId: string | null
 }
 
-export const readStoredBareEnvironmentPrefs = (): StoredBareEnvironmentPrefs => {
-  const fallback: StoredBareEnvironmentPrefs = {
+export const readStoredAppEnvironmentPrefs = (): StoredAppEnvironmentPrefs => {
+  const fallback: StoredAppEnvironmentPrefs = {
     activeEnvId: DEFAULT_ENV_ID,
     activeTargetKind: "cloud",
     activeDesktopHostId: null
   }
   try {
     if (typeof window === "undefined" || !window.localStorage) return fallback
-    const raw = window.localStorage.getItem(BARE_ENV_PREFS_STORAGE_KEY)
+    const raw = window.localStorage.getItem(APP_ENV_PREFS_STORAGE_KEY)
     if (!raw) return fallback
     const parsed: unknown = JSON.parse(raw)
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return fallback
@@ -105,7 +105,7 @@ export const readStoredBareEnvironmentPrefs = (): StoredBareEnvironmentPrefs => 
       typeof rec["activeEnvId"] === "string" && rec["activeEnvId"].trim().length > 0
         ? rec["activeEnvId"].trim()
         : DEFAULT_ENV_ID
-    const activeTargetKind: BareExecutionTargetKind =
+    const activeTargetKind: AppExecutionTargetKind =
       rec["activeTargetKind"] === "desktop" ? "desktop" : "cloud"
     const activeDesktopHostId =
       typeof rec["activeDesktopHostId"] === "string" && rec["activeDesktopHostId"].trim().length > 0
@@ -121,17 +121,17 @@ export const readStoredBareEnvironmentPrefs = (): StoredBareEnvironmentPrefs => 
   }
 }
 
-export const persistBareEnvironmentPrefs = (prefs: StoredBareEnvironmentPrefs): void => {
+export const persistAppEnvironmentPrefs = (prefs: StoredAppEnvironmentPrefs): void => {
   try {
     if (typeof window === "undefined" || !window.localStorage) return
-    window.localStorage.setItem(BARE_ENV_PREFS_STORAGE_KEY, JSON.stringify(prefs))
+    window.localStorage.setItem(APP_ENV_PREFS_STORAGE_KEY, JSON.stringify(prefs))
   } catch {
     // ignore storage failures
   }
 }
 
-export const makeInitialBareEnvironmentsState = (): BareEnvironmentsState => {
-  const stored = readStoredBareEnvironmentPrefs()
+export const makeInitialAppEnvironmentsState = (): AppEnvironmentsState => {
+  const stored = readStoredAppEnvironmentPrefs()
   return {
     loaded: false,
     loading: false,
@@ -170,7 +170,7 @@ const num = (rec: Record<string, unknown>, key: string, fallback = 0): number =>
     ? (rec[key] as number)
     : fallback
 
-export const parseBareSandboxEnvironment = (raw: unknown): SandboxEnvironment | null => {
+export const parseAppSandboxEnvironment = (raw: unknown): SandboxEnvironment | null => {
   const rec = asRecord(raw)
   if (!rec) return null
   const id = str(rec, "id").trim()
@@ -214,7 +214,7 @@ export const parseBareSandboxEnvironment = (raw: unknown): SandboxEnvironment | 
   }
 }
 
-export const parseBareDesktopHostItem = (raw: unknown): BareDesktopHostItem | null => {
+export const parseAppDesktopHostItem = (raw: unknown): AppDesktopHostItem | null => {
   const rec = asRecord(raw)
   if (!rec) return null
   const id = (str(rec, "id") || str(rec, "hostId") || str(rec, "host_pubkey")).trim()
@@ -246,7 +246,7 @@ export const parseBareDesktopHostItem = (raw: unknown): BareDesktopHostItem | nu
   }
 }
 
-export const formatBareEnvironmentSummary = (env: BareEnvironmentsState): string => {
+export const formatAppEnvironmentSummary = (env: AppEnvironmentsState): string => {
   if (env.activeTargetKind === "desktop" && env.activeDesktopHostId) {
     const host = env.hosts.find((h) => h.id === env.activeDesktopHostId)
     if (host) {
@@ -266,9 +266,9 @@ export const formatBareEnvironmentSummary = (env: BareEnvironmentsState): string
   return parts.join(" · ")
 }
 
-export interface BareEnvironmentsHandlers<Msg> {
+export interface AppEnvironmentsHandlers<Msg> {
   readonly onRefresh: () => Msg
-  readonly onSelectTab: (tab: BareEnvironmentsTab) => Msg
+  readonly onSelectTab: (tab: AppEnvironmentsTab) => Msg
   readonly onSelectEnvironment: (envId: string) => Msg
   readonly onSelectDesktopHost: (hostId: string) => Msg
   readonly onStartCreate: () => Msg
@@ -287,13 +287,13 @@ export interface BareEnvironmentsHandlers<Msg> {
   readonly onRevokeHost: (hostId: string) => Msg
 }
 
-export const renderBareEnvironmentsPane = <Msg>(
+export const renderAppEnvironmentsPane = <Msg>(
   h: Html.H<Msg>,
-  state: BareEnvironmentsState,
+  state: AppEnvironmentsState,
   opts: {
     readonly activeTeamId: string | null
-    readonly teams: ReadonlyArray<BareTeamItem>
-    readonly handlers: BareEnvironmentsHandlers<Msg>
+    readonly teams: ReadonlyArray<AppTeamItem>
+    readonly handlers: AppEnvironmentsHandlers<Msg>
   }
 ) => {
   const { activeTeamId, teams, handlers } = opts
@@ -314,16 +314,16 @@ export const renderBareEnvironmentsPane = <Msg>(
   const onlineHostCount = state.hosts.filter((host) => host.online).length
   const activeTeams = teams.filter((t) => t.status !== "archived")
   const scopeItems = [
-    { value: BARE_PERSONAL_TEAM_VALUE, label: "Personal" },
+    { value: APP_PERSONAL_TEAM_VALUE, label: "Personal" },
     ...activeTeams.map((t) => ({ value: t.id, label: `Team: ${t.name}` }))
   ]
 
   return h.main
-    .key("bare-environments-view")
-    .class("oa-bare-settings-scroll")
-    .attrs({ "data-testid": "bare-environments-view" })
+    .key("app-environments-view")
+    .class("oa-app-settings-scroll")
+    .attrs({ "data-testid": "app-environments-view" })
     .children(
-      h.div.class("oa-bare-settings-inner").children(
+      h.div.class("oa-app-settings-inner").children(
         h.div.class("flex flex-wrap items-start justify-between gap-3").children(
           h.div.class("flex flex-col gap-1 min-w-0").children(
             h.h2.class("text-lg font-semibold text-primary").children("Environments & Machines"),
@@ -339,7 +339,7 @@ export const renderBareEnvironmentsPane = <Msg>(
               variant: "outline",
               size: "xs",
               disabled: state.loading || state.busy,
-              attrs: { "data-testid": "bare-env-refresh-btn" },
+              attrs: { "data-testid": "app-env-refresh-btn" },
               onClick: handlers.onRefresh(),
               children: [
                 state.loading
@@ -353,7 +353,7 @@ export const renderBareEnvironmentsPane = <Msg>(
               variant: "solid",
               size: "xs",
               disabled: state.busy,
-              attrs: { "data-testid": "bare-env-new-btn" },
+              attrs: { "data-testid": "app-env-new-btn" },
               onClick: handlers.onStartCreate(),
               children: [Icon(h, { name: "plus", size: 12 }), h.span("New Environment")]
             })
@@ -366,7 +366,7 @@ export const renderBareEnvironmentsPane = <Msg>(
               variant: "soft",
               title: "Environment error",
               description: state.error,
-              attrs: { "data-testid": "bare-env-error" }
+              attrs: { "data-testid": "app-env-error" }
             })
           : null,
 
@@ -375,7 +375,7 @@ export const renderBareEnvironmentsPane = <Msg>(
               color: "success",
               variant: "soft",
               description: state.notice,
-              attrs: { "data-testid": "bare-env-notice" }
+              attrs: { "data-testid": "app-env-notice" }
             })
           : null,
 
@@ -408,7 +408,7 @@ export const renderBareEnvironmentsPane = <Msg>(
               variant: "soft",
               size: "sm",
               pill: true,
-              attrs: { "data-testid": "bare-env-active-badge" },
+              attrs: { "data-testid": "app-env-active-badge" },
               children: activeHost !== null ? "Machine" : "Cloud Sandbox"
             }),
             activeHost !== null
@@ -416,7 +416,7 @@ export const renderBareEnvironmentsPane = <Msg>(
                   color: "secondary",
                   variant: "outline",
                   size: "xs",
-                  attrs: { "data-testid": "bare-env-switch-cloud-btn" },
+                  attrs: { "data-testid": "app-env-switch-cloud-btn" },
                   onClick: handlers.onSelectEnvironment(activeEnv?.id ?? DEFAULT_ENV_ID),
                   children: "Use Cloud"
                 })
@@ -427,9 +427,9 @@ export const renderBareEnvironmentsPane = <Msg>(
         // Editor form (when creating or editing a custom sandbox environment)
         state.formMode !== "none"
           ? h.section
-              .key("bare-env-form")
-              .class("oa-bare-local-card")
-              .attrs({ "data-testid": "bare-env-form" })
+              .key("app-env-form")
+              .class("oa-app-local-card")
+              .attrs({ "data-testid": "app-env-form" })
               .children(
                 h.div.class("flex items-center justify-between gap-2").children(
                   h.h3
@@ -444,7 +444,7 @@ export const renderBareEnvironmentsPane = <Msg>(
                     variant: "ghost",
                     size: "xs",
                     disabled: state.busy,
-                    attrs: { "data-testid": "bare-env-form-cancel" },
+                    attrs: { "data-testid": "app-env-form-cancel" },
                     onClick: handlers.onCancelForm(),
                     children: "Cancel"
                   })
@@ -458,7 +458,7 @@ export const renderBareEnvironmentsPane = <Msg>(
                       size: "sm",
                       variant: "outline",
                       ariaLabel: "Environment name",
-                      testId: "bare-env-name-input",
+                      testId: "app-env-name-input",
                       onInput: handlers.onChangeName
                     })
                   ),
@@ -466,14 +466,14 @@ export const renderBareEnvironmentsPane = <Msg>(
                     ? h.div.class("flex flex-col gap-1").children(
                         h.label.class("text-xs font-medium text-secondary").children("Scope"),
                         Select(h, {
-                          key: "bare-env-scope-select",
+                          key: "app-env-scope-select",
                           props: {
-                            value: state.draftTeamId ?? BARE_PERSONAL_TEAM_VALUE,
+                            value: state.draftTeamId ?? APP_PERSONAL_TEAM_VALUE,
                             items: scopeItems,
                             size: "sm",
                             variant: "outline",
                             ariaLabel: "Environment workspace scope",
-                            testId: "bare-env-scope-select"
+                            testId: "app-env-scope-select"
                           },
                           onEmit: {
                             Picked: ({ value }) => handlers.onChangeTeamScope(value)
@@ -493,7 +493,7 @@ export const renderBareEnvironmentsPane = <Msg>(
                           size: "sm",
                           variant: "outline",
                           ariaLabel: "Repository slug",
-                          testId: "bare-env-repo-input",
+                          testId: "app-env-repo-input",
                           onInput: handlers.onChangeRepoInput
                         })
                       ),
@@ -502,7 +502,7 @@ export const renderBareEnvironmentsPane = <Msg>(
                         variant: "outline",
                         size: "sm",
                         disabled: state.busy || state.repoInput.trim().length === 0,
-                        attrs: { "data-testid": "bare-env-add-repo-btn" },
+                        attrs: { "data-testid": "app-env-add-repo-btn" },
                         onClick: handlers.onAddRepo(),
                         children: "Add"
                       })
@@ -524,7 +524,7 @@ export const renderBareEnvironmentsPane = <Msg>(
                                   uniform: true,
                                   attrs: {
                                     "aria-label": `Remove ${repo.slug}`,
-                                    "data-testid": `bare-env-remove-repo-${repo.slug}`
+                                    "data-testid": `app-env-remove-repo-${repo.slug}`
                                   },
                                   onClick: handlers.onRemoveRepo(repo.slug),
                                   children: Icon(h, { name: "x", size: 11 })
@@ -545,7 +545,7 @@ export const renderBareEnvironmentsPane = <Msg>(
                                 color: "secondary",
                                 variant: "ghost",
                                 size: "2xs",
-                                attrs: { "data-testid": `bare-env-quick-repo-${slug}` },
+                                attrs: { "data-testid": `app-env-quick-repo-${slug}` },
                                 onClick: handlers.onQuickAddRepo(slug),
                                 children: `+ ${slug}`
                               })
@@ -564,7 +564,7 @@ export const renderBareEnvironmentsPane = <Msg>(
                       variant: "outline",
                       attrs: {
                         "aria-label": "Environment setup command",
-                        "data-testid": "bare-env-setup-input"
+                        "data-testid": "app-env-setup-input"
                       },
                       onInput: handlers.onChangeSetup
                     })
@@ -583,7 +583,7 @@ export const renderBareEnvironmentsPane = <Msg>(
                       variant: "solid",
                       size: "sm",
                       disabled: state.busy || state.draftName.trim().length === 0,
-                      attrs: { "data-testid": "bare-env-save-btn" },
+                      attrs: { "data-testid": "app-env-save-btn" },
                       onClick: handlers.onSaveEnvironment(),
                       children: state.busy ? "Saving…" : "Save Environment"
                     })
@@ -594,9 +594,9 @@ export const renderBareEnvironmentsPane = <Msg>(
 
         // Tabs: Cloud Sandboxes | Connected Machines
         Tabs(h, {
-          key: "bare-env-tabs",
+          key: "app-env-tabs",
           value: state.activeTab,
-          testId: "bare-env-tabs",
+          testId: "app-env-tabs",
           onSelect: (value) =>
             handlers.onSelectTab(value === "machines" ? "machines" : "sandboxes"),
           tabs: [
@@ -607,9 +607,9 @@ export const renderBareEnvironmentsPane = <Msg>(
               badge: scopedEnvs.length,
               panel: () =>
                 h.div
-                  .key("bare-env-sandboxes-list")
+                  .key("app-env-sandboxes-list")
                   .class("flex flex-col gap-2.5 pt-3")
-                  .attrs({ "data-testid": "bare-env-sandboxes-list" })
+                  .attrs({ "data-testid": "app-env-sandboxes-list" })
                   .children(
                     ...scopedEnvs.map((env) => {
                       const isSelected =
@@ -620,11 +620,11 @@ export const renderBareEnvironmentsPane = <Msg>(
                       return Item(h, {
                         variant: "outline",
                         attrs: {
-                          "data-testid": `bare-env-item-${env.id}`,
+                          "data-testid": `app-env-item-${env.id}`,
                           "data-selected": isSelected ? "true" : "false"
                         }
                       })
-                        .key(`bare-env-${env.id}`)
+                        .key(`app-env-${env.id}`)
                         .children(
                           ItemContent(h, [
                             h.div.class("flex flex-wrap items-center gap-1.5").children(
@@ -677,7 +677,7 @@ export const renderBareEnvironmentsPane = <Msg>(
                                   variant: "soft",
                                   size: "xs",
                                   disabled: state.busy,
-                                  attrs: { "data-testid": `bare-env-select-${env.id}` },
+                                  attrs: { "data-testid": `app-env-select-${env.id}` },
                                   onClick: handlers.onSelectEnvironment(env.id),
                                   children: "Select"
                                 })
@@ -688,7 +688,7 @@ export const renderBareEnvironmentsPane = <Msg>(
                                   variant: "outline",
                                   size: "xs",
                                   disabled: state.busy,
-                                  attrs: { "data-testid": `bare-env-edit-${env.id}` },
+                                  attrs: { "data-testid": `app-env-edit-${env.id}` },
                                   onClick: handlers.onStartEdit(env.id),
                                   children: "Edit"
                                 })
@@ -699,7 +699,7 @@ export const renderBareEnvironmentsPane = <Msg>(
                                   variant: "ghost",
                                   size: "xs",
                                   disabled: state.busy,
-                                  attrs: { "data-testid": `bare-env-delete-${env.id}` },
+                                  attrs: { "data-testid": `app-env-delete-${env.id}` },
                                   onClick: handlers.onDeleteEnvironment(env.id),
                                   children: "Delete"
                                 })
@@ -716,17 +716,17 @@ export const renderBareEnvironmentsPane = <Msg>(
               badge: onlineHostCount > 0 ? onlineHostCount : state.hosts.length,
               panel: () =>
                 h.div
-                  .key("bare-env-machines-list")
+                  .key("app-env-machines-list")
                   .class("flex flex-col gap-3 pt-3")
-                  .attrs({ "data-testid": "bare-env-machines-list" })
+                  .attrs({ "data-testid": "app-env-machines-list" })
                   .children(
                     // Connect a new machine card
                     h.section
-                      .key("bare-env-connect-machine")
-                      .class("oa-bare-local-card")
-                      .attrs({ "data-testid": "bare-env-connect-machine" })
+                      .key("app-env-connect-machine")
+                      .class("oa-app-local-card")
+                      .attrs({ "data-testid": "app-env-connect-machine" })
                       .children(
-                        h.div.class("oa-bare-local-header").children(
+                        h.div.class("oa-app-local-header").children(
                           h.div.class("flex flex-col gap-0.5 min-w-0").children(
                             h.h3
                               .class("text-sm font-semibold text-primary")
@@ -742,7 +742,7 @@ export const renderBareEnvironmentsPane = <Msg>(
                             variant: "solid",
                             size: "xs",
                             disabled: state.mintingToken,
-                            attrs: { "data-testid": "bare-env-mint-token-btn" },
+                            attrs: { "data-testid": "app-env-mint-token-btn" },
                             onClick: handlers.onMintConnectCommand(),
                             children: state.mintingToken ? "Generating…" : "Generate Command"
                           })
@@ -753,11 +753,11 @@ export const renderBareEnvironmentsPane = <Msg>(
                                 .class(
                                   "rounded-md border border-subtle bg-surface p-2.5 text-xs font-mono text-primary overflow-x-auto whitespace-pre-wrap break-all"
                                 )
-                                .attrs({ "data-testid": "bare-env-connect-cmd" })
+                                .attrs({ "data-testid": "app-env-connect-cmd" })
                                 .children(state.connectCommand),
                               h.div.class("flex justify-end").children(
                                 CopyButton(h, {
-                                  key: "bare-env-copy-cmd",
+                                  key: "app-env-copy-cmd",
                                   props: {
                                     copyValue: state.connectCommand,
                                     label: "Copy Command",
@@ -765,7 +765,7 @@ export const renderBareEnvironmentsPane = <Msg>(
                                     size: "xs",
                                     variant: "outline",
                                     color: "secondary",
-                                    testId: "bare-env-copy-cmd-btn"
+                                    testId: "app-env-copy-cmd-btn"
                                   }
                                 })
                               )
@@ -805,11 +805,11 @@ export const renderBareEnvironmentsPane = <Msg>(
                               return Item(h, {
                                 variant: "outline",
                                 attrs: {
-                                  "data-testid": `bare-host-item-${host.id}`,
+                                  "data-testid": `app-host-item-${host.id}`,
                                   "data-online": host.online ? "true" : "false"
                                 }
                               })
-                                .key(`bare-host-${host.id}`)
+                                .key(`app-host-${host.id}`)
                                 .children(
                                   ItemContent(h, [
                                     h.div.class("flex flex-wrap items-center gap-1.5").children(
@@ -850,7 +850,7 @@ export const renderBareEnvironmentsPane = <Msg>(
                                           variant: "soft",
                                           size: "xs",
                                           disabled: state.busy,
-                                          attrs: { "data-testid": `bare-host-select-${host.id}` },
+                                          attrs: { "data-testid": `app-host-select-${host.id}` },
                                           onClick: handlers.onSelectDesktopHost(host.id),
                                           children: "Use Machine"
                                         })
@@ -860,7 +860,7 @@ export const renderBareEnvironmentsPane = <Msg>(
                                       variant: "ghost",
                                       size: "xs",
                                       disabled: state.busy,
-                                      attrs: { "data-testid": `bare-host-revoke-${host.id}` },
+                                      attrs: { "data-testid": `app-host-revoke-${host.id}` },
                                       onClick: handlers.onRevokeHost(host.id),
                                       children: "Revoke"
                                     })

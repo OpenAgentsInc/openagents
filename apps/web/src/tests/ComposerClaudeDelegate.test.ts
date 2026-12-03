@@ -7,7 +7,7 @@ import {
   type ComposerExternalDelegate
 } from "@openagentsinc/shared/composer.ts"
 import {
-  parseBareSubagentSnapshot,
+  parseAppSubagentSnapshot,
   parseClaudeDelegatePrefs,
   parseClaudeDelegateStatus
 } from "../client/app/schemas.ts"
@@ -154,7 +154,7 @@ describe("Composer /claude and @claude autocomplete triggers (#14285)", () => {
     expect(prefs?.permissionMode).toBe("acceptEdits")
     expect(prefs?.maxBudgetUsd).toBe(7.5)
 
-    const snap = parseBareSubagentSnapshot({
+    const snap = parseAppSubagentSnapshot({
       id: "ext_claude_123",
       parentSessionId: "ses_1",
       agent: "claude",

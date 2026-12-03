@@ -17,11 +17,11 @@ import type {
 import type { ActivityItem } from "@openagentsinc/shared/wire.ts"
 import { Option, Schema } from "effect"
 import {
-  type BareProjectItem,
-  type BareProjectWorkspaceData,
-  type BareTeamItem,
-  parseBareProjectItem
-} from "../components/BareTeamsProjects.ts"
+  type AppProjectItem,
+  type AppProjectWorkspaceData,
+  type AppTeamItem,
+  parseAppProjectItem
+} from "../components/AppTeamsProjects.ts"
 import { BrowserStorage } from "./BrowserStorage.ts"
 
 export const VOICE_PREFS_STORAGE_KEY = "oa_bare_voice_prefs_v1"
@@ -83,9 +83,9 @@ export interface VoiceAccountContextInput {
   readonly userLabel: string
   readonly userEmail: string
   readonly activeTeamId: string | null
-  readonly teams: ReadonlyArray<BareTeamItem>
-  readonly projects: ReadonlyArray<BareProjectItem>
-  readonly activeProjectWorkspace: BareProjectWorkspaceData | null
+  readonly teams: ReadonlyArray<AppTeamItem>
+  readonly projects: ReadonlyArray<AppProjectItem>
+  readonly activeProjectWorkspace: AppProjectWorkspaceData | null
   readonly cwd: string
   readonly recentCwds: ReadonlyArray<string>
   readonly conversations: ReadonlyArray<VoiceAccountConversationSummary>
@@ -396,9 +396,9 @@ export function buildVoiceSystemInstruction(ctx: VoiceAccountContextInput): stri
 }
 
 export function findProjectByNameOrId(
-  projects: ReadonlyArray<BareProjectItem>,
+  projects: ReadonlyArray<AppProjectItem>,
   query: string
-): BareProjectItem | null {
+): AppProjectItem | null {
   const q = query.trim().toLowerCase()
   if (!q) return null
   const exactId = projects.find((p) => p.id.toLowerCase() === q)
@@ -520,8 +520,8 @@ export async function executeVoiceToolCall(
         const res = await deps.callCloudApi("GET", query)
         if (res.ok && res.data && Array.isArray(res.data["projects"])) {
           const remote = (res.data["projects"] as ReadonlyArray<unknown>)
-            .map(parseBareProjectItem)
-            .filter((p): p is BareProjectItem => p !== null)
+            .map(parseAppProjectItem)
+            .filter((p): p is AppProjectItem => p !== null)
           if (remote.length > 0 || projects.length === 0) {
             projects = remote
           }

@@ -35,7 +35,7 @@ function resolveScopedAuthStore(authFilePath: string): DesktopStore {
   return existing
 }
 
-export interface BareAuthSession {
+export interface DesktopAuthSession {
   readonly origin: string
   readonly accountId: string
   readonly email: string
@@ -46,7 +46,7 @@ export interface BareAuthSession {
   readonly expiresAtMs: number
 }
 
-interface BareSyncGrant {
+interface DesktopSyncGrant {
   readonly token: string
   readonly expiresAtMs: number
   readonly accountId: string
@@ -98,35 +98,35 @@ const OAUTH_HTML_DONE = buildThemedHtmlDocument({
     '<div class="oa-auth-done"><h1>Signed in to OpenAgents</h1><p>You can close this tab and return to OpenAgents Desktop.</p></div>'
 })
 
-export interface BareAuthManagerOptions {
+export interface DesktopAuthManagerOptions {
   readonly apiOrigin?: string | undefined
   readonly fetchImpl?: typeof fetch | undefined
   readonly authFilePath?: string | undefined
   readonly store?: DesktopStore | undefined
   readonly cipher?: DesktopSecretCipher | undefined
   readonly nowMs?: (() => number) | undefined
-  readonly onSessionChange?: ((session: BareAuthSession | null) => void) | undefined
+  readonly onSessionChange?: ((session: DesktopAuthSession | null) => void) | undefined
 }
 
-export class BareAuthManager {
+export class DesktopAuthManager {
   readonly apiOrigin: string
   private readonly fetchImpl: typeof fetch
   private readonly customAuthFilePath: string | null
   private readonly store: DesktopStore
   private readonly cipher: DesktopSecretCipher | undefined
   private readonly nowMs: () => number
-  private readonly sessionListeners = new Set<(session: BareAuthSession | null) => void>()
-  private session: BareAuthSession | null
+  private readonly sessionListeners = new Set<(session: DesktopAuthSession | null) => void>()
+  private session: DesktopAuthSession | null
   private sessionGen = 0
-  private inFlightRefresh: Promise<{ readonly session: BareAuthSession | null; readonly offline: boolean }> | null = null
-  private cachedSyncGrant: BareSyncGrant | null = null
+  private inFlightRefresh: Promise<{ readonly session: DesktopAuthSession | null; readonly offline: boolean }> | null = null
+  private cachedSyncGrant: DesktopSyncGrant | null = null
   private pendingMagicToken = ""
   private pendingMagicEmail = ""
   private pendingOAuthResolve: ((callbackUrl: URL | null) => void) | null = null
   private activeOAuthServer: http.Server | null = null
 
-  constructor(apiOriginOrOptions?: string | BareAuthManagerOptions) {
-    const opts: BareAuthManagerOptions =
+  constructor(apiOriginOrOptions?: string | DesktopAuthManagerOptions) {
+    const opts: DesktopAuthManagerOptions =
       typeof apiOriginOrOptions === "string" ? { apiOrigin: apiOriginOrOptions } : (apiOriginOrOptions ?? {})
     this.apiOrigin = (opts.apiOrigin ?? resolveApiOrigin()).replace(/\/+$/, "")
     this.fetchImpl = opts.fetchImpl ?? fetch
@@ -144,14 +144,14 @@ export class BareAuthManager {
     this.session = this.loadStoredSession()
   }
 
-  onSessionChange(listener: (session: BareAuthSession | null) => void): () => void {
+  onSessionChange(listener: (session: DesktopAuthSession | null) => void): () => void {
     this.sessionListeners.add(listener)
     return () => {
       this.sessionListeners.delete(listener)
     }
   }
 
-  private notifySessionListeners(session: BareAuthSession | null): void {
+  private notifySessionListeners(session: DesktopAuthSession | null): void {
     for (const listener of this.sessionListeners) {
       try {
         listener(session)
@@ -161,7 +161,7 @@ export class BareAuthManager {
     }
   }
 
-  get currentSession(): BareAuthSession | null {
+  get currentSession(): DesktopAuthSession | null {
     return this.session
   }
 
@@ -220,7 +220,7 @@ export class BareAuthManager {
     }
   }
 
-  private loadStoredSession(): BareAuthSession | null {
+  private loadStoredSession(): DesktopAuthSession | null {
     try {
       const parsed = JSON.parse(fs.readFileSync(this.authFilePath(), "utf8")) as Record<string, unknown>
       if (parsed["origin"] !== this.apiOrigin) return null
@@ -291,7 +291,7 @@ export class BareAuthManager {
     }
   }
 
-  private persistSession(next: BareAuthSession): void {
+  private persistSession(next: DesktopAuthSession): void {
     this.sessionGen += 1
     this.session = next
     this.cachedSyncGrant = null
@@ -360,7 +360,7 @@ export class BareAuthManager {
   private decodeSession(
     obj: Record<string, unknown>,
     fallbackEmail: string
-  ): BareAuthSession | null {
+  ): DesktopAuthSession | null {
     const accessToken = typeof obj["access_token"] === "string" ? obj["access_token"] : ""
     const accountId = typeof obj["account"] === "string" ? obj["account"] : ""
     if (!accessToken || !accountId) return null
@@ -386,14 +386,14 @@ export class BareAuthManager {
   }
 
   private async refreshTokensWithStatus(
-    current: BareAuthSession
-  ): Promise<{ readonly session: BareAuthSession | null; readonly offline: boolean }> {
+    current: DesktopAuthSession
+  ): Promise<{ readonly session: DesktopAuthSession | null; readonly offline: boolean }> {
     if (!current.refreshToken) return { session: null, offline: false }
     if (this.inFlightRefresh) {
       return this.inFlightRefresh
     }
     const startGen = this.sessionGen
-    const task = (async (): Promise<{ readonly session: BareAuthSession | null; readonly offline: boolean }> => {
+    const task = (async (): Promise<{ readonly session: DesktopAuthSession | null; readonly offline: boolean }> => {
       const res = await this.httpJson("POST", "/api/auth/refresh", {
         refresh_token: current.refreshToken
       })
@@ -418,7 +418,7 @@ export class BareAuthManager {
         // Session was cleared or replaced (e.g. logout or re-login) while refresh was in flight.
         return { session: this.session, offline: false }
       }
-      const updated: BareAuthSession = {
+      const updated: DesktopAuthSession = {
         origin: this.apiOrigin,
         accountId:
           typeof res.json["account"] === "string" && res.json["account"].length > 0
@@ -467,7 +467,7 @@ export class BareAuthManager {
   }
 
   async verifyOrRefreshSessionWithStatus(): Promise<{
-    readonly session: BareAuthSession | null
+    readonly session: DesktopAuthSession | null
     readonly offline: boolean
   }> {
     let candidate = this.session
@@ -504,7 +504,7 @@ export class BareAuthManager {
           typeof res.json["workos_user_id"] === "string"
             ? res.json["workos_user_id"]
             : candidate.workosUserId
-        const verified: BareAuthSession = {
+        const verified: DesktopAuthSession = {
           origin: this.apiOrigin,
           accountId: res.json["account"],
           email,
@@ -539,7 +539,7 @@ export class BareAuthManager {
     return { session: null, offline: false }
   }
 
-  async verifyOrRefreshSession(): Promise<BareAuthSession | null> {
+  async verifyOrRefreshSession(): Promise<DesktopAuthSession | null> {
     const res = await this.verifyOrRefreshSessionWithStatus()
     return res.session
   }
@@ -563,7 +563,7 @@ export class BareAuthManager {
   async verifyMagicAuth(
     email: string,
     code: string
-  ): Promise<{ readonly ack: Record<string, unknown>; readonly session: BareAuthSession | null }> {
+  ): Promise<{ readonly ack: Record<string, unknown>; readonly session: DesktopAuthSession | null }> {
     const cleanEmail = email.trim().toLowerCase() || this.pendingMagicEmail
     const digits = code.replace(/\D+/g, "")
     if (!cleanEmail || digits.length < 4) {
@@ -638,7 +638,7 @@ export class BareAuthManager {
   async startOAuth(
     provider: string,
     emailHint?: string
-  ): Promise<{ readonly ack: Record<string, unknown>; readonly session: BareAuthSession | null }> {
+  ): Promise<{ readonly ack: Record<string, unknown>; readonly session: DesktopAuthSession | null }> {
     this.cleanupOAuth()
 
     const cfgRes = await this.httpJson("GET", "/api/auth/workos/config")

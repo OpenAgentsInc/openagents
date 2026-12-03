@@ -1,7 +1,7 @@
 // Firm reason: 6 (Electron main auth, cloud RPC, tool permission approval, MCP panel isolation, and Computer Use safety IPC handlers #14325).
 import type { DesktopAuthIdeMethod } from "@openagentsinc/shared/electron-bridge.ts"
 import { validateComputerUseEvaluateParams } from "../../shared/ipc.ts"
-import type { BareAuthSession } from "../auth.ts"
+import type { DesktopAuthSession } from "../auth.ts"
 import { evaluateComputerUseSafety } from "../computer-use/computerUseGate.ts"
 import { getSharedDesktopMcpAppRegistry } from "../mcp/mcpAppProtocol.ts"
 import {
@@ -109,7 +109,7 @@ export function formatAsyncRpcError(err: unknown, fallback: string): string {
 
 function activateSessionFallback(
   ctx: DesktopMessageContext,
-  session: BareAuthSession
+  session: DesktopAuthSession
 ): void {
   const rt = ctx.ensureRuntime()
   if (rt.authCoordinator) {

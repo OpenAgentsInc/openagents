@@ -27,7 +27,7 @@ describe("MobileIdeBridge", () => {
         apiOrigin: "https://openagents.com",
         initialConversationId: "conv_123"
       }),
-      postBareNative: (msg) => nativePosts.push(msg),
+      postAppNative: (msg) => nativePosts.push(msg),
       subscribeEvents: () => () => {},
       invokeRpc: async <T,>(method: string, params: Record<string, unknown> = {}): Promise<T> => {
         rpcCalls.push({ method, params })
@@ -321,7 +321,7 @@ describe("MobileIdeBridge", () => {
         buildNumber: "1456",
         apiOrigin: "https://openagents.com"
       }),
-      postBareNative: (msg) => nativePosts.push(msg),
+      postAppNative: (msg) => nativePosts.push(msg),
       subscribeEvents: () => () => {},
       invokeRpc: async <T,>(): Promise<T> => ({ ok: true }) as T
     })
@@ -354,7 +354,7 @@ describe("MobileIdeBridge", () => {
         buildNumber: "1456",
         apiOrigin: "https://openagents.com"
       }),
-      postBareNative: () => {},
+      postAppNative: () => {},
       subscribeEvents: () => () => {},
       invokeRpc: async <T,>(): Promise<T> => ({ ok: true }) as T
     })

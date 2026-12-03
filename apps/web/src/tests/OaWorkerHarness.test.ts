@@ -173,12 +173,12 @@ describe("oa-worker hillclimbed core algorithms", () => {
 
   it("preserves immutable user goal verbatim across nested <conversation-checkpoint> compactions (#14222)", () => {
     const ws = makeTempDir("oa-goal-compact-ws-")
-    const targetFile = path.join(ws, "BareApp.ts")
+    const targetFile = path.join(ws, "OpenAgentsApp.ts")
     fs.writeFileSync(targetFile, "export const renderFooter = () => 'ok'\n", "utf8")
     const disk = hashFileOnDisk(targetFile)
     const tracked: Array<TrackedWorkspaceFile> = [
       {
-        relPath: "BareApp.ts",
+        relPath: "OpenAgentsApp.ts",
         absPath: targetFile,
         edited: false,
         editCount: 0,
@@ -194,10 +194,10 @@ describe("oa-worker hillclimbed core algorithms", () => {
     const legacyWrappedCheckpoint = [
       "<conversation-checkpoint>",
       "[Compacted earlier conversation context — 119 earlier messages summarized]",
-      "[Preserved Exact Identifiers & Paths]: BareApp.ts, BareConvexSync.ts",
+      "[Preserved Exact Identifiers & Paths]: OpenAgentsApp.ts, AppConvexSync.ts",
       "",
       "# Restored Working Set (Post-Compaction)",
-      "## BareApp.ts",
+      "## OpenAgentsApp.ts",
       "```ts",
       "export const renderFooter = () => 'ok'",
       "```",
@@ -215,7 +215,7 @@ describe("oa-worker hillclimbed core algorithms", () => {
         { role: "user", text: "what can you do" },
         { role: "assistant", text: "I can help code." },
         { role: "user", text: realGoal },
-        { role: "assistant", text: "Investigating BareApp.ts" }
+        { role: "assistant", text: "Investigating OpenAgentsApp.ts" }
       ],
       cwd: ws,
       trackedFiles: tracked,
@@ -270,9 +270,9 @@ describe("oa-worker hillclimbed core algorithms", () => {
 
   it("sliding-window loop breaker catches A-A-A, periodic A-B-A-B cycles, shell head/tail normalization, editEpoch resets, and FireLoop trips (#14225)", () => {
     // Whitespace & head/tail wrapper normalization on shell commands
-    const s1 = computeToolCallSig("shell", { command: "git diff web/src/client/BareApp.ts | grep tok" })
+    const s1 = computeToolCallSig("shell", { command: "git diff web/src/client/OpenAgentsApp.ts | grep tok" })
     const s2 = computeToolCallSig("shell", {
-      command: "git   diff   web/src/client/BareApp.ts | grep tok | head -n 40 2>&1"
+      command: "git   diff   web/src/client/OpenAgentsApp.ts | grep tok | head -n 40 2>&1"
     })
     expect(s1).toBe(s2)
     expect(canonicalizeToolCallInput("shell", { command: "sed -n '1,50p' a.ts | tail -n 20" })).toBe(
@@ -299,8 +299,8 @@ describe("oa-worker hillclimbed core algorithms", () => {
     expect(evaluateToolCallLoopWindow(w1, entryA(1), 0).action).toBe("allow")
 
     // 2. Periodic cycle A, B, A, B, A, B (unchanged editEpoch) -> hard_block on 3rd A, fire_loop on 3rd B
-    const sB = computeToolCallSig("read", { path: "BareConvexSync.ts" })
-    const entryB: ToolCallWindowEntry = { sig: sB, tool: "read", summary: "read(BareConvexSync.ts)", editEpoch: 0 }
+    const sB = computeToolCallSig("read", { path: "AppConvexSync.ts" })
+    const entryB: ToolCallWindowEntry = { sig: sB, tool: "read", summary: "read(AppConvexSync.ts)", editEpoch: 0 }
     const w2: Array<ToolCallWindowEntry> = [entryA(0), entryB, entryA(0), entryB]
     const thirdA = evaluateToolCallLoopWindow(w2, entryA(0), 0)
     expect(thirdA.action).toBe("hard_block")
@@ -311,7 +311,7 @@ describe("oa-worker hillclimbed core algorithms", () => {
     expect(thirdB.isPeriodicCycle).toBe(true)
 
     expect(isGoalModePrompt("/goal finish all issues")).toBe(true)
-    expect(isGoalModePrompt("fix BareApp.ts")).toBe(false)
+    expect(isGoalModePrompt("fix OpenAgentsApp.ts")).toBe(false)
   })
 
   it("classifies mutating shell commands and detects only newly modified files relative to dirty baseline (#14227)", () => {
@@ -1048,7 +1048,7 @@ describe("OpenAgentsEngine live @opencode/sdk/effect harness integration", () =>
       harness: { gitSnapshot: false, knowledgeRecall: false }
     })
 
-    const targetGoal = "Port model name and tok/s footer into BareApp.ts and verify tests"
+    const targetGoal = "Port model name and tok/s footer into OpenAgentsApp.ts and verify tests"
     try {
       await engine.sendPrompt("what can you do")
       await engine.waitForIdle()

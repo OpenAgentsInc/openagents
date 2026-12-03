@@ -35,7 +35,7 @@ export interface WebIdeBridgeDeps {
   readonly storage?: Pick<Storage, "getItem" | "setItem"> | null
   readonly copyClipboard?: (text: string) => Promise<boolean>
   readonly downloadFile?: (filename: string, content: string) => boolean
-  readonly postBareNative?: (msg: Record<string, unknown>) => void
+  readonly postAppNative?: (msg: Record<string, unknown>) => void
   readonly appVersion?: string
 }
 
@@ -115,7 +115,7 @@ export const createWebIdeBridge = (deps: WebIdeBridgeDeps = {}): WebIdeBridgeHan
     storage: deps.storage,
     copyClipboard: deps.copyClipboard,
     downloadFile: deps.downloadFile ?? downloadJsonFile,
-    postBareNative: deps.postBareNative,
+    postAppNative: deps.postAppNative,
     unsupportedMethodLabel: "web",
     onCheckUpdate: () => {
       if (typeof window !== "undefined") window.location.reload()

@@ -1,4 +1,4 @@
-// Firm reason: 5 (thin Electron build script wrapping electron-vite main/preload build and copying apps/web/dist/bare offline fallback snapshot).
+// Firm reason: 5 (thin Electron build script wrapping electron-vite main/preload build and copying apps/web/dist/app offline fallback snapshot).
 import { execFileSync } from "node:child_process"
 import { cp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import path from "node:path"
@@ -21,7 +21,7 @@ process.chdir(dir)
 const bin = path.join(dir, "node_modules", "electron-vite", "bin", "electron-vite.js")
 execFileSync(process.execPath, [bin, "build"], { stdio: "inherit" })
 
-// 2. Build canonical apps/web/dist/bare bundle and copy into apps/desktop/out/renderer/ as offline fallback.
+// 2. Build canonical apps/web/dist/app bundle and copy into apps/desktop/out/renderer/ as offline fallback.
 const rawChannel = process.env.OA_CHANNEL ?? "prod"
 const channel =
   rawChannel === "local" || rawChannel === "dev" || rawChannel === "beta" || rawChannel === "prod"
@@ -32,7 +32,7 @@ const commit = resolveGitCommitSha(dir)
 const isDevBuild = resolveIsDevBuild({ channel, command: "build", cwd: dir })
 
 const viteBin = path.join(webDir, "node_modules", "vite", "bin", "vite.js")
-const bareEnv: NodeJS.ProcessEnv = {
+const appEnv: NodeJS.ProcessEnv = {
   ...process.env,
   VITE_OA_CHANNEL: channel,
   VITE_OA_BUILD_VERSION: version,
@@ -42,20 +42,20 @@ const bareEnv: NodeJS.ProcessEnv = {
 }
 execFileSync(process.execPath, [viteBin, "build", "--config", "vite.app.config.ts"], {
   cwd: webDir,
-  env: bareEnv,
+  env: appEnv,
   stdio: "inherit"
 })
 execFileSync(process.execPath, ["scripts/build-app.mjs"], {
   cwd: webDir,
-  env: bareEnv,
+  env: appEnv,
   stdio: "inherit"
 })
 
-const bareDistDir = path.join(webDir, "dist", "app")
+const appDistDir = path.join(webDir, "dist", "app")
 const outRendererDir = path.join(dir, "out", "renderer")
 await rm(outRendererDir, { recursive: true, force: true })
 await mkdir(outRendererDir, { recursive: true })
-await cp(bareDistDir, outRendererDir, { recursive: true })
+await cp(appDistDir, outRendererDir, { recursive: true })
 
 // Inject strict production CSP meta into offline fallback index.html if not already present.
 const rendererIndexPath = path.join(outRendererDir, "index.html")

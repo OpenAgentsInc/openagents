@@ -1,20 +1,20 @@
 import { formatTurnInfoText } from "@openagentsinc/ui/ai"
 import { type ModelPickerOption } from "@openagentsinc/ui/ai"
 import {
-  type BareConversationItem,
-  type BareErgoEndpointStatus,
-  type BareFireworksEndpointStatus,
-  type BareLocalModelHardware,
-  type BareLocalModelSnapshot,
-  type BareLocalModelVariant,
-  type BareMessage,
-  type BareModel,
-  type BareModelOption,
-  type BareSubqEndpointStatus,
-  type BareTurnStats,
-  DEFAULT_BARE_MODELS,
+  type AppConversationItem,
+  type AppErgoEndpointStatus,
+  type AppFireworksEndpointStatus,
+  type AppLocalModelHardware,
+  type AppLocalModelSnapshot,
+  type AppLocalModelVariant,
+  type AppMessage,
+  type AppModel,
+  type AppModelOption,
+  type AppSubqEndpointStatus,
+  type AppTurnStats,
+  DEFAULT_APP_MODELS,
   FIREWORKS_DEEPSEEK_WIRE_MODEL,
-  parseBareTurnStats
+  parseAppTurnStats
 } from "./schemas.ts"
 import { ActivityItem, ImageAttachment } from "@openagentsinc/shared/wire.ts"
 export { FIREWORKS_DEEPSEEK_WIRE_MODEL }
@@ -29,7 +29,7 @@ export const ERGO_MODEL_ID = "psionic/ergo-1.1t"
 export const SUBQ_MODEL_ID = "subq/subq-savant-latest"
 export const DEFAULT_ERGO_URL_PLACEHOLDER = "http://127.0.0.1:8091/v1"
 export const FIREWORKS_DEEPSEEK_MODEL_ID = "fireworks/deepseek-v4p1-flash-1017-ultrafast"
-export const BARE_MSG_STATS_STORAGE_KEY = "oa.bare.msgStats.v1"
+export const APP_MSG_STATS_STORAGE_KEY = "oa.bare.msgStats.v1"
 
 export const isSubqModel = (modelId: string): boolean => {
   const lower = modelId.trim().toLowerCase()
@@ -109,7 +109,7 @@ export const psionicTextOnlyTooltip = (modelId: string): string =>
 export const isCloudAuthBypassModel = (modelId: string): boolean =>
   isAnyPsionicModel(modelId) || isSubqModel(modelId) || isFireworksModel(modelId)
 
-export const formatBareModelDisplayName = (rawModel: string | undefined): string | undefined => {
+export const formatAppModelDisplayName = (rawModel: string | undefined): string | undefined => {
   const clean = rawModel?.trim() ?? ""
   if (clean.length === 0) return undefined
   if (isSubqModel(clean)) return "SubQ Savant"
@@ -137,28 +137,28 @@ export const bareMsgStatsCacheKey = (conversationId: string, text: string): stri
   return `${conversationId.trim()}|${norm.length}|${norm}`
 }
 
-export const readCachedBareMsgStats = (
+export const readCachedAppMsgStats = (
   conversationId: string,
   text: string
-): BareTurnStats | undefined => {
+): AppTurnStats | undefined => {
   if (typeof window === "undefined" || conversationId.trim().length === 0 || text.trim().length === 0) {
     return undefined
   }
   try {
-    const raw = window.localStorage.getItem(BARE_MSG_STATS_STORAGE_KEY)
+    const raw = window.localStorage.getItem(APP_MSG_STATS_STORAGE_KEY)
     if (!raw) return undefined
     const parsed = JSON.parse(raw) as Record<string, unknown>
     const key = bareMsgStatsCacheKey(conversationId, text)
-    return parseBareTurnStats(parsed[key])
+    return parseAppTurnStats(parsed[key])
   } catch {
     return undefined
   }
 }
 
-export const writeCachedBareMsgStats = (
+export const writeCachedAppMsgStats = (
   conversationId: string,
   text: string,
-  stats: BareTurnStats | undefined
+  stats: AppTurnStats | undefined
 ): void => {
   if (
     !stats ||
@@ -169,9 +169,9 @@ export const writeCachedBareMsgStats = (
     return
   }
   try {
-    const raw = window.localStorage.getItem(BARE_MSG_STATS_STORAGE_KEY)
-    const parsed: Record<string, BareTurnStats> =
-      raw && raw.trim().startsWith("{") ? (JSON.parse(raw) as Record<string, BareTurnStats>) : {}
+    const raw = window.localStorage.getItem(APP_MSG_STATS_STORAGE_KEY)
+    const parsed: Record<string, AppTurnStats> =
+      raw && raw.trim().startsWith("{") ? (JSON.parse(raw) as Record<string, AppTurnStats>) : {}
     const key = bareMsgStatsCacheKey(conversationId, text)
     parsed[key] = stats
     const keys = Object.keys(parsed)
@@ -180,16 +180,16 @@ export const writeCachedBareMsgStats = (
         delete parsed[oldKey]
       }
     }
-    window.localStorage.setItem(BARE_MSG_STATS_STORAGE_KEY, JSON.stringify(parsed))
+    window.localStorage.setItem(APP_MSG_STATS_STORAGE_KEY, JSON.stringify(parsed))
   } catch {
     // Ignore localStorage quota errors.
   }
 }
 
-export const formatBareMessageMetricsText = (msg: BareMessage): string | undefined => {
+export const formatAppMessageMetricsText = (msg: AppMessage): string | undefined => {
   const stats = msg.stats
   const rawModel = stats?.model || msg.model
-  const modelLabel = formatBareModelDisplayName(rawModel)
+  const modelLabel = formatAppModelDisplayName(rawModel)
   const providerLabel =
     rawModel && isSubqModel(rawModel)
       ? "SubQ"
@@ -227,7 +227,7 @@ export const formatBareMessageMetricsText = (msg: BareMessage): string | undefin
   return base
 }
 
-export const formatBareMessageMetricsTooltip = (msg: BareMessage): string | undefined => {
+export const formatAppMessageMetricsTooltip = (msg: AppMessage): string | undefined => {
   const stats = msg.stats
   if (!stats) return undefined
   const parts: Array<string> = []
@@ -254,7 +254,7 @@ export const formatBareMessageMetricsTooltip = (msg: BareMessage): string | unde
   return parts.length > 0 ? parts.join(" · ") : undefined
 }
 
-export const parseLocalModelSnapshot = (raw: unknown): BareLocalModelSnapshot | null => {
+export const parseLocalModelSnapshot = (raw: unknown): AppLocalModelSnapshot | null => {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
   const outer = raw as Record<string, unknown>
   const src =
@@ -274,11 +274,11 @@ export const parseLocalModelSnapshot = (raw: unknown): BareLocalModelSnapshot | 
   const rawBackend = String(hw["backend"] ?? "none")
   const backend: "metal" | "cuda" | "none" =
     rawBackend === "metal" || rawBackend === "cuda" ? rawBackend : "none"
-  const variants: Array<BareLocalModelVariant> = src["variants"]
+  const variants: Array<AppLocalModelVariant> = src["variants"]
     .filter((v): v is Record<string, unknown> => typeof v === "object" && v !== null)
     .map((v) => {
       const rawState = String(v["state"] ?? "not_installed")
-      const state: BareLocalModelVariant["state"] =
+      const state: AppLocalModelVariant["state"] =
         rawState === "downloading" ||
         rawState === "paused" ||
         rawState === "verifying" ||
@@ -338,7 +338,7 @@ export const parseLocalModelSnapshot = (raw: unknown): BareLocalModelSnapshot | 
   const reasoningEffort: "low" | "medium" | "high" =
     rawEffort === "low" || rawEffort === "high" ? rawEffort : "medium"
   const rawDsparkState = String(dspark["state"] ?? (dspark["installed"] === true ? "ready" : "not_installed"))
-  const dsparkState: BareLocalModelVariant["state"] =
+  const dsparkState: AppLocalModelVariant["state"] =
     rawDsparkState === "downloading" ||
     rawDsparkState === "paused" ||
     rawDsparkState === "verifying" ||
@@ -472,7 +472,7 @@ export const formatLocalEta = (etaSeconds: number | null): string => {
   return `${secs}s`
 }
 
-export const formatLocalHardwareSummary = (hw: BareLocalModelHardware): string => {
+export const formatLocalHardwareSummary = (hw: AppLocalModelHardware): string => {
   if (hw.backend === "metal") {
     const dev = hw.deviceName || "Apple Silicon"
     const mem = hw.systemRamGB > 0 ? `${hw.systemRamGB} GB unified` : "Unified memory"
@@ -498,19 +498,19 @@ export const formatContextK = (ctx: number | null): string => {
 }
 
 export const syncAvailableModelsWithLocalSnapshot = (
-  models: ReadonlyArray<BareModelOption>,
-  lm: BareLocalModelSnapshot | null,
-  ergoStatus?: BareErgoEndpointStatus | null,
-  subqStatus?: BareSubqEndpointStatus | null,
-  fireworksStatus?: BareFireworksEndpointStatus | null
-): Array<BareModelOption> => {
-  const base = models.length > 0 ? [...models] : [...DEFAULT_BARE_MODELS]
+  models: ReadonlyArray<AppModelOption>,
+  lm: AppLocalModelSnapshot | null,
+  ergoStatus?: AppErgoEndpointStatus | null,
+  subqStatus?: AppSubqEndpointStatus | null,
+  fireworksStatus?: AppFireworksEndpointStatus | null
+): Array<AppModelOption> => {
+  const base = models.length > 0 ? [...models] : [...DEFAULT_APP_MODELS]
   if (fireworksStatus !== undefined && fireworksStatus !== null) {
     const fwCtx =
       fireworksStatus.maxCtx && fireworksStatus.maxCtx >= 4096
         ? fireworksStatus.maxCtx
         : 1_048_576
-    const fwEntry: BareModelOption = {
+    const fwEntry: AppModelOption = {
       id: FIREWORKS_DEEPSEEK_MODEL_ID,
       name: "DeepSeek V4.1 Flash Ultra-fast (Fireworks)",
       contextLimit: fwCtx,
@@ -535,7 +535,7 @@ export const syncAvailableModelsWithLocalSnapshot = (
     )
     const ctx = Math.max(4096, lm.effectiveContextTokens || 32768)
     const out = Math.min(8192, Math.floor(ctx / 4))
-    const localEntry: BareModelOption = {
+    const localEntry: AppModelOption = {
       id: "psionic/inkling-2-mini",
       name: "Inkling 2 Mini (Local · $0)",
       contextLimit: ctx,
@@ -552,7 +552,7 @@ export const syncAvailableModelsWithLocalSnapshot = (
   }
   if (ergoStatus !== undefined && ergoStatus !== null) {
     const ergoCtx = ergoStatus.maxCtx && ergoStatus.maxCtx >= 4096 ? ergoStatus.maxCtx : 131_072
-    const ergoEntry: BareModelOption = {
+    const ergoEntry: AppModelOption = {
       id: ERGO_MODEL_ID,
       name: "Amazon Ergo 1.1T (Psionic)",
       contextLimit: ergoCtx,
@@ -568,7 +568,7 @@ export const syncAvailableModelsWithLocalSnapshot = (
     }
   }
   if (subqStatus !== undefined && subqStatus !== null) {
-    const subqEntry: BareModelOption = {
+    const subqEntry: AppModelOption = {
       id: SUBQ_MODEL_ID,
       name: "SubQ Savant",
       contextLimit: 4_000_000,
@@ -586,9 +586,9 @@ export const syncAvailableModelsWithLocalSnapshot = (
   return base
 }
 
-export const buildBareModelPickerOptions = (model: BareModel): Array<ModelPickerOption> => {
+export const buildAppModelPickerOptions = (model: AppModel): Array<ModelPickerOption> => {
   const source = syncAvailableModelsWithLocalSnapshot(
-    model.availableModels.length > 0 ? model.availableModels : DEFAULT_BARE_MODELS,
+    model.availableModels.length > 0 ? model.availableModels : DEFAULT_APP_MODELS,
     model.localModel,
     model.ergoStatus,
     model.subqStatus,
@@ -911,13 +911,13 @@ export const formatRelativeAge = (updatedMs: number): string => {
   return `${months}mo`
 }
 
-export const formatBareConversationTitle = (conv: BareConversationItem): string => {
+export const formatAppConversationTitle = (conv: AppConversationItem): string => {
   const trimmed = conv.title.trim()
   if (trimmed.length > 0) return trimmed
   return "New chat"
 }
 
-export const formatBareConversationMeta = (conv: BareConversationItem): string => {
+export const formatAppConversationMeta = (conv: AppConversationItem): string => {
   const parts: Array<string> = []
   const age = formatRelativeAge(conv.updatedMs)
   if (age.length > 0) parts.push(age)
@@ -927,18 +927,18 @@ export const formatBareConversationMeta = (conv: BareConversationItem): string =
 }
 
 export const upsertConversationChronological = (
-  list: ReadonlyArray<BareConversationItem>,
-  item: BareConversationItem
-): ReadonlyArray<BareConversationItem> => {
+  list: ReadonlyArray<AppConversationItem>,
+  item: AppConversationItem
+): ReadonlyArray<AppConversationItem> => {
   const rest = list.filter((c) => c.id !== item.id)
   return [item, ...rest].sort((a, b) => b.updatedMs - a.updatedMs)
 }
 
 export const mergeConversationsChronological = (
-  remote: ReadonlyArray<BareConversationItem>,
-  local: ReadonlyArray<BareConversationItem>
-): ReadonlyArray<BareConversationItem> => {
-  const byId = new Map<string, BareConversationItem>()
+  remote: ReadonlyArray<AppConversationItem>,
+  local: ReadonlyArray<AppConversationItem>
+): ReadonlyArray<AppConversationItem> => {
+  const byId = new Map<string, AppConversationItem>()
   for (const item of remote) {
     byId.set(item.id, item)
   }
@@ -962,7 +962,7 @@ export const isValidEmail = (raw: string): boolean => {
 }
 
 
-export const toBareMessages = (
+export const toAppMessages = (
   saved: ReadonlyArray<{
     readonly id: string
     readonly role: "user" | "assistant"
@@ -974,11 +974,11 @@ export const toBareMessages = (
     readonly streaming?: boolean | undefined
   }>,
   conversationId = ""
-): ReadonlyArray<BareMessage> =>
+): ReadonlyArray<AppMessage> =>
   saved.map((m) => {
     const cachedStats =
       m.role === "assistant" && conversationId.length > 0
-        ? readCachedBareMsgStats(conversationId, m.text)
+        ? readCachedAppMsgStats(conversationId, m.text)
         : undefined
     return {
       id: m.id,
@@ -997,13 +997,13 @@ export const toBareMessages = (
     }
   })
 
-export const mergeBareMessageClientMetadata = (
-  existing: ReadonlyArray<BareMessage>,
-  incoming: ReadonlyArray<BareMessage>,
+export const mergeAppMessageClientMetadata = (
+  existing: ReadonlyArray<AppMessage>,
+  incoming: ReadonlyArray<AppMessage>,
   conversationId: string
-): ReadonlyArray<BareMessage> => {
-  const byId = new Map<string, BareMessage>()
-  const assistantByNormText = new Map<string, Array<BareMessage>>()
+): ReadonlyArray<AppMessage> => {
+  const byId = new Map<string, AppMessage>()
+  const assistantByNormText = new Map<string, Array<AppMessage>>()
   for (const msg of existing) {
     byId.set(msg.id, msg)
     if (msg.role === "assistant" && (msg.stats !== undefined || msg.model !== undefined)) {
@@ -1015,13 +1015,13 @@ export const mergeBareMessageClientMetadata = (
       }
     }
   }
-  const usedExisting = new Set<BareMessage>()
+  const usedExisting = new Set<AppMessage>()
   return incoming.map((msg, idx) => {
     if (msg.role !== "assistant") return msg
     const idMatch = byId.get(msg.id)
     const idxCandidate = existing[idx]
     const norm = msg.text.trim()
-    let prev: BareMessage | undefined
+    let prev: AppMessage | undefined
     if (idMatch && idMatch.role === "assistant" && !usedExisting.has(idMatch)) {
       prev = idMatch
     } else if (
@@ -1041,9 +1041,9 @@ export const mergeBareMessageClientMetadata = (
     const stats =
       msg.stats ??
       prev?.stats ??
-      (conversationId.length > 0 ? readCachedBareMsgStats(conversationId, msg.text) : undefined)
+      (conversationId.length > 0 ? readCachedAppMsgStats(conversationId, msg.text) : undefined)
     if (msg.stats === undefined && prev?.stats !== undefined && conversationId.length > 0) {
-      writeCachedBareMsgStats(conversationId, msg.text, prev.stats)
+      writeCachedAppMsgStats(conversationId, msg.text, prev.stats)
     }
     const model = msg.model ?? prev?.model ?? stats?.model
     const durationMs = msg.durationMs ?? prev?.durationMs ?? null

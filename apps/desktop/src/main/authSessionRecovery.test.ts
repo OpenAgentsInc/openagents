@@ -36,7 +36,7 @@ vi.mock("electron", () => ({
   shell: { openExternal: async () => {}, openPath: async () => "", showItemInFolder: () => {} }
 }))
 
-import { BareAuthManager, type BareAuthSession } from "./auth.ts"
+import { DesktopAuthManager, type DesktopAuthSession } from "./auth.ts"
 import {
   createAuthModeCoordinator,
   DEFAULT_FOCUS_REVERIFY_INTERVAL_MS
@@ -52,9 +52,9 @@ function writeSeedSession(
   authFile: string,
   origin: string,
   nowMs: number,
-  overrides?: Partial<BareAuthSession>
-): BareAuthSession {
-  const session: BareAuthSession = {
+  overrides?: Partial<DesktopAuthSession>
+): DesktopAuthSession {
+  const session: DesktopAuthSession = {
     origin,
     accountId: "acct_14332",
     email: "alice@openagents.com",
@@ -115,8 +115,8 @@ describe("Desktop auth session-lost & recovery (#14332)", () => {
         })
       }
 
-      const observedSessions: Array<BareAuthSession | null> = []
-      const authManager = new BareAuthManager({
+      const observedSessions: Array<DesktopAuthSession | null> = []
+      const authManager = new DesktopAuthManager({
         apiOrigin: origin,
         authFilePath: authFile,
         fetchImpl: fetchStub,
@@ -193,13 +193,13 @@ describe("Desktop auth session-lost & recovery (#14332)", () => {
 
       // Also verify authorizedJson (getCreditsStatus) and getSyncToken trigger the same session-lost path on 401 refresh rejection
       writeSeedSession(authFile, origin, now)
-      const mgr2 = new BareAuthManager({
+      const mgr2 = new DesktopAuthManager({
         apiOrigin: origin,
         authFilePath: authFile,
         fetchImpl: fetchStub,
         nowMs: () => now
       })
-      const mgr2Events: Array<BareAuthSession | null> = []
+      const mgr2Events: Array<DesktopAuthSession | null> = []
       mgr2.onSessionChange((s) => mgr2Events.push(s))
       const credits = await mgr2.getCreditsStatus()
       expect(credits["ok"]).toBe(false)
@@ -207,13 +207,13 @@ describe("Desktop auth session-lost & recovery (#14332)", () => {
       expect(mgr2Events).toEqual([null])
 
       writeSeedSession(authFile, origin, now)
-      const mgr3 = new BareAuthManager({
+      const mgr3 = new DesktopAuthManager({
         apiOrigin: origin,
         authFilePath: authFile,
         fetchImpl: fetchStub,
         nowMs: () => now
       })
-      const mgr3Events: Array<BareAuthSession | null> = []
+      const mgr3Events: Array<DesktopAuthSession | null> = []
       mgr3.onSessionChange((s) => mgr3Events.push(s))
       const syncRes = await mgr3.getSyncToken(true)
       expect(syncRes["ok"]).toBe(false)
@@ -243,8 +243,8 @@ describe("Desktop auth session-lost & recovery (#14332)", () => {
         })
       }
 
-      const observed: Array<BareAuthSession | null> = []
-      const authManager = new BareAuthManager({
+      const observed: Array<DesktopAuthSession | null> = []
+      const authManager = new DesktopAuthManager({
         apiOrigin: origin,
         authFilePath: authFile,
         fetchImpl: fetchStub,
@@ -353,7 +353,7 @@ describe("Desktop auth session-lost & recovery (#14332)", () => {
         return new Response("{}", { status: 404 })
       }
 
-      const authManager = new BareAuthManager({
+      const authManager = new DesktopAuthManager({
         apiOrigin: origin,
         authFilePath: authFile,
         fetchImpl: fetchStub,
@@ -505,7 +505,7 @@ describe("Desktop auth session-lost & recovery (#14332)", () => {
     let now = 1_765_000_000_000
     writeSeedSession(authFile, origin, now)
 
-    const authManager = new BareAuthManager({
+    const authManager = new DesktopAuthManager({
       apiOrigin: origin,
       authFilePath: authFile,
       nowMs: () => now
@@ -639,7 +639,7 @@ describe("Desktop auth session-lost & recovery (#14332)", () => {
     const now = 1_765_000_000_000
     writeSeedSession(authFile, origin, now)
 
-    const authManager = new BareAuthManager({
+    const authManager = new DesktopAuthManager({
       apiOrigin: origin,
       authFilePath: authFile,
       nowMs: () => now
@@ -790,7 +790,7 @@ describe("Desktop auth session-lost & recovery (#14332)", () => {
     let now = 1_765_000_000_000
     writeSeedSession(authFile, origin, now)
 
-    const authManager = new BareAuthManager({
+    const authManager = new DesktopAuthManager({
       apiOrigin: origin,
       authFilePath: authFile,
       nowMs: () => now
@@ -856,7 +856,7 @@ describe("Desktop auth session-lost & recovery (#14332)", () => {
         })
       }
 
-      const authManager = new BareAuthManager({
+      const authManager = new DesktopAuthManager({
         apiOrigin: origin,
         authFilePath: authFile,
         fetchImpl: fetchStub,
@@ -912,7 +912,7 @@ describe("Desktop auth session-lost & recovery (#14332)", () => {
 
       // Intentional performLogout must log "Signed out" and NOT "Session lost (refresh rejected)"
       writeSeedSession(authFile, origin, now)
-      const authManager2 = new BareAuthManager({
+      const authManager2 = new DesktopAuthManager({
         apiOrigin: origin,
         authFilePath: authFile,
         fetchImpl: fetchStub,
@@ -984,7 +984,7 @@ describe("Desktop auth session-lost & recovery (#14332)", () => {
     let now = 1_765_000_000_000
     writeSeedSession(authFile, origin, now)
 
-    const authManager = new BareAuthManager({
+    const authManager = new DesktopAuthManager({
       apiOrigin: origin,
       authFilePath: authFile,
       nowMs: () => now

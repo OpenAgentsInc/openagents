@@ -14,23 +14,23 @@ import type {
 import { processImageFiles } from "@openagentsinc/ui/ai"
 import { STREAM_FADE_SETTLE_MS } from "@openagentsinc/ui/dom"
 import {
-  BareProjectItem,
-  BareTeamInvitationItem,
-  BareTeamItem,
-  callBareCloudApi,
-  parseBareInvitationItem,
-  parseBareProjectItem,
-  parseBareProjectWorkspace,
-  parseBareTeamItem,
-  parseBareTeamMemberItem
-} from "../components/BareTeamsProjects.ts"
+  AppProjectItem,
+  AppTeamInvitationItem,
+  AppTeamItem,
+  callAppCloudApi,
+  parseAppInvitationItem,
+  parseAppProjectItem,
+  parseAppProjectWorkspace,
+  parseAppTeamItem,
+  parseAppTeamMemberItem
+} from "../components/AppTeamsProjects.ts"
 import {
   asString,
-  type BareModelOption,
-  BareOAuthProvider,
-  parseBareBackgroundJobDetail,
-  parseBareCreditsPayload,
-  parseBareSubagentDetail,
+  type AppModelOption,
+  AppOAuthProvider,
+  parseAppBackgroundJobDetail,
+  parseAppCreditsPayload,
+  parseAppSubagentDetail,
   parseClaudeDelegatePrefs,
   parseClaudeDelegateStatus,
   parseErgoEndpointStatus,
@@ -38,23 +38,23 @@ import {
   parseSubqEndpointStatus
 } from "./schemas.ts"
 import {
-  mergeBareMessageClientMetadata,
+  mergeAppMessageClientMetadata,
   parseLocalModelSnapshot,
-  toBareMessages
+  toAppMessages
 } from "./helpers.ts"
-import { BareMsg } from "./msg.ts"
+import { AppMsg } from "./msg.ts"
 import {
   defaultConvexSync,
   ensureNativeDispatchers,
-  getBareIdeBridge,
+  getAppIdeBridge,
   invokeNativeRpc,
   isElectronLocalModelHost,
-  nextBareRequestId,
+  nextAppRequestId,
   pendingAcks,
   postNativeMessage
 } from "./bridge.ts"
 
-export { mergeBareMessageClientMetadata, toBareMessages }
+export { mergeAppMessageClientMetadata, toAppMessages }
 
 export const extractKnownSubagentIdsFromMessages = (
   messages: ReadonlyArray<{
@@ -90,75 +90,75 @@ export const extractKnownSubagentIdsFromMessages = (
   return ids
 }
 
-export const fetchBareSubagentDetailCmd = Command.make(
-  "openagents/FetchBareSubagentDetail",
+export const fetchAppSubagentDetailCmd = Command.make(
+  "openagents/FetchAppSubagentDetail",
   { args: { subagentId: Schema.String } },
   ({ subagentId }) =>
-    Effect.promise<BareMsg>(async () => {
+    Effect.promise<AppMsg>(async () => {
       const res = await invokeNativeRpc<Record<string, unknown>>(
         "getSubagentDetail",
         { subagentId },
         15_000
       )
-      const parsed = res?.["ok"] === true ? parseBareSubagentDetail(res["subagent"]) : null
-      return BareMsg.SubagentDetailLoaded({ subagent: parsed })
+      const parsed = res?.["ok"] === true ? parseAppSubagentDetail(res["subagent"]) : null
+      return AppMsg.SubagentDetailLoaded({ subagent: parsed })
     })
 )
 
-export const stopBareSubagentCmd = Command.make(
-  "openagents/StopBareSubagent",
+export const stopAppSubagentCmd = Command.make(
+  "openagents/StopAppSubagent",
   { args: { subagentId: Schema.String } },
   ({ subagentId }) =>
-    Effect.promise<BareMsg>(async () => {
+    Effect.promise<AppMsg>(async () => {
       const res = await invokeNativeRpc<Record<string, unknown>>(
         "stopSubagent",
         { subagentId },
         15_000
       )
-      return BareMsg.StopSubagentSettled({ id: subagentId, ok: res?.["ok"] === true })
+      return AppMsg.StopSubagentSettled({ id: subagentId, ok: res?.["ok"] === true })
     })
 )
 
-export const sendBareSubagentMessageCmd = Command.make(
-  "openagents/SendBareSubagentMessage",
+export const sendAppSubagentMessageCmd = Command.make(
+  "openagents/SendAppSubagentMessage",
   { args: { subagentId: Schema.String, text: Schema.String } },
   ({ subagentId, text }) =>
-    Effect.promise<BareMsg>(async () => {
+    Effect.promise<AppMsg>(async () => {
       const res = await invokeNativeRpc<Record<string, unknown>>(
         "sendSubagentMessage",
         { subagentId, text },
         15_000
       )
-      return BareMsg.SubagentMessageSettled({ id: subagentId, ok: res?.["ok"] === true })
+      return AppMsg.SubagentMessageSettled({ id: subagentId, ok: res?.["ok"] === true })
     })
 )
 
-export const fetchBareJobDetailCmd = Command.make(
-  "openagents/FetchBareJobDetail",
+export const fetchAppJobDetailCmd = Command.make(
+  "openagents/FetchAppJobDetail",
   { args: { jobId: Schema.String } },
   ({ jobId }) =>
-    Effect.promise<BareMsg>(async () => {
+    Effect.promise<AppMsg>(async () => {
       const res = await invokeNativeRpc<Record<string, unknown>>(
         "getJobDetail",
         { jobId },
         15_000
       )
-      const parsed = res?.["ok"] === true ? parseBareBackgroundJobDetail(res["job"]) : null
-      return BareMsg.JobDetailLoaded({ job: parsed, requestedId: jobId })
+      const parsed = res?.["ok"] === true ? parseAppBackgroundJobDetail(res["job"]) : null
+      return AppMsg.JobDetailLoaded({ job: parsed, requestedId: jobId })
     })
 )
 
-export const stopBareJobCmd = Command.make(
-  "openagents/StopBareJob",
+export const stopAppJobCmd = Command.make(
+  "openagents/StopAppJob",
   { args: { jobId: Schema.String } },
   ({ jobId }) =>
-    Effect.promise<BareMsg>(async () => {
+    Effect.promise<AppMsg>(async () => {
       const res = await invokeNativeRpc<Record<string, unknown>>(
         "stopJob",
         { jobId },
         15_000
       )
-      return BareMsg.StopJobSettled({ id: jobId, ok: res?.["ok"] === true })
+      return AppMsg.StopJobSettled({ id: jobId, ok: res?.["ok"] === true })
     })
 )
 
@@ -171,10 +171,10 @@ export const saveErgoEndpointCmd = Command.make(
     }
   },
   ({ url, apiKey }) =>
-    Effect.promise<BareMsg>(async () => {
-      const bridge = getBareIdeBridge()
+    Effect.promise<AppMsg>(async () => {
+      const bridge = getAppIdeBridge()
       if (!bridge?.invokeIde) {
-        return BareMsg.ErgoActionSettled({
+        return AppMsg.ErgoActionSettled({
           ok: false,
           status: null,
           error: "Electron desktop bridge is not available."
@@ -187,7 +187,7 @@ export const saveErgoEndpointCmd = Command.make(
         })
         const status = parseErgoEndpointStatus(res?.["ergoStatus"])
         const rawModels = Array.isArray(res?.["models"]) ? res["models"] : []
-        const models: Array<BareModelOption> = []
+        const models: Array<AppModelOption> = []
         for (const item of rawModels) {
           if (typeof item === "object" && item !== null && !Array.isArray(item)) {
             const m = item as Record<string, unknown>
@@ -204,14 +204,14 @@ export const saveErgoEndpointCmd = Command.make(
             }
           }
         }
-        return BareMsg.ErgoActionSettled({
+        return AppMsg.ErgoActionSettled({
           ok: res?.["ok"] !== false,
           status,
           ...(models.length > 0 ? { models } : {}),
           error: status?.error ?? null
         })
       } catch (err) {
-        return BareMsg.ErgoActionSettled({
+        return AppMsg.ErgoActionSettled({
           ok: false,
           status: null,
           error: err instanceof Error ? err.message : String(err)
@@ -221,10 +221,10 @@ export const saveErgoEndpointCmd = Command.make(
 )
 
 export const probeErgoEndpointCmd = Command.make("openagents/ProbeErgoEndpoint", {}, () =>
-  Effect.promise<BareMsg>(async () => {
-    const bridge = getBareIdeBridge()
+  Effect.promise<AppMsg>(async () => {
+    const bridge = getAppIdeBridge()
     if (!bridge?.invokeIde) {
-      return BareMsg.ErgoActionSettled({
+      return AppMsg.ErgoActionSettled({
         ok: false,
         status: null,
         error: "Electron desktop bridge is not available."
@@ -233,13 +233,13 @@ export const probeErgoEndpointCmd = Command.make("openagents/ProbeErgoEndpoint",
     try {
       const res = await bridge.invokeIde<Record<string, unknown>>("ergoGetStatus")
       const status = parseErgoEndpointStatus(res?.["ergoStatus"])
-      return BareMsg.ErgoActionSettled({
+      return AppMsg.ErgoActionSettled({
         ok: res?.["ok"] !== false,
         status,
         error: status?.error ?? null
       })
     } catch (err) {
-      return BareMsg.ErgoActionSettled({
+      return AppMsg.ErgoActionSettled({
         ok: false,
         status: null,
         error: err instanceof Error ? err.message : String(err)
@@ -248,9 +248,9 @@ export const probeErgoEndpointCmd = Command.make("openagents/ProbeErgoEndpoint",
   })
 )
 
-export const parseBareModelOptionsArray = (raw: unknown): Array<BareModelOption> => {
+export const parseAppModelOptionsArray = (raw: unknown): Array<AppModelOption> => {
   const rawModels = Array.isArray(raw) ? raw : []
-  const models: Array<BareModelOption> = []
+  const models: Array<AppModelOption> = []
   for (const item of rawModels) {
     if (typeof item === "object" && item !== null && !Array.isArray(item)) {
       const m = item as Record<string, unknown>
@@ -278,10 +278,10 @@ export const saveSubqConfigCmd = Command.make(
     }
   },
   ({ apiKey }) =>
-    Effect.promise<BareMsg>(async () => {
-      const bridge = getBareIdeBridge()
+    Effect.promise<AppMsg>(async () => {
+      const bridge = getAppIdeBridge()
       if (!bridge?.invokeIde) {
-        return BareMsg.SubqActionSettled({
+        return AppMsg.SubqActionSettled({
           ok: false,
           status: null,
           error: "Electron desktop bridge is not available."
@@ -292,8 +292,8 @@ export const saveSubqConfigCmd = Command.make(
           apiKey
         })
         const status = parseSubqEndpointStatus(res?.["subqStatus"])
-        const models = parseBareModelOptionsArray(res?.["models"])
-        return BareMsg.SubqActionSettled({
+        const models = parseAppModelOptionsArray(res?.["models"])
+        return AppMsg.SubqActionSettled({
           ok: res?.["ok"] !== false,
           status,
           ...(models.length > 0 ? { models } : {}),
@@ -301,7 +301,7 @@ export const saveSubqConfigCmd = Command.make(
           clearDraft: true
         })
       } catch (err) {
-        return BareMsg.SubqActionSettled({
+        return AppMsg.SubqActionSettled({
           ok: false,
           status: null,
           error: err instanceof Error ? err.message : String(err)
@@ -311,10 +311,10 @@ export const saveSubqConfigCmd = Command.make(
 )
 
 export const probeSubqEndpointCmd = Command.make("openagents/ProbeSubqEndpoint", {}, () =>
-  Effect.promise<BareMsg>(async () => {
-    const bridge = getBareIdeBridge()
+  Effect.promise<AppMsg>(async () => {
+    const bridge = getAppIdeBridge()
     if (!bridge?.invokeIde) {
-      return BareMsg.SubqActionSettled({
+      return AppMsg.SubqActionSettled({
         ok: false,
         status: null,
         error: "Electron desktop bridge is not available."
@@ -323,13 +323,13 @@ export const probeSubqEndpointCmd = Command.make("openagents/ProbeSubqEndpoint",
     try {
       const res = await bridge.invokeIde<Record<string, unknown>>("subqGetStatus")
       const status = parseSubqEndpointStatus(res?.["subqStatus"])
-      return BareMsg.SubqActionSettled({
+      return AppMsg.SubqActionSettled({
         ok: res?.["ok"] !== false,
         status,
         error: status?.error ?? null
       })
     } catch (err) {
-      return BareMsg.SubqActionSettled({
+      return AppMsg.SubqActionSettled({
         ok: false,
         status: null,
         error: err instanceof Error ? err.message : String(err)
@@ -346,10 +346,10 @@ export const saveFireworksApiKeyCmd = Command.make(
     }
   },
   ({ apiKey }) =>
-    Effect.promise<BareMsg>(async () => {
-      const bridge = getBareIdeBridge()
+    Effect.promise<AppMsg>(async () => {
+      const bridge = getAppIdeBridge()
       if (!bridge?.invokeIde) {
-        return BareMsg.FireworksActionSettled({
+        return AppMsg.FireworksActionSettled({
           ok: false,
           status: null,
           error: "Electron desktop bridge is not available."
@@ -360,8 +360,8 @@ export const saveFireworksApiKeyCmd = Command.make(
           apiKey
         })
         const status = parseFireworksEndpointStatus(res?.["fireworksStatus"])
-        const models = parseBareModelOptionsArray(res?.["models"])
-        return BareMsg.FireworksActionSettled({
+        const models = parseAppModelOptionsArray(res?.["models"])
+        return AppMsg.FireworksActionSettled({
           ok: res?.["ok"] !== false,
           status,
           ...(models.length > 0 ? { models } : {}),
@@ -369,7 +369,7 @@ export const saveFireworksApiKeyCmd = Command.make(
           error: status?.error ?? null
         })
       } catch (err) {
-        return BareMsg.FireworksActionSettled({
+        return AppMsg.FireworksActionSettled({
           ok: false,
           status: null,
           error: err instanceof Error ? err.message : String(err)
@@ -379,10 +379,10 @@ export const saveFireworksApiKeyCmd = Command.make(
 )
 
 export const clearFireworksApiKeyCmd = Command.make("openagents/ClearFireworksApiKey", {}, () =>
-  Effect.promise<BareMsg>(async () => {
-    const bridge = getBareIdeBridge()
+  Effect.promise<AppMsg>(async () => {
+    const bridge = getAppIdeBridge()
     if (!bridge?.invokeIde) {
-      return BareMsg.FireworksActionSettled({
+      return AppMsg.FireworksActionSettled({
         ok: false,
         status: null,
         error: "Electron desktop bridge is not available."
@@ -391,8 +391,8 @@ export const clearFireworksApiKeyCmd = Command.make("openagents/ClearFireworksAp
     try {
       const res = await bridge.invokeIde<Record<string, unknown>>("fireworksClearApiKey")
       const status = parseFireworksEndpointStatus(res?.["fireworksStatus"])
-      const models = parseBareModelOptionsArray(res?.["models"])
-      return BareMsg.FireworksActionSettled({
+      const models = parseAppModelOptionsArray(res?.["models"])
+      return AppMsg.FireworksActionSettled({
         ok: res?.["ok"] !== false,
         status,
         ...(models.length > 0 ? { models } : {}),
@@ -400,7 +400,7 @@ export const clearFireworksApiKeyCmd = Command.make("openagents/ClearFireworksAp
         error: status?.error ?? null
       })
     } catch (err) {
-      return BareMsg.FireworksActionSettled({
+      return AppMsg.FireworksActionSettled({
         ok: false,
         status: null,
         error: err instanceof Error ? err.message : String(err)
@@ -410,10 +410,10 @@ export const clearFireworksApiKeyCmd = Command.make("openagents/ClearFireworksAp
 )
 
 export const probeFireworksEndpointCmd = Command.make("openagents/ProbeFireworksEndpoint", {}, () =>
-  Effect.promise<BareMsg>(async () => {
-    const bridge = getBareIdeBridge()
+  Effect.promise<AppMsg>(async () => {
+    const bridge = getAppIdeBridge()
     if (!bridge?.invokeIde) {
-      return BareMsg.FireworksActionSettled({
+      return AppMsg.FireworksActionSettled({
         ok: false,
         status: null,
         error: "Electron desktop bridge is not available."
@@ -422,15 +422,15 @@ export const probeFireworksEndpointCmd = Command.make("openagents/ProbeFireworks
     try {
       const res = await bridge.invokeIde<Record<string, unknown>>("fireworksGetStatus")
       const status = parseFireworksEndpointStatus(res?.["fireworksStatus"])
-      const models = parseBareModelOptionsArray(res?.["models"])
-      return BareMsg.FireworksActionSettled({
+      const models = parseAppModelOptionsArray(res?.["models"])
+      return AppMsg.FireworksActionSettled({
         ok: res?.["ok"] !== false,
         status,
         ...(models.length > 0 ? { models } : {}),
         error: status?.error ?? null
       })
     } catch (err) {
-      return BareMsg.FireworksActionSettled({
+      return AppMsg.FireworksActionSettled({
         ok: false,
         status: null,
         error: err instanceof Error ? err.message : String(err)
@@ -453,10 +453,10 @@ export const saveClaudeDelegateConfigCmd = Command.make(
     }
   },
   (params) =>
-    Effect.promise<BareMsg>(async () => {
-      const bridge = getBareIdeBridge()
+    Effect.promise<AppMsg>(async () => {
+      const bridge = getAppIdeBridge()
       if (!bridge?.invokeIde) {
-        return BareMsg.ClaudeDelegateActionSettled({
+        return AppMsg.ClaudeDelegateActionSettled({
           ok: false,
           status: null,
           error: "Electron desktop bridge is not available."
@@ -466,14 +466,14 @@ export const saveClaudeDelegateConfigCmd = Command.make(
         const res = await bridge.invokeIde<Record<string, unknown>>("delegateClaudeSetConfig", params)
         const status = parseClaudeDelegateStatus(res?.["claudeDelegateStatus"])
         const prefs = parseClaudeDelegatePrefs(res?.["prefs"])
-        return BareMsg.ClaudeDelegateActionSettled({
+        return AppMsg.ClaudeDelegateActionSettled({
           ok: res?.["ok"] !== false,
           status,
           prefs,
           error: status?.error ?? null
         })
       } catch (err) {
-        return BareMsg.ClaudeDelegateActionSettled({
+        return AppMsg.ClaudeDelegateActionSettled({
           ok: false,
           status: null,
           error: err instanceof Error ? err.message : String(err)
@@ -490,10 +490,10 @@ export const saveClaudeDelegateApiKeyCmd = Command.make(
     }
   },
   ({ apiKey }) =>
-    Effect.promise<BareMsg>(async () => {
-      const bridge = getBareIdeBridge()
+    Effect.promise<AppMsg>(async () => {
+      const bridge = getAppIdeBridge()
       if (!bridge?.invokeIde) {
-        return BareMsg.ClaudeDelegateActionSettled({
+        return AppMsg.ClaudeDelegateActionSettled({
           ok: false,
           status: null,
           error: "Electron desktop bridge is not available."
@@ -505,7 +505,7 @@ export const saveClaudeDelegateApiKeyCmd = Command.make(
         })
         const status = parseClaudeDelegateStatus(res?.["claudeDelegateStatus"])
         const prefs = parseClaudeDelegatePrefs(res?.["prefs"])
-        return BareMsg.ClaudeDelegateActionSettled({
+        return AppMsg.ClaudeDelegateActionSettled({
           ok: res?.["ok"] !== false,
           status,
           prefs,
@@ -513,7 +513,7 @@ export const saveClaudeDelegateApiKeyCmd = Command.make(
           error: status?.error ?? null
         })
       } catch (err) {
-        return BareMsg.ClaudeDelegateActionSettled({
+        return AppMsg.ClaudeDelegateActionSettled({
           ok: false,
           status: null,
           error: err instanceof Error ? err.message : String(err)
@@ -526,10 +526,10 @@ export const clearClaudeDelegateApiKeyCmd = Command.make(
   "openagents/ClearClaudeDelegateApiKey",
   {},
   () =>
-    Effect.promise<BareMsg>(async () => {
-      const bridge = getBareIdeBridge()
+    Effect.promise<AppMsg>(async () => {
+      const bridge = getAppIdeBridge()
       if (!bridge?.invokeIde) {
-        return BareMsg.ClaudeDelegateActionSettled({
+        return AppMsg.ClaudeDelegateActionSettled({
           ok: false,
           status: null,
           error: "Electron desktop bridge is not available."
@@ -539,7 +539,7 @@ export const clearClaudeDelegateApiKeyCmd = Command.make(
         const res = await bridge.invokeIde<Record<string, unknown>>("delegateClaudeClearApiKey")
         const status = parseClaudeDelegateStatus(res?.["claudeDelegateStatus"])
         const prefs = parseClaudeDelegatePrefs(res?.["prefs"])
-        return BareMsg.ClaudeDelegateActionSettled({
+        return AppMsg.ClaudeDelegateActionSettled({
           ok: res?.["ok"] !== false,
           status,
           prefs,
@@ -547,7 +547,7 @@ export const clearClaudeDelegateApiKeyCmd = Command.make(
           error: status?.error ?? null
         })
       } catch (err) {
-        return BareMsg.ClaudeDelegateActionSettled({
+        return AppMsg.ClaudeDelegateActionSettled({
           ok: false,
           status: null,
           error: err instanceof Error ? err.message : String(err)
@@ -557,10 +557,10 @@ export const clearClaudeDelegateApiKeyCmd = Command.make(
 )
 
 export const testClaudeDelegateCmd = Command.make("openagents/TestClaudeDelegate", {}, () =>
-  Effect.promise<BareMsg>(async () => {
-    const bridge = getBareIdeBridge()
+  Effect.promise<AppMsg>(async () => {
+    const bridge = getAppIdeBridge()
     if (!bridge?.invokeIde) {
-      return BareMsg.ClaudeDelegateActionSettled({
+      return AppMsg.ClaudeDelegateActionSettled({
         ok: false,
         status: null,
         error: "Electron desktop bridge is not available."
@@ -570,14 +570,14 @@ export const testClaudeDelegateCmd = Command.make("openagents/TestClaudeDelegate
       const res = await bridge.invokeIde<Record<string, unknown>>("delegateClaudeTest")
       const status = parseClaudeDelegateStatus(res?.["claudeDelegateStatus"])
       const prefs = parseClaudeDelegatePrefs(res?.["prefs"])
-      return BareMsg.ClaudeDelegateActionSettled({
+      return AppMsg.ClaudeDelegateActionSettled({
         ok: res?.["ok"] === true,
         status,
         prefs,
         error: status?.error ?? null
       })
     } catch (err) {
-      return BareMsg.ClaudeDelegateActionSettled({
+      return AppMsg.ClaudeDelegateActionSettled({
         ok: false,
         status: null,
         error: err instanceof Error ? err.message : String(err)
@@ -599,14 +599,14 @@ export const delegateDirectClaudeCmd = Command.make(
     }
   },
   (args) =>
-    Effect.promise<BareMsg>(
+    Effect.promise<AppMsg>(
       () =>
         new Promise((resolve) => {
           const convId = args.conversationId?.trim() ?? ""
           const ackConv = convId.length > 0 ? { conversationId: convId } : {}
           ensureNativeDispatchers()
-          const id = nextBareRequestId("delegate")
-          pendingAcks.set(id, (accepted) => resolve(BareMsg.SubmitAck({ accepted, ...ackConv })))
+          const id = nextAppRequestId("delegate")
+          pendingAcks.set(id, (accepted) => resolve(AppMsg.SubmitAck({ accepted, ...ackConv })))
           const payload: Record<string, unknown> = {
             id,
             method: "delegateDirect",
@@ -619,32 +619,32 @@ export const delegateDirectClaudeCmd = Command.make(
           }
           if (!postNativeMessage(payload)) {
             pendingAcks.delete(id)
-            resolve(BareMsg.SubmitAck({ accepted: false, ...ackConv }))
+            resolve(AppMsg.SubmitAck({ accepted: false, ...ackConv }))
           }
         })
     )
 )
 
 export const fetchLocalModelStateCmd = Command.make("openagents/FetchLocalModelState", {}, () =>
-  Effect.promise<BareMsg>(async () => {
+  Effect.promise<AppMsg>(async () => {
     if (!isElectronLocalModelHost()) {
-      return BareMsg.LocalModelActionSettled({ ok: true, snapshot: null, error: null })
+      return AppMsg.LocalModelActionSettled({ ok: true, snapshot: null, error: null })
     }
-    const bridge = getBareIdeBridge()
+    const bridge = getAppIdeBridge()
     if (!bridge?.invokeIde) {
-      return BareMsg.LocalModelActionSettled({ ok: true, snapshot: null, error: null })
+      return AppMsg.LocalModelActionSettled({ ok: true, snapshot: null, error: null })
     }
     try {
       const res = await bridge.invokeIde<Record<string, unknown>>("localModelGetState")
       const direct = parseLocalModelSnapshot(res)
       if (direct) {
-        return BareMsg.LocalModelActionSettled({ ok: true, snapshot: direct, error: null })
+        return AppMsg.LocalModelActionSettled({ ok: true, snapshot: direct, error: null })
       }
       const ideRes = await bridge.invokeIde<Record<string, unknown>>("ideGetState")
       const fromIde = parseLocalModelSnapshot(ideRes?.["localModel"])
-      return BareMsg.LocalModelActionSettled({ ok: true, snapshot: fromIde, error: null })
+      return AppMsg.LocalModelActionSettled({ ok: true, snapshot: fromIde, error: null })
     } catch (err) {
-      return BareMsg.LocalModelActionSettled({
+      return AppMsg.LocalModelActionSettled({
         ok: false,
         snapshot: null,
         error: err instanceof Error ? err.message : String(err)
@@ -663,13 +663,13 @@ export const runLocalModelActionCmd = Command.make(
     }
   },
   ({ clearHfDraft, method, paramsJson }) =>
-    Effect.promise<BareMsg>(async () => {
+    Effect.promise<AppMsg>(async () => {
       if (!isElectronLocalModelHost()) {
-        return BareMsg.LocalModelActionSettled({ ok: false, snapshot: null, error: null })
+        return AppMsg.LocalModelActionSettled({ ok: false, snapshot: null, error: null })
       }
-      const bridge = getBareIdeBridge()
+      const bridge = getAppIdeBridge()
       if (!bridge?.invokeIde) {
-        return BareMsg.LocalModelActionSettled({
+        return AppMsg.LocalModelActionSettled({
           ok: false,
           snapshot: null,
           error: "Electron desktop bridge is not available."
@@ -691,14 +691,14 @@ export const runLocalModelActionCmd = Command.make(
             : !ok && !canceled
               ? `Local model action "${method}" failed.`
               : null
-        return BareMsg.LocalModelActionSettled({
+        return AppMsg.LocalModelActionSettled({
           ok: ok || canceled,
           snapshot,
           error,
           ...(clearHfDraft && ok ? { clearHfDraft: true } : {})
         })
       } catch (err) {
-        return BareMsg.LocalModelActionSettled({
+        return AppMsg.LocalModelActionSettled({
           ok: false,
           snapshot: null,
           error: err instanceof Error ? err.message : String(err)
@@ -707,31 +707,31 @@ export const runLocalModelActionCmd = Command.make(
     })
 )
 
-export const fetchBareCreditsCmd = Command.make(
-  "openagents/FetchBareCredits",
+export const fetchAppCreditsCmd = Command.make(
+  "openagents/FetchAppCredits",
   { args: { autoClaim: Schema.Boolean } },
   ({ autoClaim }) =>
-    Effect.promise<BareMsg>(async () => {
+    Effect.promise<AppMsg>(async () => {
       const res = await invokeNativeRpc<Record<string, unknown>>("creditsStatus", {}, 15_000)
-      const parsed = parseBareCreditsPayload(res)
-      return BareMsg.CreditsStatusLoaded({ credits: parsed, autoClaim })
+      const parsed = parseAppCreditsPayload(res)
+      return AppMsg.CreditsStatusLoaded({ credits: parsed, autoClaim })
     })
 )
 
-export const claimBareCreditsCmd = Command.make(
-  "openagents/ClaimBareCredits",
+export const claimAppCreditsCmd = Command.make(
+  "openagents/ClaimAppCredits",
   {},
   () =>
-    Effect.promise<BareMsg>(async () => {
+    Effect.promise<AppMsg>(async () => {
       const res = await invokeNativeRpc<Record<string, unknown>>("creditsClaim", {}, 20_000)
       if (!res) {
-        return BareMsg.CreditsClaimSettled({
+        return AppMsg.CreditsClaimSettled({
           ok: false,
           error: "Could not reach OpenAgents credits service. Try again.",
           credits: null
         })
       }
-      const credits = parseBareCreditsPayload(res)
+      const credits = parseAppCreditsPayload(res)
       const ok = res["ok"] === true
       const error =
         !ok && typeof res["error"] === "string" && res["error"].trim().length > 0
@@ -741,18 +741,18 @@ export const claimBareCreditsCmd = Command.make(
             : !ok
               ? `Unable to claim $${STARTER_CREDIT_DOLLARS} starter credits.`
               : null
-      return BareMsg.CreditsClaimSettled({ ok, error, credits })
+      return AppMsg.CreditsClaimSettled({ ok, error, credits })
     })
 )
 
-export const connectBareGitHubCmd = Command.make(
-  "openagents/ConnectBareGitHub",
+export const connectAppGitHubCmd = Command.make(
+  "openagents/ConnectAppGitHub",
   {},
   () =>
-    Effect.promise<BareMsg>(async () => {
+    Effect.promise<AppMsg>(async () => {
       const res = await invokeNativeRpc<Record<string, unknown>>("connectGitHub", {}, 20_000)
       if (!res || res["ok"] !== true) {
-        return BareMsg.CreditsGitHubConnectSettled({
+        return AppMsg.CreditsGitHubConnectSettled({
           ok: false,
           message:
             typeof res?.["message"] === "string" && res["message"].trim().length > 0
@@ -760,7 +760,7 @@ export const connectBareGitHubCmd = Command.make(
               : "Could not start GitHub connection. Try again or visit openagents.com/claim."
         })
       }
-      return BareMsg.CreditsGitHubConnectSettled({
+      return AppMsg.CreditsGitHubConnectSettled({
         ok: true,
         message: "Finish connecting GitHub in your browser, then return here."
       })
@@ -769,7 +769,7 @@ export const connectBareGitHubCmd = Command.make(
 
 export const ACTIVE_TEAM_STORAGE_KEY = "oa_bare_active_team_id"
 
-export const readStoredBareTeamId = (): string | null => {
+export const readStoredAppTeamId = (): string | null => {
   try {
     if (typeof window === "undefined" || !window.localStorage) return null
     const raw = window.localStorage.getItem(ACTIVE_TEAM_STORAGE_KEY)
@@ -779,7 +779,7 @@ export const readStoredBareTeamId = (): string | null => {
   }
 }
 
-export const persistBareTeamId = (teamId: string | null): void => {
+export const persistAppTeamId = (teamId: string | null): void => {
   try {
     if (typeof window === "undefined" || !window.localStorage) return
     if (teamId && teamId.trim().length > 0) {
@@ -792,8 +792,8 @@ export const persistBareTeamId = (teamId: string | null): void => {
   }
 }
 
-export const fetchBareTeamsProjectsCmd = Command.make(
-  "openagents/FetchBareTeamsProjects",
+export const fetchAppTeamsProjectsCmd = Command.make(
+  "openagents/FetchAppTeamsProjects",
   {
     args: {
       teamId: Schema.NullOr(Schema.String),
@@ -801,13 +801,13 @@ export const fetchBareTeamsProjectsCmd = Command.make(
     }
   },
   ({ initialAutoPick, teamId }) =>
-    Effect.promise<BareMsg>(async () => {
+    Effect.promise<AppMsg>(async () => {
       const [teamsRes, envsRes] = await Promise.all([
-        callBareCloudApi(invokeNativeRpc, "GET", "/api/teams"),
-        callBareCloudApi(invokeNativeRpc, "GET", "/api/environments")
+        callAppCloudApi(invokeNativeRpc, "GET", "/api/teams"),
+        callAppCloudApi(invokeNativeRpc, "GET", "/api/environments")
       ])
       if (!teamsRes.ok) {
-        return BareMsg.TpWorkspaceDataLoaded({
+        return AppMsg.TpWorkspaceDataLoaded({
           teams: [],
           pendingInvitations: [],
           projects: [],
@@ -820,14 +820,14 @@ export const fetchBareTeamsProjectsCmd = Command.make(
         ? (teamsRes.data?.["teams"] as ReadonlyArray<unknown>)
         : []
       const teams = rawTeams
-        .map(parseBareTeamItem)
-        .filter((t): t is BareTeamItem => t !== null)
+        .map(parseAppTeamItem)
+        .filter((t): t is AppTeamItem => t !== null)
       const rawInvites = Array.isArray(teamsRes.data?.["pendingInvitations"])
         ? (teamsRes.data?.["pendingInvitations"] as ReadonlyArray<unknown>)
         : []
       const pendingInvitations = rawInvites
-        .map(parseBareInvitationItem)
-        .filter((i): i is BareTeamInvitationItem => i !== null)
+        .map(parseAppInvitationItem)
+        .filter((i): i is AppTeamInvitationItem => i !== null)
       const rawCachedRepos = Array.isArray(envsRes.data?.["cachedRepos"])
         ? (envsRes.data?.["cachedRepos"] as ReadonlyArray<unknown>)
         : []
@@ -838,7 +838,7 @@ export const fetchBareTeamsProjectsCmd = Command.make(
       const activeTeams = teams.filter((t) => t.status !== "archived")
       let resolvedTeamId = teamId
       if (initialAutoPick) {
-        const stored = readStoredBareTeamId()
+        const stored = readStoredAppTeamId()
         if (stored && activeTeams.some((t) => t.id === stored)) {
           resolvedTeamId = stored
         } else if (resolvedTeamId === null) {
@@ -855,15 +855,15 @@ export const fetchBareTeamsProjectsCmd = Command.make(
         resolvedTeamId !== null
           ? `/api/projects?teamId=${encodeURIComponent(resolvedTeamId)}&includeArchived=true`
           : "/api/projects?includeArchived=true"
-      const projRes = await callBareCloudApi(invokeNativeRpc, "GET", projQuery)
+      const projRes = await callAppCloudApi(invokeNativeRpc, "GET", projQuery)
       const rawProjects = Array.isArray(projRes.data?.["projects"])
         ? (projRes.data?.["projects"] as ReadonlyArray<unknown>)
         : []
       const projects = rawProjects
-        .map(parseBareProjectItem)
-        .filter((p): p is BareProjectItem => p !== null)
+        .map(parseAppProjectItem)
+        .filter((p): p is AppProjectItem => p !== null)
 
-      return BareMsg.TpWorkspaceDataLoaded({
+      return AppMsg.TpWorkspaceDataLoaded({
         teams,
         pendingInvitations,
         projects,
@@ -874,18 +874,18 @@ export const fetchBareTeamsProjectsCmd = Command.make(
     })
 )
 
-export const fetchBareTeamDetailsCmd = Command.make(
-  "openagents/FetchBareTeamDetails",
+export const fetchAppTeamDetailsCmd = Command.make(
+  "openagents/FetchAppTeamDetails",
   { args: { teamId: Schema.String } },
   ({ teamId }) =>
-    Effect.promise<BareMsg>(async () => {
-      const res = await callBareCloudApi(
+    Effect.promise<AppMsg>(async () => {
+      const res = await callAppCloudApi(
         invokeNativeRpc,
         "GET",
         `/api/teams/${encodeURIComponent(teamId)}`
       )
       if (!res.ok || !res.data) {
-        return BareMsg.TpTeamDetailsLoaded({ details: null, error: res.error })
+        return AppMsg.TpTeamDetailsLoaded({ details: null, error: res.error })
       }
       const rawMembers = Array.isArray(res.data["members"])
         ? (res.data["members"] as ReadonlyArray<unknown>)
@@ -893,44 +893,44 @@ export const fetchBareTeamDetailsCmd = Command.make(
       const rawInvites = Array.isArray(res.data["invitations"])
         ? (res.data["invitations"] as ReadonlyArray<unknown>)
         : []
-      return BareMsg.TpTeamDetailsLoaded({
+      return AppMsg.TpTeamDetailsLoaded({
         details: {
           teamId,
           members: rawMembers
-            .map(parseBareTeamMemberItem)
-            .filter((m): m is NonNullable<ReturnType<typeof parseBareTeamMemberItem>> => m !== null),
+            .map(parseAppTeamMemberItem)
+            .filter((m): m is NonNullable<ReturnType<typeof parseAppTeamMemberItem>> => m !== null),
           invitations: rawInvites
-            .map(parseBareInvitationItem)
-            .filter((i): i is BareTeamInvitationItem => i !== null)
+            .map(parseAppInvitationItem)
+            .filter((i): i is AppTeamInvitationItem => i !== null)
         },
         error: null
       })
     })
 )
 
-export const fetchBareProjectWorkspaceCmd = Command.make(
-  "openagents/FetchBareProjectWorkspace",
+export const fetchAppProjectWorkspaceCmd = Command.make(
+  "openagents/FetchAppProjectWorkspace",
   { args: { projectId: Schema.String } },
   ({ projectId }) =>
-    Effect.promise<BareMsg>(async () => {
-      const res = await callBareCloudApi(
+    Effect.promise<AppMsg>(async () => {
+      const res = await callAppCloudApi(
         invokeNativeRpc,
         "GET",
         `/api/projects/${encodeURIComponent(projectId)}/workspace`
       )
       if (!res.ok || !res.data) {
-        return BareMsg.TpProjectWorkspaceLoaded({ workspace: null, error: res.error })
+        return AppMsg.TpProjectWorkspaceLoaded({ workspace: null, error: res.error })
       }
-      const workspace = parseBareProjectWorkspace(res.data)
-      return BareMsg.TpProjectWorkspaceLoaded({
+      const workspace = parseAppProjectWorkspace(res.data)
+      return AppMsg.TpProjectWorkspaceLoaded({
         workspace,
         error: workspace ? null : "Could not load project workspace."
       })
     })
 )
 
-export const runBareTeamMutationCmd = Command.make(
-  "openagents/RunBareTeamMutation",
+export const runAppTeamMutationCmd = Command.make(
+  "openagents/RunAppTeamMutation",
   {
     args: {
       method: Schema.Literals(["POST", "PATCH", "DELETE"]),
@@ -942,19 +942,19 @@ export const runBareTeamMutationCmd = Command.make(
     }
   },
   ({ bodyJson, method, path, reloadTeamId, selectCreatedTeam, successNotice }) =>
-    Effect.promise<BareMsg>(async () => {
+    Effect.promise<AppMsg>(async () => {
       const body =
         bodyJson.length > 0 ? (JSON.parse(bodyJson) as Record<string, unknown>) : undefined
-      const res = await callBareCloudApi(invokeNativeRpc, method, path, body)
+      const res = await callAppCloudApi(invokeNativeRpc, method, path, body)
       if (!res.ok) {
-        return BareMsg.TpTeamMutationSettled({
+        return AppMsg.TpTeamMutationSettled({
           ok: false,
           notice: null,
           error: res.error ?? "Team action failed."
         })
       }
-      const createdTeam = parseBareTeamItem(res.data?.["team"])
-      return BareMsg.TpTeamMutationSettled({
+      const createdTeam = parseAppTeamItem(res.data?.["team"])
+      return AppMsg.TpTeamMutationSettled({
         ok: true,
         notice: successNotice,
         error: null,
@@ -964,8 +964,8 @@ export const runBareTeamMutationCmd = Command.make(
     })
 )
 
-export const runBareProjectMutationCmd = Command.make(
-  "openagents/RunBareProjectMutation",
+export const runAppProjectMutationCmd = Command.make(
+  "openagents/RunAppProjectMutation",
   {
     args: {
       method: Schema.Literals(["POST", "PATCH", "DELETE"]),
@@ -977,19 +977,19 @@ export const runBareProjectMutationCmd = Command.make(
     }
   },
   ({ bodyJson, closedProject, method, openReturnedProject, path, successNotice }) =>
-    Effect.promise<BareMsg>(async () => {
+    Effect.promise<AppMsg>(async () => {
       const body =
         bodyJson.length > 0 ? (JSON.parse(bodyJson) as Record<string, unknown>) : undefined
-      const res = await callBareCloudApi(invokeNativeRpc, method, path, body)
+      const res = await callAppCloudApi(invokeNativeRpc, method, path, body)
       if (!res.ok) {
-        return BareMsg.TpProjectMutationSettled({
+        return AppMsg.TpProjectMutationSettled({
           ok: false,
           notice: null,
           error: res.error ?? "Project action failed."
         })
       }
-      const savedProject = parseBareProjectItem(res.data?.["project"])
-      return BareMsg.TpProjectMutationSettled({
+      const savedProject = parseAppProjectItem(res.data?.["project"])
+      return AppMsg.TpProjectMutationSettled({
         ok: true,
         notice: successNotice,
         error: null,
@@ -999,20 +999,20 @@ export const runBareProjectMutationCmd = Command.make(
     })
 )
 
-export const sendBareCoordinatorMessageCmd = Command.make(
-  "openagents/SendBareCoordinatorMessage",
+export const sendAppCoordinatorMessageCmd = Command.make(
+  "openagents/SendAppCoordinatorMessage",
   { args: { projectId: Schema.String, text: Schema.String } },
   ({ projectId, text }) =>
-    Effect.promise<BareMsg>(async () => {
+    Effect.promise<AppMsg>(async () => {
       const body: CoordinatorMessageRequest = { text }
-      const res = await callBareCloudApi(
+      const res = await callAppCloudApi(
         invokeNativeRpc,
         "POST",
         `/api/projects/${encodeURIComponent(projectId)}/coordinator/message`,
         body
       )
       if (!res.ok || !res.data) {
-        return BareMsg.TpCoordinatorMessageSettled({
+        return AppMsg.TpCoordinatorMessageSettled({
           ok: false,
           summary: null,
           error: res.error ?? "Could not send message to coordinator."
@@ -1031,7 +1031,7 @@ export const sendBareCoordinatorMessageCmd = Command.make(
         typeof res.data["coordinatorConversationId"] === "string"
           ? res.data["coordinatorConversationId"].trim()
           : ""
-      return BareMsg.TpCoordinatorMessageSettled({
+      return AppMsg.TpCoordinatorMessageSettled({
         ok: true,
         summary,
         error: null,
@@ -1044,23 +1044,23 @@ export const sendBareCoordinatorMessageCmd = Command.make(
     })
 )
 
-export const spawnBareProjectThreadCmd = Command.make(
-  "openagents/SpawnBareProjectThread",
+export const spawnAppProjectThreadCmd = Command.make(
+  "openagents/SpawnAppProjectThread",
   { args: { projectId: Schema.String, title: Schema.String, prompt: Schema.String } },
   ({ projectId, prompt, title }) =>
-    Effect.promise<BareMsg>(async () => {
+    Effect.promise<AppMsg>(async () => {
       const body: SpawnProjectThreadRequest = {
         title: title.trim() || prompt.trim().slice(0, 64) || "Project thread",
         prompt: prompt.trim() || title.trim()
       }
-      const res = await callBareCloudApi(
+      const res = await callAppCloudApi(
         invokeNativeRpc,
         "POST",
         `/api/projects/${encodeURIComponent(projectId)}/threads`,
         body
       )
       if (!res.ok || !res.data) {
-        return BareMsg.TpSpawnedThreadSettled({
+        return AppMsg.TpSpawnedThreadSettled({
           ok: false,
           error: res.error ?? "Could not start project thread."
         })
@@ -1076,7 +1076,7 @@ export const spawnBareProjectThreadCmd = Command.make(
         (typeof res.data["conversationId"] === "string"
           ? res.data["conversationId"].trim()
           : "")
-      return BareMsg.TpSpawnedThreadSettled({
+      return AppMsg.TpSpawnedThreadSettled({
         ok: true,
         ...(convId.length > 0 ? { conversationId: convId } : {}),
         error: null
@@ -1084,22 +1084,22 @@ export const spawnBareProjectThreadCmd = Command.make(
     })
 )
 
-export class StartBareMagicAuth extends Command.Service<StartBareMagicAuth>()(
-  "openagents/StartBareMagicAuth",
+export class StartAppMagicAuth extends Command.Service<StartAppMagicAuth>()(
+  "openagents/StartAppMagicAuth",
   {
     args: { email: Schema.String },
-    success: BareMsg
+    success: AppMsg
   }
 ) {
   static readonly layer = this.toLayer(({ email }) =>
-    Effect.promise<BareMsg>(async () => {
+    Effect.promise<AppMsg>(async () => {
       const res = await invokeNativeRpc<Record<string, unknown>>("authMagicStart", { email }, 30_000)
       if (!res) {
-        return BareMsg.LoginMagicStartSettled({
+        return AppMsg.LoginMagicStartSettled({
           result: { ok: false, message: "Could not reach OpenAgents login service." }
         })
       }
-      return BareMsg.LoginMagicStartSettled({
+      return AppMsg.LoginMagicStartSettled({
         result: {
           ok: res["ok"] === true,
           ...(typeof res["message"] === "string" ? { message: res["message"] } : {})
@@ -1109,26 +1109,26 @@ export class StartBareMagicAuth extends Command.Service<StartBareMagicAuth>()(
   )
 }
 
-export class VerifyBareMagicAuth extends Command.Service<VerifyBareMagicAuth>()(
-  "openagents/VerifyBareMagicAuth",
+export class VerifyAppMagicAuth extends Command.Service<VerifyAppMagicAuth>()(
+  "openagents/VerifyAppMagicAuth",
   {
     args: { email: Schema.String, code: Schema.String },
-    success: BareMsg
+    success: AppMsg
   }
 ) {
   static readonly layer = this.toLayer(({ email, code }) =>
-    Effect.promise<BareMsg>(async () => {
+    Effect.promise<AppMsg>(async () => {
       const res = await invokeNativeRpc<Record<string, unknown>>(
         "authMagicVerify",
         { email, code },
         30_000
       )
       if (!res) {
-        return BareMsg.LoginAuthSettled({
+        return AppMsg.LoginAuthSettled({
           result: { ok: false, message: "Could not verify code. Try again." }
         })
       }
-      return BareMsg.LoginAuthSettled({
+      return AppMsg.LoginAuthSettled({
         result: {
           ok: res["ok"] === true,
           ...(typeof res["message"] === "string" ? { message: res["message"] } : {}),
@@ -1141,26 +1141,26 @@ export class VerifyBareMagicAuth extends Command.Service<VerifyBareMagicAuth>()(
   )
 }
 
-export class StartBareOAuth extends Command.Service<StartBareOAuth>()(
-  "openagents/StartBareOAuth",
+export class StartAppOAuth extends Command.Service<StartAppOAuth>()(
+  "openagents/StartAppOAuth",
   {
-    args: { provider: BareOAuthProvider, emailHint: Schema.optional(Schema.String) },
-    success: BareMsg
+    args: { provider: AppOAuthProvider, emailHint: Schema.optional(Schema.String) },
+    success: AppMsg
   }
 ) {
   static readonly layer = this.toLayer(({ provider, emailHint }) =>
-    Effect.promise<BareMsg>(async () => {
+    Effect.promise<AppMsg>(async () => {
       const res = await invokeNativeRpc<Record<string, unknown>>(
         "authOAuth",
         { provider, ...(emailHint ? { emailHint } : {}) },
         180_000
       )
       if (!res) {
-        return BareMsg.LoginAuthSettled({
+        return AppMsg.LoginAuthSettled({
           result: { ok: false, message: "Sign-in did not finish. Try again." }
         })
       }
-      return BareMsg.LoginAuthSettled({
+      return AppMsg.LoginAuthSettled({
         result: {
           ok: res["ok"] === true,
           ...(res["cancelled"] === true ? { cancelled: true } : {}),
@@ -1175,22 +1175,22 @@ export class StartBareOAuth extends Command.Service<StartBareOAuth>()(
 }
 
 
-export class HydrateBareConvex extends Command.Service<HydrateBareConvex>()(
-  "openagents/HydrateBareConvex",
+export class HydrateAppConvex extends Command.Service<HydrateAppConvex>()(
+  "openagents/HydrateAppConvex",
   {
     args: { accountId: Schema.String },
-    success: BareMsg
+    success: AppMsg
   }
 ) {
   static readonly layer = this.toLayer(({ accountId }) =>
-    Effect.promise<BareMsg>(async () => {
+    Effect.promise<AppMsg>(async () => {
       const loaded = await defaultConvexSync.loadLatestConversation()
       if (!loaded) {
-        return BareMsg.ConvexHydrated({
+        return AppMsg.ConvexHydrated({
           result: { accountId, conversationId: "", lastEventSeq: 0, conversations: [], messages: [] }
         })
       }
-      const bareMessages = toBareMessages(loaded.messages, loaded.conversationId)
+      const bareMessages = toAppMessages(loaded.messages, loaded.conversationId)
       if (loaded.conversationId.length > 0) {
         const knownChildIds = extractKnownSubagentIdsFromMessages(bareMessages)
         postNativeMessage({
@@ -1199,7 +1199,7 @@ export class HydrateBareConvex extends Command.Service<HydrateBareConvex>()(
           ...(knownChildIds.length > 0 ? { knownChildIds } : {})
         })
       }
-      return BareMsg.ConvexHydrated({
+      return AppMsg.ConvexHydrated({
         result: {
           accountId,
           conversationId: loaded.conversationId,
@@ -1212,41 +1212,41 @@ export class HydrateBareConvex extends Command.Service<HydrateBareConvex>()(
   )
 }
 
-export class LoadBareConversation extends Command.Service<LoadBareConversation>()(
-  "openagents/LoadBareConversation",
+export class LoadAppConversation extends Command.Service<LoadAppConversation>()(
+  "openagents/LoadAppConversation",
   {
     args: {
       accountId: Schema.String,
       conversationId: Schema.String,
       gen: Schema.Number
     },
-    success: BareMsg
+    success: AppMsg
   }
 ) {
   static readonly layer = this.toLayer(({ accountId, conversationId, gen }) =>
-    Effect.promise<BareMsg>(async () => {
+    Effect.promise<AppMsg>(async () => {
       const loaded = await defaultConvexSync.loadConversationSnapshot(conversationId)
       if (loaded === null) {
-        return BareMsg.ConversationLoaded({
+        return AppMsg.ConversationLoaded({
           result: { accountId, conversationId, gen, ok: false, lastEventSeq: 0, messages: [] }
         })
       }
-      return BareMsg.ConversationLoaded({
+      return AppMsg.ConversationLoaded({
         result: {
           accountId,
           conversationId,
           gen,
           ok: true,
           lastEventSeq: loaded.lastEventSeq,
-          messages: toBareMessages(loaded.messages, conversationId)
+          messages: toAppMessages(loaded.messages, conversationId)
         }
       })
     })
   )
 }
 
-export class SetBareConversation extends Command.Service<SetBareConversation>()(
-  "openagents/SetBareConversation",
+export class SetAppConversation extends Command.Service<SetAppConversation>()(
+  "openagents/SetAppConversation",
   {
     args: {
       conversationId: Schema.String,
@@ -1266,8 +1266,8 @@ export class SetBareConversation extends Command.Service<SetBareConversation>()(
   )
 }
 
-export class SaveBareUserMessage extends Command.Service<SaveBareUserMessage>()(
-  "openagents/SaveBareUserMessage",
+export class SaveAppUserMessage extends Command.Service<SaveAppUserMessage>()(
+  "openagents/SaveAppUserMessage",
   {
     args: {
       conversationId: Schema.String,
@@ -1287,21 +1287,21 @@ export class SaveBareUserMessage extends Command.Service<SaveBareUserMessage>()(
   )
 }
 
-export class ProcessBareImages extends Command.Service<ProcessBareImages>()(
-  "openagents/ProcessBareImages",
+export class ProcessAppImages extends Command.Service<ProcessAppImages>()(
+  "openagents/ProcessAppImages",
   {
     args: {
       gen: Schema.Number,
       files: Schema.Array(Schema.instanceOf(File)),
       existingCount: Schema.Number
     },
-    success: BareMsg
+    success: AppMsg
   }
 ) {
   static readonly layer = this.toLayer(({ existingCount, files, gen }) =>
-    Effect.promise<BareMsg>(async () => {
+    Effect.promise<AppMsg>(async () => {
       const result = await processImageFiles(files, existingCount)
-      return BareMsg.ProcessedImages({
+      return AppMsg.ProcessedImages({
         gen,
         attachments: [...result.attachments],
         error: result.error
@@ -1310,8 +1310,8 @@ export class ProcessBareImages extends Command.Service<ProcessBareImages>()(
   )
 }
 
-export class SaveBareAssistantTurn extends Command.Service<SaveBareAssistantTurn>()(
-  "openagents/SaveBareAssistantTurn",
+export class SaveAppAssistantTurn extends Command.Service<SaveAppAssistantTurn>()(
+  "openagents/SaveAppAssistantTurn",
   {
     args: {
       conversationId: Schema.String,
@@ -1332,19 +1332,19 @@ export class SaveBareAssistantTurn extends Command.Service<SaveBareAssistantTurn
   )
 }
 
-export class SubmitBarePrompt extends Command.Service<SubmitBarePrompt>()(
-  "openagents/SubmitBarePrompt",
+export class SubmitAppPrompt extends Command.Service<SubmitAppPrompt>()(
+  "openagents/SubmitAppPrompt",
   {
     args: {
       conversationId: Schema.optional(Schema.String),
       text: Schema.String,
       attachments: Schema.optional(Schema.Array(ImageAttachment))
     },
-    success: BareMsg
+    success: AppMsg
   }
 ) {
   static readonly layer = this.toLayer(({ attachments, conversationId, text }) =>
-    Effect.promise<BareMsg>(
+    Effect.promise<AppMsg>(
       () =>
         new Promise((resolve) => {
           const convId = conversationId?.trim() ?? ""
@@ -1359,12 +1359,12 @@ export class SubmitBarePrompt extends Command.Service<SubmitBarePrompt>()(
                 ? defaultImagePrompt(sanitizedAttachments.length)
                 : ""
           if (effectiveText.length === 0) {
-            resolve(BareMsg.SubmitAck({ accepted: false, ...ackConv }))
+            resolve(AppMsg.SubmitAck({ accepted: false, ...ackConv }))
             return
           }
           ensureNativeDispatchers()
-          const id = nextBareRequestId("bare")
-          pendingAcks.set(id, (accepted) => resolve(BareMsg.SubmitAck({ accepted, ...ackConv })))
+          const id = nextAppRequestId("bare")
+          pendingAcks.set(id, (accepted) => resolve(AppMsg.SubmitAck({ accepted, ...ackConv })))
           const payload: Record<string, unknown> = {
             id,
             method: "submit",
@@ -1383,15 +1383,15 @@ export class SubmitBarePrompt extends Command.Service<SubmitBarePrompt>()(
           if (!postNativeMessage(payload)) {
             pendingAcks.delete(id)
             // Never process inference without an authenticated native host.
-            resolve(BareMsg.SubmitAck({ accepted: false, ...ackConv }))
+            resolve(AppMsg.SubmitAck({ accepted: false, ...ackConv }))
           }
         })
     )
   )
 }
 
-export class InterruptBareTurn extends Command.Service<InterruptBareTurn>()(
-  "openagents/InterruptBareTurn",
+export class InterruptAppTurn extends Command.Service<InterruptAppTurn>()(
+  "openagents/InterruptAppTurn",
   {
     args: {
       conversationId: Schema.optional(Schema.String)
@@ -1409,7 +1409,7 @@ export class InterruptBareTurn extends Command.Service<InterruptBareTurn>()(
   )
 }
 
-export class PickBareCwd extends Command.Service<PickBareCwd>()("openagents/PickBareCwd", {}) {
+export class PickAppCwd extends Command.Service<PickAppCwd>()("openagents/PickAppCwd", {}) {
   static readonly layer = this.toLayer(() =>
     Effect.sync(() => {
       ensureNativeDispatchers()
@@ -1418,7 +1418,7 @@ export class PickBareCwd extends Command.Service<PickBareCwd>()("openagents/Pick
   )
 }
 
-export class SetBareCwd extends Command.Service<SetBareCwd>()("openagents/SetBareCwd", {
+export class SetAppCwd extends Command.Service<SetAppCwd>()("openagents/SetAppCwd", {
   args: { path: Schema.String }
 }) {
   static readonly layer = this.toLayer(({ path }) =>
@@ -1429,8 +1429,8 @@ export class SetBareCwd extends Command.Service<SetBareCwd>()("openagents/SetBar
   )
 }
 
-export class CheckBareUpdate extends Command.Service<CheckBareUpdate>()(
-  "openagents/CheckBareUpdate",
+export class CheckAppUpdate extends Command.Service<CheckAppUpdate>()(
+  "openagents/CheckAppUpdate",
   {}
 ) {
   static readonly layer = this.toLayer(() =>
@@ -1441,8 +1441,8 @@ export class CheckBareUpdate extends Command.Service<CheckBareUpdate>()(
   )
 }
 
-export class ApplyBareUpdate extends Command.Service<ApplyBareUpdate>()(
-  "openagents/ApplyBareUpdate",
+export class ApplyAppUpdate extends Command.Service<ApplyAppUpdate>()(
+  "openagents/ApplyAppUpdate",
   {}
 ) {
   static readonly layer = this.toLayer(() =>
@@ -1453,30 +1453,30 @@ export class ApplyBareUpdate extends Command.Service<ApplyBareUpdate>()(
   )
 }
 
-export class ScheduleBareStreamFlush extends Command.Service<ScheduleBareStreamFlush>()(
-  "openagents/ScheduleBareStreamFlush",
+export class ScheduleAppStreamFlush extends Command.Service<ScheduleAppStreamFlush>()(
+  "openagents/ScheduleAppStreamFlush",
   {
     args: { gen: Schema.Number, delayMs: Schema.Number, wakeAt: Schema.Number },
-    success: BareMsg
+    success: AppMsg
   }
 ) {
   static readonly layer = this.toLayer(({ gen, delayMs, wakeAt }) =>
     Effect.sleep(Duration.millis(Math.max(0, delayMs))).pipe(
-      Effect.as(BareMsg.IdleFlushElapsed({ gen, at: wakeAt }))
+      Effect.as(AppMsg.IdleFlushElapsed({ gen, at: wakeAt }))
     )
   )
 }
 
-export class ScheduleBareFadeSettle extends Command.Service<ScheduleBareFadeSettle>()(
-  "openagents/ScheduleBareFadeSettle",
+export class ScheduleAppFadeSettle extends Command.Service<ScheduleAppFadeSettle>()(
+  "openagents/ScheduleAppFadeSettle",
   {
     args: { messageId: Schema.String },
-    success: BareMsg
+    success: AppMsg
   }
 ) {
   static readonly layer = this.toLayer(({ messageId }) =>
     Effect.sleep(Duration.millis(STREAM_FADE_SETTLE_MS)).pipe(
-      Effect.as(BareMsg.FadeSettled({ messageId }))
+      Effect.as(AppMsg.FadeSettled({ messageId }))
     )
   )
 }

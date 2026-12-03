@@ -964,7 +964,7 @@ describe("Confect v1 Domain Suite (docs/v1/)", () => {
 
             // Starting a new local turn supersedes prior orphaned local RUNNING turns (#14239)
             yield* alice.mutation(refs.public.sync.applySync, {
-              operation: "bare-u:cnv_offline_1:trn_orphan_1",
+              operation: "app-u:cnv_offline_1:trn_orphan_1",
               conversation: "cnv_offline_1",
               turn: "trn_orphan_1",
               compute: "local",
@@ -979,7 +979,7 @@ describe("Confect v1 Domain Suite (docs/v1/)", () => {
             ).toBe(TURN_STATE_RUNNING);
 
             yield* alice.mutation(refs.public.sync.applySync, {
-              operation: "bare-u:cnv_offline_1:trn_next_2",
+              operation: "app-u:cnv_offline_1:trn_next_2",
               conversation: "cnv_offline_1",
               turn: "trn_next_2",
               compute: "local",

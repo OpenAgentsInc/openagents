@@ -1403,10 +1403,10 @@ describe("Phase 1 HTTP Control Plane (Vercel Unattached + v2 Routes)", () => {
       const headers = { cookie: `${SESSION_COOKIE_NAME}=${token}` }
 
       // 1. Bare /chat skips newer legacy thr_* conversation and redirects to valid UUID
-      const rBareChat = await handler(new Request("https://openagents.test/chat", { headers }))
-      assert.strictEqual(rBareChat.status, 302)
-      assert.strictEqual(rBareChat.headers.get("location"), `/chat/${validUuid}`)
-      assert.strictEqual(rBareChat.headers.get("cache-control"), "no-store")
+      const rAppChat = await handler(new Request("https://openagents.test/chat", { headers }))
+      assert.strictEqual(rAppChat.status, 302)
+      assert.strictEqual(rAppChat.headers.get("location"), `/chat/${validUuid}`)
+      assert.strictEqual(rAppChat.headers.get("cache-control"), "no-store")
 
       // 2. Direct /chat/thr_* never renders — redirects 302 to canonical UUID
       const rThr = await handler(

@@ -1,4 +1,4 @@
-// Firm reason: 6 (Electron Vite bundler configuration for main & preload — renderer offline snapshot is copied from apps/web/dist/bare by script/build.ts).
+// Firm reason: 6 (Electron Vite bundler configuration for main & preload — renderer offline snapshot is copied from apps/web/dist/app by script/build.ts).
 import { defineConfig } from "electron-vite"
 import path from "node:path"
 import {

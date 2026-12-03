@@ -1,18 +1,18 @@
 import { type Component } from "effect/ui"
-import { type BareModel } from "../schemas.ts"
-import { type BareMsg } from "../msg.ts"
+import { type AppModel } from "../schemas.ts"
+import { type AppMsg } from "../msg.ts"
 
-export type BareUpdateHandler<Tag extends BareMsg["_tag"]> = (
-  $: Component.Update<BareModel, BareMsg, never, {}, {}, Extract<BareMsg, { readonly _tag: Tag }>>,
-  msg: Extract<BareMsg, { readonly _tag: Tag }>
+export type AppUpdateHandler<Tag extends AppMsg["_tag"]> = (
+  $: Component.Update<AppModel, AppMsg, never, {}, {}, Extract<AppMsg, { readonly _tag: Tag }>>,
+  msg: Extract<AppMsg, { readonly _tag: Tag }>
 ) =>
-  | Component.Step<BareModel, BareMsg, never, any>
-  | Component.Next<BareModel, BareMsg, never, any>
-  | BareModel
+  | Component.Step<AppModel, AppMsg, never, any>
+  | Component.Next<AppModel, AppMsg, never, any>
+  | AppModel
 
-export const defineBareUpdateHandlers = <
+export const defineAppUpdateHandlers = <
   const T extends {
-    readonly [K in keyof T]: K extends BareMsg["_tag"] ? BareUpdateHandler<K> : never
+    readonly [K in keyof T]: K extends AppMsg["_tag"] ? AppUpdateHandler<K> : never
   }
 >(
   handlers: T

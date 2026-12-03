@@ -1,8 +1,7 @@
 /**
  * Unified Cross-Platform Auto-Updater shared contract & decision engine (#14189).
  *
- * Bit-for-bit TypeScript mirror of `#authority` `oa_bare_check_update` in
- * `apps/desktop/core.coax`:
+ * Cross-platform update decision engine:
  *   - `dev` channel:        monitors remote pushes to `origin/main` (normalized 7..40-char hex SHA diff)
  *   - `production` channel: monitors strictly newer SemVer + positive build-number bumps (anti-downgrade)
  */
@@ -162,7 +161,7 @@ export const compareSemVer = (a: ParsedSemVer, b: ParsedSemVer): -1 | 0 | 1 => {
 export type AppUpdateDecision = "available" | "up_to_date" | "invalid"
 
 /**
- * Mirrors `oa_bare_check_update` in `apps/desktop/core.coax` exactly:
+ * Evaluates whether an update is available for the given channel and build identity:
  *   - `dev`:        compares normalized 7..40-char commit SHAs (min-prefix match)
  *   - `production`: compares SemVer (with positive build-number tie-break)
  */

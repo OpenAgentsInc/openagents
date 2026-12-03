@@ -12,7 +12,7 @@ import java.util.Base64
 
 // ---- Live openagents.com SessionSnapshot Wire Models (1:1 parity with iOS MobileCloudSessionBridge.swift) ----
 
-data class BareSnapshotActivityItem(
+data class AppSnapshotActivityItem(
     val id: String,
     val kind: String, // "thought" | "said" | "command" | "view"
     val text: String,
@@ -26,13 +26,13 @@ data class BareSnapshotActivityItem(
     val interrupted: Boolean,
 ) {
     companion object {
-        fun parse(obj: JSONObject, fallbackIndex: Int): BareSnapshotActivityItem? {
+        fun parse(obj: JSONObject, fallbackIndex: Int): AppSnapshotActivityItem? {
             val rawKind = obj.optString("kind", "").trim()
             if (rawKind !in setOf("thought", "said", "command", "view")) return null
             val id = obj.optString("id", "").ifEmpty { "act-$fallbackIndex" }
             val exitVal = if (obj.has("exit") && !obj.isNull("exit")) obj.optInt("exit") else null
             val timedOut = obj.optBoolean("timedOut", false) || obj.optBoolean("timed_out", false)
-            return BareSnapshotActivityItem(
+            return AppSnapshotActivityItem(
                 id = id,
                 kind = rawKind,
                 text = obj.optString("text", ""),
@@ -49,18 +49,18 @@ data class BareSnapshotActivityItem(
     }
 }
 
-data class BareSnapshotMessage(
+data class AppSnapshotMessage(
     val id: String,
     val role: String,
     val turn: Int,
     val thinking: String,
     val text: String,
-    val activity: List<BareSnapshotActivityItem>,
+    val activity: List<AppSnapshotActivityItem>,
     val ending: String?,
     val streaming: Boolean,
 ) {
     companion object {
-        fun parse(obj: JSONObject, fallbackIndex: Int): BareSnapshotMessage? {
+        fun parse(obj: JSONObject, fallbackIndex: Int): AppSnapshotMessage? {
             val role = obj.optString("role", "")
             if (role != "user" && role != "assistant") return null
             val id = obj.optString("id", "").ifEmpty { "msg-$fallbackIndex" }
@@ -70,17 +70,17 @@ data class BareSnapshotMessage(
             val ending = obj.optString("ending", "").ifEmpty { null }
             val streaming = obj.optBoolean("streaming", false)
 
-            val activity = mutableListOf<BareSnapshotActivityItem>()
+            val activity = mutableListOf<AppSnapshotActivityItem>()
             val rawActivity = obj.optJSONArray("activity")
             if (rawActivity != null && rawActivity.length() > 0) {
                 for (i in 0 until rawActivity.length()) {
                     val row = rawActivity.optJSONObject(i) ?: continue
-                    BareSnapshotActivityItem.parse(row, i + 1)?.let { activity.add(it) }
+                    AppSnapshotActivityItem.parse(row, i + 1)?.let { activity.add(it) }
                 }
             } else if (role == "assistant") {
                 if (thinking.isNotEmpty()) {
                     activity.add(
-                        BareSnapshotActivityItem(
+                        AppSnapshotActivityItem(
                             id = "$id-thought-1",
                             kind = "thought",
                             text = thinking,
@@ -103,7 +103,7 @@ data class BareSnapshotMessage(
                         val tid = row.optString("id", "").ifEmpty { "$id-tool-${i + 1}" }
                         if (tKind == "view") {
                             activity.add(
-                                BareSnapshotActivityItem(
+                                AppSnapshotActivityItem(
                                     id = tid,
                                     kind = "view",
                                     text = "",
@@ -121,7 +121,7 @@ data class BareSnapshotMessage(
                             val exitVal = if (row.has("exit") && !row.isNull("exit")) row.optInt("exit") else null
                             val timedOut = row.optBoolean("timedOut", false) || row.optBoolean("timed_out", false)
                             activity.add(
-                                BareSnapshotActivityItem(
+                                AppSnapshotActivityItem(
                                     id = tid,
                                     kind = "command",
                                     text = "",
@@ -140,7 +140,7 @@ data class BareSnapshotMessage(
                 }
             }
 
-            return BareSnapshotMessage(
+            return AppSnapshotMessage(
                 id = id,
                 role = role,
                 turn = turn,
@@ -154,7 +154,7 @@ data class BareSnapshotMessage(
     }
 }
 
-data class BareSnapshotPendingPermit(
+data class AppSnapshotPendingPermit(
     val ticket: Int,
     val kind: String,
     val question: Boolean,
@@ -163,7 +163,7 @@ data class BareSnapshotPendingPermit(
     val options: List<String>,
 ) {
     companion object {
-        fun parse(obj: JSONObject): BareSnapshotPendingPermit? {
+        fun parse(obj: JSONObject): AppSnapshotPendingPermit? {
             if (!obj.has("ticket") || obj.isNull("ticket")) return null
             val ticket = obj.optInt("ticket", -1)
             if (ticket < 0) return null
@@ -175,7 +175,7 @@ data class BareSnapshotPendingPermit(
                     if (s.isNotEmpty()) opts.add(s)
                 }
             }
-            return BareSnapshotPendingPermit(
+            return AppSnapshotPendingPermit(
                 ticket = ticket,
                 kind = obj.optString("kind", "permit").ifEmpty { "permit" },
                 question = obj.optBoolean("question", false),
@@ -187,7 +187,7 @@ data class BareSnapshotPendingPermit(
     }
 }
 
-data class BareSessionStats(
+data class AppSessionStats(
     val inputTokens: Int,
     val outputTokens: Int,
     val reasoningTokens: Int,
@@ -196,7 +196,7 @@ data class BareSessionStats(
     val costUsd: Double,
 ) {
     companion object {
-        fun parse(obj: JSONObject): BareSessionStats? {
+        fun parse(obj: JSONObject): AppSessionStats? {
             val inputTokens = optFirstInt(obj, "inputTokens", "input_tokens", "promptTokens")
             val outputTokens = optFirstInt(obj, "outputTokens", "output_tokens", "completionTokens")
             val reasoningTokens = optFirstInt(obj, "reasoningTokens", "reasoning_tokens")
@@ -210,7 +210,7 @@ data class BareSessionStats(
             if (inputTokens == 0 && outputTokens == 0 && reasoningTokens == 0 && costUsd == 0.0) {
                 return null
             }
-            return BareSessionStats(
+            return AppSessionStats(
                 inputTokens = inputTokens,
                 outputTokens = outputTokens,
                 reasoningTokens = reasoningTokens,
@@ -231,34 +231,34 @@ data class BareSessionStats(
     }
 }
 
-data class BareSessionSnapshot(
+data class AppSessionSnapshot(
     val sessionId: String,
     val seq: Int,
     val status: String,
     val activeTurn: Int,
     val cwd: String,
     val model: String,
-    val stats: BareSessionStats?,
-    val messages: List<BareSnapshotMessage>,
-    val pendingPermit: BareSnapshotPendingPermit?,
+    val stats: AppSessionStats?,
+    val messages: List<AppSnapshotMessage>,
+    val pendingPermit: AppSnapshotPendingPermit?,
     val lastError: String?,
 ) {
     companion object {
-        fun parse(obj: JSONObject): BareSessionSnapshot? {
+        fun parse(obj: JSONObject): AppSessionSnapshot? {
             val sessionId = obj.optString("sessionId", "")
             if (sessionId.isEmpty()) return null
             val rawMessages = obj.optJSONArray("messages")
-            val messages = mutableListOf<BareSnapshotMessage>()
+            val messages = mutableListOf<AppSnapshotMessage>()
             if (rawMessages != null) {
                 for (i in 0 until rawMessages.length()) {
                     val row = rawMessages.optJSONObject(i) ?: continue
-                    BareSnapshotMessage.parse(row, i + 1)?.let { messages.add(it) }
+                    AppSnapshotMessage.parse(row, i + 1)?.let { messages.add(it) }
                 }
             }
-            val stats = obj.optJSONObject("stats")?.let { BareSessionStats.parse(it) }
-            val permit = obj.optJSONObject("pendingPermit")?.let { BareSnapshotPendingPermit.parse(it) }
+            val stats = obj.optJSONObject("stats")?.let { AppSessionStats.parse(it) }
+            val permit = obj.optJSONObject("pendingPermit")?.let { AppSnapshotPendingPermit.parse(it) }
             val lastError = obj.optString("lastError", "").ifEmpty { null }
-            return BareSessionSnapshot(
+            return AppSessionSnapshot(
                 sessionId = sessionId,
                 seq = obj.optInt("seq", 0),
                 status = obj.optString("status", "ready").ifEmpty { "ready" },
@@ -272,7 +272,7 @@ data class BareSessionSnapshot(
             )
         }
 
-        fun parseJson(raw: String): BareSessionSnapshot? {
+        fun parseJson(raw: String): AppSessionSnapshot? {
             val trimmed = raw.trim()
             if (trimmed.isEmpty()) return null
             return try {
@@ -284,9 +284,9 @@ data class BareSessionSnapshot(
     }
 }
 
-// ---- Incremental SessionSnapshot -> BareApp Event Differ ----
+// ---- Incremental SessionSnapshot -> OpenAgentsApp Event Differ ----
 
-class BareSessionSnapshotDiffer(
+class AppSessionSnapshotDiffer(
     targetTurn: Int,
     baselineAssistantCount: Int,
 ) {
@@ -304,9 +304,9 @@ class BareSessionSnapshotDiffer(
         private set
 
     companion object {
-        fun fromTurnStartSnapshot(snapshot: BareSessionSnapshot): BareSessionSnapshotDiffer {
+        fun fromTurnStartSnapshot(snapshot: AppSessionSnapshot): AppSessionSnapshotDiffer {
             val priorAssistants = snapshot.messages.count { it.role == "assistant" }
-            return BareSessionSnapshotDiffer(
+            return AppSessionSnapshotDiffer(
                 targetTurn = maxOf(1, snapshot.activeTurn),
                 baselineAssistantCount = priorAssistants,
             )
@@ -325,7 +325,7 @@ class BareSessionSnapshotDiffer(
         }
     }
 
-    fun apply(snapshot: BareSessionSnapshot): List<JSONObject> {
+    fun apply(snapshot: AppSessionSnapshot): List<JSONObject> {
         if (isFinished) return emptyList()
 
         val msg = resolveTargetAssistant(snapshot)
@@ -484,7 +484,7 @@ class BareSessionSnapshotDiffer(
         return events
     }
 
-    private fun resolveTargetAssistant(snapshot: BareSessionSnapshot): BareSnapshotMessage? {
+    private fun resolveTargetAssistant(snapshot: AppSessionSnapshot): AppSnapshotMessage? {
         matchedAssistantId?.let { id ->
             snapshot.messages.firstOrNull { it.id == id && it.role == "assistant" }?.let { return it }
         }
@@ -499,17 +499,17 @@ class BareSessionSnapshotDiffer(
 
 // ---- Byte-Safe SSE Frame Parser ----
 
-data class BareSSEFrame(
+data class AppSSEFrame(
     val event: String,
     val data: String,
 )
 
-class BareSSEFrameParser {
+class AppSSEFrameParser {
     private val lineBuffer = ByteArrayOutputStream()
     private var currentEvent: String = ""
     private val currentDataLines = mutableListOf<String>()
 
-    fun append(byte: Int): BareSSEFrame? {
+    fun append(byte: Int): AppSSEFrame? {
         val b = byte and 0xFF
         if (b == 0x0A) { // '\n'
             val raw = lineBuffer.toByteArray()
@@ -522,15 +522,15 @@ class BareSSEFrameParser {
         return null
     }
 
-    fun append(bytes: ByteArray, length: Int = bytes.size): List<BareSSEFrame> {
-        val frames = mutableListOf<BareSSEFrame>()
+    fun append(bytes: ByteArray, length: Int = bytes.size): List<AppSSEFrame> {
+        val frames = mutableListOf<AppSSEFrame>()
         for (i in 0 until length) {
             append(bytes[i].toInt())?.let { frames.add(it) }
         }
         return frames
     }
 
-    fun finish(): BareSSEFrame? {
+    fun finish(): AppSSEFrame? {
         if (lineBuffer.size() > 0) {
             val raw = lineBuffer.toByteArray()
             lineBuffer.reset()
@@ -541,7 +541,7 @@ class BareSSEFrameParser {
         return flushFrame()
     }
 
-    private fun processLine(line: String): BareSSEFrame? {
+    private fun processLine(line: String): AppSSEFrame? {
         if (line.isEmpty()) return flushFrame()
         if (line.startsWith(":")) return null
         if (line.startsWith("event:")) {
@@ -559,12 +559,12 @@ class BareSSEFrameParser {
         return null
     }
 
-    private fun flushFrame(): BareSSEFrame? {
+    private fun flushFrame(): AppSSEFrame? {
         if (currentDataLines.isEmpty()) {
             currentEvent = ""
             return null
         }
-        val frame = BareSSEFrame(
+        val frame = AppSSEFrame(
             event = currentEvent,
             data = currentDataLines.joinToString("\n"),
         )

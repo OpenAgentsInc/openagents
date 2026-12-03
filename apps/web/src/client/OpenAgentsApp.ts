@@ -1,5 +1,362 @@
-/**
- * Canonical OpenAgents App shell (`@openagentsinc/ui`) shared across Web, Electron Desktop, iOS, and Android.
- */
-export { BareApp as OpenAgentsApp } from "./BareApp.ts"
-export * from "./BareApp.ts"
+import { Html } from "effect/ui/html"
+import { applyColorTheme } from "@openagentsinc/ui/tokens"
+import {
+  MODEL_PICKER_FAVORITES_STORAGE_KEY,
+  MODEL_PICKER_RECENT_STORAGE_KEY,
+  readStoredModelIds
+} from "@openagentsinc/ui/ai"
+import { INITIAL_APP_TEAMS_PROJECTS_STATE } from "./components/AppTeamsProjects.ts"
+import { makeInitialAppEnvironmentsState } from "./components/AppEnvironments.ts"
+import { makeInitialAppVoiceState } from "./components/AppVoiceScreen.ts"
+import {
+  AppAuthRpcAck,
+  AppAuthState,
+  AppBackgroundJobKind,
+  AppBackgroundJobSnapshot,
+  AppBackgroundJobState,
+  AppBackgroundJobStatus,
+  AppConversationItem,
+  AppConversationLoadResult,
+  AppConversationSyncPayload,
+  AppConvexHydrateResult,
+  AppCreditsSnapshot,
+  AppLocalModelSnapshot,
+  AppLoginPendingAction,
+  AppMessage,
+  AppModel,
+  AppOAuthProvider,
+  AppSubagentActivityDelta,
+  AppSubagentSnapshot,
+  AppSubagentState,
+  AppSubagentStatus,
+  AppThreadSnapshot,
+  AppTurnStats,
+  AppWorkerEvent,
+  DEFAULT_APP_MODELS,
+  EMPTY_APP_CREDITS,
+  parseAppWorkerEvent
+} from "./app/schemas.ts"
+import {
+  defaultSidebarOpen,
+  formatAppMessageMetricsText
+} from "./app/helpers.ts"
+import { AppMsg } from "./app/msg.ts"
+import {
+  dispatchAppLiveAccountProfile,
+  dispatchAppLiveCachedRepos,
+  dispatchAppLiveConversations,
+  dispatchAppLiveCredits,
+  dispatchAppLiveGitHubStatus,
+  dispatchAppLiveProjects,
+  dispatchAppLiveProjectWorkspace,
+  dispatchAppLiveSnapshot,
+  dispatchAppLiveTeamDetails,
+  dispatchAppLiveTeams,
+  dispatchAppNewChat,
+  dispatchAppOpenEnvironments,
+  dispatchAppOpenModelPicker,
+  dispatchAppOpenSettings,
+  dispatchAppToggleSidebar,
+  dispatchAppWorkerEvent,
+  enableAppLiveConvexSync,
+  ensureNativeDispatchers,
+  focusAppInput,
+  installThreadScrollTracking,
+  invokeNativeRpc,
+  isElectronLocalModelHost,
+  postNativeMessage,
+  readExplicitInitialAppVersion,
+  readInitialColorTheme,
+  readInitialCwdState,
+  requestAppLiveRefresh,
+  requestNativeAuth,
+  requestNativeCwd,
+  requestNativeUpdateState,
+  resetAppNativeBridgeForTests,
+  RIGHT_PANE_DEFAULT_WIDTH_PX,
+  scrollThreadToBottom,
+  startNativeWindowDrag
+} from "./app/bridge.ts"
+import {
+  ApplyAppUpdate,
+  CheckAppUpdate,
+  HydrateAppConvex,
+  InterruptAppTurn,
+  LoadAppConversation,
+  PickAppCwd,
+  ProcessAppImages,
+  SaveAppAssistantTurn,
+  SaveAppUserMessage,
+  ScheduleAppFadeSettle,
+  ScheduleAppStreamFlush,
+  SetAppConversation,
+  SetAppCwd,
+  StartAppMagicAuth,
+  StartAppOAuth,
+  SubmitAppPrompt,
+  VerifyAppMagicAuth
+} from "./app/commands.ts"
+import {
+  bareImageEventsSubscription,
+  bareLocalModelSubscription,
+  bareSubagentClockSubscription,
+  bareVoiceEventsSubscription,
+  bareWorkerEventsSubscription,
+  makeAppConvexAccountLiveSubscription,
+  makeAppConvexConversationLiveSubscription,
+  makeAppConvexProjectsTeamLiveSubscription,
+  makeAppConvexProjectWorkspaceLiveSubscription,
+  makeAppConvexTeamDetailsLiveSubscription,
+  makeAppJobPollSubscription
+} from "./app/subscriptions.ts"
+import { authAndConversationHandlers } from "./app/update/authAndConversationHandlers.ts"
+import { environmentsHandlers } from "./app/update/environmentsHandlers.ts"
+import { workerCreditsAndProviderHandlers } from "./app/update/workerCreditsAndProviderHandlers.ts"
+import { voiceAndTeamsHandlers } from "./app/update/voiceAndTeamsHandlers.ts"
+import { projectsSubagentsAndLocalModelHandlers } from "./app/update/projectsSubagentsAndLocalModelHandlers.ts"
+import { renderAppAppView } from "./app/views/mainShellView.ts"
+
+export {
+  ApplyAppUpdate,
+  AppAuthRpcAck,
+  AppAuthState,
+  AppBackgroundJobKind,
+  AppBackgroundJobSnapshot,
+  AppBackgroundJobState,
+  AppBackgroundJobStatus,
+  AppConversationItem,
+  AppConversationLoadResult,
+  AppConversationSyncPayload,
+  AppConvexHydrateResult,
+  AppCreditsSnapshot,
+  AppLocalModelSnapshot,
+  AppLoginPendingAction,
+  AppMessage,
+  AppModel,
+  AppMsg,
+  AppOAuthProvider,
+  AppSubagentActivityDelta,
+  AppSubagentSnapshot,
+  AppSubagentState,
+  AppSubagentStatus,
+  AppThreadSnapshot,
+  AppTurnStats,
+  AppWorkerEvent,
+  CheckAppUpdate,
+  dispatchAppLiveAccountProfile,
+  dispatchAppLiveCachedRepos,
+  dispatchAppLiveConversations,
+  dispatchAppLiveCredits,
+  dispatchAppLiveGitHubStatus,
+  dispatchAppLiveProjects,
+  dispatchAppLiveProjectWorkspace,
+  dispatchAppLiveSnapshot,
+  dispatchAppLiveTeamDetails,
+  dispatchAppLiveTeams,
+  dispatchAppNewChat,
+  dispatchAppOpenEnvironments,
+  dispatchAppOpenModelPicker,
+  dispatchAppOpenSettings,
+  dispatchAppToggleSidebar,
+  dispatchAppWorkerEvent,
+  enableAppLiveConvexSync,
+  ensureNativeDispatchers,
+  focusAppInput,
+  formatAppMessageMetricsText,
+  HydrateAppConvex,
+  installThreadScrollTracking,
+  InterruptAppTurn,
+  invokeNativeRpc,
+  isElectronLocalModelHost,
+  LoadAppConversation,
+  parseAppWorkerEvent,
+  PickAppCwd,
+  postNativeMessage,
+  ProcessAppImages,
+  requestAppLiveRefresh,
+  requestNativeAuth,
+  requestNativeCwd,
+  requestNativeUpdateState,
+  resetAppNativeBridgeForTests,
+  SaveAppAssistantTurn,
+  SaveAppUserMessage,
+  ScheduleAppFadeSettle,
+  ScheduleAppStreamFlush,
+  scrollThreadToBottom,
+  SetAppConversation,
+  SetAppCwd,
+  StartAppMagicAuth,
+  StartAppOAuth,
+  startNativeWindowDrag,
+  SubmitAppPrompt,
+  VerifyAppMagicAuth
+}
+
+export const OpenAgentsApp = Html.component({
+  name: "OpenAgentsApp",
+  model: AppModel,
+  message: AppMsg,
+  restore: false
+}).make({
+  init: () => {
+    const initialCwd = readInitialCwdState()
+    const initialColorTheme = readInitialColorTheme()
+    applyColorTheme(initialColorTheme, { persist: false })
+    return {
+      authState: "checking" as const,
+      authAccountId: "",
+      authEmail: "",
+      authLabel: "",
+      loginScreen: "email" as const,
+      loginEmail: "",
+      loginSentEmail: "",
+      loginCode: "",
+      loginPendingAction: "none" as const,
+      loginError: null,
+      loginInfo: null,
+      credits: EMPTY_APP_CREDITS,
+      creditsClaimBusy: false,
+      creditsClaimError: null,
+      creditsClaimInfo: null,
+      creditsClaimDismissed: false,
+      creditsClaimModalOpen: false,
+      conversationId: "",
+      activeTurnId: "",
+      hydratedAccountId: "",
+      lastSyncedSeq: 0,
+      conversations: [],
+      conversationsLoading: false,
+      loadingConversationId: "",
+      conversationLoadGen: 0,
+      sidebarOpen: defaultSidebarOpen(),
+      recentCollapsed: false,
+      olderConversationsRevealed: 0,
+      settingsOpen: false,
+      activeView: "chat" as const,
+      tp: INITIAL_APP_TEAMS_PROJECTS_STATE,
+      env: makeInitialAppEnvironmentsState(),
+      voice: makeInitialAppVoiceState(),
+      colorTheme: initialColorTheme,
+      previewColorTheme: null,
+      pinnedPreviewColorTheme: false,
+      selectedModel: "google/gemini-4-neon",
+      interactiveApprovals: false,
+      availableModels: [...DEFAULT_APP_MODELS],
+      modelPickerOpen: false,
+      favoriteModels: [...readStoredModelIds(MODEL_PICKER_FAVORITES_STORAGE_KEY)],
+      recentModels: [...readStoredModelIds(MODEL_PICKER_RECENT_STORAGE_KEY)],
+      localModel: null,
+      localModelActionBusy: false,
+      localModelError: null,
+      localModelAdvancedOpen: false,
+      localModelHighlight: false,
+      localModelHfTokenDraft: "",
+      ergoStatus: null,
+      ergoUrlDraft: "",
+      ergoApiKeyDraft: "",
+      ergoActionBusy: false,
+      ergoError: null,
+      subqStatus: null,
+      subqApiKeyDraft: "",
+      subqActionBusy: false,
+      subqError: null,
+      fireworksStatus: null,
+      fireworksApiKeyDraft: "",
+      fireworksActionBusy: false,
+      fireworksError: null,
+      claudeDelegateStatus: null,
+      claudeDelegateBinaryPathDraft: "",
+      claudeDelegateModelDraft: "",
+      claudeDelegateMaxBudgetDraft: "5",
+      claudeDelegatePermissionMode: "default",
+      claudeDelegateWorktreeByDefault: false,
+      claudeDelegateApiKeyDraft: "",
+      claudeDelegateActionBusy: false,
+      claudeDelegateError: null,
+      draft: "",
+      attachments: [],
+      processingImages: false,
+      attachmentError: null,
+      attachmentGen: 0,
+      draggingImages: false,
+      submitting: false,
+      streaming: false,
+      cwd: initialCwd.cwd,
+      recentCwds: [...initialCwd.recentCwds],
+      updateState: null,
+      appVersion: readExplicitInitialAppVersion(),
+      nextSeq: 0,
+      lastDeliveryAt: -1,
+      flushGen: 0,
+      idleTimerArmed: false,
+      idleFlushDueAt: 0,
+      messages: [],
+      backgroundThreads: {},
+      subagents: [],
+      activeSubagentId: null,
+      jobs: [],
+      activeJobId: null,
+      jobsStripExpanded: null,
+      jobStoppingId: null,
+      jobLoadingId: null,
+      rightPaneMode: "closed" as const,
+      rightPaneExpanded: false,
+      rightPaneWidthPx: RIGHT_PANE_DEFAULT_WIDTH_PX,
+      subagentsStripExpanded: null,
+      subagentDraft: "",
+      subagentSubmitting: false,
+      subagentStoppingId: null,
+      subagentClockMs: 0,
+      pendingWakeups: null
+    }
+  },
+  subscriptions: ({ model }) => {
+    const activeRunningJob =
+      model.rightPaneMode === "jobs" && model.activeJobId !== null
+        ? (model.jobs.find((j) => j.id === model.activeJobId && j.status === "running") ?? null)
+        : null
+    return [
+      bareWorkerEventsSubscription,
+      bareImageEventsSubscription,
+      ...(model.subagents.some((s) => s.status === "running") ||
+      model.jobs.some((j) => j.status === "running")
+        ? [bareSubagentClockSubscription]
+        : []),
+      ...(activeRunningJob !== null ? [makeAppJobPollSubscription(activeRunningJob.id)] : []),
+      ...(isElectronLocalModelHost() ? [bareLocalModelSubscription] : []),
+      ...(model.activeView === "voice" ||
+      model.voice.status === "connecting" ||
+      model.voice.status === "connected"
+        ? [bareVoiceEventsSubscription]
+        : []),
+      ...(model.authState === "signed_in" && model.authAccountId.length > 0
+        ? [
+            makeAppConvexAccountLiveSubscription(model.authAccountId),
+            makeAppConvexProjectsTeamLiveSubscription(model.authAccountId, model.tp.activeTeamId),
+            ...(model.conversationId.length > 0
+              ? [makeAppConvexConversationLiveSubscription(model.authAccountId, model.conversationId)]
+              : []),
+            ...(model.tp.inspectedTeamId && model.tp.inspectedTeamId.length > 0
+              ? [makeAppConvexTeamDetailsLiveSubscription(model.authAccountId, model.tp.inspectedTeamId)]
+              : []),
+            ...(model.tp.activeProjectId && model.tp.activeProjectId.length > 0
+              ? [
+                  makeAppConvexProjectWorkspaceLiveSubscription(
+                    model.authAccountId,
+                    model.tp.activeProjectId
+                  )
+                ]
+              : [])
+          ]
+        : [])
+    ]
+  },
+  update: {
+    ...authAndConversationHandlers,
+    ...environmentsHandlers,
+    ...workerCreditsAndProviderHandlers,
+    ...voiceAndTeamsHandlers,
+    ...projectsSubagentsAndLocalModelHandlers
+  },
+  view: renderAppAppView
+})
