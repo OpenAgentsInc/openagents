@@ -575,6 +575,40 @@ export const resolvePsionicErgoHealthUrl = (rawBaseUrl: string): string => {
   return `${parsed.origin}${stripped}/health`
 }
 
+const hasErgoIntraTurnToolContinuation = (messages: ReadonlyArray<unknown>): boolean => {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const raw = messages[i]
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) continue
+    const msg = raw as Record<string, unknown>
+    const role = typeof msg["role"] === "string" ? msg["role"].trim().toLowerCase() : ""
+    if (role === "tool" || role === "function") return true
+    if (role === "assistant") {
+      return Array.isArray(msg["tool_calls"]) && msg["tool_calls"].length > 0
+    }
+    if (role === "user") {
+      const content = msg["content"]
+      const text =
+        typeof content === "string"
+          ? content.trim()
+          : Array.isArray(content)
+            ? content
+                .map((p) =>
+                  typeof p === "object" && p !== null && typeof (p as Record<string, unknown>)["text"] === "string"
+                    ? ((p as Record<string, unknown>)["text"] as string)
+                    : ""
+                )
+                .join("")
+                .trim()
+            : ""
+      if (text.startsWith("<system-reminder>") || text.startsWith("<context_delta")) {
+        continue
+      }
+      return false
+    }
+  }
+  return false
+}
+
 export const normalizePsionicErgoRequestBody = (
   bodyObj: Record<string, unknown>,
   targetModelId: string = PSIONIC_ERGO_MODEL_ID,
@@ -610,21 +644,29 @@ export const normalizePsionicErgoRequestBody = (
   const reasoningSeverity: 0 | 1 | 2 = Array.isArray(next["messages"])
     ? detectReasoningRepeatSeverity(next["messages"])
     : 0
+  const postToolCont =
+    !options?.deterministic &&
+    Array.isArray(next["messages"]) &&
+    hasErgoIntraTurnToolContinuation(next["messages"])
   const repeatLevel: 0 | 1 | 2 =
     signalLevel >= 2 || reasoningSeverity >= 2
       ? 2
-      : signalLevel >= 1 || reasoningSeverity >= 1
+      : signalLevel >= 1 || reasoningSeverity >= 1 || postToolCont
         ? 1
         : 0
   if (!options?.deterministic && repeatLevel > 0) {
     const targetPres =
       repeatLevel >= 2
         ? PSIONIC_REPEAT_HARD_BUMP_PRESENCE_PENALTY
-        : PSIONIC_REPEAT_BUMP_PRESENCE_PENALTY
+        : postToolCont && signalLevel === 0 && reasoningSeverity === 0
+          ? 0.65
+          : PSIONIC_REPEAT_BUMP_PRESENCE_PENALTY
     const targetFreq =
       repeatLevel >= 2
         ? PSIONIC_REPEAT_HARD_BUMP_FREQUENCY_PENALTY
-        : PSIONIC_REPEAT_BUMP_FREQUENCY_PENALTY
+        : postToolCont && signalLevel === 0 && reasoningSeverity === 0
+          ? 0.45
+          : PSIONIC_REPEAT_BUMP_FREQUENCY_PENALTY
     const curPres =
       typeof next["presence_penalty"] === "number" && Number.isFinite(next["presence_penalty"])
         ? next["presence_penalty"]
@@ -639,7 +681,7 @@ export const normalizePsionicErgoRequestBody = (
       typeof next["repetition_penalty"] === "number" && Number.isFinite(next["repetition_penalty"])
         ? next["repetition_penalty"]
         : 1.0
-    next["repetition_penalty"] = Math.max(curRep, repeatLevel >= 2 ? 1.12 : 1.06)
+    next["repetition_penalty"] = Math.max(curRep, repeatLevel >= 2 ? 1.12 : 1.08)
   }
   if (Array.isArray(next["messages"])) {
     const sigStripped = stripForeignGoogleThoughtSignatures(next["messages"])

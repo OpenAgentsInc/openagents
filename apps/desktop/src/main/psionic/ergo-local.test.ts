@@ -87,6 +87,41 @@ describe("Local Psionic Ergo E32 Maya-S (Metal 4 + DSpark)", () => {
     expect(Number(bumped["frequency_penalty"])).toBeGreaterThan(0)
     expect(Number(bumped["presence_penalty"])).toBeGreaterThan(0)
     expect(Number(bumped["repetition_penalty"])).toBeGreaterThan(1)
+
+    const postTool = normalizePsionicErgoRequestBody(
+      {
+        model: "psionic/ergo-e32-maya-s",
+        messages: [
+          { role: "user", content: "Read quant-recipe.coax" },
+          {
+            role: "assistant",
+            reasoning_content: "I will read quant-recipe.coax.",
+            tool_calls: [{ id: "call_1", type: "function", function: { name: "read", arguments: "{}" } }]
+          },
+          { role: "tool", tool_call_id: "call_1", content: "ER_PHASE2_BOUND_KL :: 0.20;" },
+          { role: "user", content: "<system-reminder>\n<context_delta sections=\"memory\"></context_delta>\n</system-reminder>" }
+        ],
+        stream: true
+      },
+      PSIONIC_ERGO_LOCAL_MODEL_ID
+    )
+    expect(Number(postTool["presence_penalty"])).toBeGreaterThanOrEqual(0.65)
+    expect(Number(postTool["frequency_penalty"])).toBeGreaterThanOrEqual(0.45)
+
+    const turn2User = normalizePsionicErgoRequestBody(
+      {
+        model: "psionic/ergo-e32-maya-s",
+        messages: [
+          ...(postTool["messages"] as Array<unknown>),
+          { role: "assistant", content: "ER_PHASE2_BOUND_KL is 0.20." },
+          { role: "user", content: "Now report ER_PHASE2_BOUND_AGREEMENT." }
+        ],
+        stream: true
+      },
+      PSIONIC_ERGO_LOCAL_MODEL_ID
+    )
+    expect(turn2User["presence_penalty"]).toBeUndefined()
+    expect(turn2User["frequency_penalty"]).toBeUndefined()
   })
 
   it("discovers staged psionic-ergo-metal + ergo-kernels.metal + QPack checkpoint directory on darwin-arm64", () => {

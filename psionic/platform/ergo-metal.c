@@ -1630,7 +1630,7 @@ int ergo_metal_generate(
     }
 
     const bool use_penalties = (eng->freq_penalty != 0.0f || eng->pres_penalty != 0.0f || eng->rep_penalty > 1.0f);
-    const bool record_dspark = (!use_penalties && eng->has_dspark && eng->spec_k > 0);
+    const bool record_dspark = (eng->has_dspark && eng->spec_k > 0);
 
     /* Multi-turn prefix KV cache reuse with local ring-buffer rewind guard */
     int cached = 0;
@@ -1686,12 +1686,12 @@ int ergo_metal_generate(
         if (last_c1 >= 0 && last_c2 > last_c1) {
             for (int pi = last_c1 + 1; pi < last_c2; pi++) {
                 int32_t pt = prompt_ids[pi];
-                if (pt >= 256 && pt < eng->vocab && seen_cnt[pt] < 65535) seen_cnt[pt]++;
+                if (pt >= 256 && pt < eng->vocab && seen_cnt[pt] == 0) seen_cnt[pt] = 1;
             }
         }
         first_tok = pick_penalized_argmax((const float *)pm_contents(eng->buf_logits), seen_cnt, eng->vocab,
                                           eng->freq_penalty, eng->pres_penalty, eng->rep_penalty);
-        if (first_tok >= 0 && first_tok < eng->vocab && seen_cnt[first_tok] < 65535) seen_cnt[first_tok]++;
+        if (first_tok >= 256 && first_tok < eng->vocab && seen_cnt[first_tok] < 2) seen_cnt[first_tok]++;
     }
 
     if (out_ids) out_ids[0] = first_tok;
@@ -1722,15 +1722,18 @@ int ergo_metal_generate(
 
     const int K_max = record_dspark ? eng->spec_k : 0;
 
+    const int pen_window = (eng->pres_penalty >= 0.75f) ? 48 : 12;
+
     while (!stopped && generated < max_new_tokens && start + (K_max + 1) <= eng->max_seq) {
         double tc0 = er_now_sec();
+        const bool step_penalize = (use_penalties && seen_cnt != NULL && generated < pen_window);
 
         /* Span-aware ch075 suffix lookup: 4-gram on code & <ctrl3> tool calls (!in_think), 8-gram in <ctrl1> prose */
         bool lookup_hit = false;
         int ngram_len = in_think ? 8 : 4;
         if (lookup_cooldown > 0) {
             lookup_cooldown--;
-        } else if (K_max > 0 && start >= ngram_len) {
+        } else if (!step_penalize && K_max > 0 && start >= ngram_len) {
             int p_min = (start - 4096 > ngram_len - 1) ? (start - 4096) : (ngram_len - 1);
             for (int p = start - K_max; p >= p_min; p--) {
                 bool match = true;
@@ -1772,10 +1775,10 @@ int ergo_metal_generate(
             cycles++;
 
             int32_t nxt = (int32_t)h_out[0];
-            if (use_penalties && seen_cnt) {
+            if (step_penalize) {
                 nxt = pick_penalized_argmax((const float *)pm_contents(eng->buf_logits), seen_cnt, eng->vocab,
                                             eng->freq_penalty, eng->pres_penalty, eng->rep_penalty);
-                if (nxt >= 0 && nxt < eng->vocab && seen_cnt[nxt] < 65535) seen_cnt[nxt]++;
+                if (nxt >= 256 && nxt < eng->vocab && seen_cnt[nxt] < 2) seen_cnt[nxt]++;
             }
             if (out_ids) out_ids[generated] = nxt;
             generated++;
@@ -1895,7 +1898,34 @@ int ergo_metal_generate(
         if (start + B_ver > high_water) high_water = start + B_ver;
 
         int acc = 0;
-        while (acc < k_ver && h_out[acc] == h_toks[acc + 1]) acc++;
+        int32_t bonus = 0;
+        if (step_penalize) {
+            const float *all_logits = (const float *)pm_contents(eng->buf_logits);
+            while (acc < k_ver) {
+                int32_t want = pick_penalized_argmax(
+                    all_logits + (size_t)acc * (size_t)eng->vocab,
+                    seen_cnt, eng->vocab,
+                    eng->freq_penalty, eng->pres_penalty, eng->rep_penalty
+                );
+                if (want != (int32_t)h_toks[acc + 1]) {
+                    bonus = want;
+                    break;
+                }
+                if (want >= 256 && want < eng->vocab && seen_cnt[want] < 2) seen_cnt[want]++;
+                acc++;
+            }
+            if (acc == k_ver) {
+                bonus = pick_penalized_argmax(
+                    all_logits + (size_t)k_ver * (size_t)eng->vocab,
+                    seen_cnt, eng->vocab,
+                    eng->freq_penalty, eng->pres_penalty, eng->rep_penalty
+                );
+            }
+            if (bonus >= 256 && bonus < eng->vocab && seen_cnt[bonus] < 2) seen_cnt[bonus]++;
+        } else {
+            while (acc < k_ver && h_out[acc] == h_toks[acc + 1]) acc++;
+            bonus = (int32_t)h_out[acc];
+        }
         if (lookup_hit && acc < (in_think ? 4 : 2)) {
             lookup_cooldown = in_think ? 6 : 2;
         }
@@ -1933,7 +1963,6 @@ int ergo_metal_generate(
             else if (tk == ER_CTRL2_TOK) in_think = false;
             if (tk == ER_EOS_TOK || tk == ER_CTRL100_TOK) { stopped = true; break; }
         }
-        int32_t bonus = (int32_t)h_out[acc];
         if (!stopped && generated < max_new_tokens) {
             if (out_ids) out_ids[generated] = bonus;
             generated++;
