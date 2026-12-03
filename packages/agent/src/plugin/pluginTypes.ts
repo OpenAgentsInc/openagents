@@ -217,6 +217,7 @@ export interface SessionHarnessState {
   readonly sidecarTrajectorySteps: Array<TrajectoryToolStepInput>
   sidecarTargetFoundAtStep: number | null
   sidecarSemanticFaithRetries: number
+  sidecarLastAsyncCompactorEpoch: number
 }
 
 export const createSessionState = (cwd: string): SessionHarnessState => ({
@@ -284,7 +285,8 @@ export const createSessionState = (cwd: string): SessionHarnessState => ({
   cleanVerifyReceipts: [],
   sidecarTrajectorySteps: [],
   sidecarTargetFoundAtStep: null,
-  sidecarSemanticFaithRetries: 0
+  sidecarSemanticFaithRetries: 0,
+  sidecarLastAsyncCompactorEpoch: -1
 })
 
 export const asRecord = (val: unknown): Record<string, unknown> =>

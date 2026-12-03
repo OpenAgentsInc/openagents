@@ -237,7 +237,8 @@ export function bootEffect(this: OpenAgentsEngineInternals): Effect.Effect<OpenC
         }
       },
       dynamicToolRegistry: self.dynamicToolRegistry,
-      lspWorkspaceManager: self.lspWorkspaceManager
+      lspWorkspaceManager: self.lspWorkspaceManager,
+      sidecarCoordinator: self.sidecarCoordinator
     })
 
     const services = yield* Layer.buildWithScope(layer, scope).pipe(

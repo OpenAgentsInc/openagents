@@ -50,7 +50,11 @@ import {
   captureBareGitPreSnapshot,
   scrubPlantedBareGitEscape
 } from "../sandbox/hostShellSandbox.ts"
-import { evaluateTrajectorySupervisorStep } from "../sidecars/olmicroLayer2Sidecars.ts"
+import {
+  buildDistilledFrontierRescueBrief,
+  doesToolStepMatchUserGoal,
+  evaluateTrajectorySupervisorStep
+} from "../sidecars/olmicroLayer2Sidecars.ts"
 import { replaceOversizedToolResult, stampToolResultTruncatedMeta } from "./contextAndSpillHelpers.ts"
 import {
   appendNoticeToToolResult,
@@ -934,20 +938,25 @@ export const registerHarnessToolHooks = (
               ((toolName === "edit" || toolName === "write" || toolName === "patch") && !isErr) ||
               shellEditedFiles.length > 0
             if (isCompleted && rt.sidecarCoordinator.getMode() !== "off") {
+              const goal = st.latestUserTurnText || st.originalUserGoal || ""
               const targetSummary =
                 strField(inp, "path", "filePath", "file_path", "command", "pattern") || toolName
               const stepIdx = st.sidecarTrajectorySteps.length + 1
+              const matchedGoalTarget = doesToolStepMatchUserGoal(goal, targetSummary)
+              if (matchedGoalTarget && st.sidecarTargetFoundAtStep === null) {
+                st.sidecarTargetFoundAtStep = stepIdx
+              }
               st.sidecarTrajectorySteps.push({
                 stepNumber: stepIdx,
                 tool: toolName,
                 targetPathOrCmd: targetSummary.slice(0, 160),
-                mutatedWorkspace: isMutatingTool
+                mutatedWorkspace: isMutatingTool,
+                matchedGoalTarget
               })
               if (st.sidecarTrajectorySteps.length > 48) {
                 st.sidecarTrajectorySteps.shift()
               }
               if (stepIdx % 3 === 0) {
-                const goal = st.latestUserTurnText || st.originalUserGoal || ""
                 const roleMode = rt.sidecarCoordinator.getRoleEffectiveMode("trajectory_supervisor")
                 const pred = evaluateTrajectorySupervisorStep({
                   immutableUserGoal: goal,
@@ -966,9 +975,44 @@ export const registerHarnessToolHooks = (
                   summary: `${pred.topLabel} (step=${stepIdx}, editEpoch=${st.editEpoch})`,
                   prediction: {
                     topLabel: pred.topLabel,
-                    probabilities: pred.probabilities
+                    probabilities: pred.probabilities,
+                    targetFoundAtStep: st.sidecarTargetFoundAtStep
                   }
                 })
+                // When Role B predicts `escalate_to_frontier`, also record a Role A `<= 2K`-token
+                // distilled rescue brief in shadow mode (zero prompt mutation until Quarantine-promoted).
+                if (pred.topLabel === "escalate_to_frontier") {
+                  const rescueMode = rt.sidecarCoordinator.getRoleEffectiveMode("router_rescue")
+                  const memCitations = [...st.trackedFiles.values()]
+                    .filter((f) => f.existsAtLastTouch && f.diskHash.length > 0)
+                    .slice(0, 12)
+                    .map((f) => ({ relPath: f.relPath, diskHash: f.diskHash }))
+                  const editedPaths = [...st.trackedFiles.values()]
+                    .filter((f) => f.edited)
+                    .map((f) => f.relPath)
+                  const rescue = buildDistilledFrontierRescueBrief({
+                    immutableUserGoal: goal,
+                    verifiedMemTraceCitations: memCitations,
+                    gitDiffStat:
+                      editedPaths.length > 0
+                        ? `${editedPaths.length} edited file(s): ${editedPaths.slice(0, 8).join(", ")}`
+                        : "(clean working tree)",
+                    blockerSummary: `Trajectory Supervisor predicted escalate_to_frontier at step #${stepIdx} (editEpoch=${st.editEpoch}).`
+                  })
+                  diag.sidecarShadowEvaluations += 1
+                  rt.sidecarCoordinator.recordObservation({
+                    sessionId: String(event.sessionID),
+                    role: "router_rescue",
+                    mode: rescueMode,
+                    stepOrTurn: stepIdx,
+                    summary: `supervisor_rescue (step=${stepIdx}, estTokens=${rescue.estimatedTokens})`,
+                    prediction: {
+                      trigger: "trajectory_escalate_to_frontier",
+                      estimatedTokens: rescue.estimatedTokens,
+                      citationCount: memCitations.length
+                    }
+                  })
+                }
                 // Only inject tail cue if explicitly Quarantine-promoted (`roleMode === "active"`).
                 if (roleMode === "active" && pred.tailCueIfActive) {
                   cues.push(pred.tailCueIfActive)

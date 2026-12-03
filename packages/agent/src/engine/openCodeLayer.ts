@@ -58,6 +58,9 @@ import {
   type FireLoopHaltEvent
 } from "../oaWorkerHarnessPlugin.ts"
 import {
+  type OlmicroShadowSidecarCoordinator
+} from "../sidecars/olmicroLayer2Sidecars.ts"
+import {
   type OpenAgentsEngineOptions
 } from "./engineTypes.ts"
 import {
@@ -253,6 +256,7 @@ export const makeOpenAgentsOpenCodeLayer = (
     readonly consumeLatestStepReasoningTokens?: ((sessionID: string) => number | undefined) | undefined
     readonly hasPendingSessionApproval?: ((sessionID: string) => boolean) | undefined
     readonly lspWorkspaceManager?: LspWorkspaceManager | undefined
+    readonly sidecarCoordinator?: OlmicroShadowSidecarCoordinator | undefined
   }
 ) => {
   const baseCfg = defaultConfigBaseDir()
@@ -363,6 +367,9 @@ export const makeOpenAgentsOpenCodeLayer = (
       : {}),
     ...(options.lspWorkspaceManager !== undefined
       ? { lspWorkspaceManager: options.lspWorkspaceManager }
+      : {}),
+    ...(options.sidecarCoordinator !== undefined
+      ? { sidecarCoordinator: options.sidecarCoordinator }
       : {}),
     resolveConversationId: options.resolveConversationId
   })

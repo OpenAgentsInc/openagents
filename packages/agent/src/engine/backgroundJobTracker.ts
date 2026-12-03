@@ -579,6 +579,9 @@ export function closeEffect(this: OpenAgentsEngineInternals): Effect.Effect<void
     self.closed = true
     self.finishActiveTurn()
     self.lspWorkspaceManager.dispose()
+    if (self.ownsSidecarCoordinator) {
+      self.sidecarCoordinator.close()
+    }
     const adapters = [...self.externalSubagentAdapters]
     if (adapters.length > 0) {
       yield* Effect.promise(async () => {

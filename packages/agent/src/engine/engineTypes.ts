@@ -24,6 +24,9 @@ import type {
 import type {
   FireLoopConfig
 } from "@openagentsinc/shared/hybrid-offload.ts"
+import type {
+  OlmicroShadowSidecarCoordinator
+} from "../sidecars/olmicroLayer2Sidecars.ts"
 
 export interface EngineImageAttachment {
   readonly mimeType: string
@@ -429,5 +432,7 @@ export interface OpenAgentsEngineOptions {
   readonly onNeonTelemetry?: ((telemetry: PsionicTurnTelemetry) => void) | undefined
   /** Create untitled OpenCode sessions so OpenCode's native `SessionTitle.generate` runs on prompt #1 (#14263). */
   readonly autoTitle?: boolean | undefined
+  /** Optional shared Layer-2 Olmicro shadow sidecar coordinator (`Ch 224` / `Ch 274`, #14272). */
+  readonly sidecarCoordinator?: OlmicroShadowSidecarCoordinator | undefined
 }
 

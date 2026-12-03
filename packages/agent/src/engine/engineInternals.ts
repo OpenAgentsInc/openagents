@@ -7,6 +7,7 @@ import type { LspWorkspaceManager } from "../lspNamespace.ts"
 import type { OaHarnessDiagnostics } from "../oaHarnessCore.ts"
 import type { ActiveProviderAndContext } from "../oaWorkerHarnessPlugin.ts"
 import type { PsionicTurnTelemetry } from "../psionicProviderPlugin.ts"
+import type { OlmicroShadowSidecarCoordinator } from "../sidecars/olmicroLayer2Sidecars.ts"
 import type {
   TrackedBackgroundJobState,
   TrackedShellMeta,
@@ -109,6 +110,8 @@ export interface OpenAgentsEngineInternals {
   readonly harnessDiagnostics: OaHarnessDiagnostics
   readonly dynamicToolRegistry: DynamicToolRegistry
   readonly lspWorkspaceManager: LspWorkspaceManager
+  readonly sidecarCoordinator: OlmicroShadowSidecarCoordinator
+  readonly ownsSidecarCoordinator: boolean
   readonly manualCompactionSessions: Set<string>
   readonly manualCompactionWaiters: Map<string, () => void>
   readonly fireLoopMonitor: FireLoopMonitorApi

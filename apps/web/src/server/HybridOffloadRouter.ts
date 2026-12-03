@@ -1,6 +1,10 @@
 import { Context, Effect, Layer, Option } from "effect"
 import {
+  LocalSidecarRouter,
   OlmicroShadowSidecarCoordinator,
+  type LocalOlmicroEndpointInfo,
+  type LocalOlmicroHealthProbeResult,
+  type LocalSidecarQuarantineState,
   type OlmicroSidecarRole,
   type QuarantineGateCertificate,
   type QuarantineGateInput,
@@ -79,6 +83,13 @@ export interface HybridOffloadRouterDeps {
   readonly fetchFn?: typeof fetch | undefined
   /** Maximum time in ms to wait for local Psionic `/health` probe before falling back (default: 750ms). */
   readonly psionicHealthTimeoutMs?: number | undefined
+  /**
+   * Optional local loopback `olmicro-serve` endpoint provider for Layer-2 Olmicro sidecars (#14272).
+   * Strictly shadow / `QuarantineOnly` by default until post-trained heads pass all 4 `Ch 274` gates.
+   */
+  readonly getLocalOlmicroEndpoint?:
+    | (() => LocalOlmicroEndpointInfo | null | Promise<LocalOlmicroEndpointInfo | null>)
+    | undefined
 }
 
 export interface HybridOffloadRouterApi {
@@ -141,6 +152,13 @@ export interface HybridOffloadRouterApi {
     accountId: string,
     role: OlmicroSidecarRole
   ) => Effect.Effect<"off" | "shadow" | "active">
+  readonly getSidecarQuarantineState: (
+    accountId: string,
+    role: OlmicroSidecarRole
+  ) => Effect.Effect<LocalSidecarQuarantineState>
+  readonly probeLocalOlmicroSidecar: (
+    accountId: string
+  ) => Effect.Effect<LocalOlmicroHealthProbeResult | null>
 }
 
 interface RecordedHostModels {
@@ -273,17 +291,25 @@ export const makeHybridOffloadRouter = (
 ): HybridOffloadRouterApi => {
   const policiesByAccount = new Map<string, OffloadPolicyConfig>()
   const hostModelsByAccount = new Map<string, Map<string, RecordedHostModels>>()
-  const sidecarsByAccount = new Map<string, OlmicroShadowSidecarCoordinator>()
+  const sidecarRoutersByAccount = new Map<string, LocalSidecarRouter>()
 
-  const ensureSidecarCoordinator = (accountId: string): OlmicroShadowSidecarCoordinator => {
+  const ensureSidecarRouter = (accountId: string): LocalSidecarRouter => {
     const clean = accountId.trim() || "default"
-    let coord = sidecarsByAccount.get(clean)
-    if (!coord) {
-      coord = new OlmicroShadowSidecarCoordinator({ initialMode: "shadow" })
-      sidecarsByAccount.set(clean, coord)
+    let sidecar = sidecarRoutersByAccount.get(clean)
+    if (!sidecar) {
+      sidecar = new LocalSidecarRouter({
+        initialMode: "shadow",
+        getLocalOlmicroEndpoint: deps.getLocalOlmicroEndpoint,
+        fetchFn: deps.fetchFn,
+        probeTimeoutMs: deps.psionicHealthTimeoutMs ?? 500
+      })
+      sidecarRoutersByAccount.set(clean, sidecar)
     }
-    return coord
+    return sidecar
   }
+
+  const ensureSidecarCoordinator = (accountId: string): OlmicroShadowSidecarCoordinator =>
+    ensureSidecarRouter(accountId).coordinator
   const pylonHealthByEndpoint = new Map<string, PylonHealthState>()
   const ledgersByAccount = new Map<string, AccountSavingsLedger>()
 
@@ -299,10 +325,36 @@ export const makeHybridOffloadRouter = (
     return ledger
   }
 
-  const recordDecision = (accountId: string, decision: OffloadDecision): void => {
+  const recordDecision = (
+    accountId: string,
+    decision: OffloadDecision,
+    shadowContext?: {
+      readonly localOlmicroHealthy?: boolean | undefined
+      readonly localInklingHealthy?: boolean | undefined
+    }
+  ): void => {
     const ledger = getOrInitLedger(accountId, decision.decidedAtMs)
     ledger.totalSubTasks += 1
     ledger.updatedAtMs = decision.decidedAtMs
+
+    // Record Layer-2 Role A (`router_rescue`) shadow prediction alongside every System-One decision (#14272).
+    // Strictly zero control intervention while in shadow / `QuarantineOnly` mode.
+    const sidecarRouter = ensureSidecarRouter(accountId)
+    if (sidecarRouter.coordinator.getMode() !== "off") {
+      sidecarRouter.evaluateShadowRoute({
+        sessionId: `offload:${accountId.trim() || "default"}`,
+        stepOrTurn: ledger.totalSubTasks,
+        promptTokens: Math.max(1, decision.estimatedTokens),
+        estimatedFilesToTouch: 0,
+        isAuxiliarySystemOneTask: true,
+        requiresMultiRepoOrDeepRefactor: false,
+        offlineLocalOnlyMode: false,
+        localOlmicroHealthy: shadowContext?.localOlmicroHealthy === true,
+        localInklingHealthy:
+          shadowContext?.localInklingHealthy ?? decision.routedTo === "local_open_weight",
+        actualRoutedTier: decision.routedTo
+      })
+    }
 
     let taskRow = ledger.byTaskKind.get(decision.taskKind)
     if (!taskRow) {
@@ -850,7 +902,13 @@ export const makeHybridOffloadRouter = (
       Effect.sync(() => ensureSidecarCoordinator(accountId).tryPromoteRoleToActive(input)),
 
     getSidecarRoleMode: (accountId, role) =>
-      Effect.sync(() => ensureSidecarCoordinator(accountId).getRoleEffectiveMode(role))
+      Effect.sync(() => ensureSidecarCoordinator(accountId).getRoleEffectiveMode(role)),
+
+    getSidecarQuarantineState: (accountId, role) =>
+      Effect.sync(() => ensureSidecarRouter(accountId).getQuarantineState(role)),
+
+    probeLocalOlmicroSidecar: (accountId) =>
+      Effect.promise(() => ensureSidecarRouter(accountId).probeLocalRunner())
   })
 }
 

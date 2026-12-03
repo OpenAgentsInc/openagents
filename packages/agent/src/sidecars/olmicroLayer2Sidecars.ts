@@ -13,10 +13,12 @@
 import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
+import { DatabaseSync } from "node:sqlite"
 
 export const OLMICRO_MAX_STEP_LATENCY_MS = 80
 export const OLMICRO_MAX_RESCUE_BRIEF_TOKENS = 2_000
 export const OLMICRO_MAX_COMPACTOR_DRAFT_TOKENS = 1_500
+export const OLMICRO_MIN_SCHEMA_VALIDITY_RATE = 0.98
 
 export type OlmicroSidecarRole =
   | "router_rescue"
@@ -132,6 +134,8 @@ export interface QuarantineGateInput {
   readonly taskMetricGainSigma: number
   /** Gate 1 (`decision-v1`): retained-task regressions (`=== 0` required). */
   readonly retainedTaskRegressions: number
+  /** Gate 1 (`decision-v1` / task-head readiness): structured schema validity (`>= 0.98` required when provided). */
+  readonly schemaValidityRate?: number | undefined
   /** Gate 2 (`probability-v2`): candidate calibrated log-loss (`<= baselineLogLoss` required). */
   readonly candidateLogLoss: number
   readonly baselineLogLoss: number
@@ -162,6 +166,7 @@ export const evaluateQuarantinePromotion = (
   input: QuarantineGateInput
 ): QuarantineGateCertificate => {
   const maxStepMs = input.maxStepLatencyMs ?? OLMICRO_MAX_STEP_LATENCY_MS
+  const schemaValidityRate = input.schemaValidityRate ?? 1.0
   const failedGates: Array<string> = []
   let status: OlmicroShipAdmitStatus = "ok"
 
@@ -171,6 +176,9 @@ export const evaluateQuarantinePromotion = (
     input.residentMemoryMiB < 1 ||
     input.budgetMemoryMiB < 1 ||
     !Number.isFinite(input.taskMetricGainSigma) ||
+    !Number.isFinite(schemaValidityRate) ||
+    schemaValidityRate < 0 ||
+    schemaValidityRate > 1 ||
     !Number.isFinite(input.candidateLogLoss) ||
     input.candidateLogLoss < 0 ||
     !Number.isFinite(input.baselineLogLoss) ||
@@ -200,7 +208,11 @@ export const evaluateQuarantinePromotion = (
     status = "base_model_chat_refused"
     failedGates.push("post_trained_head")
   } else {
-    if (input.taskMetricGainSigma <= 2.0 || input.retainedTaskRegressions > 0) {
+    if (
+      input.taskMetricGainSigma <= 2.0 ||
+      input.retainedTaskRegressions > 0 ||
+      schemaValidityRate < OLMICRO_MIN_SCHEMA_VALIDITY_RATE
+    ) {
       failedGates.push("decision-v1")
     }
     if (
@@ -428,6 +440,31 @@ const extractGoalTokens = (goalText: string): ReadonlySet<string> => {
     }
   }
   return out
+}
+
+/**
+ * Returns true when a tool step's target path or command directly matches an explicit file
+ * target or high-signal goal token from the user's immutable goal (used to set Role B's
+ * `targetFoundAtStep` during live `oaWorkerHarnessPlugin` sessions).
+ */
+export const doesToolStepMatchUserGoal = (
+  immutableUserGoal: string,
+  targetPathOrCmd: string
+): boolean => {
+  const cleanGoal = immutableUserGoal.trim()
+  const lowTarget = targetPathOrCmd.trim().toLowerCase()
+  if (!cleanGoal || !lowTarget) return false
+  const explicitFiles = extractExplicitFileTargetsFromGoal(cleanGoal)
+  if (explicitFiles.some((f) => lowTarget.includes(f.toLowerCase()))) {
+    return true
+  }
+  const tokens = extractGoalTokens(cleanGoal)
+  for (const tok of tokens) {
+    if (lowTarget.includes(tok)) {
+      return true
+    }
+  }
+  return false
 }
 
 export const evaluateTrajectorySupervisorStep = (params: {
@@ -742,13 +779,60 @@ export class OlmicroShadowSidecarCoordinator {
   private readonly promotions = new Map<OlmicroSidecarRole, QuarantineGateCertificate>()
   private readonly observations: Array<ShadowSidecarObservation> = []
   private readonly maxObservations: number
+  private readonly dbPath: string | null
+  private db: DatabaseSync | null = null
 
   constructor(options?: {
     readonly initialMode?: "off" | "shadow" | undefined
     readonly maxObservations?: number | undefined
+    /** Optional SQLite DB path (e.g. `opencode.db`) for durable shadow telemetry logging (`Ch 224`). */
+    readonly databasePath?: string | undefined
   }) {
     this.mode = options?.initialMode ?? "shadow"
     this.maxObservations = Math.max(32, options?.maxObservations ?? 500)
+    const rawDb = options?.databasePath?.trim() ?? ""
+    this.dbPath = rawDb.length > 0 && rawDb !== ":memory:" ? path.resolve(rawDb) : null
+  }
+
+  private ensureDb(): DatabaseSync | null {
+    if (!this.dbPath) return null
+    if (this.db) return this.db
+    try {
+      fs.mkdirSync(path.dirname(this.dbPath), { recursive: true })
+      const db = new DatabaseSync(this.dbPath)
+      db.exec(`
+        PRAGMA journal_mode = WAL;
+        PRAGMA busy_timeout = 3000;
+        CREATE TABLE IF NOT EXISTS olmicro_sidecar_shadow_observations (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          session_id TEXT NOT NULL,
+          role TEXT NOT NULL,
+          mode TEXT NOT NULL,
+          step_or_turn INTEGER NOT NULL,
+          summary TEXT NOT NULL,
+          prediction_json TEXT NOT NULL,
+          joined_outcome TEXT,
+          recorded_at_ms INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_olmicro_shadow_session
+          ON olmicro_sidecar_shadow_observations(session_id, recorded_at_ms);
+      `)
+      this.db = db
+      return db
+    } catch {
+      return null
+    }
+  }
+
+  close(): void {
+    if (this.db) {
+      try {
+        this.db.close()
+      } catch {
+        // Ignore close errors during shutdown.
+      }
+      this.db = null
+    }
   }
 
   getMode(): OlmicroSidecarExecutionMode {
@@ -759,6 +843,14 @@ export class OlmicroShadowSidecarCoordinator {
     if (this.mode === "off") return "off"
     const cert = this.promotions.get(role)
     return cert?.promoted ? "active" : "shadow"
+  }
+
+  getPromotedRoles(): ReadonlyArray<OlmicroSidecarRole> {
+    const out: Array<OlmicroSidecarRole> = []
+    for (const [role, cert] of this.promotions.entries()) {
+      if (cert.promoted) out.push(role)
+    }
+    return out
   }
 
   /**
@@ -774,12 +866,35 @@ export class OlmicroShadowSidecarCoordinator {
 
   recordObservation(obs: Omit<ShadowSidecarObservation, "recordedAtMs">): void {
     if (this.mode === "off") return
-    this.observations.push({
+    const recordedAtMs = Date.now()
+    const full: ShadowSidecarObservation = {
       ...obs,
-      recordedAtMs: Date.now()
-    })
+      recordedAtMs
+    }
+    this.observations.push(full)
     if (this.observations.length > this.maxObservations) {
       this.observations.shift()
+    }
+    const db = this.ensureDb()
+    if (db) {
+      try {
+        db.prepare(
+          `INSERT INTO olmicro_sidecar_shadow_observations
+             (session_id, role, mode, step_or_turn, summary, prediction_json, joined_outcome, recorded_at_ms)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        ).run(
+          full.sessionId,
+          full.role,
+          full.mode,
+          full.stepOrTurn,
+          full.summary,
+          JSON.stringify(full.prediction),
+          full.joinedOutcome ?? null,
+          full.recordedAtMs
+        )
+      } catch {
+        // Never allow shadow telemetry persistence errors to disrupt live agent turns.
+      }
     }
   }
 
@@ -797,12 +912,363 @@ export class OlmicroShadowSidecarCoordinator {
         updated += 1
       }
     }
+    const db = this.ensureDb()
+    if (db) {
+      try {
+        const res = db
+          .prepare(
+            `UPDATE olmicro_sidecar_shadow_observations
+             SET joined_outcome = ?
+             WHERE session_id = ?`
+          )
+          .run(outcome, sessionId)
+        if (updated === 0 && typeof res.changes === "number") {
+          updated = Number(res.changes)
+        }
+      } catch {
+        // Ignore DB update errors.
+      }
+    }
     return updated
   }
 
   listObservations(sessionId?: string | undefined): ReadonlyArray<ShadowSidecarObservation> {
     if (!sessionId) return [...this.observations]
     return this.observations.filter((o) => o.sessionId === sessionId)
+  }
+
+  listPersistedObservations(sessionId?: string | undefined): ReadonlyArray<ShadowSidecarObservation> {
+    const db = this.ensureDb()
+    if (!db) return this.listObservations(sessionId)
+    try {
+      const rows = (
+        sessionId
+          ? db
+              .prepare(
+                `SELECT session_id, role, mode, step_or_turn, summary, prediction_json, joined_outcome, recorded_at_ms
+                 FROM olmicro_sidecar_shadow_observations
+                 WHERE session_id = ?
+                 ORDER BY id ASC`
+              )
+              .all(sessionId)
+          : db
+              .prepare(
+                `SELECT session_id, role, mode, step_or_turn, summary, prediction_json, joined_outcome, recorded_at_ms
+                 FROM olmicro_sidecar_shadow_observations
+                 ORDER BY id ASC
+                 LIMIT ?`
+              )
+              .all(this.maxObservations)
+      ) as Array<Record<string, unknown>>
+      return rows.map((r) => ({
+        sessionId: String(r["session_id"] ?? ""),
+        role: String(r["role"] ?? "router_rescue") as OlmicroSidecarRole,
+        mode: String(r["mode"] ?? "shadow") as OlmicroSidecarExecutionMode,
+        stepOrTurn: Number(r["step_or_turn"] ?? 0),
+        summary: String(r["summary"] ?? ""),
+        prediction: (() => {
+          try {
+            return JSON.parse(String(r["prediction_json"] ?? "{}")) as Record<string, unknown>
+          } catch {
+            return {}
+          }
+        })(),
+        ...(typeof r["joined_outcome"] === "string"
+          ? {
+              joinedOutcome: r["joined_outcome"] as NonNullable<
+                ShadowSidecarObservation["joinedOutcome"]
+              >
+            }
+          : {}),
+        recordedAtMs: Number(r["recorded_at_ms"] ?? 0)
+      }))
+    } catch {
+      return this.listObservations(sessionId)
+    }
+  }
+}
+
+// ── Local `olmicro-serve` Loopback Bridge & `LocalSidecarRouter` (`QuarantineOnly` default) ──
+
+export type LocalSidecarQuarantineState = "QuarantineOnly" | "Active"
+
+export interface LocalOlmicroEndpointInfo {
+  readonly baseUrl: string
+  readonly checkpointDir?: string | undefined
+  readonly weightBits?: 4 | 8 | 16 | undefined
+  readonly ssmStateBits?: number | undefined
+}
+
+export interface LocalOlmicroHealthProbeResult {
+  readonly ok: boolean
+  readonly reachable: boolean
+  readonly engine: string | null
+  readonly model: string | null
+  readonly weightBits: number | null
+  readonly ssmStateBits: number | null
+  readonly postTrainedHead: boolean
+  readonly stepLatencyMs: number | null
+  readonly admitStatus: OlmicroShipAdmitStatus
+  readonly quarantineState: LocalSidecarQuarantineState
+  readonly probeLatencyMs: number
+  readonly reason?: string | undefined
+}
+
+const ACCEPTED_OLMICRO_ENGINES = new Set(["psionic-metal", "psionic-cuda", "olmicro-metal", "olmicro-cuda"])
+
+const isLoopbackHttpUrl = (raw: string): boolean => {
+  try {
+    const parsed = new URL(raw.trim())
+    if (parsed.protocol !== "http:") return false
+    const host = parsed.hostname.toLowerCase()
+    return host === "127.0.0.1" || host === "localhost" || host === "[::1]"
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Probes a loopback `olmicro-serve` HTTP `/health` endpoint and enforces `#14272` hardware/checkpoint
+ * invariants (`ssm_state_bits >= 32`, `post_trained_head === true`, `step_latency_ms <= 80 ms`,
+ * `weight_bits in {4, 8, 16}`). Any raw base checkpoint or narrow SSM state stays quarantined.
+ */
+export const probeLocalOlmicroServeHealth = async (
+  baseUrl: string,
+  opts?: {
+    readonly fetchFn?: typeof fetch | undefined
+    readonly timeoutMs?: number | undefined
+  }
+): Promise<LocalOlmicroHealthProbeResult> => {
+  const startedAt = typeof performance !== "undefined" ? performance.now() : Date.now()
+  const elapsedMs = () =>
+    Math.max(
+      0,
+      Math.round((typeof performance !== "undefined" ? performance.now() : Date.now()) - startedAt)
+    )
+
+  if (!isLoopbackHttpUrl(baseUrl)) {
+    return {
+      ok: false,
+      reachable: false,
+      engine: null,
+      model: null,
+      weightBits: null,
+      ssmStateBits: null,
+      postTrainedHead: false,
+      stepLatencyMs: null,
+      admitStatus: "shape",
+      quarantineState: "QuarantineOnly",
+      probeLatencyMs: elapsedMs(),
+      reason: `Local olmicro-serve URL "${baseUrl}" must be a loopback http:// endpoint.`
+    }
+  }
+
+  const cleanBase = baseUrl.trim().replace(/\/+$/, "").replace(/\/v1$/, "")
+  const fetchImpl = opts?.fetchFn ?? fetch
+  const timeoutMs = Math.max(50, Math.min(5_000, Math.round(opts?.timeoutMs ?? 500)))
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+
+  try {
+    const res = await fetchImpl(`${cleanBase}/health`, {
+      method: "GET",
+      signal: controller.signal
+    })
+    const probeLatencyMs = elapsedMs()
+    if (!res.ok) {
+      return {
+        ok: false,
+        reachable: true,
+        engine: null,
+        model: null,
+        weightBits: null,
+        ssmStateBits: null,
+        postTrainedHead: false,
+        stepLatencyMs: null,
+        admitStatus: "shape",
+        quarantineState: "QuarantineOnly",
+        probeLatencyMs,
+        reason: `Local olmicro-serve /health returned HTTP ${res.status}.`
+      }
+    }
+
+    const body = (await res.json()) as Record<string, unknown>
+    const status = typeof body["status"] === "string" ? body["status"] : ""
+    const engine = typeof body["engine"] === "string" ? body["engine"] : null
+    const model = typeof body["model"] === "string" ? body["model"] : null
+    const weightBits =
+      typeof body["weight_bits"] === "number" && Number.isFinite(body["weight_bits"])
+        ? Math.round(body["weight_bits"])
+        : null
+    const ssmStateBits =
+      typeof body["ssm_state_bits"] === "number" && Number.isFinite(body["ssm_state_bits"])
+        ? Math.round(body["ssm_state_bits"])
+        : 32
+    const postTrainedHead = body["post_trained_head"] === true
+    const stepLatencyMs =
+      typeof body["step_latency_ms"] === "number" && Number.isFinite(body["step_latency_ms"])
+        ? body["step_latency_ms"]
+        : null
+
+    let admitStatus: OlmicroShipAdmitStatus = "ok"
+    let reason: string | undefined
+    if (status !== "ok" || !engine || !ACCEPTED_OLMICRO_ENGINES.has(engine)) {
+      admitStatus = "shape"
+      reason = `Unexpected olmicro-serve status/engine (${status || "unknown"}/${engine ?? "unknown"}).`
+    } else if (weightBits !== null && weightBits !== 4 && weightBits !== 8 && weightBits !== 16) {
+      admitStatus = "shape"
+      reason = `Unsupported Olmicro weight quantization (${weightBits}-bit).`
+    } else if (ssmStateBits < 32) {
+      admitStatus = "narrow_ssm_state_refused"
+      reason = `Refused narrow GDN recurrent state (${ssmStateBits}-bit < 32-bit FP32 invariant).`
+    } else if (!postTrainedHead) {
+      admitStatus = "base_model_chat_refused"
+      reason = "Raw base Olmicro checkpoint lacks post-trained sidecar head; locked to QuarantineOnly."
+    } else if (stepLatencyMs !== null && stepLatencyMs > OLMICRO_MAX_STEP_LATENCY_MS) {
+      admitStatus = "latency_or_memory_exceeded"
+      reason = `Olmicro incremental step latency (${stepLatencyMs}ms) exceeded ${OLMICRO_MAX_STEP_LATENCY_MS}ms budget.`
+    }
+
+    return {
+      ok: admitStatus === "ok",
+      reachable: true,
+      engine,
+      model,
+      weightBits,
+      ssmStateBits,
+      postTrainedHead,
+      stepLatencyMs,
+      admitStatus,
+      quarantineState: admitStatus === "ok" ? "Active" : "QuarantineOnly",
+      probeLatencyMs,
+      ...(reason ? { reason } : {})
+    }
+  } catch {
+    return {
+      ok: false,
+      reachable: false,
+      engine: null,
+      model: null,
+      weightBits: null,
+      ssmStateBits: null,
+      postTrainedHead: false,
+      stepLatencyMs: null,
+      admitStatus: "shape",
+      quarantineState: "QuarantineOnly",
+      probeLatencyMs: elapsedMs(),
+      reason: `Local olmicro-serve at ${cleanBase} is stopped or unreachable.`
+    }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/**
+ * Local Olmicro Layer-2 Sidecar Router (`LocalSidecarRouter`, #14272):
+ * Pairs the `OlmicroShadowSidecarCoordinator` with on-disk checkpoint admission
+ * (`inspectOlmicroCheckpointOnDisk`) and loopback `olmicro-serve` health probing,
+ * defaulting strictly to `QuarantineOnly` / shadow mode until all 4 `Ch 274`
+ * Quarantine gates and `>= 98%` schema validity pass.
+ */
+export class LocalSidecarRouter {
+  readonly coordinator: OlmicroShadowSidecarCoordinator
+  private readonly getEndpoint:
+    | (() => LocalOlmicroEndpointInfo | null | Promise<LocalOlmicroEndpointInfo | null>)
+    | undefined
+  private readonly fetchFn: typeof fetch | undefined
+  private readonly probeTimeoutMs: number
+
+  constructor(options?: {
+    readonly coordinator?: OlmicroShadowSidecarCoordinator | undefined
+    readonly initialMode?: "off" | "shadow" | undefined
+    readonly databasePath?: string | undefined
+    readonly getLocalOlmicroEndpoint?:
+      | (() => LocalOlmicroEndpointInfo | null | Promise<LocalOlmicroEndpointInfo | null>)
+      | undefined
+    readonly fetchFn?: typeof fetch | undefined
+    readonly probeTimeoutMs?: number | undefined
+  }) {
+    this.coordinator =
+      options?.coordinator ??
+      new OlmicroShadowSidecarCoordinator({
+        initialMode: options?.initialMode ?? "shadow",
+        databasePath: options?.databasePath
+      })
+    this.getEndpoint = options?.getLocalOlmicroEndpoint
+    this.fetchFn = options?.fetchFn
+    this.probeTimeoutMs = options?.probeTimeoutMs ?? 500
+  }
+
+  getQuarantineState(role: OlmicroSidecarRole): LocalSidecarQuarantineState {
+    return this.coordinator.getRoleEffectiveMode(role) === "active" ? "Active" : "QuarantineOnly"
+  }
+
+  inspectCheckpoint(
+    checkpointDir: string,
+    opts?: { readonly requestedSsmStateBits?: number | undefined }
+  ): OlmicroCheckpointInspection {
+    return inspectOlmicroCheckpointOnDisk(checkpointDir, opts)
+  }
+
+  async probeLocalRunner(): Promise<LocalOlmicroHealthProbeResult | null> {
+    if (!this.getEndpoint) return null
+    const ep = await Promise.resolve(this.getEndpoint()).catch(() => null)
+    if (!ep) return null
+    if (ep.checkpointDir) {
+      const disk = inspectOlmicroCheckpointOnDisk(ep.checkpointDir, {
+        requestedSsmStateBits: ep.ssmStateBits ?? 32
+      })
+      if (disk.admitStatus !== "ok") {
+        return {
+          ok: false,
+          reachable: false,
+          engine: null,
+          model: path.basename(disk.checkpointDir),
+          weightBits: ep.weightBits ?? null,
+          ssmStateBits: disk.ssmStateBits,
+          postTrainedHead: disk.hasPostTrainedSidecarHead,
+          stepLatencyMs: null,
+          admitStatus: disk.admitStatus,
+          quarantineState: "QuarantineOnly",
+          probeLatencyMs: 0,
+          reason: `Checkpoint at ${disk.checkpointDir} refused (${disk.admitStatus}); staying in QuarantineOnly.`
+        }
+      }
+    }
+    return probeLocalOlmicroServeHealth(ep.baseUrl, {
+      fetchFn: this.fetchFn,
+      timeoutMs: this.probeTimeoutMs
+    })
+  }
+
+  evaluateShadowRoute(params: {
+    readonly sessionId: string
+    readonly stepOrTurn: number
+    readonly promptTokens: number
+    readonly estimatedFilesToTouch: number
+    readonly isAuxiliarySystemOneTask: boolean
+    readonly requiresMultiRepoOrDeepRefactor: boolean
+    readonly offlineLocalOnlyMode: boolean
+    readonly localOlmicroHealthy: boolean
+    readonly localInklingHealthy: boolean
+    readonly actualRoutedTier?: string | undefined
+  }): MultiTierRouteDecision {
+    const decision = evaluateCalibratedMultiTierRoute(params)
+    const mode = this.coordinator.getRoleEffectiveMode("router_rescue")
+    this.coordinator.recordObservation({
+      sessionId: params.sessionId,
+      role: "router_rescue",
+      mode,
+      stepOrTurn: params.stepOrTurn,
+      summary: `shadow_route=${decision.chosenTier}${params.actualRoutedTier ? ` (actual=${params.actualRoutedTier})` : ""}`,
+      prediction: {
+        chosenTier: decision.chosenTier,
+        reason: decision.reason,
+        scores: decision.scores,
+        ...(params.actualRoutedTier ? { actualRoutedTier: params.actualRoutedTier } : {})
+      }
+    })
+    return decision
   }
 }
 

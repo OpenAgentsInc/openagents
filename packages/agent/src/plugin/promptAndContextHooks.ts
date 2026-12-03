@@ -53,6 +53,10 @@ import {
   resolveSessionTerminalsDir,
 } from "../sessionArtifacts.ts"
 import { computeCompactionPrefixDigest } from "../speculativeCompaction.ts"
+import {
+  evaluateCalibratedMultiTierRoute,
+  validateWorkingSetCompactorDraftWithMemTrace
+} from "../sidecars/olmicroLayer2Sidecars.ts"
 import { captureCacheStableWorkspaceLandmarks, WORKSPACE_MAP_TOOL_NAME } from "../workspaceIndex.ts"
 import {
   appendDeltaToContextMessage,
@@ -106,6 +110,7 @@ export const registerHarnessPromptAndContextHooks = (
             st.latestWakeupText = ""
             st.turnAcknowledgedQuietly = false
             st.faithRetries = 0
+            st.sidecarSemanticFaithRetries = 0
             st.pmBacktracks = 0
             st.receipts = createEmptyFaithCheckReceipts()
             st.pendingShellSnapshots.clear()
@@ -140,6 +145,46 @@ export const registerHarnessPromptAndContextHooks = (
                 st.userSecurityConstraints
               )
               st.userSecurityConstraints.splice(0, st.userSecurityConstraints.length, ...extractedConstraints)
+            }
+
+            // Layer-2 Role A (`router_rescue`) Turn-0 calibrated multi-tier route shadow evaluation (#14272):
+            // Strictly read-only / shadow unless Quarantine-promoted; zero prompt or prefix mutations.
+            if (rt.sidecarCoordinator.getMode() !== "off" && cleanGoal.length > 0) {
+              const activeForRoute = resolveSessionProviderAndContext(event.sessionID, st)
+              const routeMode = rt.sidecarCoordinator.getRoleEffectiveMode("router_rescue")
+              const explicitFileMatches =
+                cleanGoal.match(/\b[A-Za-z0-9_.-]+\.(?:ts|tsx|coax|swift|rs|py|css|html)\b/g) ?? []
+              const requiresDeepRefactor =
+                /\b(?:refactor|migrate|multi-repo|architecture|across all|end-to-end)\b/i.test(cleanGoal) ||
+                explicitFileMatches.length >= 4
+              const isAuxShortTask =
+                !requiresDeepRefactor &&
+                cleanGoal.length <= 220 &&
+                /\b(?:title|classify|summarize|triage|grep)\b/i.test(cleanGoal)
+              const routeDecision = evaluateCalibratedMultiTierRoute({
+                promptTokens: Math.max(1, estimateTextTokens(rawText.length)),
+                estimatedFilesToTouch: explicitFileMatches.length,
+                isAuxiliarySystemOneTask: isAuxShortTask,
+                requiresMultiRepoOrDeepRefactor: requiresDeepRefactor,
+                offlineLocalOnlyMode: activeForRoute.providerID === PSIONIC_PROVIDER_ID,
+                localOlmicroHealthy: false,
+                localInklingHealthy: activeForRoute.providerID === PSIONIC_PROVIDER_ID
+              })
+              diag.sidecarShadowEvaluations += 1
+              rt.sidecarCoordinator.recordObservation({
+                sessionId: String(event.sessionID),
+                role: "router_rescue",
+                mode: routeMode,
+                stepOrTurn: st.contextTurnCount,
+                summary: `turn_route=${routeDecision.chosenTier} (${routeDecision.reason})`,
+                prediction: {
+                  trigger: "turn_prompt",
+                  chosenTier: routeDecision.chosenTier,
+                  reason: routeDecision.reason,
+                  scores: routeDecision.scores,
+                  activeProviderID: activeForRoute.providerID
+                }
+              })
             }
 
             if (!cfg.knowledgeRecall) return
@@ -844,6 +889,43 @@ export const registerHarnessPromptAndContextHooks = (
               }
 
               st.lastEstimatedPromptTokens = estimatedPromptTokens
+              // Layer-2 Role C (`working_set_compactor`) off-critical-path 65% context-fill shadow evaluation (#14272):
+              // Runs at most once per compaction epoch with zero message or prefix mutation (`prefixInvalidations === 0`).
+              if (
+                rt.sidecarCoordinator.getMode() !== "off" &&
+                active.contextTokens > 0 &&
+                estimatedPromptTokens / active.contextTokens >= 0.65 &&
+                st.sidecarLastAsyncCompactorEpoch !== st.compactionEpoch
+              ) {
+                st.sidecarLastAsyncCompactorEpoch = st.compactionEpoch
+                const compactorMode = rt.sidecarCoordinator.getRoleEffectiveMode("working_set_compactor")
+                const validated = validateWorkingSetCompactorDraftWithMemTrace({
+                  cwd: st.cwd,
+                  immutableUserGoal: st.latestUserTurnText || st.originalUserGoal || "",
+                  draft: {
+                    verifiedFindings: [...st.trackedFiles.values()]
+                      .slice(0, 8)
+                      .map((f) => ({ path: f.relPath, note: f.edited ? "edited" : "viewed" })),
+                    discardedPaths: [],
+                    nextConcreteEdit: null
+                  }
+                })
+                diag.sidecarShadowEvaluations += 1
+                rt.sidecarCoordinator.recordObservation({
+                  sessionId: String(event.sessionID),
+                  role: "working_set_compactor",
+                  mode: compactorMode,
+                  stepOrTurn: st.contextTurnCount,
+                  summary: `async_65pct_shadow validated=${validated.verifiedFindings.length}, dropped=${validated.droppedHallucinatedPaths.length}`,
+                  prediction: {
+                    trigger: "context_65pct",
+                    fillRatio: Math.round((estimatedPromptTokens / active.contextTokens) * 1000) / 1000,
+                    verifiedCount: validated.verifiedFindings.length,
+                    droppedHallucinatedPaths: validated.droppedHallucinatedPaths,
+                    estimatedTokens: validated.estimatedTokens
+                  }
+                })
+              }
               {
                 const fullSystemText = event.system
                   .map((p) => (typeof p.text === "string" ? p.text : ""))

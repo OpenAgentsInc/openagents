@@ -10,14 +10,17 @@ import { afterEach, describe, expect, it } from "vitest"
 import {
   buildDistilledFrontierRescueBrief,
   buildForensicInklingLoopBenchmarkTrace,
+  doesToolStepMatchUserGoal,
   evaluateCalibratedMultiTierRoute,
   evaluatePreIdleSemanticFaithCritic,
   evaluateQuarantinePromotion,
   inspectOlmicroCheckpointOnDisk,
+  LocalSidecarRouter,
   OLMICRO_MAX_COMPACTOR_DRAFT_TOKENS,
   OLMICRO_MAX_RESCUE_BRIEF_TOKENS,
   OlmicroShadowSidecarCoordinator,
   OpenAgentsEngine,
+  probeLocalOlmicroServeHealth,
   replaySessionTrajectory,
   validateWorkingSetCompactorDraftWithMemTrace
 } from "@openagentsinc/agent"
@@ -302,16 +305,23 @@ describe("Psionic Olmicro Layer-2 Sidecars, Shadow Mode & 4-Gate Quarantine (#14
 
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()))
     const port = (server.address() as AddressInfo).port
-    const coordinator = new OlmicroShadowSidecarCoordinator({ initialMode: "shadow" })
+    const dbPath = path.join(cfgDir, "opencode.db")
+    const coordinator = new OlmicroShadowSidecarCoordinator({
+      initialMode: "shadow",
+      databasePath: dbPath
+    })
     const engine = new OpenAgentsEngine({
       cwd: ws,
       apiOrigin: `http://127.0.0.1:${port}`,
       configDir: cfgDir,
-      databasePath: ":memory:",
+      databasePath: dbPath,
       requireAuth: false,
+      sidecarCoordinator: coordinator,
       harness: {
         gitSnapshot: false,
-        olmicroSidecarMode: "shadow"
+        olmicroSidecarMode: "shadow",
+        // Small context window so step 3 crosses 65% fill and exercises off-critical-path Role C shadow!
+        contextWindowTokens: 2_048
       }
     })
 
@@ -320,13 +330,183 @@ describe("Psionic Olmicro Layer-2 Sidecars, Shadow Mode & 4-Gate Quarantine (#14
       await engine.waitForIdle()
       const diag = engine.getHarnessDiagnostics()
       expect(diag.prefixInvalidations).toBe(0)
-      expect(diag.sidecarShadowEvaluations).toBeGreaterThanOrEqual(2) // step 3 Role B + idle Role D!
+      // Turn-0 Role A + step-3 Role B + 65%-fill Role C + pre-idle Role D!
+      expect(diag.sidecarShadowEvaluations).toBeGreaterThanOrEqual(4)
       // Shadow mode MUST NOT inject `[Trajectory Supervisor:` cues into outgoing LLM messages!
       expect(JSON.stringify(bodies)).not.toContain("[Trajectory Supervisor:")
       expect(coordinator.getMode()).toBe("shadow")
+
+      const obs = engine.getSidecarShadowObservations()
+      const rolesObserved = new Set(obs.map((o) => o.role))
+      expect(rolesObserved.has("router_rescue")).toBe(true)
+      expect(rolesObserved.has("trajectory_supervisor")).toBe(true)
+      expect(rolesObserved.has("working_set_compactor")).toBe(true)
+      expect(rolesObserved.has("semantic_faith_critic")).toBe(true)
+      // Role B live goal-target tracking populated `targetFoundAtStep` on step #1 (`a.ts`)!
+      const trajObs = obs.find((o) => o.role === "trajectory_supervisor")
+      expect(trajObs?.prediction["targetFoundAtStep"]).toBe(1)
+      // Idle hook joined session outcome and persisted all observations to `opencode.db`!
+      expect(obs.every((o) => o.joinedOutcome === "success")).toBe(true)
+      const persisted = coordinator.listPersistedObservations()
+      expect(persisted.length).toBeGreaterThanOrEqual(4)
+      expect(persisted.every((o) => o.joinedOutcome === "success")).toBe(true)
+      expect(doesToolStepMatchUserGoal("Update BareApp.ts UI", "apps/web/src/client/BareApp.ts")).toBe(true)
+      expect(doesToolStepMatchUserGoal("Update BareApp.ts UI", "apps/desktop/linux/main.c")).toBe(false)
     } finally {
       await engine.close()
+      coordinator.close()
       await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+  })
+
+  it("wires LocalSidecarRouter + olmicro-serve loopback bridge with QuarantineOnly default, 98% schema gate, and HybridOffloadRouter Role A shadow logging", async () => {
+    let healthPayload: Record<string, unknown> = {
+      status: "ok",
+      engine: "psionic-metal",
+      model: "olmicro-275m-base",
+      weight_bits: 8,
+      ssm_state_bits: 32,
+      post_trained_head: false,
+      step_latency_ms: 36.5
+    }
+    const olmicroSrv = http.createServer((req, res) => {
+      if (req.url === "/health") {
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(JSON.stringify(healthPayload))
+        return
+      }
+      res.writeHead(404)
+      res.end()
+    })
+    await new Promise<void>((resolve) => olmicroSrv.listen(0, "127.0.0.1", () => resolve()))
+    const olmicroPort = (olmicroSrv.address() as AddressInfo).port
+    const olmicroBaseUrl = `http://127.0.0.1:${olmicroPort}`
+
+    try {
+      // Non-loopback URLs are rejected immediately.
+      const nonLoopback = await probeLocalOlmicroServeHealth("http://192.168.1.9:18799")
+      expect(nonLoopback.ok).toBe(false)
+      expect(nonLoopback.quarantineState).toBe("QuarantineOnly")
+
+      const router = makeHybridOffloadRouter({
+        getLocalOlmicroEndpoint: () => ({ baseUrl: olmicroBaseUrl })
+      })
+
+      // Default quarantine state is strictly QuarantineOnly!
+      expect(await Effect.runPromise(router.getSidecarQuarantineState("acct_ol", "router_rescue"))).toBe(
+        "QuarantineOnly"
+      )
+
+      // 1. Raw base checkpoint without post-trained head -> `base_model_chat_refused`, stays QuarantineOnly
+      const rawProbe = await Effect.runPromise(router.probeLocalOlmicroSidecar("acct_ol"))
+      expect(rawProbe?.ok).toBe(false)
+      expect(rawProbe?.admitStatus).toBe("base_model_chat_refused")
+      expect(rawProbe?.quarantineState).toBe("QuarantineOnly")
+
+      // 2. Narrow SSM state (`ssm_state_bits: 16`) -> `narrow_ssm_state_refused`
+      healthPayload = { ...healthPayload, post_trained_head: true, ssm_state_bits: 16 }
+      const narrowProbe = await Effect.runPromise(router.probeLocalOlmicroSidecar("acct_ol"))
+      expect(narrowProbe?.ok).toBe(false)
+      expect(narrowProbe?.admitStatus).toBe("narrow_ssm_state_refused")
+
+      // 3. Latency > 80ms -> `latency_or_memory_exceeded`
+      healthPayload = { ...healthPayload, ssm_state_bits: 32, step_latency_ms: 92.4 }
+      const slowProbe = await Effect.runPromise(router.probeLocalOlmicroSidecar("acct_ol"))
+      expect(slowProbe?.ok).toBe(false)
+      expect(slowProbe?.admitStatus).toBe("latency_or_memory_exceeded")
+
+      // 4. Valid quantized post-trained `< 80 ms` FP32-SSM runner -> admitted
+      healthPayload = { ...healthPayload, step_latency_ms: 36.8 }
+      const okProbe = await Effect.runPromise(router.probeLocalOlmicroSidecar("acct_ol"))
+      expect(okProbe?.ok).toBe(true)
+      expect(okProbe?.admitStatus).toBe("ok")
+      expect(okProbe?.stepLatencyMs).toBeLessThanOrEqual(80)
+
+      // 5. HybridOffloadRouter.routeSubTask records Role A shadow observation with zero live interference
+      const subDecision = await Effect.runPromise(
+        router.routeSubTask("acct_ol", {
+          taskKind: "intent_classify",
+          primaryRuntimeId: "native:openagents",
+          primaryModelLabel: "gemini-4-neon",
+          estimatedTokens: 600
+        })
+      )
+      expect(subDecision.routedTo).toBe("frontier")
+      const shadowObs = await Effect.runPromise(router.listShadowSidecarObservations("acct_ol"))
+      expect(shadowObs.some((o) => o.role === "router_rescue" && o.mode === "shadow")).toBe(true)
+
+      // 6. Quarantine promotion refuses `< 98%` schema validity (`0.96 < 0.98`) and promotes only at `>= 0.98`
+      const lowSchemaCert = await Effect.runPromise(
+        router.evaluateSidecarQuarantinePromotion("acct_ol", {
+          role: "router_rescue",
+          candidateDigest: "sha256:cand_low_schema",
+          ssmStateBits: 32,
+          hasPostTrainedHead: true,
+          taskMetricGainSigma: 3.1,
+          retainedTaskRegressions: 0,
+          schemaValidityRate: 0.96,
+          candidateLogLoss: 0.25,
+          baselineLogLoss: 0.35,
+          confidentErrorRate: 0.01,
+          maxConfidentErrorRate: 0.03,
+          replayDeterminismRate: 1.0,
+          fallbackPreserved: true,
+          stepLatencyMs: 36.8,
+          wallClockSpeedup: 1.4,
+          residentMemoryMiB: 227,
+          budgetMemoryMiB: 280
+        })
+      )
+      expect(lowSchemaCert.promoted).toBe(false)
+      expect(lowSchemaCert.status).toBe("decision_gate_failed")
+      expect(await Effect.runPromise(router.getSidecarQuarantineState("acct_ol", "router_rescue"))).toBe(
+        "QuarantineOnly"
+      )
+
+      const validSchemaCert = await Effect.runPromise(
+        router.evaluateSidecarQuarantinePromotion("acct_ol", {
+          role: "router_rescue",
+          candidateDigest: "sha256:cand_ready",
+          ssmStateBits: 32,
+          hasPostTrainedHead: true,
+          taskMetricGainSigma: 3.1,
+          retainedTaskRegressions: 0,
+          schemaValidityRate: 0.985,
+          candidateLogLoss: 0.25,
+          baselineLogLoss: 0.35,
+          confidentErrorRate: 0.01,
+          maxConfidentErrorRate: 0.03,
+          replayDeterminismRate: 1.0,
+          fallbackPreserved: true,
+          stepLatencyMs: 36.8,
+          wallClockSpeedup: 1.4,
+          residentMemoryMiB: 227,
+          budgetMemoryMiB: 280
+        })
+      )
+      expect(validSchemaCert.promoted).toBe(true)
+      expect(await Effect.runPromise(router.getSidecarQuarantineState("acct_ol", "router_rescue"))).toBe(
+        "Active"
+      )
+
+      // Direct LocalSidecarRouter checkpoint refusal on real ~/.openagents/models/olmicro-275m-base if present
+      const realHostBase = path.join(os.homedir(), ".openagents", "models", "olmicro-275m-base")
+      if (fs.existsSync(realHostBase)) {
+        const directRouter = new LocalSidecarRouter({
+          getLocalOlmicroEndpoint: () => ({
+            baseUrl: olmicroBaseUrl,
+            checkpointDir: realHostBase,
+            weightBits: 8,
+            ssmStateBits: 32
+          })
+        })
+        const diskBlocked = await directRouter.probeLocalRunner()
+        expect(diskBlocked?.ok).toBe(false)
+        expect(diskBlocked?.admitStatus).toBe("base_model_chat_refused")
+        expect(diskBlocked?.quarantineState).toBe("QuarantineOnly")
+      }
+    } finally {
+      await new Promise<void>((resolve) => olmicroSrv.close(() => resolve()))
     }
   })
 

@@ -49,7 +49,10 @@ import {
   wrapShellCreateBeforeInvocation
 } from "./sandbox/hostShellSandbox.ts"
 import { ShellOutputWatchdog } from "./sandbox/shellOutputWatchdog.ts"
-import { OlmicroShadowSidecarCoordinator } from "./sidecars/olmicroLayer2Sidecars.ts"
+import {
+  buildDistilledFrontierRescueBrief,
+  OlmicroShadowSidecarCoordinator
+} from "./sidecars/olmicroLayer2Sidecars.ts"
 import { VerifiedMemoryLedger } from "./verifiedMemory.ts"
 import { registerHarnessCompactionAndIdleHooks } from "./plugin/compactionAndIdleHooks.ts"
 import {
@@ -463,6 +466,37 @@ export const createOaWorkerHarnessPlugin = (
           if (!st.fireLoopHaltedReason) {
             st.fireLoopHaltedReason = reason
             diag.fireLoopHalts += 1
+            if (sidecarCoordinator.getMode() !== "off") {
+              const rescueMode = sidecarCoordinator.getRoleEffectiveMode("router_rescue")
+              const memCitations = [...st.trackedFiles.values()]
+                .filter((f) => f.existsAtLastTouch && f.diskHash.length > 0)
+                .slice(0, 12)
+                .map((f) => ({ relPath: f.relPath, diskHash: f.diskHash }))
+              const rescue = buildDistilledFrontierRescueBrief({
+                immutableUserGoal: st.latestUserTurnText || st.originalUserGoal || "",
+                verifiedMemTraceCitations: memCitations,
+                gitDiffStat:
+                  editedFiles.length > 0
+                    ? `${editedFiles.length} edited file(s): ${editedFiles.slice(0, 8).join(", ")}`
+                    : "(clean working tree)",
+                blockerSummary: `FireLoop (${triggerKind}): ${reason}`
+              })
+              diag.sidecarShadowEvaluations += 1
+              sidecarCoordinator.recordObservation({
+                sessionId: sessionID,
+                role: "router_rescue",
+                mode: rescueMode,
+                stepOrTurn: st.turnStepCount,
+                summary: `fire_loop_rescue (${triggerKind}, estTokens=${rescue.estimatedTokens})`,
+                prediction: {
+                  trigger: "fire_loop_halt",
+                  triggerKind,
+                  estimatedTokens: rescue.estimatedTokens,
+                  citationCount: memCitations.length
+                }
+              })
+              sidecarCoordinator.joinSessionOutcome(sessionID, "aborted_or_looped")
+            }
             try {
               options.onFireLoopHalt?.({
                 sessionId: sessionID,

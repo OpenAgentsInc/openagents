@@ -273,6 +273,9 @@ export const registerHarnessCompactionAndIdleHooks = (
                 if (correction) {
                   st.faithRetries += 1
                   diag.faithCheckRetries += 1
+                  if (rt.sidecarCoordinator.getMode() !== "off") {
+                    rt.sidecarCoordinator.joinSessionOutcome(String(event.sessionID), "partial")
+                  }
                   yield* ctx.session
                     .synthetic({
                       sessionID: event.sessionID,
@@ -283,6 +286,14 @@ export const registerHarnessCompactionAndIdleHooks = (
                   return
                 }
               }
+            }
+
+            // Join final turn outcome onto recorded Layer-2 shadow observations (`Ch 224`, #14272).
+            if (rt.sidecarCoordinator.getMode() !== "off" && event.background.length === 0) {
+              rt.sidecarCoordinator.joinSessionOutcome(
+                String(event.sessionID),
+                st.failStreak > 0 ? "partial" : "success"
+              )
             }
 
             // Enforce race-free `evaluateGoalContinuation` & independent `verify` receipt gate on `/goal` runs (#14266).

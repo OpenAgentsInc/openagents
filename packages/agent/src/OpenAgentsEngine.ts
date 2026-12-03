@@ -32,11 +32,8 @@ import {
   DEFAULT_FIREWORKS_CONTEXT_TOKENS,
   FIREWORKS_PROVIDER_ID
 } from "./fireworksProviderPlugin.ts"
-import {
-  createEmptyHarnessDiagnostics,
-  DEFAULT_NEON_CONTEXT_TOKENS,
-  type OaHarnessDiagnostics
-} from "./oaHarnessCore.ts"
+import { createEmptyHarnessDiagnostics, DEFAULT_NEON_CONTEXT_TOKENS, resolveOaWorkerHarnessConfig, type OaHarnessDiagnostics } from "./oaHarnessCore.ts"
+import { OlmicroShadowSidecarCoordinator, type ShadowSidecarObservation } from "./sidecars/olmicroLayer2Sidecars.ts"
 import {
   ConversationSearchIndex,
   resolveOpenAgentsSearchDbPath,
@@ -204,6 +201,8 @@ export class OpenAgentsEngine {
   private readonly harnessDiagnostics: OaHarnessDiagnostics = createEmptyHarnessDiagnostics()
   private readonly dynamicToolRegistry = new DynamicToolRegistry()
   /** @internal */ readonly lspWorkspaceManager = new LspWorkspaceManager()
+  /** @internal */ readonly sidecarCoordinator: OlmicroShadowSidecarCoordinator
+  /** @internal */ readonly ownsSidecarCoordinator: boolean
   /** @internal */ readonly manualCompactionSessions = new Set<string>()
   /** @internal */ readonly manualCompactionWaiters = new Map<string, () => void>()
   private readonly fireLoopMonitor: FireLoopMonitorApi
@@ -286,6 +285,8 @@ export class OpenAgentsEngine {
     this.requireAuth = options.requireAuth !== false
     this.authHeader = options.initialAuthHeader?.trim() || null
     this.fireLoopMonitor = makeFireLoopMonitor(options.fireLoop)
+    this.ownsSidecarCoordinator = options.sidecarCoordinator === undefined
+    this.sidecarCoordinator = options.sidecarCoordinator ?? new OlmicroShadowSidecarCoordinator({ initialMode: resolveOaWorkerHarnessConfig(options.harness).olmicroSidecarMode, databasePath: this.databasePath })
     if (options.externalSubagentAdapters) {
       for (const adapter of options.externalSubagentAdapters) this.registerExternalSubagentAdapter(adapter)
     }
@@ -379,9 +380,9 @@ export class OpenAgentsEngine {
     return this.localTelemetry
   }
 
-  getHarnessDiagnostics(): OaHarnessDiagnostics {
-    return { ...this.harnessDiagnostics }
-  }
+  getHarnessDiagnostics(): OaHarnessDiagnostics { return { ...this.harnessDiagnostics } }
+  getSidecarCoordinator(): OlmicroShadowSidecarCoordinator { return this.sidecarCoordinator }
+  getSidecarShadowObservations(sessionId?: string | undefined): ReadonlyArray<ShadowSidecarObservation> { return this.sidecarCoordinator.listObservations(sessionId) }
 
   isTurnActive(conversationId?: string): boolean {
     if (conversationId !== undefined) {
