@@ -39,7 +39,7 @@ and the `openagents:spark-receiver:1` settlement profile.
 | | `x402_check_invoice(o)` | The invoice's amount equals the terms' amount |
 | | `x402_preimage_matches(preimage, hash)` | SHA-256 of the 32-byte preimage is the payment hash |
 | | `x402_settle(o, rec, payer, issued_s, now_s)` | The settlement decision, in the receiver profile's order |
-| [inference.c](../../services/api/inference.c), [0066_inference_credit.sql](../../services/api/migrations/0066_inference_credit.sql) | `inference.topup_issue`, `topup_proof`, `topup_settle` | The deployed server role: `POST /api/v1/inference/credit` buys inference credit, and SQL makes every decision |
+| inference.c, 0066_inference_credit.sql | `inference.topup_issue`, `topup_proof`, `topup_settle` | The deployed server role: `POST /api/v1/inference/credit` buys inference credit, and SQL makes every decision |
 
 `x402.coax` is the client's half. The Lab desktop app uses it. It reads the
 challenge strictly, but before this chapter nothing in Coax checked the
@@ -662,7 +662,7 @@ hash only. Mutation of `x402.coax` itself and of the loaded SHA-256 code was
 not run today.
 
 The deployed route's SQL has its own tests in
-[test_inference.py](../../services/api/test_inference.py) against Postgres;
+test_inference.py against Postgres;
 they were not run for this chapter.
 
 ## Summary

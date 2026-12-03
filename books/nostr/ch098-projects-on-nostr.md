@@ -36,7 +36,7 @@ complete bounded capture.
 | [project-fold.coax](../../coax-libs/project/project-fold.coax) | `fold_one(s, f, r)` | One issue's fields, status, worker, commit, notes, plan and log lines |
 | [project-fold.coax](../../coax-libs/project/project-fold.coax) | `write_tables(s, f, t)` | The page's `WORK_ITEMS`, `WORK_LOG`, `WORK_PLANS`, `WORK_PLAN_INFO` and `WORK_DETAILS` tables |
 | [project-fold.coax](../../coax-libs/project/project-fold.coax) | `frame_head`, `read_frame` | A relay frame's envelope, and an `EVENT` frame read into the store |
-| [landing-fold.coax](../../services/project/landing-fold.coax) | `lf_feed` | The homepage's gate: an event enters the store only with its verification bit, and any refusal fails the capture |
+| [landing-fold.coax](../../coax-libs/project/landing-fold.coax) | `lf_feed` | The homepage's gate: an event enters the store only with its verification bit, and any refusal fails the capture |
 | [project-live.coax](../../coax-libs/project/project-live.coax) | `live_prepare` | A project page's catch-up: a complete candidate replaces the shown tables, an incomplete one doesn't |
 | [event.coax](../../coax/lib/nostr/event.coax) | `nostr_event_verify_vartime` | Chapter 21's event check: the id recomputed and the BIP-340 signature verified |
 
@@ -275,7 +275,7 @@ On the homepage the C bridge calls the Coax verifier on the event's original
 bytes and passes its bit to `lf_feed`, which refuses the event, and marks
 the whole capture failed, when the bit is false or the store drops it:
 
-<!-- source: services/project/landing-fold.coax feed -->
+<!-- source: coax-libs/project/landing-fold.coax feed -->
 ```jai
 lf_feed :: (s:[]LfState,text:string,verified:bool)->bool #export_c #effects(all) {
   if !s[0].active || s[0].failed {return false;}
@@ -362,7 +362,7 @@ LABEL :: [13] string.["project tea", "issue timer", "issue scale", "order", "cla
   "issue grind under coffee", "claim scale, root kind 1111"];
 NE_NAME :: [9] string.["ok", "json", "shape", "limit", "hex", "output", "alias", "id", "signature"];
 
-// The verified view's gate, as services/project/landing-fold.coax keeps it:
+// The verified view's gate, as coax-libs/project/landing-fold.coax keeps it:
 // the original bytes are verified first (id and BIP-340 signature), and only
 // then does the store read them, keeping the owner's events of the kinds the
 // fold reads. Returns the event's index, or -1.

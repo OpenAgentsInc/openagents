@@ -1,13 +1,12 @@
 # Bounded contexts for OpenAgentsInc/openagents (checked by coax/web/tool.sh layer-check).
-identity folders: services/api/auth services/api/account-settings services/api/messaging/ services/api/nostr-messaging services/api/agent-wire.coax coax-libs/workos/ may load: nostr toolchain
+identity folders: coax-libs/cloud/agent-wire.coax coax-libs/cloud/auth-policy.coax coax-libs/cloud/agent-policy.coax coax-libs/workos/ may load: nostr toolchain
 payments folders: coax-libs/pay/ psionic/lib/peer/executor-settlement.coax coax/lib/bitcoin/ coax/lib/lightning/ coax/lib/lnaddr/ coax/lib/nostr/nipkeys coax/lib/nostr/vault-wallet.coax nostr/examples/agent-treasury.coax nostr/examples/checks/agent-treasury.coax nostr/tools/treasury.coax may load: nostr identity toolchain
-coder folders: apps/daemon/ apps/desktop/ coax-libs/agent/ coax-libs/boat/ services/tools/boat.coax coax-libs/inky/ coax/lib/microcoder/ coax-libs/microcoder/ coax/lib/gateway/ coax-libs/gateway/ coax-libs/rlm/ coax-libs/repo/ coax-libs/lean/ coax-libs/tbench/ coax-libs/gbench/ services/repo/ services/agent/ may load: psionic nostr protocol toolchain agent-core
-chat folders: services/api/chat.c services/api/chat-history services/api/account-chat services/api/gamebuilder-agent services/api/environment services/api/task-access-policy.coax services/api/router may load: coder identity protocol toolchain agent-core
-projects folders: coax-libs/project/api-profile.coax coax-libs/project/api-wire.coax coax-libs/project/bindings-wire.coax services/api/projects services/api/private.c services/api/drops.c services/project/ may load: identity payments nostr psionic toolchain
+coder folders: apps/daemon/ apps/desktop/ coax-libs/agent/ coax-libs/boat/ coax-libs/inky/ coax/lib/microcoder/ coax-libs/microcoder/ coax/lib/gateway/ coax-libs/gateway/ coax-libs/rlm/ coax-libs/repo/ coax-libs/lean/ coax-libs/tbench/ coax-libs/gbench/ may load: psionic nostr protocol toolchain agent-core
+chat folders: coax-libs/cloud/account-chat coax-libs/cloud/project-chat-policy.coax may load: coder identity protocol toolchain agent-core
+projects folders: coax-libs/project/api-profile.coax coax-libs/project/api-wire.coax coax-libs/project/bindings-wire.coax coax-libs/project/landing- coax-libs/project/project-publish.coax coax-libs/cloud/projects-chat-wire.coax may load: identity payments nostr psionic toolchain
 nostr folders: nostr/ coax/lib/nostr/ may load: toolchain
-psionic folders: psionic/ coax/lib/systemone/ services/api/inference.c services/api/mesh may load: nostr protocol payments toolchain
+psionic folders: psionic/ coax/lib/systemone/ may load: nostr protocol payments toolchain
 protocol folders: proto/ may load:
 toolchain folders: coax/ coax/lib/bitcoin/base58.coax coax/lib/bitcoin/hash160.coax coax/lib/bitcoin/hash.coax coax/lib/consent.coax coax/tests/consent-checks.coax may load:
-ops folders: services/api/analytics.c services/api/email.c services/api/jobs.c services/api/access.c may load: identity toolchain
 agent-core folders: coax-libs/agent/core/ may load: protocol toolchain
 web folders: apps/web/ packages/ may load: toolchain

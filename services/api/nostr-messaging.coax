@@ -1,9 +1,0 @@
-// One generated API unit; product decisions remain in the shared owners.
-#load "messaging/messaging-state.coax";
-#load "account-settings-policy.coax";
-#load "messaging/nostr-custody-crypto.coax";
-#load "messaging/nostr-operation-admit.coax";
-
-#load "messaging/nostr-send.coax";
-#load "messaging/nostr-delivery-wire.coax";
-#load "messaging/nostr-read-wire.coax";

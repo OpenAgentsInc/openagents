@@ -10,7 +10,6 @@
       "codec": "coax-libs/agent/desktop/update.coax",
       "check": "coax/bin/coax test coax-libs/agent/desktop/update.coax --library",
       "step": "new",
-      "tests": [],
       "note": "OpenAgents Desktop's signed release manifest (d70adfccf3): the release script writes it, the Mac app's updater verifies it in Swift, and the desktop core (#13787) verifies it with the same rules in Coax. The fixture is signed with a test key (CryptoKit) that no release trusts."
     },
     {
@@ -91,12 +90,7 @@
       "codec": "coax-libs/agent/chat-library-sync.coax",
       "check": "coax/bin/coax test coax-libs/agent/chat-library-sync.coax --library",
       "step": "new",
-      "files": [
-        "services/api/account-chat-library.c",
-        "services/api/migrations/0211_chat_library.sql"
-      ],
       "tests": [
-        "services/api/tests/chat_library_checks.coax",
         "coax-libs/agent/chat-library-sync-checks.coax"
       ]
     },
@@ -108,12 +102,7 @@
       "codec": "coax-libs/agent/chat-library-sync.coax",
       "check": "coax/bin/coax test coax-libs/agent/chat-library-sync.coax --library",
       "step": "new",
-      "files": [
-        "services/api/account-chat-library.c",
-        "services/api/migrations/0211_chat_library.sql"
-      ],
       "tests": [
-        "services/api/tests/chat_library_checks.coax",
         "coax-libs/agent/chat-library-sync-checks.coax"
       ]
     },
@@ -131,8 +120,7 @@
       ],
       "tests": [
         "coax-libs/agent/workspace/wire-checks.coax",
-        "coax-libs/agent/workspace/tests/gh-fixture.coax",
-        "services/api/tests/chat_library_checks.coax"
+        "coax-libs/agent/workspace/tests/gh-fixture.coax"
       ]
     },
     {
@@ -198,42 +186,11 @@
       "codec": "psionic/lib/robotics/servo-run-wire.coax",
       "check": "coax/bin/coax test psionic/lib/robotics/servo-run-wire.coax",
       "step": "new",
-      "files": [],
       "tests": [
         "psionic/tests/servo_run_oracle.py",
         "psionic/lib/robotics/servo-run-wire-checks.coax"
       ],
       "note": "Bounded complete queue/snapshot/command replay companion; immutable RXE1 and SLV1 remain unchanged."
-    },
-    {
-      "id": "openagents.nostr.read-request.v1",
-      "kind": "profile",
-      "owner": "identity",
-      "schema": "proto/nostr/read-marker-v1.json",
-      "codec": "services/api/messaging/nostr-read-wire.coax",
-      "check": "coax/bin/coax test services/api/messaging/nostr-read-wire.coax",
-      "step": "new",
-      "files": [
-        "services/api/nostr-messaging.c"
-      ],
-      "tests": [
-        "services/api/tests/nostr_messaging_checks.coax"
-      ]
-    },
-    {
-      "id": "openagents.nostr.read-marker.v1",
-      "kind": "profile",
-      "owner": "identity",
-      "schema": "proto/nostr/read-marker-v1.json",
-      "codec": "services/api/messaging/nostr-read-wire.coax",
-      "check": "coax/bin/coax test services/api/messaging/nostr-read-wire.coax",
-      "step": "new",
-      "files": [
-        "services/api/nostr-messaging.c"
-      ],
-      "tests": [
-        "services/api/tests/nostr_messaging_checks.coax"
-      ]
     },
     {
       "id": "psionic.robotics.servo-lab.v1",
@@ -252,80 +209,6 @@
       "note": "Illustrative finite single-joint status companion; RXE1 remains immutable. No hardware authority."
     },
     {
-      "id": "openagents.chat.task.v1alpha1",
-      "kind": "proto",
-      "owner": "chat",
-      "schema": "proto/openagents/chat/task/v1alpha1/task.proto#TurnTask",
-      "codec": "services/api/account-chat-task-wire.coax",
-      "check": "coax/web/tool.sh services/api/account-chat-task-oracle.coax",
-      "step": "new",
-      "tests": [
-        "services/api/account-chat-task-link-checks.coax",
-        "services/api/account-chat-task-checks.coax",
-        "services/api/account-chat-task-oracle.coax",
-        "proto/coder/chat-task-v1alpha1.json",
-        "services/api/tests/durable_chat_checks.coax",
-        "services/api/tests/native_chat_checks.coax"
-      ],
-      "sql": [
-        "services/api/migrations/0207_chat_native_tasks.sql"
-      ],
-      "files": [
-        "services/api/account-chat-task-route.coax",
-        "services/api/account-chat-turns.c",
-        "services/api/environment-wire.coax",
-        "apps/cli/chat.coax",
-        "services/api/account-chat-tasks.c",
-        "services/api/environment.c"
-      ],
-      "note": "Immutable owned turn/task association retains requested and resolved decisions, authenticated report, exact native offer and enrollment digest; execution authority remains at the current account and HOST grant."
-    },
-    {
-      "id": "chat-task-v1alpha1",
-      "kind": "profile",
-      "owner": "chat",
-      "schema": "proto/coder/chat-task-v1alpha1.json",
-      "codec": "services/api/account-chat-task-wire.coax",
-      "check": "coax/web/tool.sh services/api/account-chat-task-oracle.coax",
-      "step": "new",
-      "tests": [
-        "services/api/account-chat-task-oracle.coax"
-      ],
-      "note": "Independent nested descriptor/byte fixture with an independently hashed canonical report."
-    },
-    {
-      "id": "openagents.nostr.delivery-request.v1alpha1",
-      "kind": "profile",
-      "owner": "identity",
-      "schema": "proto/nostr/delivery-v1alpha1.json",
-      "codec": "services/api/messaging/nostr-delivery-wire.coax",
-      "check": "coax/bin/coax test services/api/messaging/nostr-delivery-wire.coax",
-      "step": "new",
-      "files": [
-        "services/api/nostr-messaging.c"
-      ],
-      "tests": [
-        "services/api/tests/nostr_messaging_checks.coax"
-      ],
-      "note": "Private account-scoped enumeration of immutable successful seal receipts; no plaintext or new custody authority."
-    },
-    {
-      "id": "openagents.nostr.delivery-page.v1alpha1",
-      "kind": "profile",
-      "owner": "identity",
-      "schema": "proto/nostr/delivery-v1alpha1.json",
-      "codec": "services/api/messaging/nostr-delivery-wire.coax",
-      "check": "coax/bin/coax test services/api/messaging/nostr-delivery-wire.coax",
-      "step": "new",
-      "files": [
-        "services/api/nostr-messaging.c"
-      ],
-      "tests": [
-        "services/api/tests/nostr_messaging_checks.coax"
-      ],
-      "note": "Exclusive lexicographic operation cursor; fresh reconciliation restarts from the beginning. Existing sealed receipt codec owns every nested receipt."
-    },
-    {
       "id": "psionic.robotics.experiment.v1",
       "kind": "profile",
       "owner": "psionic",
@@ -340,216 +223,12 @@
       "note": "Canonical bounded RXE1 active records, exact tagged artifact binding and expected-embodiment admission. No Coax struct dump or device authority."
     },
     {
-      "id": "coax.native.nostr-send.v1alpha1",
-      "kind": "profile",
-      "owner": "identity",
-      "schema": "proto/coax-native/nostr-send-v1alpha1.json",
-      "codec": "services/api/messaging/nostr-send-wire.coax",
-      "check": "coax/bin/coax test services/api/nostr-messaging.coax --library",
-      "step": "new",
-      "tests": [
-        "services/api/messaging/nostr-send-wire.coax",
-        "services/api/messaging/nostr-send-policy.coax"
-      ],
-      "note": "Complete atomic recipient-and-sender send preparation, preserving the published custody seal meaning (#13628).",
-      "files": [
-        "services/api/nostr-messaging.c"
-      ]
-    },
-    {
-      "id": "coax.native.nostr-sealed.v1alpha1",
-      "kind": "profile",
-      "owner": "identity",
-      "schema": "proto/coax-native/nostr-sealed-v1alpha1.json",
-      "codec": "services/api/messaging/nostr-send-wire.coax",
-      "check": "coax/bin/coax test services/api/nostr-messaging.coax --library",
-      "step": "new",
-      "tests": [
-        "services/api/messaging/nostr-send-wire.coax",
-        "services/api/messaging/nostr-send-policy.coax"
-      ],
-      "note": "Complete atomic recipient-and-sender send preparation, preserving the published custody seal meaning (#13628).",
-      "files": [
-        "services/api/nostr-messaging.c"
-      ]
-    },
-    {
-      "id": "coax.native.nostr-operation.v1alpha1",
-      "kind": "profile",
-      "owner": "identity",
-      "schema": "proto/coax-native/nostr-operation-v1alpha1.json",
-      "codec": "services/api/messaging/nostr-operation-wire.coax",
-      "check": "coax/bin/coax test services/api/nostr-messaging.coax --library",
-      "step": "new",
-      "tests": [
-        "services/api/messaging/nostr-operation-wire.coax"
-      ],
-      "note": "Exact-operation encrypted/public result receipt, #13628; no private opening result is persisted.",
-      "files": [
-        "services/api/nostr-messaging.c"
-      ]
-    },
-    {
-      "id": "openagents.nostr.operation-record.v1alpha1",
-      "kind": "profile",
-      "owner": "identity",
-      "schema": "proto/nostr/operation-record-v1alpha1.json",
-      "codec": "services/api/messaging/nostr-operation-wire.coax",
-      "check": "coax/bin/coax test services/api/nostr-messaging.coax --library",
-      "step": "new",
-      "tests": [
-        "services/api/messaging/nostr-operation-wire.coax"
-      ],
-      "note": "Exact-operation encrypted/public result receipt, #13628; no private opening result is persisted.",
-      "files": [
-        "services/api/nostr-messaging.c"
-      ]
-    },
-    {
-      "id": "coax.native.nostr-seal.v1alpha1",
-      "kind": "profile",
-      "owner": "identity",
-      "schema": "proto/coax-native/nostr-seal-v1alpha1.json",
-      "codec": "services/api/messaging/nostr-purpose-wire.coax",
-      "check": "coax/bin/coax test services/api/nostr-messaging.coax --library",
-      "step": "new",
-      "tests": [
-        "services/api/messaging/nostr-purpose-wire.coax"
-      ],
-      "note": "Closed messaging custody purpose, #13628; actual provider admission remains separate.",
-      "files": [
-        "services/api/nostr-messaging.c"
-      ]
-    },
-    {
-      "id": "coax.native.nostr-auth.v1alpha1",
-      "kind": "profile",
-      "owner": "identity",
-      "schema": "proto/coax-native/nostr-auth-v1alpha1.json",
-      "codec": "services/api/messaging/nostr-purpose-wire.coax",
-      "check": "coax/bin/coax test services/api/nostr-messaging.coax --library",
-      "step": "new",
-      "tests": [
-        "services/api/messaging/nostr-purpose-wire.coax"
-      ],
-      "note": "Closed messaging custody purpose, #13628; actual provider admission remains separate.",
-      "files": [
-        "services/api/nostr-messaging.c"
-      ]
-    },
-    {
-      "id": "coax.native.nostr-list-edit.v1alpha1",
-      "kind": "profile",
-      "owner": "identity",
-      "schema": "proto/coax-native/nostr-list-edit-v1alpha1.json",
-      "codec": "services/api/messaging/nostr-purpose-wire.coax",
-      "check": "coax/bin/coax test services/api/nostr-messaging.coax --library",
-      "step": "new",
-      "tests": [
-        "services/api/messaging/nostr-purpose-wire.coax"
-      ],
-      "note": "Closed messaging custody purpose, #13628; actual provider admission remains separate.",
-      "files": [
-        "services/api/nostr-messaging.c"
-      ]
-    },
-    {
-      "id": "coax.native.nostr-open.v1alpha1",
-      "kind": "profile",
-      "owner": "identity",
-      "schema": "proto/coax-native/nostr-open-v1alpha1.json",
-      "codec": "services/api/messaging/nostr-purpose-wire.coax",
-      "check": "coax/bin/coax test services/api/nostr-messaging.coax --library",
-      "step": "new",
-      "tests": [
-        "services/api/messaging/nostr-purpose-wire.coax"
-      ],
-      "note": "Closed messaging custody purpose, #13628; actual provider admission remains separate.",
-      "files": [
-        "services/api/nostr-messaging.c"
-      ]
-    },
-    {
-      "id": "coax.native.nostr-capabilities.v1alpha1",
-      "kind": "profile",
-      "owner": "identity",
-      "schema": "proto/coax-native/nostr-capabilities-v1alpha1.json",
-      "codec": "services/api/messaging/nostr-purpose-wire.coax",
-      "check": "coax/bin/coax test services/api/nostr-messaging.coax --library",
-      "step": "new",
-      "tests": [
-        "services/api/messaging/nostr-purpose-wire.coax"
-      ],
-      "note": "Closed messaging custody purpose, #13628; actual provider admission remains separate.",
-      "files": [
-        "services/api/nostr-messaging.c"
-      ]
-    },
-    {
-      "id": "openagents.nostr.account-journal.v1alpha1",
-      "kind": "profile",
-      "owner": "identity",
-      "schema": "proto/nostr/account-journal-v1alpha1.json",
-      "codec": "services/api/messaging/messaging-state.coax",
-      "check": "coax/bin/coax test services/api/nostr-messaging.coax --library",
-      "step": "new",
-      "tests": [
-        "services/api/messaging/messaging-state-checks.coax"
-      ],
-      "note": "Account-owned atomic NCJ2 bytes and explicit pruning provenance (#13628).",
-      "files": [
-        "services/api/nostr-messaging.c"
-      ]
-    },
-    {
-      "id": "coax.native.nostr-store.v1alpha1",
-      "kind": "profile",
-      "owner": "identity",
-      "schema": "proto/coax-native/nostr-store-v1alpha1.json",
-      "codec": "services/api/messaging/messaging-store-wire.coax",
-      "check": "coax/bin/coax test services/api/nostr-messaging.coax --library",
-      "step": "new",
-      "tests": [],
-      "note": "Account-scoped durable messaging foundation, #13628; purpose parsing grants no authority.",
-      "files": [
-        "services/api/nostr-messaging.c"
-      ]
-    },
-    {
-      "id": "coax.native.nostr-result.v1alpha1",
-      "kind": "profile",
-      "owner": "identity",
-      "schema": "proto/coax-native/nostr-result-v1alpha1.json",
-      "codec": "services/api/messaging/nostr-result-wire.coax",
-      "check": "coax/bin/coax test services/api/nostr-messaging.coax --library",
-      "step": "new",
-      "tests": [],
-      "note": "Account-scoped durable messaging foundation, #13628; purpose parsing grants no authority.",
-      "files": [
-        "services/api/nostr-messaging.c"
-      ]
-    },
-    {
-      "id": "coax.native.nostr-index.v1alpha1",
-      "kind": "profile",
-      "owner": "identity",
-      "schema": "proto/coax-native/nostr-index-v1alpha1.json",
-      "codec": "services/api/messaging/messaging-store-wire.coax",
-      "check": "coax/bin/coax test services/api/nostr-messaging.coax --library",
-      "step": "new",
-      "tests": [],
-      "note": "Account-scoped durable messaging foundation, #13628; purpose parsing grants no authority.",
-      "files": [
-        "services/api/nostr-messaging.c"
-      ]
-    },
-    {
       "id": "nostr-client-journal-v1",
       "kind": "profile",
       "owner": "nostr",
       "schema": "proto/nostr/client-journal-v1.json",
       "codec": "coax/lib/nostr/client_journal.coax",
-      "check": "coax/bin/coax test services/api/nostr-messaging.coax --library",
+      "check": "coax/bin/coax test coax/lib/nostr/client_journal.coax --library",
       "step": "new",
       "tests": [
         "coax/lib/nostr/client-journal-v2-checks.coax"
@@ -562,7 +241,7 @@
       "owner": "nostr",
       "schema": "proto/nostr/client-journal-v2.json",
       "codec": "coax/lib/nostr/client_journal.coax",
-      "check": "coax/bin/coax test services/api/nostr-messaging.coax --library",
+      "check": "coax/bin/coax test coax/lib/nostr/client_journal.coax --library",
       "step": "new",
       "tests": [
         "coax/lib/nostr/client-journal-v2-checks.coax"
@@ -570,40 +249,18 @@
       "note": "Explicit account-scoped NCJ2; complete NIP-59 originals and larger bounded indexes (#13628)"
     },
     {
-      "id": "gamebuilder.agent.start.v1",
-      "kind": "profile",
-      "owner": "chat",
-      "schema": "proto/coder/gamebuilder-agent-v1.json",
-      "codec": "services/api/gamebuilder-agent-wire.coax",
-      "check": "coax/web/tool.sh services/api/gamebuilder-agent-profile.coax",
-      "step": "new",
-      "files": [
-        "services/api/gamebuilder-agents.c"
-      ],
-      "tests": [
-        "services/api/gamebuilder-agent-profile.coax"
-      ],
-      "note": "First-party start adapter; the durable-turn request and replies retain their existing shared codecs."
-    },
-    {
       "id": "openagents.chat.control.v2alpha1",
       "kind": "proto",
       "owner": "chat",
       "schema": "proto/openagents/chat/v2alpha1/service.proto#ControlReply",
-      "codec": "services/api/account-chat-turn-record.coax",
-      "check": "coax/web/tool.sh services/api/account-chat-turn-profile.coax",
+      "codec": "coax-libs/cloud/account-chat-turn-record.coax",
+      "check": "coax/bin/coax test coax-libs/cloud/account-chat-turn-record.coax --library",
       "step": "new",
       "tests": [
-        "services/api/account-chat-turn-record-checks.coax",
-        "services/api/account-chat-turn-profile.coax",
-        "services/api/tests/turn_codec_oracle.coax",
-        "services/api/tests/turn_codec_oracle.py",
-        "proto/coder/chat-service-v2alpha1.json",
-        "services/api/tests/durable_chat_checks.coax"
+        "coax-libs/cloud/account-chat-turn-record-checks.coax",
+        "proto/coder/chat-service-v2alpha1.json"
       ],
       "files": [
-        "services/api/gamebuilder-agents.c",
-        "services/api/account-chat-turns.c",
         "apps/cli/chat.coax"
       ]
     },
@@ -612,24 +269,14 @@
       "kind": "proto",
       "owner": "chat",
       "schema": "proto/openagents/chat/v2alpha1/conversation.proto#Turn",
-      "codec": "services/api/account-chat-turn-record.coax",
-      "check": "coax/web/tool.sh services/api/account-chat-turn-profile.coax",
+      "codec": "coax-libs/cloud/account-chat-turn-record.coax",
+      "check": "coax/bin/coax test coax-libs/cloud/account-chat-turn-record.coax --library",
       "step": "new",
       "tests": [
-        "services/api/account-chat-turn-record-checks.coax",
-        "services/api/account-chat-turn-profile.coax",
-        "services/api/tests/turn_codec_oracle.coax",
-        "services/api/tests/turn_codec_oracle.py",
-        "proto/coder/chat-service-v2alpha1.json",
-        "services/api/tests/durable_store_checks.coax",
-        "services/api/tests/durable_chat_checks.coax"
-      ],
-      "sql": [
-        "services/api/migrations/0204_durable_account_chat.sql"
+        "coax-libs/cloud/account-chat-turn-record-checks.coax",
+        "proto/coder/chat-service-v2alpha1.json"
       ],
       "files": [
-        "services/api/gamebuilder-agents.c",
-        "services/api/account-chat-turns.c",
         "apps/cli/chat.coax"
       ]
     },
@@ -638,19 +285,14 @@
       "kind": "proto",
       "owner": "chat",
       "schema": "proto/openagents/chat/v2alpha1/conversation.proto#Message",
-      "codec": "services/api/account-chat-turn-record.coax",
-      "check": "coax/web/tool.sh services/api/account-chat-turn-profile.coax",
+      "codec": "coax-libs/cloud/account-chat-turn-record.coax",
+      "check": "coax/bin/coax test coax-libs/cloud/account-chat-turn-record.coax --library",
       "step": "new",
       "tests": [
-        "services/api/account-chat-turn-record-checks.coax",
-        "services/api/account-chat-turn-profile.coax",
-        "services/api/tests/turn_codec_oracle.coax",
-        "services/api/tests/turn_codec_oracle.py",
-        "proto/coder/chat-service-v2alpha1.json",
-        "services/api/tests/durable_chat_checks.coax"
+        "coax-libs/cloud/account-chat-turn-record-checks.coax",
+        "proto/coder/chat-service-v2alpha1.json"
       ],
       "files": [
-        "services/api/account-chat-turns.c",
         "apps/cli/chat.coax"
       ]
     },
@@ -659,23 +301,14 @@
       "kind": "proto",
       "owner": "chat",
       "schema": "proto/openagents/chat/v2alpha1/conversation.proto#Conversation",
-      "codec": "services/api/account-chat-turn-record.coax",
-      "check": "coax/web/tool.sh services/api/account-chat-turn-profile.coax",
+      "codec": "coax-libs/cloud/account-chat-turn-record.coax",
+      "check": "coax/bin/coax test coax-libs/cloud/account-chat-turn-record.coax --library",
       "step": "new",
       "tests": [
-        "services/api/account-chat-turn-record-checks.coax",
-        "services/api/account-chat-turn-profile.coax",
-        "services/api/tests/turn_codec_oracle.coax",
-        "services/api/tests/turn_codec_oracle.py",
-        "proto/coder/chat-service-v2alpha1.json",
-        "services/api/tests/durable_store_checks.coax",
-        "services/api/tests/durable_chat_checks.coax"
-      ],
-      "sql": [
-        "services/api/migrations/0204_durable_account_chat.sql"
+        "coax-libs/cloud/account-chat-turn-record-checks.coax",
+        "proto/coder/chat-service-v2alpha1.json"
       ],
       "files": [
-        "services/api/account-chat-turns.c",
         "apps/cli/chat.coax"
       ]
     },
@@ -684,19 +317,14 @@
       "kind": "proto",
       "owner": "chat",
       "schema": "proto/openagents/chat/v2alpha1/service.proto#ConversationSummary",
-      "codec": "services/api/account-chat-turn-record.coax",
-      "check": "coax/web/tool.sh services/api/account-chat-turn-profile.coax",
+      "codec": "coax-libs/cloud/account-chat-turn-record.coax",
+      "check": "coax/bin/coax test coax-libs/cloud/account-chat-turn-record.coax --library",
       "step": "new",
       "tests": [
-        "services/api/account-chat-turn-record-checks.coax",
-        "services/api/account-chat-turn-profile.coax",
-        "services/api/tests/turn_codec_oracle.coax",
-        "services/api/tests/turn_codec_oracle.py",
-        "proto/coder/chat-service-v2alpha1.json",
-        "services/api/tests/durable_chat_checks.coax"
+        "coax-libs/cloud/account-chat-turn-record-checks.coax",
+        "proto/coder/chat-service-v2alpha1.json"
       ],
       "files": [
-        "services/api/account-chat-turns.c",
         "apps/cli/chat.coax"
       ]
     },
@@ -705,19 +333,14 @@
       "kind": "proto",
       "owner": "chat",
       "schema": "proto/openagents/chat/v2alpha1/service.proto#ConversationList",
-      "codec": "services/api/account-chat-turn-record.coax",
-      "check": "coax/web/tool.sh services/api/account-chat-turn-profile.coax",
+      "codec": "coax-libs/cloud/account-chat-turn-record.coax",
+      "check": "coax/bin/coax test coax-libs/cloud/account-chat-turn-record.coax --library",
       "step": "new",
       "tests": [
-        "services/api/account-chat-turn-record-checks.coax",
-        "services/api/account-chat-turn-profile.coax",
-        "services/api/tests/turn_codec_oracle.coax",
-        "services/api/tests/turn_codec_oracle.py",
-        "proto/coder/chat-service-v2alpha1.json",
-        "services/api/tests/durable_chat_checks.coax"
+        "coax-libs/cloud/account-chat-turn-record-checks.coax",
+        "proto/coder/chat-service-v2alpha1.json"
       ],
       "files": [
-        "services/api/account-chat-turns.c",
         "apps/cli/chat.coax"
       ]
     },
@@ -726,24 +349,14 @@
       "kind": "proto",
       "owner": "chat",
       "schema": "proto/openagents/chat/v2alpha1/service.proto#EventPage",
-      "codec": "services/api/account-chat-turn-record.coax",
-      "check": "coax/web/tool.sh services/api/account-chat-turn-profile.coax",
+      "codec": "coax-libs/cloud/account-chat-turn-record.coax",
+      "check": "coax/bin/coax test coax-libs/cloud/account-chat-turn-record.coax --library",
       "step": "new",
       "tests": [
-        "services/api/account-chat-turn-record-checks.coax",
-        "services/api/account-chat-turn-profile.coax",
-        "services/api/tests/turn_codec_oracle.coax",
-        "services/api/tests/turn_codec_oracle.py",
-        "proto/coder/chat-service-v2alpha1.json",
-        "services/api/tests/durable_store_checks.coax",
-        "services/api/tests/durable_chat_checks.coax"
-      ],
-      "sql": [
-        "services/api/migrations/0204_durable_account_chat.sql"
+        "coax-libs/cloud/account-chat-turn-record-checks.coax",
+        "proto/coder/chat-service-v2alpha1.json"
       ],
       "files": [
-        "services/api/gamebuilder-agents.c",
-        "services/api/account-chat-turns.c",
         "apps/cli/chat.coax"
       ]
     },
@@ -752,21 +365,15 @@
       "kind": "proto",
       "owner": "chat",
       "schema": "proto/openagents/chat/v2alpha1/service.proto#RunnerRequest",
-      "codec": "services/api/account-chat-turn-record.coax",
-      "check": "coax/web/tool.sh services/api/account-chat-turn-profile.coax",
+      "codec": "coax-libs/cloud/account-chat-turn-record.coax",
+      "check": "coax/bin/coax test coax-libs/cloud/account-chat-turn-record.coax --library",
       "step": "new",
       "tests": [
-        "services/api/account-chat-turn-record-checks.coax",
-        "services/api/account-chat-turn-profile.coax",
-        "services/api/tests/turn_codec_oracle.coax",
-        "services/api/tests/turn_codec_oracle.py",
-        "proto/coder/chat-service-v2alpha1.json",
-        "services/api/tests/durable_chat_checks.coax"
+        "coax-libs/cloud/account-chat-turn-record-checks.coax",
+        "proto/coder/chat-service-v2alpha1.json"
       ],
       "files": [
-        "services/api/account-chat-turns.c",
-        "apps/cli/chat.coax",
-        "services/agent/runner.c"
+        "apps/cli/chat.coax"
       ]
     },
     {
@@ -774,21 +381,15 @@
       "kind": "proto",
       "owner": "chat",
       "schema": "proto/openagents/chat/v2alpha1/service.proto#RunnerJob",
-      "codec": "services/api/account-chat-turn-record.coax",
-      "check": "coax/web/tool.sh services/api/account-chat-turn-profile.coax",
+      "codec": "coax-libs/cloud/account-chat-turn-record.coax",
+      "check": "coax/bin/coax test coax-libs/cloud/account-chat-turn-record.coax --library",
       "step": "new",
       "tests": [
-        "services/api/account-chat-turn-record-checks.coax",
-        "services/api/account-chat-turn-profile.coax",
-        "services/api/tests/turn_codec_oracle.coax",
-        "services/api/tests/turn_codec_oracle.py",
-        "proto/coder/chat-service-v2alpha1.json",
-        "services/api/tests/durable_chat_checks.coax"
+        "coax-libs/cloud/account-chat-turn-record-checks.coax",
+        "proto/coder/chat-service-v2alpha1.json"
       ],
       "files": [
-        "services/api/account-chat-turns.c",
-        "apps/cli/chat.coax",
-        "services/agent/runner.c"
+        "apps/cli/chat.coax"
       ]
     },
     {
@@ -796,12 +397,9 @@
       "kind": "profile",
       "owner": "chat",
       "schema": "proto/coder/chat-service-v2alpha1.json",
-      "codec": "services/api/account-chat-turn-record.coax",
-      "check": "coax/web/tool.sh services/api/account-chat-turn-profile.coax",
+      "codec": "coax-libs/cloud/account-chat-turn-record.coax",
+      "check": "coax/bin/coax test coax-libs/cloud/account-chat-turn-record.coax --library",
       "step": "new",
-      "tests": [
-        "services/api/account-chat-turn-profile.coax"
-      ],
       "note": "Exact service, resource and runner records for the durable-text consumer; proto shapes retain their published fields."
     },
     {
@@ -809,12 +407,9 @@
       "kind": "profile",
       "owner": "chat",
       "schema": "proto/coder/chat-turn-v2alpha1.json",
-      "codec": "services/api/account-chat-turn-wire.coax",
-      "check": "coax/web/tool.sh services/api/account-chat-turn-profile.coax",
+      "codec": "coax-libs/cloud/account-chat-turn-wire.coax",
+      "check": "coax/bin/coax test coax-libs/cloud/account-chat-turn-wire.coax --library",
       "step": "new",
-      "tests": [
-        "services/api/account-chat-turn-profile.coax"
-      ],
       "note": "Exact durable-text request/event fixtures, checked against the shared codec and chat-turn descriptor."
     },
     {
@@ -822,20 +417,15 @@
       "kind": "proto",
       "owner": "chat",
       "schema": "proto/openagents/chat/v2alpha1/conversation.proto#SubmitRequest",
-      "codec": "services/api/account-chat-turn-wire.coax",
-      "check": "coax/web/tool.sh services/api/account-chat-turn-profile.coax",
+      "codec": "coax-libs/cloud/account-chat-turn-wire.coax",
+      "check": "coax/bin/coax test coax-libs/cloud/account-chat-turn-wire.coax --library",
       "step": "new",
       "tests": [
-        "services/api/account-chat-turn-checks.coax",
-        "services/api/account-chat-turn-profile.coax",
-        "services/api/tests/turn_codec_oracle.coax",
-        "services/api/tests/turn_codec_oracle.py",
-        "proto/coder/chat-turn-v2alpha1.json",
-        "services/api/tests/durable_chat_checks.coax"
+        "coax-libs/cloud/account-chat-turn-checks.coax",
+        "proto/coder/chat-turn-v2alpha1.json"
       ],
       "note": "Durable-text transactional API, resident-worker and CLI consumer; native client adoption is implemented; installed and live qualification remain in progress (#13619).",
       "files": [
-        "services/api/account-chat-turns.c",
         "apps/cli/chat.coax"
       ]
     },
@@ -844,19 +434,14 @@
       "kind": "proto",
       "owner": "chat",
       "schema": "proto/openagents/chat/v2alpha1/conversation.proto#StopRequest",
-      "codec": "services/api/account-chat-turn-wire.coax",
-      "check": "coax/web/tool.sh services/api/account-chat-turn-profile.coax",
+      "codec": "coax-libs/cloud/account-chat-turn-wire.coax",
+      "check": "coax/bin/coax test coax-libs/cloud/account-chat-turn-wire.coax --library",
       "step": "new",
       "tests": [
-        "services/api/account-chat-turn-checks.coax",
-        "services/api/account-chat-turn-profile.coax",
-        "services/api/tests/turn_codec_oracle.coax",
-        "services/api/tests/turn_codec_oracle.py",
-        "proto/coder/chat-turn-v2alpha1.json",
-        "services/api/tests/durable_chat_checks.coax"
+        "coax-libs/cloud/account-chat-turn-checks.coax",
+        "proto/coder/chat-turn-v2alpha1.json"
       ],
       "files": [
-        "services/api/account-chat-turns.c",
         "apps/cli/chat.coax"
       ]
     },
@@ -865,19 +450,14 @@
       "kind": "proto",
       "owner": "chat",
       "schema": "proto/openagents/chat/v2alpha1/conversation.proto#Event",
-      "codec": "services/api/account-chat-turn-wire.coax",
-      "check": "coax/web/tool.sh services/api/account-chat-turn-profile.coax",
+      "codec": "coax-libs/cloud/account-chat-turn-wire.coax",
+      "check": "coax/bin/coax test coax-libs/cloud/account-chat-turn-wire.coax --library",
       "step": "new",
       "tests": [
-        "services/api/account-chat-turn-checks.coax",
-        "services/api/account-chat-turn-profile.coax",
-        "services/api/tests/turn_codec_oracle.coax",
-        "services/api/tests/turn_codec_oracle.py",
-        "proto/coder/chat-turn-v2alpha1.json",
-        "services/api/tests/durable_chat_checks.coax"
+        "coax-libs/cloud/account-chat-turn-checks.coax",
+        "proto/coder/chat-turn-v2alpha1.json"
       ],
       "files": [
-        "services/api/account-chat-turns.c",
         "apps/cli/chat.coax"
       ]
     },
@@ -886,16 +466,11 @@
       "kind": "proto",
       "owner": "projects",
       "schema": "proto/openagents/project/chat/v1alpha1/chat.proto",
-      "codec": "services/api/projects-chat-wire.coax",
+      "codec": "coax-libs/cloud/projects-chat-wire.coax",
       "check": "coax/web/tool.sh coax-libs/project/api-profile.coax",
       "step": "new",
       "files": [
-        "services/api/projects.c",
         "apps/cli/projects.coax"
-      ],
-      "tests": [
-        "services/api/tests/projects_checks.coax",
-        "services/api/tests/projects_cli_checks.coax"
       ]
     },
     {
@@ -907,143 +482,7 @@
       "check": "coax/web/tool.sh coax-libs/project/api-profile.coax",
       "step": "new",
       "files": [
-        "services/api/projects.c",
-        "services/api/projects-wire.coax",
-        "services/api/account-chat-turns.c",
         "apps/cli/chat.coax"
-      ],
-      "tests": [
-        "services/api/tests/projects_checks.coax",
-        "services/api/tests/durable_chat_checks.coax"
-      ],
-      "sql": [
-        "services/api/migrations/0203_private_project_api.sql"
-      ]
-    },
-    {
-      "id": "openagents.account.settings.v1",
-      "kind": "profile",
-      "owner": "identity",
-      "schema": "proto/verse/account-settings-v1.json",
-      "codec": "services/api/account-settings-wire.coax",
-      "check": "coax/bin/coax test services/api/account-settings-wire.coax --library",
-      "step": "new",
-      "files": [
-        "services/api/account-settings.c",
-        "services/api/migrations/0202_account_settings.sql"
-      ],
-      "tests": [
-        "services/api/tests/account_settings_checks.coax"
-      ]
-    },
-    {
-      "id": "openagents.account.identity.state.v1",
-      "kind": "profile",
-      "owner": "identity",
-      "schema": "proto/verse/account-identity-change-v1.json",
-      "codec": "services/api/auth-identity-change-wire.coax",
-      "check": "coax/bin/coax test services/api/auth-identity-change-wire.coax",
-      "step": "new",
-      "files": [
-        "services/api/auth-identity.c"
-      ],
-      "tests": [
-        "apps/ios/Tests/IdentityTests.swift",
-        "services/api/tests/account_settings_checks.coax"
-      ]
-    },
-    {
-      "id": "openagents.account.identity.cancel.v1",
-      "kind": "profile",
-      "owner": "identity",
-      "schema": "proto/verse/account-identity-change-v1.json",
-      "codec": "services/api/auth-identity-change-wire.coax",
-      "check": "coax/bin/coax test services/api/auth-identity-change-wire.coax",
-      "step": "new",
-      "files": [
-        "services/api/auth-identity.c"
-      ],
-      "tests": [
-        "apps/ios/Tests/IdentityTests.swift",
-        "services/api/tests/account_settings_checks.coax"
-      ]
-    },
-    {
-      "id": "openagents.account.identity.change.v1",
-      "kind": "profile",
-      "owner": "identity",
-      "schema": "proto/verse/account-identity-change-v1.json",
-      "codec": "services/api/auth-identity-change-wire.coax",
-      "check": "coax/bin/coax test services/api/auth-identity-change-wire.coax",
-      "step": "new",
-      "files": [
-        "services/api/auth-identity.c",
-        "services/api/migrations/0210_account_identity_changes.sql"
-      ],
-      "tests": [
-        "services/api/tests/account_settings_checks.coax"
-      ]
-    },
-    {
-      "id": "openagents.account.identity.selection.v1",
-      "kind": "profile",
-      "owner": "identity",
-      "schema": "proto/verse/account-identity-change-v1.json",
-      "codec": "services/api/auth-identity-change-wire.coax",
-      "check": "coax/bin/coax test services/api/auth-identity-change-wire.coax",
-      "step": "new",
-      "files": [
-        "services/api/auth-identity.c",
-        "services/api/migrations/0210_account_identity_changes.sql"
-      ],
-      "tests": [
-        "services/api/tests/account_settings_checks.coax"
-      ]
-    },
-    {
-      "id": "openagents.account.identity.change-receipt.v1",
-      "kind": "profile",
-      "owner": "identity",
-      "schema": "proto/verse/account-identity-change-v1.json",
-      "codec": "services/api/auth-identity-change-wire.coax",
-      "check": "coax/bin/coax test services/api/auth-identity-change-wire.coax",
-      "step": "new",
-      "files": [
-        "services/api/auth-identity.c",
-        "services/api/migrations/0210_account_identity_changes.sql"
-      ],
-      "tests": [
-        "services/api/tests/account_settings_checks.coax"
-      ]
-    },
-    {
-      "id": "openagents.account.identity.backup.v1",
-      "kind": "profile",
-      "owner": "identity",
-      "schema": "proto/verse/account-identity-backup-v1.json",
-      "codec": "services/api/account-settings-wire.coax",
-      "check": "coax/bin/coax test services/api/account-settings-wire.coax --library",
-      "step": "new",
-      "files": [
-        "services/api/account-settings.c"
-      ],
-      "tests": [
-        "apps/ios/Tests/IdentityTests.swift",
-        "services/api/tests/account_settings_checks.coax"
-      ]
-    },
-    {
-      "id": "coax.native.nostr-custody.v1alpha1",
-      "kind": "profile",
-      "owner": "identity",
-      "schema": "proto/coax-native/nostr-custody-v1alpha1.json",
-      "codec": "services/api/messaging/nostr-custody-wire.coax",
-      "check": "coax/bin/coax test services/api/nostr-messaging.coax --library",
-      "step": "new",
-      "tests": [],
-      "note": "Planned custody envelope (#13626), operation 21 reserved for #13628. Trusted capability admission is coax/native/nostr-capability.coax; action bodies/responses require separate versioned registration before effects. Not installed by the feed.",
-      "files": [
-        "services/api/nostr-messaging.c"
       ]
     },
     {
@@ -1051,46 +490,36 @@
       "kind": "profile",
       "owner": "chat",
       "schema": "proto/verse/project-chat-v1.json",
-      "codec": "services/api/account-chat-wire.coax",
-      "check": "coax/bin/coax test services/api/account-chat-wire.coax",
-      "step": "new",
-      "files": [
-        "services/api/migrations/0199_account_project_owners.sql"
-      ],
-      "tests": []
+      "codec": "coax-libs/cloud/account-chat-wire.coax",
+      "check": "coax/bin/coax test coax-libs/cloud/account-chat-wire.coax",
+      "step": "new"
     },
     {
       "id": "openagents.chat.project-link.v1",
       "kind": "profile",
       "owner": "chat",
       "schema": "proto/verse/project-chat-v1.json",
-      "codec": "services/api/account-chat-wire.coax",
-      "check": "coax/bin/coax test services/api/account-chat-wire.coax",
-      "step": "new",
-      "tests": []
+      "codec": "coax-libs/cloud/account-chat-wire.coax",
+      "check": "coax/bin/coax test coax-libs/cloud/account-chat-wire.coax",
+      "step": "new"
     },
     {
       "id": "openagents.chat.project-turn.v1",
       "kind": "profile",
       "owner": "chat",
       "schema": "proto/verse/project-chat-v1.json",
-      "codec": "services/api/account-chat-wire.coax",
-      "check": "coax/bin/coax test services/api/account-chat-wire.coax",
-      "step": "new",
-      "tests": []
+      "codec": "coax-libs/cloud/account-chat-wire.coax",
+      "check": "coax/bin/coax test coax-libs/cloud/account-chat-wire.coax",
+      "step": "new"
     },
     {
       "id": "openagents.chat.delegated.v1",
       "kind": "profile",
       "owner": "chat",
       "schema": "proto/coder/account-chat-delegated-v1.json",
-      "codec": "services/api/account-chat-wire.coax",
-      "check": "coax/bin/coax test services/api/account-chat-wire.coax --library",
+      "codec": "coax-libs/cloud/account-chat-wire.coax",
+      "check": "coax/bin/coax test coax-libs/cloud/account-chat-wire.coax --library",
       "step": "new",
-      "files": [
-        "services/api/account-chat.c"
-      ],
-      "tests": [],
       "note": "An account chat's completion told where its latest message would run (docs/router/README.md): a note worded from a RouteDecision, and the thread. Nothing is started."
     },
     {
@@ -1098,33 +527,10 @@
       "kind": "profile",
       "owner": "chat",
       "schema": "proto/coder/account-chat-v1.json",
-      "codec": "services/api/account-chat-wire.coax",
-      "check": "coax/bin/coax test services/api/account-chat-wire.coax --library",
+      "codec": "coax-libs/cloud/account-chat-wire.coax",
+      "check": "coax/bin/coax test coax-libs/cloud/account-chat-wire.coax --library",
       "step": "new",
-      "files": [
-        "services/api/account-chat.c",
-        "services/api/migrations/0191_account_chat.sql"
-      ],
-      "tests": [
-        "services/api/tests/projects_checks.coax"
-      ],
       "note": "Bounded email-account transcripts. Uses the existing gateway codec for inference; no synthetic authenticators or legacy admin grant."
-    },
-    {
-      "id": "openagents.chat.history.v1",
-      "kind": "profile",
-      "owner": "chat",
-      "schema": "proto/coder/chat-history-v1.json",
-      "codec": "services/api/chat-history-wire.coax",
-      "check": "coax/web/tool.sh services/api/chat-history-profile.coax",
-      "step": "new",
-      "files": [
-        "services/api/chat-history.c"
-      ],
-      "tests": [
-        "services/api/chat-history-profile.coax"
-      ],
-      "note": "Read-only account-owned saved conversations for email L1 sessions; existing admin and write gates unchanged."
     },
     {
       "id": "openagents.wallet.balance.v1",
@@ -1153,68 +559,14 @@
       "note": "Local loopback wallet RPC policy & receipt contract between OpenAgents Desktop, openagents CLI, and agent workers (#13901). Every spend is gated by coax-libs/pay/wallet-rpc.coax (#authority) and an explicit interactive approval prompt; seeds never cross the wire."
     },
     {
-      "id": "api-error-v1alpha1",
-      "kind": "proto",
-      "owner": "services",
-      "schema": "proto/openagents/api/v1alpha1/error.proto#ErrorReply",
-      "codec": "services/api/api-wire.coax",
-      "check": "coax/web/tool.sh services/api/service-wire-goldens.coax proto/verse/service-health-v1alpha1.json",
-      "step": "E11",
-      "tests": [
-        "proto/verse/service-health-v1alpha1.json",
-        "services/api/service-wire-goldens.coax",
-        "services/api/test_jobs.py"
-      ],
-      "note": "The API's refusal body as it ships, {\"error\":\"WORDS\"} (#13250; profile api-routes). One writer, aw_error; a route file's own codec loads it and exports the writer its C calls. The spec's openagents.api.v1 envelope is planned and has another shape; a route moves to it with a new version. The goldens' refusals go through the codec and the JSON mapper."
-    },
-    {
-      "id": "service-health-v1alpha1",
-      "kind": "proto",
-      "owner": "services",
-      "schema": "proto/openagents/ops/service/v1alpha1/service.proto#Health",
-      "codec": "services/api/service-wire.coax",
-      "check": "coax/web/tool.sh services/api/service-wire-goldens.coax proto/verse/service-health-v1alpha1.json",
-      "step": "E11",
-      "files": [
-        "services/api/service.c",
-        "proto/verse/service-health-v1alpha1.json"
-      ],
-      "tests": [
-        "proto/verse/service-health-v1alpha1.json",
-        "services/api/service-wire-goldens.coax",
-        "services/api/test_jobs.py"
-      ],
-      "note": "Service levels and alerts (#13297): GET /api/playtest/service-health (Health), the service-watch job's result (WatchResult) and the alerts the job hands verse.service_sync (Wanted). service.c calls the codec through service-wire.generated.c and builds no body. A hand codec: worst is null when nothing was counted, daily is an array of arrays, and the alert lists and the sync answer are jsonb's text carried as it came. test_jobs.py reads the route's body, the job's result and a refusal from a running API through the golden check (--read)."
-    },
-    {
       "id": "openagents.account.v1alpha1",
       "kind": "proto",
       "owner": "identity",
       "schema": "proto/openagents/account/v1alpha1/agents.proto",
-      "codec": "services/api/agent-wire.coax",
-      "check": "coax/bin/coax test services/api/agent-wire.coax",
+      "codec": "coax-libs/cloud/agent-wire.coax",
+      "check": "coax/bin/coax test coax-libs/cloud/agent-wire.coax",
       "step": "S1",
-      "files": [
-        "services/api/agents.c"
-      ],
       "note": "Agent accounts and grants. Generated codec from proto/descriptors/account-agents.pb; the API calls it through agent-wire-unit.c."
-    },
-    {
-      "id": "auth-push-notice-v1",
-      "kind": "profile",
-      "owner": "identity",
-      "schema": "proto/auth/push-notice-v1.json",
-      "codec": "services/api/auth-push.coax",
-      "check": "coax/web/tool.sh services/api/auth-push-goldens.coax proto/auth/push-notice-v1.json",
-      "step": "new",
-      "files": [
-        "services/api/push.c"
-      ],
-      "tests": [
-        "services/api/auth-push-goldens.coax",
-        "services/api/tests/auth_recover_checks.coax"
-      ],
-      "note": "A security notice as a push to an app (#13233): the body push.c sends Apple's push service and Google's for each notice auth-recover.c delivers to a device that gave a push target. Our members are the alert's words, the notice's id and kind, and the page the app opens (/settings/security, nothing else); a push carries no link, token or address. push.c builds no body: it calls the codec through auth-push.generated.c. Goldens in the profile; auth-push-goldens.coax writes each through the codec and reads it back."
     },
     {
       "id": "openagents.repo.v1alpha1",
@@ -1232,193 +584,6 @@
         "coax-libs/repo/wire-goldens.coax"
       ],
       "note": "Indexed repos (#13326, docs/repos/2026-11-11-indexed-repos.md): the bodies of the repo service oa-repo, POST /api/repo/call and /api/repo/fetch (RepoRequest, RepoAnswer), through the JSON mapper. The service (services/repo/serve.coax) reads requests and writes answers; the chat engine (services/agent/chat.coax) writes requests and reads answers."
-    },
-    {
-      "id": "api-routes-v1alpha1",
-      "kind": "profile",
-      "owner": "services",
-      "schema": "proto/verse/api-routes-v1alpha1.json",
-      "codec": "services/api/error-wire.coax",
-      "check": "coax/web/tool.sh services/api/routes-goldens.coax proto/verse/api-routes-v1alpha1.json",
-      "step": "E11",
-      "files": [
-        "services/api/access.c",
-        "services/api/admin.c",
-        "services/api/analytics.c",
-        "services/api/drops.c",
-        "services/api/exa.c",
-        "services/api/inference.c",
-        "services/api/private.c",
-        "services/api/room.c",
-        "services/api/villa.c"
-      ],
-      "tests": [
-        "services/api/test.sh",
-        "services/api/api.c"
-      ],
-      "note": "Every answer of the API's route files, route by route (docs/protocol/api-routes-v1alpha1.md): the messages are proto/openagents/api/v1alpha1/*.proto (profile api-routes), the fixture holds real answers of each from a run of the API suite, and routes-goldens.coax holds each answer's keys to its message; the suite runs it on every answer of every run (--read-all). error-wire.coax is the one writer of what the C builds: the refusal (ErrorReply and its forms with one more member) and the small one- and two-member answers. The files listed build no body of their own in C: a refusal goes through api_error, and everything else is SQL's, held by the suite. The fixture also covers the route files still on the allowlist (auth*, passkeys, lnaddr, makers, player, rooms, chat), whose C still spells some answers (#13250)."
-    },
-    {
-      "id": "api-auth-v1alpha1",
-      "kind": "proto",
-      "owner": "identity",
-      "schema": "proto/openagents/api/v1alpha1/auth.proto",
-      "codec": "services/api/auth-wire.coax",
-      "check": "coax/bin/coax test services/api/auth-wire.coax --library",
-      "step": "E11",
-      "files": [
-        "services/api/auth.c"
-      ],
-      "tests": [
-        "proto/verse/api-routes-v1alpha1.json",
-        "services/api/routes-goldens.coax",
-        "services/api/test.sh"
-      ],
-      "note": "What auth.c writes and reads itself: the login, challenge, phone, pair, limits and account answers in JSON and as lines, the message it hands the mailer, its audit details, and the members it reads from a request body. auth.c calls the codec through auth-wire.generated.c and spells no body: the codec's checks require each body's exact bytes, the fixture holds what a running API answered, routes-goldens.coax holds each answer's keys to its message, and the suite runs it on every answer of every run. A refusal with only its words is error-wire.coax's (api_error). SQL builds the other bodies (#13250)."
-    },
-    {
-      "id": "api-auth-recover-v1alpha1",
-      "kind": "proto",
-      "owner": "identity",
-      "schema": "proto/openagents/api/v1alpha1/auth_recover.proto",
-      "codec": "services/api/auth-recover-wire.coax",
-      "check": "coax/bin/coax test services/api/auth-recover-wire.coax --library",
-      "step": "E11",
-      "files": [
-        "services/api/auth-recover.c"
-      ],
-      "tests": [
-        "proto/verse/api-routes-v1alpha1.json",
-        "services/api/routes-goldens.coax",
-        "services/api/test.sh"
-      ],
-      "note": "What auth-recover.c writes and reads itself: the recovery, step-up, ways and notices answers in JSON and as lines, the notice's mail and audit details, and the two ids it reads. auth-recover.c calls the codec through auth-recover-wire.generated.c and spells no body: the codec's checks require each body's exact bytes, the fixture holds what a running API answered, routes-goldens.coax holds each answer's keys to its message, and the suite runs it on every answer of every run. A refusal with only its words is error-wire.coax's (api_error). SQL builds the other bodies (#13250)."
-    },
-    {
-      "id": "api-auth-life-v1alpha1",
-      "kind": "proto",
-      "owner": "identity",
-      "schema": "proto/openagents/api/v1alpha1/auth_life.proto",
-      "codec": "services/api/auth-life-wire.coax",
-      "check": "coax/bin/coax test services/api/auth-life-wire.coax --library",
-      "step": "E11",
-      "files": [
-        "services/api/auth-life.c"
-      ],
-      "tests": [
-        "proto/verse/api-routes-v1alpha1.json",
-        "services/api/routes-goldens.coax",
-        "services/api/test.sh"
-      ],
-      "note": "What auth-life.c writes and reads itself: the freeze, deletion, merge and life answers in JSON and as lines, the export's rows, its audit details, and the merge's money flag. auth-life.c calls the codec through auth-life-wire.generated.c and spells no body: the codec's checks require each body's exact bytes, the fixture holds what a running API answered, routes-goldens.coax holds each answer's keys to its message, and the suite runs it on every answer of every run. A refusal with only its words is error-wire.coax's (api_error). SQL builds the other bodies (#13250)."
-    },
-    {
-      "id": "api-auth-device-v1alpha1",
-      "kind": "proto",
-      "owner": "identity",
-      "schema": "proto/openagents/api/v1alpha1/auth_device.proto",
-      "codec": "services/api/auth-device-wire.coax",
-      "check": "coax/bin/coax test services/api/auth-device-wire.coax --library",
-      "step": "E11",
-      "files": [
-        "services/api/auth-device.c"
-      ],
-      "tests": [
-        "proto/verse/api-routes-v1alpha1.json",
-        "services/api/routes-goldens.coax",
-        "services/api/test.sh"
-      ],
-      "note": "What auth-device.c writes itself: the device list, the push answers and the proof refusal in JSON and as lines, and its audit details. auth-device.c calls the codec through auth-device-wire.generated.c and spells no body: the codec's checks require each body's exact bytes, the fixture holds what a running API answered, routes-goldens.coax holds each answer's keys to its message, and the suite runs it on every answer of every run. A refusal with only its words is error-wire.coax's (api_error). SQL builds the other bodies (#13250)."
-    },
-    {
-      "id": "api-passkeys-v1alpha1",
-      "kind": "proto",
-      "owner": "services",
-      "schema": "proto/openagents/api/v1alpha1/passkeys.proto",
-      "codec": "services/api/passkeys-wire.coax",
-      "check": "coax/bin/coax test services/api/passkeys-wire.coax --library",
-      "step": "E11",
-      "files": [
-        "services/api/passkeys.c"
-      ],
-      "tests": [
-        "proto/verse/api-routes-v1alpha1.json",
-        "services/api/routes-goldens.coax",
-        "services/api/test.sh"
-      ],
-      "note": "What passkeys.c writes itself: the WebAuthn options, the added, stepped and list answers in JSON and as lines, and its audit details. passkeys.c calls the codec through passkeys-wire.generated.c and spells no body: the codec's checks require each body's exact bytes, the fixture holds what a running API answered, routes-goldens.coax holds each answer's keys to its message, and the suite runs it on every answer of every run. A refusal with only its words is error-wire.coax's (api_error). SQL builds the other bodies (#13250)."
-    },
-    {
-      "id": "api-chat-v1alpha1",
-      "kind": "proto",
-      "owner": "services",
-      "schema": "proto/openagents/api/v1alpha1/chat.proto",
-      "codec": "services/api/chat-wire.coax",
-      "check": "coax/bin/coax test services/api/chat-wire.coax --library",
-      "step": "C9",
-      "files": [
-        "services/api/chat.c"
-      ],
-      "tests": [
-        "proto/verse/api-routes-v1alpha1.json",
-        "services/api/routes-goldens.coax",
-        "services/api/test.sh"
-      ],
-      "note": "What chat.c writes and reads itself: the caller it hands SQL, the bodies it sends the /chat runner, the key it saves, and the members it reads from the runner's replies. chat.c calls the codec through chat-wire.generated.c and spells no body: the codec's checks require each body's exact bytes, the fixture holds what a running API answered, routes-goldens.coax holds each answer's keys to its message, and the suite runs it on every answer of every run. A refusal with only its words is error-wire.coax's (api_error). SQL builds the other bodies (#13250)."
-    },
-    {
-      "id": "api-player-v1alpha1",
-      "kind": "proto",
-      "owner": "services",
-      "schema": "proto/openagents/api/v1alpha1/player.proto",
-      "codec": "services/api/player-wire.coax",
-      "check": "coax/bin/coax test services/api/player-wire.coax --library",
-      "step": "E11",
-      "files": [
-        "services/api/player.c"
-      ],
-      "tests": [
-        "proto/verse/api-routes-v1alpha1.json",
-        "services/api/routes-goldens.coax",
-        "services/api/test.sh"
-      ],
-      "note": "What player.c writes itself: the ticket answer, the maintenance and every-room-is-full refusals, the invite, state, vitals, kick and moderation answers, and the caller it hands SQL. The receipts are room-report.coax's and the items answer is everglade.item-op.v1's. player.c calls the codec through player-wire.generated.c and spells no body: the codec's checks require each body's exact bytes, the fixture holds what a running API answered, routes-goldens.coax holds each answer's keys to its message, and the suite runs it on every answer of every run. A refusal with only its words is error-wire.coax's (api_error). SQL builds the other bodies (#13250)."
-    },
-    {
-      "id": "api-lnaddr-v1alpha1",
-      "kind": "proto",
-      "owner": "services",
-      "schema": "proto/openagents/api/v1alpha1/lnaddr.proto",
-      "codec": "services/api/lnaddr-wire.coax",
-      "check": "coax/bin/coax test services/api/lnaddr-wire.coax --library",
-      "step": "E11",
-      "files": [
-        "services/api/lnaddr.c"
-      ],
-      "tests": [
-        "proto/verse/api-routes-v1alpha1.json",
-        "services/api/routes-goldens.coax",
-        "services/api/test.sh"
-      ],
-      "note": "What lnaddr.c writes itself: the holder's card, availability, proof and profile answers in JSON and as lines, the relay filter, and its audit details. The LNURL bodies are coax/lib/lnaddr's (the lnurl row). lnaddr.c calls the codec through lnaddr-wire.generated.c and spells no body: the codec's checks require each body's exact bytes, the fixture holds what a running API answered, routes-goldens.coax holds each answer's keys to its message, and the suite runs it on every answer of every run. A refusal with only its words is error-wire.coax's (api_error). SQL builds the other bodies (#13250)."
-    },
-    {
-      "id": "api-makers-v1alpha1",
-      "kind": "proto",
-      "owner": "services",
-      "schema": "proto/openagents/api/v1alpha1/makers.proto",
-      "codec": "services/api/makers-wire.coax",
-      "check": "coax/bin/coax test services/api/makers-wire.coax --library",
-      "step": "E11",
-      "files": [
-        "services/api/makers.c"
-      ],
-      "tests": [
-        "proto/verse/api-routes-v1alpha1.json",
-        "services/api/routes-goldens.coax",
-        "services/api/test.sh"
-      ],
-      "note": "What makers.c writes itself: the claim link, running, and the bodies it sends the wallet service (invoice, quote, send). makers.c calls the codec through makers-wire.generated.c and spells no body: the codec's checks require each body's exact bytes, the fixture holds what a running API answered, routes-goldens.coax holds each answer's keys to its message, and the suite runs it on every answer of every run. A refusal with only its words is error-wire.coax's (api_error). SQL builds the other bodies (#13250)."
     },
     {
       "id": "coder-cli-json-v1",
@@ -1484,9 +649,6 @@
       "codec": "coax/lib/systemone/request.coax",
       "check": "coax/web/tool.sh coax/lib/systemone/json-profile.coax proto/psionic/systemone-json-v1.json",
       "step": "C13",
-      "files": [
-        "services/api/mesh.c"
-      ],
       "note": "The System One JSON contract: the request (one writer, request.coax), the answer (one reader, answers.coax) and the API door's refusal {error:{code}} (one writer, refusal.coax, which mesh.c calls through services/api/mesh-wire.coax). The profile holds the contract's documented example and its answer, the five request files Psionic's guard checks send, an answer psionic-serve printed and every refusal /api/v1/systemone answers; json-profile.coax writes each request again through the writer for the same bytes, holds each answer to its request with so_check, and writes and reads each refusal. mesh.c passes a 200's bytes as the fleet sent them, once mesh-policy.coax has held them to the request (#13250)."
     },
     {
@@ -1607,10 +769,6 @@
       "tests": [
         "proto/coder/session-log-v1.json"
       ],
-      "sql": [
-        "services/api/migrations/0139_chat_folders_tabs.sql",
-        "services/api/migrations/0162_chat_record_log.sql"
-      ],
       "note": "The session log (docs/protocol/session-log-v1.md). Package openagents.session.log.v1alpha1; the id on disk stays. log.coax writes every line (C1) and is its one reader (sl_next, sl_read; C2). chat.record builds the same log in SQL for GET /api/chat/record; services/api/test_zchat.py reads every line it returns through log.coax (log-profile.coax --read) and requires each to be written back byte for byte."
     },
     {
@@ -1706,9 +864,7 @@
       "check": "coax/web/tool.sh coax-libs/agent/router/wire-goldens.coax proto/coder/router-v1alpha1.json",
       "step": "new",
       "files": [
-        "proto/coder/router-v1alpha1.json",
-        "services/api/router.c",
-        "services/api/router-wire.coax"
+        "proto/coder/router-v1alpha1.json"
       ],
       "tests": [
         "proto/coder/router-v1alpha1.json",
@@ -1726,8 +882,6 @@
       "step": "new",
       "files": [
         "proto/coder/router-v1alpha1.json",
-        "services/api/router.c",
-        "services/api/router-wire.coax",
         "apps/daemon/host-tasks.coax"
       ],
       "tests": [
@@ -1748,9 +902,6 @@
       "files": [
         "proto/coder/router-v1alpha1.json",
         "apps/daemon/host-station.coax",
-        "services/api/environment.c",
-        "services/api/environment-wire.coax",
-        "services/api/environment-broker-fixture.coax",
         "apps/daemon/host-tasks.coax"
       ],
       "tests": [
@@ -1858,54 +1009,6 @@
       "check": "coax/bin/coax test coax-libs/agent/ledger.coax",
       "step": "C6",
       "note": "The tier rubric: tier.coax sends its five fields to the model as the answer schema (TIER_PROPERTIES); the decision carries them as scores. A check in ledger.coax holds the two to the Rubric message."
-    },
-    {
-      "id": "openagents.agent.managed.v1alpha1",
-      "kind": "proto",
-      "owner": "coder",
-      "schema": "proto/openagents/agent/managed/v1alpha1/session.proto",
-      "codec": "services/agent/runner-wire.coax",
-      "check": "coax/web/tool.sh services/agent/runner-wire-goldens.coax proto/coder/agent-managed-v1alpha1.json",
-      "step": "C5",
-      "files": [
-        "proto/coder/agent-managed-v1alpha1.json",
-        "services/agent/engine-line.coax",
-        "services/agent/turn.coax",
-        "services/agent/chat.coax",
-        "services/agent/runner.c",
-        "services/agent/chat-runner.c"
-      ],
-      "tests": [
-        "proto/coder/agent-managed-v1alpha1.json",
-        "services/agent/runner-wire-goldens.coax",
-        "services/api/test_zchat.py",
-        "services/api/test_private_runner.py"
-      ],
-      "sql": [
-        "services/api/migrations/0013_project_agent.sql",
-        "services/api/migrations/0021_chat.sql"
-      ],
-      "note": "The hosted runner's wire (profile agent-managed): the engine's lines (turn, event, call, reply, stop, done), the event batches and end bodies to the API, and next's answer. One writer, runner-wire.coax: turn.coax and chat.coax load it (engine-line.coax); runner.c and chat-runner.c call it through runner-wire.c, compiled beside them. A hand codec, as the turn and done lines and the end bodies carry doubles; EventLine, StopLine and EventBatch also go through the JSON mapper in the check. test_zchat.py posts the goldens' batches and /chat end bodies to the API and reads back the goldens' chat.events rows."
-    },
-    {
-      "id": "oa-chat-credential.v1",
-      "kind": "proto",
-      "owner": "coder",
-      "schema": "proto/openagents/agent/managed/v1alpha1/session.proto#SealedCredential",
-      "codec": "services/agent/runner-wire.coax",
-      "check": "coax/web/tool.sh services/agent/runner-wire-goldens.coax proto/coder/agent-managed-v1alpha1.json",
-      "step": "C5",
-      "files": [
-        "proto/coder/agent-managed-v1alpha1.json",
-        "services/agent/chat-runner.c",
-        "services/agent/runner_seal_check.c"
-      ],
-      "tests": [
-        "proto/coder/agent-managed-v1alpha1.json",
-        "services/agent/runner-wire-goldens.coax",
-        "services/api/test_zchat.py"
-      ],
-      "note": "The sealed credential: AES-256-GCM, base64 of nonce, ciphertext and tag, with the associated data oa-chat-credential.v1|OWNER|KIND (rw_aad). The golden seals a fixed TEST key, nonce, owner and kind to fixed bytes, checked with coax/lib/crypto/aes_gcm.coax and with the runner's OpenSSL seal (runner_seal_check.c, from test_zchat.py)."
     },
     {
       "id": "openagents.coder.agents.v1",
@@ -2141,14 +1244,12 @@
       "check": "coax/web/tool.sh coax/lib/gateway/gateway-external-profile.coax proto/external/provider-request-bodies.json",
       "step": "C13",
       "files": [
-        "services/api/account-chat-turns.c",
         "apps/cli/chat.coax"
       ],
       "tests": [
         "proto/external/provider-request-bodies.json",
         "coax/lib/gateway/gateway-external-profile.coax",
-        "coax/lib/gateway/fixtures/README.md",
-        "services/api/tests/durable_chat_checks.coax"
+        "coax/lib/gateway/fixtures/README.md"
       ],
       "note": "The model providers' request and reply bodies. Anticorruption layer: coax/lib/gateway/ is the only folder that parses these formats, and its output is our own record types (GwRequest, GwResponse, GwEvent). The durable turn input read returns the already-admitted request bytes without rewriting or reparsing them."
     },
@@ -2338,16 +1439,6 @@
       "note": "Outside the two areas the compliance plan audited (Coder, Everglade). Registered so a new file that carries it fails; not reviewed for compliance."
     },
     {
-      "id": "coaxial.presentation.v1",
-      "kind": "local",
-      "owner": "services",
-      "schema": "",
-      "codec": "services/unlock/lib.ts",
-      "check": "",
-      "step": "unaudited",
-      "note": "Outside the two areas the compliance plan audited (Coder, Everglade). Registered so a new file that carries it fails; not reviewed for compliance."
-    },
-    {
       "id": "openagents.agent.definition.v1",
       "kind": "local",
       "owner": "nostr",
@@ -2405,7 +1496,7 @@
       "kind": "local",
       "owner": "projects",
       "schema": "",
-      "codec": "services/project/project-publish.coax",
+      "codec": "coax-libs/project/project-publish.coax",
       "check": "",
       "step": "unaudited",
       "note": "Outside the two areas the compliance plan audited (Coder, Everglade). Registered so a new file that carries it fails; not reviewed for compliance."
@@ -2415,7 +1506,7 @@
       "kind": "local",
       "owner": "projects",
       "schema": "",
-      "codec": "services/project/project-publish.coax",
+      "codec": "coax-libs/project/project-publish.coax",
       "check": "",
       "step": "unaudited",
       "note": "Outside the two areas the compliance plan audited (Coder, Everglade). Registered so a new file that carries it fails; not reviewed for compliance."
@@ -2513,7 +1604,6 @@
       "check": "coax/bin/coax test coax/lib/nostr/vault-wallet.coax",
       "step": "unaudited",
       "files": [
-        "services/api/wallet.c",
         "coax-libs/pay/wallet-vault-store.coax"
       ],
       "tests": [
@@ -2540,47 +1630,6 @@
         "nostr/examples/attested-vault.coax"
       ],
       "note": "NIP-VAULT key slots (openagents.vault-slot.v1) and objects (openagents.vault-object.v1): vault.coax reads, vault-seal.coax writes. A family: every id that starts this way."
-    },
-    {
-      "id": "jobs-v1alpha1",
-      "kind": "proto",
-      "owner": "services",
-      "schema": "proto/openagents/ops/jobs/v1alpha1/jobs.proto#JobRun",
-      "codec": "services/api/jobs-wire.coax",
-      "check": "coax/web/tool.sh services/api/ops-wire-goldens.coax proto/verse/ops-routes-v1alpha1.json",
-      "step": "E11",
-      "files": [
-        "services/api/jobs.c",
-        "proto/verse/ops-routes-v1alpha1.json"
-      ],
-      "tests": [
-        "proto/verse/ops-routes-v1alpha1.json",
-        "services/api/ops-wire-goldens.coax",
-        "services/api/test_jobs.py"
-      ],
-      "note": "Scheduled jobs (#13250, E11; profile api-routes): what POST /api/jobs/<job> answers (JobRun) and the heartbeat and auth-sweep jobs own results (Heartbeat, AuthSweep); the service watch result is service-health-v1alpha1s WatchResult. jobs.c calls the codec through jobs-wire.generated.c and builds no body; a refusal is the APIs ErrorReply. The fixture holds what a running API answered; test_jobs.py hands every body of a run to the golden check (--read-all). No run answered an auth-sweep result (the job fails on the suites database), so that one is held by the codecs own checks."
-    },
-    {
-      "id": "email-v1alpha1",
-      "kind": "proto",
-      "owner": "services",
-      "schema": "proto/openagents/ops/email/v1alpha1/email.proto#SendReply",
-      "codec": "services/api/email-wire.coax",
-      "check": "coax/web/tool.sh services/api/ops-wire-goldens.coax proto/verse/ops-routes-v1alpha1.json",
-      "step": "E11",
-      "files": [
-        "services/api/email.c"
-      ],
-      "tests": [
-        "proto/verse/ops-routes-v1alpha1.json",
-        "services/api/ops-wire-goldens.coax",
-        "services/api/test_jobs.py",
-        "services/api/test_email.py"
-      ],
-      "sql": [
-        "services/api/migrations/0085_email.sql"
-      ],
-      "note": "Email through the API (#13250, E11; profile api-routes): what POST /api/admin/email answers (SendReply) and reads (SendRequest, read in SQL by email.begin, which also builds the mail services own body). email.c calls the codec through email-wire.generated.c and builds no body; a refusal is the APIs ErrorReply, its words with any quote or backslash dropped as before. The fixture holds what a running API answered and the requests the suite sends; test_jobs.py hands every body of a run to the golden check (--read-all)."
     },
     {
       "id": "host-environment-app-rpc-v1alpha1",
@@ -2611,9 +1660,7 @@
         "coax-libs/agent/environment/preparation-store.coax",
         "coax-libs/agent/environment/task-store.coax",
         "coax-libs/agent/environment/task-wire.coax",
-        "apps/daemon/host-tasks.coax",
-        "services/api/account-chat-tasks.c",
-        "services/api/account-chat-task-route.coax"
+        "apps/daemon/host-tasks.coax"
       ],
       "tests": [
         "coax-libs/agent/environment/execution-checks.coax",
@@ -2621,8 +1668,7 @@
         "proto/coder/environment-execution-v1alpha1.json",
         "apps/daemon/tests/host_smoke.coax",
         "coax-libs/agent/environment/preparation-store-oracle.coax",
-        "apps/daemon/tests/task-host-smoke.coax",
-        "services/api/tests/native_chat_checks.coax"
+        "apps/daemon/tests/task-host-smoke.coax"
       ],
       "note": "Immutable routed engine/account/model/context binding retained by the resident task owner before Start and by the owned mobile task client; current account/HOST grant independently authorizes each effect."
     },
@@ -2640,13 +1686,7 @@
         "coax-libs/agent/environment/task-store.coax",
         "coax-libs/agent/environment/task-input.coax",
         "apps/daemon/host-tasks.coax",
-        "services/api/account-chat-turns.c",
-        "services/api/account-chat-task-policy.coax",
-        "apps/cli/chat.coax",
-        "services/api/account-chat-tasks.c"
-      ],
-      "sql": [
-        "services/api/migrations/0207_chat_native_tasks.sql"
+        "apps/cli/chat.coax"
       ],
       "tests": [
         "coax-libs/agent/environment/execution-checks.coax",
@@ -2654,9 +1694,7 @@
         "proto/coder/environment-execution-v1alpha1.json",
         "apps/daemon/tests/host_smoke.coax",
         "coax-libs/agent/environment/preparation-store-oracle.coax",
-        "apps/daemon/tests/task-host-smoke.coax",
-        "services/api/tests/durable_chat_checks.coax",
-        "services/api/tests/native_chat_checks.coax"
+        "apps/daemon/tests/task-host-smoke.coax"
       ],
       "note": "Complete private-text context/history; resident validates actual canonical bytes and SHA256 before reporting upload complete. Preparation grants no execution."
     },
@@ -2670,9 +1708,7 @@
       "step": "new",
       "files": [
         "apps/daemon/host-execution.coax",
-        "coax-libs/agent/environment/preparation-store.coax",
-        "services/api/account-chat-tasks.c",
-        "services/api/account-chat-task-worker-policy.coax"
+        "coax-libs/agent/environment/preparation-store.coax"
       ],
       "tests": [
         "coax-libs/agent/environment/execution-checks.coax",
@@ -2680,8 +1716,7 @@
         "proto/coder/environment-execution-v1alpha1.json",
         "apps/daemon/tests/host_smoke.coax",
         "coax-libs/agent/environment/preparation-store-oracle.coax",
-        "coax-libs/agent/environment/preparation-profile.coax",
-        "services/api/tests/native_chat_checks.coax"
+        "coax-libs/agent/environment/preparation-profile.coax"
       ],
       "note": "4096-byte complete UTF8 chunks above frozen HOST carriage. Grant-scoped durable receipts and restart-safe progress; no process start."
     },
@@ -2710,27 +1745,15 @@
         "apps/daemon/host-tasks.coax",
         "apps/daemon/host-execution.coax",
         "coax-libs/agent/environment/task-store.coax",
-        "services/api/environment.c",
-        "services/api/environment-wire.coax",
-        "services/api/environment-broker-fixture.coax",
-        "apps/cli/tasks.coax",
-        "services/api/account-chat-tasks.c",
-        "services/api/account-chat-task-worker-policy.coax"
+        "apps/cli/tasks.coax"
       ],
       "tests": [
         "coax-libs/agent/environment/task-store-oracle.coax",
         "apps/daemon/tests/task-host-smoke.coax",
         "proto/coder/environment-task-v1alpha1.json",
-        "services/api/tests/task_checks.coax",
-        "services/api/tests/environment_proxy.c",
-        "services/api/tests/native_chat_checks.coax",
         "coax-libs/agent/environment/transcript-recovery-policy.coax"
       ],
-      "note": "Signed HOST Start/Read/Stop/Respond and private durable command intents. The nested route uses the existing router codec before admission.",
-      "sql": [
-        "services/api/migrations/0207_chat_native_tasks.sql",
-        "services/api/migrations/0209_chat_native_recovery.sql"
-      ]
+      "note": "Signed HOST Start/Read/Stop/Respond and private durable command intents. The nested route uses the existing router codec before admission."
     },
     {
       "id": "openagents.environment.execution.task-status.v1alpha1",
@@ -2744,26 +1767,15 @@
         "apps/daemon/host-tasks.coax",
         "apps/daemon/host-execution.coax",
         "coax-libs/agent/environment/task-store.coax",
-        "services/api/environment.c",
-        "services/api/environment-wire.coax",
-        "services/api/environment-broker-fixture.coax",
         "apps/cli/tasks.coax",
-        "services/api/account-chat-tasks.c",
-        "services/api/account-chat-task-worker-policy.coax",
         "coax-libs/agent/environment/task-client-policy.coax"
       ],
       "tests": [
         "coax-libs/agent/environment/task-store-oracle.coax",
         "apps/daemon/tests/task-host-smoke.coax",
-        "proto/coder/environment-task-v1alpha1.json",
-        "services/api/tests/task_checks.coax",
-        "services/api/tests/environment_proxy.c",
-        "services/api/tests/native_chat_checks.coax"
+        "proto/coder/environment-task-v1alpha1.json"
       ],
-      "note": "Resident-owned lifecycle/permission/native-session view, also the private status file. Stop intent and confirmed outcome remain distinct.",
-      "sql": [
-        "services/api/migrations/0207_chat_native_tasks.sql"
-      ]
+      "note": "Resident-owned lifecycle/permission/native-session view, also the private status file. Stop intent and confirmed outcome remain distinct."
     },
     {
       "id": "openagents.environment.execution.transcript-request.v1alpha1",
@@ -2776,27 +1788,19 @@
       "files": [
         "apps/daemon/host-transcript.coax",
         "apps/daemon/host-execution.coax",
-        "services/api/environment.c",
         "apps/cli/tasks.coax",
         "coax-libs/agent/environment/transcript-client.coax",
         "apps/cli/task-transcript.coax",
-        "coax-libs/agent/environment/chat-capture.coax",
-        "services/api/account-chat-tasks.c"
+        "coax-libs/agent/environment/chat-capture.coax"
       ],
       "tests": [
         "proto/coder/environment-transcript-v1alpha1.json",
         "coax-libs/agent/environment/transcript-profile.coax",
         "coax-libs/agent/environment/transcript-store-oracle.coax",
         "apps/daemon/tests/task-host-smoke.coax",
-        "services/api/tests/task_checks.coax",
-        "services/api/tests/environment_proxy.c",
-        "services/api/tests/native_chat_checks.coax",
         "coax-libs/agent/environment/transcript-recovery-policy.coax"
       ],
-      "note": "Read-only pinned stream/capture identity and continuation digest, separate from immutable TaskRequest.",
-      "sql": [
-        "services/api/migrations/0209_chat_native_recovery.sql"
-      ]
+      "note": "Read-only pinned stream/capture identity and continuation digest, separate from immutable TaskRequest."
     },
     {
       "id": "openagents.environment.execution.transcript-capture.v1alpha1",
@@ -2811,17 +1815,13 @@
         "apps/daemon/host-transcript.coax",
         "coax-libs/agent/environment/transcript-client.coax",
         "apps/cli/task-transcript.coax",
-        "coax-libs/agent/environment/chat-capture.coax",
-        "services/api/account-chat-tasks.c"
+        "coax-libs/agent/environment/chat-capture.coax"
       ],
       "tests": [
         "proto/coder/environment-transcript-v1alpha1.json",
         "coax-libs/agent/environment/transcript-profile.coax",
         "coax-libs/agent/environment/transcript-store-oracle.coax",
-        "apps/daemon/tests/task-host-smoke.coax",
-        "services/api/tests/task_checks.coax",
-        "services/api/tests/environment_proxy.c",
-        "services/api/tests/native_chat_checks.coax"
+        "apps/daemon/tests/task-host-smoke.coax"
       ],
       "note": "Private reader lease metadata and immutable current task/content observation; no execution authority."
     },
@@ -2836,27 +1836,19 @@
       "files": [
         "apps/daemon/host-transcript.coax",
         "apps/daemon/host-execution.coax",
-        "services/api/environment.c",
         "apps/cli/tasks.coax",
         "coax-libs/agent/environment/transcript-client.coax",
         "apps/cli/task-transcript.coax",
-        "coax-libs/agent/environment/chat-capture.coax",
-        "services/api/account-chat-tasks.c"
+        "coax-libs/agent/environment/chat-capture.coax"
       ],
       "tests": [
         "proto/coder/environment-transcript-v1alpha1.json",
         "coax-libs/agent/environment/transcript-profile.coax",
         "coax-libs/agent/environment/transcript-store-oracle.coax",
         "apps/daemon/tests/task-host-smoke.coax",
-        "services/api/tests/task_checks.coax",
-        "services/api/tests/environment_proxy.c",
-        "services/api/tests/native_chat_checks.coax",
         "coax-libs/agent/environment/transcript-recovery-policy.coax"
       ],
-      "note": "UTF8 byte pages from the sole inert session-log codec. Complete means all capture bytes, never task completion.",
-      "sql": [
-        "services/api/migrations/0209_chat_native_recovery.sql"
-      ]
+      "note": "UTF8 byte pages from the sole inert session-log codec. Complete means all capture bytes, never task completion."
     },
     {
       "id": "environment-transcript-v1alpha1-goldens",
@@ -2882,17 +1874,11 @@
       "files": [
         "apps/daemon/host-offers.coax",
         "apps/daemon/host-execution.coax",
-        "services/api/environment.c",
-        "apps/cli/task-models.coax",
-        "services/api/account-chat-tasks.c",
-        "services/api/account-chat-task-route.coax"
+        "apps/cli/task-models.coax"
       ],
       "tests": [
         "coax-libs/agent/environment/offer-profile.coax",
-        "apps/daemon/tests/task-host-smoke.coax",
-        "services/api/tests/task_checks.coax",
-        "services/api/tests/environment_proxy.c",
-        "services/api/tests/native_chat_checks.coax"
+        "apps/daemon/tests/task-host-smoke.coax"
       ],
       "note": "Read-only native SDK catalog attempt under the current enrolled grant. Probe identity never names or starts a task."
     },
@@ -2907,17 +1893,11 @@
       "files": [
         "apps/daemon/host-offers.coax",
         "apps/daemon/host-execution.coax",
-        "services/api/environment.c",
-        "apps/cli/task-models.coax",
-        "services/api/account-chat-tasks.c",
-        "services/api/account-chat-task-route.coax"
+        "apps/cli/task-models.coax"
       ],
       "tests": [
         "coax-libs/agent/environment/offer-profile.coax",
-        "apps/daemon/tests/task-host-smoke.coax",
-        "services/api/tests/task_checks.coax",
-        "services/api/tests/environment_proxy.c",
-        "services/api/tests/native_chat_checks.coax"
+        "apps/daemon/tests/task-host-smoke.coax"
       ],
       "note": "Authenticated native SDK models and exact supported efforts; warming and failure publish no static catalog. OfferedModel is its sole nested model shape."
     },
@@ -3025,9 +2005,7 @@
       "check": "coax/web/tool.sh coax-libs/agent/environment/profile.coax proto/coder/environment-runtime-v1alpha1.json",
       "step": "new",
       "files": [
-        "apps/daemon/host-environment.coax",
-        "services/api/environment.c",
-        "services/api/environment-wire.coax"
+        "apps/daemon/host-environment.coax"
       ]
     },
     {
@@ -3053,9 +2031,7 @@
       "step": "new",
       "files": [
         "apps/daemon/host-environment.coax",
-        "coax-libs/agent/environment/host-wire.coax",
-        "services/api/environment.c",
-        "services/api/environment-wire.coax"
+        "coax-libs/agent/environment/host-wire.coax"
       ],
       "note": "Explicit shared-user bootstrap profile. Not ENV readiness or full SESS admission. Current grant and configured workspace remain mandatory."
     },
@@ -3069,9 +2045,7 @@
       "step": "new",
       "files": [
         "apps/daemon/host-environment.coax",
-        "coax-libs/agent/environment/host-wire.coax",
-        "services/api/environment.c",
-        "services/api/environment-wire.coax"
+        "coax-libs/agent/environment/host-wire.coax"
       ],
       "note": "Explicit shared-user bootstrap profile. Not ENV readiness or full SESS admission. Current grant and configured workspace remain mandatory."
     },
@@ -3084,8 +2058,6 @@
       "check": "coax/bin/coax test coax-libs/agent/environment/wire.coax",
       "step": "new",
       "files": [
-        "services/api/environment.c",
-        "services/api/environment-wire.coax",
         "apps/daemon/host-environment.coax"
       ]
     },
@@ -3094,13 +2066,9 @@
       "kind": "profile",
       "owner": "chat",
       "schema": "proto/world/account-turn-v1.json",
-      "codec": "services/api/account-chat-wire.coax",
-      "check": "coax/bin/coax test services/api/account-chat-wire.coax --library",
+      "codec": "coax-libs/cloud/account-chat-wire.coax",
+      "check": "coax/bin/coax test coax-libs/cloud/account-chat-wire.coax --library",
       "step": "new",
-      "files": [
-        "services/api/account-chat.c"
-      ],
-      "tests": [],
       "note": "Versioned person-account world planner; reuses world.turn/world.plan and existing metering without an admin grant."
     },
     {
@@ -3108,13 +2076,9 @@
       "kind": "profile",
       "owner": "chat",
       "schema": "proto/world/player-bind-v1.json",
-      "codec": "services/api/account-chat-player-bind.coax",
-      "check": "coax/bin/coax test services/api/account-chat-player-bind.coax --library",
+      "codec": "coax-libs/cloud/account-chat-player-bind.coax",
+      "check": "coax/bin/coax test coax-libs/cloud/account-chat-player-bind.coax --library",
       "step": "new",
-      "files": [
-        "services/api/account-chat.c"
-      ],
-      "tests": [],
       "note": "Explicit guest attachment to a verified session game account; no account identifier accepted from the body."
     },
     {
@@ -3127,8 +2091,7 @@
       "step": "new",
       "files": [
         "coax-libs/agent/environment/local-request.coax",
-        "apps/daemon/host-providers.coax",
-        "services/api/environment.c"
+        "apps/daemon/host-providers.coax"
       ],
       "note": "Separate provider-account profile; no Runtime v1alpha1 or HOST identity changes. Provider tokens stay on the computer."
     },
@@ -3142,11 +2105,9 @@
       "step": "new",
       "files": [
         "coax-libs/agent/environment/local-request.coax",
-        "apps/daemon/host-providers.coax",
-        "services/api/environment.c"
+        "apps/daemon/host-providers.coax"
       ],
-      "note": "Separate provider-account profile; no Runtime v1alpha1 or HOST identity changes. Provider tokens stay on the computer.",
-      "tests": []
+      "note": "Separate provider-account profile; no Runtime v1alpha1 or HOST identity changes. Provider tokens stay on the computer."
     },
     {
       "id": "openagents.environment.accounts.store.v1",
@@ -3157,8 +2118,7 @@
       "check": "coax/bin/coax test coax-libs/agent/accounts/wire.coax",
       "step": "new",
       "files": [
-        "apps/daemon/host-providers.coax",
-        "services/api/environment.c"
+        "apps/daemon/host-providers.coax"
       ],
       "note": "Separate provider-account profile; no Runtime v1alpha1 or HOST identity changes. Provider tokens stay on the computer."
     },
@@ -3171,8 +2131,7 @@
       "check": "coax/bin/coax test coax-libs/agent/accounts/wire.coax",
       "step": "new",
       "files": [
-        "apps/daemon/host-providers.coax",
-        "services/api/environment.c"
+        "apps/daemon/host-providers.coax"
       ],
       "note": "Separate provider-account profile; no Runtime v1alpha1 or HOST identity changes. Provider tokens stay on the computer."
     },
@@ -3211,58 +2170,6 @@
       "check": "coax/bin/coax test coax-libs/agent/accounts/claude.coax",
       "step": "new",
       "note": "Official CLI auth status JSON, local OAuth credential extraction and allowlisted printed authorize URL only. No raw credential leaves the computer."
-    },
-    {
-      "id": "openagents.account.identity.v1",
-      "kind": "proto",
-      "owner": "identity",
-      "schema": "proto/openagents/account/identity/v1/identity.proto",
-      "codec": "services/api/auth-identity-wire.coax",
-      "check": "coax/bin/coax test services/api/auth-identity-wire.coax --library",
-      "step": "new",
-      "files": [
-        "services/api/auth-identity.c",
-        "services/api/migrations/0201_account_identity_keys.sql"
-      ],
-      "tests": [
-        "apps/ios/Tests/IdentityTests.swift",
-        "proto/verse/account-identity-v1.json",
-        "services/api/tests/auth_checks.coax"
-      ],
-      "note": "Identity: account-managed Nostr identity, separate from authenticators and wallet keys. Public metadata or sealed scalar columns only."
-    },
-    {
-      "id": "openagents.account.identity.store.v1",
-      "kind": "proto",
-      "owner": "identity",
-      "schema": "proto/openagents/account/identity/v1/identity.proto",
-      "codec": "services/api/auth-identity-wire.coax",
-      "check": "coax/bin/coax test services/api/auth-identity-wire.coax --library",
-      "step": "new",
-      "files": [
-        "services/api/auth-identity.c",
-        "services/api/migrations/0201_account_identity_keys.sql"
-      ],
-      "tests": [
-        "proto/verse/account-identity-v1.json",
-        "services/api/tests/auth_checks.coax"
-      ],
-      "note": "StoredKey: account-managed Nostr identity, separate from authenticators and wallet keys. Public metadata or sealed scalar columns only."
-    },
-    {
-      "id": "account-identity-v1-json",
-      "kind": "profile",
-      "owner": "identity",
-      "schema": "proto/verse/account-identity-v1.json",
-      "codec": "services/api/auth-identity-wire.coax",
-      "check": "coax/web/tool.sh services/api/auth-identity-profile.coax",
-      "step": "new",
-      "files": [
-        "services/api/auth-identity.c"
-      ],
-      "tests": [
-        "services/api/tests/auth_checks.coax"
-      ]
     },
     {
       "id": "openagents.agent.spec.v1",
@@ -3788,9 +2695,6 @@
       "codec": "coax-libs/workos/adapters/c_unit.coax",
       "check": "coax/bin/coax test coax-libs/workos/adapters/c_unit.coax --library",
       "step": "14100",
-      "files": [
-        "services/api/workos.c"
-      ],
       "tests": [
         "coax-libs/workos/adapters/c_unit.coax",
         "coax-libs/workos/flow.coax",
@@ -3830,16 +2734,11 @@
       "kind": "profile",
       "owner": "chat",
       "schema": "proto/coder/account-chat-cloud-v2.json",
-      "codec": "services/api/account-chat-cloud-wire.coax",
-      "check": "coax/bin/coax test services/api/account-chat-cloud-wire.coax --library",
+      "codec": "coax-libs/cloud/account-chat-cloud-wire.coax",
+      "check": "coax/bin/coax test coax-libs/cloud/account-chat-cloud-wire.coax --library",
       "step": "new",
-      "files": [
-        "services/api/account-chat-turns.c",
-        "services/api/stream.c"
-      ],
       "tests": [
-        "services/api/account-chat-cloud-wire.coax",
-        "services/api/tests/cloud_chat_sync_checks.coax"
+        "coax-libs/cloud/account-chat-cloud-wire.coax"
       ],
       "note": "Rich unified cloud chat turn event (thinking, tool calls/results, diffs, attachments, approvals/steers, usage/cost provenance) (#14093)."
     },
@@ -3848,15 +2747,11 @@
       "kind": "profile",
       "owner": "chat",
       "schema": "proto/coder/account-chat-cloud-v2.json",
-      "codec": "services/api/account-chat-cloud-wire.coax",
-      "check": "coax/bin/coax test services/api/account-chat-cloud-wire.coax --library",
+      "codec": "coax-libs/cloud/account-chat-cloud-wire.coax",
+      "check": "coax/bin/coax test coax-libs/cloud/account-chat-cloud-wire.coax --library",
       "step": "new",
-      "files": [
-        "services/api/account-chat-turns.c"
-      ],
       "tests": [
-        "services/api/account-chat-cloud-wire.coax",
-        "services/api/tests/cloud_chat_sync_checks.coax"
+        "coax-libs/cloud/account-chat-cloud-wire.coax"
       ],
       "note": "Idempotent write-through cloud chat sync envelope from Desktop oa-worker, Web, and Mobile (#14093)."
     },
@@ -3865,15 +2760,11 @@
       "kind": "profile",
       "owner": "chat",
       "schema": "proto/coder/account-chat-cloud-v2.json",
-      "codec": "services/api/account-chat-cloud-wire.coax",
-      "check": "coax/bin/coax test services/api/account-chat-cloud-wire.coax --library",
+      "codec": "coax-libs/cloud/account-chat-cloud-wire.coax",
+      "check": "coax/bin/coax test coax-libs/cloud/account-chat-cloud-wire.coax --library",
       "step": "new",
-      "files": [
-        "services/api/account-chat-turns.c"
-      ],
       "tests": [
-        "services/api/account-chat-cloud-wire.coax",
-        "services/api/tests/cloud_chat_sync_checks.coax"
+        "coax-libs/cloud/account-chat-cloud-wire.coax"
       ],
       "note": "Idempotent cloud chat sync acknowledgement with conversation_id, turn_id, revision, last_event_id, and replayed flag (#14093)."
     },
@@ -3882,15 +2773,11 @@
       "kind": "profile",
       "owner": "chat",
       "schema": "proto/coder/account-chat-cloud-v2.json",
-      "codec": "services/api/account-chat-cloud-wire.coax",
-      "check": "coax/bin/coax test services/api/account-chat-cloud-wire.coax --library",
+      "codec": "coax-libs/cloud/account-chat-cloud-wire.coax",
+      "check": "coax/bin/coax test coax-libs/cloud/account-chat-cloud-wire.coax --library",
       "step": "new",
-      "files": [
-        "services/api/account-chat-turns.c"
-      ],
       "tests": [
-        "services/api/account-chat-cloud-wire.coax",
-        "services/api/tests/cloud_chat_sync_checks.coax"
+        "coax-libs/cloud/account-chat-cloud-wire.coax"
       ],
       "note": "Idempotent conversation title/pin/archive metadata update envelope (#14093)."
     },
@@ -3899,17 +2786,11 @@
       "kind": "profile",
       "owner": "chat",
       "schema": "proto/coder/account-chat-cloud-v2.json",
-      "codec": "services/api/account-chat-cloud-wire.coax",
-      "check": "coax/bin/coax test services/api/account-chat-cloud-wire.coax --library",
+      "codec": "coax-libs/cloud/account-chat-cloud-wire.coax",
+      "check": "coax/bin/coax test coax-libs/cloud/account-chat-cloud-wire.coax --library",
       "step": "new",
-      "files": [
-        "services/api/account-chat-turns.c",
-        "services/api/account-chat-library.c",
-        "services/api/stream.c"
-      ],
       "tests": [
-        "services/api/account-chat-cloud-wire.coax",
-        "services/api/tests/cloud_chat_sync_checks.coax"
+        "coax-libs/cloud/account-chat-cloud-wire.coax"
       ],
       "note": "Account-wide live sidebar SSE event payload emitted by GET /api/chat/v2/stream (#14093)."
     },
@@ -3918,15 +2799,11 @@
       "kind": "profile",
       "owner": "chat",
       "schema": "proto/coder/account-chat-cloud-v2.json",
-      "codec": "services/api/account-chat-cloud-wire.coax",
-      "check": "coax/bin/coax test services/api/account-chat-cloud-wire.coax --library",
+      "codec": "coax-libs/cloud/account-chat-cloud-wire.coax",
+      "check": "coax/bin/coax test coax-libs/cloud/account-chat-cloud-wire.coax --library",
       "step": "new",
-      "files": [
-        "services/api/account-chat-turns.c"
-      ],
       "tests": [
-        "services/api/account-chat-cloud-wire.coax",
-        "services/api/tests/cloud_chat_sync_checks.coax"
+        "coax-libs/cloud/account-chat-cloud-wire.coax"
       ],
       "note": "Unified cloud chat sidebar conversation list ordered by pinned and recency (#14093)."
     },
@@ -3935,15 +2812,11 @@
       "kind": "profile",
       "owner": "chat",
       "schema": "proto/coder/account-chat-cloud-v2.json",
-      "codec": "services/api/account-chat-cloud-wire.coax",
-      "check": "coax/bin/coax test services/api/account-chat-cloud-wire.coax --library",
+      "codec": "coax-libs/cloud/account-chat-cloud-wire.coax",
+      "check": "coax/bin/coax test coax-libs/cloud/account-chat-cloud-wire.coax --library",
       "step": "new",
-      "files": [
-        "services/api/account-chat-turns.c"
-      ],
       "tests": [
-        "services/api/account-chat-cloud-wire.coax",
-        "services/api/tests/cloud_chat_sync_checks.coax"
+        "coax-libs/cloud/account-chat-cloud-wire.coax"
       ],
       "note": "Unified cloud chat full conversation snapshot with turns and rich event stream (#14093)."
     },
@@ -3978,17 +2851,11 @@
       "step": "new",
       "files": [
         "coax-libs/agent/environment/enroll-policy.coax",
-        "services/api/environment-wire.coax",
-        "services/api/environment.c",
         "apps/cli/environments.coax"
       ],
       "tests": [
         "coax-libs/agent/environment/enroll-policy.coax",
-        "coax-libs/agent/environment/enroll-wire.coax",
-        "services/api/tests/projects_checks.coax"
-      ],
-      "sql": [
-        "services/api/migrations/0220_cloud_projects_environments.sql"
+        "coax-libs/agent/environment/enroll-wire.coax"
       ],
       "note": "WorkOS-compatible computer enrollment/removal and workspace catalog sync (POST /api/chat/environments/v1, /remove; #14125)."
     },
@@ -4000,13 +2867,8 @@
       "codec": "coax-libs/agent/environment/enroll-wire.coax",
       "check": "coax/bin/coax test coax-libs/agent/environment/enroll-wire.coax --library",
       "step": "new",
-      "files": [
-        "services/api/environment-wire.coax",
-        "services/api/environment.c"
-      ],
       "tests": [
-        "coax-libs/agent/environment/enroll-wire.coax",
-        "services/api/tests/projects_checks.coax"
+        "coax-libs/agent/environment/enroll-wire.coax"
       ],
       "note": "Detailed enrolled computer catalog with OS, online status, and discovered git workspaces (GET /api/chat/environments/v1?detail=1; #14125)."
     },
@@ -4019,17 +2881,11 @@
       "check": "coax/bin/coax test coax-libs/project/bindings-wire.coax --library",
       "step": "new",
       "files": [
-        "coax-libs/project/repo-match.coax",
-        "services/api/projects-wire.coax",
-        "services/api/projects.c"
+        "coax-libs/project/repo-match.coax"
       ],
       "tests": [
         "coax-libs/project/repo-match.coax",
-        "coax-libs/project/bindings-wire.coax",
-        "services/api/tests/projects_checks.coax"
-      ],
-      "sql": [
-        "services/api/migrations/0220_cloud_projects_environments.sql"
+        "coax-libs/project/bindings-wire.coax"
       ],
       "note": "Project-to-repository normalization and explicit + auto-matched computer workspace bindings (GET/POST /api/projects/v1/{id}/bindings; #14125)."
     },
@@ -4043,14 +2899,11 @@
       "step": "new",
       "files": [
         "coax-libs/workos/pipes_policy.coax",
-        "coax-libs/workos/adapters/c_unit.coax",
-        "services/api/integrations.c",
-        "services/api/workos.c"
+        "coax-libs/workos/adapters/c_unit.coax"
       ],
       "tests": [
         "coax-libs/workos/pipes_policy.coax",
-        "coax-libs/workos/pipes_wire.coax",
-        "services/api/tests/github_pipes_e2e_test.sh"
+        "coax-libs/workos/pipes_wire.coax"
       ],
       "note": "WorkOS Pipes GitHub integration status envelope (GET /api/integrations/github/status; #14126)."
     },
@@ -4062,12 +2915,8 @@
       "codec": "coax-libs/workos/pipes_wire.coax",
       "check": "coax/bin/coax test coax-libs/workos/pipes_wire.coax --library",
       "step": "new",
-      "files": [
-        "services/api/integrations.c"
-      ],
       "tests": [
-        "coax-libs/workos/pipes_wire.coax",
-        "services/api/tests/github_pipes_e2e_test.sh"
+        "coax-libs/workos/pipes_wire.coax"
       ],
       "note": "WorkOS Pipes GitHub authorize URL envelope (POST /api/integrations/github/connect; #14126)."
     },
@@ -4079,12 +2928,8 @@
       "codec": "coax-libs/workos/pipes_wire.coax",
       "check": "coax/bin/coax test coax-libs/workos/pipes_wire.coax --library",
       "step": "new",
-      "files": [
-        "services/api/integrations.c"
-      ],
       "tests": [
-        "coax-libs/workos/pipes_wire.coax",
-        "services/api/tests/github_pipes_e2e_test.sh"
+        "coax-libs/workos/pipes_wire.coax"
       ],
       "note": "Sanitized GitHub repositories list fetched using transient WorkOS Pipes token (GET /api/integrations/github/repos; #14126)."
     },
@@ -4096,12 +2941,8 @@
       "codec": "coax-libs/workos/pipes_wire.coax",
       "check": "coax/bin/coax test coax-libs/workos/pipes_wire.coax --library",
       "step": "new",
-      "files": [
-        "services/api/integrations.c"
-      ],
       "tests": [
-        "coax-libs/workos/pipes_wire.coax",
-        "services/api/tests/github_pipes_e2e_test.sh"
+        "coax-libs/workos/pipes_wire.coax"
       ],
       "note": "WorkOS Pipes GitHub disconnect confirmation (POST /api/integrations/github/disconnect; #14126)."
     },
@@ -4114,14 +2955,11 @@
       "check": "coax/bin/coax test coax-libs/cloud/tool-wire.coax --library",
       "step": "new",
       "files": [
-        "coax-libs/cloud/tool-policy.coax",
-        "services/api/cloud-tools-wire.coax",
-        "services/api/cloud-tools.c"
+        "coax-libs/cloud/tool-policy.coax"
       ],
       "tests": [
         "coax-libs/cloud/tool-policy.coax",
-        "coax-libs/cloud/tool-wire.coax",
-        "services/api/cloud-tools-wire.coax"
+        "coax-libs/cloud/tool-wire.coax"
       ],
       "note": "Tier 1 Instant Cloud Tools request envelope (POST /api/tools/cloud/v1; #14127)."
     },
@@ -4133,157 +2971,10 @@
       "codec": "coax-libs/cloud/tool-wire.coax",
       "check": "coax/bin/coax test coax-libs/cloud/tool-wire.coax --library",
       "step": "new",
-      "files": [
-        "services/api/cloud-tools-wire.coax",
-        "services/api/cloud-tools.c"
-      ],
       "tests": [
-        "coax-libs/cloud/tool-wire.coax",
-        "services/api/cloud-tools-wire.coax"
+        "coax-libs/cloud/tool-wire.coax"
       ],
       "note": "Tier 1 Instant Cloud Tools response envelope (POST /api/tools/cloud/v1; #14127)."
-    },
-    {
-      "id": "openagents.cloud.sandbox-meter.res.v1alpha1",
-      "kind": "profile",
-      "owner": "services",
-      "schema": "proto/cloud/compute-placement-v1alpha1.json",
-      "codec": "services/api/cloud-tools-wire.coax",
-      "check": "coax/bin/coax test services/api/cloud-tools-wire.coax --library",
-      "step": "new",
-      "files": [
-        "coax-libs/cloud/compute-pricing-policy.coax",
-        "services/api/cloud-tools-wire.coax",
-        "services/api/cloud-tools.c"
-      ],
-      "tests": [
-        "coax-libs/cloud/compute-pricing-policy.coax",
-        "services/api/cloud-tools-wire.coax"
-      ],
-      "note": "Metered Cloud Sandbox compute settlement response (POST /api/chat/sandbox/meter/v1; #14129)."
-    },
-    {
-      "id": "openagents.cloud.placement.res.v1alpha1",
-      "kind": "profile",
-      "owner": "services",
-      "schema": "proto/cloud/compute-placement-v1alpha1.json",
-      "codec": "services/api/router-wire.coax",
-      "check": "coax/bin/coax test services/api/router-wire.coax --library",
-      "step": "new",
-      "files": [
-        "coax-libs/agent/engine/placement-policy.coax",
-        "services/api/router-wire.coax",
-        "services/api/router.c"
-      ],
-      "tests": [
-        "coax-libs/agent/engine/placement-policy.coax",
-        "services/api/router-wire.coax"
-      ],
-      "note": "Automatic Execution Target placement response (POST /api/chat/placement/v1; #14129)."
-    },
-    {
-      "id": "openagents.referral.summary.v1",
-      "kind": "profile",
-      "owner": "services",
-      "schema": "proto/verse/referral-v1.json",
-      "codec": "services/api/referral-wire.coax",
-      "check": "coax/bin/coax test services/api/referral-wire.coax --library",
-      "step": "new",
-      "files": [
-        "coax-libs/pay/referral-policy.coax",
-        "services/api/referral.c"
-      ],
-      "tests": [
-        "coax-libs/pay/referral-policy.coax",
-        "services/api/referral-wire.coax",
-        "services/api/tests/referral_e2e_test.sh"
-      ],
-      "note": "Referral dashboard summary, personal/vanity links, promo credit balance, and grants (GET /api/v1/referral)."
-    },
-    {
-      "id": "openagents.referral.lookup.v1",
-      "kind": "profile",
-      "owner": "services",
-      "schema": "proto/verse/referral-v1.json",
-      "codec": "services/api/referral-wire.coax",
-      "check": "coax/bin/coax test services/api/referral-wire.coax --library",
-      "step": "new",
-      "files": [
-        "services/api/referral.c"
-      ],
-      "tests": [
-        "services/api/referral-wire.coax",
-        "services/api/tests/referral_e2e_test.sh"
-      ],
-      "note": "Public referral code/vanity/campaign lookup envelope (GET /api/v1/referral/lookup)."
-    },
-    {
-      "id": "openagents.referral.redeem.v1",
-      "kind": "profile",
-      "owner": "services",
-      "schema": "proto/verse/referral-v1.json",
-      "codec": "services/api/referral-wire.coax",
-      "check": "coax/bin/coax test services/api/referral-wire.coax --library",
-      "step": "new",
-      "files": [
-        "services/api/referral.c"
-      ],
-      "tests": [
-        "services/api/referral-wire.coax",
-        "services/api/tests/referral_e2e_test.sh"
-      ],
-      "note": "Referral attribution redemption request/response (POST /api/v1/referral/redeem)."
-    },
-    {
-      "id": "openagents.referral.vanity.v1",
-      "kind": "profile",
-      "owner": "services",
-      "schema": "proto/verse/referral-v1.json",
-      "codec": "services/api/referral-wire.coax",
-      "check": "coax/bin/coax test services/api/referral-wire.coax --library",
-      "step": "new",
-      "files": [
-        "services/api/referral.c"
-      ],
-      "tests": [
-        "services/api/referral-wire.coax",
-        "services/api/tests/referral_e2e_test.sh"
-      ],
-      "note": "Referral vanity link and privacy preferences update (POST /api/v1/referral/vanity)."
-    },
-    {
-      "id": "openagents.referral.recheck.v1",
-      "kind": "profile",
-      "owner": "services",
-      "schema": "proto/verse/referral-v1.json",
-      "codec": "services/api/referral-wire.coax",
-      "check": "coax/bin/coax test services/api/referral-wire.coax --library",
-      "step": "new",
-      "files": [
-        "services/api/referral.c"
-      ],
-      "tests": [
-        "services/api/referral-wire.coax",
-        "services/api/tests/referral_e2e_test.sh"
-      ],
-      "note": "GitHub identity eligibility recheck and reward grant response (POST /api/v1/referral/recheck)."
-    },
-    {
-      "id": "openagents.referral.admin.v1",
-      "kind": "profile",
-      "owner": "services",
-      "schema": "proto/verse/referral-v1.json",
-      "codec": "services/api/referral-wire.coax",
-      "check": "coax/bin/coax test services/api/referral-wire.coax --library",
-      "step": "new",
-      "files": [
-        "services/api/referral.c"
-      ],
-      "tests": [
-        "services/api/referral-wire.coax",
-        "services/api/tests/referral_e2e_test.sh"
-      ],
-      "note": "Admin referral campaign, grant hold/void/clawback, cap, flag, and config responses (/api/v1/referral/admin/*)."
     },
     {
       "id": "openagents.update.v2",
@@ -4343,6 +3034,114 @@
         "apps/web/src/tests/UpdateRoute.test.ts"
       ],
       "note": "Dev-channel rolling prerelease asset index (dev-manifest.json on GitHub dev-latest release) carrying SHA-256 checksums for prebuilt dev artifacts (#14189)."
+    },
+    {
+      "id": "openagents.account.settings.v1",
+      "kind": "profile",
+      "owner": "identity",
+      "schema": "proto/verse/account-settings-v1.json",
+      "codec": "coax-libs/workos/account-settings-wire.coax",
+      "check": "coax/bin/coax test coax-libs/workos/account-settings-wire.coax --library",
+      "step": "new"
+    },
+    {
+      "id": "openagents.account.identity.state.v1",
+      "kind": "profile",
+      "owner": "identity",
+      "schema": "proto/verse/account-identity-change-v1.json",
+      "codec": "coax-libs/workos/auth-identity-change-wire.coax",
+      "check": "coax/bin/coax test coax-libs/workos/auth-identity-change-wire.coax",
+      "step": "new",
+      "tests": [
+        "apps/ios/Tests/IdentityTests.swift"
+      ]
+    },
+    {
+      "id": "openagents.account.identity.cancel.v1",
+      "kind": "profile",
+      "owner": "identity",
+      "schema": "proto/verse/account-identity-change-v1.json",
+      "codec": "coax-libs/workos/auth-identity-change-wire.coax",
+      "check": "coax/bin/coax test coax-libs/workos/auth-identity-change-wire.coax",
+      "step": "new",
+      "tests": [
+        "apps/ios/Tests/IdentityTests.swift"
+      ]
+    },
+    {
+      "id": "openagents.account.identity.change.v1",
+      "kind": "profile",
+      "owner": "identity",
+      "schema": "proto/verse/account-identity-change-v1.json",
+      "codec": "coax-libs/workos/auth-identity-change-wire.coax",
+      "check": "coax/bin/coax test coax-libs/workos/auth-identity-change-wire.coax",
+      "step": "new"
+    },
+    {
+      "id": "openagents.account.identity.selection.v1",
+      "kind": "profile",
+      "owner": "identity",
+      "schema": "proto/verse/account-identity-change-v1.json",
+      "codec": "coax-libs/workos/auth-identity-change-wire.coax",
+      "check": "coax/bin/coax test coax-libs/workos/auth-identity-change-wire.coax",
+      "step": "new"
+    },
+    {
+      "id": "openagents.account.identity.change-receipt.v1",
+      "kind": "profile",
+      "owner": "identity",
+      "schema": "proto/verse/account-identity-change-v1.json",
+      "codec": "coax-libs/workos/auth-identity-change-wire.coax",
+      "check": "coax/bin/coax test coax-libs/workos/auth-identity-change-wire.coax",
+      "step": "new"
+    },
+    {
+      "id": "openagents.account.identity.backup.v1",
+      "kind": "profile",
+      "owner": "identity",
+      "schema": "proto/verse/account-identity-backup-v1.json",
+      "codec": "coax-libs/workos/account-settings-wire.coax",
+      "check": "coax/bin/coax test coax-libs/workos/account-settings-wire.coax --library",
+      "step": "new",
+      "tests": [
+        "apps/ios/Tests/IdentityTests.swift"
+      ]
+    },
+    {
+      "id": "openagents.account.identity.v1",
+      "kind": "proto",
+      "owner": "identity",
+      "schema": "proto/openagents/account/identity/v1/identity.proto",
+      "codec": "coax-libs/workos/auth-identity-wire.coax",
+      "check": "coax/bin/coax test coax-libs/workos/auth-identity-wire.coax --library",
+      "step": "new",
+      "tests": [
+        "apps/ios/Tests/IdentityTests.swift",
+        "proto/verse/account-identity-v1.json"
+      ],
+      "note": "Identity: account-managed Nostr identity, separate from authenticators and wallet keys. Public metadata or sealed scalar columns only."
+    },
+    {
+      "id": "openagents.account.identity.store.v1",
+      "kind": "proto",
+      "owner": "identity",
+      "schema": "proto/openagents/account/identity/v1/identity.proto",
+      "codec": "coax-libs/workos/auth-identity-wire.coax",
+      "check": "coax/bin/coax test coax-libs/workos/auth-identity-wire.coax --library",
+      "step": "new",
+      "tests": [
+        "proto/verse/account-identity-v1.json"
+      ],
+      "note": "StoredKey: account-managed Nostr identity, separate from authenticators and wallet keys. Public metadata or sealed scalar columns only."
+    },
+    {
+      "id": "account-identity-v1-json",
+      "kind": "profile",
+      "owner": "identity",
+      "schema": "proto/verse/account-identity-v1.json",
+      "codec": "coax-libs/workos/auth-identity-wire.coax",
+      "check": "coax/web/tool.sh coax-libs/workos/auth-identity-profile.coax",
+      "step": "new"
     }
   ]
 }

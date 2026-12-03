@@ -1,6 +1,6 @@
 // Descriptor oracle for the one owned JSON codec; deliberately outside product code.
 #load "api-wire.coax";
-#load "../../services/api/projects-chat-wire.coax";
+#load "../../coax-libs/cloud/projects-chat-wire.coax";
 #load "../../coax/lib/proto/importer.coax";
 #load "../../coax/lib/proto/golden-keys.coax";
 #load "../../coax/lib/sys/tool.coax";
