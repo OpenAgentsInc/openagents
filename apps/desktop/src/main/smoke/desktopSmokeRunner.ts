@@ -338,26 +338,35 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
               const rowText = ergoRow.textContent?.trim() || "";
               ergoRow.click();
               await new Promise((r) => setTimeout(r, 250));
+              const newChatBtn =
+                document.querySelector('[data-testid="rail-new-chat-btn"]') ||
+                document.querySelector('[data-testid="bare-new-chat"]');
+              if (newChatBtn && document.querySelectorAll('[data-testid="bare-reply"]').length > 0) {
+                newChatBtn.click();
+                await new Promise((r) => setTimeout(r, 350));
+              }
               const triggerTextAfter = document.querySelector('[data-testid="bare-model-trigger"]')?.textContent?.trim() || "";
               const sendAndWait = async (promptStr, prevCount, timeoutMs) => {
                 const textarea = await waitForSelector('[data-testid="bare-input"]', 3000);
                 if (!textarea) return { reply: null, metrics: null, err: "missing bare-input" };
+                if (typeof textarea.focus === "function") textarea.focus();
                 const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set;
                 if (textarea instanceof window.HTMLTextAreaElement && setter) setter.call(textarea, promptStr);
                 else textarea.value = promptStr;
                 textarea.dispatchEvent(new Event("input", { bubbles: true }));
-                await new Promise((r) => setTimeout(r, 150));
-                const submitBtn = document.querySelector('[data-testid="bare-submit"]');
-                if (submitBtn && !submitBtn.disabled) submitBtn.click();
+                await new Promise((r) => setTimeout(r, 200));
+                const submitBtn = await waitForSelector('[data-testid="bare-submit"]:not([disabled])', 3000);
+                if (submitBtn) submitBtn.click();
                 else textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
                 const until = Date.now() + timeoutMs;
                 while (Date.now() < until) {
+                  const busy = Boolean(document.querySelector('[data-testid="bare-stop"]'));
                   const replies = Array.from(document.querySelectorAll('[data-testid="bare-reply"]'));
                   const metrics = Array.from(document.querySelectorAll('[data-testid="bare-msg-metrics"]'));
                   const errs = Array.from(document.querySelectorAll('[data-testid="bare-error"]'));
                   const lastErr = errs[errs.length - 1]?.textContent?.trim() || "";
                   if (lastErr.length > 0) return { reply: null, metrics: null, err: lastErr };
-                  if (replies.length > prevCount && metrics.length > prevCount) {
+                  if (!busy && replies.length > prevCount && metrics.length > prevCount) {
                     const rtxt = replies[replies.length - 1]?.textContent?.trim() || "";
                     const mtxt = metrics[metrics.length - 1]?.textContent?.trim() || "";
                     if (rtxt.length > 0 && mtxt.length > 0) {
@@ -368,11 +377,12 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
                 }
                 return { reply: null, metrics: null, err: "timeout" };
               };
+              const baseCount = document.querySelectorAll('[data-testid="bare-reply"]').length;
               const turn1 = await sendAndWait(
                 ${JSON.stringify(
                   "Call read on psionic/lib/ergo/quant-recipe.coax with offset=1 and limit=30, then reply in one short sentence with the value of ER_PHASE2_BOUND_KL."
                 )},
-                0,
+                baseCount,
                 300000
               );
               let turn2 = null;

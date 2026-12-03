@@ -132,15 +132,14 @@ export const AttachProseMirrorEditor = Mount.makeStream(
 
         const scrollCache = createScrollVisibilityCache()
 
-        const replaceDocFromPlainText = (view: EditorView, text: string) => {
+        const replaceDocFromPlainText = (view: EditorView, text: string, programmatic = true) => {
           const nextDoc = parsePlainTextToDoc(text)
           const tr = view.state.tr.replaceWith(0, view.state.doc.content.size, nextDoc.content)
           const endPos = Math.max(1, tr.doc.content.size - 1)
+          const selTr = tr.setSelection(TextSelection.near(tr.doc.resolve(endPos), -1))
           view.dispatch(
             closeHistory(
-              tr
-                .setSelection(TextSelection.near(tr.doc.resolve(endPos), -1))
-                .setMeta("oaProgrammaticSync", true)
+              programmatic ? selTr.setMeta("oaProgrammaticSync", true) : selTr
             )
           )
         }
@@ -410,7 +409,7 @@ export const AttachProseMirrorEditor = Mount.makeStream(
               set: (next: unknown) => {
                 if (typeof next !== "string") return
                 if (next === serializeDocToPrompt(view.state.doc)) return
-                replaceDocFromPlainText(view, next)
+                replaceDocFromPlainText(view, next, false)
               }
             })
           } catch {
