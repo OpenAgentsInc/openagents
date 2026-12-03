@@ -7,7 +7,7 @@
 // bytes have, is vendored data and not a tool; an unlisted one there still
 // needs a reason, and a listed one whose bytes changed fails. Entries on the list that are gone, or now carry a
 // header, are reported so the list keeps shrinking.
-//   coax/web/tool.sh tools-check            (from the repo root)
+//   coax/web/tool.sh tools-check [--list PATH] [--manifest PATH]   (from the repo root)
 // Run by coax/web/release.sh.
 #import "Basic";
 #load "../lib/sys/tool.coax";
@@ -188,9 +188,13 @@ tc_vendored :: (m: Jv, path: string, body: [] u8) -> int {
 }
 
 tool_main :: () -> int #export_c #effects(all) {
+  args: [1] Args;
+  if !args_load(args[..]) { tool_errln("usage: coax/web/tool.sh tools-check [--list PATH] [--manifest PATH]"); return 2; }
+  list_path := args_value(args[..], "--list", LIST);
+  manifest_path := args_value(args[..], "--manifest", TC_MANIFEST);
   list: [1048576] u8;
-  ln := fs_read(LIST, list[..]);
-  if ln < 0 { tool_errln("tools-check: run from the repo root (no coax/tools-port.txt here)"); return 2; }
+  ln := fs_read(list_path, list[..]);
+  if ln < 0 { print("tools-check: run from the repo root (no % here)\n", list_path); return 2; }
   text := cast(string) list[0..<ln];
   argv := [7] string.["git", "ls-files", "*.ts", "*.py", "*.js", "*.sh", "*.cjs"];
   files: [4194304] u8; err: [4096] u8;
@@ -199,9 +203,9 @@ tool_main :: () -> int #export_c #effects(all) {
   all := cast(string) files[0..<r.out_n];
   // No manifest: nothing counts as vendored.
   mtext: [1048576] u8;
-  mn := fs_read(TC_MANIFEST, mtext[..]);
+  mn := fs_read(manifest_path, mtext[..]);
   mnodes: [16384] JvNode; md: [1] Jv;
-  if mn >= 0 && !jv_parse(md[..], cast(string) mtext[0..<mn], mnodes[..]) { print("tools-check: % is not JSON (or has too many nodes)\n", TC_MANIFEST); return 2; }
+  if mn >= 0 && !jv_parse(md[..], cast(string) mtext[0..<mn], mnodes[..]) { print("tools-check: % is not JSON (or has too many nodes)\n", manifest_path); return 2; }
   vendored := 0;
   body: [TC_FILE] u8;
   bad := 0; tracked := 0;
@@ -219,7 +223,7 @@ tool_main :: () -> int #export_c #effects(all) {
     if n >= 0 {
       v := tc_vendored(md[0], path, body[0..<n]);
       if v == TC_VENDORED { vendored += 1; continue; }
-      if v == TC_CHANGED { print("vendored upstream file whose bytes no longer match its sha256 in %: %\n", TC_MANIFEST, path); bad += 1; continue; }
+      if v == TC_CHANGED { print("vendored upstream file whose bytes no longer match its sha256 in %: %\n", manifest_path, path); bad += 1; continue; }
     }
     header := n >= 0 && tc_header(cast(string) body[0..<n]);
     listed := tc_listed(text, path);
@@ -228,7 +232,7 @@ tool_main :: () -> int #export_c #effects(all) {
   }
   // Every listed path was tracked at the list's base commit.
   base := tc_base(text);
-  if base.count < 7 { tool_errln("tools-check: coax/tools-port.txt has no \"# base: COMMIT\" line"); return 2; }
+  if base.count < 7 { print("tools-check: % has no \"# base: COMMIT\" line\n", list_path); return 2; }
   tree: [4194304] u8;
   lt := [6] string.["git", "ls-tree", "-r", "--name-only", base, ""];
   t := proc_run(lt[0..<5], 60000, tree[..], err[..]);

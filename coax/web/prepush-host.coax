@@ -10,6 +10,17 @@ pp_checks :: (base: string, commit: string, changed: string, seconds: int, red: 
               own_stale = proc_getenv("OA_PREPUSH_COAX_OWN_STALE", b3[..]), exact = proc_getenv("OA_PREPUSH_COAX_EXACT", b4[..]),
               has_compiler = fs_exists("coax/bin/coax")};
   e.cached_exists = e.coax.count > 0 && fs_exists(e.coax);
+  if !fs_exists("coax/tools-port.txt") { e.skip |= PP_SKIP_TOOLS; }
+  if !fs_exists("metaverse/tools/everglade-parity.coax") { e.skip |= PP_SKIP_PARITY; }
+  if !fs_exists("proto/registry.json") { e.skip |= PP_SKIP_WIRE; }
+  if !fs_exists("contexts.txt") { e.skip |= PP_SKIP_LAYER; }
+  if !fs_exists("coax/web/state-keep.test.ts") { e.skip |= PP_SKIP_STATE_KEEP; }
+  if !fs_exists("metaverse/tools/agent-reference.coax") { e.skip |= PP_SKIP_AGENT_REF; }
+  if !fs_exists("coax/web/drive-hit-check.coax") { e.skip |= PP_SKIP_DRIVE; }
+  if !fs_exists("coax/web/wgsl-module.coax") { e.skip |= PP_SKIP_WGSL; }
+  if !fs_exists("coax/web/changelog-page.coax") { e.skip |= PP_SKIP_CHANGELOG; }
+  if !fs_exists("scripts/check-books.sh") { e.skip |= PP_SKIP_BOOKS; }
+  if !fs_exists("coax/remote/remote.sh") { e.skip |= PP_SKIP_REMOTE; }
   more := pp_begin(r[..], e, base, commit, changed, seconds, proc_now_ms());
   pp_show(r[..]);
   if !more { return 0; }

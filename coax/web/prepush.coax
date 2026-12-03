@@ -725,9 +725,15 @@ PP_REMOTE :: 6;            // the job slot of `coax test` on a host
 PP_BOOKS :: 13;            // the job slot of `books-check` (scripts/check-books.sh --check)
 PP_ARGS :: 10;             // words in a job's command
 PP_WAIT :: 0; PP_START_REMOTE :: 1; PP_DONE :: 2;   // pp_tick's answers
+// Bits in PpEnv.skip for checks whose backing files are absent in an extracted standalone repo
+// (e.g., OpenAgentsInc/coax, psionic, gamebuilder); 0 runs the full monorepo check set.
+PP_SKIP_TOOLS :: 1; PP_SKIP_PARITY :: 2; PP_SKIP_WIRE :: 4; PP_SKIP_LAYER :: 8;
+PP_SKIP_STATE_KEEP :: 16; PP_SKIP_AGENT_REF :: 32; PP_SKIP_DRIVE :: 64; PP_SKIP_WGSL :: 128;
+PP_SKIP_CHANGELOG :: 256; PP_SKIP_BOOKS :: 512; PP_SKIP_REMOTE :: 1024;
 // What the machine says: the environment (OA_PREPUSH_TESTS, COAX, OA_PREPUSH_COAX_OWN_STALE,
-// OA_PREPUSH_COAX_EXACT) and whether coax/bin/coax and the file COAX names exist.
-PpEnv :: struct { tests: string; coax: string; own_stale: string; exact: string; has_compiler: bool; cached_exists: bool; }
+// OA_PREPUSH_COAX_EXACT), whether coax/bin/coax and the file COAX names exist, and which
+// repo-specific checks are absent in this checkout.
+PpEnv :: struct { tests: string; coax: string; own_stale: string; exact: string; has_compiler: bool; cached_exists: bool; skip: int; }
 PpRun :: struct {
   t0: int; deadline: int; seconds: int; tests: bool; changed: string; base: string; commit: string;
   order: [PP_JOBS] int; norder: int;                   // the jobs to start, in order
@@ -794,18 +800,18 @@ pp_begin :: (r: [] PpRun, e: PpEnv, base: string, commit: string, changed: strin
   if (!has_compiler || own_stale) && some_compiler { pp_say(r, "prepush: agent-reference and wgsl use the compiler ", e.coax, where, ifx e.exact == "1" then ", built from this tree's compiler sources\n" else "; it was built from other compiler sources, so a wgsl failure after a change under coax/lib/compiler/ may be the compiler's: run coax/build.sh\n", ""); }
   run := pp_plan(has_compiler, tests);
   if !has_compiler { pp_say(r, "prepush: wire-check and coax test skipped: this checkout has no coax/bin/coax (coax/build.sh installs it in seconds); the after-landing check runs them\n", "", "", "", ""); }
-  pp_want(r, 0, "tools-check", tc[..]);
-  pp_want(r, 1, "everglade-parity", ep[..]);
-  if (run & PP_RUN_WIRE) != 0 { pp_want(r, 2, "wire-check", wc[..]); }
-  pp_want(r, 3, "layer-check", lc[..]);
-  pp_want(r, 7, "state-keep", sk[..]);
-  if some_compiler { pp_want(r, 8, "agent-reference", ar[..]); }
-  if has_compiler && pp_drives(changed) { pp_want(r, 9, "drive-hit-check", dh[..]); }
-  if some_compiler && pp_shaders(changed) { pp_want(r, 10, "wgsl", wg[..]); }
-  if some_compiler && pp_changelog(changed) { pp_want(r, 11, "changelog-page", cl[..]); }
+  if (e.skip & PP_SKIP_TOOLS) == 0 { pp_want(r, 0, "tools-check", tc[..]); }
+  if (e.skip & PP_SKIP_PARITY) == 0 { pp_want(r, 1, "everglade-parity", ep[..]); }
+  if (run & PP_RUN_WIRE) != 0 && (e.skip & PP_SKIP_WIRE) == 0 { pp_want(r, 2, "wire-check", wc[..]); }
+  if (e.skip & PP_SKIP_LAYER) == 0 { pp_want(r, 3, "layer-check", lc[..]); }
+  if (e.skip & PP_SKIP_STATE_KEEP) == 0 { pp_want(r, 7, "state-keep", sk[..]); }
+  if some_compiler && (e.skip & PP_SKIP_AGENT_REF) == 0 { pp_want(r, 8, "agent-reference", ar[..]); }
+  if has_compiler && pp_drives(changed) && (e.skip & PP_SKIP_DRIVE) == 0 { pp_want(r, 9, "drive-hit-check", dh[..]); }
+  if some_compiler && pp_shaders(changed) && (e.skip & PP_SKIP_WGSL) == 0 { pp_want(r, 10, "wgsl", wg[..]); }
+  if some_compiler && pp_changelog(changed) && (e.skip & PP_SKIP_CHANGELOG) == 0 { pp_want(r, 11, "changelog-page", cl[..]); }
   if has_compiler && pp_has(changed, ".coax") { pp_want(r, 12, "coax check", ca[..]); }
-  if pp_books(changed) { pp_want(r, PP_BOOKS, "books-check", bk[..]); }
-  r[0].tests = (run & PP_RUN_SUITES) != 0;
+  if pp_books(changed) && (e.skip & PP_SKIP_BOOKS) == 0 { pp_want(r, PP_BOOKS, "books-check", bk[..]); }
+  r[0].tests = (run & PP_RUN_SUITES) != 0 && (e.skip & PP_SKIP_REMOTE) == 0;
   if r[0].tests {
     pp_want(r, 4, "suites --list", sl[..]);
     pp_want(r, 5, "remote.sh status", rs[..]);
@@ -967,6 +973,13 @@ pp_fake_checks :: (f: [] PpFake, base: string, commit: string, changed: string, 
   // a push with no Coax in it compiles nothing
   g: [1] PpFake; pp_fake(g[..]); g[0].e.has_compiler = true;
   #assert pp_fake_checks(g[..], "B", "C", "coax/web/host.js\n", 120, "") == 0 && g[0].argv[12] == "";
+}
+#test "the runner: standalone repo skip mask omits absent product checks cleanly" {
+  h: [1] PpFake; pp_fake(h[..]); h[0].e.has_compiler = true;
+  h[0].e.skip = PP_SKIP_PARITY | PP_SKIP_WIRE | PP_SKIP_LAYER | PP_SKIP_AGENT_REF | PP_SKIP_WGSL | PP_SKIP_BOOKS | PP_SKIP_REMOTE;
+  #assert pp_fake_checks(h[..], "B", "C", "coax/lib/json/json.coax\nbooks/coax/SUMMARY.md\n", 120, "") == 0;
+  #assert h[0].argv[0] != "" && h[0].argv[7] != "" && h[0].argv[12] != "";
+  #assert h[0].argv[1] == "" && h[0].argv[2] == "" && h[0].argv[3] == "" && h[0].argv[4] == "" && h[0].argv[8] == "" && h[0].argv[10] == "" && h[0].argv[PP_BOOKS] == "";
 }
 #test "the runner: books-check runs on book/openagents changes even without a compiler, and refuses on status 1 or 2" {
   // passing book markdown push with no compiler still runs books-check

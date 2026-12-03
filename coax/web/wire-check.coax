@@ -815,9 +815,13 @@ wc_judge_content :: (now: Jv, before: Jv, has_before: bool, run: WcRun) -> int #
 
 tool_main :: () -> int #export_c #effects(all) {
   args: [1] Args;
-  if !args_load(args[..]) { tool_errln("usage: coax/web/tool.sh wire-check [--base REV] [--list]"); return 2; }
+  if !args_load(args[..]) { tool_errln("usage: coax/web/tool.sh wire-check [--base REV] [--list] [--registry PATH] [--allowlist PATH] [--modules PATH] [--content PATH]"); return 2; }
   run: WcRun; run.list = args_has(args[..], "--list");
   base := args_value(args[..], "--base", "origin/main");
+  reg_path := args_value(args[..], "--registry", WC_REGISTRY);
+  allow_path := args_value(args[..], "--allowlist", WC_ALLOW);
+  mod_path := args_value(args[..], "--modules", WC_MODULES);
+  content_path := args_value(args[..], "--content", WC_CONTENT);
   err: [4096] u8;
   // The base is where this checkout left it (git merge-base HEAD BASE). A checkout behind BASE
   // (the after-landing check of a commit main has moved past) is compared with its own ancestor,
@@ -830,16 +834,21 @@ tool_main :: () -> int #export_c #effects(all) {
     if m.started == 0 && m.status == 0 && n >= 40 { base = cast(string) fork[0..<n]; }
   }
   rtext: [1048576] u8; rnodes: [WC_NODES] JvNode; rd: [1] Jv;
-  rn := fs_read(WC_REGISTRY, rtext[..]);
-  if rn < 0 { tool_errln("wire-check: run from the repository root (no proto/registry.json here)"); return 2; }
-  if !jv_parse(rd[..], cast(string) rtext[0..<rn], rnodes[..]) { print("wire-check: % is not JSON (it stops at byte %)\n", WC_REGISTRY, rd[0].err); return 2; }
+  rn := fs_read(reg_path, rtext[..]);
+  if rn < 0 { print("wire-check: run from the repository root (no % here)\n", reg_path); return 2; }
+  if !jv_parse(rd[..], cast(string) rtext[0..<rn], rnodes[..]) { print("wire-check: % is not JSON (it stops at byte %)\n", reg_path, rd[0].err); return 2; }
   d := rd[0];
   mtext: [1048576] u8; mnodes: [16384] JvNode; md: [1] Jv;
-  mn := fs_read(WC_MODULES, mtext[..]);
-  if mn < 0 || !jv_parse(md[..], cast(string) mtext[0..<mn], mnodes[..]) { print("wire-check: % is missing or not JSON\n", WC_MODULES); return 2; }
+  mn := fs_read(mod_path, mtext[..]);
+  if mn < 0 {
+    if args_has(args[..], "--modules") || fs_exists("proto/openagents") { print("wire-check: % is missing or not JSON\n", mod_path); return 2; }
+    _ = jv_parse(md[..], "{}", mnodes[..]);
+  } else if !jv_parse(md[..], cast(string) mtext[0..<mn], mnodes[..]) {
+    print("wire-check: % is missing or not JSON\n", mod_path); return 2;
+  }
   atext: [1048576] u8;
-  an := fs_read(WC_ALLOW, atext[..]);
-  if an < 0 { print("wire-check: no % (an empty file is the goal; a missing one is not)\n", WC_ALLOW); return 2; }
+  an := fs_read(allow_path, atext[..]);
+  if an < 0 { print("wire-check: no % (an empty file is the goal; a missing one is not)\n", allow_path); return 2; }
   allow := cast(string) atext[0..<an];
   used: [WC_LINES] bool;
 
@@ -900,35 +909,37 @@ tool_main :: () -> int #export_c #effects(all) {
     spec: [1024] u8; sn := 0;
     for c: base { if sn < 900 { spec[sn] = c; sn += 1; } }
     spec[sn] = ':'; sn += 1;
-    for c: WC_ALLOW { spec[sn] = c; sn += 1; }
+    for c: allow_path { spec[sn] = c; sn += 1; }
     show := [3] string.["git", "show", cast(string) spec[0..<sn]];
     s := proc_run(show[..], 60000, body[..], err[..]);
     // no file at the base: this is the commit that adds it, and every line is new
     before := ifx s.started == 0 && s.status == 0 then cast(string) body[0..<s.out_n] else "";
     bad += wc_grown(allow, before, run, added[..]);
-    if added[0] > 0 { print("note: % line% of % not in %'s copy; a new line needs a reason and an issue number\n", added[0], ifx added[0] == 1 then "" else "s", WC_ALLOW, base); }
+    if added[0] > 0 { print("note: % line% of % not in %'s copy; a new line needs a reason and an issue number\n", added[0], ifx added[0] == 1 then "" else "s", allow_path, base); }
   }
 
   // Rule 7: the content numbers against the base's copy.
-  ctext: [1048576] u8; cnodes: [16384] JvNode; cd: [1] Jv;
-  cnow := fs_read(WC_CONTENT, ctext[..]);
-  if cnow < 0 || !jv_parse(cd[..], cast(string) ctext[0..<cnow], cnodes[..]) { print("FAIL %: missing or not JSON\n", WC_CONTENT); bad += 1; }
-  else {
-    btext: [1048576] u8; bnodes: [16384] JvNode; bd: [1] Jv; has_before := false;
-    if v.started == 0 && v.status == 0 {
-      spec: [1024] u8; sn := 0;
-      for c: base { if sn < 900 { spec[sn] = c; sn += 1; } }
-      spec[sn] = ':'; sn += 1;
-      for c: WC_CONTENT { spec[sn] = c; sn += 1; }
-      show := [3] string.["git", "show", cast(string) spec[0..<sn]];
-      s := proc_run(show[..], 60000, btext[..], err[..]);
-      // no file at the base: this is the commit that adds it
-      if s.started == 0 && s.status == 0 && !s.cut {
-        if jv_parse(bd[..], cast(string) btext[0..<s.out_n], bnodes[..]) { has_before = true; }
-        else { print("FAIL %: %'s copy is not JSON\n", WC_CONTENT, base); bad += 1; }
+  if args_has(args[..], "--content") || fs_exists(content_path) || fs_exists("proto/verse") {
+    ctext: [1048576] u8; cnodes: [16384] JvNode; cd: [1] Jv;
+    cnow := fs_read(content_path, ctext[..]);
+    if cnow < 0 || !jv_parse(cd[..], cast(string) ctext[0..<cnow], cnodes[..]) { print("FAIL %: missing or not JSON\n", content_path); bad += 1; }
+    else {
+      btext: [1048576] u8; bnodes: [16384] JvNode; bd: [1] Jv; has_before := false;
+      if v.started == 0 && v.status == 0 {
+        spec: [1024] u8; sn := 0;
+        for c: base { if sn < 900 { spec[sn] = c; sn += 1; } }
+        spec[sn] = ':'; sn += 1;
+        for c: content_path { spec[sn] = c; sn += 1; }
+        show := [3] string.["git", "show", cast(string) spec[0..<sn]];
+        s := proc_run(show[..], 60000, btext[..], err[..]);
+        // no file at the base: this is the commit that adds it
+        if s.started == 0 && s.status == 0 && !s.cut {
+          if jv_parse(bd[..], cast(string) btext[0..<s.out_n], bnodes[..]) { has_before = true; }
+          else { print("FAIL %: %'s copy is not JSON\n", content_path, base); bad += 1; }
+        }
       }
+      bad += wc_judge_content(cd[0], bd[0], has_before, run);
     }
-    bad += wc_judge_content(cd[0], bd[0], has_before, run);
   }
 
   lines := 0; rows := 0;
