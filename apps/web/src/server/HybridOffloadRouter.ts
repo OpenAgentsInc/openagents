@@ -5,7 +5,7 @@ import {
   type QuarantineGateCertificate,
   type QuarantineGateInput,
   type ShadowSidecarObservation
-} from "@openagentsinc/agent"
+} from "@openagentsinc/agent/sidecars/olmicroLayer2Sidecars.ts"
 import {
   computeEstimatedSavedUsdMicros,
   DEFAULT_OFFLOAD_POLICY_CONFIG,
