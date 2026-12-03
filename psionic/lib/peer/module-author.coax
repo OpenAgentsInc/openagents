@@ -12,7 +12,7 @@
 #authority;
 
 #load "../module-v2-policy.coax";
-#load "../../../pay/executor-settlement.coax";
+#load "executor-settlement.coax";
 
 MA_MIN_CONFORMANCE :: 20;
 MA_MAX_WEIGHT_BYTES :: 16777216; // 16 MiB per single compiled weight module

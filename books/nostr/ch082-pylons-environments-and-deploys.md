@@ -305,7 +305,7 @@ job.
   modules and 2 linked composites in `#13955`/`#13960`/`#13962`). Paid
   three-leg Bitcoin mainnet Breez Spark receipts (`WORKER` + `VALIDATOR` +
   `AUTHOR` royalty capped at `25%`, `#13961`) are governed by `#authority`
-  `pay/executor-settlement.coax` and reconciled into signed kind `30201`
+  `psionic/lib/peer/executor-settlement.coax` and reconciled into signed kind `30201`
   `PoolAggregate` events by `#authority`
   [`psionic/lib/peer/settled-feed.coax`](../../psionic/lib/peer/settled-feed.coax)
   (`581/581` mutants killed, strictly excluding `real_bitcoin_moved == false`

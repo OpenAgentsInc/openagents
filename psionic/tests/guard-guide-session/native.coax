@@ -1,3 +1,0 @@
-// Library entry for the independent C ABI oracle, no effects or model calls.
-#load "../../../metaverse/everglade/npc/guard-guide-session.coax";
-#load "../../../metaverse/everglade/npc/guard-guide-fixtures.coax";

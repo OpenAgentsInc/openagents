@@ -6,70 +6,130 @@
       "chapter": "books/everglade/ch004-ground-you-can-stand-on.md",
       "stdout": "metaverse/everglade/examples/terrain-seams.out",
       "exit_status": 0,
-      "modes": ["debug", "release"]
+      "modes": [
+        "debug",
+        "release"
+      ]
     },
     {
       "source": "metaverse/everglade/examples/srd-d20-rolls.coax",
       "chapter": "books/everglade/ch014-ability-scores-proficiency-and-the-d20.md",
       "stdout": "metaverse/everglade/examples/srd-d20-rolls.out",
       "exit_status": 0,
-      "modes": ["debug", "release"]
+      "modes": [
+        "debug",
+        "release"
+      ]
     },
     {
       "source": "metaverse/everglade/examples/city-town-plots.coax",
       "chapter": "books/everglade/ch026-walk-into-a-city.md",
       "stdout": "metaverse/everglade/examples/city-town-plots.out",
       "exit_status": 0,
-      "modes": ["debug", "release"]
+      "modes": [
+        "debug",
+        "release"
+      ]
     },
     {
       "source": "metaverse/everglade/examples/townspeople-roster-guide.coax",
       "chapter": "books/everglade/ch027-townspeople.md",
       "stdout": "metaverse/everglade/examples/townspeople-roster-guide.out",
       "exit_status": 0,
-      "modes": ["debug", "release"]
+      "modes": [
+        "debug",
+        "release"
+      ]
     },
     {
       "source": "metaverse/everglade/examples/interactions-quests-ledger.coax",
       "chapter": "books/everglade/ch028-interactions.md",
       "stdout": "metaverse/everglade/examples/interactions-quests-ledger.out",
       "exit_status": 0,
-      "modes": ["debug", "release"]
+      "modes": [
+        "debug",
+        "release"
+      ]
     },
     {
       "source": "metaverse/everglade/examples/many-rooms-travel.coax",
       "chapter": "books/everglade/ch029-many-rooms.md",
       "stdout": "metaverse/everglade/examples/many-rooms-travel.out",
       "exit_status": 0,
-      "modes": ["debug", "release"]
+      "modes": [
+        "debug",
+        "release"
+      ]
     },
     {
       "source": "metaverse/everglade/examples/accounts-character-persistence.coax",
       "chapter": "books/everglade/ch030-accounts-and-persistence.md",
       "stdout": "metaverse/everglade/examples/accounts-character-persistence.out",
       "exit_status": 0,
-      "modes": ["debug", "release"]
+      "modes": [
+        "debug",
+        "release"
+      ]
     },
     {
       "source": "metaverse/everglade/examples/release-set-gates.coax",
       "chapter": "books/everglade/ch031-ship-it.md",
       "stdout": "metaverse/everglade/examples/release-set-gates.out",
       "exit_status": 0,
-      "modes": ["debug", "release"]
+      "modes": [
+        "debug",
+        "release"
+      ]
     },
     {
       "source": "metaverse/everglade/examples/live-world-ops.coax",
       "chapter": "books/everglade/ch032-run-a-live-world.md",
       "stdout": "metaverse/everglade/examples/live-world-ops.out",
       "exit_status": 0,
-      "modes": ["debug", "release"]
+      "modes": [
+        "debug",
+        "release"
+      ]
     },
     {
       "source": "metaverse/everglade/examples/dragon-flight-breath.coax",
       "chapter": "books/everglade/ch033-lets-build-a-dragon.md",
       "stdout": "metaverse/everglade/examples/dragon-flight-breath.out",
       "exit_status": 0,
-      "modes": ["debug", "release"]
+      "modes": [
+        "debug",
+        "release"
+      ]
+    },
+    {
+      "source": "metaverse/everglade/examples/guard-evaluation.coax",
+      "chapter": "books/everglade/ch034-measure-a-guard-decision.md",
+      "stdout": "metaverse/everglade/examples/guard-evaluation.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ]
+    },
+    {
+      "source": "metaverse/everglade/examples/guard-directions.coax",
+      "chapter": "books/everglade/ch035-directions-on-request.md",
+      "stdout": "metaverse/everglade/examples/guard-directions.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ]
+    },
+    {
+      "source": "metaverse/everglade/examples/guard-gives-directions.coax",
+      "chapter": "books/everglade/ch036-a-guard-gives-directions.md",
+      "stdout": "metaverse/everglade/examples/guard-gives-directions.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ]
     }
   ],
   "libraries": []

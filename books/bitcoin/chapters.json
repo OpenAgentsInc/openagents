@@ -2705,7 +2705,7 @@
       ],
       "source": [
         "bitcoin/examples/paying-for-requests.coax",
-        "pay/executor-settlement.coax"
+        "psionic/lib/peer/executor-settlement.coax"
       ],
       "qualified_targets": [
         "cpu"

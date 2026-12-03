@@ -560,61 +560,35 @@
     },
     {
       "number": 30,
-      "title": "Measure a guard decision",
-      "file": "ch030-measure-a-guard-decision.md",
-      "status": "implemented",
-      "profile": "bounded measurements and real Elephant evaluation; no gain over quiet",
-      "depends_on": [
-        29
-      ],
-      "source": [
-        "psionic/examples/guard-evaluation.coax",
-        "metaverse/everglade/npc/guard-evaluation.coax"
-      ],
-      "qualified_targets": [
-        "cpu"
-      ],
+      "title": "Moved to Everglade chapter 34: Measure a guard decision",
+      "file": null,
+      "status": "moved",
+      "profile": null,
+      "depends_on": [],
+      "source": [],
+      "qualified_targets": [],
       "adopted_by": []
     },
     {
       "number": 31,
-      "title": "Directions on request",
-      "file": "ch031-directions-on-request.md",
-      "status": "partly implemented",
-      "profile": "explicit-help candidate; separate live smoke evaluation",
-      "depends_on": [
-        28,
-        30
-      ],
-      "source": [
-        "psionic/examples/guard-directions.coax",
-        "metaverse/everglade/npc/guard-guide.coax"
-      ],
-      "qualified_targets": [
-        "cpu"
-      ],
-      "adopted_by": [
-        "metaverse/everglade/npc/guard-guide-session.coax"
-      ]
+      "title": "Moved to Everglade chapter 35: Directions on request",
+      "file": null,
+      "status": "moved",
+      "profile": null,
+      "depends_on": [],
+      "source": [],
+      "qualified_targets": [],
+      "adopted_by": []
     },
     {
       "number": 32,
-      "title": "A guard gives directions",
-      "file": "ch032-a-guard-gives-directions.md",
-      "status": "implemented",
-      "profile": "instant local help and opt-in remote shadow in the actual game",
-      "depends_on": [
-        31
-      ],
-      "source": [
-        "psionic/examples/guard-gives-directions.coax",
-        "metaverse/everglade/npc/guard-guide-policy.coax",
-        "metaverse/everglade/npc/guard-guide-game.coax",
-        "metaverse/everglade/npc/guard-guide-session.coax"
-      ],
-      "qualified_targets": [
-        "cpu"
-      ],
+      "title": "Moved to Everglade chapter 36: A guard gives directions",
+      "file": null,
+      "status": "moved",
+      "profile": null,
+      "depends_on": [],
+      "source": [],
+      "qualified_targets": [],
       "adopted_by": []
     },
     {
@@ -3471,35 +3445,18 @@
         "cpu"
       ],
       "adopted_by": [
-        "psionic/lib/motion-verse.coax"
+        "metaverse/worlds/motion/motion-verse.coax"
       ]
     },
     {
       "number": 150,
-      "title": "Put generated motion in the Metaverse",
-      "file": "ch150-put-generated-motion-in-verse.md",
-      "status": "partly implemented",
-      "profile": "cpu-f64-motion-verse-v1, bounded CPU binary64 written as Cast.bin F32 rows (65 joints, 32 frames)",
-      "depends_on": [
-        147,
-        149,
-        "aethyr:14"
-      ],
-      "source": [
-        "psionic/lib/motion-verse.coax",
-        "psionic/tests/motion-verse-checks.coax",
-        "psionic/fixtures/verse-cast-skeleton.coax",
-        "psionic/tests/verse_cast_fixture.py",
-        "psionic/examples/motion-verse.coax",
-        "psionic/examples/motion-verse-refuse.coax",
-        "psionic/lib/motionbricks.coax",
-        "psionic/lib/motion-token.coax",
-        "psionic/lib/pose.coax",
-        "metaverse/worlds/cast.coax"
-      ],
-      "qualified_targets": [
-        "cpu"
-      ],
+      "title": "Moved to Metaverse Engine chapter 104: Put generated motion in the Metaverse",
+      "file": null,
+      "status": "moved",
+      "profile": null,
+      "depends_on": [],
+      "source": [],
+      "qualified_targets": [],
       "adopted_by": []
     },
     {
@@ -5609,7 +5566,7 @@
       "source": [
         "psionic/examples/verified-pay.coax",
         "psionic/lib/peer/pay.coax",
-        "pay/executor-settlement.coax",
+        "psionic/lib/peer/executor-settlement.coax",
         "psionic/lib/peer/settled-feed.coax",
         "psionic/lib/executor-wire.coax",
         "psionic/lib/peer/audit.coax",
@@ -6009,8 +5966,8 @@
         "psionic/tools/villain-report.coax",
         "psionic/tools/check-villain.coax",
         "psionic/tests/metaverse_villain_oracle.py",
-        "metaverse/worlds/characters/veyr.coax",
-        "metaverse/worlds/characters/veyr-v2.coax"
+        "psionic/fixtures/verse-villain/veyr.coax",
+        "psionic/fixtures/verse-villain/veyr-v2.coax"
       ],
       "qualified_targets": [
         "cpu"

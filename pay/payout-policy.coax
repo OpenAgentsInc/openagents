@@ -9,7 +9,7 @@
 //   coax/bin/coax test pay/payout-policy.coax --library
 //   coax/bin/coax mutate pay/payout-policy.coax --library --root-only
 #load "receipt-policy.coax";
-#load "executor-settlement.coax";
+#load "../psionic/lib/peer/executor-settlement.coax";
 #authority;
 
 PO_SCHEMA :: "openagents.capability.payout.v1";

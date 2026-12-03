@@ -230,9 +230,9 @@ Part XXII.
 | [27. A public mesh](ch027-a-public-mesh.md) — runnable: authenticated bounded free public edge | Existing sessions/NIP-98, private fleet invocation, exact checkpoint/provider pins and real Elephant/Mammoth production calls; current limits and trust scope are recorded in the chapter. |
 | [28. A decision arrives while play continues](ch028-a-decision-arrives-while-play-continues.md) — runnable: local ticket and cancellation effects | Bounded Coax consumer tickets, monotonic deadlines, cancellation and late-response fencing; exactly-once game admission with deterministic fallback. First consumer: low-pressure Everglade guards. |
 | [29. A guard asks a Pylon](ch029-a-guard-asks-a-pylon.md) — opt-in shadow path qualified locally and live; usefulness/ambient pending | Authored quiet/greeting/weather options, opt-in shadow then ambient behavior, current-state revalidation and actual end-to-end/quality gates. Patrol and combat stay under local rules. |
-| [30. Measure a guard decision](ch030-measure-a-guard-decision.md) — runnable: measured shadow path; no usefulness gain over quiet | Fixed per-visit latency/outcome telemetry, pre-authored context labels, exact product request replay and honest comparison with quiet. Real cookie-authenticated shadow evidence precedes ambient promotion. |
-| [31. Directions on request](ch031-directions-on-request.md) — runnable: 9/5 finite live smoke, matching the local rule; local-first page integration is delivered in 32 | Explicit authored Directions intent, five frozen route contexts, current-goal semantics and a perfect finite local reference. Separate raw model choice, admission and quiet fallback; qualify fresh live evidence before any player-facing model behavior. |
-| [32. A guard gives directions](ch032-a-guard-gives-directions.md) — implemented: 37/26 actual-Wasm page checks; shadow off by default | Separate Directions/Find Work interaction, immediate local rule and optional authenticated Elephant shadow. Current-frame world, actor, goal and intent gates; cancellation and refusal preserve local help. |
+| 30. Moved | [Everglade chapter 34. Measure a guard decision](../../books/everglade/ch034-measure-a-guard-decision.md) |
+| 31. Moved | [Everglade chapter 35. Directions on request](../../books/everglade/ch035-directions-on-request.md) |
+| 32. Moved | [Everglade chapter 36. A guard gives directions](../../books/everglade/ch036-a-guard-gives-directions.md) |
 
 The [Everglade guard delivery plan](../../docs/metaverse/pylon-guard-decisions.md)
 sequences warm routing, the shared client, game integration and reliability
@@ -569,7 +569,7 @@ need; it does not qualify their architectures.
 | [147. Poses have conventions](ch147-poses-have-conventions.md) — runnable rotation forms, declared conventions, forward kinematics, resampling and same-skeleton retargeting | Rotation representations, skeleton hierarchy, root coordinates, units, timing and retargeting fixtures. |
 | [148. Motion tokens become poses](ch148-motion-tokens-become-poses.md) — partly implemented: runnable pose-segment codebook, nearest-code encoder, lookup decoder, continuity check and counted masked-token filling | A tiny codebook/VQ decoder and masked-token generation; known token-to-pose and pose-continuity checks. |
 | [149. Execute MotionBricks](ch149-execute-motionbricks.md) — partly implemented: pinned SOMA inventory, real codebook tokenizer, synthetic-weight decoder, masked pose transformer and schedule | One pinned SOMA package: root timing/trajectory, masked motion-token transformer and VQ-VAE decoder, with full trajectory references. |
-| [150. Put generated motion in the Metaverse](ch150-put-generated-motion-in-verse.md) — partly implemented: checked joint map onto the OpenAgents Metaverse's Cast skeleton, synthetic-weight motion played and cross-faded in the dance slot | An explicit skeleton/target interface, bounded generation and animation handoff; a reproducible destination-to-pose scene. |
+| 150. Moved | [Metaverse Engine chapter 104. Put generated motion in the Metaverse](../../books/metaverse-engine/ch104-put-generated-motion-in-verse.md) |
 
 This is the preferred first major Metaverse ML demonstration after useful vision
 features. It reuses attention, common image/codebook operators where required,

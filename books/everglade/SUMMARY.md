@@ -66,6 +66,12 @@
 
 - [33. Let's build a dragon](ch033-lets-build-a-dragon.md)
 
+## Part XI: Guard intelligence
+
+- [34. Measure a guard decision](ch034-measure-a-guard-decision.md)
+- [35. Directions on request](ch035-directions-on-request.md) — partly implemented
+- [36. A guard gives directions](ch036-a-guard-gives-directions.md)
+
 ## Appendices
 
 - [A. A fantasy HUD](appendix-a-a-fantasy-hud.md) — partly implemented

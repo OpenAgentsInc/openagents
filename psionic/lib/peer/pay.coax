@@ -10,7 +10,7 @@
 //   coax/bin/coax mutate psionic/lib/peer/pay.coax --root-only
 #load "audit.coax";
 #load "../../../coax/lib/kept.coax";
-#load "../../../pay/executor-settlement.coax";
+#load "executor-settlement.coax";
 #load "../executor-wire.coax";
 #authority;
 

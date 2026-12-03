@@ -43,9 +43,7 @@
 - [27. A public mesh](ch027-a-public-mesh.md)
 - [28. A decision arrives while play continues](ch028-a-decision-arrives-while-play-continues.md)
 - [29. A guard asks a Pylon](ch029-a-guard-asks-a-pylon.md) — partly implemented
-- [30. Measure a guard decision](ch030-measure-a-guard-decision.md)
-- [31. Directions on request](ch031-directions-on-request.md) — partly implemented
-- [32. A guard gives directions](ch032-a-guard-gives-directions.md)
+- 30–32: moved to [Everglade](../../books/everglade/SUMMARY.md), chapters 34–36
 
 **V. Make execution measurable, parallel and portable**
 
@@ -193,7 +191,7 @@
 - [147. Poses have conventions](ch147-poses-have-conventions.md)
 - [148. Motion tokens become poses](ch148-motion-tokens-become-poses.md) — partly implemented
 - [149. Execute MotionBricks](ch149-execute-motionbricks.md) — partly implemented
-- [150. Put generated motion in the Metaverse](ch150-put-generated-motion-in-verse.md) — partly implemented
+- 150: moved to [Metaverse Engine](../../books/metaverse-engine/SUMMARY.md), chapter 104
 
 **XV. Audio becomes words, and words become audio**
 

@@ -156,7 +156,7 @@ The browser's `coaxial.guardProbe(field)` exposes only scalar diagnostics:
 | 6 | requests disabled for this visit |
 
 Additional bounded timing and terminal-reason probes are described in
-[chapter21d](ch030-measure-a-guard-decision.md). They measure shadow outcomes
+[chapter21d](../../books/everglade/ch034-measure-a-guard-decision.md). They measure shadow outcomes
 without granting an action.
 
 Focused checks avoid real models and the unchanged world/crypto suites:

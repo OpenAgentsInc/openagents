@@ -386,7 +386,7 @@ npm") over the registered single-codec schemas in
   digest match, Class-E exactness, `>= 20` passing conformance cases, tamper
   refusal, held-out Gym lift strictly above 2σ, Nostr kind `30212` signed
   module publication (`#13960`), and default-OFF 3-leg author-royalty payout
-  gating (`<= 25%` / `2500 bps` cap) via `pay/executor-settlement.coax` (`#13961`,
+  gating (`<= 25%` / `2500 bps` cap) via `psionic/lib/peer/executor-settlement.coax` (`#13961`,
   `openagents module publish-check`;
   [Wave 2 verification record](../../docs/verification/executor-w22-wave2-modules.md),
   [W6.1 verification record](../../docs/verification/executor-w61-coding-agent.md)).

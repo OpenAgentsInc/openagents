@@ -144,6 +144,7 @@
 
 - [102. Ask, act, present](ch102-ask-act-present.md) — partly implemented
 - [103. One world: columns, systems and a spatial index](ch103-one-world.md) — partly implemented
+- [104. Put generated motion in the Metaverse](ch104-put-generated-motion-in-verse.md) — partly implemented
 
 **Appendices**
 

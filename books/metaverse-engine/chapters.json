@@ -2652,6 +2652,34 @@
       "adopted_by": [
         "metaverse/engine/net/grid.coax"
       ]
+    },
+    {
+      "number": 104,
+      "title": "Put generated motion in the Metaverse",
+      "file": "ch104-put-generated-motion-in-verse.md",
+      "status": "partly implemented",
+      "profile": "cpu-f64-motion-verse-v1, bounded CPU binary64 written as Cast.bin F32 rows (65 joints, 32 frames)",
+      "depends_on": [
+        "psionic:147",
+        "psionic:149",
+        14
+      ],
+      "source": [
+        "metaverse/worlds/motion/motion-verse.coax",
+        "metaverse/worlds/motion/motion-verse-checks.coax",
+        "metaverse/worlds/motion/verse-cast-skeleton.coax",
+        "metaverse/worlds/motion/verse_cast_fixture.py",
+        "metaverse/engine/examples/motion-verse.coax",
+        "metaverse/engine/examples/motion-verse-refuse.coax",
+        "psionic/lib/motionbricks.coax",
+        "psionic/lib/motion-token.coax",
+        "psionic/lib/pose.coax",
+        "metaverse/worlds/cast.coax"
+      ],
+      "qualified_targets": [
+        "cpu"
+      ],
+      "adopted_by": []
     }
   ]
 }

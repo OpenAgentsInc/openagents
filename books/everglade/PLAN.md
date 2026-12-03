@@ -72,3 +72,6 @@ standalone `everglade-desktop` and `everglade-mobile` shells retired in `#13856`
 | [31. Ship it](ch031-ship-it.md) | IX | Partly implemented |
 | [32. Run a live world](ch032-run-a-live-world.md) | IX | Partly implemented |
 | [33. Let's build a dragon](ch033-lets-build-a-dragon.md) | X | Implemented |
+| [34. Measure a guard decision](ch034-measure-a-guard-decision.md) | XI | Implemented |
+| [35. Directions on request](ch035-directions-on-request.md) | XI | Partly implemented |
+| [36. A guard gives directions](ch036-a-guard-gives-directions.md) | XI | Implemented |

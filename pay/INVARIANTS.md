@@ -160,7 +160,7 @@ three `#authority` Coax policies in `pay/`:
   millisatoshis to whole satoshis without losing remainder dust (`held_after_msat`),
   is idempotent by `payout_id`, holds balances when no payout address is set or
   owed amount is below the minimum threshold, honors retry backoff and
-  `pay/executor-settlement.coax` rolling UTC caps, and never marks
+  `psionic/lib/peer/executor-settlement.coax` rolling UTC caps, and never marks
   `real_bitcoin_moved = true` without a non-zero settled commitment and
   preimage-verified Lightning settlement.
 

@@ -1,6 +1,6 @@
 # Experimental Metaverse character profiles
 
-[Veyr v2](veyr-v2.coax) is a dark-wizard dialogue prototype: the Ash Regent,
+[Veyr v2](../../../psionic/fixtures/verse-villain/veyr-v2.coax) is a dark-wizard dialogue prototype: the Ash Regent,
 a former royal astronomer who binds the dead against the Long Winter.
 His politeness, bargains and defensible obsession make him an antagonist
 rather than a stream of stock threats. No character has been placed in a
@@ -28,7 +28,7 @@ examples. It fits the current `verse.npc_request` limits of 60/120/4000/300
 characters without truncation. Regenerate it with:
 
 ```sh
-coax/web/tool.sh psionic/tools/villain-text.coax preset > metaverse/worlds/characters/veyr-v2.json
+coax/web/tool.sh psionic/tools/villain-text.coax preset > psionic/fixtures/verse-villain/veyr-v2.json
 ```
 
 The exact tested writer renderer is `vt_prompt`; an existing Metaverse cloud

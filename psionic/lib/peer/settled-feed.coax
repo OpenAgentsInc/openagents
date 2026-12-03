@@ -14,7 +14,7 @@
 //   coax/bin/coax test psionic/lib/peer/settled-feed.coax
 //   coax/bin/coax mutate psionic/lib/peer/settled-feed.coax --root-only
 #load "../../../coax/lib/kept.coax";
-#load "../../../pay/executor-settlement.coax";
+#load "executor-settlement.coax";
 #load "../executor-wire.coax";
 #authority;
 

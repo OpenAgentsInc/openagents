@@ -580,6 +580,26 @@
         "debug",
         "release"
       ]
+    },
+    {
+      "source": "metaverse/engine/examples/motion-verse.coax",
+      "chapter": "books/metaverse-engine/ch104-put-generated-motion-in-verse.md",
+      "stdout": "metaverse/engine/fixtures/motion-verse.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ]
+    },
+    {
+      "source": "metaverse/engine/examples/motion-verse-refuse.coax",
+      "chapter": "books/metaverse-engine/ch104-put-generated-motion-in-verse.md",
+      "stdout": "metaverse/engine/fixtures/motion-verse-refuse.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ]
     }
   ],
   "libraries": [

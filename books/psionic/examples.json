@@ -212,26 +212,6 @@
       ]
     },
     {
-      "source": "psionic/examples/motion-verse.coax",
-      "chapter": "books/psionic/ch150-put-generated-motion-in-verse.md",
-      "stdout": "psionic/fixtures/motion-verse.out",
-      "exit_status": 0,
-      "modes": [
-        "debug",
-        "release"
-      ]
-    },
-    {
-      "source": "psionic/examples/motion-verse-refuse.coax",
-      "chapter": "books/psionic/ch150-put-generated-motion-in-verse.md",
-      "stdout": "psionic/fixtures/motion-verse-refuse.out",
-      "exit_status": 0,
-      "modes": [
-        "debug",
-        "release"
-      ]
-    },
-    {
       "source": "psionic/examples/transcribe-tdt.coax",
       "chapter": "books/psionic/ch153-transcribe-with-parakeet.md",
       "stdout": "psionic/fixtures/transcribe-tdt.out",
@@ -1490,36 +1470,6 @@
       "source": "psionic/examples/game-decision.coax",
       "chapter": "books/psionic/ch028-a-decision-arrives-while-play-continues.md",
       "stdout": "psionic/fixtures/game-decision.out",
-      "exit_status": 0,
-      "modes": [
-        "debug",
-        "release"
-      ]
-    },
-    {
-      "source": "psionic/examples/guard-evaluation.coax",
-      "chapter": "books/psionic/ch030-measure-a-guard-decision.md",
-      "stdout": "psionic/fixtures/guard-evaluation.out",
-      "exit_status": 0,
-      "modes": [
-        "debug",
-        "release"
-      ]
-    },
-    {
-      "source": "psionic/examples/guard-directions.coax",
-      "chapter": "books/psionic/ch031-directions-on-request.md",
-      "stdout": "psionic/fixtures/guard-directions.out",
-      "exit_status": 0,
-      "modes": [
-        "debug",
-        "release"
-      ]
-    },
-    {
-      "source": "psionic/examples/guard-gives-directions.coax",
-      "chapter": "books/psionic/ch032-a-guard-gives-directions.md",
-      "stdout": "psionic/fixtures/guard-gives-directions.out",
       "exit_status": 0,
       "modes": [
         "debug",

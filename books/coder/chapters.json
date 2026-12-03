@@ -483,7 +483,7 @@
         "coax/lib/agent/engine/consent-gate.coax",
         "coax/lib/agent/engine/ledger-profile.coax",
         "coax/lib/agent/core/members.coax",
-        "coax/lib/agent/engine/consent.coax",
+        "coax/lib/consent.coax",
         "proto/coder/consent-memory-ledgers-v1.json"
       ],
       "qualified_targets": [

@@ -489,9 +489,9 @@ Winter. He has a defensible obsession, a concrete bargain and a dry voice.
 The Black Lantern anchors his magic; he cannot cross running water. These
 are authored encounter-prototype facts, not newly placed canonical content.
 
-The usable prototype is the [Veyr v2 character card](../../metaverse/worlds/characters/veyr-v2.coax)
+The usable prototype is the [Veyr v2 character card](../../psionic/fixtures/verse-villain/veyr-v2.coax)
 on the existing authenticated `claude-opus-5-5` writing client, low effort.
-Its [exported NPC brief](../../metaverse/worlds/characters/veyr-v2.json) carries name,
+Its [exported NPC brief](../../psionic/fixtures/verse-villain/veyr-v2.json) carries name,
 role, knowledge and an authored fallback greeting. A fresh line takes one
 external model call:
 

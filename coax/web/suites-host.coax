@@ -417,7 +417,6 @@ tool_main :: () -> int #export_c #effects(all) {
           if s.run_steps.count > 0 { ok = ok && proc_arg(h, "--run-steps") && proc_arg(h, s.run_steps); }
           if s.traversal.count > 0 { ok = ok && proc_arg(h, "--traversal") && proc_arg(h, s.traversal); }
           if s.library { ok = ok && proc_arg(h, "--library"); }
-          if s.root_only { ok = ok && proc_arg(h, "--root-only"); }
           if s.only.count > 0 { ok = ok && proc_arg(h, "--only") && proc_arg(h, s.only); }
         }
         lanes[l].tmp_n = 0;

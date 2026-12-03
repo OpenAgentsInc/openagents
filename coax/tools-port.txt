@@ -459,7 +459,6 @@ psionic/tests/robotics/panda_query_runtime_wiring.py
 psionic/tests/roofline.sh
 psionic/tests/startup.sh
 psionic/tests/training_dense_routing.py
-psionic/tests/verse_cast_fixture.py
 psionic/tools/continue_corpus.py
 psionic/tools/export/nanochat_export.py
 psionic/tools/pretrain_corpus.py

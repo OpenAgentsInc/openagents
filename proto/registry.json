@@ -4651,7 +4651,7 @@
       "tests": [
         "coax/lib/agent/engine/ledger-profile.coax"
       ],
-      "note": "The consent ledger, ~/.openagents/coder/consent/events.jsonl: one event of coax/lib/agent/engine/consent.coax a line, hash-chained. gt_line writes a line and gt_unline reads one; Coder (coder/tui/gate.coax) and the Metaverse Engine's chat open and save the ledger through this file. The fixture is ledgers the Coder CLI wrote. docs/protocol/consent-memory-ledgers-v1.md."
+      "note": "The consent ledger, ~/.openagents/coder/consent/events.jsonl: one event of coax/lib/consent.coax a line, hash-chained. gt_line writes a line and gt_unline reads one; Coder (coder/tui/gate.coax) and the Metaverse Engine's chat open and save the ledger through this file. The fixture is ledgers the Coder CLI wrote. docs/protocol/consent-memory-ledgers-v1.md."
     },
     {
       "id": "coder-memory-log-v1",

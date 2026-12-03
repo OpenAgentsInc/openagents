@@ -248,7 +248,7 @@ builds what it uses.
 | Parts I–III: the land, the light, movement | The frame loop, terrain, collision, the renderer and budgets | [the Metaverse Engine](../../books/metaverse-engine/README.md) Parts I–III |
 | Part IV: other players | The room server, the shared step, signed seats, prediction and interest | Metaverse Engine Part XII, chapters [86](../../books/metaverse-engine/ch086-one-server-owns-the-scene.md) to [98](../../books/metaverse-engine/ch098-versions-deploys-and-reconnect.md) |
 | Parts V and VII: rules and action combat | One pipeline for every action, and one bearing from a body's conditions | [Metaverse Engine chapter 102](../../books/metaverse-engine/ch102-ask-act-present.md) |
-| Part VI: the guard | A decision that arrives while play continues, and a guard that asks a Pylon | [Psionic chapters 28](../../books/psionic/ch028-a-decision-arrives-while-play-continues.md) to [32](../../books/psionic/ch032-a-guard-gives-directions.md) |
+| Part VI: the guard | A decision that arrives while play continues, and a guard that asks a Pylon | [Psionic chapters 28](../../books/psionic/ch028-a-decision-arrives-while-play-continues.md) to [Everglade chapters 34–36](ch034-measure-a-guard-decision.md) |
 | Signing in and your player key | Keys, signed events and HTTP auth | [Nostr chapters 21](../../books/nostr/ch021-events-ids-and-signatures.md) and [49](../../books/nostr/ch049-http-auth.md) |
 | Tips to a realm's maker | Lightning zaps and invoices | [Nostr chapter 71](../../books/nostr/ch071-lightning-zaps-and-goals.md), [Bitcoin chapter 114](../../books/bitcoin/ch114-invoices.md) |
 
@@ -378,4 +378,7 @@ agree with it (`python3 psionic/tests/book.py --book everglade`).
 | [31. Ship it](ch031-ship-it.md) | Partly implemented: release-set-canary-rollback-v1 |
 | [32. Run a live world](ch032-run-a-live-world.md) | Partly implemented: live-world-slo-mod-soak-v1 |
 | [33. Let's build a dragon](ch033-lets-build-a-dragon.md) | Runnable: dragon-shapechange-flight-v1 |
+| [34. Measure a guard decision](ch034-measure-a-guard-decision.md) | Runnable: bounded measurements and real Elephant evaluation; no gain over quiet |
+| [35. Directions on request](ch035-directions-on-request.md) | Partly implemented: explicit-help candidate; separate live smoke evaluation |
+| [36. A guard gives directions](ch036-a-guard-gives-directions.md) | Runnable: instant local help and opt-in remote shadow in the actual game |
 

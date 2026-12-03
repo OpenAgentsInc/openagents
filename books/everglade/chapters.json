@@ -812,6 +812,65 @@
       "adopted_by": [
         "metaverse/everglade/zone.coax"
       ]
+    },
+    {
+      "number": 34,
+      "title": "Measure a guard decision",
+      "file": "ch034-measure-a-guard-decision.md",
+      "status": "implemented",
+      "profile": "bounded measurements and real Elephant evaluation; no gain over quiet",
+      "depends_on": [
+        "psionic:29"
+      ],
+      "source": [
+        "metaverse/everglade/examples/guard-evaluation.coax",
+        "metaverse/everglade/npc/guard-evaluation.coax"
+      ],
+      "qualified_targets": [
+        "cpu"
+      ],
+      "adopted_by": []
+    },
+    {
+      "number": 35,
+      "title": "Directions on request",
+      "file": "ch035-directions-on-request.md",
+      "status": "partly implemented",
+      "profile": "explicit-help candidate; separate live smoke evaluation",
+      "depends_on": [
+        "psionic:28",
+        34
+      ],
+      "source": [
+        "metaverse/everglade/examples/guard-directions.coax",
+        "metaverse/everglade/npc/guard-guide.coax"
+      ],
+      "qualified_targets": [
+        "cpu"
+      ],
+      "adopted_by": [
+        "metaverse/everglade/npc/guard-guide-session.coax"
+      ]
+    },
+    {
+      "number": 36,
+      "title": "A guard gives directions",
+      "file": "ch036-a-guard-gives-directions.md",
+      "status": "implemented",
+      "profile": "instant local help and opt-in remote shadow in the actual game",
+      "depends_on": [
+        35
+      ],
+      "source": [
+        "metaverse/everglade/examples/guard-gives-directions.coax",
+        "metaverse/everglade/npc/guard-guide-policy.coax",
+        "metaverse/everglade/npc/guard-guide-game.coax",
+        "metaverse/everglade/npc/guard-guide-session.coax"
+      ],
+      "qualified_targets": [
+        "cpu"
+      ],
+      "adopted_by": []
     }
   ]
 }

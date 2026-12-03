@@ -1,6 +1,6 @@
 # 238. Pay for verified work
 
-> **Status: implemented.** In-process buyer escrow (`VpLedger`) and the W4.3 / `#13961` Executor Network **3-leg (`WORKER` + `VALIDATOR` + `MODULE AUTHOR`)** settlement layer are implemented, mutation-verified (`psionic/lib/peer/pay.coax`, 438/438 root mutants killed; `pay/executor-settlement.coax`, 101/101 killed; `psionic/lib/peer/settled-feed.coax`, 581/581 killed), and qualified end-to-end on **live Bitcoin mainnet (`--network bitcoin`)** across two distinct physical devices (Apple M5 Max worker + `coderos-4080` RTX 4080 Linux validator over a live Coax Nostr relay -> Breez Spark `0.27.2` mainnet settlement: `200 sats` worker + `50 sats` validator, plus `#13961` 3-leg author-royalty admission capped at `<= 25%` / `2500 bps`, `openagents pylon verify-relay` `#13963`, `real_bitcoin_moved: true`, verified recipient mainnet balances, zero double-spend on restart, and live signed `NIP-PYLON` kind `30201` pool projection with `paid_msat.bitcoin = 250000`). See [the W4.3 mainnet verification record](../../docs/verification/executor-w43-mainnet-settlement.md).
+> **Status: implemented.** In-process buyer escrow (`VpLedger`) and the W4.3 / `#13961` Executor Network **3-leg (`WORKER` + `VALIDATOR` + `MODULE AUTHOR`)** settlement layer are implemented, mutation-verified (`psionic/lib/peer/pay.coax`, 438/438 root mutants killed; `psionic/lib/peer/executor-settlement.coax`, 101/101 killed; `psionic/lib/peer/settled-feed.coax`, 581/581 killed), and qualified end-to-end on **live Bitcoin mainnet (`--network bitcoin`)** across two distinct physical devices (Apple M5 Max worker + `coderos-4080` RTX 4080 Linux validator over a live Coax Nostr relay -> Breez Spark `0.27.2` mainnet settlement: `200 sats` worker + `50 sats` validator, plus `#13961` 3-leg author-royalty admission capped at `<= 25%` / `2500 bps`, `openagents pylon verify-relay` `#13963`, `real_bitcoin_moved: true`, verified recipient mainnet balances, zero double-spend on restart, and live signed `NIP-PYLON` kind `30201` pool projection with `paid_msat.bitcoin = 250000`). See [the W4.3 mainnet verification record](../../docs/verification/executor-w43-mainnet-settlement.md).
 
 [Chapter 195](ch195-check-a-peers-work.md) built a checker. It admits a
 peer's receipt, samples some of the work, runs it again and says whether the
@@ -510,14 +510,14 @@ whole-sat rule and the recount's refusals.
 
 `peer/pay.coax` is an `#authority` file (`coax mutate psionic/lib/peer/pay.coax --root-only`:
 438/438 root mutants killed, 0 survived, 0 marked equivalent; it composes
-`pay/executor-settlement.coax` at **101/101 killed** including 3-leg author-royalty
+`psionic/lib/peer/executor-settlement.coax` at **101/101 killed** including 3-leg author-royalty
 splits (`#13961`) and `psionic/lib/executor-wire.coax`,
 with `psionic/lib/peer/settled-feed.coax` at 581/581 killed for reconciled public
 feeds and `NIP-PYLON` kind `30201` pool projection). Run it with the other Psionic units:
 
 ```shell
 psionic/check.sh --only peer/pay
-coax/bin/coax mutate pay/executor-settlement.coax --root-only
+coax/bin/coax mutate psionic/lib/peer/executor-settlement.coax --root-only
 coax/bin/coax mutate psionic/lib/peer/settled-feed.coax --root-only
 coax/web/tool.sh psionic/tools/executor-settle-e2e.coax
 ```
@@ -530,7 +530,7 @@ All W4.1–W4.3 and `#13961`/`#13963` components are implemented and qualified e
   (`psionic/lib/pylon/executor-selfcheck.coax`, `psionic/lib/peer/executor-audit.coax`,
   `openagents pylon executor start`, `openagents pylon validate --auto`, `openagents pylon verify-relay`).
 - **Three-leg escrow (`WORKER` + `VALIDATOR` + `MODULE AUTHOR`), Ch 234 / W5 verdicts, rolling UTC daily caps & W2.1 schemas:**
-  implemented in `pay/executor-settlement.coax` (`es_admit_three_leg_split`, hard `<= 25%` / `2500 bps` royalty cap, `101/101` mutants killed, `#13961`), `psionic/lib/peer/pay.coax`
+  implemented in `psionic/lib/peer/executor-settlement.coax` (`es_admit_three_leg_split`, hard `<= 25%` / `2500 bps` royalty cap, `101/101` mutants killed, `#13961`), `psionic/lib/peer/pay.coax`
   (`vp_exec_admit_replay_pair`, `vp_exec_admit_author_leg`, `vp_exec_admit_training_pair`, `vp_exec_owner_review`,
   `vp_exec_record_settlement`, `vp_exec_recount`), and `psionic/lib/executor-wire.coax`
   (`proto/openagents/executor/v1alpha1/settlement.proto`).

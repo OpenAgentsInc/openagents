@@ -8,7 +8,7 @@
 //   coax/bin/coax test psionic/lib/peer/author-royalty-wire.coax
 //   coax/bin/coax mutate psionic/lib/peer/author-royalty-wire.coax --root-only
 #load "../executor-wire.coax";
-#load "../../../pay/executor-settlement.coax";
+#load "executor-settlement.coax";
 #authority;
 
 ARW_SCHEMA :: "openagents.executor.author-royalty.v1";
