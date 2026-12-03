@@ -734,6 +734,7 @@ export const renderDomainWorkspaceScreen = (
         githubScopes: ctx.authStatus?.githubScopes ?? [],
         balance: ctx.accountBalance,
         usageSummary: ctx.usageSummary,
+        nowMs: model.nowMs,
         sessionContextPct: ctx.sessionContextPct,
         voiceAutoSpeak: model.voiceAutoSpeak,
         voiceSpeechRate: model.voiceSpeechRate,

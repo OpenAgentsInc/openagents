@@ -1,8 +1,9 @@
 import { Command, Component, Mount, Subscription } from "effect/ui"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
+import { formatUsdCredits } from "@openagentsinc/shared/credits.ts"
 import type { ProjectRecord } from "@openagentsinc/shared/teams-projects.ts"
-import { formatUsdSpend, type UsageSummary } from "@openagentsinc/shared/usage.ts"
+import type { UsageSummary } from "@openagentsinc/shared/usage.ts"
 import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import { McpElicitationResolvedState } from "@openagentsinc/ui/ai"
 import { dispatchComposerContextChip } from "@openagentsinc/ui/composer/prosemirror"
@@ -740,9 +741,7 @@ export const renderWorkspaceHeader = (
               children: [
                 Icon(h, { name: "activity", size: 12 }),
                 h.span.class("font-mono tabular-nums").children(
-                  ctx.effectiveCreditsMicros > 0
-                    ? `${formatUsdSpend(ctx.effectiveCreditsMicros)} · ${ctx.sessionContextPct}%`
-                    : `${formatUsdSpend(ctx.usageSummary?.todayUsdMicros ?? 0)} · ${ctx.sessionContextPct}%`
+                  `${formatUsdCredits(ctx.effectiveCreditsMicros)} cr · ${ctx.sessionContextPct}%`
                 )
               ]
             })

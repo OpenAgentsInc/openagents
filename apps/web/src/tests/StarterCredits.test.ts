@@ -1315,6 +1315,77 @@ describe("Convex atomic cloud sandbox credit deduction (events:appendEvent & sna
       }).pipe(Effect.provide(makeConfectTestLayer()))
   )
 
+  it.effect(
+    "getBalance recomputes live active balance from creditGrants when an earlier grant expired",
+    () =>
+      Effect.gen(function*() {
+        const testConfect = yield* TestConfect
+        const now = Date.now()
+        const accountId = "acct_multigrant_live"
+        const expiredMs = now - 60_000
+        const futureMs = now + 30 * 86_400_000
+
+        // Seed stale accountBalances pointing at Grant 1's expired timestamp + both grants in creditGrants.
+        yield* testConfect.run(
+          Effect.gen(function*() {
+            const writer = yield* DatabaseWriter
+            yield* writer
+              .table("accountBalances")
+              .insert({
+                accountId,
+                paidMsat: 0,
+                promoMicros: 102_000_000,
+                promoNearestExpiryMs: expiredMs,
+                updatedMs: now - 120_000
+              })
+              .pipe(Effect.orDie)
+            yield* writer
+              .table("creditGrants")
+              .insert({
+                grantId: `expired_grant:${accountId}`,
+                grantType: "github_starter_100",
+                accountId,
+                githubUserId: "777",
+                githubLogin: "multigrant",
+                initialMicros: 100_000_000,
+                remainingMicros: 2_000_000,
+                grantedAtMs: now - 3 * 86_400_000,
+                expiresAtMs: expiredMs,
+                updatedMs: now - 120_000
+              })
+              .pipe(Effect.orDie)
+            yield* writer
+              .table("creditGrants")
+              .insert({
+                grantId: `active_grant:${accountId}`,
+                grantType: "manual_grant",
+                accountId,
+                githubUserId: "",
+                githubLogin: "",
+                initialMicros: 100_000_000,
+                remainingMicros: 100_000_000,
+                grantedAtMs: now - 3_600_000,
+                expiresAtMs: futureMs,
+                updatedMs: now - 3_600_000
+              })
+              .pipe(Effect.orDie)
+          })
+        )
+
+        const authed = testConfect.withIdentity({
+          subject: accountId,
+          issuer: "https://openagents.com",
+          email: "multigrant@openagents.com",
+          sid: "sid_multigrant",
+          trust: "L2",
+          orgId: "org_openagents"
+        })
+        const bal = yield* authed.query(refs.public.accounts.getBalance)
+        expect(bal?.promoMicros).toBe(100_000_000)
+        expect(bal?.promoNearestExpiryMs).toBe(futureMs)
+      }).pipe(Effect.provide(makeConfectTestLayer()))
+  )
+
   it("routes native POST /api/auth/github/connect through WorkOS Pipes PKCE when WorkOS is enabled (never direct github.com csrf_check_failed)", async () => {
     const now = Date.now()
     let pipesConnected = false

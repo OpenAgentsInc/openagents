@@ -213,6 +213,73 @@ export const computeActiveBalanceFromRecords = (input: {
   }
 }
 
+export interface EffectiveCreditsResolution {
+  readonly creditsMicros: number
+  readonly expiresAtMs: number | null
+  readonly balanceExpired: boolean
+}
+
+/**
+ * Resolves the active USD credit balance across the reactive `accountBalances`
+ * document and the server-computed `/api/v1/usage/summary` snapshot.
+ *
+ * - An unexpired `accountBalances` doc wins so live post-turn deductions update
+ *   immediately without waiting for `/api/v1/usage/summary` to refetch.
+ * - When `accountBalances.promoNearestExpiryMs` has passed (for example, an
+ *   older starter grant expired while a newer grant is still active), fall back
+ *   to the non-expired `usageSummary.usdCreditsMicros` rather than falsely
+ *   zeroing out active credits.
+ */
+export const resolveEffectiveCredits = (input: {
+  readonly accountBalance: {
+    readonly promoMicros: number
+    readonly promoNearestExpiryMs: number | null
+  } | null
+  readonly usageSummary: {
+    readonly usdCreditsMicros: number
+    readonly creditsExpiresAtMs?: number | null | undefined
+  } | null
+  readonly nowMs: number
+}): EffectiveCreditsResolution => {
+  const balance = input.accountBalance
+  const usage = input.usageSummary
+  const nowMs = input.nowMs
+
+  const balanceExpired =
+    balance !== null &&
+    balance.promoNearestExpiryMs !== null &&
+    nowMs >= balance.promoNearestExpiryMs
+
+  const activeUsageMicros =
+    usage !== null
+      ? usage.creditsExpiresAtMs == null || nowMs < usage.creditsExpiresAtMs
+        ? Math.max(0, Math.trunc(usage.usdCreditsMicros))
+        : 0
+      : null
+
+  if (balance !== null && !balanceExpired) {
+    return {
+      creditsMicros: Math.max(0, Math.trunc(balance.promoMicros)),
+      expiresAtMs: balance.promoNearestExpiryMs ?? usage?.creditsExpiresAtMs ?? null,
+      balanceExpired: false
+    }
+  }
+
+  if (activeUsageMicros !== null) {
+    return {
+      creditsMicros: activeUsageMicros,
+      expiresAtMs: usage?.creditsExpiresAtMs ?? balance?.promoNearestExpiryMs ?? null,
+      balanceExpired
+    }
+  }
+
+  return {
+    creditsMicros: 0,
+    expiresAtMs: balance?.promoNearestExpiryMs ?? usage?.creditsExpiresAtMs ?? null,
+    balanceExpired
+  }
+}
+
 interface ModelMicrosRate {
   /** USD micros per 1M input tokens */
   readonly inputPerMillion: number

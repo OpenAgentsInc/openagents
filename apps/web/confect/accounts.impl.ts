@@ -388,7 +388,42 @@ const getBalance = FunctionImpl.make(schema, accountsSpec, "getBalance", () =>
       .first()
       .pipe(Effect.orDie);
 
-    return Option.getOrNull(existing);
+    if (Option.isNone(existing)) {
+      return null;
+    }
+
+    const grants = yield* reader
+      .table("creditGrants")
+      .index("by_accountId", (q) => q.eq("accountId", account.accountId))
+      .collect()
+      .pipe(Effect.orDie);
+
+    if (grants.length === 0) {
+      return existing.value;
+    }
+
+    const nowMs = Date.now();
+    let activePromo = 0;
+    let nearestExpiryMs: number | null = null;
+    for (const grant of grants) {
+      if (nowMs >= grant.expiresAtMs) continue;
+      const rem = Math.max(0, Math.trunc(grant.remainingMicros));
+      if (rem > 0) {
+        activePromo += rem;
+        if (nearestExpiryMs === null || grant.expiresAtMs < nearestExpiryMs) {
+          nearestExpiryMs = grant.expiresAtMs;
+        }
+      }
+    }
+    if (nearestExpiryMs === null) {
+      nearestExpiryMs = existing.value.promoNearestExpiryMs;
+    }
+
+    return {
+      ...existing.value,
+      promoMicros: activePromo,
+      promoNearestExpiryMs: nearestExpiryMs,
+    };
   }),
 );
 

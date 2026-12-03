@@ -1,6 +1,7 @@
 import { Command, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
+import { resolveEffectiveCredits } from "@openagentsinc/shared/credits.ts"
 import {
   ActivityLogDisplayMode,
   AUTO_SETTLE_DEFAULT_INACTIVE_DAYS,
@@ -107,6 +108,7 @@ export const SettingsPageProps = Schema.Struct({
   githubScopes: Schema.optional(Schema.Array(Schema.String)),
   balance: Schema.NullOr(AccountBalanceSummary),
   usageSummary: Schema.optional(Schema.NullOr(UsageSummary)),
+  nowMs: Schema.optional(Schema.Number),
   sessionContextPct: Schema.optional(Schema.Number),
   voiceAutoSpeak: Schema.optional(Schema.Boolean),
   voiceSpeechRate: Schema.optional(Schema.Number),
@@ -1524,33 +1526,31 @@ export const SettingsPage = Html.component({
 
     const balance = props.balance
     const usage = props.usageSummary ?? null
-    const activeBalancePromoMicros =
-      balance !== null
-        ? balance.promoNearestExpiryMs === null || Date.now() < balance.promoNearestExpiryMs
-          ? Math.max(0, balance.promoMicros)
-          : 0
-        : null
-    const effectiveCreditsMicros =
-      activeBalancePromoMicros !== null
-        ? activeBalancePromoMicros
-        : Math.max(0, usage?.usdCreditsMicros ?? 0)
+    const resolvedCredits = resolveEffectiveCredits({
+      accountBalance: balance,
+      usageSummary: usage,
+      nowMs: props.nowMs ?? Date.now()
+    })
+    const effectiveCreditsMicros = resolvedCredits.creditsMicros
+    const effectiveCreditsExpiryMs = resolvedCredits.expiresAtMs
     const hasPromoUsd = effectiveCreditsMicros > 0
     const hasActiveSyncedCredit = balance !== null && balance.paidMsat > 0
+    const hasBalanceSource = balance !== null || usage !== null
     const balanceDisplay = hasPromoUsd
       ? formatUsdMicros(effectiveCreditsMicros)
       : hasActiveSyncedCredit
         ? "Active"
-        : balance !== null
+        : hasBalanceSource
           ? "$0.00"
           : "—"
     const resolvedBalanceDisplay = balanceDisplay
     const balanceDescription = hasPromoUsd
-      ? balance !== null && balance.promoNearestExpiryMs !== null
-        ? `USD promotional credits available · expires ${formatExpiryDate(balance.promoNearestExpiryMs)}`
+      ? effectiveCreditsExpiryMs !== null
+        ? `USD promotional credits available · expires ${formatExpiryDate(effectiveCreditsExpiryMs)}`
         : "USD credits available for cloud sandboxes and model turns."
       : hasActiveSyncedCredit
         ? "Account credits are active and synced for cloud execution."
-        : balance !== null
+        : hasBalanceSource
           ? "No USD credits currently remaining on this account."
           : "Live credit balance will appear here once synced for your account."
 

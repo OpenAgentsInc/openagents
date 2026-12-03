@@ -62,8 +62,8 @@ const highestProviderWindow = (
 
 /**
  * Condensed Usage Strip pinned inside the sidebar footer above the account row.
- * Collapses to a single slim line when idle (credits or today spend + ctx %) and only
- * reveals token spend or real external provider quota bars when non-empty.
+ * Collapses to a single slim line when idle (remaining USD credits + ctx %) and only
+ * reveals today's token spend or real external provider quota bars when non-empty.
  */
 export const UsageStrip = <Msg>(
   h: Html.H<Msg>,
@@ -93,10 +93,8 @@ export const UsageStrip = <Msg>(
     ? highestProviderWindow(summary.providers)
     : []
   const hasTodayActivity = todayTokensRaw > 0 || todayUsdMicros > 0 || activeRuns > 0
-  const primaryLabel =
-    creditsMicros > 0
-      ? `${formatUsdCredits(creditsMicros)} cr`
-      : todaySpend
+  const creditsFormatted = formatUsdCredits(creditsMicros)
+  const primaryLabel = `${creditsFormatted} cr`
 
   return h.div
     .attrs({
@@ -125,7 +123,7 @@ export const UsageStrip = <Msg>(
           className: "min-w-0 flex-1 justify-between px-1.5 text-left",
           attrs: {
             "data-testid": "usage-strip-open-btn",
-            title: "Open usage & credits"
+            title: `${creditsFormatted} remaining credits · ${todaySpend} spent today`
           },
           onClick: options.onOpenDetails,
           children: [
@@ -168,7 +166,9 @@ export const UsageStrip = <Msg>(
           .attrs({ "data-testid": "usage-strip-today" })
           .children(
             h.span.class("truncate").children(
-              todayTokensRaw > 0 ? `${todayTokens} tok · ${todaySpend}` : todaySpend
+              todayTokensRaw > 0
+                ? `${todayTokens} tok · ${todaySpend} spent`
+                : `${todaySpend} spent`
             ),
             activeRuns > 0
               ? h.span.class("shrink-0 font-mono text-primary").children(`${activeRuns} live`)

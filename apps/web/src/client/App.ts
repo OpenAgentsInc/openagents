@@ -35,6 +35,7 @@ import {
   readLocalAutoSettleDays,
   readLocalMinimapEnabled
 } from "@openagentsinc/shared/thread-hygiene.ts"
+import { resolveEffectiveCredits } from "@openagentsinc/shared/credits.ts"
 import { estimateSessionContextPct } from "@openagentsinc/shared/usage.ts"
 import type { ChatMessage } from "@openagentsinc/shared/wire.ts"
 import {
@@ -1313,19 +1314,13 @@ export const App = AppSpec.make({
     const activeProviderLabel =
       snapshot?.providerLabel ??
       (activeProviderAccount ? providerDisplayName(activeProviderAccount.provider) : undefined)
-    const activeAccountPromoMicros =
-      accountBalance !== null
-        ? accountBalance.promoNearestExpiryMs === null ||
-          model.nowMs < accountBalance.promoNearestExpiryMs
-          ? Math.max(0, accountBalance.promoMicros)
-          : 0
-        : null
-    const effectiveCreditsMicros =
-      activeAccountPromoMicros !== null
-        ? activeAccountPromoMicros
-        : Math.max(0, usageSummary?.usdCreditsMicros ?? 0)
-    const creditsExpiresAtMs =
-      accountBalance?.promoNearestExpiryMs ?? usageSummary?.creditsExpiresAtMs ?? null
+    const resolvedCredits = resolveEffectiveCredits({
+      accountBalance,
+      usageSummary,
+      nowMs: model.nowMs
+    })
+    const effectiveCreditsMicros = resolvedCredits.creditsMicros
+    const creditsExpiresAtMs = resolvedCredits.expiresAtMs
     const starterClaimed = usageSummary?.starterClaimed === true
     const starterCapReached = usageSummary?.starterCapReached === true
     const usingManagedCloudCredits =
@@ -1334,7 +1329,10 @@ export const App = AppSpec.make({
       (activeProviderAccount === undefined ||
         activeProviderAccount.providerAccountId === MANAGED_PROVIDER_ACCOUNT_ID)
     const creditsBalanceLoaded =
-      AsyncResult.isSuccess(balanceResult) || AsyncResult.isSuccess(usageResult)
+      (AsyncResult.isSuccess(balanceResult) &&
+        accountBalance !== null &&
+        !resolvedCredits.balanceExpired) ||
+      AsyncResult.isSuccess(usageResult)
     const paidMsat = accountBalance?.paidMsat ?? 0
     const showZeroCreditsBanner =
       authSignedIn &&
