@@ -333,16 +333,16 @@ Three limits contain it today:
 ## The example
 
 The example is
-[bitcoin/examples/legacy-sighash.coax](../../bitcoin/examples/legacy-sighash.coax).
+[protocols/bitcoin/examples/legacy-sighash.coax](../../protocols/bitcoin/examples/legacy-sighash.coax).
 It hashes one input under twelve hash types and finds what each one
 signs, shows the `SIGHASH_SINGLE` bug on two transactions, hashes four
 scriptCodes and runs FindAndDelete on three, counts the bytes quadratic
 hashing reads, and checks every row of `sighash.json`.
 
-<!-- source: bitcoin/examples/legacy-sighash.coax example -->
+<!-- source: protocols/bitcoin/examples/legacy-sighash.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/script.coax";
-#load "../../coax/tests/bitcoin/script_vectors.coax";
+#load "../../../coax/lib/bitcoin/script.coax";
+#load "../../../coax/tests/bitcoin/script_vectors.coax";
 #import "Basic";
 
 // A transaction read into fixed room, and the view the signature hash
@@ -520,7 +520,7 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run bitcoin/examples/legacy-sighash.coax --run-steps 250000000
+coax/bin/coax run protocols/bitcoin/examples/legacy-sighash.coax --run-steps 250000000
 ```
 
 It prints:
@@ -594,17 +594,17 @@ What the output shows:
 
 The book's checks run this program in debug and release builds and
 compare the output with
-[bitcoin/fixtures/legacy-sighash.out](../../bitcoin/fixtures/legacy-sighash.out).
+[protocols/bitcoin/fixtures/legacy-sighash.out](../../protocols/bitcoin/fixtures/legacy-sighash.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/legacy-sighash.coax](../../bitcoin/examples/checks/legacy-sighash.coax),
+[protocols/bitcoin/examples/checks/legacy-sighash.coax](../../protocols/bitcoin/examples/checks/legacy-sighash.coax),
 which loads the example.
 
-<!-- source: bitcoin/examples/checks/legacy-sighash.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/legacy-sighash.coax check -->
 ```jai
 // What each hash type commits to, found by changing one byte of each part:
 // bit 0 input 0's outpoint, 1 its sequence, 2 input 1's sequence, 3 output
@@ -682,7 +682,7 @@ which loads the example.
 To run them:
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/legacy-sighash.coax --run-steps 250000000
+coax/bin/coax test protocols/bitcoin/examples/checks/legacy-sighash.coax --run-steps 250000000
 ```
 
 CHECKS37
@@ -706,7 +706,7 @@ the hash of 1 past the outputs, and each byte count, by measuring the
 preimage the reference hashes for transactions of 1 to 6,756 inputs.
 
 ```shell
-python3 coax/tests/bitcoin/sighash_examples.py legacy bitcoin/fixtures/legacy-sighash.out
+python3 coax/tests/bitcoin/sighash_examples.py legacy protocols/bitcoin/fixtures/legacy-sighash.out
 ```
 
 On 2026-11-03 it reports 23 values that agree with the reference.

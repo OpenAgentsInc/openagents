@@ -251,15 +251,15 @@ without the checksum, to the caller's buffers.
 
 ## The example
 
-The example is [bitcoin/examples/bech32.coax](../../bitcoin/examples/bech32.coax). It
+The example is [protocols/bitcoin/examples/bech32.coax](../../protocols/bitcoin/examples/bech32.coax). It
 prints the polymod states for `a`, regroups `7e 7e`, encodes and decodes
 NIP-19's example npub, re-encodes an uppercase string, and shows six
 refusals.
 
-<!-- source: bitcoin/examples/bech32.coax example -->
+<!-- source: protocols/bitcoin/examples/bech32.coax example -->
 ```jai
-#load "../../coax/lib/nostr/nip19-core.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/nostr/nip19-core.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -366,7 +366,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run bitcoin/examples/bech32.coax
+coax/bin/coax run protocols/bitcoin/examples/bech32.coax
 ```
 
 The states and checksum words are the ones worked out by hand, and the npub
@@ -420,14 +420,14 @@ The refusals:
   spare bits is 1.
 
 The book's checks run this program in debug and release builds and compare
-the output with [bitcoin/fixtures/bech32.out](../../bitcoin/fixtures/bech32.out).
+the output with [protocols/bitcoin/fixtures/bech32.out](../../protocols/bitcoin/fixtures/bech32.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/bech32.coax](../../bitcoin/examples/checks/bech32.coax), which
+[protocols/bitcoin/examples/checks/bech32.coax](../../protocols/bitcoin/examples/checks/bech32.coax), which
 loads the example, so running the example doesn't run them. They compare
 the code with published and hand-derived values:
 
@@ -442,7 +442,7 @@ the code with published and hand-derived values:
 - NIP-19's two npub examples encode from their hex keys and decode back;
 - `7e 7e` regroups to 15, 25, 31, 0.
 
-<!-- source: bitcoin/examples/checks/bech32.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/bech32.coax check -->
 ```jai
 // BIP-173's valid Bech32 strings, copied from the pinned
 // coax/tests/vectors/upstream/bip173/bip-0173.mediawiki. Each decodes, and
@@ -550,8 +550,8 @@ NPUBS :: [4] string.[
 To run them:
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/bech32.coax
-coax/bin/coax mutate bitcoin/examples/checks/bech32.coax --root-only
+coax/bin/coax test protocols/bitcoin/examples/checks/bech32.coax
+coax/bin/coax mutate protocols/bitcoin/examples/checks/bech32.coax --root-only
 ```
 
 `coax test` runs 19 checks, including the loaded files' own checks, in

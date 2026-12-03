@@ -397,12 +397,12 @@ with Core's result.
 ## The example
 
 The example is
-[bitcoin/examples/timelocks.coax](../../bitcoin/examples/timelocks.coax).
+[protocols/bitcoin/examples/timelocks.coax](../../protocols/bitcoin/examples/timelocks.coax).
 
-<!-- source: bitcoin/examples/timelocks.coax example -->
+<!-- source: protocols/bitcoin/examples/timelocks.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/locktime.coax";
-#load "../../coax/tests/bitcoin/script_vectors.coax";
+#load "../../../coax/lib/bitcoin/locktime.coax";
+#load "../../../coax/tests/bitcoin/script_vectors.coax";
 #import "Basic";
 
 // A transaction read into fixed room, with the scriptPubKey its input
@@ -671,17 +671,17 @@ Bitcoin Core rows that use CHECKLOCKTIMEVERIFY or CHECKSEQUENCEVERIFY
 
 The book's checks run this program in debug and release builds and
 compare the output with
-[bitcoin/fixtures/timelocks.out](../../bitcoin/fixtures/timelocks.out).
+[protocols/bitcoin/fixtures/timelocks.out](../../protocols/bitcoin/fixtures/timelocks.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/timelocks.coax](../../bitcoin/examples/checks/timelocks.coax),
+[protocols/bitcoin/examples/checks/timelocks.coax](../../protocols/bitcoin/examples/checks/timelocks.coax),
 which loads the example.
 
-<!-- source: bitcoin/examples/checks/timelocks.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/timelocks.coax check -->
 ```jai
 // Each copied row gives Core's verdict with the opcodes' flags on, and
 // spends with them off: before its soft fork each opcode was a NOP.
@@ -740,7 +740,7 @@ which loads the example.
 ```
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/timelocks.coax --run-steps 250000000
+coax/bin/coax test protocols/bitcoin/examples/checks/timelocks.coax --run-steps 250000000
 ```
 
 On 2026-11-03 `coax test` runs 184 checks, including the loaded files'
@@ -791,7 +791,7 @@ JSON file, recomputes both verdicts for it, and recounts the Core rows
 that reach either opcode with the reference's verdicts.
 
 ```shell
-python3 -I coax/tests/bitcoin/locktime_examples.py bitcoin/fixtures/timelocks.out
+python3 -I coax/tests/bitcoin/locktime_examples.py protocols/bitcoin/fixtures/timelocks.out
 ```
 
 On 2026-11-03 it reports 1,733 values that agree with the reference.

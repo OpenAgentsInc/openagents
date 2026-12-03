@@ -52,8 +52,8 @@ nonzero tip would claim a complete history it did not have.
 and spend occurrences, and all three cursors in one atomic KV batch. Every
 failure returns no publishable batch and leaves the live source unchanged.
 `axi_disconnect_vartime` shares that rule. The durable
-[file adapter](../../bitcoin/examples/live/address-index.coax) syncs block bytes before
-the one state frame, using the shared [file implementation](../../bitcoin/platform/index-file.coax).
+[file adapter](../../protocols/bitcoin/examples/live/address-index.coax) syncs block bytes before
+the one state frame, using the shared [file implementation](../../protocols/bitcoin/platform/index-file.coax).
 It requires exclusive file ownership and immutable block bodies.
 
 Archived occurrences survive disconnect. Queries use the light chain's
@@ -73,7 +73,7 @@ The query requires caller-sized arrays and returns `LC_CAPACITY` instead of
 a truncated history; arrays are scratch unless the result code is `LC_OK`.
 Rows follow stored key order, not a promise of newest-first sorting.
 
-The [worked program](../../bitcoin/examples/address-index.coax) connects one mined
+The [worked program](../../protocols/bitcoin/examples/address-index.coax) connects one mined
 regtest block, queries its output script, then disconnects it:
 
 ```text
@@ -87,9 +87,9 @@ disconnect: balance 0 sat, 0 transactions, 0 outputs
 For a durable database, run:
 
 ```shell
-coax/web/tool.sh bitcoin/examples/live/address-index.coax init regtest STATE
-coax/web/tool.sh bitcoin/examples/live/address-index.coax apply regtest STATE BLOCKFILE HEADERS NOW BLOCK...
-coax/web/tool.sh bitcoin/examples/live/address-index.coax address regtest STATE ADDRESS
+coax/web/tool.sh protocols/bitcoin/examples/live/address-index.coax init regtest STATE
+coax/web/tool.sh protocols/bitcoin/examples/live/address-index.coax apply regtest STATE BLOCKFILE HEADERS NOW BLOCK...
+coax/web/tool.sh protocols/bitcoin/examples/live/address-index.coax address regtest STATE ADDRESS
 ```
 
 The shared adapter also provides `tip`, `get`, `disconnect` and `recover`,

@@ -828,7 +828,7 @@ no total at all.
 ## The example
 
 The example is
-[nostr/examples/markets-orders.coax](../../nostr/examples/markets-orders.coax). It
+[protocols/nostr/examples/markets-orders.coax](../../protocols/nostr/examples/markets-orders.coax). It
 signs 10 events with the published test keys: Alice's stall and two
 products, Alice's bike listing in sats, Carol's three listings in USD, EUR
 and GBP (the room is a draft), and Bob's three orders on Lightning, on
@@ -839,11 +839,11 @@ a request with three options and picks the Lightning one, and Alice writes
 a status update. The refusals use unsigned events and plain messages,
 because no signer here would write them.
 
-<!-- source: nostr/examples/markets-orders.coax example -->
+<!-- source: protocols/nostr/examples/markets-orders.coax example -->
 ```jai
-#load "../../coax/lib/nostr/nip15.coax";
-#load "../../coax/lib/nostr/nip69.coax";
-#load "../../coax/lib/nostr/event_sign.coax";
+#load "../../../coax/lib/nostr/nip15.coax";
+#load "../../../coax/lib/nostr/nip69.coax";
+#load "../../../coax/lib/nostr/event_sign.coax";
 #import "Basic";
 
 STATUS15 :: [10] string.["ok", "event", "kind", "not JSON", "bad field", "missing field", "d tag is not the id", "limit", "wrong type", "duplicate"];
@@ -1062,11 +1062,11 @@ unsigned_content :: (kind: int, tags: string, content: string, out: [] u8) -> No
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run nostr/examples/markets-orders.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/markets-orders.coax --run-steps 250000000
 ```
 
 It prints this transcript, which is kept in
-[nostr/fixtures/markets-orders.out](../../nostr/fixtures/markets-orders.out) and
+[protocols/nostr/fixtures/markets-orders.out](../../protocols/nostr/fixtures/markets-orders.out) and
 which the book's checks compare in debug and release. It exits with
 status 0.
 
@@ -1149,7 +1149,7 @@ input and its exact diagnostic:
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/markets-orders.coax](../../nostr/examples/checks/markets-orders.coax),
+[protocols/nostr/examples/checks/markets-orders.coax](../../protocols/nostr/examples/checks/markets-orders.coax),
 which loads the example, so running the example doesn't run them. They
 compare the code with values that share no code with it:
 
@@ -1165,7 +1165,7 @@ compare the code with values that share no code with it:
   (the case matters) and `on-chain` read and are never settled; orders on
   `onchain`, `lightning` and `spark` may be settled.
 
-<!-- source: nostr/examples/checks/markets-orders.coax check -->
+<!-- source: protocols/nostr/examples/checks/markets-orders.coax check -->
 ```jai
 // The ids from a Python script written from NIP-01, NIP-15, NIP-99 and
 // NIP-69 (it shares no code with Coax): hashlib.sha256 of
@@ -1267,7 +1267,7 @@ py :: (k: int, out: [] u8, scratch: [] u8) -> NostrEvent {
 ```
 
 ```shell
-coax/bin/coax test nostr/examples/checks/markets-orders.coax --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/markets-orders.coax --run-steps 250000000
 ```
 
 On 2026-11-01, `coax test` ran 382 checks, including the loaded files'
@@ -1338,7 +1338,7 @@ none surviving and none marked equivalent. The full mutation run
 
 ## Sources
 
-- [NIP-99](../../nostr/nips/official/99.md)
-- [NIP-69](../../nostr/nips/official/69.md)
-- [NIP-15](../../nostr/nips/official/15.md)
+- [NIP-99](../../protocols/nostr/nips/official/99.md)
+- [NIP-69](../../protocols/nostr/nips/official/69.md)
+- [NIP-15](../../protocols/nostr/nips/official/15.md)
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

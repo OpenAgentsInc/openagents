@@ -40,7 +40,7 @@
 #load "../../coax/lib/nostr/host/browser.coax";
 #load "../../coax/lib/nostr/host/tailnet.coax";
 #load "host_grants.coax";
-#load "../../apps/cli/relay.coax";
+#load "../cli/relay.coax";
 #load "../../coax/lib/nostr/nip19-core.coax";
 #load "../../coax-libs/agent/session/log.coax";   // the session log's reader
 #load "../../coax-libs/agent/cli/json-output.coax";   // what --json prints (cj_*)

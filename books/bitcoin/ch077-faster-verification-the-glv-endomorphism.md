@@ -323,16 +323,16 @@ stays for every secret: signing, key generation and ECDH don't change.
 
 ## The example
 
-[bitcoin/examples/glv.coax](../../bitcoin/examples/glv.coax) checks the constants,
+[protocols/bitcoin/examples/glv.coax](../../protocols/bitcoin/examples/glv.coax) checks the constants,
 splits chapter 19's `u1` and `u2` and three edge scalars, counts the work
 of both paths for chapter 19's signature and for BIP-340 vector 1, and
 refuses the signature after one bit of its hash changes:
 
-<!-- source: bitcoin/examples/glv.coax example -->
+<!-- source: protocols/bitcoin/examples/glv.coax example -->
 ```jai
-#load "../../coax/lib/crypto/ecdsa_verify.coax";
-#load "../../coax/lib/crypto/schnorr.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/crypto/ecdsa_verify.coax";
+#load "../../../coax/lib/crypto/schnorr.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -451,7 +451,7 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run bitcoin/examples/glv.coax
+coax/bin/coax run protocols/bitcoin/examples/glv.coax
 ```
 
 ```text
@@ -506,13 +506,13 @@ first addition; this path skips that doubling.
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/glv.coax](../../bitcoin/examples/checks/glv.coax), which
+[protocols/bitcoin/examples/checks/glv.coax](../../protocols/bitcoin/examples/checks/glv.coax), which
 loads the example. For seeded `a`, `b` and `P`, both paths must give the
 same point, every half must be below `2^128` and the endomorphism path must
 spend at most 129 doublings and fewer additions. Chapter 19's signature
 must verify, and each one-bit change to its hash, `r` or `s` must refuse:
 
-<!-- source: bitcoin/examples/checks/glv.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/glv.coax check -->
 ```jai
 // For seeded scalars a and b and a seeded point P, both paths give the same
 // a·G + b·P, every half of the two splits is below 2^128, and the
@@ -542,7 +542,7 @@ must verify, and each one-bit change to its hash, `r` or `s` must refuse:
 ```
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/glv.coax
+coax/bin/coax test protocols/bitcoin/examples/checks/glv.coax
 ```
 
 `coax test` runs 151 checks, including the loaded files' own checks, in
@@ -710,7 +710,7 @@ by itself prove target timing or register erasure (see the qualification limits
 in the record).
 
 ```shell
-CC=/usr/bin/clang python3 -I nostr/coax-nostr/fuzz/build_oracle.py --fetch --reviewed
+CC=/usr/bin/clang python3 -I protocols/nostr/coax-nostr/fuzz/build_oracle.py --fetch --reviewed
 coax/tests/bitcoin/secp_bench.sh --release
 coax/tests/bitcoin/secp_bench.sh --checked
 coax/tests/bitcoin/secp_bench.sh --release --wasm
@@ -763,7 +763,7 @@ coax/tests/bitcoin/secp_bench.sh --release --wasm
   Cryptography*, Springer 2004, algorithm 3.74 and section 3.5.
 - [libsecp256k1](https://github.com/bitcoin-core/secp256k1), release
   `v0.8.0`, pinned in
-  [UPSTREAM.json](../../nostr/coax-nostr/fuzz/UPSTREAM.json):
+  [UPSTREAM.json](../../protocols/nostr/coax-nostr/fuzz/UPSTREAM.json):
   `src/scalar_impl.h` (`secp256k1_scalar_split_lambda`, its constants and
   its proof), `src/scalar_8x32_impl.h` (`secp256k1_scalar_mul_shift_var`),
   `src/field.h` (`secp256k1_const_beta`), `src/ecmult_impl.h`

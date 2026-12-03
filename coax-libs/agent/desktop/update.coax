@@ -10,7 +10,7 @@
 // (file: only when allowed, for tests), a positive size and a 64-hex SHA-256. dc_update_archive
 // checks a downloaded archive's size and SHA-256. Unpacking, code signatures and swapping the app
 // are each platform's own (codesign on a Mac), outside the core.
-// Pinned: proto/coder/desktop-update-v1.json (signed with CryptoKit, the app's verifier library).
+// Pinned: protocols/proto/coder/desktop-update-v1.json (signed with CryptoKit, the app's verifier library).
 //   coax/bin/coax test coax-libs/agent/desktop/update.coax --library
 #load "os.coax";
 #load "../../../coax/lib/crypto/ed25519.coax";
@@ -381,7 +381,7 @@ dc_update_health_verdict :: (pending: bool, started_ms: int, now_ms: int, timeou
   return DC_HEALTH_WAIT;
 }
 
-// The pinned envelope (proto/coder/desktop-update-v1.json), for the checks.
+// The pinned envelope (protocols/proto/coder/desktop-update-v1.json), for the checks.
 DC_UPDATE_TEST_KEY_ID :: "openagents-desktop-test";
 DC_UPDATE_TEST_KEY :: "79b5562e8fe654f94078b112e8a98ba7901f853ae695bed7e0e3910bad049664";
 DC_UPDATE_TEST_ENVELOPE :: "{\"schema\":\"openagents.desktop.update.v1\",\"key\":\"openagents-desktop-test\",\"payload\":\"eyJzY2hlbWEiOiJvcGVuYWdlbnRzLmRlc2t0b3AudXBkYXRlLnYxIiwidmVyc2lvbiI6IjEuMi4zIiwiYnVpbGQiOjQyLCJidW5kbGVfaWQiOiJjb20ub3BlbmFnZW50cy5kZXNrdG9wIiwidGVhbV9pZCI6IkhRV1NHMjZMNDMiLCJ1cmwiOiJodHRwczovL2dpdGh1Yi5jb20vT3BlbkFnZW50c0luYy9vcGVuYWdlbnRzL3JlbGVhc2VzL2Rvd25sb2FkL29wZW5hZ2VudHMtZGVza3RvcC12MS4yLjMvT3BlbkFnZW50cy56aXAiLCJzaGEyNTYiOiI5OThiZDU0OWQ2MmM0MjAwOWM0ODkzNGEwNjE5MThkZTllMzI0OTk0ODNhMDMxNTI1N2UyZDhhM2JkYjQzMTRjIiwic2l6ZSI6MzksIm5vdGVzIjoiQSB0ZXN0IHJlbGVhc2UuIn0=\",\"signature\":\"Qeh8sv8ojRp0wdufpPI05J6Jw1H8jGQi6acllf7TtdZ4ARoU8EgveswABCcmTpbGp0Q4EylQXEKJQrvbipyzCQ==\"}";

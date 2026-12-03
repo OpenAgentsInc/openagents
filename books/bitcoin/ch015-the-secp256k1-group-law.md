@@ -221,14 +221,14 @@ small cases by hand.
 
 ## The example
 
-The example is [bitcoin/examples/group-law.coax](../../bitcoin/examples/group-law.coax).
+The example is [protocols/bitcoin/examples/group-law.coax](../../protocols/bitcoin/examples/group-law.coax).
 It negates, doubles and adds `G`, shows `G` with `Z = 2`, encodes `G`,
 lifts `x = 1` and shows five refusals.
 
-<!-- source: bitcoin/examples/group-law.coax example -->
+<!-- source: protocols/bitcoin/examples/group-law.coax example -->
 ```jai
-#load "../../coax/lib/crypto/secp_group.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/crypto/secp_group.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -320,7 +320,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run bitcoin/examples/group-law.coax
+coax/bin/coax run protocols/bitcoin/examples/group-law.coax
 ```
 
 The output matches the values worked out by hand: `-G.y` ends in `...2777`,
@@ -374,7 +374,7 @@ The refusals:
   returns infinity with `ok` false.
 
 The book's checks run this program in debug and release builds and compare
-the output with [bitcoin/fixtures/group-law.out](../../bitcoin/fixtures/group-law.out).
+the output with [protocols/bitcoin/fixtures/group-law.out](../../protocols/bitcoin/fixtures/group-law.out).
 
 ## How the code is checked
 
@@ -422,7 +422,7 @@ All 7 tests pass in about 8 seconds.
   `(x^3 + 7)^((p-1)/2) = 1` holds. Euler's criterion is computed by
   square-and-multiply, not by the square-root chain:
 
-<!-- source: bitcoin/examples/group-law.coax check -->
+<!-- source: protocols/bitcoin/examples/group-law.coax check -->
 ```jai
 // Affine chord-and-tangent formulas, written from the curve equation with
 // one field inverse each. They share no code with the Jacobian kernels.
@@ -523,8 +523,8 @@ euler :: (a: SecpField) -> SecpField {
 To run all the checks:
 
 ```shell
-coax/bin/coax test bitcoin/examples/group-law.coax
-coax/bin/coax mutate bitcoin/examples/group-law.coax
+coax/bin/coax test protocols/bitcoin/examples/group-law.coax
+coax/bin/coax mutate protocols/bitcoin/examples/group-law.coax
 ```
 
 `coax mutate` on the example leaves zero survivors. The full run made 987
@@ -561,6 +561,6 @@ nothing. `euler` now reads the exponent from the low bit up, and a
   for `add-2007-bl` and `dbl-2009-l`.
 - [libsecp256k1](https://github.com/bitcoin-core/secp256k1), release
   `v0.8.0`, pinned in
-  [UPSTREAM.json](../../nostr/coax-nostr/fuzz/UPSTREAM.json).
+  [UPSTREAM.json](../../protocols/nostr/coax-nostr/fuzz/UPSTREAM.json).
 - Record:
   [coax-secp-group-2026-10-28.md](../../docs/verification/coax-secp-group-2026-10-28.md).

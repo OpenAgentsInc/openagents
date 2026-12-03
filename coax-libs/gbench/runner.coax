@@ -11,7 +11,7 @@
 //   - Out-of-process gBench execution (Golden Set, Serving Perf, Evaluation Suites) rooted
 //     under ~/.openagents/gbench/{runs,cache,tmp} with live status JSONL streaming.
 //   - Exact ingestion of gBench metadata.json, summary.json, performance/*.json, eval_*.json
-//     into registered wire shapes (proto/coder/gbench-gym-v1.json) + verified ATIF-v1.8 logs.
+//     into registered wire shapes (protocols/proto/coder/gbench-gym-v1.json) + verified ATIF-v1.8 logs.
 //   - Side-by-side comparison persistence (~/.openagents/gym/last-gbench.json) and
 //     #authority hillclimbing ledger (~/.openagents/gbench/hillclimb/{champion.json,ledger.jsonl}).
 //

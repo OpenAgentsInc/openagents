@@ -22,7 +22,7 @@ counts, and HyperLogLog with 256 registers whose offset comes from the filter.
 - The estimate: how many distinct pubkeys made a sketch.
 - `CLOSED` when the relay refuses to count, and `NOTICE` when the
   subscription ID is too bad to close.
-- The relay (`nostr/relay/relay.coax`) answers `COUNT` with this code:
+- The relay (`protocols/nostr/relay/relay.coax`) answers `COUNT` with this code:
   `relay_route.coax` routes it (`RR_COUNT`), the request is charged as a REQ
   against the rate limit, and `relay_store.coax`'s `rd_count` calls
   `n45_answer` over a current index.
@@ -33,12 +33,12 @@ counts, and HyperLogLog with 256 registers whose offset comes from the filter.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [message_server.coax](../../nostr/relay/message_server.coax) | `ms_read` | reads a `COUNT` frame like a `REQ`: verb, subscription ID, filter spans (`#authority`) |
-| [relay_server.coax](../../nostr/relay/relay_server.coax) | `rs_req`, `rs_filter` | a REQ's filter rules: empty arrays, `#e`/`#p` hex, query cost (`#authority`) |
-| [store_index.coax](../../nostr/relay/store_index.coax) | `nsi_query_limit` | chapter 36's indexed query with the caller's limit in place of the filter's |
-| [nip45.coax](../../nostr/relay/nip45.coax) | `n45_count`, `n45_answer` | new: the exact count through the index, and the relay's reply to a `COUNT` frame |
-| [nip45.coax](../../nostr/relay/nip45.coax) | `n45_offset`, `n45_hll_add`, `n45_hll_merge`, `n45_hll_estimate`, `n45_hll_write`, `n45_hll_read` | new: the sketch |
-| [nip45.coax](../../nostr/relay/nip45.coax) | `n45_write_request`, `n45_write_response`, `n45_read_response` | new: the client's request and the relay's answer as frames |
+| [message_server.coax](../../protocols/nostr/relay/message_server.coax) | `ms_read` | reads a `COUNT` frame like a `REQ`: verb, subscription ID, filter spans (`#authority`) |
+| [relay_server.coax](../../protocols/nostr/relay/relay_server.coax) | `rs_req`, `rs_filter` | a REQ's filter rules: empty arrays, `#e`/`#p` hex, query cost (`#authority`) |
+| [store_index.coax](../../protocols/nostr/relay/store_index.coax) | `nsi_query_limit` | chapter 36's indexed query with the caller's limit in place of the filter's |
+| [nip45.coax](../../protocols/nostr/relay/nip45.coax) | `n45_count`, `n45_answer` | new: the exact count through the index, and the relay's reply to a `COUNT` frame |
+| [nip45.coax](../../protocols/nostr/relay/nip45.coax) | `n45_offset`, `n45_hll_add`, `n45_hll_merge`, `n45_hll_estimate`, `n45_hll_write`, `n45_hll_read` | new: the sketch |
+| [nip45.coax](../../protocols/nostr/relay/nip45.coax) | `n45_write_request`, `n45_write_response`, `n45_read_response` | new: the client's request and the relay's answer as frames |
 
 `nip45.coax` is new. Its checks were written first, and `coax mutate
 --root-only` on it kills 429 of 429 mutants. It is not `#authority`, for the
@@ -85,7 +85,7 @@ non-negative integer; `approximate` must be `true` or `false`; `hll` must be
 512 lowercase hex digits. A key given twice is refused. Unknown keys are
 skipped, so a later NIP can add one.
 
-<!-- source: nostr/relay/nip45.coax read -->
+<!-- source: protocols/nostr/relay/nip45.coax read -->
 ```jai
 // A relay's COUNT answer, as a client reads it. Unknown keys are skipped.
 n45_read_response :: (text: string) -> N45Response {
@@ -132,7 +132,7 @@ only the index range chapter 36 would pick. A `seen` mark per record makes
 the OR exact: the first filter that finds a record counts it, and later
 filters find it marked.
 
-<!-- source: nostr/relay/nip45.coax count -->
+<!-- source: protocols/nostr/relay/nip45.coax count -->
 ```jai
 // The distinct visible records matching any filter, read through the index.
 // out and seen need one slot per record. With 256 registers and one filter
@@ -180,7 +180,7 @@ The offset is 8 to 23. A filter without a tag filter has none, and
 for a `COUNT` with more than one filter: the offset belongs to one filter,
 not to an OR of several.
 
-<!-- source: nostr/relay/nip45.coax offset -->
+<!-- source: protocols/nostr/relay/nip45.coax offset -->
 ```jai
 // NIP-45's offset for f: from the first tag filter's first value, 8 to 23;
 // 0 when f has no tag filter (NIP-45 defines none then).
@@ -214,7 +214,7 @@ A pubkey whose bits after the index byte start `1` gives 1, `01` gives 2,
 and so on. A run of `k` zeros has probability `2^-(k+1)`, so a register
 whose largest value is `v` has seen about `2^v` pubkeys.
 
-<!-- source: nostr/relay/nip45.coax hll -->
+<!-- source: protocols/nostr/relay/nip45.coax hll -->
 ```jai
 // One pubkey into the 256 registers: its byte at offset picks the register;
 // the value is 1 + the zero bits that follow, up to the end of the pubkey.
@@ -324,7 +324,7 @@ on both. A sum of the two counts would count it twice.
 
 `n45_answer` puts the pieces together for one frame:
 
-<!-- source: nostr/relay/nip45.coax answer -->
+<!-- source: protocols/nostr/relay/nip45.coax answer -->
 ```jai
 // The relay's reply to one COUNT frame into out: COUNT with the exact count
 // (and the sketch when the filter has an offset), CLOSED when it refuses,
@@ -386,7 +386,7 @@ It writes, in this order:
 
 ## The example
 
-The example is [nostr/examples/count-events.coax](../../nostr/examples/count-events.coax).
+The example is [protocols/nostr/examples/count-events.coax](../../protocols/nostr/examples/count-events.coax).
 It:
 
 1. works out A's register under B's offset;
@@ -404,7 +404,7 @@ It:
 
 Each frame goes through `ask`:
 
-<!-- source: nostr/examples/count-events.coax ask -->
+<!-- source: protocols/nostr/examples/count-events.coax ask -->
 ```jai
 // One COUNT frame through the relay, and the same filters by full scan.
 ask :: (r: [] Relay, text: string) {
@@ -421,7 +421,7 @@ ask :: (r: [] Relay, text: string) {
 
 The two-relay part:
 
-<!-- source: nostr/examples/count-events.coax relays -->
+<!-- source: protocols/nostr/examples/count-events.coax relays -->
 ```jai
 // 1,000 followers of B: pubkey i is sha256("follower i"). Records without
 // signatures, admitted as verified, so that the sketches have enough
@@ -459,10 +459,10 @@ followers :: (r: [] Relay, name: string, regs: [] u8) -> int {
 
 The whole program:
 
-<!-- source: nostr/examples/count-events.coax example -->
+<!-- source: protocols/nostr/examples/count-events.coax example -->
 ```jai
-#load "../../nostr/relay/nip45.coax";
-#load "../../coax/lib/nostr/event_sign.coax";
+#load "../relay/nip45.coax";
+#load "../../../coax/lib/nostr/event_sign.coax";
 #import "Basic";
 
 // The relay's clock for the whole run: 2026-11-01T00:00:00Z.
@@ -719,7 +719,7 @@ NIP45_REACTIONS :: "[\"COUNT\",\"s\",{\"count\": 2044, \"hll\": \"01ef0705050608
 Run it:
 
 ```shell
-coax/bin/coax run nostr/examples/count-events.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/count-events.coax --run-steps 250000000
 ```
 
 The output, in debug and in release:
@@ -838,7 +838,7 @@ What the output shows:
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/count-events.coax](../../nostr/examples/checks/count-events.coax),
+[protocols/nostr/examples/checks/count-events.coax](../../protocols/nostr/examples/checks/count-events.coax),
 which loads the example, so running the example doesn't run them:
 
 - the 1,000 follower pubkeys give the sketches and estimates of a Python
@@ -852,7 +852,7 @@ which loads the example, so running the example doesn't run them:
 - exact counts of a four-event store worked by hand: an OR of two filters,
   and three copies of one filter counting once.
 
-<!-- source: nostr/examples/checks/count-events.coax check -->
+<!-- source: protocols/nostr/examples/checks/count-events.coax check -->
 ```jai
 // Values from a Python transcription of NIP-45's text (register update and
 // offset) and of go-nostr's estimate, written for this chapter. It shares no
@@ -946,7 +946,7 @@ U_REGISTERS_SHA256 :: "e36391be961d85e585019ffa4f26d5c765392b80bb7e4d33b81b01891
 To run them:
 
 ```shell
-coax/bin/coax test nostr/examples/checks/count-events.coax --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/count-events.coax --run-steps 250000000
 ```
 
 On 2026-11-01 `coax test` ran 471 checks, including the loaded units' own
@@ -967,7 +967,7 @@ written and read back by `ms_read`; exact counts with OR, `limit`, a
 filter that matches nothing, short arrays and a stale index; and every
 reply of `n45_answer`.
 
-On 2026-11-01 they passed, and `coax mutate nostr/relay/nip45.coax
+On 2026-11-01 they passed, and `coax mutate protocols/nostr/relay/nip45.coax
 --root-only` killed 429 of 429 mutants. The first run left 46 survivors.
 The fixes were checks (a 65-character ID, a count of 0, a request of
 exactly one filter, a buffer that ends before a comma, a filter that
@@ -1005,8 +1005,8 @@ change, and their records were not rerun for this chapter:
 
 ## Sources
 
-- [NIP-45](../../nostr/nips/official/45.md)
-- [NIP-01](../../nostr/nips/official/01.md), for filters and `limit`
+- [NIP-45](../../protocols/nostr/nips/official/45.md)
+- [NIP-01](../../protocols/nostr/nips/official/01.md), for filters and `limit`
 - go-nostr's `nip45/hyperloglog` package, read on 2026-11-01 for its
   estimate: <https://github.com/nbd-wtf/go-nostr/tree/master/nip45/hyperloglog>
 - P. Flajolet, É. Fusy, O. Gandouet and F. Meunier, "HyperLogLog: the

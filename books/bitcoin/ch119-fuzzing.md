@@ -14,7 +14,7 @@ Base58Check (chapter 26). It seeds them from the pinned vectors, mutates
 them, and compares every answer with an independent Python reference. It
 reports what it found, and keeps each finding as a regression input.
 The repository's existing fuzz tooling,
-[nostr/coax-nostr/fuzz/](../../nostr/coax-nostr/fuzz/README.md), is a
+[protocols/nostr/coax-nostr/fuzz/](../../protocols/nostr/coax-nostr/fuzz/README.md), is a
 libsecp256k1 oracle for the curve arithmetic of chapters 13 to 24. It
 has no parser targets, so this chapter builds its own.
 
@@ -37,7 +37,7 @@ has no parser targets, so this chapter builds its own.
 | [fuzz.py](../../coax/tests/bitcoin/fuzz.py) | the fuzzer: builds the targets in checked and release builds, seeds, mutates, compares with the references, narrows a crash to one input |
 | [fuzz_regressions.json](../../coax/tests/bitcoin/fuzz_regressions.json) | the inputs the fuzzer found, replayed first on every run |
 | [make_fuzz_seeds.py](../../coax/tests/bitcoin/make_fuzz_seeds.py) | writes [fuzz_seeds.coax](../../coax/tests/bitcoin/fuzz_seeds.coax), the example's seeds |
-| [fuzzing.coax](../../bitcoin/examples/fuzzing.coax) | the example: a fixed budget of mutations run in Coax |
+| [fuzzing.coax](../../protocols/bitcoin/examples/fuzzing.coax) | the example: a fixed budget of mutations run in Coax |
 
 ## What a fuzzer checks
 
@@ -189,11 +189,11 @@ budget of 1,000 inputs for each parser, mutated from the seeds in
 xorshift64 generator. Its mutations are blind byte changes, so it shows
 what blind fuzzing reaches and where it stops.
 
-<!-- source: bitcoin/examples/fuzzing.coax example -->
+<!-- source: protocols/bitcoin/examples/fuzzing.coax example -->
 ```jai
-#load "../../coax/tests/bitcoin/fuzz_targets.coax";
-#load "../../coax/tests/bitcoin/fuzz_seeds.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/tests/bitcoin/fuzz_targets.coax";
+#load "../../../coax/tests/bitcoin/fuzz_seeds.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 FZ_BUDGET :: 1000;   // inputs per parser: the run's fixed budget
@@ -284,7 +284,7 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run bitcoin/examples/fuzzing.coax
+coax/bin/coax run protocols/bitcoin/examples/fuzzing.coax
 ```
 
 ```text
@@ -324,13 +324,13 @@ the end of the input and changed nothing.
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/fuzzing.coax](../../bitcoin/examples/checks/fuzzing.coax),
+[protocols/bitcoin/examples/checks/fuzzing.coax](../../protocols/bitcoin/examples/checks/fuzzing.coax),
 which loads the example. Every seed must be accepted; 800 seeded
 mutations must stay inside their buffer, change most inputs and never
 give an accepted input that does not write back; and the version payloads
 the fuzzer kept must give their recorded results:
 
-<!-- source: bitcoin/examples/checks/fuzzing.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/fuzzing.coax check -->
 ```jai
 // Every seed is accepted, and writes back to itself where its format has
 // one encoding.
@@ -388,7 +388,7 @@ the fuzzer kept must give their recorded results:
 ```
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/fuzzing.coax
+coax/bin/coax test protocols/bitcoin/examples/checks/fuzzing.coax
 ```
 
 `coax test` runs 546 checks, including those of the files it loads, on

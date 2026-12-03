@@ -1407,13 +1407,13 @@ program's job (chapter 89), through a proxy when one is set (chapter 75).
 
 ## The example
 
-[bitcoin/examples/addrman.coax](../../bitcoin/examples/addrman.coax) prints every
+[protocols/bitcoin/examples/addrman.coax](../../protocols/bitcoin/examples/addrman.coax) prints every
 transcript in this chapter:
 
-<!-- source: bitcoin/examples/addrman.coax example -->
+<!-- source: protocols/bitcoin/examples/addrman.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/addrman.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/bitcoin/addrman.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 NOW :: 1700000000;
@@ -1843,24 +1843,24 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run bitcoin/examples/addrman.coax
+coax/bin/coax run protocols/bitcoin/examples/addrman.coax
 ```
 
 Its output, 82 lines, is
-[bitcoin/fixtures/addrman.out](../../bitcoin/fixtures/addrman.out).
+[protocols/bitcoin/fixtures/addrman.out](../../protocols/bitcoin/fixtures/addrman.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/addrman.coax](../../bitcoin/examples/checks/addrman.coax),
+[protocols/bitcoin/examples/checks/addrman.coax](../../protocols/bitcoin/examples/checks/addrman.coax),
 which loads the example. Every network's addresses round-trip through
 `addrv2`; the token bucket never lets a peer get more processed than its
 tokens allow, whatever the gaps between messages; `Select` keeps to the
 networks asked for; and the `getaddr` cache lives 21 to 27 hours:
 
-<!-- source: bitcoin/examples/checks/addrman.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/addrman.coax check -->
 ```jai
 // Every address of every BIP-155 network survives addrv2 and comes back
 // from the wire as itself; a v1 message refuses the ones it can't carry.
@@ -1931,7 +1931,7 @@ networks asked for; and the `getaddr` cache lives 21 to 27 hours:
 ```
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/addrman.coax
+coax/bin/coax test protocols/bitcoin/examples/checks/addrman.coax
 ```
 
 `coax test` runs 293 checks, including the loaded files' own checks, in

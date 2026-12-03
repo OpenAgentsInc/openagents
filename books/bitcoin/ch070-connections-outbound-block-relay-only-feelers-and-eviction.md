@@ -794,12 +794,12 @@ cn_random_candidates :: (rng: [] AmRng, out: [] CnCand) #effects(all) {
 
 ## The example
 
-[bitcoin/examples/connman.coax](../../bitcoin/examples/connman.coax) prints every
+[protocols/bitcoin/examples/connman.coax](../../protocols/bitcoin/examples/connman.coax) prints every
 transcript in this chapter:
 
-<!-- source: bitcoin/examples/connman.coax example -->
+<!-- source: protocols/bitcoin/examples/connman.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/connman.coax";
+#load "../../../coax/lib/bitcoin/connman.coax";
 #import "Basic";
 
 NOW :: 1700000000;
@@ -1029,24 +1029,24 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run bitcoin/examples/connman.coax
+coax/bin/coax run protocols/bitcoin/examples/connman.coax
 ```
 
 Its output, 67 lines, is
-[bitcoin/fixtures/connman.out](../../bitcoin/fixtures/connman.out).
+[protocols/bitcoin/fixtures/connman.out](../../protocols/bitcoin/fixtures/connman.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/connman.coax](../../bitcoin/examples/checks/connman.coax),
+[protocols/bitcoin/examples/checks/connman.coax](../../protocols/bitcoin/examples/checks/connman.coax),
 which loads the example. Eviction never picks a noban or outbound peer,
 and nobody when 20 or fewer can be chosen; the ratio protection always
 leaves the larger half; the logarithm turns products into sums; and a
 banned address gets in only with noban:
 
-<!-- source: bitcoin/examples/checks/connman.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/connman.coax check -->
 ```jai
 // Whatever the candidates, the peer chosen for eviction is an inbound
 // peer without noban, and with 20 candidates or fewer nobody is chosen.
@@ -1086,7 +1086,7 @@ banned address gets in only with noban:
 ```
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/connman.coax
+coax/bin/coax test protocols/bitcoin/examples/checks/connman.coax
 ```
 
 `coax test` runs 300 checks, including the loaded files' own checks, in

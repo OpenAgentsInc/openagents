@@ -5,8 +5,8 @@
 #load "../../../coax/lib/sys/tool.coax";
 #load "../../../coax/lib/sys/fs.coax";
 tool_main :: ()->int #export_c #effects(all) {
- pb:[65536]u8;n:=fs_read("proto/descriptors/environment-execution.pb",pb[..]);g:[1]PkDescriptor;if n<1 || pk_load(g[..],cast(string)pb[0..<n])!="" {return 2;}
- fixture:[32768]u8;fn:=fs_read("proto/coder/environment-offer-v1alpha1.json",fixture[..]);d:[1]Jv;nodes:[2048]JvNode;if fn<1 || !jv_parse(d[..],cast(string)fixture[0..<fn],nodes[..]) {return 2;}
+ pb:[65536]u8;n:=fs_read("protocols/proto/descriptors/environment-execution.pb",pb[..]);g:[1]PkDescriptor;if n<1 || pk_load(g[..],cast(string)pb[0..<n])!="" {return 2;}
+ fixture:[32768]u8;fn:=fs_read("protocols/proto/coder/environment-offer-v1alpha1.json",fixture[..]);d:[1]Jv;nodes:[2048]JvNode;if fn<1 || !jv_parse(d[..],cast(string)fixture[0..<fn],nodes[..]) {return 2;}
  for name,i:[6]string.["request","warming","ready","failed","codex_request","codex_ready"] {
   raw:[XO_MAX]u8;o:[1]Jo;jo_start(o[..],raw[..]);jv_write(d[0],jv_get(d[0],0,name),o[..]);text:=jo_text(o[..]);fields:[1024]JvNode;request:=i==0 || i==4;message:=ifx request then ".openagents.environment.execution.v1alpha1.OfferRequest" else ".openagents.environment.execution.v1alpha1.EngineOffer";
   why:=pk_text_keys(g[0].state[..],message,text,true,false,fields[..]);if why!="" {print("FAIL offer descriptor %: %\n",name,why);return 1;}

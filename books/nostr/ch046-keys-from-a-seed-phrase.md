@@ -198,16 +198,16 @@ mistyped word never yields a key. The x coordinate of `k·G` is the Nostr public
 
 ## The example
 
-The example is [nostr/examples/seed-phrase.coax](../../nostr/examples/seed-phrase.coax).
+The example is [protocols/nostr/examples/seed-phrase.coax](../../protocols/nostr/examples/seed-phrase.coax).
 It works the all-zero checksum, prints vector 1's word indexes, entropy,
 hash byte and seed, walks the seed down the path one level at a time,
 derives both NIP-06 vectors, shows two other paths, reads vector 2's 24
 words back to 32 bytes, and prints eight refusals.
 
-<!-- source: nostr/examples/seed-phrase.coax example -->
+<!-- source: protocols/nostr/examples/seed-phrase.coax example -->
 ```jai
-#load "../../coax/lib/nostr/nip06.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/nostr/nip06.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -328,7 +328,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run nostr/examples/seed-phrase.coax
+coax/bin/coax run protocols/nostr/examples/seed-phrase.coax
 ```
 
 The output matches the values worked out by hand: the SHA-256 of zero
@@ -404,19 +404,19 @@ The refusals:
 - `nip06_key` refuses a 31-byte key buffer.
 
 The book's checks run this program in debug and release builds and compare
-the output with [nostr/fixtures/seed-phrase.out](../../nostr/fixtures/seed-phrase.out).
+the output with [protocols/nostr/fixtures/seed-phrase.out](../../protocols/nostr/fixtures/seed-phrase.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/seed-phrase.coax](../../nostr/examples/checks/seed-phrase.coax),
+[protocols/nostr/examples/checks/seed-phrase.coax](../../protocols/nostr/examples/checks/seed-phrase.coax),
 which loads the example. They compare the code with published and
 independent values:
 
 - both NIP-06 vectors: the private key, the public key and the `npub`
-  published in [NIP-06](../../nostr/nips/official/06.md);
+  published in [NIP-06](../../protocols/nostr/nips/official/06.md);
 - the Trezor BIP-39 reference seed of the all-zero phrase with passphrase
   `TREZOR`;
 - for each of the 128 values of the last 7 entropy bits after 15 zero bytes,
@@ -427,7 +427,7 @@ independent values:
   Python's `hashlib.pbkdf2_hmac`, `hmac` and affine secp256k1 arithmetic on
   Python integers, which share no code with the Coax files.
 
-<!-- source: nostr/examples/checks/seed-phrase.coax check -->
+<!-- source: protocols/nostr/examples/checks/seed-phrase.coax check -->
 ```jai
 // Text to bytes for the hex comparisons.
 hex_is :: (got: [] u8, want: string) -> bool { return sha512_hexeq(got, want); }
@@ -520,8 +520,8 @@ VECTOR_1_SEED :: "173b9c5f0d165502d08a4d122b2c9bf1e33e27806eac119713600a263c1241
 To run them:
 
 ```shell
-coax/bin/coax test nostr/examples/checks/seed-phrase.coax
-coax/bin/coax mutate nostr/examples/checks/seed-phrase.coax --root-only
+coax/bin/coax test protocols/nostr/examples/checks/seed-phrase.coax
+coax/bin/coax mutate protocols/nostr/examples/checks/seed-phrase.coax --root-only
 ```
 
 `coax test` runs 146 checks, including the loaded files' own checks, in
@@ -571,7 +571,7 @@ account (#13207).
 
 ## Sources
 
-- [NIP-06](../../nostr/nips/official/06.md)
+- [NIP-06](../../protocols/nostr/nips/official/06.md)
 - [BIP-39](https://github.com/bitcoin/bips/blob/master/bip-0039.mediawiki)
   and the Trezor reference vectors in
   [python-mnemonic](https://github.com/trezor/python-mnemonic/blob/master/vectors.json).

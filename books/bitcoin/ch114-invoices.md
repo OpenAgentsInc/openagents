@@ -558,14 +558,14 @@ invoice_sign_vartime :: (w: [] InvoiceWriter, key: [] u8, out: [] u8) -> Invoice
 ## The example
 
 The example,
-[bitcoin/examples/lightning-invoice.coax](../../bitcoin/examples/lightning-invoice.coax),
+[protocols/bitcoin/examples/lightning-invoice.coax](../../protocols/bitcoin/examples/lightning-invoice.coax),
 reads all 31 of BOLT 11's examples, shows three of them field by field,
 writes a regtest invoice with every kind of field, and then changes it.
 
-<!-- source: bitcoin/examples/lightning-invoice.coax example -->
+<!-- source: protocols/bitcoin/examples/lightning-invoice.coax example -->
 ```jai
-#load "../../coax/lib/lightning/invoice.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/lightning/invoice.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 // Bytes as lowercase hex.
@@ -736,7 +736,7 @@ main :: () {
 From the repository root:
 
 ```shell
-coax/bin/coax run bitcoin/examples/lightning-invoice.coax --run-steps 250000000
+coax/bin/coax run protocols/bitcoin/examples/lightning-invoice.coax --run-steps 250000000
 ```
 
 The output:
@@ -819,14 +819,14 @@ What the output shows:
 
 The book's checks run this program in debug and release builds and
 compare the output with
-[bitcoin/fixtures/lightning-invoice.out](../../bitcoin/fixtures/lightning-invoice.out).
+[protocols/bitcoin/fixtures/lightning-invoice.out](../../protocols/bitcoin/fixtures/lightning-invoice.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/lightning-invoice.coax](../../bitcoin/examples/checks/lightning-invoice.coax),
+[protocols/bitcoin/examples/checks/lightning-invoice.coax](../../protocols/bitcoin/examples/checks/lightning-invoice.coax),
 which loads the example:
 
 - each of the 271 characters of the coffee invoice, changed, refuses
@@ -836,7 +836,7 @@ which loads the example:
 - an invoice with every field type, signed by three nodes, decodes to
   what was written and recovers each node's key
 
-<!-- source: bitcoin/examples/checks/lightning-invoice.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/lightning-invoice.coax check -->
 ```jai
 // Any one character of BOLT 11's coffee invoice changed to another
 // character of the alphabet refuses: Bech32 finds every single change.
@@ -890,7 +890,7 @@ which loads the example:
 ```
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/lightning-invoice.coax --run-steps 250000000
+coax/bin/coax test protocols/bitcoin/examples/checks/lightning-invoice.coax --run-steps 250000000
 ```
 
 `coax test` runs 284 checks, including the loaded files' own checks, in

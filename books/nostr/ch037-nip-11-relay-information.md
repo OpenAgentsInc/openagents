@@ -33,13 +33,13 @@ application/nostr+json`: name, pubkey, `supported_nips`, software, version and
 | --- | --- | --- |
 | [ws_server.coax](../../coax/lib/net/ws_server.coax) | `wss_request`, `wss_media` | reads the request head: `WSS_OK` for a valid upgrade, `WSS_NIP11` for a plain `GET` whose `Accept` names `application/nostr+json`, a refusal code otherwise (chapter 27) |
 | | `wss_http_write` | one HTTP/1.1 response with the CORS headers, then the connection closes |
-| [relay_route.coax](../../nostr/relay/relay_route.coax) | `rr_http` | the action for a head: wait, upgrade, NIP-11 or 400 (`#authority`) |
+| [relay_route.coax](../../protocols/nostr/relay/relay_route.coax) | `rr_http` | the action for a head: wait, upgrade, NIP-11 or 400 (`#authority`) |
 | | `RR_NIP11` | the document `relay.coax` serves |
 | | `rr_nip11_pow`, `rr_nip13_at` | with `--pow`, NIP-13 added to `supported_nips` and `min_pow_difficulty` to `limitation` (`#authority`) |
-| [relay_server.coax](../../nostr/relay/relay_server.coax) | `RS_MAX_MESSAGE`, `RS_MAX_SUBS`, `RS_MAX_TAGS`, `RS_FUTURE`, `rs_limit` | the limits the document advertises (`#authority`) |
+| [relay_server.coax](../../protocols/nostr/relay/relay_server.coax) | `RS_MAX_MESSAGE`, `RS_MAX_SUBS`, `RS_MAX_TAGS`, `RS_FUTURE`, `rs_limit` | the limits the document advertises (`#authority`) |
 | | `RS_NIP11`, `rs_nip11` | a second copy of the document with its own checks; the same bytes as `RR_NIP11` since this chapter |
-| [message_server.coax](../../nostr/relay/message_server.coax) | `MS_SUB_MAX`, `ms_sub_ok` | subscription ids of 1 to 64 characters |
-| [relay.coax](../../nostr/relay/relay.coax) | `ry_http` | the relay program: reads the head and writes the answer |
+| [message_server.coax](../../protocols/nostr/relay/message_server.coax) | `MS_SUB_MAX`, `ms_sub_ok` | subscription ids of 1 to 64 characters |
+| [relay.coax](../../protocols/nostr/relay/relay.coax) | `ry_http` | the relay program: reads the head and writes the answer |
 
 There is no client-side NIP-11 reader in `coax/lib/nostr/`. The example
 defines a small one, `info_read`, with its checks; it isn't library code yet.
@@ -242,7 +242,7 @@ UTF-8, and the relay counts characters, so 64 of them are accepted.
 
 ## The example
 
-The example is [nostr/examples/relay-info.coax](../../nostr/examples/relay-info.coax).
+The example is [protocols/nostr/examples/relay-info.coax](../../protocols/nostr/examples/relay-info.coax).
 It loads `relay_server.coax` (which loads chapter 27's server half and
 chapter 24's codec) and `relay_route.coax`, and no store and no signer. It:
 
@@ -259,9 +259,9 @@ chapter 24's codec) and `relay_route.coax`, and no store and no signer. It:
 
 The answer to one request, as `ry_http` writes it:
 
-<!-- source: nostr/examples/relay-info.coax answer -->
+<!-- source: protocols/nostr/examples/relay-info.coax answer -->
 ```jai
-// What the relay does with one HTTP request head, as nostr/relay/relay.coax's
+// What the relay does with one HTTP request head, as protocols/nostr/relay/relay.coax's
 // ry_http does it, with the socket replaced by out: wss_request reads the
 // head, rr_http picks the action, and the answer is written into out.
 Answer :: struct { status: int; action: int; n: int; }
@@ -282,7 +282,7 @@ level and inside `limitation`. It refuses a document that isn't one JSON
 object, a `supported_nips` that isn't an array of positive integers, and a
 known `limitation` field of the wrong type:
 
-<!-- source: nostr/examples/relay-info.coax client -->
+<!-- source: protocols/nostr/examples/relay-info.coax client -->
 ```jai
 // What a client reads from a NIP-11 document. An integer field the document
 // leaves out is -1; a boolean is -1 (absent), 0 or 1. NIP-11 says clients
@@ -363,7 +363,7 @@ The comparison. `enforced` reads each value from the constant or procedure
 the relay calls, not from the document, so a change to either side shows
 up:
 
-<!-- source: nostr/examples/relay-info.coax enforced -->
+<!-- source: protocols/nostr/examples/relay-info.coax enforced -->
 ```jai
 // The value of each limitation field as the relay's code enforces it, read
 // from the constants and procedures the relay calls, never typed by hand.
@@ -421,11 +421,11 @@ info_compare :: (i: RelayInfo, say: bool) -> int {
 
 The whole program:
 
-<!-- source: nostr/examples/relay-info.coax example -->
+<!-- source: protocols/nostr/examples/relay-info.coax example -->
 ```jai
-#load "../../nostr/relay/relay_server.coax";
-#load "../../nostr/relay/relay_route.coax";
-#load "../../coax/lib/nostr/nip77.coax";
+#load "../relay/relay_server.coax";
+#load "../relay/relay_route.coax";
+#load "../../../coax/lib/nostr/nip77.coax";
 #import "Basic";
 
 // The relay's clock for the policy probes: relay_server_fixtures.coax's
@@ -435,7 +435,7 @@ NOW :: 1000;
 // ---- the server side: one request head, one answer -------------------------
 
 // book:begin answer
-// What the relay does with one HTTP request head, as nostr/relay/relay.coax's
+// What the relay does with one HTTP request head, as protocols/nostr/relay/relay.coax's
 // ry_http does it, with the socket replaced by out: wss_request reads the
 // head, rr_http picks the action, and the answer is written into out.
 Answer :: struct { status: int; action: int; n: int; }
@@ -812,7 +812,7 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run nostr/examples/relay-info.coax
+coax/bin/coax run protocols/nostr/examples/relay-info.coax
 ```
 
 The output (booleans print as 0 and 1):
@@ -935,7 +935,7 @@ The broken cases at the end:
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/relay-info.coax](../../nostr/examples/checks/relay-info.coax),
+[protocols/nostr/examples/checks/relay-info.coax](../../protocols/nostr/examples/checks/relay-info.coax),
 which loads the example, so running the example doesn't run them:
 
 - the served answer equals, byte for byte, a head and document written out
@@ -958,7 +958,7 @@ which loads the example, so running the example doesn't run them:
   are refused;
 - each limit at its value and one past it, as in the worked table.
 
-<!-- source: nostr/examples/checks/relay-info.coax check -->
+<!-- source: protocols/nostr/examples/checks/relay-info.coax check -->
 ```jai
 // The document, written out by hand from the NIP-11 field list and the
 // limits chapter 34 traced (frames of 131072 bytes, 256 tags, 900 s ahead)
@@ -1079,7 +1079,7 @@ HAND_HEAD :: "HTTP/1.1 200 OK\r\nContent-Type: application/nostr+json\r\nContent
 To run them:
 
 ```shell
-coax/bin/coax test nostr/examples/checks/relay-info.coax
+coax/bin/coax test protocols/nostr/examples/checks/relay-info.coax
 ```
 
 On 2026-11-01 `coax test` ran 311 checks, including the loaded units' own
@@ -1099,7 +1099,7 @@ check claimed it stated the limits in force, and since NIP-42 writes it
 didn't. The checks file's `RS_NIP11 == RR_NIP11` check failed first; then
 `RS_NIP11` became the same bytes. No procedure changed.
 `relay_server.coax`'s 251 checks pass, and on 2026-11-01
-`coax mutate nostr/relay/relay_server.coax --root-only` killed 340 of
+`coax mutate protocols/nostr/relay/relay_server.coax --root-only` killed 340 of
 340 mutants.
 
 ### The supported_nips update
@@ -1155,13 +1155,13 @@ was not rerun.
 
 ## Sources
 
-- [NIP-11](../../nostr/nips/official/11.md), Relay Information Document: the
+- [NIP-11](../../protocols/nostr/nips/official/11.md), Relay Information Document: the
   fields, the CORS headers and the `limitation` object.
-- [NIP-01](../../nostr/nips/official/01.md), [NIP-09](../../nostr/nips/official/09.md),
-  [NIP-13](../../nostr/nips/official/13.md), [NIP-40](../../nostr/nips/official/40.md),
-  [NIP-42](../../nostr/nips/official/42.md), [NIP-45](../../nostr/nips/official/45.md),
-  [NIP-50](../../nostr/nips/official/50.md), [NIP-62](../../nostr/nips/official/62.md) and
-  [NIP-70](../../nostr/nips/official/70.md):
+- [NIP-01](../../protocols/nostr/nips/official/01.md), [NIP-09](../../protocols/nostr/nips/official/09.md),
+  [NIP-13](../../protocols/nostr/nips/official/13.md), [NIP-40](../../protocols/nostr/nips/official/40.md),
+  [NIP-42](../../protocols/nostr/nips/official/42.md), [NIP-45](../../protocols/nostr/nips/official/45.md),
+  [NIP-50](../../protocols/nostr/nips/official/50.md), [NIP-62](../../protocols/nostr/nips/official/62.md) and
+  [NIP-70](../../protocols/nostr/nips/official/70.md):
   the NIPs the relay lists.
 - [RFC 6455](https://www.rfc-editor.org/rfc/rfc6455) section 1.3 (the
   accept value) and section 7.4.1 (close code 1009).

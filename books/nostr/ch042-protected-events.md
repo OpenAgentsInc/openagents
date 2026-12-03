@@ -25,7 +25,7 @@ authenticated author, so a third party cannot republish them to this relay.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [nip70.coax](../../nostr/relay/nip70.coax) | `nip70_tagged(e)` | Whether a read event carries the `-` tag |
+| [nip70.coax](../../protocols/nostr/relay/nip70.coax) | `nip70_tagged(e)` | Whether a read event carries the `-` tag |
 | | `nip70_decide(tagged, accepts, authed, as_author)` | The rule as a table of four facts |
 | | `nip70_admit(text, accepts, auth, scratch)` | A relay's admission: read the event, find the tag, check reposts, apply the rule to the connection's keys |
 | | `nip70_prefix(d)`, `nip70_text(d)`, `nip70_reason(d, out)` | The `OK` message's reason |
@@ -40,7 +40,7 @@ list of [chapter 38](ch038-nip-42-authentication.md) (`RrAuth`, with
 `rr_authed` and `rr_authed_as` from `relay_route.coax`). It adds no JSON,
 hash or signature code of its own.
 
-<!-- source: nostr/relay/nip70.coax codes -->
+<!-- source: protocols/nostr/relay/nip70.coax codes -->
 ```jai
 // nip70_tagged's answers.
 N70_PLAIN :: 0; N70_TAGGED :: 1; N70_EVENT :: 2;
@@ -71,7 +71,7 @@ than NIP-70 defines also counts. A relay that read it as unprotected could
 spread an event its author meant to keep, so the reading errs toward
 refusal. A `-` in a value position, as in `["t", "-"]`, doesn't count.
 
-<!-- source: nostr/relay/nip70.coax tagged -->
+<!-- source: protocols/nostr/relay/nip70.coax tagged -->
 ```jai
 // Whether the event carries the "-" tag. Tags were checked by the event
 // reader as arrays of strings; a forged record that breaks that is
@@ -103,7 +103,7 @@ already there, so calling it twice gives the same tags. It refuses tags
 that are not an array of arrays of strings, the same shape the event reader
 accepts.
 
-<!-- source: nostr/relay/nip70.coax protect -->
+<!-- source: protocols/nostr/relay/nip70.coax protect -->
 ```jai
 // The client's side: tags (a JSON array of arrays of strings) with ["-"]
 // appended, into out; unchanged, but for whitespace around it, when a "-"
@@ -141,7 +141,7 @@ A connection can hold several keys (chapter 38 keeps up to eight), so
 `as_author` asks whether any of them matches, not whether the first one
 does.
 
-<!-- source: nostr/relay/nip70.coax decide -->
+<!-- source: protocols/nostr/relay/nip70.coax decide -->
 ```jai
 // The rule. tagged: the event has the "-" tag. accepts: this relay takes
 // protected events at all. authed: the connection has authenticated some
@@ -199,7 +199,7 @@ fields and refuses a mismatch as `invalid:`. It verifies no signature. A
 relay checks the signature first: a `pubkey` compared with the
 connection's keys means something only once the signature holds.
 
-<!-- source: nostr/relay/nip70.coax admit -->
+<!-- source: protocols/nostr/relay/nip70.coax admit -->
 ```jai
 // A relay's NIP-70 admission of one EVENT on a connection whose
 // authenticated keys are auth. scratch holds the event's serialization and
@@ -244,7 +244,7 @@ names its target by ID only and is not affected.
 
 ### The answers
 
-<!-- source: nostr/relay/nip70.coax reason -->
+<!-- source: protocols/nostr/relay/nip70.coax reason -->
 ```jai
 // The OK message's machine-readable prefix and its text.
 nip70_prefix :: (d:int)->string #effects(all) {
@@ -297,7 +297,7 @@ them. Never use them for real events.
 
 ## The example
 
-The example is [nostr/examples/protected-events.coax](../../nostr/examples/protected-events.coax).
+The example is [protocols/nostr/examples/protected-events.coax](../../protocols/nostr/examples/protected-events.coax).
 It runs offline: the relay and the client are procedures in one program,
 and frames pass between them as strings. Each connection is a
 `RelayConn`, with chapter 38's `Nip42` record and `RrAuth` key list. Its
@@ -312,12 +312,12 @@ the event accepted. A second connection authenticated as key 3 then tries
 to republish key 1's event, a relay that takes no protected events refuses
 it even from key 1, and three broken events are refused.
 
-<!-- source: nostr/examples/protected-events.coax example -->
+<!-- source: protocols/nostr/examples/protected-events.coax example -->
 ```jai
-#load "../../nostr/relay/relay_server.coax";
-#load "../../coax/lib/nostr/nip42-event.coax";
-#load "../../coax/lib/nostr/event_sign.coax";
-#load "../../nostr/relay/nip70.coax";
+#load "../relay/relay_server.coax";
+#load "../../../coax/lib/nostr/nip42-event.coax";
+#load "../../../coax/lib/nostr/event_sign.coax";
+#load "../relay/nip70.coax";
 #import "Basic";
 
 // The relay's clock and the client's (2026-10-28T19:13:41Z), as in
@@ -516,7 +516,7 @@ find :: (s: string, field: string) -> int {
 
 The relay's handling of one `EVENT`:
 
-<!-- source: nostr/examples/protected-events.coax relay -->
+<!-- source: protocols/nostr/examples/protected-events.coax relay -->
 ```jai
 // One EVENT frame: the id and signature first, then NIP-70's rule against
 // this connection's authenticated keys. The OK the relay sends. (The store
@@ -538,10 +538,10 @@ relay_event :: (c: [] RelayConn, frame: string) -> string {
 Run it with:
 
 ```shell
-coax/bin/coax run nostr/examples/protected-events.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/protected-events.coax --run-steps 250000000
 ```
 
-Its output, the same as [the fixture](../../nostr/fixtures/protected-events.out):
+Its output, the same as [the fixture](../../protocols/nostr/fixtures/protected-events.out):
 
 ```text
 == 1. The tag, added by the client
@@ -628,8 +628,8 @@ reason; and `nip70_protect` on empty, filled, already protected,
 whitespace-padded and malformed tags and on short outputs.
 
 ```shell
-coax/bin/coax test nostr/relay/nip70.coax
-coax/bin/coax mutate nostr/relay/nip70.coax --root-only
+coax/bin/coax test protocols/nostr/relay/nip70.coax
+coax/bin/coax mutate protocols/nostr/relay/nip70.coax --root-only
 ```
 
 On 2026-11-01, `coax test` ran 221 checks, including the loaded files'
@@ -647,7 +647,7 @@ simpler code or an `#assert`.
 The example's checks compare the code with values computed outside Coax
 and with text copied from NIP-70.
 
-<!-- source: nostr/examples/checks/protected-events.coax check -->
+<!-- source: protocols/nostr/examples/checks/protected-events.coax check -->
 ```jai
 // IDs that Python's hashlib computed from
 // json.dumps([0, pubkey, created_at, kind, tags, content], separators=(",", ":"),
@@ -737,8 +737,8 @@ reason_of :: (frame: string) -> string {
   notes, with AUTH done by chapter 38's client and relay code.
 
 ```shell
-coax/bin/coax test nostr/examples/checks/protected-events.coax --run-steps 250000000
-coax/bin/coax mutate nostr/examples/checks/protected-events.coax --root-only --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/protected-events.coax --run-steps 250000000
+coax/bin/coax mutate protocols/nostr/examples/checks/protected-events.coax --root-only --run-steps 250000000
 ```
 
 On 2026-11-01, `coax test` ran 478 checks in about 37 seconds. Root-only mutation killed 25 of 25 mutants in the checks file; the first run's three survivors were a backward search that never ran, now an `#assert`.
@@ -747,7 +747,7 @@ the fixture.
 
 ### What is not built
 
-- `nostr/relay/relay.coax` calls `nip70_admit` with `accepts` true and the
+- `protocols/nostr/relay/relay.coax` calls `nip70_admit` with `accepts` true and the
   connection's `RrAuth`, after the signature check and the rate limit. What
   is not built there: a fresh `["AUTH", challenge]` with an
   `auth-required:` answer. The relay already asks for a key before any
@@ -778,8 +778,8 @@ the fixture.
 
 ## Sources
 
-- [NIP-70](../../nostr/nips/official/70.md), pinned, with its example flow.
-- [NIP-42](../../nostr/nips/official/42.md) for `AUTH` and the `auth-required:` and
+- [NIP-70](../../protocols/nostr/nips/official/70.md), pinned, with its example flow.
+- [NIP-42](../../protocols/nostr/nips/official/42.md) for `AUTH` and the `auth-required:` and
   `restricted:` prefixes.
-- [NIP-18](../../nostr/nips/official/18.md) for reposts.
+- [NIP-18](../../protocols/nostr/nips/official/18.md) for reposts.
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

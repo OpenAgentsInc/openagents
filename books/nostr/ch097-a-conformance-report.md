@@ -40,7 +40,7 @@ cited NIP or authorize a production consumer.
 
 | File | What it does |
 | --- | --- |
-| [nostr/examples/conformance.coax](../../nostr/examples/conformance.coax) | The report for the four official profiles, from 22 registry rows and 25 records, and four broken registries it refuses |
+| [protocols/nostr/examples/conformance.coax](../../protocols/nostr/examples/conformance.coax) | The report for the four official profiles, from 22 registry rows and 25 records, and four broken registries it refuses |
 | [books/nostr/chapters.json](chapters.json) | The chapter registry: status, profile, source, qualified targets and adoption for each chapter |
 | [books/nostr/PLAN.md](PLAN.md) | Each chapter's spec column, the NIPs it cites |
 | [books/nostr/examples.json](examples.json) | The book's examples, each run in debug and release by `book.py` |
@@ -79,7 +79,7 @@ adopted while the enclosing NIP or integration remains incomplete. Do not use
 that component edge alone to advertise a complete consumer profile.
 
 The NIPs a chapter covers come from the spec column of `PLAN.md`. Chapter
-49's row cites [NIP-98](../../nostr/nips/official/98.md); chapter 23's cites NIP-01
+49's row cites [NIP-98](../../protocols/nostr/nips/official/98.md); chapter 23's cites NIP-01
 and NIP-12.
 
 ## Profiles
@@ -130,13 +130,13 @@ claim count, so none is built.
 
 A NIP's text is part of the claim: conforming to NIP-44 means conforming to
 one text of it. `profiles.coax` pins the three lanes that the NIP files in
-[nostr/nips/](../../nostr/nips/) come from:
+[protocols/nostr/nips/](../../protocols/nostr/nips/) come from:
 
 | Lane | Pin | How it is checked |
 | --- | --- | --- |
 | official | commit `400d157c53264b8e58c7b3cdbd21ef546fb7a157` | `upstream-lock.json` lists the SHA-256 of each of its 101 files |
 | block | commit `24a370606044c0c7be787cc2fd98ec0bfe1d606b` | the same, 22 files |
-| openagents | `NP_OWNED_DIGEST` | SHA-256 over every file in `nostr/nips/openagents/`, sorted by path, each as path, a NUL byte, its bytes and a NUL byte |
+| openagents | `NP_OWNED_DIGEST` | SHA-256 over every file in `protocols/nostr/nips/openagents/`, sorted by path, each as path, a NUL byte, its bytes and a NUL byte |
 
 The OpenAgents lane has no upstream commit, so its pin is a digest of the
 files themselves. When a file is added or changed, the digest changes and
@@ -155,9 +155,9 @@ column cites a NIP of the four official profiles.
 
    | Chapter | Target | Record |
    | --- | --- | --- |
-   | 49 | cpu | `nostr/fixtures/http-auth.out`, the example's transcript in debug and release |
+   | 49 | cpu | `protocols/nostr/fixtures/http-auth.out`, the example's transcript in debug and release |
    | 49 | wasm | `docs/verification/2026-10-29-nip98-tags.md`: `nip98_tags.py WasmTags` passed 15 raw-array cases |
-   | 99 | cpu | `nostr/fixtures/web-sign-in.out`, the example's transcript in debug and release |
+   | 99 | cpu | `protocols/nostr/fixtures/web-sign-in.out`, the example's transcript in debug and release |
    | 99 | wasm | `docs/verification/2026-10-29-nip01-page.md`: `nip01_wasm.cjs` ran the page's verifier, `nip01-verify.coax`, as emitted Wasm |
 
    No claim is unbacked, so the report can be built.
@@ -192,7 +192,7 @@ advertised.
 The registry is plain arrays. Targets are a bit set: 1 is `cpu`, 2 is
 `wasm`.
 
-<!-- source: nostr/examples/conformance.coax registry -->
+<!-- source: protocols/nostr/examples/conformance.coax registry -->
 ```jai
 // Targets, as chapters.json names them, and chapter states.
 TARGET_NAME :: [2] string.["cpu", "wasm"];
@@ -219,7 +219,7 @@ The rows and records are copied from the files. A `cpu` record is the
 chapter's transcript in `examples.json`; chapter 100's `cpu` record is the
 transcript of Psionic chapter 24's example, which runs its code:
 
-<!-- source: nostr/examples/conformance.coax rows -->
+<!-- source: protocols/nostr/examples/conformance.coax rows -->
 ```jai
 // Every chapter whose spec column cites a NIP of the four official profiles,
 // copied from chapters.json and PLAN.md at 73966b6359.
@@ -236,15 +236,15 @@ REC_CH :: [RECORDS] int.[16, 17, 20, 21, 22, 23, 24, 25, 29, 30, 31, 34, 35, 36,
   21, 23, 47, 49, 99, 99, 100];
 REC_TARGET :: [RECORDS] int.[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 1, 0];
 REC_PATH :: [RECORDS] string.[
-  "nostr/fixtures/nip19.out", "nostr/fixtures/signable-json.out", "nostr/fixtures/nip44.out",
-  "nostr/fixtures/events.out", "nostr/fixtures/kinds-tags.out", "nostr/fixtures/filters.out",
-  "nostr/fixtures/relay-messages.out", "nostr/fixtures/gift-wrap.out", "nostr/fixtures/relay-connection.out",
-  "nostr/fixtures/subscriptions.out", "nostr/fixtures/publish-ok.out", "nostr/fixtures/relay-admit.out",
-  "nostr/fixtures/store-events.out", "nostr/fixtures/match-indexes.out", "nostr/fixtures/nip42-auth.out",
-  "nostr/fixtures/relay-limits.out", "nostr/fixtures/ncryptsec.out", "nostr/fixtures/http-auth.out",
+  "protocols/nostr/fixtures/nip19.out", "protocols/nostr/fixtures/signable-json.out", "protocols/nostr/fixtures/nip44.out",
+  "protocols/nostr/fixtures/events.out", "protocols/nostr/fixtures/kinds-tags.out", "protocols/nostr/fixtures/filters.out",
+  "protocols/nostr/fixtures/relay-messages.out", "protocols/nostr/fixtures/gift-wrap.out", "protocols/nostr/fixtures/relay-connection.out",
+  "protocols/nostr/fixtures/subscriptions.out", "protocols/nostr/fixtures/publish-ok.out", "protocols/nostr/fixtures/relay-admit.out",
+  "protocols/nostr/fixtures/store-events.out", "protocols/nostr/fixtures/match-indexes.out", "protocols/nostr/fixtures/nip42-auth.out",
+  "protocols/nostr/fixtures/relay-limits.out", "protocols/nostr/fixtures/ncryptsec.out", "protocols/nostr/fixtures/http-auth.out",
   "docs/verification/2026-10-30-event-sign.md", "docs/verification/2026-10-30-newland-coax-nostr.md",
   "docs/verification/2026-10-29-scrypt-nip49.md", "docs/verification/2026-10-29-nip98-tags.md",
-  "nostr/fixtures/web-sign-in.out", "docs/verification/2026-10-29-nip01-page.md",
+  "protocols/nostr/fixtures/web-sign-in.out", "docs/verification/2026-10-29-nip01-page.md",
   "psionic/fixtures/pylon-job.out"];
 registry :: () -> Registry {
   r: Registry;
@@ -262,7 +262,7 @@ registry :: () -> Registry {
 Every claim is checked first. A design draft refuses before its record is
 looked up, because no record makes a draft's claim true:
 
-<!-- source: nostr/examples/conformance.coax evidence -->
+<!-- source: protocols/nostr/examples/conformance.coax evidence -->
 ```jai
 // Refusals. A report is built only when every claim has its record.
 OK :: 0;
@@ -289,7 +289,7 @@ check_claims :: (r: Registry) -> Refusal {
 
 A cell counts citing chapters and done chapters:
 
-<!-- source: nostr/examples/conformance.coax cell -->
+<!-- source: protocols/nostr/examples/conformance.coax cell -->
 ```jai
 // One cell of the report: how many chapters cite the NIP, and how many of
 // them are done on target t (implemented, t claimed, and a record for it).
@@ -318,7 +318,7 @@ report and the support matrix can't name different lists. A profile
 conforms when every NIP is `done`; the first one that isn't is the reason.
 An empty name in the list, such as the one in `",49"`, is never done:
 
-<!-- source: nostr/examples/conformance.coax profile -->
+<!-- source: protocols/nostr/examples/conformance.coax profile -->
 ```jai
 // A profile conforms on t when every NIP in its list is done on t. The
 // first NIP that isn't is the refusal's reason; an empty name is never done.
@@ -350,7 +350,7 @@ The "Done means" line of this chapter asks that the report's NIP list equal
 the set of done chapters. `done_nip` computes that set from the rows alone,
 without `cell`, so the checks can compare the two:
 
-<!-- source: nostr/examples/conformance.coax done -->
+<!-- source: protocols/nostr/examples/conformance.coax done -->
 ```jai
 // The NIPs that some implemented chapter with a record cites, read from the
 // rows alone, without cell.
@@ -372,11 +372,11 @@ without_record :: (r: Registry, k: int) -> Registry {
 ## The example
 
 The frozen example is
-[nostr/examples/conformance.coax](../../nostr/examples/conformance.coax). It counts
+[protocols/nostr/examples/conformance.coax](../../protocols/nostr/examples/conformance.coax). It counts
 the claims and records, prints the report, prints the NIPs that done
 chapters cite, and then builds four broken registries:
 
-<!-- source: nostr/examples/conformance.coax main -->
+<!-- source: protocols/nostr/examples/conformance.coax main -->
 ```jai
 main :: () {
   r := registry();
@@ -406,7 +406,7 @@ main :: () {
 Run it:
 
 ```shell
-coax/bin/coax run nostr/examples/conformance.coax
+coax/bin/coax run protocols/nostr/examples/conformance.coax
 ```
 
 Output:
@@ -473,7 +473,7 @@ The broken registries show each refusal:
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/conformance.coax](../../nostr/examples/checks/conformance.coax),
+[protocols/nostr/examples/checks/conformance.coax](../../protocols/nostr/examples/checks/conformance.coax),
 which loads the example. The independent check is a second implementation:
 a Python scratch script (2026-11-01) that read `chapters.json`, the spec
 column of `PLAN.md` and `examples.json` at `73966b6359`, selected the
@@ -501,7 +501,7 @@ values are pasted into the checks. They also cover:
 - adoption counted once per citing chapter, and the list helpers on names
   that share digits.
 
-<!-- source: nostr/examples/checks/conformance.coax check -->
+<!-- source: protocols/nostr/examples/checks/conformance.coax check -->
 ```jai
 // A second implementation, a Python scratch script (2026-11-01), read
 // chapters.json, PLAN.md's spec column and examples.json at 73966b6359,
@@ -643,11 +643,11 @@ WANT_CONFORMS :: [8] bool.[false, false, false, false, false, false, true, true]
 // The records as copied, and taking one out shifts the rest down.
 #test "records and without_record" {
   r := registry();
-  #assert r.rec_path[0] == "nostr/fixtures/nip19.out" && r.rec_path[17] == "nostr/fixtures/http-auth.out";
+  #assert r.rec_path[0] == "protocols/nostr/fixtures/nip19.out" && r.rec_path[17] == "protocols/nostr/fixtures/http-auth.out";
   #assert r.rec_ch[20] == 47 && r.rec_target[20] == 1 && r.rec_path[20] == "docs/verification/2026-10-29-scrypt-nip49.md";
-  #assert r.rec_path[22] == "nostr/fixtures/web-sign-in.out" && r.rec_path[24] == "psionic/fixtures/pylon-job.out";
+  #assert r.rec_path[22] == "protocols/nostr/fixtures/web-sign-in.out" && r.rec_path[24] == "psionic/fixtures/pylon-job.out";
   b := without_record(r, 0);
-  #assert b.records == 24 && b.rec_ch[0] == 17 && b.rec_path[0] == "nostr/fixtures/signable-json.out";
+  #assert b.records == 24 && b.rec_ch[0] == 17 && b.rec_path[0] == "protocols/nostr/fixtures/signable-json.out";
   #assert b.rec_ch[23] == 100 && b.rec_target[22] == 1 && b.rec_path[23] == "psionic/fixtures/pylon-job.out";
 }
 // done_nip wants a claimed target: chapter 16 with its record but no claim
@@ -672,7 +672,7 @@ WANT_CONFORMS :: [8] bool.[false, false, false, false, false, false, true, true]
 Run them:
 
 ```shell
-coax/bin/coax test nostr/examples/checks/conformance.coax
+coax/bin/coax test protocols/nostr/examples/checks/conformance.coax
 ```
 
 All 13 of this file's checks pass, with the 5 checks of `profiles.coax`
@@ -736,12 +736,12 @@ text, not an edit to the book.
 
 ## Sources
 
-- [NIP-01](../../nostr/nips/official/01.md), [NIP-19](../../nostr/nips/official/19.md),
-  [NIP-42](../../nostr/nips/official/42.md), [NIP-44](../../nostr/nips/official/44.md),
-  [NIP-46](../../nostr/nips/official/46.md), [NIP-49](../../nostr/nips/official/49.md),
-  [NIP-59](../../nostr/nips/official/59.md) and [NIP-98](../../nostr/nips/official/98.md): the
+- [NIP-01](../../protocols/nostr/nips/official/01.md), [NIP-19](../../protocols/nostr/nips/official/19.md),
+  [NIP-42](../../protocols/nostr/nips/official/42.md), [NIP-44](../../protocols/nostr/nips/official/44.md),
+  [NIP-46](../../protocols/nostr/nips/official/46.md), [NIP-49](../../protocols/nostr/nips/official/49.md),
+  [NIP-59](../../protocols/nostr/nips/official/59.md) and [NIP-98](../../protocols/nostr/nips/official/98.md): the
   NIPs of the four official profiles.
-- The pins: [nostr/nips/upstream-lock.json](../../nostr/nips/upstream-lock.json) and
+- The pins: [protocols/nostr/nips/upstream-lock.json](../../protocols/nostr/nips/upstream-lock.json) and
   [coax/tests/vectors/SOURCES.md](../../coax/tests/vectors/SOURCES.md).
 - The records cited as evidence:
   [2026-10-30-event-sign.md](../../docs/verification/2026-10-30-event-sign.md),

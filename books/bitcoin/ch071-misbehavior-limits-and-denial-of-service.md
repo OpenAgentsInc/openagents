@@ -498,12 +498,12 @@ costs at most about 15 MB, and 125 peers about 1.8 GB.
 
 ## The example
 
-[bitcoin/examples/dos.coax](../../bitcoin/examples/dos.coax) prints every
+[protocols/bitcoin/examples/dos.coax](../../protocols/bitcoin/examples/dos.coax) prints every
 transcript in this chapter:
 
-<!-- source: bitcoin/examples/dos.coax example -->
+<!-- source: protocols/bitcoin/examples/dos.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/dos.coax";
+#load "../../../coax/lib/bitcoin/dos.coax";
 #import "Basic";
 
 NOW :: 1793664000;             // 2026-11-03
@@ -706,24 +706,24 @@ main :: () { limits(); costs(); blocks(); filters(); headers(); floods(); }
 ```
 
 ```shell
-coax/bin/coax run bitcoin/examples/dos.coax
+coax/bin/coax run protocols/bitcoin/examples/dos.coax
 ```
 
 Its output, 55 lines, is
-[bitcoin/fixtures/dos.out](../../bitcoin/fixtures/dos.out).
+[protocols/bitcoin/fixtures/dos.out](../../protocols/bitcoin/fixtures/dos.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/dos.coax](../../bitcoin/examples/checks/dos.coax), which
+[protocols/bitcoin/examples/checks/dos.coax](../../protocols/bitcoin/examples/checks/dos.coax), which
 loads the example. A rolling filter remembers its last 100 entries
 whatever its tweak, flood control holds the receive bound for any
 message size and processing pace, and each limit accepts its maximum and
 refuses one more:
 
-<!-- source: bitcoin/examples/checks/dos.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/dos.coax check -->
 ```jai
 // Whatever the tweak, a rolling filter remembers the last n entries.
 #forall "a rolling filter never forgets its last 100" k: 0..<8 #steps 4000000000 {
@@ -760,7 +760,7 @@ refuses one more:
 ```
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/dos.coax
+coax/bin/coax test protocols/bitcoin/examples/checks/dos.coax
 ```
 
 `coax test` runs 322 checks, including the loaded files' own checks, in

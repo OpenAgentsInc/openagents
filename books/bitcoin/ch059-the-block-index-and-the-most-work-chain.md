@@ -781,13 +781,13 @@ bi_difficulty :: (bits: u32) -> f64 #export_c #effects(all) {
 
 ## The example
 
-[bitcoin/examples/block-index.coax](../../bitcoin/examples/block-index.coax) builds
+[protocols/bitcoin/examples/block-index.coax](../../protocols/bitcoin/examples/block-index.coax) builds
 the skip lists and locators, admits mainnet's first 2,017 headers, and
 mines the regtest forks:
 
-<!-- source: bitcoin/examples/block-index.coax example -->
+<!-- source: protocols/bitcoin/examples/block-index.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/blockindex.coax";
+#load "../../../coax/lib/bitcoin/blockindex.coax";
 #import "Basic";
 
 REGTEST_TIME :: 1296688602;    // regtest's genesis time
@@ -994,7 +994,7 @@ main :: () { skips(); locators(); mainnet(); regtest(); }
 ```
 
 ```shell
-coax/bin/coax run bitcoin/examples/block-index.coax
+coax/bin/coax run protocols/bitcoin/examples/block-index.coax
 ```
 
 ```text
@@ -1038,7 +1038,7 @@ regtest
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/block-index.coax](../../bitcoin/examples/checks/block-index.coax),
+[protocols/bitcoin/examples/checks/block-index.coax](../../protocols/bitcoin/examples/checks/block-index.coax),
 which loads the example:
 
 - on random trees of 3,000 entries, `GetAncestor` finds the entry that
@@ -1047,7 +1047,7 @@ which loads the example:
 - however regtest blocks, data and failures arrive, no block with its
   chain's data and no failure has more work than the tip.
 
-<!-- source: bitcoin/examples/checks/block-index.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/block-index.coax check -->
 ```jai
 // Skip pointers only shorten the walk: GetAncestor finds the same entry
 // as following parents one at a time, on a random tree of 3,000 entries.
@@ -1101,7 +1101,7 @@ which loads the example:
 ```
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/block-index.coax
+coax/bin/coax test protocols/bitcoin/examples/checks/block-index.coax
 ```
 
 `coax test` runs 301 checks, including the loaded files' own checks, in about 40 seconds on 2026-11-03.

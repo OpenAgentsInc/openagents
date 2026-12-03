@@ -1,5 +1,5 @@
 // The delegation router on the wire (docs/router/README.md): the one codec of
-// openagents.router.v1alpha1 (proto/openagents/router/v1alpha1/router.proto).
+// openagents.router.v1alpha1 (protocols/proto/openagents/router/v1alpha1/router.proto).
 // A RouteRequest is a coding task and what each connected computer reports;
 // a RouteDecision says which computer, coding agent, model and effort take
 // it, and why. Both go through the JSON mapper (#import_proto with the json
@@ -14,10 +14,10 @@
 //
 // Generated proto code can't run in a compile-time #test (it asks whether
 // buffers overlap), so this codec's checks are a tool that runs natively.
-// Goldens: proto/coder/router-v1alpha1.json, held by wire-goldens.coax:
+// Goldens: protocols/proto/coder/router-v1alpha1.json, held by wire-goldens.coax:
 //   coax/web/tool.sh coax-libs/agent/router/wire-goldens.coax
-#import_proto "../../../proto/descriptors/router.pb" as RTP;
-#import_proto "../../../proto/descriptors/router-v2.pb" as RTP2;
+#import_proto "../../../protocols/proto/descriptors/router.pb" as RTP;
+#import_proto "../../../protocols/proto/descriptors/router-v2.pb" as RTP2;
 #load "../../../coax/lib/proto/json.coax";
 #load "../engine/availability-policy.coax";   // ca_index: an engine's place in claude, codex, micro, psionic
 

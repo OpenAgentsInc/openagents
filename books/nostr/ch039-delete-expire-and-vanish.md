@@ -21,7 +21,7 @@ that survive a restart, and NIP-62 kind-62 requests to vanish.
   deleted event can't come back after a restart.
 - NIP-62: a kind 62 request that names this relay (or `ALL_RELAYS`) removes
   every event by its pubkey up to its `created_at` and keeps them out.
-- The relay (`nostr/relay/relay.coax`) admits every event through this code
+- The relay (`protocols/nostr/relay/relay.coax`) admits every event through this code
   (`rsd_admit_deleting` in `store_saved.coax`, called by `relay_store.coax`)
   and rebuilds the tombstones on replay (`rsd_replay_deleting`). A covered
   event gets OK false "blocked: a deletion request covers this event".
@@ -33,9 +33,9 @@ that survive a restart, and NIP-62 kind-62 requests to vanish.
 | File | Procedure | What it does |
 | --- | --- | --- |
 | [store_policy.coax](../../coax/lib/nostr/store_policy.coax) | `ns_expired`, `ns_delete_id`, `ns_delete_address` | NIP-40's expiry test and NIP-09's two rules: same ID and author, never a kind 5; same address and author, no newer than the request (`#authority`) |
-| [relay_server.coax](../../nostr/relay/relay_server.coax) | `rs_expiration`, `rs_live`, `rs_admit_policy` | reads the `expiration` tag and refuses an expired event at admission (`invalid: event has expired`) |
-| [store_core.coax](../../nostr/relay/store_core.coax) | `ns_store_visible`, `ns_store_compact`, `ns_store_retire` | hides an expired record from queries, drops expired regular events at compaction, and retires a record |
-| [store_delete.coax](../../nostr/relay/store_delete.coax) | `nsd_read`, `nsd_covers`, `nsd_apply`, `nsd_plan`, `nsd_apply_plan`, `nsd_admit` | new in this chapter: reads a kind 5 or kind 62 request into tombstones, decides what each covers, retires it, and refuses covered events at admission (`#authority`) |
+| [relay_server.coax](../../protocols/nostr/relay/relay_server.coax) | `rs_expiration`, `rs_live`, `rs_admit_policy` | reads the `expiration` tag and refuses an expired event at admission (`invalid: event has expired`) |
+| [store_core.coax](../../protocols/nostr/relay/store_core.coax) | `ns_store_visible`, `ns_store_compact`, `ns_store_retire` | hides an expired record from queries, drops expired regular events at compaction, and retires a record |
+| [store_delete.coax](../../protocols/nostr/relay/store_delete.coax) | `nsd_read`, `nsd_covers`, `nsd_apply`, `nsd_plan`, `nsd_apply_plan`, `nsd_admit` | new in this chapter: reads a kind 5 or kind 62 request into tombstones, decides what each covers, retires it, and refuses covered events at admission (`#authority`) |
 
 `store_delete.coax` is new. Its checks were written first, and `coax mutate
 --root-only` on it kills 267 of 267 mutants.
@@ -80,7 +80,7 @@ request's `created_at` as `until`.
 `nsd_covers` decides whether tombstone `k` covers a record. It reuses
 `store_policy.coax`'s two NIP-09 rules:
 
-<!-- source: nostr/relay/store_delete.coax covers -->
+<!-- source: protocols/nostr/relay/store_delete.coax covers -->
 ```jai
 nsd_covers :: (tb: [] NsdTombs, k: int, c: RsdRec) -> bool #effects(all) {
   t := tb[0].t[k]; r := c;
@@ -133,7 +133,7 @@ nsd_chain :: (tb: [] NsdTombs, h: int, c: RsdRec) -> bool #effects(all) {
 
 `nsd_apply` adds one tombstone and retires every live record it covers:
 
-<!-- source: nostr/relay/store_delete.coax apply -->
+<!-- source: protocols/nostr/relay/store_delete.coax apply -->
 ```jai
 // Adds t and retires the live records it covers: how many, or -1 (nothing
 // changed) when the table is full. With the store's lookups an e or a tag
@@ -214,7 +214,7 @@ store doesn't index `p` tags.
 Admission puts the tombstones in front of the store and applies a request
 after it is stored:
 
-<!-- source: nostr/relay/store_delete.coax admit -->
+<!-- source: protocols/nostr/relay/store_delete.coax admit -->
 ```jai
 // One event's admission with deletion and vanish: refuse (NSD_DELETED) what
 // a tombstone covers, refuse (NSD_NO_ROOM) a request whose tombstones don't
@@ -336,7 +336,7 @@ The vanish steps, on the first store at NOW:
 ## The example
 
 The example is
-[nostr/examples/delete-expire-vanish.coax](../../nostr/examples/delete-expire-vanish.coax).
+[protocols/nostr/examples/delete-expire-vanish.coax](../../protocols/nostr/examples/delete-expire-vanish.coax).
 It builds on chapter 35's example: the store's file is a byte buffer, and
 `coax run` doesn't link the host's file calls. It:
 
@@ -352,7 +352,7 @@ It builds on chapter 35's example: the store's file is a byte buffer, and
 Each EVENT goes through `admit_at`: decide, append the frame when the plan
 writes, then apply. Replay goes through the same procedure:
 
-<!-- source: nostr/examples/delete-expire-vanish.coax admit -->
+<!-- source: protocols/nostr/examples/delete-expire-vanish.coax admit -->
 ```jai
 // One EVENT as the relay would take it: read and policy at the clock now,
 // the signature, then the tombstones and the store. The plan is decided,
@@ -377,7 +377,7 @@ admit_at :: (st: [] Store, text: string, now: int, replaying: bool) -> int {
 }
 ```
 
-<!-- source: nostr/examples/delete-expire-vanish.coax replay -->
+<!-- source: protocols/nostr/examples/delete-expire-vanish.coax replay -->
 ```jai
 // Restart: chapter 35's replay, each frame through the same admission
 // (an event expired since it was saved is kept), so the stored kind 5 and
@@ -398,13 +398,13 @@ replay :: (st: [] Store, now: int) -> bool {
 
 The whole program:
 
-<!-- source: nostr/examples/delete-expire-vanish.coax example -->
+<!-- source: protocols/nostr/examples/delete-expire-vanish.coax example -->
 ```jai
-#load "../../nostr/relay/store.coax";
-#load "../../nostr/relay/store_file.coax";
-#load "../../nostr/relay/store_recover.coax";
-#load "../../nostr/relay/store_delete.coax";
-#load "../../coax/lib/nostr/event_sign.coax";
+#load "../relay/store.coax";
+#load "../relay/store_file.coax";
+#load "../relay/store_recover.coax";
+#load "../relay/store_delete.coax";
+#load "../../../coax/lib/nostr/event_sign.coax";
 #import "Basic";
 
 // The relay's clock: 2026-11-01T00:00:00Z, and this relay's service URL.
@@ -627,11 +627,11 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run nostr/examples/delete-expire-vanish.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/delete-expire-vanish.coax --run-steps 250000000
 ```
 
 The output (the full transcript is
-[nostr/fixtures/delete-expire-vanish.out](../../nostr/fixtures/delete-expire-vanish.out)),
+[protocols/nostr/fixtures/delete-expire-vanish.out](../../protocols/nostr/fixtures/delete-expire-vanish.out)),
 without the line that prints D1:
 
 ```text
@@ -702,7 +702,7 @@ a1 and post@-150 are still refused.
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/delete-expire-vanish.coax](../../nostr/examples/checks/delete-expire-vanish.coax),
+[protocols/nostr/examples/checks/delete-expire-vanish.coax](../../protocols/nostr/examples/checks/delete-expire-vanish.coax),
 which loads the example, so running the example doesn't run them:
 
 - b1, D1 and V signed by Coax are byte for byte the events that
@@ -718,7 +718,7 @@ which loads the example, so running the example doesn't run them:
 - steps 15 to 20 get the hand results, V retires 2 records, and the store
   ends with the hand list of 9 originals and 8 tombstones.
 
-<!-- source: nostr/examples/checks/delete-expire-vanish.coax check -->
+<!-- source: protocols/nostr/examples/checks/delete-expire-vanish.coax check -->
 ```jai
 // Steps 1-12 as Python's events, and the verdict worked out by hand for
 // each from NIP-09 and NIP-40, at NOW.
@@ -802,13 +802,13 @@ serves :: (st: [] Store, now: int, text: string) -> int {
 To run them:
 
 ```shell
-coax/bin/coax test nostr/examples/checks/delete-expire-vanish.coax --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/delete-expire-vanish.coax --run-steps 250000000
 ```
 
 On 2026-11-01 `coax test` ran 479 checks, including the loaded units' own
 checks, and all passed in 108 s. The session with its replay takes 1.7
 billion interpreter steps and about 30 s, the vanish session 1.3 billion.
-`coax mutate nostr/examples/checks/delete-expire-vanish.coax --root-only`
+`coax mutate protocols/nostr/examples/checks/delete-expire-vanish.coax --root-only`
 killed 24 of 24 mutants in the checks' own procedures.
 
 ### The library's own checks
@@ -824,7 +824,7 @@ array, other kinds), kind 62 with this relay, another relay, `ALL_RELAYS`
 and lowercase `all_relays`, and admission: unverified, no room, a duplicate
 request, a deleted event as other bytes, and a request the store refuses.
 On 2026-11-01 they passed, and `coax mutate
-nostr/relay/store_delete.coax --root-only` killed 267 of 267 mutants. The
+protocols/nostr/relay/store_delete.coax --root-only` killed 267 of 267 mutants. The
 first run left 11 survivors; the fixes were checks for an `a` value with a
 bad hex digit and a tags value that is not an array, a check that a request
 with two tombstones counts both, rewriting the `a` reader so that `:` can't
@@ -864,7 +864,7 @@ change. Their records were not rerun for this chapter:
 
 ## Sources
 
-- [NIP-09](../../nostr/nips/official/09.md), Event Deletion Request.
-- [NIP-40](../../nostr/nips/official/40.md), Expiration Timestamp.
-- [NIP-62](../../nostr/nips/official/62.md), Request to Vanish.
+- [NIP-09](../../protocols/nostr/nips/official/09.md), Event Deletion Request.
+- [NIP-40](../../protocols/nostr/nips/official/40.md), Expiration Timestamp.
+- [NIP-62](../../protocols/nostr/nips/official/62.md), Request to Vanish.
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

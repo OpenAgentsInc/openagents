@@ -466,7 +466,7 @@ builder on openagents.com run jobs on your computer, with your Claude Code
 or Codex login, without that login leaving the computer. The browser and
 the computer talk through a Nostr relay, `wss://relay.openagents.com` by
 default (`--relay URL` or `OPENAGENTS_NIP_HOST_RELAY` changes it), using
-NIP-HOST's [direct artifact binding](../../nostr/nips/openagents/NIP-HOST.md).
+NIP-HOST's [direct artifact binding](../../protocols/nostr/nips/openagents/NIP-HOST.md).
 Each request and reply is a signed kind 3188 artifact, NIP-44 encrypted to
 the other side. The codec,
 [browser.coax](../../coax/lib/nostr/host/browser.coax), has no platform

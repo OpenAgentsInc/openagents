@@ -284,17 +284,17 @@ NIP-01 array is not a canonical form of anything but an event.
 
 ## The example
 
-The example is [nostr/examples/signable-json.coax](../../nostr/examples/signable-json.coax).
+The example is [protocols/nostr/examples/signable-json.coax](../../protocols/nostr/examples/signable-json.coax).
 It writes the worked event's preimage and hashes it, writes one byte of
 each escape class, reads the preimage back token by token, and shows the
 refusals of the parser and of event admission, then two JCS calls.
 
-<!-- source: nostr/examples/signable-json.coax example -->
+<!-- source: protocols/nostr/examples/signable-json.coax example -->
 ```jai
-#load "../../coax/lib/nostr/adapters/json-admission.coax";
-#load "../../coax/lib/nostr/jcs.coax";
-#load "../../coax/lib/crypto/sha256.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/nostr/adapters/json-admission.coax";
+#load "../../../coax/lib/nostr/jcs.coax";
+#load "../../../coax/lib/crypto/sha256.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -440,7 +440,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run nostr/examples/signable-json.coax
+coax/bin/coax run protocols/nostr/examples/signable-json.coax
 ```
 
 The output matches the hand calculation: 119 bytes, the same text and the
@@ -495,14 +495,14 @@ The refusals:
 - The escaped content needs 19 bytes; with 18 the writer returns -1.
 
 The book's checks run this program in debug and release builds and compare
-the output with [nostr/fixtures/signable-json.out](../../nostr/fixtures/signable-json.out).
+the output with [protocols/nostr/fixtures/signable-json.out](../../protocols/nostr/fixtures/signable-json.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/signable-json.coax](../../nostr/examples/checks/signable-json.coax),
+[protocols/nostr/examples/checks/signable-json.coax](../../protocols/nostr/examples/checks/signable-json.coax),
 which loads the example, so running the example doesn't run them. They
 compare the code with independent values:
 
@@ -522,7 +522,7 @@ compare the code with independent values:
   because a UTF-16 byte order mark is not UTF-8 and 500 nested arrays
   exceed depth 16.
 
-<!-- source: nostr/examples/checks/signable-json.coax check -->
+<!-- source: protocols/nostr/examples/checks/signable-json.coax check -->
 ```jai
 // Four events whose fields hold every escape class: all 32 control bytes,
 // the quote, the backslash, and bytes written as they are (/, 0x7f, é, €,
@@ -653,8 +653,8 @@ SUITE_VALID :: [9] bool.[false, false, false, false, false, false, true, true, t
 To run them:
 
 ```shell
-coax/bin/coax test nostr/examples/checks/signable-json.coax
-coax/bin/coax mutate nostr/examples/checks/signable-json.coax --root-only
+coax/bin/coax test protocols/nostr/examples/checks/signable-json.coax
+coax/bin/coax mutate protocols/nostr/examples/checks/signable-json.coax --root-only
 ```
 
 `coax test` runs 96 checks, including the loaded files' own checks, in
@@ -707,7 +707,7 @@ use.
 
 ## Sources
 
-- [NIP-01](../../nostr/nips/official/01.md), the serialization rules.
+- [NIP-01](../../protocols/nostr/nips/official/01.md), the serialization rules.
 - [RFC 8259](https://www.rfc-editor.org/rfc/rfc8259), The JavaScript Object
   Notation (JSON) Data Interchange Format.
 - [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785), JSON Canonicalization

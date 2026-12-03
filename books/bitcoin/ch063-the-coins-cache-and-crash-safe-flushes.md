@@ -99,11 +99,11 @@ the dirty cache. Once a write or sync has an ambiguous outcome, close and
 recover the store instead. The file adapter follows that rule; it does not
 guess whether a failed storage operation committed.
 
-The [worked example](../../bitcoin/examples/coins-cache.coax) uses an already accepted
+The [worked example](../../protocols/bitcoin/examples/coins-cache.coax) uses an already accepted
 storage fixture at height 100. It prepares height 101, freezes the cache,
 rejects acknowledgement of the old cursor, and models the accepted durable
 result. Its model acknowledgement performs no disk I/O. The real
-[file adapter](../../bitcoin/examples/live/cached-chain.coax) appends and syncs before
+[file adapter](../../protocols/bitcoin/examples/live/cached-chain.coax) appends and syncs before
 acknowledgement.
 
 ## Restart from the durable cursor
@@ -123,8 +123,8 @@ same state and MuHash.
 The teaching file command extends an existing validated store:
 
 ```shell
-coax/web/tool.sh bitcoin/examples/live/validated-chain.coax init regtest state.kv
-coax/web/tool.sh bitcoin/examples/live/cached-chain.coax regtest state.kv headers.bin 2000000000 25 1000000 block1.bin block2.bin
+coax/web/tool.sh protocols/bitcoin/examples/live/validated-chain.coax init regtest state.kv
+coax/web/tool.sh protocols/bitcoin/examples/live/cached-chain.coax regtest state.kv headers.bin 2000000000 25 1000000 block1.bin block2.bin
 ```
 
 It requires exclusive ownership and immutable durable input files. It commits

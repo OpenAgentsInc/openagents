@@ -1,4 +1,4 @@
-// Hold the Coder CLI's --json fixture (proto/coder/cli-json-v1.json, compliance plan step C8,
+// Hold the Coder CLI's --json fixture (protocols/proto/coder/cli-json-v1.json, compliance plan step C8,
 // GitHub #13250) to its codec, coax-libs/agent/cli/json-output.coax. Every body in the fixture is
 // what the built CLI printed in a throwaway home. For each body this check
 //   - holds its objects' keys to the profile's member lists for its kind: only listed names, in
@@ -6,7 +6,7 @@
 //   - reads it through the codec's readers and writes it again with the codec's writers, for the
 //     same bytes.
 // It never writes a body to compare with itself. Every kind the profile lists needs a golden.
-//   coax/web/tool.sh coax-libs/agent/cli/cli-json-goldens.coax proto/coder/cli-json-v1.json
+//   coax/web/tool.sh coax-libs/agent/cli/cli-json-goldens.coax protocols/proto/coder/cli-json-v1.json
 #import "Basic";
 #load "json-output.coax";
 #load "../../../coax/lib/sys/tool.coax";
@@ -15,8 +15,8 @@
 
 CG_FILE :: 262144;
 CG_BODY :: 16384;
-CG_PATH :: "proto/coder/cli-json-v1.json";
-CG_CHECK :: "coax/web/tool.sh coax-libs/agent/cli/cli-json-goldens.coax proto/coder/cli-json-v1.json";
+CG_PATH :: "protocols/proto/coder/cli-json-v1.json";
+CG_CHECK :: "coax/web/tool.sh coax-libs/agent/cli/cli-json-goldens.coax protocols/proto/coder/cli-json-v1.json";
 CG_CODEC :: "coax-libs/agent/cli/json-output.coax";
 CG_N :: 24;
 CG_KINDS :: [CG_N] string.["usage", "sessions", "session", "import", "detached", "stop", "replay", "bench", "plugins",

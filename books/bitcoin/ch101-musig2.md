@@ -871,17 +871,17 @@ one 64-byte signature.
 
 ## The example
 
-The example is [bitcoin/examples/musig2.coax](../../bitcoin/examples/musig2.coax).
+The example is [protocols/bitcoin/examples/musig2.coax](../../protocols/bitcoin/examples/musig2.coax).
 It aggregates BIP-327's keys and shows each coefficient, sorts keys,
 applies four tweaks, runs a three-signer session step by step, makes a
 Taproot output and spends its key path, refuses a reused secnonce and
 then recovers a secret key from a copied one, signs deterministically,
 and counts every vector file.
 
-<!-- source: bitcoin/examples/musig2.coax example -->
+<!-- source: protocols/bitcoin/examples/musig2.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/musig.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/bitcoin/musig.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 put_hex :: (b: [] u8) {
@@ -1082,7 +1082,7 @@ solve :: (rows: [3][4] ScScalar) -> ScScalar {
 ```
 
 ```shell
-coax/bin/coax run bitcoin/examples/musig2.coax --run-steps 250000000
+coax/bin/coax run protocols/bitcoin/examples/musig2.coax --run-steps 250000000
 ```
 
 It prints:
@@ -1167,14 +1167,14 @@ BIP-327's vector files, cases giving their stated result:
 
 The book's checks run this program in debug and release builds and
 compare the output with
-[bitcoin/fixtures/musig2.out](../../bitcoin/fixtures/musig2.out).
+[protocols/bitcoin/fixtures/musig2.out](../../protocols/bitcoin/fixtures/musig2.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/musig2.coax](../../bitcoin/examples/checks/musig2.coax),
+[protocols/bitcoin/examples/checks/musig2.coax](../../protocols/bitcoin/examples/checks/musig2.coax),
 which loads the example:
 
 - every rotation of BIP-327's three keys gives a different Q, and after
@@ -1184,7 +1184,7 @@ which loads the example:
 - each published signing case signs once, and the same secnonce then
   refuses for another message.
 
-<!-- source: bitcoin/examples/checks/musig2.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/musig2.coax check -->
 ```jai
 // The order of the keys is part of the key: every rotation of BIP-327's
 // three keys aggregates to a different Q, and sorting first gives one Q.
@@ -1223,7 +1223,7 @@ which loads the example:
 ```
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/musig2.coax --run-steps 250000000
+coax/bin/coax test protocols/bitcoin/examples/checks/musig2.coax --run-steps 250000000
 ```
 
 `coax test` runs 420 checks, including the loaded files' own checks, in about 480 CPU seconds on 2026-11-03.

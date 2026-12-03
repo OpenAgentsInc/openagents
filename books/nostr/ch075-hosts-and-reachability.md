@@ -98,7 +98,7 @@ still passes the host's disclosure policy.
 ### The envelope
 
 The host does not publish the grant as plain JSON. It seals it as a private
-artifact (the [shared contracts](../../nostr/nips/openagents/contracts.md)' kind
+artifact (the [shared contracts](../../protocols/nostr/nips/openagents/contracts.md)' kind
 3188): a regular event signed by the host with
 
 - exactly one `p` tag, the device: only that device can read it;
@@ -503,7 +503,7 @@ device still holds generation 4 and keeps waiting for a fresh sample.
 
 ## The example
 
-[nostr/examples/hosts-reach.coax](../../nostr/examples/hosts-reach.coax) runs the
+[protocols/nostr/examples/hosts-reach.coax](../../protocols/nostr/examples/hosts-reach.coax) runs the
 three parts of the chapter with the test keys and a fixed clock. The device
 reads the fixture grant's original event and binds the saved access record
 with device 3's key (a real BIP-340 verification, ECDH and NIP-44
@@ -512,7 +512,7 @@ from the bound grant and admits the requests of the worked example, revokes
 device 3, and admits the re-enrolled grant. The device then keeps and
 refuses presence samples and judges four hint sets.
 
-<!-- source: nostr/examples/hosts-reach.coax example -->
+<!-- source: protocols/nostr/examples/hosts-reach.coax example -->
 ```jai
 // Chapter 75: a host grant from envelope to admission, and REACH freshness.
 // The device binds the grant the host sealed to it (signature, NIP-44,
@@ -521,9 +521,9 @@ refuses presence samples and judges four hint sets.
 // The sealed grants are coax/tests/nostr/host_grant_vectors.coax, made by an
 // independent implementation. Keys are the scalars 1 (host), 2 (owner),
 // 3 (device) and 7 (another device): TEST ONLY.
-#load "../../coax/lib/nostr/host/grant.coax";
-#load "../../coax/lib/nostr/host/admit.coax";
-#load "../../coax/lib/nostr/reach/fresh.coax";
+#load "../../../coax/lib/nostr/host/grant.coax";
+#load "../../../coax/lib/nostr/host/admit.coax";
+#load "../../../coax/lib/nostr/reach/fresh.coax";
 #import "Basic";
 
 T0 :: 1790000000;
@@ -562,7 +562,7 @@ make_sample :: (generation:int,observed:int,received:int)->ReachSample {
 }
 ```
 
-<!-- source: nostr/examples/hosts-reach.coax main -->
+<!-- source: protocols/nostr/examples/hosts-reach.coax main -->
 ```jai
 main :: () {
   print("the device opens its grant\n");
@@ -632,11 +632,11 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run nostr/examples/hosts-reach.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/hosts-reach.coax --run-steps 250000000
 ```
 
 Its output, in debug and release builds alike
-([nostr/fixtures/hosts-reach.out](../../nostr/fixtures/hosts-reach.out)):
+([protocols/nostr/fixtures/hosts-reach.out](../../protocols/nostr/fixtures/hosts-reach.out)):
 
 ```text
 the device opens its grant
@@ -694,7 +694,7 @@ grant ID, and a grant signed by the owner instead of the host, at `issuer`.
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/hosts-reach.coax](../../nostr/examples/checks/hosts-reach.coax),
+[protocols/nostr/examples/checks/hosts-reach.coax](../../protocols/nostr/examples/checks/hosts-reach.coax),
 which loads the example, so running the example doesn't run them. They
 compare the code with values that share no code with it:
 
@@ -713,7 +713,7 @@ compare the code with values that share no code with it:
   request earns only its retained reply and nothing after its window, and
   hints of a stale generation are not used.
 
-<!-- source: nostr/examples/checks/hosts-reach.coax check -->
+<!-- source: protocols/nostr/examples/checks/hosts-reach.coax check -->
 ```jai
 // HG_ORIGINAL_OK opened by coax/tests/nostr/nip59_reference.py, a pure-Python
 // NIP-01, BIP-340 and NIP-44 v2 that shares no code with Coax (or with
@@ -780,7 +780,7 @@ grant_one :: (g:[]HostGrantRecord,revoked:bool) {
 To run them:
 
 ```shell
-coax/bin/coax test nostr/examples/checks/hosts-reach.coax --steps 2000000000 --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/hosts-reach.coax --steps 2000000000 --run-steps 250000000
 ```
 
 `coax test` runs 381 checks, including the loaded files' own checks; all
@@ -846,9 +846,9 @@ full mutation run (`COAX_MUTATION_FULL=1`).
 
 ## Sources
 
-- [OpenAgents NIP-HOST](../../nostr/nips/openagents/NIP-HOST.md)
-- [OpenAgents NIP-REACH](../../nostr/nips/openagents/NIP-REACH.md)
-- [OpenAgents shared contracts](../../nostr/nips/openagents/contracts.md)
-- [NIP-44](../../nostr/nips/official/44.md)
+- [OpenAgents NIP-HOST](../../protocols/nostr/nips/openagents/NIP-HOST.md)
+- [OpenAgents NIP-REACH](../../protocols/nostr/nips/openagents/NIP-REACH.md)
+- [OpenAgents shared contracts](../../protocols/nostr/nips/openagents/contracts.md)
+- [NIP-44](../../protocols/nostr/nips/official/44.md)
 - [RFC 8785, JSON Canonicalization Scheme](https://www.rfc-editor.org/rfc/rfc8785)
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

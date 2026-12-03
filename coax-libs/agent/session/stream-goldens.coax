@@ -1,16 +1,16 @@
 // Golden wire fixture check for Coder stream records (C3, #13240):
-// proto/coder/stream-v1.json holds golden JSON lines for model, usage, availability
+// protocols/proto/coder/stream-v1.json holds golden JSON lines for model, usage, availability
 // (coder.observability.v1), attempt (coder.observability.v2), reply_delta/reply_end
 // (coder.reply-stream.v1), and route (coder.route.v2). For each line it checks that
 //   - stream.coax writes it byte for byte and its reader takes it;
-//   - every key is a json_name of the record's message in proto/descriptors/coder-stream.pb
+//   - every key is a json_name of the record's message in protocols/proto/descriptors/coder-stream.pb
 //     (kind is the record, schema the message's contract option), and a message on the
 //     JSON mapper names the same kind and schema as its constants;
 //   - a message on the JSON mapper (availability, attempt, reply_delta, reply_end) reads
 //     the line and writes it back byte for byte.
 
 #import "Basic";
-#import_proto "../../../proto/descriptors/coder-stream.pb" as CSW;
+#import_proto "../../../protocols/proto/descriptors/coder-stream.pb" as CSW;
 #load "stream.coax";
 #load "../../../coax/lib/json/json.coax";
 #load "../../../coax/lib/proto/json.coax";
@@ -20,8 +20,8 @@
 #load "../../../coax/lib/sys/fs.coax";
 
 SG_LINE :: 8192;
-SG_FIXTURE_PATH :: "proto/coder/stream-v1.json";
-SG_DESCRIPTOR_PATH :: "proto/descriptors/coder-stream.pb";
+SG_FIXTURE_PATH :: "protocols/proto/coder/stream-v1.json";
+SG_DESCRIPTOR_PATH :: "protocols/proto/descriptors/coder-stream.pb";
 SG_RECORDS :: [7] string.["model", "usage", "availability", "attempt", "reply_delta", "reply_end", "route"];
 // The message each record's line is, in SG_RECORDS's order.
 SG_MESSAGES :: [7] string.[".openagents.coder.observability.v1.Model", ".openagents.coder.observability.v1.Usage", ".openagents.coder.observability.v1.Availability", ".openagents.coder.observability.v2.Attempt", ".openagents.coder.stream.v1.ReplyDelta", ".openagents.coder.stream.v1.ReplyEnd", ".openagents.coder.route.v2.Route"];

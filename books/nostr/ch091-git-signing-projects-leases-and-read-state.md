@@ -37,10 +37,10 @@ that check an envelope against its original. What is not built is listed in
 | [mp-projection.coax](../../coax/lib/nostr/adapters/mp-projection.coax) | `mpa_read(wire)` | Checks that a `kind:30621` projection agrees with its signed original |
 | [pl-projection.coax](../../coax/lib/nostr/adapters/pl-projection.coax) | `pla_read(wire)` | Checks a `kind:30350` envelope: exactly `d`, `expiration`, `exec` and at most one `alt` |
 | [rs-projection.coax](../../coax/lib/nostr/adapters/rs-projection.coax) | `rsa_read(wire)` | Checks a `kind:30078` envelope: one `d` of `read-state:` and 32 lowercase hex, one `["t", "read-state"]` |
-| [dev-nips.coax](../../nostr/examples/dev-nips.coax) | `gs_hash`, `oa_hash`, `gs_armor`, `gs_status` | The NIP-GS signing hash, the NIP-OA hash, the envelope and the status lines |
-| [dev-nips.coax](../../nostr/examples/dev-nips.coax) | `mp_ingest`, `mp_fold`, `mp_page`, `mp_enumerate` | The NIP-MP ingest rules, the fold and the two paging cursors |
-| [dev-nips.coax](../../nostr/examples/dev-nips.coax) | `pl_window`, `pl_replace` | The NIP-PL expiration window and replacement order |
-| [dev-nips.coax](../../nostr/examples/dev-nips.coax) | `rs_put`, `rs_merge`, `rs_may_publish`, `rs_created_at` | The NIP-RS merge and publishing rules |
+| [dev-nips.coax](../../protocols/nostr/examples/dev-nips.coax) | `gs_hash`, `oa_hash`, `gs_armor`, `gs_status` | The NIP-GS signing hash, the NIP-OA hash, the envelope and the status lines |
+| [dev-nips.coax](../../protocols/nostr/examples/dev-nips.coax) | `mp_ingest`, `mp_fold`, `mp_page`, `mp_enumerate` | The NIP-MP ingest rules, the fold and the two paging cursors |
+| [dev-nips.coax](../../protocols/nostr/examples/dev-nips.coax) | `pl_window`, `pl_replace` | The NIP-PL expiration window and replacement order |
+| [dev-nips.coax](../../protocols/nostr/examples/dev-nips.coax) | `rs_put`, `rs_merge`, `rs_may_publish`, `rs_created_at` | The NIP-RS merge and publishing rules |
 
 The four projections are `#authority` files with their own checks and
 mutation records (see [How the code is checked](#how-the-code-is-checked)).
@@ -118,7 +118,7 @@ The published signatures use auxiliary randomness of 32 zero bytes. BIP-340
 signing is deterministic for a fixed key, message and auxiliary input, so
 Bitcoin chapter 24's signer must reproduce them exactly.
 
-<!-- source: nostr/examples/dev-nips.coax gs -->
+<!-- source: protocols/nostr/examples/dev-nips.coax gs -->
 ```jai
 // NIP-GS. The signing hash is SHA-256 of "nostr:git:v1:", decimal(t), ":",
 // the owner attestation's three strings each followed by ":" (only when
@@ -219,7 +219,7 @@ coordinate splits on its first two colons only, so a repository `d` that
 contains a colon is still addressable. Unknown tags and the content are
 ignored.
 
-<!-- source: nostr/examples/dev-nips.coax mp-ingest -->
+<!-- source: protocols/nostr/examples/dev-nips.coax mp-ingest -->
 ```jai
 // NIP-MP ingest: the eight relay rules, in the NIP's order. A tag is up to
 // four strings. Returns the first rule that fires, or "accept".
@@ -283,7 +283,7 @@ Then:
 4. A live, unhidden repository that no project claims also renders as its
    own card.
 
-<!-- source: nostr/examples/dev-nips.coax mp-fold -->
+<!-- source: protocols/nostr/examples/dev-nips.coax mp-fold -->
 ```jai
 // NIP-MP's client fold over already accepted heads. A repository is its
 // coordinate, whether it is live, whether this viewer hid it, and its
@@ -378,7 +378,7 @@ The composite cursor resumes after the exact `(created_at, id)` pair it last
 saw; the fixtures order by coordinate in place of the event id, which unsigned
 fixtures do not have.
 
-<!-- source: nostr/examples/dev-nips.coax mp-page -->
+<!-- source: protocols/nostr/examples/dev-nips.coax mp-page -->
 ```jai
 // Enumeration. Heads sorted by (created_at descending, coordinate ascending)
 // are served in pages of size; the composite cursor resumes after the last
@@ -436,7 +436,7 @@ The executor accepts an expiration only when
 at the same address only when it wins NIP-01 ordering (a newer `created_at`,
 or the same one and a lower event id) and raises the generation watermark.
 
-<!-- source: nostr/examples/dev-nips.coax pl -->
+<!-- source: protocols/nostr/examples/dev-nips.coax pl -->
 ```jai
 // NIP-PL acceptance checks with numbers, not keys. The expiration must
 // satisfy now - skew < expiration <= now + max_ttl.
@@ -491,7 +491,7 @@ the blob there has another `client_id`, it picks a new slot. When it
 publishes, `created_at` must be greater than every `created_at` it fetched
 for that `d`.
 
-<!-- source: nostr/examples/dev-nips.coax rs -->
+<!-- source: protocols/nostr/examples/dev-nips.coax rs -->
 ```jai
 // NIP-RS. Read state is a grow-only max register per context.
 RsEntry :: struct { context: string; at: int; }
@@ -566,7 +566,7 @@ With the local clock at 1700001200 and fetched copies at 1700001000 and
 
 ## The example
 
-[nostr/examples/dev-nips.coax](../../nostr/examples/dev-nips.coax) uses only
+[protocols/nostr/examples/dev-nips.coax](../../protocols/nostr/examples/dev-nips.coax) uses only
 published test keys: secret 3 (the NIP-GS agent) and secret 1 (the NIP-OA
 owner and the NIP-RS ciphertext key). It reproduces both NIP-GS vectors,
 runs six NIP-MP ingest cases, four folds and the paging table, the NIP-PL
@@ -574,15 +574,15 @@ window and replacement table, and the NIP-RS merge, ciphertext, conflict and
 clock vectors. Each section ends with the protobuf projection accepting a
 matching envelope and refusing broken ones.
 
-<!-- source: nostr/examples/dev-nips.coax example -->
+<!-- source: protocols/nostr/examples/dev-nips.coax example -->
 ```jai
-#load "../../coax/lib/nostr/adapters/gs-projection.coax";
-#load "../../coax/lib/nostr/adapters/mp-projection.coax";
-#load "../../coax/lib/nostr/adapters/pl-projection.coax";
-#load "../../coax/lib/nostr/adapters/rs-projection.coax";
-#load "../../coax/lib/crypto/schnorr_sign.coax";
-#load "../../coax/lib/nostr/nip44-key.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/nostr/adapters/gs-projection.coax";
+#load "../../../coax/lib/nostr/adapters/mp-projection.coax";
+#load "../../../coax/lib/nostr/adapters/pl-projection.coax";
+#load "../../../coax/lib/nostr/adapters/rs-projection.coax";
+#load "../../../coax/lib/crypto/schnorr_sign.coax";
+#load "../../../coax/lib/nostr/nip44-key.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -619,7 +619,7 @@ sign :: (key: [] u8, aux: [] u8, message: [] u8, out: [] u8) -> bool {
 }
 ```
 
-<!-- source: nostr/examples/dev-nips.coax main -->
+<!-- source: protocols/nostr/examples/dev-nips.coax main -->
 ```jai
 GS_PAYLOAD :: "tree 4b825dc642cb6eb9a060e54bf899d69f7cb46101\nauthor Test User <test@example.com> 1700000000 +0000\ncommitter Test User <test@example.com> 1700000000 +0000\n\nInitial commit";
 GS_SIG :: "c35062148d95b820068c18ab9cf69a8dd2322c606890366d084df7617570b96b7a1aca0a8fcabb2eb4032ebbdf5b43e6bf8633e0d85bcecce28a9e08705b875f";
@@ -895,14 +895,14 @@ The refusals:
   an uppercase slot and two read-state `t` tags.
 
 The book's checks run this program in debug and release builds and compare
-the output with [nostr/fixtures/dev-nips.out](../../nostr/fixtures/dev-nips.out).
+the output with [protocols/nostr/fixtures/dev-nips.out](../../protocols/nostr/fixtures/dev-nips.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/dev-nips.coax](../../nostr/examples/checks/dev-nips.coax),
+[protocols/nostr/examples/checks/dev-nips.coax](../../protocols/nostr/examples/checks/dev-nips.coax),
 which loads the example. They compare with data that shares no code with it:
 
 - both NIP-GS vectors: the published signatures verify with Bitcoin chapter 23's
@@ -913,10 +913,10 @@ which loads the example. They compare with data that shares no code with it:
 - `VALIDSIG` dates against Python's `datetime` for eight times, including
   2000-02-29, 2100-02-28 and `t = 4294967295`;
 - every case of
-  [NIP-MP.fixtures.json](../../nostr/nips/block/NIP-MP.fixtures.json): the 11
+  [NIP-MP.fixtures.json](../../protocols/nostr/nips/block/NIP-MP.fixtures.json): the 11
   accepted and 20 refused templates, each refused one for the rule it names;
 - every case of
-  [NIP-MP.fold-fixtures.json](../../nostr/nips/block/NIP-MP.fold-fixtures.json),
+  [NIP-MP.fold-fixtures.json](../../protocols/nostr/nips/block/NIP-MP.fold-fixtures.json),
   compared as sets as the file requires; the pagination case is served in
   pages of 2 and gathered with the composite cursor before folding;
 - the NIP-PL window over every `now` in 1000..1039 and `expiration` in
@@ -927,7 +927,7 @@ which loads the example. They compare with data that shares no code with it:
 
 The fixture cases were transcribed mechanically from the two JSON files.
 
-<!-- source: nostr/examples/checks/dev-nips.coax check -->
+<!-- source: protocols/nostr/examples/checks/dev-nips.coax check -->
 ```jai
 // Fold results compare as sets: the containers, each container's members
 // (with their render state) and the implicit cards.
@@ -1111,8 +1111,8 @@ paged :: (repos: [] MpRepo, projects: [] MpProject, size: int) -> Seen {
 To run them:
 
 ```shell
-coax/bin/coax test nostr/examples/checks/dev-nips.coax --run-steps 250000000
-coax/bin/coax mutate nostr/examples/checks/dev-nips.coax --root-only
+coax/bin/coax test protocols/nostr/examples/checks/dev-nips.coax --run-steps 250000000
+coax/bin/coax mutate protocols/nostr/examples/checks/dev-nips.coax --root-only
 ```
 
 On 2026-11-01, `coax test` passed 501 checks, including the loaded files'
@@ -1163,10 +1163,10 @@ not been run for GS, PL or RS.
 
 ## Sources
 
-- [Block NIP-GS](../../nostr/nips/block/NIP-GS.md), Test Vectors and Invalid Cases
-- [Block NIP-MP](../../nostr/nips/block/NIP-MP.md), with
-  [NIP-MP.fixtures.json](../../nostr/nips/block/NIP-MP.fixtures.json) and
-  [NIP-MP.fold-fixtures.json](../../nostr/nips/block/NIP-MP.fold-fixtures.json)
-- [Block NIP-PL](../../nostr/nips/block/NIP-PL.md)
-- [Block NIP-RS](../../nostr/nips/block/NIP-RS.md), Test Vectors
+- [Block NIP-GS](../../protocols/nostr/nips/block/NIP-GS.md), Test Vectors and Invalid Cases
+- [Block NIP-MP](../../protocols/nostr/nips/block/NIP-MP.md), with
+  [NIP-MP.fixtures.json](../../protocols/nostr/nips/block/NIP-MP.fixtures.json) and
+  [NIP-MP.fold-fixtures.json](../../protocols/nostr/nips/block/NIP-MP.fold-fixtures.json)
+- [Block NIP-PL](../../protocols/nostr/nips/block/NIP-PL.md)
+- [Block NIP-RS](../../protocols/nostr/nips/block/NIP-RS.md), Test Vectors
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

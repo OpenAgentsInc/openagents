@@ -32,7 +32,7 @@ labelled and their input hashes recorded.
 | [coax/tests/vectors/check_vectors.py](../../coax/tests/vectors/check_vectors.py) | The offline audit of the files on disk; `--fetch` re-reads the pinned URLs |
 | [coax/tests/vectors/test_integrity.py](../../coax/tests/vectors/test_integrity.py) | Ten tests that tamper with a copy of the corpus and expect a refusal |
 | [coax/tests/vectors/make_catalog.py](../../coax/tests/vectors/make_catalog.py) | The one derived adapter, which writes `derived/catalog.json` |
-| [nostr/examples/vector-provenance.coax](../../nostr/examples/vector-provenance.coax) | The same record rules in Coax, run over 14 records and the bytes of 9 files |
+| [protocols/nostr/examples/vector-provenance.coax](../../protocols/nostr/examples/vector-provenance.coax) | The same record rules in Coax, run over 14 records and the bytes of 9 files |
 
 The Python files are test tooling. Nothing ships them, and no build runs them.
 The Coax example reads the rules, not the disk: Coax has no compile-time
@@ -66,13 +66,13 @@ All files sit under `coax/tests/vectors/upstream/`. All were retrieved on
 Some vectors live outside this corpus, in other pinned files:
 
 - NIP-06 and NIP-49 vectors are in the NIP texts under
-  [nostr/nips/official/](../../nostr/nips/official/), pinned by
-  [nostr/nips/upstream-lock.json](../../nostr/nips/upstream-lock.json) and used by
+  [protocols/nostr/nips/official/](../../protocols/nostr/nips/official/), pinned by
+  [protocols/nostr/nips/upstream-lock.json](../../protocols/nostr/nips/upstream-lock.json) and used by
   chapters [46](ch046-keys-from-a-seed-phrase.md) and
   [47](ch047-encrypted-key-backup.md).
 - The Block NIP fixtures used by chapter
   [91](ch091-git-signing-projects-leases-and-read-state.md) are under
-  [nostr/nips/block/](../../nostr/nips/block/).
+  [protocols/nostr/nips/block/](../../protocols/nostr/nips/block/).
 - RFC 6455's example key (chapter [26](ch026-websocket-frames.md)) is one
   value quoted from the RFC, not a pinned file.
 - The seven BIP-350 Bech32m strings in chapter [15](../../books/bitcoin/ch027-bech32.md)'s
@@ -221,7 +221,7 @@ JSONTestSuite files, whose bytes it carries, and five large files whose
 records it checks without their bytes. A `Pin` holds the fields the rules
 read. The refusals use the same words as `check_vectors.py`:
 
-<!-- source: nostr/examples/vector-provenance.coax records -->
+<!-- source: protocols/nostr/examples/vector-provenance.coax records -->
 ```jai
 // One record, the fields check_vectors.py reads.
 Pin :: struct { path: string; url: string; revision: string; archive: string;
@@ -246,7 +246,7 @@ Bitcoin chapter 4's `sha256_hash_checked` and compares the digest, then the coun
 position 7, the second slash of `https://`, because nothing before it can
 begin `/<commit>/`:
 
-<!-- source: nostr/examples/vector-provenance.coax rules -->
+<!-- source: protocols/nostr/examples/vector-provenance.coax rules -->
 ```jai
 // The metadata rules, in check_vectors.py's order: path prefix, date,
 // digest spelling, path segments. The URL and revision rules come after the
@@ -306,7 +306,7 @@ audit :: (p: Pin, data: [] u8, have_bytes: bool) -> int {
 `pad_block` builds the padded block worked by hand above. It refuses a
 message of 56 bytes or more, which needs a second block:
 
-<!-- source: nostr/examples/vector-provenance.coax pad -->
+<!-- source: protocols/nostr/examples/vector-provenance.coax pad -->
 ```jai
 // The one padded SHA-256 block of a message: its bytes, 0x80, zeros, and
 // the length in bits as 8 big-endian bytes. 56 bytes or more need two.
@@ -326,7 +326,7 @@ pad_block :: (data: [] u8) -> Block {
 `main` prints the worked record, audits all 14 records, and then changes one
 field at a time:
 
-<!-- source: nostr/examples/vector-provenance.coax main -->
+<!-- source: protocols/nostr/examples/vector-provenance.coax main -->
 ```jai
 main :: () {
   // The worked record: n_object_trailing_comma.json.
@@ -387,7 +387,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run nostr/examples/vector-provenance.coax
+coax/bin/coax run protocols/nostr/examples/vector-provenance.coax
 ```
 
 The first three lines are the record worked by hand: 9 bytes, the padded
@@ -445,7 +445,7 @@ copies the corpus to a temporary directory, makes each edit, and calls
 
 The book's checks run this program in debug and release builds and compare
 the output with
-[nostr/fixtures/vector-provenance.out](../../nostr/fixtures/vector-provenance.out).
+[protocols/nostr/fixtures/vector-provenance.out](../../protocols/nostr/fixtures/vector-provenance.out).
 
 ## How the code is checked
 
@@ -482,7 +482,7 @@ chapter; the corpus has not changed since its pins were reviewed on
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/vector-provenance.coax](../../nostr/examples/checks/vector-provenance.coax),
+[protocols/nostr/examples/checks/vector-provenance.coax](../../protocols/nostr/examples/checks/vector-provenance.coax),
 which loads the example. They compare the example with values from other
 tools:
 
@@ -496,7 +496,7 @@ tools:
 - 13 tampered fields, each with its expected refusal, and the edges of the
   revision rules.
 
-<!-- source: nostr/examples/checks/vector-provenance.coax check -->
+<!-- source: protocols/nostr/examples/checks/vector-provenance.coax check -->
 ```jai
 // GNU coreutils 9.11 `sha256sum` and `wc -c` over the committed files in
 // coax/tests/vectors/upstream/, run 2026-11-01, in the example's PIN order.
@@ -679,8 +679,8 @@ BAD_CODE :: [13] int.[1, 4, 4, 2, 2, 2, 3, 7, 8, 8, 8, 9, 4];
 To run them:
 
 ```shell
-coax/bin/coax test nostr/examples/checks/vector-provenance.coax
-coax/bin/coax mutate nostr/examples/checks/vector-provenance.coax --root-only
+coax/bin/coax test protocols/nostr/examples/checks/vector-provenance.coax
+coax/bin/coax mutate protocols/nostr/examples/checks/vector-provenance.coax --root-only
 ```
 
 `coax test` runs 55 checks, including Bitcoin chapter 4's and Bitcoin chapter 1's, in about
@@ -718,5 +718,5 @@ by a check.
   [NIST CAVP SHA test vectors](https://csrc.nist.gov/projects/cryptographic-algorithm-validation-program/secure-hashing).
 - [JSONTestSuite](https://github.com/nst/JSONTestSuite) at commit
   `1ef36fa01286573e846ac449e8683f8833c5b26a`.
-- [NIP-44](../../nostr/nips/official/44.md), which pins its vector file's digest.
+- [NIP-44](../../protocols/nostr/nips/official/44.md), which pins its vector file's digest.
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

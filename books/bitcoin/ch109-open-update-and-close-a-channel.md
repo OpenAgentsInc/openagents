@@ -1378,15 +1378,15 @@ lnh_preimage :: (k: int, preimage: [] u8, hash: [] u8) #effects(all) {
 ## The example
 
 The example,
-[bitcoin/examples/lightning-channel.coax](../../bitcoin/examples/lightning-channel.coax),
+[protocols/bitcoin/examples/lightning-channel.coax](../../protocols/bitcoin/examples/lightning-channel.coax),
 runs Alice and Bob through a channel's life. It prints each message
 with its length and the start of its SHA-256, and each side's
 commitment after each round.
 
-<!-- source: bitcoin/examples/lightning-channel.coax example -->
+<!-- source: protocols/bitcoin/examples/lightning-channel.coax example -->
 ```jai
-#load "../../coax/lib/lightning/channel.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/lightning/channel.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 // Bytes as lowercase hex, and a txid in its usual reversed order.
@@ -1666,14 +1666,14 @@ What the output shows:
 
 The book's checks run this program in debug and release builds and
 compare the output with
-[bitcoin/fixtures/lightning-channel.out](../../bitcoin/fixtures/lightning-channel.out).
+[protocols/bitcoin/fixtures/lightning-channel.out](../../protocols/bitcoin/fixtures/lightning-channel.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/lightning-channel.coax](../../bitcoin/examples/checks/lightning-channel.coax),
+[protocols/bitcoin/examples/checks/lightning-channel.coax](../../protocols/bitcoin/examples/checks/lightning-channel.coax),
 which loads the example:
 
 - either side's HTLC, fulfilled or failed, leaves both nodes with the
@@ -1682,7 +1682,7 @@ which loads the example:
 - a `commitment_signed` with one byte of its signature changed is
   refused and changes nothing; the real one is then accepted
 
-<!-- source: bitcoin/examples/checks/lightning-channel.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/lightning-channel.coax check -->
 ```jai
 // Either side offers an HTLC, both sides sign it, and the receiver
 // fulfills or fails it. Afterwards both nodes agree on the balances, the
@@ -1731,7 +1731,7 @@ forged :: (k: int) {
 ```
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/lightning-channel.coax
+coax/bin/coax test protocols/bitcoin/examples/checks/lightning-channel.coax
 ```
 
 `coax test` runs 531 checks, including the loaded files' own checks, in

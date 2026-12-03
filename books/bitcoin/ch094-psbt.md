@@ -719,15 +719,15 @@ psbt_extract_vartime :: (m: [] PsbtMaps, out: [] u8, w: [] PsbtSign) -> int #exp
 
 ## The example
 
-The example is [bitcoin/examples/psbt.coax](../../bitcoin/examples/psbt.coax). It
+The example is [protocols/bitcoin/examples/psbt.coax](../../protocols/bitcoin/examples/psbt.coax). It
 reads every published PSBT, runs BIP-174's worked example
 from its master key, signs BIP-174's signer-check cases, replays Core's
 role cases, and then makes our own spend:
 
-<!-- source: bitcoin/examples/psbt.coax example -->
+<!-- source: protocols/bitcoin/examples/psbt.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/psbt.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/bitcoin/psbt.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 put_hex :: (b: [] u8) {
@@ -893,7 +893,7 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run bitcoin/examples/psbt.coax
+coax/bin/coax run protocols/bitcoin/examples/psbt.coax
 ```
 
 ```text
@@ -968,7 +968,7 @@ each input is checked the way a node checks it: chapter 36's interpreter
 for the segwit v0 inputs and chapter 41's key-path check for the P2TR
 one.
 
-<!-- source: bitcoin/examples/psbt.coax own -->
+<!-- source: protocols/bitcoin/examples/psbt.coax own -->
 ```jai
 // Three coins, one each of P2WPKH (key A), P2WSH 2-of-2 (keys A and B)
 // and P2TR with no scripts (key C), spent to one P2WPKH output: created,
@@ -1071,7 +1071,7 @@ Our own spend of P2WPKH, P2WSH 2-of-2 and P2TR coins:
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/psbt.coax](../../bitcoin/examples/checks/psbt.coax),
+[protocols/bitcoin/examples/checks/psbt.coax](../../protocols/bitcoin/examples/checks/psbt.coax),
 which loads the example:
 
 - every published PSBT that reads, written in Core's order, reads again
@@ -1079,7 +1079,7 @@ which loads the example:
 - BIP-174's updated PSBT cut short at any byte refuses, and whole it
   reads.
 
-<!-- source: bitcoin/examples/checks/psbt.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/psbt.coax check -->
 ```jai
 // Every published PSBT that reads, written in Core's order, reads again
 // and writes the same bytes: writing settles after one pass.
@@ -1104,7 +1104,7 @@ which loads the example:
 ```
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/psbt.coax
+coax/bin/coax test protocols/bitcoin/examples/checks/psbt.coax
 ```
 
 `coax test` runs 478 checks, including the loaded files' own checks, in about 230 CPU seconds on 2026-11-03.

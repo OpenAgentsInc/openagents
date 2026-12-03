@@ -195,7 +195,7 @@ DIR/text/SHA256   each text the store names, once
 ```
 
 The log is schema `openagents.workmem.v1`, registered in
-`proto/registry.json`. Its fixture is `proto/coder/workmem-v1.json`, and
+`protocols/proto/registry.json`. Its fixture is `protocols/proto/coder/workmem-v1.json`, and
 `store.coax` is its one writer and one reader. Each line is one compact JSON
 object with its keys in this order. A part in `[ ]` is left out when it does
 not apply.
@@ -236,7 +236,7 @@ a line. A put past a limit returns `ok` false.
 ```sh
 coax/web/tool.sh coax/lib/agent/workmem/workmem.coax show DIR [--budget N]
 coax/web/tool.sh coax/lib/agent/workmem/workmem.coax replay TRACE...
-coax/web/tool.sh coax/lib/agent/workmem/workmem.coax profile proto/coder/workmem-v1.json
+coax/web/tool.sh coax/lib/agent/workmem/workmem.coax profile protocols/proto/coder/workmem-v1.json
 coax/web/tool.sh coax/lib/agent/workmem/workmem.coax selftest
 ```
 
@@ -255,7 +255,7 @@ coax/web/tool.sh coax/lib/agent/workmem/workmem.coax selftest
 coax/bin/coax test coax/lib/agent/workmem/workmem.coax    # every check of the eight files
 coax/bin/coax mutate coax/lib/agent/workmem/finish.coax   # the rule: zero survivors
 coax/web/tool.sh coax/lib/agent/workmem/workmem.coax selftest
-coax/web/tool.sh coax/lib/agent/workmem/workmem.coax profile proto/coder/workmem-v1.json
+coax/web/tool.sh coax/lib/agent/workmem/workmem.coax profile protocols/proto/coder/workmem-v1.json
 ```
 
 ## Repeat reads on two recorded runs

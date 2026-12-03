@@ -645,7 +645,7 @@ Alice signs a kind 24242 event at `created_at = T0 = 1790000000` with
 
 ## The example
 
-The example is [nostr/examples/media-files.coax](../../nostr/examples/media-files.coax).
+The example is [protocols/nostr/examples/media-files.coax](../../protocols/nostr/examples/media-files.coax).
 Alice signs a note with the worked `imeta` tag, and the program reads it,
 names the blob from its URL and runs the hash check on the right bytes and
 three wrong ones. It writes the same fields as a kind 1063 event, signs and
@@ -653,10 +653,10 @@ reads it back. It signs a kind 10063 list, builds the blob's URL on the
 second server and checks it there. Last, it signs the upload authorization
 and runs the server's check at five moments, then shows four refusals.
 
-<!-- source: nostr/examples/media-files.coax example -->
+<!-- source: protocols/nostr/examples/media-files.coax example -->
 ```jai
-#load "../../coax/lib/nostr/nipb7.coax";
-#load "../../coax/lib/nostr/event_sign.coax";
+#load "../../../coax/lib/nostr/nipb7.coax";
+#load "../../../coax/lib/nostr/event_sign.coax";
 #import "Basic";
 
 FILE_STATUS :: [18] string.["ok", "event", "not an imeta tag", "entry is not a key and a value", "no url",
@@ -788,7 +788,7 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run nostr/examples/media-files.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/media-files.coax --run-steps 250000000
 ```
 
 The output, which the book's checks compare byte for byte in debug and
@@ -850,7 +850,7 @@ The program exits with status 0. The refusals are part of the transcript.
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/media-files.coax](../../nostr/examples/checks/media-files.coax),
+[protocols/nostr/examples/checks/media-files.coax](../../protocols/nostr/examples/checks/media-files.coax),
 which loads the example, so running the example doesn't run them. They
 compare the code with values that share no code with it:
 
@@ -872,7 +872,7 @@ compare the code with values that share no code with it:
   `bb431f3950fe3dcd5b5ba3630cc1c88135047d7f171459ba4c0af554f914aff0`.
   So the event is refused as it stands (`NE_ID`); its tags still read.
 
-<!-- source: nostr/examples/checks/media-files.coax check -->
+<!-- source: protocols/nostr/examples/checks/media-files.coax check -->
 ```jai
 // From a Python script written from NIP-01, NIP-92, NIP-94 and BUD-02 (it
 // shares no code with Coax): hashlib.sha256 of the blob, and each event's
@@ -1002,7 +1002,7 @@ py :: (k: int, out: [] u8, scratch: [] u8) -> NostrEvent {
 ```
 
 ```shell
-coax/bin/coax test nostr/examples/checks/media-files.coax --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/media-files.coax --run-steps 250000000
 ```
 
 `coax test` runs 372 checks, including the loaded files' own checks; all
@@ -1062,12 +1062,12 @@ run of the example were not run.
 
 ## Sources
 
-- [NIP-92](../../nostr/nips/official/92.md)
-- [NIP-94](../../nostr/nips/official/94.md)
-- [NIP-68](../../nostr/nips/official/68.md)
-- [NIP-71](../../nostr/nips/official/71.md)
-- [NIP-A0](../../nostr/nips/official/A0.md)
-- [NIP-B7](../../nostr/nips/official/B7.md)
-- [NIP-96](../../nostr/nips/official/96.md)
-- The kinds table: [nostr/nips/official/README.md](../../nostr/nips/official/README.md)
+- [NIP-92](../../protocols/nostr/nips/official/92.md)
+- [NIP-94](../../protocols/nostr/nips/official/94.md)
+- [NIP-68](../../protocols/nostr/nips/official/68.md)
+- [NIP-71](../../protocols/nostr/nips/official/71.md)
+- [NIP-A0](../../protocols/nostr/nips/official/A0.md)
+- [NIP-B7](../../protocols/nostr/nips/official/B7.md)
+- [NIP-96](../../protocols/nostr/nips/official/96.md)
+- The kinds table: [protocols/nostr/nips/official/README.md](../../protocols/nostr/nips/official/README.md)
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

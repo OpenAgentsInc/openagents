@@ -158,18 +158,18 @@ more, stores `16 - value` as a negative digit and carries 1:
 
 ## The example
 
-The example is [bitcoin/examples/scalar-mult.coax](../../bitcoin/examples/scalar-mult.coax).
+The example is [protocols/bitcoin/examples/scalar-mult.coax](../../protocols/bitcoin/examples/scalar-mult.coax).
 It prints the three recodings of 200 and its comb rows, computes `k·G` for
 small and edge scalars by every route, computes `11G - 2(3G)`, multiplies
 the BIP-340 vector 1 secret key, and shows four refusals.
 
-<!-- source: bitcoin/examples/scalar-mult.coax example -->
+<!-- source: protocols/bitcoin/examples/scalar-mult.coax example -->
 ```jai
-#load "../../coax/lib/crypto/secp_mult.coax";
-#load "../../coax/lib/crypto/secp_mult_base_native.coax";
-#load "../../coax/lib/crypto/secp_mult_base_web.coax";
-#load "../../coax/lib/crypto/secp_mult_const.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/crypto/secp_mult.coax";
+#load "../../../coax/lib/crypto/secp_mult_base_native.coax";
+#load "../../../coax/lib/crypto/secp_mult_base_web.coax";
+#load "../../../coax/lib/crypto/secp_mult_const.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -294,7 +294,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run bitcoin/examples/scalar-mult.coax --run-steps 250000000
+coax/bin/coax run protocols/bitcoin/examples/scalar-mult.coax --run-steps 250000000
 ```
 
 The output matches the values worked out by hand: the digits of 200, the
@@ -338,7 +338,7 @@ The refusals:
 - Window 6 is outside 2..5, so `sm_wnaf_vartime` returns `ok` false.
 
 The book's checks run this program in debug and release builds and compare
-the output with [bitcoin/fixtures/scalar-mult.out](../../bitcoin/fixtures/scalar-mult.out).
+the output with [protocols/bitcoin/fixtures/scalar-mult.out](../../protocols/bitcoin/fixtures/scalar-mult.out).
 
 ## The fixed-work 5×52 group
 
@@ -394,7 +394,7 @@ tables.
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/scalar-mult.coax](../../bitcoin/examples/checks/scalar-mult.coax),
+[protocols/bitcoin/examples/checks/scalar-mult.coax](../../protocols/bitcoin/examples/checks/scalar-mult.coax),
 which loads the example, so running the example doesn't run them. They
 compare every route with independent values:
 
@@ -407,7 +407,7 @@ compare every route with independent values:
 - `2^bit·G` against `bit` doublings, at the first and last rows of the
   teeth of both combs.
 
-<!-- source: bitcoin/examples/checks/scalar-mult.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/scalar-mult.coax check -->
 ```jai
 // k·G for 10 scalars as (k, x, y) hex, computed with Python's
 // arbitrary-precision integers by affine double-and-add. They share no code
@@ -499,8 +499,8 @@ BITS :: [10] int.[0, 31, 32, 36, 37, 63, 111, 222, 224, 255];
 To run them:
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/scalar-mult.coax --run-steps 250000000
-coax/bin/coax mutate bitcoin/examples/checks/scalar-mult.coax --root-only --run-steps 250000000
+coax/bin/coax test protocols/bitcoin/examples/checks/scalar-mult.coax --run-steps 250000000
+coax/bin/coax mutate protocols/bitcoin/examples/checks/scalar-mult.coax --root-only --run-steps 250000000
 ```
 
 `coax test` runs 130 checks, including the loaded files' own checks, in
@@ -568,4 +568,4 @@ time.
   [test-vectors.csv](../../coax/tests/vectors/upstream/bip340/test-vectors.csv).
 - [libsecp256k1](https://github.com/bitcoin-core/secp256k1), release
   `v0.8.0`, pinned in
-  [UPSTREAM.json](../../nostr/coax-nostr/fuzz/UPSTREAM.json).
+  [UPSTREAM.json](../../protocols/nostr/coax-nostr/fuzz/UPSTREAM.json).

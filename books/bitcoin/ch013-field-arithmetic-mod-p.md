@@ -205,16 +205,16 @@ refused by both.
 ## The example
 
 The example is
-[bitcoin/examples/field-arithmetic.coax](../../bitcoin/examples/field-arithmetic.coax).
+[protocols/bitcoin/examples/field-arithmetic.coax](../../protocols/bitcoin/examples/field-arithmetic.coax).
 It prints `p`'s limbs, reduces `2^256 - 1` and `2^128 · 2^128`, wraps
 addition at `p`, inverts 2, prints the exponents the chains compute, takes
 square roots, lifts the generator's x-coordinate to its y-coordinate and
 shows four refusals.
 
-<!-- source: bitcoin/examples/field-arithmetic.coax example -->
+<!-- source: protocols/bitcoin/examples/field-arithmetic.coax example -->
 ```jai
-#load "../../coax/lib/crypto/secp_field.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/crypto/secp_field.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -316,7 +316,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run bitcoin/examples/field-arithmetic.coax
+coax/bin/coax run protocols/bitcoin/examples/field-arithmetic.coax
 ```
 
 The output matches the values worked out by hand: `2^256 - 1` reduces to
@@ -368,7 +368,7 @@ The four refusals:
 
 The book's checks run this program in debug and release builds and compare
 the output with
-[bitcoin/fixtures/field-arithmetic.out](../../bitcoin/fixtures/field-arithmetic.out).
+[protocols/bitcoin/fixtures/field-arithmetic.out](../../protocols/bitcoin/fixtures/field-arithmetic.out).
 
 ## How the code is checked
 
@@ -400,7 +400,7 @@ points of libsecp256k1. That test needs the native oracle in
 release:
 
 1. Download the archive that
-   [UPSTREAM.json](../../nostr/coax-nostr/fuzz/UPSTREAM.json) names, for
+   [UPSTREAM.json](../../protocols/nostr/coax-nostr/fuzz/UPSTREAM.json) names, for
    release `v0.8.0` at commit `6e2c8bc4ecdc6e71dbe7a368f360d8d453ce435d`,
    into an empty directory, and check that its SHA-256 is
    `3fe9fd705f4fdf2fe90d6e04b6c1fedd7e8f244a119315886f6468f52c2dfc33`.
@@ -409,7 +409,7 @@ release:
    upstream build scripts:
 
    ```shell
-   python3 -I nostr/coax-nostr/fuzz/build_oracle.py --archive DIR/secp256k1.tar.gz --reviewed
+   python3 -I protocols/nostr/coax-nostr/fuzz/build_oracle.py --archive DIR/secp256k1.tar.gz --reviewed
    ```
 
 With the oracle built, all 18 tests in the three harnesses pass, including
@@ -425,7 +425,7 @@ the libsecp256k1 comparison. `secp_field_inv.py` runs its 6 tests in about
 - The example checks the field laws on twelve values near 0, near `p`,
   across limb boundaries and at the generator:
 
-<!-- source: bitcoin/examples/field-arithmetic.coax check -->
+<!-- source: protocols/bitcoin/examples/field-arithmetic.coax check -->
 ```jai
 // Field laws on values near 0, near p and across limb boundaries: the
 // inverse multiplies back to 1, a square's root squares back and is even,
@@ -466,7 +466,7 @@ two full exponentiation chains in the compile-time interpreter.
 To run all the checks:
 
 ```shell
-coax/bin/coax test bitcoin/examples/field-arithmetic.coax
+coax/bin/coax test protocols/bitcoin/examples/field-arithmetic.coax
 coax/bin/coax mutate coax/lib/crypto/secp_field.coax
 ```
 

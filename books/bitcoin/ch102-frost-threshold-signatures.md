@@ -1092,7 +1092,7 @@ frv_info :: (lo: int, hi: int) -> int #effects(all) {
 
 ## The example
 
-The example is [bitcoin/examples/frost.coax](../../bitcoin/examples/frost.coax).
+The example is [protocols/bitcoin/examples/frost.coax](../../protocols/bitcoin/examples/frost.coax).
 A dealer splits a secret 2-of-3, and the threshold info check accepts
 the shares and refuses them swapped. Lagrange interpolation recovers the
 secret from each pair. Participants 0 and 2 sign, step by step; the
@@ -1102,10 +1102,10 @@ key path. A Pedersen DKG makes a second 2-of-3 with no dealer, and two
 of its participants sign. Last come DeterministicSign and the count of
 every vector file.
 
-<!-- source: bitcoin/examples/frost.coax example -->
+<!-- source: protocols/bitcoin/examples/frost.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/frost.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/bitcoin/frost.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 put_hex :: (b: [] u8) {
@@ -1282,7 +1282,7 @@ session :: (secshares: [] u8, s: FrSigners, tweaks: [] u8, xonly: [] bool, msg: 
 ```
 
 ```shell
-coax/bin/coax run bitcoin/examples/frost.coax --run-steps 250000000
+coax/bin/coax run protocols/bitcoin/examples/frost.coax --run-steps 250000000
 ```
 
 It prints:
@@ -1357,14 +1357,14 @@ BIP-445's vector files, cases giving their stated result:
 
 The book's checks run this program in debug and release builds and
 compare the output with
-[bitcoin/fixtures/frost.out](../../bitcoin/fixtures/frost.out).
+[protocols/bitcoin/fixtures/frost.out](../../protocols/bitcoin/fixtures/frost.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/frost.coax](../../bitcoin/examples/checks/frost.coax),
+[protocols/bitcoin/examples/checks/frost.coax](../../protocols/bitcoin/examples/checks/frost.coax),
 which loads the example:
 
 - every pair of the dealer's three participants signs under the one
@@ -1374,7 +1374,7 @@ which loads the example:
 - each of the first four published signing cases signs once, and the
   same secnonce then refuses for another message.
 
-<!-- source: bitcoin/examples/checks/frost.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/frost.coax check -->
 ```jai
 // Threshold: every pair of the dealer's three participants signs under
 // the one threshold key, and each of them alone refuses.
@@ -1416,7 +1416,7 @@ which loads the example:
 ```
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/frost.coax --run-steps 250000000
+coax/bin/coax test protocols/bitcoin/examples/checks/frost.coax --run-steps 250000000
 ```
 
 `coax test` runs 517 checks, including the loaded files' own checks, in

@@ -88,7 +88,7 @@ Chapter 91 is partly implemented for its transaction index; filters and
 historical coin statistics remain planned.
 
 The code is under `coax/lib/crypto/`, `coax/lib/bitcoin/` and
-`coax/lib/lightning/`, with examples in `bitcoin/examples/` and their expected output in `bitcoin/fixtures/`. Code
+`coax/lib/lightning/`, with examples in `protocols/bitcoin/examples/` and their expected output in `protocols/bitcoin/fixtures/`. Code
 that later chapters will teach already exists in places: the BIP-143 and
 BIP-341 signature hashes (`coax/lib/bitcoin/sighash.coax`), written for Nostr
 chapter 104's agent treasuries. Its transaction reader now runs on chapter
@@ -104,7 +104,7 @@ the contents and each chapter's status marker must agree with it;
 ## Promoting a chapter
 
 A planned chapter becomes implemented when it has a worked calculation, a
-runnable example in `bitcoin/examples/` listed in [examples.json](examples.json)
+runnable example in `protocols/bitcoin/examples/` listed in [examples.json](examples.json)
 with an exact transcript, a broken case and its refusal, and an independent
 check against published vectors or another implementation. Update the
 chapter's status marker, its registry entry, its line in the
@@ -129,7 +129,7 @@ python3 psionic/tests/book.py --book bitcoin --coax coax/bin/coax
 
 The first checks structure: chapter files and headings, the contents, local
 links, status markers, the chapter registry and the example inventory. The
-second also runs every example in `bitcoin/examples/` in debug and release and
+second also runs every example in `protocols/bitcoin/examples/` in debug and release and
 compares its output and exit status. Build the compiler once with
 `coax/build.sh`.
 

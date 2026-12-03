@@ -40,7 +40,7 @@ units, and adds only the glue between them (`publish`, `receive`, `draw_x`,
 | File | Procedure | What it decides | Chapter |
 | --- | --- | --- | --- |
 | [event_sign.coax](../../coax/lib/nostr/event_sign.coax), [event.coax](../../coax/lib/nostr/event.coax) | `nostr_event_sign_step`, `nostr_event_verify_vartime` | signing and verifying events | 13, 21 |
-| [relay_server.coax](../../nostr/relay/relay_server.coax), [store.coax](../../nostr/relay/store.coax), [relay_route.coax](../../nostr/relay/relay_route.coax) | `rs_admit_read`, `rs_admit_verified`, `rsd_admit`, `rr_fanout`, `rr_deliver` | whether the relay accepts an event, and who gets it | 34, 35, 38 |
+| [relay_server.coax](../../protocols/nostr/relay/relay_server.coax), [store.coax](../../protocols/nostr/relay/store.coax), [relay_route.coax](../../protocols/nostr/relay/relay_route.coax) | `rs_admit_read`, `rs_admit_verified`, `rsd_admit`, `rr_fanout`, `rr_deliver` | whether the relay accepts an event, and who gets it | 34, 35, 38 |
 | [filter.coax](../../coax/lib/nostr/filter.coax) | `nf_match`, `nf_write` | whether a subscription asks for an event | 23 |
 | [nipmv.coax](../../coax/lib/nostr/nipmv.coax) | `mv_frame_read`, `mv_order`, `mv_online` | a pose frame for this world, its order, and presence | 85 |
 | [nip57.coax](../../coax/lib/nostr/nip57.coax), [nip75.coax](../../coax/lib/nostr/nip75.coax) | `n57_pay`, `n57_request_tags`, `n57_invoice`, `n57_receipt`, `n75_tally` | the zap request, the receipt, and the goal's count | 71 |
@@ -253,24 +253,24 @@ Spark-backed NWC service would apply both its own budget and
 ## The example
 
 The example is
-[nostr/examples/verse-and-wallet.coax](../../nostr/examples/verse-and-wallet.coax).
+[protocols/nostr/examples/verse-and-wallet.coax](../../protocols/nostr/examples/verse-and-wallet.coax).
 The constants come first:
 
-<!-- source: nostr/examples/verse-and-wallet.coax setup -->
+<!-- source: protocols/nostr/examples/verse-and-wallet.coax setup -->
 ```jai
 // Chapter 101: two players' presence through an in-memory Coax relay, then
 // one in-world zap from Ana to Ben, from the request through the wallet's
 // rules to the counted receipt, and the same payment over Wallet Connect.
 // Offline: test keys, fixture invoices and a fixed clock. The event ids and
 // the invoice come out the same in coax/tests/nostr/verse_wallet_vectors.py.
-#load "../../coax/lib/nostr/nipmv.coax";
-#load "../../coax/lib/nostr/nip75.coax";
-#load "../../coax/lib/nostr/nip47.coax";
-#load "../../coax/lib/nostr/event_sign.coax";
-#load "../../nostr/relay/store.coax";
-#load "../../nostr/relay/relay_route.coax";
-#load "../../coax/lib/nostr/filter.coax";
-#load "../../coax-libs/pay/wallet.coax";
+#load "../../../coax/lib/nostr/nipmv.coax";
+#load "../../../coax/lib/nostr/nip75.coax";
+#load "../../../coax/lib/nostr/nip47.coax";
+#load "../../../coax/lib/nostr/event_sign.coax";
+#load "../relay/store.coax";
+#load "../relay/relay_route.coax";
+#load "../../../coax/lib/nostr/filter.coax";
+#load "../../../coax-libs/pay/wallet.coax";
 
 // Test keys only, the secp256k1 scalars 2 (Ana), 3 (Mallory), 4 (Ben) and
 // 7 (Ben's LNURL server). The plaza is chapter 85's world, owned by key 1.
@@ -313,7 +313,7 @@ the event and recompute its id, apply the policy, verify the signature,
 admit it to the store, and send it to each connection whose subscription
 matches.
 
-<!-- source: nostr/examples/verse-and-wallet.coax relay -->
+<!-- source: protocols/nostr/examples/verse-and-wallet.coax relay -->
 ```jai
 // The Coax relay's EVENT path (chapters 34 and 35), with the socket and clock
 // replaced, and two connections that each hold one subscription.
@@ -358,7 +358,7 @@ A client verifies what the relay sends, skips its own frames, reads the
 frame for its world, orders it by session and sequence number, and draws
 it `D` behind:
 
-<!-- source: nostr/examples/verse-and-wallet.coax presence -->
+<!-- source: protocols/nostr/examples/verse-and-wallet.coax presence -->
 ```jai
 // One player's client: what it has seen of the others, by key and session.
 Client :: struct { me: int; seen: [4] MvSeen; count: int; bodies: [4][1024] u8; got: int; x: [4] f64; t: [4] int; }
@@ -401,7 +401,7 @@ draw_x :: (x1: f64, t1: int, x2: f64, t2: int, now_ms: int) -> f64 {
 The zap glue hands the wallet's rules plain numbers in whole sats, as
 `SparkWallet.swift` does, and charges the NWC path to its budget:
 
-<!-- source: nostr/examples/verse-and-wallet.coax zap -->
+<!-- source: protocols/nostr/examples/verse-and-wallet.coax zap -->
 ```jai
 // The wallet's side of a zap, as the host hands it to coax-libs/pay/wallet.coax in
 // whole sats: whether the LNURL server takes the amount and the balance
@@ -435,7 +435,7 @@ nwc_pay :: (b: N47Budget, invoice: string, now: int) -> N47Spend {
 
 The session:
 
-<!-- source: nostr/examples/verse-and-wallet.coax main -->
+<!-- source: protocols/nostr/examples/verse-and-wallet.coax main -->
 ```jai
 main :: () {
   hx: [64] u8;
@@ -622,14 +622,14 @@ the same again: ok, spent 42000 of 50000
 
 The book's checks run this program in debug and release builds and compare
 the output with
-[nostr/fixtures/verse-and-wallet.out](../../nostr/fixtures/verse-and-wallet.out).
+[protocols/nostr/fixtures/verse-and-wallet.out](../../protocols/nostr/fixtures/verse-and-wallet.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/verse-and-wallet.coax](../../nostr/examples/checks/verse-and-wallet.coax),
+[protocols/nostr/examples/checks/verse-and-wallet.coax](../../protocols/nostr/examples/checks/verse-and-wallet.coax),
 which loads the example, so running the example doesn't run them. The
 values they compare with come from
 [coax/tests/nostr/verse_wallet_vectors.py](../../coax/tests/nostr/verse_wallet_vectors.py),
@@ -639,7 +639,7 @@ It computes the events with Python integers and `hashlib`, BIP-340 and
 NIP-01 from `nip59_reference.py`, and bech32 and the BOLT #11 fields
 written from their specifications. It shares no code with Coax.
 
-<!-- source: nostr/examples/checks/verse-and-wallet.coax check -->
+<!-- source: protocols/nostr/examples/checks/verse-and-wallet.coax check -->
 ```jai
 // The event ids, the lnurl and the invoice come from
 // coax/tests/nostr/verse_wallet_vectors.py, written from NIP-01, NIP-57,
@@ -714,7 +714,7 @@ written from their specifications. It shares no code with Coax.
   is paid exactly when it fits.
 
 ```shell
-coax/bin/coax test nostr/examples/checks/verse-and-wallet.coax --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/verse-and-wallet.coax --run-steps 250000000
 python3 coax/tests/nostr/verse_wallet_vectors.py | diff - coax/tests/nostr/verse_wallet_vectors.coax
 ```
 
@@ -787,9 +787,9 @@ equivalent:
 
 ## Sources
 
-- [OpenAgents NIP-MV](../../nostr/nips/openagents/NIP-MV.md)
-- [NIP-57](../../nostr/nips/official/57.md) and [NIP-75](../../nostr/nips/official/75.md)
-- [NIP-47](../../nostr/nips/official/47.md)
-- [NIP-01](../../nostr/nips/official/01.md)
+- [OpenAgents NIP-MV](../../protocols/nostr/nips/openagents/NIP-MV.md)
+- [NIP-57](../../protocols/nostr/nips/official/57.md) and [NIP-75](../../protocols/nostr/nips/official/75.md)
+- [NIP-47](../../protocols/nostr/nips/official/47.md)
+- [NIP-01](../../protocols/nostr/nips/official/01.md)
 - The Breez Spark wallet plan: [docs/lightning/](../../docs/lightning/README.md).
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

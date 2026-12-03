@@ -883,7 +883,7 @@ One `sign_event` round trip, at T0 = 1762000000:
 
 ## The example
 
-The example, [remote-signer.coax](../../nostr/examples/remote-signer.coax),
+The example, [remote-signer.coax](../../protocols/nostr/examples/remote-signer.coax),
 plays both sides of a `bunker://` connection: `connect`,
 `get_public_key` and the `sign_event` round trip worked out above, each
 event signed and sealed. Then the same client sends request `s2` and takes
@@ -891,10 +891,10 @@ the response an independent bunker wrote: a Python script that shares no
 code with Coax. Then it runs the client's own `nostrconnect://` flow and
 the refusals.
 
-<!-- source: nostr/examples/remote-signer.coax example -->
+<!-- source: protocols/nostr/examples/remote-signer.coax example -->
 ```jai
-#load "../../coax/lib/nostr/nip46.coax";
-#load "../../coax/lib/nostr/keys.coax";
+#load "../../../coax/lib/nostr/nip46.coax";
+#load "../../../coax/lib/nostr/keys.coax";
 #import "Basic";
 
 E46 :: [32] string.["ok", "not a bunker:// or nostrconnect:// URI", "bad key", "no relay", "bad relay",
@@ -1145,7 +1145,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run nostr/examples/remote-signer.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/remote-signer.coax --run-steps 250000000
 ```
 
 The output, which the book's checks compare in debug and release:
@@ -1245,7 +1245,7 @@ output: the `connect` request's plaintext is described, not printed.
   permissions by method and kind, and the intersection of offered and asked
   perms.
 
-[checks/remote-signer.coax](../../nostr/examples/checks/remote-signer.coax)
+[checks/remote-signer.coax](../../protocols/nostr/examples/checks/remote-signer.coax)
 compares the example with a Python script written from NIP-01, NIP-44,
 NIP-46, BIP-340, RFC 5869 and RFC 8439, which shares no code with Coax. The
 script first reproduces NIP-44's published vector. Then it computes the
@@ -1258,7 +1258,7 @@ check are the `nostrconnect://` URI and the id of the event its
 `sign_event` example asks for under its user key `fa984bd7…`:
 `20e27c4e…c8cb75c1`.
 
-<!-- source: nostr/examples/checks/remote-signer.coax check -->
+<!-- source: protocols/nostr/examples/checks/remote-signer.coax check -->
 ```jai
 // From a Python script written from NIP-01, NIP-44, NIP-46, BIP-340, RFC
 // 5869 and RFC 8439 (it shares no code with Coax): integer secp256k1 for
@@ -1392,8 +1392,8 @@ nsecBunker or Amber.
 
 ## Sources
 
-- [NIP-07](../../nostr/nips/official/07.md)
-- [NIP-46](../../nostr/nips/official/46.md)
-- [NIP-55](../../nostr/nips/official/55.md)
-- [NIP-44](../../nostr/nips/official/44.md)
+- [NIP-07](../../protocols/nostr/nips/official/07.md)
+- [NIP-46](../../protocols/nostr/nips/official/46.md)
+- [NIP-55](../../protocols/nostr/nips/official/55.md)
+- [NIP-44](../../protocols/nostr/nips/official/44.md)
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

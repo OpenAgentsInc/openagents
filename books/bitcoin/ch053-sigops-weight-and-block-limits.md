@@ -459,13 +459,13 @@ Core's order before this chapter.
 ## The example
 
 The example is
-[bitcoin/examples/sigop-limits.coax](../../bitcoin/examples/sigop-limits.coax). It
+[protocols/bitcoin/examples/sigop-limits.coax](../../protocols/bitcoin/examples/sigop-limits.coax). It
 counts Core's scripts, runs Core's transaction cases, checks block 514,999
 and its sigop cost, and refuses each crafted block.
 
-<!-- source: bitcoin/examples/sigop-limits.coax example -->
+<!-- source: protocols/bitcoin/examples/sigop-limits.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/sigops.coax";
+#load "../../../coax/lib/bitcoin/sigops.coax";
 #import "Basic";
 
 reason :: (c: BlockCheck) -> string {
@@ -594,14 +594,14 @@ sg_first_end :: (b: [] u8) -> int {
 
 The book's checks run this program in debug and release builds and
 compare the output with
-[bitcoin/fixtures/sigop-limits.out](../../bitcoin/fixtures/sigop-limits.out).
+[protocols/bitcoin/fixtures/sigop-limits.out](../../protocols/bitcoin/fixtures/sigop-limits.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/sigop-limits.coax](../../bitcoin/examples/checks/sigop-limits.coax),
+[protocols/bitcoin/examples/checks/sigop-limits.coax](../../protocols/bitcoin/examples/checks/sigop-limits.coax),
 which loads the example:
 
 - every opcode before `OP_CHECKMULTISIG` gives Core's count, accurate and
@@ -612,7 +612,7 @@ which loads the example:
   `CheckBlock`'s legacy count times 4, for block 514,999 and both
   clusters.
 
-<!-- source: bitcoin/examples/checks/sigop-limits.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/sigop-limits.coax check -->
 ```jai
 // OP_n OP_CHECKMULTISIG counts n accurately and 20 otherwise; any other
 // opcode before it counts 20 both ways.
@@ -659,7 +659,7 @@ which loads the example:
 ```
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/sigop-limits.coax
+coax/bin/coax test protocols/bitcoin/examples/checks/sigop-limits.coax
 ```
 
 `coax test` runs 305 checks, including the loaded files' own checks, in about 125 seconds on 2026-11-03.

@@ -169,17 +169,17 @@ is checked against.
 
 ## The example
 
-The example is [bitcoin/examples/schnorr-verify.coax](../../bitcoin/examples/schnorr-verify.coax).
+The example is [protocols/bitcoin/examples/schnorr-verify.coax](../../protocols/bitcoin/examples/schnorr-verify.coax).
 It walks vector 0 one step at a time, runs the small-number equations, runs
 all 19 vectors on both paths and says where each refusal happens, and then
 shows six refusals. The vector table is at the end of the file, outside the
 listing.
 
-<!-- source: bitcoin/examples/schnorr-verify.coax example -->
+<!-- source: protocols/bitcoin/examples/schnorr-verify.coax example -->
 ```jai
-#load "../../coax/lib/crypto/schnorr.coax";
-#load "../../coax/lib/crypto/schnorr_fast.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/crypto/schnorr.coax";
+#load "../../../coax/lib/crypto/schnorr_fast.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -311,7 +311,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run bitcoin/examples/schnorr-verify.coax
+coax/bin/coax run protocols/bitcoin/examples/schnorr-verify.coax
 ```
 
 The output shows the values worked out by hand: `P.y`, the tag hash, `e`
@@ -386,14 +386,14 @@ The refusals:
   and the equation gives a different `R`.
 
 The book's checks run this program in debug and release builds and compare
-the output with [bitcoin/fixtures/schnorr-verify.out](../../bitcoin/fixtures/schnorr-verify.out).
+the output with [protocols/bitcoin/fixtures/schnorr-verify.out](../../protocols/bitcoin/fixtures/schnorr-verify.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/schnorr-verify.coax](../../bitcoin/examples/checks/schnorr-verify.coax),
+[protocols/bitcoin/examples/checks/schnorr-verify.coax](../../protocols/bitcoin/examples/checks/schnorr-verify.coax),
 which loads the example. They compare both paths with independent values:
 
 - all 19 rows of the pinned vectors;
@@ -406,7 +406,7 @@ which loads the example. They compare both paths with independent values:
   32-byte messages. The transcription reproduces the signatures of
   vectors 0 and 16.
 
-<!-- source: bitcoin/examples/checks/schnorr-verify.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/schnorr-verify.coax check -->
 ```jai
 // Every row of the pinned test-vectors.csv gives its published result on
 // the reference path and on the fast path.
@@ -485,8 +485,8 @@ both :: (m: [] u8, key: [] u8, sig: [] u8, want: bool) {
 To run them:
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/schnorr-verify.coax
-coax/bin/coax mutate bitcoin/examples/checks/schnorr-verify.coax --root-only
+coax/bin/coax test protocols/bitcoin/examples/checks/schnorr-verify.coax
+coax/bin/coax mutate protocols/bitcoin/examples/checks/schnorr-verify.coax --root-only
 ```
 
 `coax test` runs 177 checks, including the loaded files' own checks and
@@ -552,8 +552,8 @@ and [2026-10-29-schnorr-fast.md](../../docs/verification/2026-10-29-schnorr-fast
   and its pinned
   [test-vectors.csv](../../coax/tests/vectors/upstream/bip340/test-vectors.csv),
   listed in [SOURCES.md](../../coax/tests/vectors/SOURCES.md).
-- [NIP-01](../../nostr/nips/official/01.md), which requires the `sig` to be a
+- [NIP-01](../../protocols/nostr/nips/official/01.md), which requires the `sig` to be a
   BIP-340 signature of the event ID.
 - [libsecp256k1](https://github.com/bitcoin-core/secp256k1), release
   `v0.8.0`, pinned in
-  [UPSTREAM.json](../../nostr/coax-nostr/fuzz/UPSTREAM.json).
+  [UPSTREAM.json](../../protocols/nostr/coax-nostr/fuzz/UPSTREAM.json).

@@ -154,7 +154,7 @@ OpenAgentsInc/openagents/                 # PUBLIC (Apache 2.0) — Single Sourc
 ├── coax/                                 # Coax compiler, stdlib, #authority web API
 ├── openagents/                           # oa-worker, gitguard, daemon, agent-core
 ├── psionic/                              # Local Metal/GPU inference & Inkling
-├── nostr/                                # OpenAgents NIPs (NIP-ATIF, NIP-AGENT, NIP-CAP, NIP-EXT, NIP-VAULT)
+├── protocols/nostr/                                # OpenAgents NIPs (NIP-ATIF, NIP-AGENT, NIP-CAP, NIP-EXT, NIP-VAULT)
 ├── pay/                                  # #authority payment & settlement rules
 ├── apps/
 │   ├── openagents-desktop/               # ONE Desktop App (Swift/macOS + Coax + WKWebView -> web/apps/openagents-app)

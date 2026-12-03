@@ -32,7 +32,7 @@ other `key:value` extension ignored.
   ignored, and the filter still runs.
 - How the answers differ from the Rust relay's: it matched substrings and
   ordered by time.
-- How the relay uses it: `nostr/relay/relay.coax` reads `REQ` filters with
+- How the relay uses it: `protocols/nostr/relay/relay.coax` reads `REQ` filters with
   `rs_req_search` and answers a filter with `search` through
   `relay_store.coax`'s `rd_req_filter`, which calls `n50_scan`: the same
   answer as `n50_query`, with every record a candidate instead of one
@@ -48,14 +48,14 @@ other `key:value` extension ignored.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [filter_read.coax](../../nostr/relay/filter_read.coax) | `filter_read_search` | new: chapter 23's reader, plus the `search` key (`#authority`) |
-| [nip50.coax](../../nostr/relay/nip50.coax) | `n50_next`, `n50_key`, `n50_tf` | new: words, a word's index key, and how often a word occurs |
-| [nip50.coax](../../nostr/relay/nip50.coax) | `n50_parse` | new: a search string into terms and extensions |
-| [nip50.coax](../../nostr/relay/nip50.coax) | `n50_build` | new: the word index over the store |
-| [nip50.coax](../../nostr/relay/nip50.coax) | `n50_query`, `n50_score`, `n50_insert` | new: the answer, best first |
-| [nip50.coax](../../nostr/relay/nip50.coax) | `n50_scan` | the same answer without the word index, which the relay uses |
-| [relay_store.coax](../../nostr/relay/relay_store.coax) | `rd_req`, `rd_req_filter`, `rd_sub_matches` | the relay's search: `REQ` admission, the stored answer and live delivery |
-| [store_index.coax](../../nostr/relay/store_index.coax) | `nsi_query_limit` | chapter 36's query, used when a search has no words |
+| [filter_read.coax](../../protocols/nostr/relay/filter_read.coax) | `filter_read_search` | new: chapter 23's reader, plus the `search` key (`#authority`) |
+| [nip50.coax](../../protocols/nostr/relay/nip50.coax) | `n50_next`, `n50_key`, `n50_tf` | new: words, a word's index key, and how often a word occurs |
+| [nip50.coax](../../protocols/nostr/relay/nip50.coax) | `n50_parse` | new: a search string into terms and extensions |
+| [nip50.coax](../../protocols/nostr/relay/nip50.coax) | `n50_build` | new: the word index over the store |
+| [nip50.coax](../../protocols/nostr/relay/nip50.coax) | `n50_query`, `n50_score`, `n50_insert` | new: the answer, best first |
+| [nip50.coax](../../protocols/nostr/relay/nip50.coax) | `n50_scan` | the same answer without the word index, which the relay uses |
+| [relay_store.coax](../../protocols/nostr/relay/relay_store.coax) | `rd_req`, `rd_req_filter`, `rd_sub_matches` | the relay's search: `REQ` admission, the stored answer and live delivery |
+| [store_index.coax](../../protocols/nostr/relay/store_index.coax) | `nsi_query_limit` | chapter 36's query, used when a search has no words |
 
 `nip50.coax` is new. Its checks were written first, and `coax mutate
 --root-only` on it kills 434 of 434 mutants. It is not `#authority`, for the
@@ -67,7 +67,7 @@ seven, and `search` is one of them. That stays true: a relay that doesn't
 answer searches must still refuse them. `filter_read_search` is a second
 entry to the same reader that also accepts `search`. Both call `fr_read`,
 which takes a flag. The old checks pass unchanged, a new check covers the
-key, and `coax mutate nostr/relay/filter_read.coax --root-only` kills
+key, and `coax mutate protocols/nostr/relay/filter_read.coax --root-only` kills
 263 of 263 mutants.
 
 ## The search field
@@ -105,7 +105,7 @@ word boundaries are not built.
 Content is read decoded: `\n` in the event's JSON is a newline, which
 separates words, not the letter `n`.
 
-<!-- source: nostr/relay/nip50.coax words -->
+<!-- source: protocols/nostr/relay/nip50.coax words -->
 ```jai
 // The first word in text at or after at.
 n50_next :: (text: string, at: int) -> N50Word {
@@ -154,7 +154,7 @@ twice.
 At most 16 distinct terms fit (`N50_TERMS` refuses a seventeenth), and the
 folded copies must fit the caller's buffer (`N50_SPACE`).
 
-<!-- source: nostr/relay/nip50.coax parse -->
+<!-- source: protocols/nostr/relay/nip50.coax parse -->
 ```jai
 // Reads a search string into q[0]: the distinct words of its fields, each
 // copied in lowercase into buf, and its key:value extensions.
@@ -202,7 +202,7 @@ Kinds 4 (NIP-04 messages), 1059 and 21059 (NIP-59 gift wraps) are not
 indexed. Their content is ciphertext, and a search never returns them.
 Kind 21059 is ephemeral, so the store never keeps it anyway.
 
-<!-- source: nostr/relay/nip50.coax build -->
+<!-- source: protocols/nostr/relay/nip50.coax build -->
 ```jai
 // Builds the word index over every record's decoded content (buf must hold
 // the longest). False, and the index refused, when an array is too short.
@@ -256,7 +256,7 @@ the terms exactly, so a collision costs a read and never adds a result.
    `limit`, or 127. The limit applies after scoring, so `limit: 1` returns
    the best match, not the newest one.
 
-<!-- source: nostr/relay/nip50.coax query -->
+<!-- source: protocols/nostr/relay/nip50.coax query -->
 ```jai
 // The score of decoded content: the sum of the terms' counts, or 0 when a
 // term is missing.
@@ -401,7 +401,7 @@ The Rust relay also had a query cost with a factor for search (chapter
 
 ## The example
 
-The example is [nostr/examples/search.coax](../../nostr/examples/search.coax). It:
+The example is [protocols/nostr/examples/search.coax](../../protocols/nostr/examples/search.coax). It:
 
 1. prints the words of the three notes;
 2. signs the notes with the BIP-340 vector 1 test key, admits them through
@@ -414,7 +414,7 @@ The example is [nostr/examples/search.coax](../../nostr/examples/search.coax). I
 
 Each filter goes through `ask`:
 
-<!-- source: nostr/examples/search.coax ask -->
+<!-- source: protocols/nostr/examples/search.coax ask -->
 ```jai
 // One filter with a search through the relay's reader, the search string's
 // parser and the word index; the answer with scores.
@@ -442,7 +442,7 @@ ask :: (r: [] Relay, text: string) {
 
 The Rust relay's rule, transcribed in Coax for the transcript:
 
-<!-- source: nostr/examples/search.coax rust -->
+<!-- source: protocols/nostr/examples/search.coax rust -->
 ```jai
 // The Rust relay's rule (crates/nostr/src/domain/filter.rs, search_terms,
 // and the replay query): whitespace fields without a ':', A-Z folded; each
@@ -475,10 +475,10 @@ rust_relay :: (r: [] Relay, search: string) {
 
 The whole program:
 
-<!-- source: nostr/examples/search.coax example -->
+<!-- source: protocols/nostr/examples/search.coax example -->
 ```jai
-#load "../../nostr/relay/nip50.coax";
-#load "../../coax/lib/nostr/event_sign.coax";
+#load "../relay/nip50.coax";
+#load "../../../coax/lib/nostr/event_sign.coax";
 #import "Basic";
 
 // The relay's clock for the whole run: 2026-11-01T00:00:00Z.
@@ -643,8 +643,8 @@ main :: () {
 }
 ```
 
-Run it with `coax run nostr/examples/search.coax --run-steps 250000000`.
-The transcript, `nostr/fixtures/search.out`, is the same in debug and
+Run it with `coax run protocols/nostr/examples/search.coax --run-steps 250000000`.
+The transcript, `protocols/nostr/fixtures/search.out`, is the same in debug and
 release:
 
 ```text
@@ -729,7 +729,7 @@ index from `n50_query`.
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/search.coax](../../nostr/examples/checks/search.coax), which
+[protocols/nostr/examples/checks/search.coax](../../protocols/nostr/examples/checks/search.coax), which
 loads the example, so running the example doesn't run them. They build a
 nine-note corpus with records that have no signatures: the three notes
 above, `Café au lait at the relay` and `CAFÉ CLUB: relay-to-relay sync`
@@ -744,7 +744,7 @@ a note with `\n` and `\t` escapes, and a kind 30023 article that mentions
   rule: the same set of notes for 8 of them, and for the other two the
   differences in the table above.
 
-<!-- source: nostr/examples/checks/search.coax check -->
+<!-- source: protocols/nostr/examples/checks/search.coax check -->
 ```jai
 // Expected values from two Python transcriptions written for this chapter.
 // They share no code with nip50.coax.
@@ -782,7 +782,7 @@ index, and `relay_store.coax` checks the relay's search end to end on four
 signed events (best first, the limit after the order, kind 4 never, 17
 terms refused, live delivery only with every term). `relay_session.py`
 does the same against the running relay under ASan and UBSan. With
-`n50_scan` added, `coax mutate nostr/relay/nip50.coax --root-only`
+`n50_scan` added, `coax mutate protocols/nostr/relay/nip50.coax --root-only`
 killed 502 of 502 mutants (the first run left 13 survivors, in the scan's
 no-term path, its limit and buffer checks and the comparison helper,
 which became asserts in the check itself).
@@ -798,7 +798,7 @@ including that nothing is written past the limit; and short arrays,
 content that doesn't fit, empty content and content found among an event
 object's keys.
 
-On 2026-11-01 they passed, and `coax mutate nostr/relay/nip50.coax
+On 2026-11-01 they passed, and `coax mutate protocols/nostr/relay/nip50.coax
 --root-only` killed 434 of 434 mutants. The first run left 39 survivors.
 The fixes were checks (the field separators 8, 9, 13 and 14, a hash
 reduced modulo 2^31 - 1, a sentinel past the limit, a two-place shift,
@@ -808,7 +808,7 @@ field with `include:spam` instead of finding the first `:`, and the
 rarest-term choice starts from the first term instead of a sentinel range.
 
 `filter_read.coax` gained one check, and `coax mutate
-nostr/relay/filter_read.coax --root-only` killed 263 of 263 mutants
+protocols/nostr/relay/filter_read.coax --root-only` killed 263 of 263 mutants
 after one reordering (the first run left 2 survivors on a range test that
 the `search` branch made unreachable).
 
@@ -841,9 +841,9 @@ the graph did not change, and their records were not rerun:
 
 ## Sources
 
-- [NIP-50](../../nostr/nips/official/50.md)
-- [NIP-01](../../nostr/nips/official/01.md), for filters and `limit`
-- [NIP-04](../../nostr/nips/official/04.md) and [NIP-59](../../nostr/nips/official/59.md),
+- [NIP-50](../../protocols/nostr/nips/official/50.md)
+- [NIP-01](../../protocols/nostr/nips/official/01.md), for filters and `limit`
+- [NIP-04](../../protocols/nostr/nips/official/04.md) and [NIP-59](../../protocols/nostr/nips/official/59.md),
   for the ciphertext kinds
 - The Rust relay's search, read with `git show
   0b401561a0^:crates/nostr/src/domain/filter.rs` (`search_terms`,

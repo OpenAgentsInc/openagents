@@ -1,12 +1,12 @@
 // Dictation's event lines on the wire, one codec (compliance plan step C7, GitHub #13250;
-// proto/openagents/cli/dictation/v1/event.proto and stream.proto, profile cli-local):
+// protocols/proto/openagents/cli/dictation/v1/event.proto and stream.proto, profile cli-local):
 //   `openagents dictate --events|--json`            openagents.dictation.v1, one JSON object a line
 //   `openagents dictate --stream --events`          openagents.dictation.stream.v1 (docs/protocol/dictation-stream-v1.md)
 // The writers: apps/cli/dictate.coax and dictate-stream.coax. The reader: Coder's terminal
 // dictation (coder/tui/dictate.coax). A line carries only the members its type has, in the order
 // the two .proto files list them; a string is escaped as the CLI always wrote it (a quote and a
 // backslash behind a backslash, a byte under 32 as \u00XX). dw_write gives a line with no newline.
-// proto/coder/dictation-v1.json holds lines as the CLI printed them; coax-libs/local/local-goldens.coax
+// protocols/proto/coder/dictation-v1.json holds lines as the CLI printed them; coax-libs/local/local-goldens.coax
 // reads each through this file and writes it back for the same bytes.
 //   coax/bin/coax test coax-libs/local/dictation-wire.coax --library
 #load "../../coax/lib/json/json.coax";

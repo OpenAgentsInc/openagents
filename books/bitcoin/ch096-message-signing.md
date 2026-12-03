@@ -663,16 +663,16 @@ b322_sign_leaf :: (x: [] B322Work, unsigned: [] u8, key: [] u8, script: [] u8, a
 
 ## The example
 
-[bitcoin/examples/bip322.coax](../../bitcoin/examples/bip322.coax) hashes "Hello
+[protocols/bitcoin/examples/bip322.coax](../../protocols/bitcoin/examples/bip322.coax) hashes "Hello
 World" and builds both transactions for the
 address of BIP-322's basic vectors. It then signs the message in each
 format from the published keys, verifies each signature, verifies a
 published proof of funds, and runs every vector.
 
-<!-- source: bitcoin/examples/bip322.coax example -->
+<!-- source: protocols/bitcoin/examples/bip322.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/bip322.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/bitcoin/bip322.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 put_hex :: (b: [] u8) {
@@ -775,7 +775,7 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run bitcoin/examples/bip322.coax
+coax/bin/coax run protocols/bitcoin/examples/bip322.coax
 ```
 
 It prints:
@@ -831,13 +831,13 @@ Each of the signer's own signatures verifies.
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/bip322.coax](../../bitcoin/examples/checks/bip322.coax),
+[protocols/bitcoin/examples/checks/bip322.coax](../../protocols/bitcoin/examples/checks/bip322.coax),
 which loads the example. Keys from seeds sign three messages for their
 own P2WPKH and P2TR addresses, in the simple and full formats. Each
 signature verifies. It fails under another message, and it fails with
 one Base64 character changed.
 
-<!-- source: bitcoin/examples/checks/bip322.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/bip322.coax check -->
 ```jai
 // A key from a seed, and the P2WPKH or P2TR address it owns.
 seeded :: (s: int, taproot: bool, key: [] u8, address: [] u8) -> string {
@@ -875,7 +875,7 @@ signs_alone :: (s: int, taproot: bool) -> bool {
 ```
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/bip322.coax
+coax/bin/coax test protocols/bitcoin/examples/checks/bip322.coax
 ```
 
 `coax test` runs 500 checks, including the loaded files' own checks, on 2026-11-03.

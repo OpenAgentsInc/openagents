@@ -446,16 +446,16 @@ all zero refuse with `A3_ZERO`, because there is no one to pay. A total of
 ## The example
 
 The example is
-[nostr/examples/payment-targets.coax](../../nostr/examples/payment-targets.coax). It
+[protocols/nostr/examples/payment-targets.coax](../../protocols/nostr/examples/payment-targets.coax). It
 decodes `BC1SW50QGDZ25J` word by word, reads NIP-A3's example event, an
 event with every kind of Bitcoin target and some that are kept but not
 offered, and an event of refusals, then computes six splits and four
 refused ones. Events are built from their tags with `n32_event`; a client
 reads them from relays and verifies them first.
 
-<!-- source: nostr/examples/payment-targets.coax example -->
+<!-- source: protocols/nostr/examples/payment-targets.coax example -->
 ```jai
-#load "../../coax/lib/nostr/nipa3.coax";
+#load "../../../coax/lib/nostr/nipa3.coax";
 #import "Basic";
 
 STATUS :: [16] string.["ok", "event", "not kind 10133", "bad payto tag", "not Bitcoin",
@@ -544,7 +544,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run nostr/examples/payment-targets.coax
+coax/bin/coax run protocols/nostr/examples/payment-targets.coax
 ```
 
 The output matches the values worked out by hand: the words
@@ -622,14 +622,14 @@ The refusals:
 
 The book's checks run this program in debug and release builds and compare
 the output with
-[nostr/fixtures/payment-targets.out](../../nostr/fixtures/payment-targets.out).
+[protocols/nostr/fixtures/payment-targets.out](../../protocols/nostr/fixtures/payment-targets.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/payment-targets.coax](../../nostr/examples/checks/payment-targets.coax),
+[protocols/nostr/examples/checks/payment-targets.coax](../../protocols/nostr/examples/checks/payment-targets.coax),
 which loads the example. They compare the code with values it did not
 produce:
 
@@ -650,7 +650,7 @@ produce:
   computed without the code's `q × w + r × w / W` form, and NIP-57's 1:1:2
   example.
 
-<!-- source: nostr/examples/checks/payment-targets.coax check -->
+<!-- source: protocols/nostr/examples/checks/payment-targets.coax check -->
 ```jai
 // BIP-350's valid segwit addresses and the scriptPubKey each one pays,
 // copied from bitcoin/bips at 24e96e870fffaa257b465ce1f0370c14aac588e8
@@ -782,7 +782,7 @@ share.
 
 ```shell
 coax/bin/coax test coax/lib/nostr/nipa3.coax
-coax/bin/coax test nostr/examples/checks/payment-targets.coax
+coax/bin/coax test protocols/nostr/examples/checks/payment-targets.coax
 coax/bin/coax mutate coax/lib/nostr/nipa3.coax --root-only
 ```
 
@@ -835,8 +835,8 @@ example were not run.
 
 ## Sources
 
-- [NIP-A3](../../nostr/nips/official/A3.md)
-- [NIP-57](../../nostr/nips/official/57.md), appendix G (zap splits).
+- [NIP-A3](../../protocols/nostr/nips/official/A3.md)
+- [NIP-57](../../protocols/nostr/nips/official/57.md), appendix G (zap splits).
 - [BIP-173](https://github.com/bitcoin/bips/blob/master/bip-0173.mediawiki)
   and its pinned copy in
   [coax/tests/vectors/upstream/bip173/](../../coax/tests/vectors/upstream/bip173/bip-0173.mediawiki).

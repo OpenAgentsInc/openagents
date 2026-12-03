@@ -915,12 +915,12 @@ a served head page of a channel with no messages, with
 
 ## The example
 
-[nostr/examples/channels.coax](../../nostr/examples/channels.coax) runs the worked
+[protocols/nostr/examples/channels.coax](../../protocols/nostr/examples/channels.coax) runs the worked
 example at a fixed clock. The events were signed by an independent BIP-340
 in Python ([channels_vectors.py](../../coax/tests/nostr/channels_vectors.py)),
 and the example verifies each one before using it.
 
-<!-- source: nostr/examples/channels.coax keys -->
+<!-- source: protocols/nostr/examples/channels.coax keys -->
 ```jai
 key_of :: (hex:string)->[32]u8 {k:[32]u8;ok:=ne_lower_hex(hex,k[..]);return k;}
 // A signed event, read and verified (chapter 21).
@@ -931,7 +931,7 @@ id8 :: (id:[32]u8,out:[]u8)->string {n:=cw_put_hex(out,0,id);return cast(string)
 The channel: Alice's create, the relay's 39000, two refused creates, a
 system channel and the oldest-channel rule:
 
-<!-- source: nostr/examples/channels.coax channel -->
+<!-- source: protocols/nostr/examples/channels.coax channel -->
 ```jai
 show_channel :: (given:ClChannel) {
   c:=given;
@@ -973,7 +973,7 @@ part_cl :: (relay:[32]u8) {
 
 The window: six messages, three pages, the thread, and the broken inputs:
 
-<!-- source: nostr/examples/channels.coax window -->
+<!-- source: protocols/nostr/examples/channels.coax window -->
 ```jai
 show_page :: (rows:[]CwRow,p:CwPage,out:[]int) {
   h:[64]u8;ids:[256]u8;n:=0;
@@ -1032,7 +1032,7 @@ cw_fake :: (kind:int)->NostrEvent {e:=nt_event("[]");e.kind=kind;e.verified=true
 
 DM visibility and the workspace icon:
 
-<!-- source: nostr/examples/channels.coax visibility -->
+<!-- source: protocols/nostr/examples/channels.coax visibility -->
 ```jai
 part_dv :: (relay:[32]u8) {
   print("NIP-DV: Alice hides the DM dm-ab\n");
@@ -1068,7 +1068,7 @@ part_wp :: () {
 Run it:
 
 ```shell
-coax/bin/coax run nostr/examples/channels.coax
+coax/bin/coax run protocols/nostr/examples/channels.coax
 ```
 
 Output:
@@ -1147,7 +1147,7 @@ status 0.
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/channels.coax](../../nostr/examples/checks/channels.coax),
+[protocols/nostr/examples/checks/channels.coax](../../protocols/nostr/examples/checks/channels.coax),
 which loads the example:
 
 - The event ids and pages from
@@ -1166,7 +1166,7 @@ which loads the example:
   its `d` tag.
 - The worked example's ids and pages by hand.
 
-<!-- source: nostr/examples/checks/channels.coax check -->
+<!-- source: protocols/nostr/examples/checks/channels.coax check -->
 ```jai
 // From coax/tests/nostr/channels_vectors.py, which signs with
 // nip59_reference.py's integer secp256k1 and BIP-340 (no code shared with
@@ -1237,7 +1237,7 @@ NIP_DV_TAGS :: "[[\"d\",\"<viewer-pubkey-hex>\"],[\"p\",\"<viewer-pubkey-hex>\"]
 ```
 
 ```shell
-coax/bin/coax test nostr/examples/checks/channels.coax --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/channels.coax --run-steps 250000000
 ```
 
 `coax test` runs 234 checks, including the loaded files' own checks;
@@ -1314,9 +1314,9 @@ example matches its transcript in debug and release. The full mutation run
 
 ## Sources
 
-- [Block NIP-CL](../../nostr/nips/block/NIP-CL.md)
-- [Block NIP-DV](../../nostr/nips/block/NIP-DV.md)
-- [Block NIP-CW](../../nostr/nips/block/NIP-CW.md)
-- [Block NIP-WP](../../nostr/nips/block/NIP-WP.md)
-- [NIP-29](../../nostr/nips/official/29.md) and [NIP-10](../../nostr/nips/official/10.md)
+- [Block NIP-CL](../../protocols/nostr/nips/block/NIP-CL.md)
+- [Block NIP-DV](../../protocols/nostr/nips/block/NIP-DV.md)
+- [Block NIP-CW](../../protocols/nostr/nips/block/NIP-CW.md)
+- [Block NIP-WP](../../protocols/nostr/nips/block/NIP-WP.md)
+- [NIP-29](../../protocols/nostr/nips/official/29.md) and [NIP-10](../../protocols/nostr/nips/official/10.md)
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

@@ -248,16 +248,16 @@ the constant-time code that made them (chapter 16).
 ## The example
 
 The example is
-[bitcoin/examples/point-encodings.coax](../../bitcoin/examples/point-encodings.coax).
+[protocols/bitcoin/examples/point-encodings.coax](../../protocols/bitcoin/examples/point-encodings.coax).
 It decompresses on the toy curve, encodes G three ways and decompresses it
 step by step, encodes BIP-340 vector 0's key 3G, shows the parity bit,
 converts a Bitcoin Core key between its two forms, round-trips 32 points
 and shows eleven refusals.
 
-<!-- source: bitcoin/examples/point-encodings.coax example -->
+<!-- source: protocols/bitcoin/examples/point-encodings.coax example -->
 ```jai
-#load "../../coax/lib/crypto/secp_encode.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/crypto/secp_encode.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -385,7 +385,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run bitcoin/examples/point-encodings.coax
+coax/bin/coax run protocols/bitcoin/examples/point-encodings.coax
 ```
 
 The output:
@@ -508,14 +508,14 @@ Each count is of distinct keys within its file.
 9G round-tripping between every pair of forms, every refusal in the table
 above, and that each refusal writes nothing.
 
-[bitcoin/examples/checks/point-encodings.coax](../../bitcoin/examples/checks/point-encodings.coax)
+[protocols/bitcoin/examples/checks/point-encodings.coax](../../protocols/bitcoin/examples/checks/point-encodings.coax)
 runs the published keys in Coax. `points.py --write` copies them into
 [coax/tests/bitcoin/point_vectors.coax](../../coax/tests/bitcoin/point_vectors.coax),
 and `points.py` fails when that file is out of date. Wycheproof's valid
 points stay in the Python check, apart from its first two, to keep the
 Coax check fast.
 
-<!-- source: bitcoin/examples/checks/point-encodings.coax published -->
+<!-- source: protocols/bitcoin/examples/checks/point-encodings.coax published -->
 ```jai
 // Every published key in coax/tests/bitcoin/point_vectors.coax decodes or
 // refuses as its source says, and a key that decodes re-encodes to the same
@@ -539,7 +539,7 @@ Coax check fast.
 }
 ```
 
-<!-- source: bitcoin/examples/checks/point-encodings.coax parity -->
+<!-- source: protocols/bitcoin/examples/checks/point-encodings.coax parity -->
 ```jai
 // An x-only key is the compressed key without its prefix when y is even. A
 // BIP-341 output key is x-only; its compressed form starts with 02.
@@ -555,7 +555,7 @@ Coax check fast.
 To run all the checks:
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/point-encodings.coax
+coax/bin/coax test protocols/bitcoin/examples/checks/point-encodings.coax
 coax/bin/coax test coax/lib/crypto/secp_encode.coax
 coax/bin/coax mutate coax/lib/crypto/secp_encode.coax --root-only
 ```
@@ -565,7 +565,7 @@ marked equivalent above.
 
 The callers' checks pass unchanged: `coax test` on `bip32.coax`,
 `coax/lib/nostr/nipkeys.coax`, `coax/lib/nostr/nipkeys_sign.coax` and
-`nostr/examples/checks/seed-phrase.coax`.
+`protocols/nostr/examples/checks/seed-phrase.coax`.
 
 ## Summary
 

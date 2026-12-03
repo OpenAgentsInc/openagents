@@ -704,7 +704,7 @@ note that the profile is being revised to describe Loro rooms on
 
 ## The example
 
-[nostr/examples/run-journal.coax](../../nostr/examples/run-journal.coax) builds the
+[protocols/nostr/examples/run-journal.coax](../../protocols/nostr/examples/run-journal.coax) builds the
 seven-record journal of the worked example and prints each record's
 `previous` and Digest. It replays the journal in order and from a shuffled
 list with duplicates, then shows each refusal. It checks four head hints,
@@ -712,17 +712,17 @@ seals record 0's content to two recipients, checks the trajectory's chunks
 with one missing and with two broken, and applies the terminal frames of
 the worked example.
 
-<!-- source: nostr/examples/run-journal.coax example -->
+<!-- source: protocols/nostr/examples/run-journal.coax example -->
 ```jai
 // Chapter 78: one run's journal through a controller handoff, replayed in
 // two arrival orders; the same record sealed with NIP-44 to two recipients;
 // a three-chunk trajectory with one chunk missing; and a terminal's frames
 // after a reconnect. Keys are the x-only public keys of the scalars 1, 2
 // and 7; conversation keys and nonces are fixed bytes: TEST ONLY.
-#load "../../coax/lib/nostr/run/journal.coax";
-#load "../../coax/lib/nostr/atif/chunks.coax";
-#load "../../coax/lib/nostr/term/frames.coax";
-#load "../../coax/lib/nostr/nip44.coax";
+#load "../../../coax/lib/nostr/run/journal.coax";
+#load "../../../coax/lib/nostr/atif/chunks.coax";
+#load "../../../coax/lib/nostr/term/frames.coax";
+#load "../../../coax/lib/nostr/nip44.coax";
 #import "Basic";
 
 T0 :: 1790000000;
@@ -767,7 +767,7 @@ replay :: (label:string,rs:[]RunRecord) {
 }
 ```
 
-<!-- source: nostr/examples/run-journal.coax main -->
+<!-- source: protocols/nostr/examples/run-journal.coax main -->
 ```jai
 main :: () {
   print("RUN: run 9999..., created by key 1; key 1 hands off to key 2 at seq 3\n");
@@ -870,7 +870,7 @@ main :: () {
 }
 ```
 
-The transcript ([nostr/fixtures/run-journal.out](../../nostr/fixtures/run-journal.out)):
+The transcript ([protocols/nostr/fixtures/run-journal.out](../../protocols/nostr/fixtures/run-journal.out)):
 
 ```text
 RUN: run 9999..., created by key 1; key 1 hands off to key 2 at seq 3
@@ -950,7 +950,7 @@ the chunk's digest, and a chunk signed by key 7 at its author.
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/run-journal.coax](../../nostr/examples/checks/run-journal.coax),
+[protocols/nostr/examples/checks/run-journal.coax](../../protocols/nostr/examples/checks/run-journal.coax),
 which loads the example, so running the example doesn't run them. They
 compare the code with values that share no code with it:
 
@@ -964,7 +964,7 @@ compare the code with values that share no code with it:
   with its verified prefix.
 - The NIP-44 payload length and the chunk sizes of the worked examples.
 
-<!-- source: nostr/examples/checks/run-journal.coax check -->
+<!-- source: protocols/nostr/examples/checks/run-journal.coax check -->
 ```jai
 // The seven record digests, from Python's json.dumps(sort_keys=True,
 // separators=(",", ":"), ensure_ascii=False) and hashlib.sha256 over
@@ -1101,16 +1101,16 @@ cross-target runs were not done.
 In the coding-agent flywheel, opt-in, default-OFF `ATIF-v1.8` session logs are
 passed through `#authority` secret, PII, and BIP-39 mnemonic redaction
 (`openagents contribute submit`) before emitting `DatasetShardManifest` records
-defined in [`proto/openagents/executor/v1alpha1/training.proto`](../../proto/openagents/executor/v1alpha1/training.proto)
+defined in [`protocols/proto/openagents/executor/v1alpha1/training.proto`](../../protocols/proto/openagents/executor/v1alpha1/training.proto)
 for [Psionic chapter 272](../../vendor/psionic/books/psionic/ch272-bounded-training-windows-and-diloco.md)'s
 Dataset Shard Authority and [Coder chapter 18](../../books/coder/ch018-consent-before-sharing.md).
 
 ## Sources
 
-- [OpenAgents NIP-RUN](../../nostr/nips/openagents/NIP-RUN.md)
-- [OpenAgents NIP-SESS](../../nostr/nips/openagents/NIP-SESS.md)
-- [OpenAgents NIP-TERM](../../nostr/nips/openagents/NIP-TERM.md)
-- [OpenAgents NIP-ATIF](../../nostr/nips/openagents/NIP-ATIF.md)
-- [OpenAgents shared contracts](../../nostr/nips/openagents/contracts.md)
+- [OpenAgents NIP-RUN](../../protocols/nostr/nips/openagents/NIP-RUN.md)
+- [OpenAgents NIP-SESS](../../protocols/nostr/nips/openagents/NIP-SESS.md)
+- [OpenAgents NIP-TERM](../../protocols/nostr/nips/openagents/NIP-TERM.md)
+- [OpenAgents NIP-ATIF](../../protocols/nostr/nips/openagents/NIP-ATIF.md)
+- [OpenAgents shared contracts](../../protocols/nostr/nips/openagents/contracts.md)
 - [RFC 8785, JSON Canonicalization Scheme](https://www.rfc-editor.org/rfc/rfc8785)
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

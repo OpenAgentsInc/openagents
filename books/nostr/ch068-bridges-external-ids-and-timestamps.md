@@ -687,7 +687,7 @@ proof of who wrote it or of when it was first written.
 ## The example
 
 The example is
-[nostr/examples/bridges-timestamps.coax](../../nostr/examples/bridges-timestamps.coax).
+[protocols/nostr/examples/bridges-timestamps.coax](../../protocols/nostr/examples/bridges-timestamps.coax).
 It normalizes ten written identifiers and refuses five. It signs four
 events with the published test keys: Alice's note with `i` and `k` tags
 for a book and a web page, Bob's bridged note with NIP-48's own proxy
@@ -696,12 +696,12 @@ naming the event the proof is about, one naming Alice's note. It replays
 the short proof one operation at a time, then parses both proofs. The
 other refusals use unsigned events and edited proofs.
 
-<!-- source: nostr/examples/bridges-timestamps.coax example -->
+<!-- source: protocols/nostr/examples/bridges-timestamps.coax example -->
 ```jai
-#load "../../coax/lib/nostr/nip73.coax";
-#load "../../coax/lib/nostr/nip48.coax";
-#load "../../coax/lib/nostr/nip03.coax";
-#load "../../coax/lib/nostr/event_sign.coax";
+#load "../../../coax/lib/nostr/nip73.coax";
+#load "../../../coax/lib/nostr/nip48.coax";
+#load "../../../coax/lib/nostr/nip03.coax";
+#load "../../../coax/lib/nostr/event_sign.coax";
 #import "Basic";
 
 IDS :: [9] string.["ok", "event", "unknown type", "bad shape", "bad check digit", "not Bitcoin", "not in normal form", "unknown k", "limit"];
@@ -901,11 +901,11 @@ attest_tags :: (id: string, out: [] u8) -> int {
 Run it:
 
 ```shell
-coax/bin/coax run nostr/examples/bridges-timestamps.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/bridges-timestamps.coax --run-steps 250000000
 ```
 
 The output, which the book's checks compare in debug and release
-([fixture](../../nostr/fixtures/bridges-timestamps.out)):
+([fixture](../../protocols/nostr/fixtures/bridges-timestamps.out)):
 
 ```text
 NIP-73: written forms and their normal forms
@@ -979,7 +979,7 @@ Reading the output:
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/bridges-timestamps.coax](../../nostr/examples/checks/bridges-timestamps.coax),
+[protocols/nostr/examples/checks/bridges-timestamps.coax](../../protocols/nostr/examples/checks/bridges-timestamps.coax),
 which loads the example, so running the example doesn't run them. They
 compare the code with values that share no code with it:
 
@@ -996,7 +996,7 @@ compare the code with values that share no code with it:
   digit by hand.
 - NIP-48's four example ids read under their protocols.
 
-<!-- source: nostr/examples/checks/bridges-timestamps.coax check -->
+<!-- source: protocols/nostr/examples/checks/bridges-timestamps.coax check -->
 ```jai
 // The values from a Python script written from the .ots format and
 // hashlib (it shares no code with Coax): each message of the short proof's
@@ -1102,7 +1102,7 @@ kind 1040 event's refusals.
 coax/bin/coax test coax/lib/nostr/nip73.coax
 coax/bin/coax test coax/lib/nostr/nip48.coax
 coax/bin/coax test coax/lib/nostr/nip03.coax
-coax/bin/coax test nostr/examples/checks/bridges-timestamps.coax --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/bridges-timestamps.coax --run-steps 250000000
 coax/bin/coax mutate coax/lib/nostr/nip73.coax --root-only
 coax/bin/coax mutate coax/lib/nostr/nip48.coax --root-only
 coax/bin/coax mutate coax/lib/nostr/nip03.coax --root-only
@@ -1158,9 +1158,9 @@ of the example were not run.
 
 ## Sources
 
-- [NIP-48](../../nostr/nips/official/48.md)
-- [NIP-73](../../nostr/nips/official/73.md)
-- [NIP-03](../../nostr/nips/official/03.md)
+- [NIP-48](../../protocols/nostr/nips/official/48.md)
+- [NIP-73](../../protocols/nostr/nips/official/73.md)
+- [NIP-03](../../protocols/nostr/nips/official/03.md)
 - The OpenTimestamps format, as `python-opentimestamps` serializes it
   (header magic, LEB128 numbers, operation and attestation tags):
   <https://github.com/opentimestamps/python-opentimestamps>.

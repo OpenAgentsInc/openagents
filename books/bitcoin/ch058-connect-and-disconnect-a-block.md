@@ -94,19 +94,19 @@ live Core disconnect comparison below uses ordinary regtest blocks.
 
 ## Run the smallest durable transition
 
-The [worked example](../../bitcoin/examples/validated-chain.coax) admits regtest's
+The [worked example](../../protocols/bitcoin/examples/validated-chain.coax) admits regtest's
 genesis and first mined block through the header loader. It initializes
 `validated-v1`, connects the block, prints its 5,000,000,000-satoshi coinbase
 and `00` undo, then disconnects to the exact genesis state. Its checked
-transcript is [validated-chain.out](../../bitcoin/fixtures/validated-chain.out).
+transcript is [validated-chain.out](../../protocols/bitcoin/fixtures/validated-chain.out).
 
 ```shell
-coax/bin/coax run bitcoin/examples/validated-chain.coax
-coax/bin/coax run bitcoin/examples/validated-chain.coax --release
-coax/web/tool.sh bitcoin/examples/live/validated-chain.coax init regtest /tmp/validated.kv
+coax/bin/coax run protocols/bitcoin/examples/validated-chain.coax
+coax/bin/coax run protocols/bitcoin/examples/validated-chain.coax --release
+coax/web/tool.sh protocols/bitcoin/examples/live/validated-chain.coax init regtest /tmp/validated.kv
 ```
 
-The [file tool](../../bitcoin/examples/live/validated-chain.coax) supports `init`, `tip`,
+The [file tool](../../protocols/bitcoin/examples/live/validated-chain.coax) supports `init`, `tip`,
 `recover`, `disconnect`, and `apply CHAIN STATE HEADERS NOW BLOCK...`.
 Headers are immutable concatenated 80-byte headers beginning at genesis.
 Each block is a separate durable commit; a later refusal preserves any
@@ -250,7 +250,7 @@ the table to scratch, applies transitions there and builds one KV batch.
 Even if the last transaction fails after many earlier changes, the live
 snapshot is unchanged.
 
-The [file tool](../../bitcoin/examples/live/light-chain.coax) seals that batch as one
+The [file tool](../../protocols/bitcoin/examples/live/light-chain.coax) seals that batch as one
 chapter-62 frame, appends it and syncs storage before acknowledging the tip.
 Coins, undo and tip share one commit. A later invocation replays the log;
 a torn tail must be explicitly recovered before further use. A malformed
@@ -267,11 +267,11 @@ For example, with a binary file of admitted candidate headers in parent-first
 order and raw block bodies read from chapter 61:
 
 ```shell
-coax/web/tool.sh bitcoin/examples/live/light-chain.coax init regtest ./light.kv
-coax/web/tool.sh bitcoin/examples/live/light-chain.coax apply regtest ./light.kv ./headers.bin 2000000000 ./block1.bin ./block2.bin
-coax/web/tool.sh bitcoin/examples/live/light-chain.coax tip regtest ./light.kv
-coax/web/tool.sh bitcoin/examples/live/light-chain.coax disconnect regtest ./light.kv
-coax/web/tool.sh bitcoin/examples/live/light-chain.coax recover regtest ./light.kv
+coax/web/tool.sh protocols/bitcoin/examples/live/light-chain.coax init regtest ./light.kv
+coax/web/tool.sh protocols/bitcoin/examples/live/light-chain.coax apply regtest ./light.kv ./headers.bin 2000000000 ./block1.bin ./block2.bin
+coax/web/tool.sh protocols/bitcoin/examples/live/light-chain.coax tip regtest ./light.kv
+coax/web/tool.sh protocols/bitcoin/examples/live/light-chain.coax disconnect regtest ./light.kv
+coax/web/tool.sh protocols/bitcoin/examples/live/light-chain.coax recover regtest ./light.kv
 ```
 
 `2000000000` is the fixture's explicit Unix-time observation. Pass your
@@ -295,10 +295,10 @@ The [verification record](../../docs/verification/bitcoin-light-connect-2026-11-
 states the checked source versions, commands, results and profile limits.
 
 ```shell
-coax/bin/coax run bitcoin/examples/light-chain.coax
+coax/bin/coax run protocols/bitcoin/examples/light-chain.coax
 ```
 
-The [example](../../bitcoin/examples/light-chain.coax) prints the exact common, A and B
+The [example](../../protocols/bitcoin/examples/light-chain.coax) prints the exact common, A and B
 sets with their MuHashes. Its missing-input branch has valid mined headers
 and matching Merkle roots. Preparation disconnects A and starts connecting B,
 then finds the missing coin in a later block and returns:

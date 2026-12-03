@@ -285,7 +285,7 @@ a block over the limit.
 
 ## The example
 
-The example is [bitcoin/examples/fees.coax](../../bitcoin/examples/fees.coax). It
+The example is [protocols/bitcoin/examples/fees.coax](../../protocols/bitcoin/examples/fees.coax). It
 prints the weight and vsize of chapter 34's six transactions (0–2 are
 the legacy `23b397ed`, `c99c49da` and `f7fdd091`; 3–5 the segwit
 `f5864806`, `33e794d0` and `37777def`), the witness discount on
@@ -293,11 +293,11 @@ the legacy `23b397ed`, `c99c49da` and `f7fdd091`; 3–5 the segwit
 segwit ones, the fee's refusals, the pre-signing estimates, and the
 block limit.
 
-<!-- source: bitcoin/examples/fees.coax example -->
+<!-- source: protocols/bitcoin/examples/fees.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/fees.coax";
-#load "../../coax/lib/nostr/hex.coax";
-#load "../../coax/tests/bitcoin/spent_vectors.coax";
+#load "../../../coax/lib/bitcoin/fees.coax";
+#load "../../../coax/lib/nostr/hex.coax";
+#load "../../../coax/tests/bitcoin/spent_vectors.coax";
 #import "Basic";
 
 decode :: (text: string, out: [] u8) -> [] u8 {
@@ -387,7 +387,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run bitcoin/examples/fees.coax
+coax/bin/coax run protocols/bitcoin/examples/fees.coax
 ```
 
 The output:
@@ -450,14 +450,14 @@ What the output shows:
   2,090 satoshis at 10 sat/vB.
 
 The book's checks run this program in debug and release builds and
-compare the output with [bitcoin/fixtures/fees.out](../../bitcoin/fixtures/fees.out).
+compare the output with [protocols/bitcoin/fixtures/fees.out](../../protocols/bitcoin/fixtures/fees.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/fees.coax](../../bitcoin/examples/checks/fees.coax), which
+[protocols/bitcoin/examples/checks/fees.coax](../../protocols/bitcoin/examples/checks/fees.coax), which
 loads the example:
 
 - the segwit transactions' published fees and weights, the vsize with no
@@ -466,7 +466,7 @@ loads the example:
 - the legacy transactions' weight of four units a byte;
 - the estimates against the signed weights.
 
-<!-- source: bitcoin/examples/checks/fees.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/fees.coax check -->
 ```jai
 // The three segwit mainnet transactions: the fee is the published one, the
 // published sigop cost leaves the vsize alone, and Core's
@@ -502,7 +502,7 @@ loads the example:
 ```
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/fees.coax
+coax/bin/coax test protocols/bitcoin/examples/checks/fees.coax
 ```
 
 `coax test` runs 76 checks, including the loaded files' own checks, in

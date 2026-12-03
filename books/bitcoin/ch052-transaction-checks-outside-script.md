@@ -310,14 +310,14 @@ outpoints before this chapter.
 ## The example
 
 The example is
-[bitcoin/examples/tx-checks.coax](../../bitcoin/examples/tx-checks.coax). It runs
+[protocols/bitcoin/examples/tx-checks.coax](../../protocols/bitcoin/examples/tx-checks.coax). It runs
 `CheckTransaction` over Core's vectors and a few more cases, then
 `CheckTxInputs` over coins of several values and ages, and the lock-time
 rule on both sides of CSV's height.
 
-<!-- source: bitcoin/examples/tx-checks.coax example -->
+<!-- source: protocols/bitcoin/examples/tx-checks.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/txcheck.coax";
+#load "../../../coax/lib/bitcoin/txcheck.coax";
 #import "Basic";
 
 reason :: (code: int) -> string { return TXC_REASONS[code]; }
@@ -396,14 +396,14 @@ main :: () {
 
 The book's checks run this program in debug and release builds and
 compare the output with
-[bitcoin/fixtures/tx-checks.out](../../bitcoin/fixtures/tx-checks.out).
+[protocols/bitcoin/fixtures/tx-checks.out](../../protocols/bitcoin/fixtures/tx-checks.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/tx-checks.coax](../../bitcoin/examples/checks/tx-checks.coax),
+[protocols/bitcoin/examples/checks/tx-checks.coax](../../protocols/bitcoin/examples/checks/tx-checks.coax),
 which loads the example:
 
 - `CheckTxInputs` and chapter 40's `fee_vartime` accept the same 12 coin
@@ -416,7 +416,7 @@ which loads the example:
 - `CheckTransaction` gives the same answer for chapter 34's legacy and
   extended readings of every vector that both read.
 
-<!-- source: bitcoin/examples/checks/tx-checks.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/tx-checks.coax check -->
 ```jai
 // CheckTxInputs and chapter 40's fee agree: for a coin that is not a
 // coinbase, both accept the same values and give the same fee.
@@ -478,7 +478,7 @@ which loads the example:
 ```
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/tx-checks.coax
+coax/bin/coax test protocols/bitcoin/examples/checks/tx-checks.coax
 ```
 
 `coax test` runs 297 checks, including the loaded files' own checks, in

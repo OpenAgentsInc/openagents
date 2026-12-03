@@ -822,17 +822,17 @@ trace of four payments of 5,000 millisats:
 
 ## The example
 
-The example, [wallet-connect.coax](../../nostr/examples/wallet-connect.coax),
+The example, [wallet-connect.coax](../../protocols/nostr/examples/wallet-connect.coax),
 plays both sides. It reads the URI, reads the wallet's info
 event, builds and signs the encrypted `pay_invoice` request, lets the
 wallet service open it, check the budget and answer, and lets the client
 open and match the answer. Then it runs the budget trace and the
 refusals.
 
-<!-- source: nostr/examples/wallet-connect.coax example -->
+<!-- source: protocols/nostr/examples/wallet-connect.coax example -->
 ```jai
-#load "../../coax/lib/nostr/nip47.coax";
-#load "../../coax/lib/nostr/event_sign.coax";
+#load "../../../coax/lib/nostr/nip47.coax";
+#load "../../../coax/lib/nostr/event_sign.coax";
 #import "Basic";
 
 E47 :: [27] string.["ok", "not a nostr+walletconnect:// URI", "bad wallet key", "no relay", "bad relay",
@@ -1026,7 +1026,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run nostr/examples/wallet-connect.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/wallet-connect.coax --run-steps 250000000
 ```
 
 The output, which the book's checks compare in debug and release:
@@ -1121,14 +1121,14 @@ amount. The secret never appears in the output.
   refused), the second before and at a period's end, skipped periods, a
   period of 0, the clock before the start, and the amount rules.
 
-[checks/wallet-connect.coax](../../nostr/examples/checks/wallet-connect.coax)
+[checks/wallet-connect.coax](../../protocols/nostr/examples/checks/wallet-connect.coax)
 compares the example with a
 Python script written from NIP-01, NIP-44, NIP-47, BIP-340, RFC 5869 and RFC
 8439, which shares no code with Coax. The script first reproduces NIP-44's
 published vector, then computes the conversation key, the message keys,
 the payload, both event ids and both BIP-340 signatures.
 
-<!-- source: nostr/examples/checks/wallet-connect.coax check -->
+<!-- source: protocols/nostr/examples/checks/wallet-connect.coax check -->
 ```jai
 // From a Python script written from NIP-01, NIP-44, NIP-47, BIP-340, RFC
 // 5869 and RFC 8439 (it shares no code with Coax): integer secp256k1 for
@@ -1235,8 +1235,8 @@ wallet service over a relay.
 
 ## Sources
 
-- [NIP-47](../../nostr/nips/official/47.md)
-- [NIP-44](../../nostr/nips/official/44.md)
+- [NIP-47](../../protocols/nostr/nips/official/47.md)
+- [NIP-44](../../protocols/nostr/nips/official/44.md)
 - The BOLT11 amount reader: [settle.coax](../../coax/lib/x402/settle.coax), from
   [86. Lightning payments for requests](ch086-lightning-payments-for-requests.md).
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

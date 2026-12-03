@@ -650,7 +650,7 @@ p2p_compact64_size :: (v: u64) -> int #effects(all) { return ifx v < 253 then 1 
 
 ## The example
 
-The example is [bitcoin/examples/p2p-messages.coax](../../bitcoin/examples/p2p-messages.coax).
+The example is [protocols/bitcoin/examples/p2p-messages.coax](../../protocols/bitcoin/examples/p2p-messages.coax).
 It reads the developer reference's samples, frames the `version` message
 for mainnet and breaks it in each way the header refuses, walks the
 locator from height 329,167, checks the `headers` example's proof of work,
@@ -658,10 +658,10 @@ writes a `getdata` with the witness flag, reads each `addrv2` network from
 entries Core's `messages.py` wrote, and frames `pong` and the empty
 feature messages.
 
-<!-- source: bitcoin/examples/p2p-messages.coax example -->
+<!-- source: protocols/bitcoin/examples/p2p-messages.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/p2p.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/bitcoin/p2p.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 // Bytes as lowercase hex, at most 256 of them.
@@ -813,7 +813,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run bitcoin/examples/p2p-messages.coax
+coax/bin/coax run protocols/bitcoin/examples/p2p-messages.coax
 ```
 
 The output:
@@ -899,14 +899,14 @@ What the output shows:
 
 The book's checks run this program in debug and release builds and
 compare the output with
-[bitcoin/fixtures/p2p-messages.out](../../bitcoin/fixtures/p2p-messages.out).
+[protocols/bitcoin/fixtures/p2p-messages.out](../../protocols/bitcoin/fixtures/p2p-messages.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/p2p-messages.coax](../../bitcoin/examples/checks/p2p-messages.coax),
+[protocols/bitcoin/examples/checks/p2p-messages.coax](../../protocols/bitcoin/examples/checks/p2p-messages.coax),
 which loads the example:
 
 - every developer-reference payload reads and writes back to the same
@@ -916,7 +916,7 @@ which loads the example:
 - a message framed for each of the five networks reads on that network
   and refuses with `BAD_MAGIC` on the other four.
 
-<!-- source: bitcoin/examples/checks/p2p-messages.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/p2p-messages.coax check -->
 ```jai
 // Each published payload reads, and written back it is the same bytes.
 #test "the developer reference's payloads round-trip" {
@@ -960,7 +960,7 @@ which loads the example:
 ```
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/p2p-messages.coax
+coax/bin/coax test protocols/bitcoin/examples/checks/p2p-messages.coax
 ```
 
 `coax test` runs 105 checks, including the loaded files' own checks, in

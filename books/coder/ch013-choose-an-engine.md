@@ -4,7 +4,7 @@
 > (1) the CLI router (`coax-libs/agent/engine/route.coax`) asks Gemini Decision
 > 1 first, then local Elephant or mammoth-1 (44/44 on the 44-message CLI set);
 > and (2) the unified **System One Front v2** (`openagents.router.v2alpha1`
-> `RoutePlan` in [`proto/openagents/router/v2alpha1/router.proto`](../../proto/openagents/router/v2alpha1/router.proto)
+> `RoutePlan` in [`protocols/proto/openagents/router/v2alpha1/router.proto`](../../protocols/proto/openagents/router/v2alpha1/router.proto)
 > and [`coax-libs/agent/router/`](../../coax-libs/agent/router/README.md), `#14056`)
 > routes across all 8 OpenAgents capability packs, compute tiers
 > (`local_inkling`, `cloud_fast`, `cloud_deep`, `remote_station`), and opt-in
@@ -164,7 +164,7 @@ request the desktop Lab sends.
 With `oa-worker` owning primary turns across local Inkling, OpenAgents Cloud,
 and capability packs (`#14053`, `#14056`, `#14071`), routing generalized from
 picking one of four coding CLIs into `openagents.router.v2alpha1`
-([`proto/openagents/router/v2alpha1/router.proto`](../../proto/openagents/router/v2alpha1/router.proto))
+([`protocols/proto/openagents/router/v2alpha1/router.proto`](../../protocols/proto/openagents/router/v2alpha1/router.proto))
 implemented in [`coax-libs/agent/router/`](../../coax-libs/agent/router/README.md):
 
 - **Code decides eligibility first (`policy.coax`):** stale station reports
@@ -212,7 +212,7 @@ Sonnet, hard/very hard to Opus. Codex keeps its configured model and uses the
 decided effort. No absent or cooled-down engine can become eligible from a
 model answer. New local/Pylon routing records identify `coder.route.v2` and its
 source/model profile; the legacy record and System One wire are unchanged.
-See [the proto](../../proto/openagents/coder/route/v2/route.proto) and
+See [the proto](../../protocols/proto/openagents/coder/route/v2/route.proto) and
 `desktop instructions`.
 
 Finite live probes distinguished a typo (Codex/low) from a multi-service
@@ -262,7 +262,7 @@ No message in it needs the psionic engine, so that answer has no check yet.
 
 - `coax-libs/agent/router/` (`decide.coax`, `policy.coax`, `ask.coax`,
   `wire.coax`, `station.coax`, `eval.coax`, `replay-check.coax`,
-  `wire-goldens.coax`) and `proto/openagents/router/v2alpha1/router.proto`.
+  `wire-goldens.coax`) and `protocols/proto/openagents/router/v2alpha1/router.proto`.
 - `coax-libs/agent/engine/route.coax`, `route-policy.coax`, `availability.coax` and
   `availability-policy.coax` (the CLI router); `coder/tui/route.coax`
   (Coder's consent gate around it), `coder/tui/route-labels.tsv`,

@@ -6,9 +6,9 @@
 #load "../../../coax/lib/sys/tool.coax";
 #load "../../../coax/lib/sys/fs.coax";
 tool_main :: ()->int #export_c #effects(all) {
- pb:[65536]u8;n:=fs_read("proto/descriptors/environment-execution.pb",pb[..]);g:[1]PkDescriptor;
+ pb:[65536]u8;n:=fs_read("protocols/proto/descriptors/environment-execution.pb",pb[..]);g:[1]PkDescriptor;
  if n<1 || pk_load(g[..],cast(string)pb[0..<n])!="" {return 2;}
- file:[16384]u8;fn:=fs_read("proto/coder/environment-execution-v1alpha1.json",file[..]);d:[1]Jv;nodes:[256]JvNode;
+ file:[16384]u8;fn:=fs_read("protocols/proto/coder/environment-execution-v1alpha1.json",file[..]);d:[1]Jv;nodes:[256]JvNode;
  if fn<1 || !jv_parse(d[..],cast(string)file[0..<fn],nodes[..]) {return 2;}v:=d[0];
  canonical:[16384]u8;encoded:[16384]u8;input:[16384]u8;input_n:=0;input_hash:[64]u8;
  binding:[1]ExBinding;chunk:[1]ExChunk;binding_arena:[1024]u8;chunk_arena:[8192]u8;

@@ -7,7 +7,7 @@ boat's v1 HTTP API: no CLI wrapper, no generated client.
 
 | File | What |
 | --- | --- |
-| `wire.coax` | The one codec (`proto/registry.json`, `boat.v1`): every request body and path, and readers from boat's answers into our records (`BtSandbox`, `BtLimits`, `BtCommand`, `BtFrame`, `BtSaved`, `BtSsh`, `BtUsage`, `BtEnv`) and a typed `BtError` |
+| `wire.coax` | The one codec (`protocols/proto/registry.json`, `boat.v1`): every request body and path, and readers from boat's answers into our records (`BtSandbox`, `BtLimits`, `BtCommand`, `BtFrame`, `BtSaved`, `BtSsh`, `BtUsage`, `BtEnv`) and a typed `BtError` |
 | `client.coax` | `BoatClient` on the gateway's curl transport (`coax/lib/gateway/transport.coax`): one synchronous call, or an NDJSON stream read line by line without blocking. Holds the hosted guard, and a fake for checks |
 | `boat.coax` | The calls: limits; create, get, list, stop, resume, set the auto-stop, delete, usage, wait until up; commands synchronous, streamed, and detached with attach, status and kill; files; saved snapshots; SSH keys; environments |
 | `policy.coax` | `#authority`, zero surviving mutants: the sizes we use, 2 boxes at once, auto-stop 15 minutes to 24 hours (12 by default, never off), $5.00 of box time a UTC day, which calls may be retried and when, which templates to keep, the size a box's load asks for, and when boat counts as down |

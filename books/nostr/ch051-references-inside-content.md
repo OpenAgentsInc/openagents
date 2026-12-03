@@ -412,7 +412,7 @@ URI is counted as `refused` and shown as text.
 
 ## The example
 
-The example is [nostr/examples/references.coax](../../nostr/examples/references.coax).
+The example is [protocols/nostr/examples/references.coax](../../protocols/nostr/examples/references.coax).
 It scans the worked note, writes its tags, signs it with BIP-340 test vector
 0's key, and checks it. It then checks the pinned NIP-27 and NIP-30
 examples, the worked note without tags, an invalid shortcode, NIP-08
@@ -421,10 +421,10 @@ The `shown:` lines replace each reference that has a tag: a profile with
 `@` and its first 4 bytes, a shortcode with `<img name>` and a hashtag with
 `<a #name>`.
 
-<!-- source: nostr/examples/references.coax example -->
+<!-- source: protocols/nostr/examples/references.coax example -->
 ```jai
-#load "../../coax/lib/nostr/nip27.coax";
-#load "../../coax/lib/nostr/event_sign.coax";
+#load "../../../coax/lib/nostr/nip27.coax";
+#load "../../../coax/lib/nostr/event_sign.coax";
 #import "Basic";
 
 STATUS :: [7] string.["ok", "event", "nsec", "bech32", "limit", "shortcode", "output"];
@@ -566,7 +566,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run nostr/examples/references.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/references.coax --run-steps 250000000
 ```
 
 It prints:
@@ -650,14 +650,14 @@ The refusals and the text left alone:
 - 64 bytes is too small for the worked note's tags: `output`.
 
 The book's checks run this program in debug and release builds and compare
-the output with [nostr/fixtures/references.out](../../nostr/fixtures/references.out).
+the output with [protocols/nostr/fixtures/references.out](../../protocols/nostr/fixtures/references.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/references.coax](../../nostr/examples/checks/references.coax),
+[protocols/nostr/examples/checks/references.coax](../../protocols/nostr/examples/checks/references.coax),
 which loads the example, so running the example doesn't run them. They
 compare the code with a Python script that shares no code with it. The
 script has its own BIP-173 Bech32 decoder written from the BIP, one regular
@@ -674,7 +674,7 @@ from NIP-27, NIP-18 and NIP-30:
 - The NIP-27 example's own `p` tag, which is the pubkey its `nprofile`
   decodes to.
 
-<!-- source: nostr/examples/checks/references.coax check -->
+<!-- source: protocols/nostr/examples/checks/references.coax check -->
 ```jai
 // Byte ranges, tags and an id from a Python script written from NIP-19
 // (its own BIP-173 bech32 decoder), NIP-27, NIP-18, NIP-30 and the chapter's
@@ -751,7 +751,7 @@ same_tags :: (content: string, set: [] N27Emoji, want: string) -> bool {
 ```
 
 ```shell
-coax/bin/coax test nostr/examples/checks/references.coax --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/references.coax --run-steps 250000000
 ```
 
 On 2026-11-01, `coax test` ran 386 checks, including the loaded files'
@@ -800,11 +800,11 @@ files was not repeated; their records are in their own chapters.
 
 ## Sources
 
-- [NIP-27](../../nostr/nips/official/27.md)
-- [NIP-08](../../nostr/nips/official/08.md)
-- [NIP-30](../../nostr/nips/official/30.md)
-- [NIP-18](../../nostr/nips/official/18.md), for `q` tags.
-- [NIP-21](../../nostr/nips/official/21.md), for the `nevent` and `naddr` examples.
+- [NIP-27](../../protocols/nostr/nips/official/27.md)
+- [NIP-08](../../protocols/nostr/nips/official/08.md)
+- [NIP-30](../../protocols/nostr/nips/official/30.md)
+- [NIP-18](../../protocols/nostr/nips/official/18.md), for `q` tags.
+- [NIP-21](../../protocols/nostr/nips/official/21.md), for the `nevent` and `naddr` examples.
 - [BIP-173](https://github.com/bitcoin/bips/blob/master/bip-0173.mediawiki),
   for the Python check's decoder.
 - [BIP-340](https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki)

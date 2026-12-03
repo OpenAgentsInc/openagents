@@ -212,7 +212,7 @@ The host holds two definitions, two bindings and one grant:
 | grant `g-docs` | issuer the operator, principal the agent (key 3), binding `sha256:b5e1`, effects reads + network = 5, 60,000 ms, until T0 + 3600 |
 | policy | owner the operator (key 1), deny `op:shell.exec`, `host_enforced`, 120,000 ms |
 
-<!-- source: nostr/examples/capabilities-policy.coax world -->
+<!-- source: protocols/nostr/examples/capabilities-policy.coax world -->
 ```jai
 // The host's record: two definitions, one binding, one grant, one policy.
 host_definitions :: (d:[]CapDefinition) {
@@ -508,7 +508,7 @@ the second 1.0.0 is seen, release 1 reports the conflict instead.
 
 ## The example
 
-[nostr/examples/capabilities-policy.coax](../../nostr/examples/capabilities-policy.coax)
+[protocols/nostr/examples/capabilities-policy.coax](../../protocols/nostr/examples/capabilities-policy.coax)
 runs the three parts of the chapter at a fixed clock. The host dispatches
 the worked example's requests and more refusals, then consumes one
 approval. The client reads the six signed events, recomputes each id,
@@ -519,7 +519,7 @@ copies of the revocation.
 The events are read with this helper. `as_release` builds the record
 `install.coax` takes from the event and the manifest bytes:
 
-<!-- source: nostr/examples/capabilities-policy.coax open -->
+<!-- source: protocols/nostr/examples/capabilities-policy.coax open -->
 ```jai
 // Reads an event, recomputes its id, verifies its BIP-340 signature, and
 // unescapes its content (the body) into the arena.
@@ -543,7 +543,7 @@ as_release :: (o:Opened,manifest:string,a:[]Arena)->ExtRelease {
 }
 ```
 
-<!-- source: nostr/examples/capabilities-policy.coax main -->
+<!-- source: protocols/nostr/examples/capabilities-policy.coax main -->
 ```jai
 main :: () {
   print("CAP: one policy, three requests, now = T0 + 100\n");
@@ -644,11 +644,11 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run nostr/examples/capabilities-policy.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/capabilities-policy.coax --run-steps 250000000
 ```
 
 Its output, in debug and release builds alike
-([nostr/fixtures/capabilities-policy.out](../../nostr/fixtures/capabilities-policy.out)):
+([protocols/nostr/fixtures/capabilities-policy.out](../../protocols/nostr/fixtures/capabilities-policy.out)):
 
 ```text
 CAP: one policy, three requests, now = T0 + 100
@@ -716,7 +716,7 @@ first digit leaves the id intact and fails BIP-340 verification as
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/capabilities-policy.coax](../../nostr/examples/checks/capabilities-policy.coax),
+[protocols/nostr/examples/checks/capabilities-policy.coax](../../protocols/nostr/examples/checks/capabilities-policy.coax),
 which loads the example. They compare the code with values that share no
 code with it:
 
@@ -736,7 +736,7 @@ code with it:
 NIP-CAP, NIP-POL and NIP-EXT publish no event examples or vectors, so the
 Python events are the independent check for the wire.
 
-<!-- source: nostr/examples/checks/capabilities-policy.coax check -->
+<!-- source: protocols/nostr/examples/checks/capabilities-policy.coax check -->
 ```jai
 // From coax/tests/nostr/ext_release_vectors.py, which signs with
 // nip59_reference.py's integer secp256k1 and BIP-340 (no code shared with
@@ -827,7 +827,7 @@ PY_MANIFEST_2 :: "sha256:c10def463db501098f48b564d19c0453676ea981ba97724e41d0a39
 To run them:
 
 ```shell
-coax/bin/coax test nostr/examples/checks/capabilities-policy.coax --steps 2000000000 --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/capabilities-policy.coax --steps 2000000000 --run-steps 250000000
 ```
 
 `coax test` runs 259 checks, including the loaded files' own checks; all
@@ -889,9 +889,9 @@ and none is marked equivalent. The full mutation run
 
 ## Sources
 
-- [OpenAgents NIP-CAP](../../nostr/nips/openagents/NIP-CAP.md)
-- [OpenAgents NIP-POL](../../nostr/nips/openagents/NIP-POL.md)
-- [OpenAgents NIP-EXT](../../nostr/nips/openagents/NIP-EXT.md)
-- [OpenAgents NIP-REG](../../nostr/nips/openagents/NIP-REG.md)
-- [OpenAgents shared contracts](../../nostr/nips/openagents/contracts.md)
+- [OpenAgents NIP-CAP](../../protocols/nostr/nips/openagents/NIP-CAP.md)
+- [OpenAgents NIP-POL](../../protocols/nostr/nips/openagents/NIP-POL.md)
+- [OpenAgents NIP-EXT](../../protocols/nostr/nips/openagents/NIP-EXT.md)
+- [OpenAgents NIP-REG](../../protocols/nostr/nips/openagents/NIP-REG.md)
+- [OpenAgents shared contracts](../../protocols/nostr/nips/openagents/contracts.md)
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

@@ -302,17 +302,17 @@ hchacha20_checked :: (key:[]u8,nonce:[]u8,out:[]u8,overlap:bool)->ChaChaResult #
 
 ## The example
 
-The example is [bitcoin/examples/chacha20.coax](../../bitcoin/examples/chacha20.coax).
+The example is [protocols/bitcoin/examples/chacha20.coax](../../protocols/bitcoin/examples/chacha20.coax).
 It runs the section 2.1.1 quarter round, sets up and runs the section 2.3.2
 block, encrypts and decrypts the section 2.4.2 sentence, shows that a
 flipped ciphertext bit goes undetected, derives the HChaCha20 test subkey,
 and shows the counter and size refusals.
 
-<!-- source: bitcoin/examples/chacha20.coax example -->
+<!-- source: protocols/bitcoin/examples/chacha20.coax example -->
 ```jai
-#load "../../coax/lib/crypto/chacha20.coax";
-#load "../../coax/lib/crypto/hchacha20.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/crypto/chacha20.coax";
+#load "../../../coax/lib/crypto/hchacha20.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -433,7 +433,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run bitcoin/examples/chacha20.coax
+coax/bin/coax run protocols/bitcoin/examples/chacha20.coax
 ```
 
 The output matches the values worked out by hand: the quarter round
@@ -484,7 +484,7 @@ The refusals:
   (`CC_OUTPUT`).
 
 The book's checks run this program in debug and release builds and compare
-the output with [bitcoin/fixtures/chacha20.out](../../bitcoin/fixtures/chacha20.out).
+the output with [protocols/bitcoin/fixtures/chacha20.out](../../protocols/bitcoin/fixtures/chacha20.out).
 
 ## How the code is checked
 
@@ -500,7 +500,7 @@ length from 0 to 65, every short capacity and overlap, the counter endpoints
 ### Checks in the example
 
 The checks in
-[bitcoin/examples/checks/chacha20.coax](../../bitcoin/examples/checks/chacha20.coax)
+[protocols/bitcoin/examples/checks/chacha20.coax](../../protocols/bitcoin/examples/checks/chacha20.coax)
 load the example and compare it with bytes copied from the pinned RFC 8439
 text, [rfc8439.txt](../../coax/tests/vectors/upstream/rfc/rfc8439.txt):
 
@@ -515,7 +515,7 @@ text, [rfc8439.txt](../../coax/tests/vectors/upstream/rfc/rfc8439.txt):
   before `2^32`, against `ceil(n / 64) <= left`;
 - every key length 0 to 39 and nonce length 0 to 19.
 
-<!-- source: bitcoin/examples/checks/chacha20.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/chacha20.coax check -->
 ```jai
 // Byte strings copied from the pinned RFC 8439 text
 // (coax/tests/vectors/upstream/rfc/rfc8439.txt) by its hex dumps.
@@ -603,8 +603,8 @@ A23_CIPHER :: "62e6347f95ed87a45ffae7426f27a1df5fb69110044c0d73118effa95b01e5cf1
 To run them:
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/chacha20.coax
-coax/bin/coax mutate bitcoin/examples/checks/chacha20.coax
+coax/bin/coax test protocols/bitcoin/examples/checks/chacha20.coax
+coax/bin/coax mutate protocols/bitcoin/examples/checks/chacha20.coax
 ```
 
 `coax test` runs 31 checks, including the loaded files' own checks, in under a second. `coax mutate` without `--root-only` mutates the example and every loaded file, ChaCha20 and HChaCha20 included: on 2026-11-01 it killed 493 of 493 mutants. The checks file has no procedures of its own, so `--root-only` finds no mutation sites.

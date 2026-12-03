@@ -107,16 +107,16 @@ the same block spends 999 and creates 998, adding `999 - 998 = 1`. The total
 fee is two satoshis. At regtest height 1 the subsidy is 5,000,000,000
 satoshis, so the coinbase ceiling is 5,000,000,002.
 
-The [example](../../bitcoin/examples/validate-block.coax) runs this bounded coin model,
+The [example](../../protocols/bitcoin/examples/validate-block.coax) runs this bounded coin model,
 then prints six distinct refusals and checks real ECDSA and two-input
 Taproot spends. It uses the checked fixture builders in
 [validation_checks.coax](../../coax/tests/bitcoin/validation_checks.coax) and
 [validation_edges.coax](../../coax/tests/bitcoin/validation_edges.coax).
-The expected output is [validate-block.out](../../bitcoin/fixtures/validate-block.out).
+The expected output is [validate-block.out](../../protocols/bitcoin/fixtures/validate-block.out).
 
 ```shell
-coax/bin/coax run bitcoin/examples/validate-block.coax
-coax/bin/coax run bitcoin/examples/validate-block.coax --release
+coax/bin/coax run protocols/bitcoin/examples/validate-block.coax
+coax/bin/coax run protocols/bitcoin/examples/validate-block.coax --release
 ```
 
 For a broken case, the same parent cannot be spent twice. The second
@@ -180,7 +180,7 @@ For script failures the oracle reconstructs Core's full reason from the
 returned interpreter code and pinned `ScriptErrorString`, then compares it
 verbatim. It also checks the exact version value in `bad-version`.
 Accepted cases also agree with Python's independent exact coin-map update.
-The [recorded verdicts](../../bitcoin/fixtures/validation/core-regtest.json) include
+The [recorded verdicts](../../protocols/bitcoin/fixtures/validation/core-regtest.json) include
 each deterministic block's digest. Separate live testnet4 and signet nodes
 check block 1 and a changed body with its original header. On signet the
 changed body fails the challenge before the Merkle root; on testnet4 it
@@ -190,7 +190,7 @@ showing that the refusal did not poison that header.
 [validation-corpus.py](../../coax/tests/bitcoin/validation-corpus.py) records
 historical raw blocks and Core's spent coins, checks every serialized txid
 and the Merkle root independently, and pins the result. The
-[fixture directory](../../bitcoin/fixtures/validation/) contains mainnet heights
+[fixture directory](../../protocols/bitcoin/fixtures/validation/) contains mainnet heights
 91,842, 91,880, 170,060, 173,805, 227,931, 363,725, 388,381, 419,328, 481,824,
 692,261 and 709,632, plus testnet4 and signet block 1. These cover the buried
 activations, Taproot activation and the historical hash exceptions.

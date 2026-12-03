@@ -1,5 +1,5 @@
 // Codec for Coder's stream records (docs/protocol/coder-observability-v1.md,
-// coder-observability-v2.md, coder-reply-stream-v1.md, proto/coder/stream-v1.json):
+// coder-observability-v2.md, coder-reply-stream-v1.md, protocols/proto/coder/stream-v1.json):
 //   coder.observability.v1   model, usage (thread_total and turn), availability
 //   coder.observability.v2   attempt
 //   coder.reply-stream.v1    reply_delta, reply_end

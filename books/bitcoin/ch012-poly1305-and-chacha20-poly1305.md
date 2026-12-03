@@ -616,18 +616,18 @@ XChaCha draft's section A.3.1 key and nonce, and its tag is the draft's.
 ## The example
 
 The example is
-[bitcoin/examples/chacha20-poly1305.coax](../../bitcoin/examples/chacha20-poly1305.coax).
+[protocols/bitcoin/examples/chacha20-poly1305.coax](../../protocols/bitcoin/examples/chacha20-poly1305.coax).
 It clamps the section 2.5.2 key and prints `r` and its limbs, runs block 1
 and prints the accumulator, finishes the tag and shows the erased state,
 derives the section 2.6.2 Poly1305 key, seals and opens the section 2.8.2
 message, flips one bit of the tag, the ciphertext and the AAD, shows four
 refusals, and seals the XChaCha draft's message.
 
-<!-- source: bitcoin/examples/chacha20-poly1305.coax example -->
+<!-- source: protocols/bitcoin/examples/chacha20-poly1305.coax example -->
 ```jai
-#load "../../coax/lib/crypto/chacha20_poly1305.coax";
-#load "../../coax/lib/crypto/xchacha20_poly1305.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/crypto/chacha20_poly1305.coax";
+#load "../../../coax/lib/crypto/xchacha20_poly1305.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -769,7 +769,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run bitcoin/examples/chacha20-poly1305.coax
+coax/bin/coax run protocols/bitcoin/examples/chacha20-poly1305.coax
 ```
 
 The output matches the values worked out by hand: the clamped `r`, its
@@ -812,7 +812,7 @@ tag is the last 16 bytes of the draft's section A.3.1 ciphertext.
 
 The book's checks run this program in debug and release builds and compare
 the output with
-[bitcoin/fixtures/chacha20-poly1305.out](../../bitcoin/fixtures/chacha20-poly1305.out).
+[protocols/bitcoin/fixtures/chacha20-poly1305.out](../../protocols/bitcoin/fixtures/chacha20-poly1305.out).
 
 ## A broken case and its refusal
 
@@ -887,10 +887,10 @@ both builds and in Wasm, against Node v24.13.1 with OpenSSL 3.5.5.
   limit.
 
 The checks in
-[bitcoin/examples/checks/chacha20-poly1305.coax](../../bitcoin/examples/checks/chacha20-poly1305.coax)
+[protocols/bitcoin/examples/checks/chacha20-poly1305.coax](../../protocols/bitcoin/examples/checks/chacha20-poly1305.coax)
 load the example and compare it with bytes copied from the pinned RFC text:
 
-<!-- source: bitcoin/examples/checks/chacha20-poly1305.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/chacha20-poly1305.coax check -->
 ```jai
 // Byte strings copied from the pinned RFC 8439 text
 // (coax/tests/vectors/upstream/rfc/rfc8439.txt) by its hex dumps:
@@ -1007,8 +1007,8 @@ A5_MSG :: "496e7465726e65742d4472616674732061726520647261667420646f63756d656e747
 To run them:
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/chacha20-poly1305.coax
-coax/bin/coax mutate bitcoin/examples/checks/chacha20-poly1305.coax
+coax/bin/coax test protocols/bitcoin/examples/checks/chacha20-poly1305.coax
+coax/bin/coax mutate protocols/bitcoin/examples/checks/chacha20-poly1305.coax
 coax/bin/coax mutate coax/lib/crypto/poly1305.coax --root-only
 coax/bin/coax mutate coax/lib/crypto/chacha20_poly1305.coax --root-only
 coax/bin/coax mutate coax/lib/crypto/xchacha20_poly1305.coax --root-only
@@ -1027,7 +1027,7 @@ from chapter 3, not a result, so no check can see it.
 
 The existing users pass unchanged: `coax test` on
 `coax/lib/crypto/aead_workspace.coax`, `poly1305_workspace.coax`,
-`nostr/examples/checks/ncryptsec.coax`, `coax/tests/nostr/ncryptsec_vector.coax`
+`protocols/nostr/examples/checks/ncryptsec.coax`, `coax/tests/nostr/ncryptsec_vector.coax`
 and `psionic/lib/peer/link.coax`, and the native, sanitizer and Wasm runs of
 `coax/tests/nostr/poly1305.py`, `xchacha20_poly1305.py`,
 `poly1305_workspace.py`, `aead_workspace.py`, `aead_host.py` and

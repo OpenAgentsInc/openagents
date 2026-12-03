@@ -3,7 +3,7 @@
 #load "store-oracle.coax";
 xh_o_id :: (n:int,out:[]u8)->string #effects(all) {for i:0..<out.count {out[i]='0';}digits:="0123456789abcdef";out[out.count-1]=digits[n];return cast(string)out;}
 tool_main :: ()->int #export_c #effects(all) {
- o:[1]ExpOracle;fixture:[32768]u8;fn:=fs_read("proto/coder/environment-transcript-v1alpha1.json",fixture[..]);doc:[1]Jv;nodes:[2048]JvNode;if fn<1 || !jv_parse(doc[..],cast(string)fixture[0..<fn],nodes[..]) {return 2;}
+ o:[1]ExpOracle;fixture:[32768]u8;fn:=fs_read("protocols/proto/coder/environment-transcript-v1alpha1.json",fixture[..]);doc:[1]Jv;nodes:[2048]JvNode;if fn<1 || !jv_parse(doc[..],cast(string)fixture[0..<fn],nodes[..]) {return 2;}
  raw:[XH_META_MAX]u8;jo:[1]Jo;jo_start(jo[..],raw[..]);jv_write(doc[0],jv_path(doc[0],0,"capture.status"),jo[..]);status:[1]XtStatus;sa:[2048]u8;if !xt_status_read(jo_text(jo[..]),status[..],sa[..]) {return 2;}
  tmp:[FS_PATH_MAX]u8;temp:=fs_temp("oa-task-transcripts-",tmp[..]);rp:[FS_PATH_MAX]u8;root:=fs_join(temp,"captures",rp[..]);sp:[FS_PATH_MAX]u8;source:=fs_join(temp,"session.jsonl",sp[..]);
  session:[1]Session;pool:[600000]u8;s_init(session[..],pool[..]);body:[20000]u8;header:="{\"kind\":\"user\",\"text\":\"";before:=XH_CHUNK_MAX-1-header.count;for i:0..<before {body[i]='x';}body[before]=195;body[before+1]=169;s_user(session[..],cast(string)body[0..<before+2]);

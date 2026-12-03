@@ -40,8 +40,8 @@ vault object through a key slot and refuses every other way in.
 | `coax/lib/crypto/aes_gcm.coax` | The AES-256 forward cipher and AES-256-GCM, new in this chapter; `aes.coax` stays decrypt-only |
 | `coax/tests/nostr/att_fixtures.coax`, `coax/tests/nostr/vault_fixtures.coax` | Hand-made records and helpers for the two units' checks |
 | `coax/tests/nostr/att_vault_reference.py` | The independent Python writer of every record the example reads (tooling only) |
-| `nostr/examples/attested-vault.coax` | The example |
-| `nostr/examples/checks/attested-vault.coax` | Its checks against the Python reference |
+| `protocols/nostr/examples/attested-vault.coax` | The example |
+| `protocols/nostr/examples/checks/attested-vault.coax` | Its checks against the Python reference |
 
 The caller verifies each event first (`nostr_event_verify_vartime` from
 [chapter 21](ch021-events-ids-and-signatures.md)) and passes its signer, tags
@@ -391,7 +391,7 @@ SHA-256(`openagents.vault.v1/key-id` 0 `K_user_wrap`).
 
 ## The example
 
-[nostr/examples/attested-vault.coax](../../nostr/examples/attested-vault.coax) reads eight events and one vault
+[protocols/nostr/examples/attested-vault.coax](../../protocols/nostr/examples/attested-vault.coax) reads eight events and one vault
 object written by `coax/tests/nostr/att_vault_reference.py`. Keys are the
 scalars 1 (publisher), 2 (the vault's owner), 3 (the endpoint key) and 4
 (the operator), test keys only; the token is a test token not signed by
@@ -400,7 +400,7 @@ event, reads it, checks the endpoint at T0, refuses seven endpoints that do
 not match, opens the object with the nostr slot, and refuses six other ways
 in.
 
-<!-- source: nostr/examples/attested-vault.coax example -->
+<!-- source: protocols/nostr/examples/attested-vault.coax example -->
 ```jai
 T0 :: 1792000000;   // the reader's clock
 PUBLISHER :: "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";   // scalar 1
@@ -444,7 +444,7 @@ altered :: (text:string,i:int,c:u8,out:[]u8)->string {for k:0..<text.count {out[
 find :: (text:string,what:string)->int {for i:0..<text.count-what.count+1 {if text[i..<i+what.count]==what {return i;}}return -1;}
 ```
 
-<!-- source: nostr/examples/attested-vault.coax main -->
+<!-- source: protocols/nostr/examples/attested-vault.coax main -->
 ```jai
 main :: () {
   print("the release (key 1, kind 3202)\n");
@@ -531,7 +531,7 @@ main :: () {
 ```
 
 Its output, the same in debug and release
-(`nostr/fixtures/attested-vault.out`):
+(`protocols/nostr/fixtures/attested-vault.out`):
 
 ```text
 the release (key 1, kind 3202)
@@ -595,10 +595,10 @@ its own JCS form (`canonical`).
 
 ### Checks in the example
 
-`nostr/examples/checks/attested-vault.coax` compares the Coax results with
+`protocols/nostr/examples/checks/attested-vault.coax` compares the Coax results with
 the Python reference, which shares no code with Coax:
 
-<!-- source: nostr/examples/checks/attested-vault.coax check -->
+<!-- source: protocols/nostr/examples/checks/attested-vault.coax check -->
 ```jai
 // From coax/tests/nostr/att_vault_reference.py, written from NIP-ATT,
 // NIP-VAULT, FIPS-197, SP 800-38D, RFC 5869, NIP-01, NIP-44 and BIP-340
@@ -742,8 +742,8 @@ example in debug and release, with the same output; the checks file
 
 ## Sources
 
-- [OpenAgents NIP-ATT](../../nostr/nips/openagents/NIP-ATT.md)
-- [OpenAgents NIP-VAULT](../../nostr/nips/openagents/NIP-VAULT.md)
+- [OpenAgents NIP-ATT](../../protocols/nostr/nips/openagents/NIP-ATT.md)
+- [OpenAgents NIP-VAULT](../../protocols/nostr/nips/openagents/NIP-VAULT.md)
 - FIPS-197 (AES) and NIST SP 800-38D (GCM), with the GCM specification's
   test cases.
 - RFC 5869 (HKDF) and RFC 8785 (JCS).

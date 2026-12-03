@@ -3,10 +3,10 @@
 // Spec: docs/desktop/metaverse-viewer-and-gamebuilder-pane-spec.md (§4.1, §8.6).
 // Issues: #14037 (master), #14038 (Phase 0A).
 //
-// Wire shapes owned by this file (registered in proto/registry.json):
-//   - openagents.desktop.metaverse-route.v1       (proto/coder/desktop-metaverse-route-v1.json)
-//   - openagents.desktop.metaverse-selection.v1   (proto/coder/desktop-metaverse-selection-v1.json)
-//   - openagents.desktop.metaverse-tab-state.v1   (proto/coder/desktop-metaverse-tab-state-v1.json)
+// Wire shapes owned by this file (registered in protocols/proto/registry.json):
+//   - openagents.desktop.metaverse-route.v1       (protocols/proto/coder/desktop-metaverse-route-v1.json)
+//   - openagents.desktop.metaverse-selection.v1   (protocols/proto/coder/desktop-metaverse-selection-v1.json)
+//   - openagents.desktop.metaverse-tab-state.v1   (protocols/proto/coder/desktop-metaverse-tab-state-v1.json)
 //
 //   coax/bin/coax test coax-libs/agent/desktop/metaverse-route.coax --library
 #authority;

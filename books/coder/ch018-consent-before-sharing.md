@@ -2,7 +2,7 @@
 
 > **Status: partly implemented.** OpenAgents enforces a hash-chained consent
 > ledger (`coax-libs/agent/engine/consent-gate.coax`, `coder/tui/gate.coax`,
-> Protocol C12 fixture `proto/coder/consent-memory-ledgers-v1.json`) gating
+> Protocol C12 fixture `protocols/proto/coder/consent-memory-ledgers-v1.json`) gating
 > outbound routing and session content sent to System One, paired with
 > `#authority` bypass-immune spending and signing checks in
 > `coax-libs/agent/core/members.coax`. Exposing grant/revocation controls directly in
@@ -22,7 +22,7 @@ OpenAgents implements consent enforcement across two production layers:
    - Stores `~/.openagents/coder/consent/events.jsonl` via one canonical JSONL
      codec (`gt_line` / `gt_unline`, checked by
      [`coax-libs/agent/engine/ledger-profile.coax`](../../coax-libs/agent/engine/ledger-profile.coax)
-     against [`proto/coder/consent-memory-ledgers-v1.json`](../../proto/coder/consent-memory-ledgers-v1.json)).
+     against [`protocols/proto/coder/consent-memory-ledgers-v1.json`](../../protocols/proto/coder/consent-memory-ledgers-v1.json)).
    - Before `cg_route` sends a task to remote System One (`GT_SYSTEM_ONE`),
      `cg_session_to_so` replays the ledger (`cs_replay`), checks active grants
      covering the payload's sensitivity classes (`session`, `user`, `project`,
@@ -147,7 +147,7 @@ To verify the on-disk JSONL codec (`gt_line` / `gt_unline`) against real
 recorded CLI ledgers and refused malformed lines:
 
 ```shell
-coax/web/tool.sh coax-libs/agent/engine/ledger-profile.coax proto/coder/consent-memory-ledgers-v1.json
+coax/web/tool.sh coax-libs/agent/engine/ledger-profile.coax protocols/proto/coder/consent-memory-ledgers-v1.json
 ```
 
 ## What remains

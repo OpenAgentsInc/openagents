@@ -230,7 +230,7 @@ nothing about who holds the key.
 
 ## The example
 
-The example is [nostr/examples/kinds-tags.coax](../../nostr/examples/kinds-tags.coax).
+The example is [protocols/nostr/examples/kinds-tags.coax](../../protocols/nostr/examples/kinds-tags.coax).
 It classifies the six worked kinds and fourteen boundaries, builds the two
 addresses, and reads the tags of a kind 1 reply that carries NIP-01's three
 example tags. It then reads the Coax project's task order (kind 30623),
@@ -245,10 +245,10 @@ are read the same way from a verified event. The captured event goes
 through `nostr_event_read`, which recomputes its ID; its signature isn't
 checked here (chapter 21 verifies captured events).
 
-<!-- source: nostr/examples/kinds-tags.coax example -->
+<!-- source: protocols/nostr/examples/kinds-tags.coax example -->
 ```jai
-#load "../../coax/lib/nostr/tags.coax";
-#load "../../coax/lib/nostr/metadata.coax";
+#load "../../../coax/lib/nostr/tags.coax";
+#load "../../../coax/lib/nostr/metadata.coax";
 #import "Basic";
 
 CLASS :: [4] string.["regular", "replaceable", "ephemeral", "addressable"];
@@ -440,7 +440,7 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run nostr/examples/kinds-tags.coax
+coax/bin/coax run protocols/nostr/examples/kinds-tags.coax
 ```
 
 The program prints:
@@ -558,14 +558,14 @@ What the output shows:
   instead of an object refuse.
 
 The book's checks run this program in debug and release builds and compare
-the output with [nostr/fixtures/kinds-tags.out](../../nostr/fixtures/kinds-tags.out).
+the output with [protocols/nostr/fixtures/kinds-tags.out](../../protocols/nostr/fixtures/kinds-tags.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/kinds-tags.coax](../../nostr/examples/checks/kinds-tags.coax),
+[protocols/nostr/examples/checks/kinds-tags.coax](../../protocols/nostr/examples/checks/kinds-tags.coax),
 which loads the example. They compare the code with values from outside it:
 
 - the class of every kind from 0 to 65535, counted, against counts from a
@@ -579,7 +579,7 @@ which loads the example. They compare the code with values from outside it:
 - the two hand replacements and the address rules;
 - one malformed tag for each refusal status.
 
-<!-- source: nostr/examples/checks/kinds-tags.coax check -->
+<!-- source: protocols/nostr/examples/checks/kinds-tags.coax check -->
 ```jai
 // Class counts over every kind 0..65535, from a Python script written from
 // NIP-01's four kind-range sentences (it shares no code with Coax):
@@ -661,8 +661,8 @@ nip01_regular :: (n: int) -> bool { return (1000 <= n && n < 10000) || (4 <= n &
 To run them:
 
 ```shell
-coax/bin/coax test nostr/examples/checks/kinds-tags.coax
-coax/bin/coax mutate nostr/examples/checks/kinds-tags.coax --root-only
+coax/bin/coax test protocols/nostr/examples/checks/kinds-tags.coax
+coax/bin/coax mutate protocols/nostr/examples/checks/kinds-tags.coax --root-only
 ```
 
 On 2026-11-01, `coax test` ran 209 checks, including the loaded files' own
@@ -711,10 +711,10 @@ moving the project pages onto them.
 
 ## Sources
 
-- [NIP-01](../../nostr/nips/official/01.md), the kinds, the ranges, the replacement
+- [NIP-01](../../protocols/nostr/nips/official/01.md), the kinds, the ranges, the replacement
   rule and the standard tags.
-- [NIP-10](../../nostr/nips/official/10.md), the `e` tag's markers.
-- [NIP-16](../../nostr/nips/official/16.md) and [NIP-33](../../nostr/nips/official/33.md),
+- [NIP-10](../../protocols/nostr/nips/official/10.md), the `e` tag's markers.
+- [NIP-16](../../protocols/nostr/nips/official/16.md) and [NIP-33](../../protocols/nostr/nips/official/33.md),
   where the ranges were first defined.
-- [NIP-24](../../nostr/nips/official/24.md), the extra kind 0 fields.
+- [NIP-24](../../protocols/nostr/nips/official/24.md), the extra kind 0 fields.
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

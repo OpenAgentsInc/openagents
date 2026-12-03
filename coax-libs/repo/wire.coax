@@ -1,5 +1,5 @@
 // Indexed repos on the wire (docs/repos/2026-11-11-indexed-repos.md, GitHub #13326):
-// the one codec of openagents.repo.v1alpha1 (proto/openagents/repo/v1alpha1/repo.proto),
+// the one codec of openagents.repo.v1alpha1 (protocols/proto/openagents/repo/v1alpha1/repo.proto),
 // the bodies of the repo service's POST /api/repo/call and /api/repo/fetch. A
 // RepoRequest is one read (repo.coax's RpRequest and the repository's slug); a
 // RepoAnswer is what it found (RpAnswer and its text). Both go through the JSON
@@ -8,9 +8,9 @@
 //
 // The service (coax/web/repo/serve.coax) reads requests and writes answers; the
 // chat engine (coax/web/agent/chat.coax) writes requests and reads answers.
-// Goldens: proto/coder/repo-v1alpha1.json, held here by wire-goldens.coax:
+// Goldens: protocols/proto/coder/repo-v1alpha1.json, held here by wire-goldens.coax:
 //   coax/web/tool.sh coax-libs/repo/wire-goldens.coax
-#import_proto "../../proto/descriptors/repo.pb" as RW;
+#import_proto "../../protocols/proto/descriptors/repo.pb" as RW;
 #load "../../coax/lib/proto/json.coax";
 #load "repo.coax";
 

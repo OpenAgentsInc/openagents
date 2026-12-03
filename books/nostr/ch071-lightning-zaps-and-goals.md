@@ -591,7 +591,7 @@ n75_tally :: (goal:NostrEvent,set:[]NostrEvent,server:[32]u8,lnurl:string,now:in
 
 ## The example
 
-The example is [nostr/examples/lightning-zaps.coax](../../nostr/examples/lightning-zaps.coax).
+The example is [protocols/nostr/examples/lightning-zaps.coax](../../protocols/nostr/examples/lightning-zaps.coax).
 It turns Bob's lightning address into his LNURL-pay URL and `lnurl`, reads
 his server's LNURL-pay response, and signs Bob's goal and the zap requests
 of Alice, Carol and Erin with the published test keys. It plays Bob's
@@ -602,10 +602,10 @@ for 20000 msat for a 21000 msat request, a description edited after the
 invoice was made, and a preimage of another payment. Last, it checks
 NIP-57's own example receipt.
 
-<!-- source: nostr/examples/lightning-zaps.coax example -->
+<!-- source: protocols/nostr/examples/lightning-zaps.coax example -->
 ```jai
-#load "../../coax/lib/nostr/nip75.coax";
-#load "../../coax/lib/nostr/event_sign.coax";
+#load "../../../coax/lib/nostr/nip75.coax";
+#load "../../../coax/lib/nostr/event_sign.coax";
 #import "Basic";
 
 // BIP-340 test vectors 0 to 3's public keys, then the public keys of the
@@ -809,7 +809,7 @@ NIP57_PREIMAGE :: "5d006d2cf1e73c7148e7519a4c68adc81642ce0e25a432b2434c99f97344c
 ```
 
 The output, which the book's checks compare in debug and release
-([fixture](../../nostr/fixtures/lightning-zaps.out)):
+([fixture](../../protocols/nostr/fixtures/lightning-zaps.out)):
 
 ```text
 Bob's lightning address
@@ -871,7 +871,7 @@ does hash to the invoice's payment hash, still hold.
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/lightning-zaps.coax](../../nostr/examples/checks/lightning-zaps.coax),
+[protocols/nostr/examples/checks/lightning-zaps.coax](../../protocols/nostr/examples/checks/lightning-zaps.coax),
 which loads the example, so running the example doesn't run them. They
 compare the code with values that share no code with it:
 
@@ -887,7 +887,7 @@ compare the code with values that share no code with it:
 - Done means: a receipt whose description hash does not match refuses
   (`N57_HASH`), and the goal's progress sums only the valid receipt.
 
-<!-- source: nostr/examples/checks/lightning-zaps.coax check -->
+<!-- source: protocols/nostr/examples/checks/lightning-zaps.coax check -->
 ```jai
 // Values from a Python script written from BIP-340, NIP-01, bech32 and
 // BOLT #11 with hashlib only, sharing no code with Coax: Bob's goal id,
@@ -993,7 +993,7 @@ inclusive, order independence, duplicates, and the 64-receipt bound.
 ```shell
 coax/bin/coax test coax/lib/nostr/nip57.coax --library
 coax/bin/coax test coax/lib/nostr/nip75.coax --library
-coax/bin/coax test nostr/examples/checks/lightning-zaps.coax
+coax/bin/coax test protocols/nostr/examples/checks/lightning-zaps.coax
 coax/bin/coax mutate coax/lib/nostr/nip57.coax --root-only --shard I/48 > I.rec
 coax/bin/coax mutate coax/lib/nostr/nip57.coax --root-only --merge 1.rec ... --merge 48.rec
 coax/bin/coax mutate coax/lib/nostr/nip75.coax --root-only --shard I/8 > I.rec
@@ -1052,8 +1052,8 @@ that a field header fits before the signature, removed because
 
 ## Sources
 
-- [NIP-57](../../nostr/nips/official/57.md)
-- [NIP-75](../../nostr/nips/official/75.md)
+- [NIP-57](../../protocols/nostr/nips/official/57.md)
+- [NIP-75](../../protocols/nostr/nips/official/75.md)
 - BOLT #11, the invoice format and its test vectors:
   <https://github.com/lightning/bolts/blob/master/11-payment-encoding.md>.
 - LUD-06 and LUD-16, LNURL-pay and lightning addresses:

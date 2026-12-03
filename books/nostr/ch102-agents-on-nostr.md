@@ -229,13 +229,13 @@ Each layer refuses at its own point, and a refusal changes no state:
 ## The example
 
 The example is
-[nostr/examples/agents-on-nostr.coax](../../nostr/examples/agents-on-nostr.coax). It
+[protocols/nostr/examples/agents-on-nostr.coax](../../protocols/nostr/examples/agents-on-nostr.coax). It
 runs the path above in ten sections and then the refusals. No socket or
 relay runs: the relay's side is `naa_auth` on a connection held in memory,
 and events go from one party to the other as strings. The constants and
 helpers come first:
 
-<!-- source: nostr/examples/agents-on-nostr.coax example -->
+<!-- source: protocols/nostr/examples/agents-on-nostr.coax example -->
 ```jai
 // Chapter 102: one OpenAgents agent on the Nostr stack, end to end, offline.
 // The owner (key 1) attests the agent (key 2); the agent logs in to a relay
@@ -245,13 +245,13 @@ helpers come first:
 // reviews the delivery; key 7 is attested by nobody. Published test keys,
 // zero BIP-340 aux and fixed NIP-44 nonces, so every byte is the same on
 // every run: TEST ONLY. Never sign with a real key in an example.
-#load "../../coax/lib/nostr/nipaa.coax";
-#load "../../coax/lib/nostr/event_sign.coax";
-#load "../../coax/lib/nostr/nip44-key.coax";
-#load "../../coax/lib/nostr/cj/result.coax";
-#load "../../coax/lib/nostr/mkt/order.coax";
-#load "../../coax/lib/nostr/coord/claim.coax";
-#load "../../coax/lib/nostr/run/journal.coax";
+#load "../../../coax/lib/nostr/nipaa.coax";
+#load "../../../coax/lib/nostr/event_sign.coax";
+#load "../../../coax/lib/nostr/nip44-key.coax";
+#load "../../../coax/lib/nostr/cj/result.coax";
+#load "../../../coax/lib/nostr/mkt/order.coax";
+#load "../../../coax/lib/nostr/coord/claim.coax";
+#load "../../../coax/lib/nostr/run/journal.coax";
 #import "Basic";
 
 T0 :: 1790000000;
@@ -360,7 +360,7 @@ RN_WORDS :: [12] string.["ok","incomplete: a gap","conflict: a fork","broken cha
 The relay's side of the login. A fresh NIP-42 state issues the challenge,
 the key signs its AUTH event, and `naa_auth` decides:
 
-<!-- source: nostr/examples/agents-on-nostr.coax login -->
+<!-- source: protocols/nostr/examples/agents-on-nostr.coax login -->
 ```jai
 // The agent (or any key) answers the relay's challenge on a fresh
 // connection; the relay runs NIP-AA under its own clock, now.
@@ -381,7 +381,7 @@ The tags and the bodies the agent and the buyer exchange. The bodies are
 short forms of NIP-CJ's execute, accepted and result payloads. No Coax
 parser for those payloads exists yet, so nothing here checks their schema.
 
-<!-- source: nostr/examples/agents-on-nostr.coax bodies -->
+<!-- source: protocols/nostr/examples/agents-on-nostr.coax bodies -->
 ```jai
 // The job's tags: one p naming the worker, and NIP-40's expiration
 // mirroring the body's deadline.
@@ -414,7 +414,7 @@ result_of :: (resolved: string, out: [] u8) -> string {
 
 One run record, hashed and chained:
 
-<!-- source: nostr/examples/agents-on-nostr.coax journal -->
+<!-- source: protocols/nostr/examples/agents-on-nostr.coax journal -->
 ```jai
 // One RUN record, chained onto the one before it: the agent is the only
 // controller, generation 0.
@@ -430,7 +430,7 @@ record :: (rs: [] RunRecord, store: [] u8, seq: int, type: int, step: string, ti
 
 And the path itself:
 
-<!-- source: nostr/examples/agents-on-nostr.coax main -->
+<!-- source: protocols/nostr/examples/agents-on-nostr.coax main -->
 ```jai
 main :: () {
   print("== 1. Keys\n");
@@ -554,7 +554,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run nostr/examples/agents-on-nostr.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/agents-on-nostr.coax --run-steps 250000000
 ```
 
 The output shows the values worked out by hand: the 103-byte preimage and
@@ -635,14 +635,14 @@ paid on that copy: 0 msat
 
 The book's checks run this program in debug and release builds and compare
 the output with
-[nostr/fixtures/agents-on-nostr.out](../../nostr/fixtures/agents-on-nostr.out).
+[protocols/nostr/fixtures/agents-on-nostr.out](../../protocols/nostr/fixtures/agents-on-nostr.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/agents-on-nostr.coax](../../nostr/examples/checks/agents-on-nostr.coax),
+[protocols/nostr/examples/checks/agents-on-nostr.coax](../../protocols/nostr/examples/checks/agents-on-nostr.coax),
 which loads the example, so running the example doesn't run them. The
 values they compare with come from
 [coax/tests/nostr/agents_on_nostr_vectors.py](../../coax/tests/nostr/agents_on_nostr_vectors.py),
@@ -669,7 +669,7 @@ BIP-340, NIP-44 v2 and NIP-01 written from the specifications in
   paid.
 
 ```shell
-coax/bin/coax test nostr/examples/checks/agents-on-nostr.coax --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/agents-on-nostr.coax --run-steps 250000000
 python3 coax/tests/nostr/agents_on_nostr_vectors.py | diff - coax/tests/nostr/agents_on_nostr_vectors.coax
 ```
 
@@ -739,13 +739,13 @@ equivalent:
 
 ## Sources
 
-- [OpenAgents NIP-AGENT](../../nostr/nips/openagents/NIP-AGENT.md)
-- [OpenAgents NIP-CJ](../../nostr/nips/openagents/NIP-CJ.md)
-- [OpenAgents NIP-MKT](../../nostr/nips/openagents/NIP-MKT.md) and
-  [NIP-LAB](../../nostr/nips/openagents/NIP-LAB.md)
-- [OpenAgents NIP-COORD](../../nostr/nips/openagents/NIP-COORD.md)
-- [OpenAgents NIP-RUN](../../nostr/nips/openagents/NIP-RUN.md)
-- [NIP-OA](../../nostr/nips/block/NIP-OA.md) and [NIP-AA](../../nostr/nips/block/NIP-AA.md)
-- [NIP-42](../../nostr/nips/official/42.md), [NIP-44](../../nostr/nips/official/44.md),
-  [NIP-98](../../nostr/nips/official/98.md)
+- [OpenAgents NIP-AGENT](../../protocols/nostr/nips/openagents/NIP-AGENT.md)
+- [OpenAgents NIP-CJ](../../protocols/nostr/nips/openagents/NIP-CJ.md)
+- [OpenAgents NIP-MKT](../../protocols/nostr/nips/openagents/NIP-MKT.md) and
+  [NIP-LAB](../../protocols/nostr/nips/openagents/NIP-LAB.md)
+- [OpenAgents NIP-COORD](../../protocols/nostr/nips/openagents/NIP-COORD.md)
+- [OpenAgents NIP-RUN](../../protocols/nostr/nips/openagents/NIP-RUN.md)
+- [NIP-OA](../../protocols/nostr/nips/block/NIP-OA.md) and [NIP-AA](../../protocols/nostr/nips/block/NIP-AA.md)
+- [NIP-42](../../protocols/nostr/nips/official/42.md), [NIP-44](../../protocols/nostr/nips/official/44.md),
+  [NIP-98](../../protocols/nostr/nips/official/98.md)
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

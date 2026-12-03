@@ -44,7 +44,7 @@ is described, not built.
   [json.coax](../../coax/lib/nostr/json.coax). `nipmv.coax` reads
   coordinates with [json-f64.coax](../../coax/lib/nostr/json-f64.coax) and
   hashes with [sha256.coax](../../coax/lib/crypto/sha256.coax).
-- The example, [nostr/examples/worlds-and-xp.coax](../../nostr/examples/worlds-and-xp.coax),
+- The example, [protocols/nostr/examples/worlds-and-xp.coax](../../protocols/nostr/examples/worlds-and-xp.coax),
   its checks, and the vectors
   [coax/tests/nostr/xp_mv_vectors.py](../../coax/tests/nostr/xp_mv_vectors.py)
   writes.
@@ -407,20 +407,20 @@ runner key 4) is accepted at 1790500000, inside the season, with key
 
 ## The example
 
-[nostr/examples/worlds-and-xp.coax](../../nostr/examples/worlds-and-xp.coax) runs
+[protocols/nostr/examples/worlds-and-xp.coax](../../protocols/nostr/examples/worlds-and-xp.coax) runs
 the worked example on the events
 [coax/tests/nostr/xp_mv_vectors.py](../../coax/tests/nostr/xp_mv_vectors.py)
 wrote.
 
-<!-- source: nostr/examples/worlds-and-xp.coax example -->
+<!-- source: protocols/nostr/examples/worlds-and-xp.coax example -->
 ```jai
 // Chapter 85: a world, four pose frames from one visitor admitted and
 // ordered under a fixed clock, the visitor's last entity state, and then a
 // quest's awards, one revoked, folded into a ledger. Keys are the x-only
 // public keys of the scalars 1, 2, 4 and 7: TEST ONLY. Every event text and
 // id comes from coax/tests/nostr/xp_mv_vectors.py.
-#load "../../coax/lib/nostr/nipmv.coax";
-#load "../../coax/lib/nostr/xp_ledger.coax";
+#load "../../../coax/lib/nostr/nipmv.coax";
+#load "../../../coax/lib/nostr/xp_ledger.coax";
 #import "Basic";
 
 MV_WORDS :: [24]string.["admitted","another kind","tags","address","not this world","malformed","version",
@@ -453,7 +453,7 @@ ledger :: (what:string,awards:[]XpAward,revs:[]XpRevocation) {
 }
 ```
 
-<!-- source: nostr/examples/worlds-and-xp.coax main -->
+<!-- source: protocols/nostr/examples/worlds-and-xp.coax main -->
 ```jai
 main :: () {
   addr:[256]u8;
@@ -494,11 +494,11 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run nostr/examples/worlds-and-xp.coax
+coax/bin/coax run protocols/nostr/examples/worlds-and-xp.coax
 ```
 
 Its output, in debug and release builds alike
-([nostr/fixtures/worlds-and-xp.out](../../nostr/fixtures/worlds-and-xp.out)):
+([protocols/nostr/fixtures/worlds-and-xp.out](../../protocols/nostr/fixtures/worlds-and-xp.out)):
 
 ```text
 world 33300:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:plaza
@@ -542,7 +542,7 @@ a key that isn't the award's referee refused.
 
 ### Checks in the example
 
-<!-- source: nostr/examples/checks/worlds-and-xp.coax check -->
+<!-- source: protocols/nostr/examples/checks/worlds-and-xp.coax check -->
 ```jai
 // The event ids, from coax/tests/nostr/xp_mv_vectors.py: Python's json
 // (compact separators) and hashlib.sha256 over NIP-01's
@@ -599,7 +599,7 @@ a key that isn't the award's referee refused.
 To run them:
 
 ```shell
-coax/bin/coax test nostr/examples/checks/worlds-and-xp.coax
+coax/bin/coax test protocols/nostr/examples/checks/worlds-and-xp.coax
 ```
 
 `coax test` runs 234 checks, including the loaded files' own checks; all
@@ -679,7 +679,7 @@ moved to the standard library's `Kept(8)` (#12696), `xp_ledger.coax` passed
 
 ## Sources
 
-- [OpenAgents NIP-LIVE](../../nostr/nips/openagents/NIP-LIVE.md)
-- [OpenAgents NIP-MV](../../nostr/nips/openagents/NIP-MV.md)
-- [OpenAgents NIP-XP](../../nostr/nips/openagents/NIP-XP.md)
+- [OpenAgents NIP-LIVE](../../protocols/nostr/nips/openagents/NIP-LIVE.md)
+- [OpenAgents NIP-MV](../../protocols/nostr/nips/openagents/NIP-MV.md)
+- [OpenAgents NIP-XP](../../protocols/nostr/nips/openagents/NIP-XP.md)
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

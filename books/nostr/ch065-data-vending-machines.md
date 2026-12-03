@@ -768,7 +768,7 @@ using its content.
 ## The example
 
 The example is
-[nostr/examples/data-vending.coax](../../nostr/examples/data-vending.coax). It signs
+[protocols/nostr/examples/data-vending.coax](../../protocols/nostr/examples/data-vending.coax). It signs
 five events with the secret keys 1 and 2 as Alice and Bob: the request R,
 the feedback F and the result S of the worked example, a second request R2
 at T0 + 1 with the same tags, and a result X for R that embeds R2. It
@@ -777,11 +777,11 @@ NIP-44 and opens it as Bob and as Carol (secret key 3), and then shows each
 refusal, using unsigned events by Carol where no signer here would write
 one.
 
-<!-- source: nostr/examples/data-vending.coax example -->
+<!-- source: protocols/nostr/examples/data-vending.coax example -->
 ```jai
-#load "../../coax/lib/nostr/nip90.coax";
-#load "../../coax/lib/nostr/nip44-key.coax";
-#load "../../coax/lib/nostr/event_sign.coax";
+#load "../../../coax/lib/nostr/nip90.coax";
+#load "../../../coax/lib/nostr/nip44-key.coax";
+#load "../../../coax/lib/nostr/event_sign.coax";
 #import "Basic";
 
 E90 :: [25] string.["ok", "event", "kind", "bad input", "bad param", "bad bid", "bad tag", "bad encrypted request",
@@ -974,10 +974,10 @@ main :: () {
 Run it with:
 
 ```shell
-coax/bin/coax run nostr/examples/data-vending.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/data-vending.coax --run-steps 250000000
 ```
 
-It prints this transcript, which `nostr/fixtures/data-vending.out` holds
+It prints this transcript, which `protocols/nostr/fixtures/data-vending.out` holds
 and the book's checks compare in debug and release. It exits with status
 0.
 
@@ -1051,7 +1051,7 @@ conversation key opens the sealed request. Section 6 shows the refusals:
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/data-vending.coax](../../nostr/examples/checks/data-vending.coax),
+[protocols/nostr/examples/checks/data-vending.coax](../../protocols/nostr/examples/checks/data-vending.coax),
 which loads the example, so running the example doesn't run them. They
 compare the code with values that share no code with it, from a Python
 script written from NIP-01, NIP-90 and BIP-340:
@@ -1068,7 +1068,7 @@ script written from NIP-01, NIP-90 and BIP-340:
   every status of its feedback table, and its encrypted request's `p` and
   `encrypted` tags.
 
-<!-- source: nostr/examples/checks/data-vending.coax check -->
+<!-- source: protocols/nostr/examples/checks/data-vending.coax check -->
 ```jai
 // From a Python script written from NIP-01, NIP-90 and BIP-340 (it shares
 // no code with Coax): the public keys of secret keys 1 and 2 by integer
@@ -1159,7 +1159,7 @@ world :: (w: [] World) {
 ```
 
 ```shell
-coax/bin/coax test nostr/examples/checks/data-vending.coax --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/data-vending.coax --run-steps 250000000
 ```
 
 `coax test` runs 491 checks, including the loaded files' own checks; all
@@ -1218,9 +1218,9 @@ describes the code it names. This chapter's checks stand on their own.
 
 ## Sources
 
-- [NIP-90](../../nostr/nips/official/90.md)
-- [NIP-89](../../nostr/nips/official/89.md)
-- [NIP-04](../../nostr/nips/official/04.md)
-- [NIP-44](../../nostr/nips/official/44.md)
+- [NIP-90](../../protocols/nostr/nips/official/90.md)
+- [NIP-89](../../protocols/nostr/nips/official/89.md)
+- [NIP-04](../../protocols/nostr/nips/official/04.md)
+- [NIP-44](../../protocols/nostr/nips/official/44.md)
 - [BOLT 11](https://github.com/lightning/bolts/blob/master/11-payment-encoding.md)
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

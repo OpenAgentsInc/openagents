@@ -100,7 +100,7 @@ profile remains proof-of-work-only, without script/full consensus validation.
 
 ## Publish bytes before publishing their positions
 
-The [Coax file adapter](../../bitcoin/examples/live/tx-index.coax) follows this order:
+The [Coax file adapter](../../protocols/bitcoin/examples/live/tx-index.coax) follows this order:
 
 1. Admit candidate headers and prepare the whole branch and index batch.
 2. Append any new chapter-61 block records and sync them.
@@ -141,12 +141,12 @@ the light connector admitted the immutable block body. Revalidating a
 modified block body is a separate operation, not part of each point lookup.
 
 ```shell
-coax/web/tool.sh bitcoin/examples/live/tx-index.coax init regtest ./index.kv
-coax/web/tool.sh bitcoin/examples/live/tx-index.coax apply regtest ./index.kv ./blk00000.dat ./headers.bin 2000000000 ./block1.bin ./block2.bin
-coax/web/tool.sh bitcoin/examples/live/tx-index.coax get regtest ./index.kv ./blk00000.dat TXID_HEX
-coax/web/tool.sh bitcoin/examples/live/tx-index.coax get regtest ./index.kv ./blk00000.dat TXID_HEX --active
-coax/web/tool.sh bitcoin/examples/live/tx-index.coax disconnect regtest ./index.kv
-coax/web/tool.sh bitcoin/examples/live/tx-index.coax recover regtest ./index.kv ./blk00000.dat
+coax/web/tool.sh protocols/bitcoin/examples/live/tx-index.coax init regtest ./index.kv
+coax/web/tool.sh protocols/bitcoin/examples/live/tx-index.coax apply regtest ./index.kv ./blk00000.dat ./headers.bin 2000000000 ./block1.bin ./block2.bin
+coax/web/tool.sh protocols/bitcoin/examples/live/tx-index.coax get regtest ./index.kv ./blk00000.dat TXID_HEX
+coax/web/tool.sh protocols/bitcoin/examples/live/tx-index.coax get regtest ./index.kv ./blk00000.dat TXID_HEX --active
+coax/web/tool.sh protocols/bitcoin/examples/live/tx-index.coax disconnect regtest ./index.kv
+coax/web/tool.sh protocols/bitcoin/examples/live/tx-index.coax recover regtest ./index.kv ./blk00000.dat
 ```
 
 `TXID_HEX` uses the usual displayed hash order. Header input is concatenated
@@ -157,13 +157,13 @@ contains exactly the fork's children through the requested target.
 ## Run the trace
 
 ```shell
-coax/bin/coax run bitcoin/examples/tx-index.coax
+coax/bin/coax run protocols/bitcoin/examples/tx-index.coax
 coax/bin/coax mutate coax/lib/bitcoin/txindex.coax --library --root-only --jobs 4
 python3 -I coax/tests/bitcoin/txindex.py --coax coax/bin/coax --mode debug
 python3 -I coax/tests/bitcoin/txindex.py --coax coax/bin/coax --mode release
 ```
 
-The [example](../../bitcoin/examples/tx-index.coax) indexes 100 mined blocks, follows A,
+The [example](../../protocols/bitcoin/examples/tx-index.coax) indexes 100 mined blocks, follows A,
 refuses a late missing input, switches to B, finds A's now-stale spend, and
 returns to A without changing its original position. Exact stdout is checked
 in debug and release.

@@ -810,7 +810,7 @@ from chapter 16) and the scope filter, which combines like a NIP-01 filter
 ## The example
 
 The example is
-[nostr/examples/app-handlers.coax](../../nostr/examples/app-handlers.coax). It
+[protocols/nostr/examples/app-handlers.coax](../../protocols/nostr/examples/app-handlers.coax). It
 signs ten events with the secret keys 1 to 5 as Alice, Bob, Carol, Dave
 and Eve: Bob's article, the three handlers and three recommendations of
 the worked example, Alice's app settings, Dave's site manifest and an
@@ -819,12 +819,12 @@ tags. It reads every event back, resolves the handler for Bob's article,
 fills the template, serves Dave's site and then shows each refusal on an
 unsigned event, because no signer here would write one.
 
-<!-- source: nostr/examples/app-handlers.coax example -->
+<!-- source: protocols/nostr/examples/app-handlers.coax example -->
 ```jai
-#load "../../coax/lib/nostr/nip78.coax";
-#load "../../coax/lib/nostr/nip89.coax";
-#load "../../coax/lib/nostr/nip5a.coax";
-#load "../../coax/lib/nostr/event_sign.coax";
+#load "../../../coax/lib/nostr/nip78.coax";
+#load "../../../coax/lib/nostr/nip89.coax";
+#load "../../../coax/lib/nostr/nip5a.coax";
+#load "../../../coax/lib/nostr/event_sign.coax";
 #import "Basic";
 
 E89 :: [15] string.["ok", "event", "kind", "no d", "bad k", "a names the wrong kind", "bad tag", "kind not handled",
@@ -1054,10 +1054,10 @@ main :: () {
 Run it with:
 
 ```shell
-coax/bin/coax run nostr/examples/app-handlers.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/app-handlers.coax --run-steps 250000000
 ```
 
-It prints this transcript, which `nostr/fixtures/app-handlers.out` holds
+It prints this transcript, which `protocols/nostr/fixtures/app-handlers.out` holds
 and the book's checks compare in debug and release. It exits with status
 0.
 
@@ -1158,7 +1158,7 @@ byte changed is refused with `hash mismatch`.
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/app-handlers.coax](../../nostr/examples/checks/app-handlers.coax),
+[protocols/nostr/examples/checks/app-handlers.coax](../../protocols/nostr/examples/checks/app-handlers.coax),
 which loads the example, so running the example doesn't run them. They
 compare the code with values that share no code with it, from a Python
 script written from NIP-01, NIP-19, NIP-89, NIP-5A and BIP-173:
@@ -1177,7 +1177,7 @@ script written from NIP-01, NIP-19, NIP-89, NIP-5A and BIP-173:
   example input. NIP-5A's examples print `<site-aggregate-sha256>` as a
   placeholder, so there is no published aggregate to compare with.
 
-<!-- source: nostr/examples/checks/app-handlers.coax check -->
+<!-- source: protocols/nostr/examples/checks/app-handlers.coax check -->
 ```jai
 // From a Python script written from NIP-01, NIP-19, NIP-89, NIP-5A and
 // BIP-173 (it shares no code with Coax): the public keys of secret keys 1
@@ -1284,7 +1284,7 @@ read_all :: (ev: [] NostrEvent, buf: [][4096] u8, scratch: [][4096] u8) {
 ```
 
 ```shell
-coax/bin/coax test nostr/examples/checks/app-handlers.coax --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/app-handlers.coax --run-steps 250000000
 ```
 
 `coax test` runs 427 checks, including the loaded files' own checks; all
@@ -1338,9 +1338,9 @@ were not run.
 
 ## Sources
 
-- [NIP-78](../../nostr/nips/official/78.md)
-- [NIP-89](../../nostr/nips/official/89.md)
-- [NIP-5A](../../nostr/nips/official/5A.md)
-- [NIP-CD](../../nostr/nips/official/CD.md)
-- [NIP-19](../../nostr/nips/official/19.md)
+- [NIP-78](../../protocols/nostr/nips/official/78.md)
+- [NIP-89](../../protocols/nostr/nips/official/89.md)
+- [NIP-5A](../../protocols/nostr/nips/official/5A.md)
+- [NIP-CD](../../protocols/nostr/nips/official/CD.md)
+- [NIP-19](../../protocols/nostr/nips/official/19.md)
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

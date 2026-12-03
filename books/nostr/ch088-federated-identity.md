@@ -309,7 +309,7 @@ in unreadable memory to show that.
 
 ## The example
 
-[nostr/examples/federated-identity.coax](../../nostr/examples/federated-identity.coax)
+[protocols/nostr/examples/federated-identity.coax](../../protocols/nostr/examples/federated-identity.coax)
 verifies the test token from
 [coax/tests/nostr/data/fi-jws](../../coax/tests/nostr/data/fi-jws/). Its key
 is a throwaway 2048-bit key whose private half was deleted after signing; the
@@ -320,10 +320,10 @@ The `stages` procedure prints each stage separately: the header projection,
 the claims result, the signature result and the final answer of
 `fi_local_jws_candidate`.
 
-<!-- source: nostr/examples/federated-identity.coax example -->
+<!-- source: protocols/nostr/examples/federated-identity.coax example -->
 ```jai
-#load "../../coax/lib/nostr/block/fi-local-jws-candidate.coax";
-#load "../../coax/lib/text/base64.coax";
+#load "../../../coax/lib/nostr/block/fi-local-jws-candidate.coax";
+#load "../../../coax/lib/text/base64.coax";
 #import "Basic";
 
 // A test token signed with a throwaway 2048-bit key whose private half was
@@ -523,7 +523,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run nostr/examples/federated-identity.coax
+coax/bin/coax run protocols/nostr/examples/federated-identity.coax
 ```
 
 The squarings and `2790` are the worked example's. The digest inside the
@@ -586,14 +586,14 @@ The refusals:
 
 The book's checks run this program in debug and release builds and compare
 the output with
-[nostr/fixtures/federated-identity.out](../../nostr/fixtures/federated-identity.out).
+[protocols/nostr/fixtures/federated-identity.out](../../protocols/nostr/fixtures/federated-identity.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/federated-identity.coax](../../nostr/examples/checks/federated-identity.coax),
+[protocols/nostr/examples/checks/federated-identity.coax](../../protocols/nostr/examples/checks/federated-identity.coax),
 which loads the example. They compare with values that share no code with the
 verifier:
 
@@ -611,7 +611,7 @@ verifier:
   under another Host, and the dedicated class for an `at+jwt` token, each
   refused by the whole chain.
 
-<!-- source: nostr/examples/checks/federated-identity.coax check -->
+<!-- source: protocols/nostr/examples/checks/federated-identity.coax check -->
 ```jai
 // RFC 7515 Appendix A.2: the published RS256 example, its modulus and its
 // signature (coax/tests/nostr/data/fi-jws/rfc7515-a2.json). Its header
@@ -709,8 +709,8 @@ ALGS :: [9] string.["none", "HS256", "HS384", "HS512", "RS384", "RS512", "PS256"
 To run them:
 
 ```shell
-coax/bin/coax test nostr/examples/checks/federated-identity.coax
-coax/bin/coax mutate nostr/examples/checks/federated-identity.coax --root-only
+coax/bin/coax test protocols/nostr/examples/checks/federated-identity.coax
+coax/bin/coax mutate protocols/nostr/examples/checks/federated-identity.coax --root-only
 ```
 
 On 2026-11-01, `coax test` passed 268 checks, including the loaded files' own
@@ -768,8 +768,8 @@ public values) or a trace of a real provider.
 
 ## Sources
 
-- [Block NIP-FI](../../nostr/nips/block/NIP-FI.md)
-- [Block NIP-FA](../../nostr/nips/block/NIP-FA.md)
+- [Block NIP-FI](../../protocols/nostr/nips/block/NIP-FI.md)
+- [Block NIP-FA](../../protocols/nostr/nips/block/NIP-FA.md)
 - The selected profile:
   [2026-10-28-fi-rs256-policy-v1.md](../../docs/protocol/2026-10-28-fi-rs256-policy-v1.md).
 - [RFC 7515, JSON Web Signature](https://www.rfc-editor.org/rfc/rfc7515),

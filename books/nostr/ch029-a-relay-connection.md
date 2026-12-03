@@ -276,7 +276,7 @@ as digits is `013131231234`. The deadlines are 5000, 530, 5530, 6537, 11537,
 ## The example
 
 The example is
-[nostr/examples/relay-connection.coax](../../nostr/examples/relay-connection.coax).
+[protocols/nostr/examples/relay-connection.coax](../../protocols/nostr/examples/relay-connection.coax).
 It loads `relay_read.coax`, which loads `relay.coax` and `message.coax`, and
 chapter 28's `relay_conn_rules.coax`. It plays the host:
 
@@ -297,10 +297,10 @@ The events are the captured relay.openagents.com repository announcement,
 one signature bit changed, `RLR_BAD_SIG`. Each `EVENT` frame is 698 bytes,
 so `cx_frame` writes the 16-bit length form for it.
 
-<!-- source: nostr/examples/relay-connection.coax example -->
+<!-- source: protocols/nostr/examples/relay-connection.coax example -->
 ```jai
-#load "../../coax/lib/nostr/relay_read.coax";
-#load "../../coax/lib/net/relay_conn_rules.coax";
+#load "../../../coax/lib/nostr/relay_read.coax";
+#load "../../../coax/lib/net/relay_conn_rules.coax";
 #import "Basic";
 
 // The example host's message limit. relay_conn.coax takes 128 KiB; a small
@@ -539,7 +539,7 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run nostr/examples/relay-connection.coax
+coax/bin/coax run protocols/nostr/examples/relay-connection.coax
 ```
 
 The program prints:
@@ -627,7 +627,7 @@ reaches the 30000 ms cap, jitter 250 is the largest that attempt 0 adds
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/relay-connection.coax](../../nostr/examples/checks/relay-connection.coax),
+[protocols/nostr/examples/checks/relay-connection.coax](../../protocols/nostr/examples/checks/relay-connection.coax),
 which loads the example. They compare the code with values from outside it:
 
 - the session's states, decisions and deadlines against the hand trace
@@ -639,7 +639,7 @@ which loads the example. They compare the code with values from outside it:
 - the host's message limit: 2048 bytes are taken, 2049 are refused with
   1009.
 
-<!-- source: nostr/examples/checks/relay-connection.coax check -->
+<!-- source: protocols/nostr/examples/checks/relay-connection.coax check -->
 ```jai
 // The session's trace, worked out by hand in the chapter before the program
 // ran. States: 0 IDLE, 1 CONNECTING, 2 OPEN, 3 BACKOFF, 4 SHUT. Decisions:
@@ -690,7 +690,7 @@ HAND_DECISIONS :: "kkcaebfidlbghd";
 To run them:
 
 ```shell
-coax/bin/coax test nostr/examples/checks/relay-connection.coax
+coax/bin/coax test protocols/nostr/examples/checks/relay-connection.coax
 ```
 
 On 2026-11-01 this reported 298 of 298 checks passed, including the checks
@@ -747,8 +747,8 @@ it holds tests and constants only.
 
 ## Sources
 
-- [NIP-01](../../nostr/nips/official/01.md), the relay messages, `since` and `CLOSED`.
-- [NIP-42](../../nostr/nips/official/42.md), the `AUTH` challenge and the
+- [NIP-01](../../protocols/nostr/nips/official/01.md), the relay messages, `since` and `CLOSED`.
+- [NIP-42](../../protocols/nostr/nips/official/42.md), the `AUTH` challenge and the
   `auth-required:` prefix.
 - [RFC 6455](https://www.rfc-editor.org/rfc/rfc6455), section 1.3 (the
   sample key and accept value) and section 7.4 (close codes 1001 and 1009).

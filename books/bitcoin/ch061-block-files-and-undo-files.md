@@ -7,7 +7,7 @@ formats, reads by position, and recovery after an interrupted append.
 
 The implementation is [blockfiles.coax](../../coax/lib/bitcoin/blockfiles.coax).
 It works over caller-owned bytes. The
-[file tool](../../bitcoin/examples/live/block-files.coax) performs the file effects in
+[file tool](../../protocols/bitcoin/examples/live/block-files.coax) performs the file effects in
 Coax through the existing native file bindings. The only new C effect is
 `ftruncate` followed by a storage sync. Every decision about where to cut
 stays in Coax.
@@ -85,14 +85,14 @@ the complete checksum before copying any body byte to the output. Its
 private hasher feeds decoded bytes into chapter 5's SHA-256 work state, so
 it can read bodies beyond the one-shot hash's 1 MiB input limit.
 
-The [runnable example](../../bitcoin/examples/block-files.coax) writes genesis, reads
+The [runnable example](../../protocols/bitcoin/examples/block-files.coax) writes genesis, reads
 it back, hashes the recovered header and obtains regtest's published
 genesis hash. It then stores the one-byte serialization of an empty
 `CBlockUndo` with genesis as its previous hash. Changing that hash refuses
 the undo read and leaves the destination sentinel intact.
 
 ```shell
-coax/bin/coax run bitcoin/examples/block-files.coax
+coax/bin/coax run protocols/bitcoin/examples/block-files.coax
 ```
 
 ```text
@@ -128,8 +128,8 @@ bytes long.
 Scan and import one existing Core regtest file:
 
 ```shell
-coax/web/tool.sh bitcoin/examples/live/block-files.coax scan block /data/regtest/blocks/blk00000.dat fabfb5da --xor /data/regtest/blocks/xor.dat
-coax/web/tool.sh bitcoin/examples/live/block-files.coax import block /data/regtest/blocks/blk00000.dat fabfb5da ./imported-blk00000.dat --xor /data/regtest/blocks/xor.dat
+coax/web/tool.sh protocols/bitcoin/examples/live/block-files.coax scan block /data/regtest/blocks/blk00000.dat fabfb5da --xor /data/regtest/blocks/xor.dat
+coax/web/tool.sh protocols/bitcoin/examples/live/block-files.coax import block /data/regtest/blocks/blk00000.dat fabfb5da ./imported-blk00000.dat --xor /data/regtest/blocks/xor.dat
 ```
 
 Import writes a new, plain Core-format file, retaining each record's offset.
@@ -141,8 +141,8 @@ tail or zero preallocation. The report identifies that omitted tail.
 Read its first block by position, or durably append a serialized block:
 
 ```shell
-coax/web/tool.sh bitcoin/examples/live/block-files.coax read block ./imported-blk00000.dat fabfb5da 8 ./genesis.bin
-coax/web/tool.sh bitcoin/examples/live/block-files.coax append block ./ours-blk00000.dat fabfb5da ./genesis.bin
+coax/web/tool.sh protocols/bitcoin/examples/live/block-files.coax read block ./imported-blk00000.dat fabfb5da 8 ./genesis.bin
+coax/web/tool.sh protocols/bitcoin/examples/live/block-files.coax append block ./ours-blk00000.dat fabfb5da ./genesis.bin
 ```
 
 An undo append or read uses `undo` instead of `block` and requires
@@ -165,7 +165,7 @@ the size and modification time across its scan, and refuses a changing
 snapshot. Short I/O reads are errors, not evidence of an incomplete append.
 
 ```shell
-coax/web/tool.sh bitcoin/examples/live/block-files.coax recover block ./ours-blk00000.dat fabfb5da
+coax/web/tool.sh protocols/bitcoin/examples/live/block-files.coax recover block ./ours-blk00000.dat fabfb5da
 ```
 
 The tool truncates to `keep` and syncs before reporting success. It requires
@@ -197,7 +197,7 @@ OpenAgents network contract.
 The [independent oracle](../../coax/tests/bitcoin/blockfiles.py) uses Python
 `struct` and `hashlib`, with no Coax codec calls in its expected answers.
 It authenticates the pinned source against the vector manifest. The
-[Core fixture](../../bitcoin/fixtures/block-files-core.json) captures three original
+[Core fixture](../../protocols/bitcoin/fixtures/block-files-core.json) captures three original
 XOR-masked records from Core 32.1's chapter-72 regtest run. Its first block
 has the published regtest genesis hash. No upstream scripts run.
 
@@ -221,7 +221,7 @@ Recorded on macOS arm64, 2026-11-03, with `coax0 0.48.0`:
   identical byte for byte after decoding. The unused tail of its 16 MiB allocation
   is omitted from the destination; the source is untouched.
 - The chapter example has identical debug and release output, matching its
-  [exact transcript](../../bitcoin/fixtures/block-files.out).
+  [exact transcript](../../protocols/bitcoin/fixtures/block-files.out).
 
 The node can now keep and recover serialized records. Chapter 58 supplies
 the spent outputs that make undo useful; chapter 60 uses them during a

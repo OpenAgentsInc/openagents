@@ -830,16 +830,16 @@ reading stopped when it succeeds.
 
 ## The example
 
-The example is [bitcoin/examples/utxo-set.coax](../../bitcoin/examples/utxo-set.coax).
+The example is [protocols/bitcoin/examples/utxo-set.coax](../../protocols/bitcoin/examples/utxo-set.coax).
 It prints one coin with its key, its record and its `TxOutSer`, VARINTs,
 compressed amounts and scripts, then both hashes of the two regtest sets
 Core's functional tests publish, a spend and its undo, Core's MuHash
 vector, and four refusals.
 
-<!-- source: bitcoin/examples/utxo-set.coax example -->
+<!-- source: protocols/bitcoin/examples/utxo-set.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/coins.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/bitcoin/coins.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 CODES :: [7] string.["ok", "end of data", "size too large", "capacity", "bad amount", "bad height", "bad key"];
@@ -1031,7 +1031,7 @@ Refusals
 
 The book's checks run this program in debug and release builds and
 compare the output with
-[bitcoin/fixtures/utxo-set.out](../../bitcoin/fixtures/utxo-set.out).
+[protocols/bitcoin/fixtures/utxo-set.out](../../protocols/bitcoin/fixtures/utxo-set.out).
 
 ### Where the two sets come from
 
@@ -1054,10 +1054,10 @@ code reproduces the same published values from those coins.
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/utxo-set.coax](../../bitcoin/examples/checks/utxo-set.coax),
+[protocols/bitcoin/examples/checks/utxo-set.coax](../../protocols/bitcoin/examples/checks/utxo-set.coax),
 which loads the example:
 
-<!-- source: bitcoin/examples/checks/utxo-set.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/utxo-set.coax check -->
 ```jai
 // Every coin of both regtest sets survives a write and a read: the record,
 // the key and the TxOutSer all come back to the same coin.
@@ -1111,7 +1111,7 @@ utxo_round_trip_ok :: (v: UtxoVector) -> bool {
 ```
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/utxo-set.coax
+coax/bin/coax test protocols/bitcoin/examples/checks/utxo-set.coax
 ```
 
 On 2026-11-03 `coax test` runs 153 checks, including those of the files it

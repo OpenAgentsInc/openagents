@@ -27,14 +27,14 @@ prefixes, and route each frame from one connection.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [relay_route.coax](../../nostr/relay/relay_route.coax) | `rr_frame_read`, `rr_message`, `rr_writes_need_auth`, `rr_authed` | which handler a frame and a message go to; whether a write needs a NIP-42 key, and whether the connection has one (`#authority`) |
-| [message_server.coax](../../nostr/relay/message_server.coax) | `ms_read`, `ms_write_ok`, `ms_write_notice` | chapter 24's relay codec: the client frame in, the reply out |
-| [relay_server.coax](../../nostr/relay/relay_server.coax) | `rs_admit_read`, `rs_admit_policy`, `rs_admit_verified` | reads the event, recomputes its id and applies the policy; then admits only a verified result for the same id (`#authority`) |
+| [relay_route.coax](../../protocols/nostr/relay/relay_route.coax) | `rr_frame_read`, `rr_message`, `rr_writes_need_auth`, `rr_authed` | which handler a frame and a message go to; whether a write needs a NIP-42 key, and whether the connection has one (`#authority`) |
+| [message_server.coax](../../protocols/nostr/relay/message_server.coax) | `ms_read`, `ms_write_ok`, `ms_write_notice` | chapter 24's relay codec: the client frame in, the reply out |
+| [relay_server.coax](../../protocols/nostr/relay/relay_server.coax) | `rs_admit_read`, `rs_admit_policy`, `rs_admit_verified` | reads the event, recomputes its id and applies the policy; then admits only a verified result for the same id (`#authority`) |
 | | `rs_prefix`, `rs_text`, `rs_accepted` | each reason's prefix, text and verdict |
-| [store.coax](../../nostr/relay/store.coax), [store_core.coax](../../nostr/relay/store_core.coax) | `rsd_admit` | the in-memory store's verdict: new, duplicate, superseded or full (store_core is `#authority`) |
+| [store.coax](../../protocols/nostr/relay/store.coax), [store_core.coax](../../protocols/nostr/relay/store_core.coax) | `rsd_admit` | the in-memory store's verdict: new, duplicate, superseded or full (store_core is `#authority`) |
 | [event.coax](../../coax/lib/nostr/event.coax) | `nostr_event_read`, `nostr_event_verify_vartime` | chapter 21's reader and BIP-340 verifier |
-| [store_admit.coax](../../nostr/relay/store_admit.coax) | `ns_admit_one` | exact-byte verification and single-event snapshot staging for the durable store (chapter 35) |
-| [relay.coax](../../nostr/relay/relay.coax) | `ry_message`, `ry_event` | the relay program: moves bytes and calls the procedures above |
+| [store_admit.coax](../../protocols/nostr/relay/store_admit.coax) | `ns_admit_one` | exact-byte verification and single-event snapshot staging for the durable store (chapter 35) |
+| [relay.coax](../../protocols/nostr/relay/relay.coax) | `ry_message`, `ry_event` | the relay program: moves bytes and calls the procedures above |
 
 `relay.coax` has a `main` and calls the host's sockets, so the example
 can't load it. The example's `relay_message` repeats `ry_message` and
@@ -181,7 +181,7 @@ Change one input and a different step answers:
 
 ## The example
 
-The example is [nostr/examples/relay-admit.coax](../../nostr/examples/relay-admit.coax).
+The example is [protocols/nostr/examples/relay-admit.coax](../../protocols/nostr/examples/relay-admit.coax).
 It loads the store (which loads `relay_server.coax` and chapter 24's
 codec), the routing unit and chapter 21's signer. It:
 
@@ -200,9 +200,9 @@ handshake is chapter 38's: the example records an admitted key with
 
 The admission step itself:
 
-<!-- source: nostr/examples/relay-admit.coax admit -->
+<!-- source: protocols/nostr/examples/relay-admit.coax admit -->
 ```jai
-// One text message from a client, handled as nostr/relay/relay.coax's
+// One text message from a client, handled as protocols/nostr/relay/relay.coax's
 // ry_message and ry_event handle it, with the socket and the clock replaced:
 // the reply the relay sends.
 relay_message :: (r: [] Relay, frame: string, now: int) -> string {
@@ -227,11 +227,11 @@ relay_message :: (r: [] Relay, frame: string, now: int) -> string {
 
 The whole program:
 
-<!-- source: nostr/examples/relay-admit.coax example -->
+<!-- source: protocols/nostr/examples/relay-admit.coax example -->
 ```jai
-#load "../../nostr/relay/store.coax";
-#load "../../nostr/relay/relay_route.coax";
-#load "../../coax/lib/nostr/event_sign.coax";
+#load "../relay/store.coax";
+#load "../relay/relay_route.coax";
+#load "../../../coax/lib/nostr/event_sign.coax";
 #import "Basic";
 
 // The relay's clock for the whole session: 2026-11-01T00:00:00Z.
@@ -257,7 +257,7 @@ Relay :: struct {
 relay_init :: (r: [] Relay) { r[0].store[0].arena = r[0].arena[..]; r[0].store[0].recs = r[0].recs[..]; }
 
 // book:begin admit
-// One text message from a client, handled as nostr/relay/relay.coax's
+// One text message from a client, handled as protocols/nostr/relay/relay.coax's
 // ry_message and ry_event handle it, with the socket and the clock replaced:
 // the reply the relay sends.
 relay_message :: (r: [] Relay, frame: string, now: int) -> string {
@@ -402,7 +402,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run nostr/examples/relay-admit.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/relay-admit.coax --run-steps 250000000
 ```
 
 `--run-steps` gives the compile-time tables of the signer and verifier
@@ -495,7 +495,7 @@ In the session:
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/relay-admit.coax](../../nostr/examples/checks/relay-admit.coax),
+[protocols/nostr/examples/checks/relay-admit.coax](../../protocols/nostr/examples/checks/relay-admit.coax),
 which loads the example, so running the example doesn't run them:
 
 - the worked event signed by Coax is byte for byte the event that
@@ -515,7 +515,7 @@ which loads the example, so running the example doesn't run them:
 Python's signed events are constants at the top of the checks file, above
 the listing.
 
-<!-- source: nostr/examples/checks/relay-admit.coax check -->
+<!-- source: protocols/nostr/examples/checks/relay-admit.coax check -->
 ```jai
 // Python's SHA-256 ids of the 256- and 257-tag events (["t","x"] repeated,
 // created_at NOW, kind 1, content "").
@@ -610,13 +610,13 @@ TIME :: "invalid: the event's created_at timestamp is too far in the past or the
 To run them:
 
 ```shell
-coax/bin/coax test nostr/examples/checks/relay-admit.coax --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/relay-admit.coax --run-steps 250000000
 ```
 
 On 2026-11-01 `coax test` ran 467 checks, including the loaded units' own
 checks, and all passed in 35 s. The session check takes 775 million steps
 and 14 s in the interpreter, because it runs ten BIP-340 verifications.
-`coax mutate nostr/examples/checks/relay-admit.coax --root-only` killed
+`coax mutate protocols/nostr/examples/checks/relay-admit.coax --root-only` killed
 15 of 15 mutants in the checks' own procedures. A first run left one
 survivor: a signature of 128 `1` digits fails verification like one of
 zeros, so the zero signature is now a constant.
@@ -683,10 +683,10 @@ sessions over sockets, `relay_session.py` (72 of 72) and the wss:// run in
 
 ## Sources
 
-- [NIP-01](../../nostr/nips/official/01.md): events, the id, `OK` and its prefixes,
+- [NIP-01](../../protocols/nostr/nips/official/01.md): events, the id, `OK` and its prefixes,
   and replaceable, ephemeral and addressable kinds.
-- [NIP-40](../../nostr/nips/official/40.md), Expiration Timestamp.
-- [NIP-42](../../nostr/nips/official/42.md), Authentication of clients to relays:
+- [NIP-40](../../protocols/nostr/nips/official/40.md), Expiration Timestamp.
+- [NIP-42](../../protocols/nostr/nips/official/42.md), Authentication of clients to relays:
   kind 22242 and `auth-required:`.
 - [RFC 6455](https://www.rfc-editor.org/rfc/rfc6455) section 7.4.1: close
   code 1009, message too big.

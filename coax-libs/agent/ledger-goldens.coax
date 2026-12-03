@@ -1,4 +1,4 @@
-// Golemancy's records, held to their golden lines (C6, #13243): proto/coder/golemancy-v1alpha1.json
+// Golemancy's records, held to their golden lines (C6, #13243): protocols/proto/coder/golemancy-v1alpha1.json
 // names each line of openagents.ai-call.v1 and openagents.next-issue.decision.v1 byte for byte.
 // For every line this program checks, through ledger.coax:
 //   - the line reads (gy_read_call, gy_read_decision) and is written back byte for byte;
@@ -7,7 +7,7 @@
 // Then the writers' edges: a decision too long for its buffer, and a reason cut at 400 bytes
 // inside a character. The ai-call lines were taken from the ledger today's two writers wrote,
 // so files on disk keep loading.
-//   coax/web/tool.sh coax-libs/agent/ledger-goldens.coax [proto/coder/golemancy-v1alpha1.json]
+//   coax/web/tool.sh coax-libs/agent/ledger-goldens.coax [protocols/proto/coder/golemancy-v1alpha1.json]
 // With --read FILE it holds a ledger or decisions file to the same rule: every line reads and is
 // written back byte for byte (lines of another schema are counted, not failed).
 //   coax/web/tool.sh coax-libs/agent/ledger-goldens.coax --read ~/.openagents/usage/ai-calls.jsonl
@@ -16,7 +16,7 @@
 #load "../../coax/lib/sys/tool.coax";
 #load "../../coax/lib/sys/args.coax";
 
-LGG_FIXTURE :: "proto/coder/golemancy-v1alpha1.json";
+LGG_FIXTURE :: "protocols/proto/coder/golemancy-v1alpha1.json";
 
 // The line again from what it reads into: its length, -1 when it does not read, -2 when it is not either record.
 lgg_again :: (line: string, out: [] u8) -> int {

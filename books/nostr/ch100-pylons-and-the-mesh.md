@@ -188,7 +188,7 @@ nonce and signs a kind 25910 event with one `p` tag naming the Pylon and an
 `expiration` tag. The Pylon handles each delivered event in `py_event`'s
 order. The example's `pylon_take` is the same order without the socket:
 
-<!-- source: nostr/examples/pylon-mesh.coax take -->
+<!-- source: protocols/nostr/examples/pylon-mesh.coax take -->
 ```jai
 // What the Pylon does with one EVENT, in py_event's order, at clock now:
 // verify, open the content with its own key, admit, route. The fields it
@@ -290,7 +290,7 @@ signing key.
 
 ## The example
 
-The example is [nostr/examples/pylon-mesh.coax](../../nostr/examples/pylon-mesh.coax).
+The example is [protocols/nostr/examples/pylon-mesh.coax](../../protocols/nostr/examples/pylon-mesh.coax).
 It derives the three keys, runs the NIP-42 exchange, signs and reads the
 beacon, seals the job, has the Pylon take it and answer it, opens the answer
 as the buyer, checks it with the opening keys, and then shows the
@@ -299,14 +299,14 @@ refusals. No socket, relay or engine runs. The engine's answer is
 fixed so that every run prints the same bytes. `run.coax` draws all three
 from the OS.
 
-<!-- source: nostr/examples/pylon-mesh.coax example -->
+<!-- source: protocols/nostr/examples/pylon-mesh.coax example -->
 ```jai
-#load "../../psionic/lib/pylon/host.coax";
-#load "../../psionic/lib/pylon/queue.coax";
-#load "../../psionic/lib/mesh/opening.coax";
-#load "../../coax/lib/nostr/nip42-event.coax";
-#load "../../coax/lib/nostr/event_sign.coax";
-#load "../../coax/lib/nostr/nip44-key.coax";
+#load "../../../psionic/lib/pylon/host.coax";
+#load "../../../psionic/lib/pylon/queue.coax";
+#load "../../../psionic/lib/mesh/opening.coax";
+#load "../../../coax/lib/nostr/nip42-event.coax";
+#load "../../../coax/lib/nostr/event_sign.coax";
+#load "../../../coax/lib/nostr/nip44-key.coax";
 #import "Basic";
 
 // The clock is fixed at the time of decision.coax's fixtures
@@ -603,7 +603,7 @@ flip_signature :: (event: string, out: [] u8) -> string {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run nostr/examples/pylon-mesh.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/pylon-mesh.coax --run-steps 250000000
 ```
 
 The output matches the values worked out by hand: the three keys, the
@@ -683,14 +683,14 @@ The refusals:
 - The opening keys refuse an edited result and the job's payload.
 
 The book's checks run this program in debug and release builds and compare
-the output with [nostr/fixtures/pylon-mesh.out](../../nostr/fixtures/pylon-mesh.out).
+the output with [protocols/nostr/fixtures/pylon-mesh.out](../../protocols/nostr/fixtures/pylon-mesh.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/pylon-mesh.coax](../../nostr/examples/checks/pylon-mesh.coax),
+[protocols/nostr/examples/checks/pylon-mesh.coax](../../protocols/nostr/examples/checks/pylon-mesh.coax),
 which loads the example, so running the example doesn't run them. They
 compare the example's values with values computed independently in Python
 (integers, `hashlib`, `hmac`, and a ChaCha20 written from RFC 8439 for this
@@ -706,7 +706,7 @@ check), and test the two rules in this chapter's "Done means":
   through `pd_admit` and `pq_route`, and its four edges through the whole
   signed and sealed path.
 
-<!-- source: nostr/examples/checks/pylon-mesh.coax check -->
+<!-- source: protocols/nostr/examples/checks/pylon-mesh.coax check -->
 ```jai
 // Values computed with Python's integers, hashlib and hmac, and a ChaCha20
 // written from RFC 8439 for this check: x(21G) by affine double-and-add, the
@@ -801,8 +801,8 @@ OTHERS :: [4] string.[
 To run them:
 
 ```shell
-coax/bin/coax test nostr/examples/checks/pylon-mesh.coax --run-steps 250000000
-coax/bin/coax mutate nostr/examples/checks/pylon-mesh.coax --root-only --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/pylon-mesh.coax --run-steps 250000000
+coax/bin/coax mutate protocols/nostr/examples/checks/pylon-mesh.coax --root-only --run-steps 250000000
 ```
 
 `coax test` runs 512 checks, including the loaded files' own checks, in
@@ -904,9 +904,9 @@ Executor Network** across distinct physical devices:
 
 ## Sources
 
-- [OpenAgents NIP-PYLON](../../nostr/nips/openagents/NIP-PYLON.md)
-- [NIP-44](../../nostr/nips/official/44.md)
-- [NIP-42](../../nostr/nips/official/42.md)
+- [OpenAgents NIP-PYLON](../../protocols/nostr/nips/openagents/NIP-PYLON.md)
+- [NIP-44](../../protocols/nostr/nips/official/44.md)
+- [NIP-42](../../protocols/nostr/nips/official/42.md)
 - [RFC 8439](https://www.rfc-editor.org/rfc/rfc8439), ChaCha20 and
   Poly1305, for the check's ChaCha20.
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

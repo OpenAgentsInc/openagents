@@ -91,7 +91,7 @@ tool_main :: ()->int #export_c #effects(all) {
  notes_path:[1200]u8;notes:=sm_in_tmp(s,"provider-notes.jsonl",notes_path[..]);sm_env(s,8,"CLAUDE_STANDIN_OUT",notes);sm_env(s,10,"CLAUDE_STANDIN_SECONDS","90");
  codex_notes_path:[1200]u8;sm_env(s,7,"CODEX_STANDIN_OUT",sm_in_tmp(s,"codex-provider.jsonl",codex_notes_path[..]));
  sm_env(s,12,"CODEX_STANDIN_CATALOG_MODE","paged");
- relay_path:[1200]u8;relay_bin:=sm_in_tmp(s,"relay",relay_path[..]);build:=[2]string.["nostr/relay/build.sh",relay_bin];sm_exec(s,rp[..],build[..],600000);if rp[0].status!=0 {return 2;}
+ relay_path:[1200]u8;relay_bin:=sm_in_tmp(s,"relay",relay_path[..]);build:=[2]string.["protocols/nostr/relay/build.sh",relay_bin];sm_exec(s,rp[..],build[..],600000);if rp[0].status!=0 {return 2;}
  pb:[24]u8;port:=sm_itoa(20000+proc_now_ms()%30000,pb[..]);s[0].nurl=sm_cat(s[0].url[..],sm_cat(s[0].url[..],0,"ws://localhost:"),port);url:=sm_str(s[0].url[..],s[0].nurl);sm_env(s,3,"OPENAGENTS_NIP_HOST_RELAY",url);
  relay_args:=[9]string.[relay_bin,"--listen","127.0.0.1","--port",port,"--url",url,"--rate","1024,1024,1024"];relay:=sm_spawn(s,relay_args[..],true);serve:= -1;defer {sm_stop(serve);sm_stop(relay);}
  if relay<0 {return 2;}

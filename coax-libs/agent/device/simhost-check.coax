@@ -7,7 +7,7 @@
 //   this chat" lets the next run; set_appearance changes the next screenshot; revoke refuses the
 //   chat's next op; contested while a fake dev.sh lock on the device is held; the helper killed
 //   and started again by the next oasim command; shutdown; the device deleted.
-// Every line each client wrote and read goes to --wire-log (for proto/coder/sim-host-lines-v1.json).
+// Every line each client wrote and read goes to --wire-log (for protocols/proto/coder/sim-host-lines-v1.json).
 //   coax/web/tool.sh coder/tui/oasim.coax help    # builds oasim
 //   coax/web/tool.sh coder/tui/simhost-check.coax OASIM [--device UDID] [--wire-log PATH]
 // --device uses a device the caller made (left booted, not deleted) instead of creating one.

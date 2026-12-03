@@ -311,14 +311,14 @@ each hop a different point by adding a random offset per hop.
 ## The example
 
 The example,
-[bitcoin/examples/adaptor-signatures.coax](../../bitcoin/examples/adaptor-signatures.coax),
+[protocols/bitcoin/examples/adaptor-signatures.coax](../../protocols/bitcoin/examples/adaptor-signatures.coax),
 runs one locked payment from Alice to Bob, the six vectors, both
 dangers and the refusals.
 
-<!-- source: bitcoin/examples/adaptor-signatures.coax example -->
+<!-- source: protocols/bitcoin/examples/adaptor-signatures.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/adaptor.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/bitcoin/adaptor.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 put_hex :: (b: [] u8) {
@@ -468,14 +468,14 @@ What the output shows:
 
 The book's checks run this program in debug and release builds and
 compare the output with
-[bitcoin/fixtures/adaptor-signatures.out](../../bitcoin/fixtures/adaptor-signatures.out).
+[protocols/bitcoin/fixtures/adaptor-signatures.out](../../protocols/bitcoin/fixtures/adaptor-signatures.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/adaptor-signatures.coax](../../bitcoin/examples/checks/adaptor-signatures.coax),
+[protocols/bitcoin/examples/checks/adaptor-signatures.coax](../../protocols/bitcoin/examples/checks/adaptor-signatures.coax),
 which loads the example:
 
 - for every vector, the pre-signature does not pre-verify with another
@@ -483,7 +483,7 @@ which loads the example:
 - for every vector, extraction returns the secret adapting used, and the
   pre-signature alone is never a valid signature
 
-<!-- source: bitcoin/examples/checks/adaptor-signatures.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/adaptor-signatures.coax check -->
 ```jai
 // A pre-signature binds its key, its point and its message: with the next
 // vector's key, point or message in place of its own, it does not
@@ -510,7 +510,7 @@ which loads the example:
 ```
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/adaptor-signatures.coax
+coax/bin/coax test protocols/bitcoin/examples/checks/adaptor-signatures.coax
 ```
 
 `coax test` runs 425 checks, including the loaded files' own checks, in

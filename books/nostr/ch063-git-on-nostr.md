@@ -675,7 +675,7 @@ runs the code.
 
 ## The example
 
-[nostr/examples/repositories.coax](../../nostr/examples/repositories.coax) signs
+[protocols/nostr/examples/repositories.coax](../../protocols/nostr/examples/repositories.coax) signs
 Alice's announcement (with Bob as maintainer), Carol's issue and patch,
 and the four statuses above, with the BIP-340 test vector keys 0 to 3
 (Alice, Bob, Carol, Dave). It reads each one back, resolves the issue and
@@ -685,10 +685,10 @@ with no URL, an announcement without `d`, an issue without `a`, an issue
 whose `a` has an uppercase key, a patch whose commit has 8 digits, a patch
 that names only a project, and statuses without `e` or with a short id.
 
-<!-- source: nostr/examples/repositories.coax example -->
+<!-- source: protocols/nostr/examples/repositories.coax example -->
 ```jai
-#load "../../coax/lib/nostr/nip34-event.coax";
-#load "../../coax/lib/nostr/event_sign.coax";
+#load "../../../coax/lib/nostr/nip34-event.coax";
+#load "../../../coax/lib/nostr/event_sign.coax";
 #import "Basic";
 
 STATUS :: [7] string.["ok", "event", "kind", "missing", "malformed", "output", "elsewhere"];
@@ -861,11 +861,11 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run nostr/examples/repositories.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/repositories.coax --run-steps 250000000
 ```
 
 Its output, in debug and release builds alike
-([nostr/fixtures/repositories.out](../../nostr/fixtures/repositories.out)):
+([protocols/nostr/fixtures/repositories.out](../../protocols/nostr/fixtures/repositories.out)):
 
 ```text
 the repository announcement, by Alice
@@ -920,17 +920,17 @@ tag that isn't there.
 ### The snippets and pull requests example
 
 A second example,
-[nostr/examples/snippets-pull-requests.coax](../../nostr/examples/snippets-pull-requests.coax),
+[protocols/nostr/examples/snippets-pull-requests.coax](../../protocols/nostr/examples/snippets-pull-requests.coax),
 uses the same four keys and Alice's `tea-tools` address. It signs Carol's
 snippet, her pull request and the two updates of the worked example, reads
 each one back, works out the tip three ways, and then shows the refusals.
 
-<!-- source: nostr/examples/snippets-pull-requests.coax example -->
+<!-- source: protocols/nostr/examples/snippets-pull-requests.coax example -->
 ```jai
-#load "../../coax/lib/nostr/nip34-event.coax";
-#load "../../coax/lib/nostr/nip34-pr.coax";
-#load "../../coax/lib/nostr/nipc0.coax";
-#load "../../coax/lib/nostr/event_sign.coax";
+#load "../../../coax/lib/nostr/nip34-event.coax";
+#load "../../../coax/lib/nostr/nip34-pr.coax";
+#load "../../../coax/lib/nostr/nipc0.coax";
+#load "../../../coax/lib/nostr/event_sign.coax";
 #import "Basic";
 
 STATUS :: [6] string.["ok", "event", "kind", "missing", "malformed", "output"];
@@ -1081,11 +1081,11 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run nostr/examples/snippets-pull-requests.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/snippets-pull-requests.coax --run-steps 250000000
 ```
 
 It prints
-([nostr/fixtures/snippets-pull-requests.out](../../nostr/fixtures/snippets-pull-requests.out)):
+([protocols/nostr/fixtures/snippets-pull-requests.out](../../protocols/nostr/fixtures/snippets-pull-requests.out)):
 
 ```text
 Alice: f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9
@@ -1138,7 +1138,7 @@ update with no `E` are `missing`; a `c` of 8 digits is `malformed`; and
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/repositories.coax](../../nostr/examples/checks/repositories.coax),
+[protocols/nostr/examples/checks/repositories.coax](../../protocols/nostr/examples/checks/repositories.coax),
 which loads the example, so running the example doesn't run them. They
 compare the code with values that share no code with it:
 
@@ -1151,7 +1151,7 @@ compare the code with values that share no code with it:
 - NIP-34's status layout, with a `reply` `e` before the `root` one and the
   `q` and `merge-commit` tags, reads its root.
 
-<!-- source: nostr/examples/checks/repositories.coax check -->
+<!-- source: protocols/nostr/examples/checks/repositories.coax check -->
 ```jai
 // The ids and tags from a Python script written from NIP-01 and NIP-34 (it
 // shares no code with Coax): the ids are hashlib.sha256 of
@@ -1257,7 +1257,7 @@ py_key :: (k: int) -> [32] u8 { out: [32] u8; decode_hex(PUB[k], out[..]); retur
 To run them:
 
 ```shell
-coax/bin/coax test nostr/examples/checks/repositories.coax --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/repositories.coax --run-steps 250000000
 ```
 
 `coax test` runs 371 checks, including the loaded files' own checks; all
@@ -1266,7 +1266,7 @@ pass.
 ### Checks of snippets and pull requests
 
 The checks are in
-[nostr/examples/checks/snippets-pull-requests.coax](../../nostr/examples/checks/snippets-pull-requests.coax),
+[protocols/nostr/examples/checks/snippets-pull-requests.coax](../../protocols/nostr/examples/checks/snippets-pull-requests.coax),
 which loads the second example. They compare the code with values that
 share no code with it:
 
@@ -1278,7 +1278,7 @@ share no code with it:
 - NIP-C0's example event's tags, verbatim, and NIP-34's pull request and
   update layouts with every tag they list, in their order.
 
-<!-- source: nostr/examples/checks/snippets-pull-requests.coax check -->
+<!-- source: protocols/nostr/examples/checks/snippets-pull-requests.coax check -->
 ```jai
 // The ids and tags from a Python script written from NIP-01, NIP-34 and NIP-C0
 // (it shares no code with Coax): the ids are hashlib.sha256 of
@@ -1373,7 +1373,7 @@ PY_REPO :: "30617:f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036
 ```
 
 ```shell
-coax/bin/coax test nostr/examples/checks/snippets-pull-requests.coax --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/snippets-pull-requests.coax --run-steps 250000000
 ```
 
 `coax test` runs 393 checks, including the loaded files' own checks; all
@@ -1460,8 +1460,8 @@ mutation run (`COAX_MUTATION_FULL=1`) was not run.
 
 ## Sources
 
-- [NIP-34](../../nostr/nips/official/34.md)
-- [NIP-C0](../../nostr/nips/official/C0.md)
-- [NIP-01](../../nostr/nips/official/01.md)
+- [NIP-34](../../protocols/nostr/nips/official/34.md)
+- [NIP-C0](../../protocols/nostr/nips/official/C0.md)
+- [NIP-01](../../protocols/nostr/nips/official/01.md)
 - [BIP-340](https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki)
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

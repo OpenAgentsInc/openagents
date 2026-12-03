@@ -495,15 +495,15 @@ hides the sizes of real messages from an observer.
 ## The example
 
 The example,
-[bitcoin/examples/lightning-messages.coax](../../bitcoin/examples/lightning-messages.coax),
+[protocols/bitcoin/examples/lightning-messages.coax](../../protocols/bitcoin/examples/lightning-messages.coax),
 runs every BigSize, TLV and `init` vector in BOLT 1, then
 builds an `init`, checks feature bits, dispatches message types, and
 answers a `ping`.
 
-<!-- source: bitcoin/examples/lightning-messages.coax example -->
+<!-- source: protocols/bitcoin/examples/lightning-messages.coax example -->
 ```jai
-#load "../../coax/lib/lightning/bolt1.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/lightning/bolt1.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 // Bytes as lowercase hex, at most 256 of them.
@@ -625,7 +625,7 @@ main :: () {
 From the repository root:
 
 ```shell
-coax/bin/coax run bitcoin/examples/lightning-messages.coax
+coax/bin/coax run protocols/bitcoin/examples/lightning-messages.coax
 ```
 
 The output:
@@ -752,14 +752,14 @@ What the output shows:
 
 The book's checks run this program in debug and release builds and
 compare the output with
-[bitcoin/fixtures/lightning-messages.out](../../bitcoin/fixtures/lightning-messages.out).
+[protocols/bitcoin/fixtures/lightning-messages.out](../../protocols/bitcoin/fixtures/lightning-messages.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/lightning-messages.coax](../../bitcoin/examples/checks/lightning-messages.coax),
+[protocols/bitcoin/examples/checks/lightning-messages.coax](../../protocols/bitcoin/examples/checks/lightning-messages.coax),
 which loads the example:
 
 - both sides of every BigSize boundary, 2^k - 1 and 2^k for k from 0 to
@@ -772,7 +772,7 @@ which loads the example:
 - for message types 0 to 1,023, an unknown even type closes and an unknown
   odd type is ignored
 
-<!-- source: bitcoin/examples/checks/lightning-messages.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/lightning-messages.coax check -->
 ```jai
 // Each side of every BigSize boundary, 2^k - 1 and 2^k, writes in the
 // fewest bytes and reads back.
@@ -820,7 +820,7 @@ which loads the example:
 ```
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/lightning-messages.coax
+coax/bin/coax test protocols/bitcoin/examples/checks/lightning-messages.coax
 ```
 
 `coax test` runs 74 checks, including the loaded files' own checks, in

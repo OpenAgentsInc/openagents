@@ -54,7 +54,7 @@ is success.
 
 ## The format
 
-The pinned text, [04.md](../../nostr/nips/official/04.md), defines a kind 4 event
+The pinned text, [04.md](../../protocols/nostr/nips/official/04.md), defines a kind 4 event
 whose content
 
 > MUST be equal to the base64-encoded, aes-256-cbc encrypted string of
@@ -496,15 +496,15 @@ is returned as bytes; checking that it is UTF-8 is the caller's job.
 
 ## The example
 
-The example is [nostr/examples/nip04.coax](../../nostr/examples/nip04.coax). It
+The example is [protocols/nostr/examples/nip04.coax](../../protocols/nostr/examples/nip04.coax). It
 computes the S-box value worked above, prints the first steps of the
 FIPS-197 appendix C.3 trace and the whole block, decrypts the SP 800-38A
 CBC vectors, splits and decrypts the book's message with the shared x and
 with the other side's keys, flips an iv bit, and shows the refusals.
 
-<!-- source: nostr/examples/nip04.coax example -->
+<!-- source: protocols/nostr/examples/nip04.coax example -->
 ```jai
-#load "../../coax/lib/nostr/nip04.coax";
+#load "../../../coax/lib/nostr/nip04.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -630,7 +630,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run nostr/examples/nip04.coax
+coax/bin/coax run protocols/nostr/examples/nip04.coax
 ```
 
 The output matches the values worked out by hand: `ca` and `ed`, the
@@ -691,7 +691,7 @@ The refusals:
   writes nothing.
 
 The book's checks run this program in debug and release builds and compare
-the output with [nostr/fixtures/nip04.out](../../nostr/fixtures/nip04.out).
+the output with [protocols/nostr/fixtures/nip04.out](../../protocols/nostr/fixtures/nip04.out).
 
 ## How the code is checked
 
@@ -718,7 +718,7 @@ No timing measurement was run on `aes.coax`.
 ### Checks in the example
 
 The checks in
-[nostr/examples/checks/nip04.coax](../../nostr/examples/checks/nip04.coax) load the
+[protocols/nostr/examples/checks/nip04.coax](../../protocols/nostr/examples/checks/nip04.coax) load the
 example and compare it with independent values:
 
 - the FIPS-197 appendix C.3 plaintext;
@@ -731,7 +731,7 @@ example and compare it with independent values:
 - the example's message from both key pairs, and each of its refusals;
 - `nip04_encrypt` refusing for every length 0 to 39.
 
-<!-- source: nostr/examples/checks/nip04.coax check -->
+<!-- source: protocols/nostr/examples/checks/nip04.coax check -->
 ```jai
 // True when bytes equal the hex text.
 same_hex :: (bytes: [] u8, text: string) -> bool {
@@ -838,7 +838,7 @@ OPENSSL_PLAIN :: [5] string.["", "fifteen bytes!!", "sixteen bytes!!!", "sevente
 
 ## Sources
 
-- [NIP-04](../../nostr/nips/official/04.md), pinned.
+- [NIP-04](../../protocols/nostr/nips/official/04.md), pinned.
 - [FIPS-197](https://csrc.nist.gov/pubs/fips/197/final), *Advanced
   Encryption Standard*, sections 4.2, 5.1.1, 5.2 and 5.3, and appendices A.3
   and C.3.

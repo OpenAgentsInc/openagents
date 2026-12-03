@@ -15,7 +15,7 @@
 # moved: aethyr/ -> metaverse/engine/
 # moved: metaverse/ -> metaverse/worlds/
 # moved: metaverse-engine/ -> metaverse/engine/
-# moved: tools/coax-nostr/ -> nostr/coax-nostr/
+# moved: tools/coax-nostr/ -> protocols/nostr/coax-nostr/
 # moved: tools/coax-unicode/ -> coax/tests/unicode-tools/
 # moved: apps/openagents-ios/ -> apps/ios/
 # moved: coax/book/ -> books/coax/
@@ -30,9 +30,6 @@
 apps/ios/tools/app_store.py
 coax-libs/microcoder/live.sh
 coax-libs/microcoder/tools_smoke.sh
-proto/tools/check_nostr_sources.py
-proto/tools/compatibility.py
-proto/tools/test_nostr.py
 scripts/join-pylon.sh
 scripts/nips.py
 scripts/prepare-confidential-oracle.sh
@@ -40,43 +37,43 @@ scripts/probe-confidential-pylon.sh
 scripts/publish-coax-book.py
 scripts/pylon-fetch-model.py
 scripts/test_nips.py
-nostr/coax-nostr/ecdh-owned-guards/check.py
-nostr/coax-nostr/ecdh-owned-guards/run.py
-nostr/coax-nostr/ecdh-owned/build.py
-nostr/coax-nostr/ecdh-owned/test_publication.py
-nostr/coax-nostr/ecdh-public-guards/check.py
-nostr/coax-nostr/ecdh-public-guards/run.py
-nostr/coax-nostr/guard-binding/check.py
-nostr/coax-nostr/guard-binding/run.py
-nostr/coax-nostr/large-source-audit/aggregate.py
-nostr/coax-nostr/large-source-audit/check.py
-nostr/coax-nostr/large-source-audit/test_correspondence.py
-nostr/coax-nostr/large-source-audit/test_large_closure.py
-nostr/coax-nostr/large-source-audit/test_public_views.py
-nostr/coax-nostr/large-source-audit/test_signer_entry.py
-nostr/coax-nostr/pbkdf2/browser.ts
-nostr/coax-nostr/phrase-gate/browser.ts
-nostr/coax-nostr/phrase-gate/build.ts
-nostr/coax-nostr/phrase-gate/extra-vectors.ts
-nostr/coax-nostr/phrase-gate/server.cjs
-nostr/coax-nostr/phrase-gate/stage.ts
-nostr/coax-nostr/phrase-gate/staging-browser.ts
-nostr/coax-nostr/phrase-gate/test_phrase_gate.py
-nostr/coax-nostr/public-guard-binding/check.py
-nostr/coax-nostr/public-guard-binding/run.py
-nostr/coax-nostr/public-view-check/aggregate.py
-nostr/coax-nostr/public-view-check/check.py
-nostr/coax-nostr/public-view-check/test_public_views.py
-nostr/coax-nostr/secret-check/aggregate.py
-nostr/coax-nostr/secret-check/check.py
-nostr/coax-nostr/secret-check/test_aggregate.py
-nostr/coax-nostr/secret-check/test_classified.py
-nostr/coax-nostr/secret-check/test_source_policy.py
-nostr/coax-nostr/signer-verification/compare.py
-nostr/coax-nostr/signer-verification/seed_gate.py
-nostr/coax-nostr/signer-verification/test_compare.py
-nostr/coax-nostr/timing/browser.ts
-nostr/coax-nostr/zeroize/test_zeroize.py
+protocols/nostr/coax-nostr/ecdh-owned-guards/check.py
+protocols/nostr/coax-nostr/ecdh-owned-guards/run.py
+protocols/nostr/coax-nostr/ecdh-owned/build.py
+protocols/nostr/coax-nostr/ecdh-owned/test_publication.py
+protocols/nostr/coax-nostr/ecdh-public-guards/check.py
+protocols/nostr/coax-nostr/ecdh-public-guards/run.py
+protocols/nostr/coax-nostr/guard-binding/check.py
+protocols/nostr/coax-nostr/guard-binding/run.py
+protocols/nostr/coax-nostr/large-source-audit/aggregate.py
+protocols/nostr/coax-nostr/large-source-audit/check.py
+protocols/nostr/coax-nostr/large-source-audit/test_correspondence.py
+protocols/nostr/coax-nostr/large-source-audit/test_large_closure.py
+protocols/nostr/coax-nostr/large-source-audit/test_public_views.py
+protocols/nostr/coax-nostr/large-source-audit/test_signer_entry.py
+protocols/nostr/coax-nostr/pbkdf2/browser.ts
+protocols/nostr/coax-nostr/phrase-gate/browser.ts
+protocols/nostr/coax-nostr/phrase-gate/build.ts
+protocols/nostr/coax-nostr/phrase-gate/extra-vectors.ts
+protocols/nostr/coax-nostr/phrase-gate/server.cjs
+protocols/nostr/coax-nostr/phrase-gate/stage.ts
+protocols/nostr/coax-nostr/phrase-gate/staging-browser.ts
+protocols/nostr/coax-nostr/phrase-gate/test_phrase_gate.py
+protocols/nostr/coax-nostr/public-guard-binding/check.py
+protocols/nostr/coax-nostr/public-guard-binding/run.py
+protocols/nostr/coax-nostr/public-view-check/aggregate.py
+protocols/nostr/coax-nostr/public-view-check/check.py
+protocols/nostr/coax-nostr/public-view-check/test_public_views.py
+protocols/nostr/coax-nostr/secret-check/aggregate.py
+protocols/nostr/coax-nostr/secret-check/check.py
+protocols/nostr/coax-nostr/secret-check/test_aggregate.py
+protocols/nostr/coax-nostr/secret-check/test_classified.py
+protocols/nostr/coax-nostr/secret-check/test_source_policy.py
+protocols/nostr/coax-nostr/signer-verification/compare.py
+protocols/nostr/coax-nostr/signer-verification/seed_gate.py
+protocols/nostr/coax-nostr/signer-verification/test_compare.py
+protocols/nostr/coax-nostr/timing/browser.ts
+protocols/nostr/coax-nostr/zeroize/test_zeroize.py
 
 # 2026-11-02: found by tools-check's first enforced run (release.sh) with neither a
 # Firm reason: line nor a place on this list; written after the 2026-10-30 rule or

@@ -6,8 +6,8 @@
 #load "../../../coax/lib/sys/tool.coax";
 #load "../../../coax/lib/sys/fs.coax";
 tool_main :: ()->int #export_c #effects(all) {
- pb:[65536]u8;n:=fs_read("proto/descriptors/environment-execution.pb",pb[..]);g:[1]PkDescriptor;if n<1 || pk_load(g[..],cast(string)pb[0..<n])!="" {return 2;}
- file:[32768]u8;fn:=fs_read("proto/coder/environment-task-v1alpha1.json",file[..]);d:[1]Jv;nodes:[2048]JvNode;if fn<1 || !jv_parse(d[..],cast(string)file[0..<fn],nodes[..]) {return 2;}
+ pb:[65536]u8;n:=fs_read("protocols/proto/descriptors/environment-execution.pb",pb[..]);g:[1]PkDescriptor;if n<1 || pk_load(g[..],cast(string)pb[0..<n])!="" {return 2;}
+ file:[32768]u8;fn:=fs_read("protocols/proto/coder/environment-task-v1alpha1.json",file[..]);d:[1]Jv;nodes:[2048]JvNode;if fn<1 || !jv_parse(d[..],cast(string)file[0..<fn],nodes[..]) {return 2;}
  requests:=[5]string.["start","read","stop","allow","deny"];statuses:=[5]string.["queued","waiting","completed","canceled","unknown"];o:[1]Jo;
  for key:requests {
   raw:[XT_REQUEST_MAX]u8;jo_start(o[..],raw[..]);jv_write(d[0],jv_get(d[0],0,key),o[..]);text:=jo_text(o[..]);fields:[512]JvNode;

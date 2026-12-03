@@ -422,7 +422,7 @@ every few weeks, which needs a node that knows each coin's age.
 
 These parts need a full node, and our node decides no money on its own
 until chapters 80, 93 and 118 are done (the
-[book's rule](../../bitcoin/README.md)):
+[book's rule](../../protocols/bitcoin/README.md)):
 
 - **Broadcast on signet** and confirmation of a refill: our node's
   mempool and relay, chapters 80 and 93, with Bitcoin Core beside it
@@ -441,15 +441,15 @@ until chapters 80, 93 and 118 are done (the
 
 ## The example
 
-[bitcoin/examples/treasury.coax](../../bitcoin/examples/treasury.coax) builds both
+[protocols/bitcoin/examples/treasury.coax](../../protocols/bitcoin/examples/treasury.coax) builds both
 forms of the treasury and the hot wallet, runs a refill from creation to
 the interpreter, shows the five things the agent refuses, spends by the
 recovery path at the delay and one block before, and signs the Taproot
 key path with MuSig2 and the `multi_a` leaf with two keys:
 
-<!-- source: bitcoin/examples/treasury.coax example -->
+<!-- source: protocols/bitcoin/examples/treasury.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/treasury.coax";
+#load "../../../coax/lib/bitcoin/treasury.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -674,7 +674,7 @@ main :: () {
 Run it:
 
 ```shell
-coax/bin/coax run bitcoin/examples/treasury.coax --run-steps 250000000
+coax/bin/coax run protocols/bitcoin/examples/treasury.coax --run-steps 250000000
 ```
 
 It prints:
@@ -739,7 +739,7 @@ the recovery leaf is in the output: true
 ```
 
 The expected output is in
-[bitcoin/fixtures/treasury.out](../../bitcoin/fixtures/treasury.out).
+[protocols/bitcoin/fixtures/treasury.out](../../protocols/bitcoin/fixtures/treasury.out).
 
 The refill's witness has four items (dummy, two signatures, script) and
 the recovery spend's five. At sequence 4,319 the recovery spend is
@@ -751,7 +751,7 @@ final and well formed, and the interpreter refuses it with
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/treasury.coax](../../bitcoin/examples/checks/treasury.coax),
+[protocols/bitcoin/examples/checks/treasury.coax](../../protocols/bitcoin/examples/checks/treasury.coax),
 which loads the example:
 
 - every pair of the three keys (agent and owner, agent and recovery,
@@ -765,7 +765,7 @@ which loads the example:
 - the Taproot form's internal key doesn't depend on the order of the
   agent and the owner, while the `multi_a` leaf does.
 
-<!-- source: bitcoin/examples/checks/treasury.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/treasury.coax check -->
 ```jai
 #load "../treasury.coax";
 
@@ -834,7 +834,7 @@ treasury_with :: (delay: int, script: [] u8, wsh: [] u8, hot: [] u8) -> int {
 ```
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/treasury.coax --run-steps 250000000
+coax/bin/coax test protocols/bitcoin/examples/checks/treasury.coax --run-steps 250000000
 ```
 
 `coax test` runs 512 checks, including the loaded files' own checks,

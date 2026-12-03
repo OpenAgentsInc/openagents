@@ -238,7 +238,7 @@ byte for byte.
 
 ## The example
 
-The example is [nostr/examples/events.coax](../../nostr/examples/events.coax). It
+The example is [protocols/nostr/examples/events.coax](../../protocols/nostr/examples/events.coax). It
 signs chapter 17's event with the test key and prints the public key and ID
 after the first two calls, reads the result back and prints the preimage,
 and verifies it. It then edits the signed event in thirteen ways that refuse
@@ -247,9 +247,9 @@ relay, four altered copies of it, and the example event published in
 NIP-70. The two captured events are at the end of the file, outside the
 listing.
 
-<!-- source: nostr/examples/events.coax example -->
+<!-- source: protocols/nostr/examples/events.coax example -->
 ```jai
-#load "../../coax/lib/nostr/event_sign.coax";
+#load "../../../coax/lib/nostr/event_sign.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -383,7 +383,7 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run nostr/examples/events.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/events.coax --run-steps 250000000
 ```
 
 The signer's compile-time tables need more than the default step budget,
@@ -450,14 +450,14 @@ What the output shows:
   example is not a test vector until something has checked it.
 
 The book's checks run this program in debug and release builds and compare
-the output with [nostr/fixtures/events.out](../../nostr/fixtures/events.out).
+the output with [protocols/nostr/fixtures/events.out](../../protocols/nostr/fixtures/events.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/events.coax](../../nostr/examples/checks/events.coax), which
+[protocols/nostr/examples/checks/events.coax](../../protocols/nostr/examples/checks/events.coax), which
 loads the example. They compare the code with values that come from outside
 it:
 
@@ -473,7 +473,7 @@ it:
 - the ID that Python computes for NIP-70's example, which differs from the
   one printed in the NIP.
 
-<!-- source: nostr/examples/checks/events.coax check -->
+<!-- source: protocols/nostr/examples/checks/events.coax check -->
 ```jai
 // Chapter 17's event signed by a pure-Python BIP-340 signer (hashlib and
 // integers, written from the BIP; it shares no code with Coax) with the same
@@ -559,8 +559,8 @@ verify :: (text: string) -> NostrEvent {
 To run them:
 
 ```shell
-coax/bin/coax test nostr/examples/checks/events.coax --run-steps 250000000
-coax/bin/coax mutate nostr/examples/checks/events.coax --root-only --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/events.coax --run-steps 250000000
+coax/bin/coax mutate protocols/nostr/examples/checks/events.coax --root-only --run-steps 250000000
 ```
 
 On 2026-11-01, `coax test` ran 337 checks, including the loaded files' own
@@ -592,7 +592,7 @@ random events, each under a fresh key, in the release build, covering
 Unicode, control characters, empty tags and content, and edge kinds and
 times. All 10,000 agree with the independent Python NIP-01 serializer and
 BIP-340 verifier in
-[oracle.py](../../nostr/coax-nostr/fuzz/oracle.py). The same harness runs
+[oracle.py](../../protocols/nostr/coax-nostr/fuzz/oracle.py). The same harness runs
 checked and release builds, plain and under ASan and UBSan, and the release
 build as Wasm.
 
@@ -628,9 +628,9 @@ on events signed in Coax; the independent verifier so far is the Python one.
 
 ## Sources
 
-- [NIP-01](../../nostr/nips/official/01.md), the event format, the serialization
+- [NIP-01](../../protocols/nostr/nips/official/01.md), the event format, the serialization
   and the signature rule.
-- [NIP-70](../../nostr/nips/official/70.md), whose example event the example checks.
+- [NIP-70](../../protocols/nostr/nips/official/70.md), whose example event the example checks.
 - [BIP-340](https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki)
   and its pinned
   [test-vectors.csv](../../coax/tests/vectors/upstream/bip340/test-vectors.csv),

@@ -1,7 +1,7 @@
 # Master Scope: One Web App, One Desktop App, One Mobile App
 
 **Date:** 2026-11-29  
-**Source Corpus:** Complete synthesis of the **298-episode OpenAgents archive** (`openagents/docs/transcripts/README.md`, Episodes `001`–`298`, `robotics-show-notes.md`), OpenAgents NIPs (`nostr/nips/openagents/`), Desktop Browser & Exa specs (`docs/browser/`, `docs/exa/`), and current `openagents.com` production code (`origin/main`, post-Epic `#41`, post-Epic `#48`, Epic `#57` & `#63`).
+**Source Corpus:** Complete synthesis of the **298-episode OpenAgents archive** (`openagents/docs/transcripts/README.md`, Episodes `001`–`298`, `robotics-show-notes.md`), OpenAgents NIPs (`protocols/nostr/nips/openagents/`), Desktop Browser & Exa specs (`docs/browser/`, `docs/exa/`), and current `openagents.com` production code (`origin/main`, post-Epic `#41`, post-Epic `#48`, Epic `#57` & `#63`).
 
 ---
 

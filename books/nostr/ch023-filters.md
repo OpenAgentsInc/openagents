@@ -24,7 +24,7 @@ list, inclusive times, and absent lists distinct from empty ones.
 | [filter.coax](../../coax/lib/nostr/filter.coax) | `nf_valid(f)` | Whether a `NostrFilter` is inside the bounded profile: lowercase hex, kinds 0–65535, at most 64 entries per list, one ASCII letter per tag name with no repeats, tag values at most 256 UTF-8 bytes, times and limit within 2^53 (`#authority`) |
 | | `nf_match(f, event)` | Whether a parsed event passes every condition of one valid filter |
 | | `nf_write(f, out, overlap)` | The filter as JSON, in the field order `ids`, `authors`, `kinds`, tags, `since`, `until`, `limit` |
-| [filter_read.coax](../../nostr/relay/filter_read.coax) | `filter_read(text, f, space)` | One filter object's JSON into a `NostrFilter` whose lists point into caller storage (`FrSpace`); returns `FR_OK` or a refusal (`#authority`) |
+| [filter_read.coax](../../protocols/nostr/relay/filter_read.coax) | `filter_read(text, f, space)` | One filter object's JSON into a `NostrFilter` whose lists point into caller storage (`FrSpace`); returns `FR_OK` or a refusal (`#authority`) |
 
 `filter_read.coax` loads `filter.coax`, which loads chapter 21's
 `event.coax`. A filter has no heap: `filter_read` decodes each string into
@@ -194,7 +194,7 @@ F2, and `limit` no longer applies, so a new event like E1 would be sent.
 
 ## The example
 
-The example is [nostr/examples/filters.coax](../../nostr/examples/filters.coax). It
+The example is [protocols/nostr/examples/filters.coax](../../protocols/nostr/examples/filters.coax). It
 builds the four events of the worked example, reads F1 with `filter_read`,
 writes it back with `nf_write`, decides each event with `nf_match`, runs the
 initial queries for F1 (with and without its limit) and F2, and then the
@@ -207,10 +207,10 @@ fields, and verifying signatures is a separate step. `query` is a small
 initial query: it keeps the events `nf_match` accepts, inserts each in
 `ns_newer` order, and cuts the result to `limit`.
 
-<!-- source: nostr/examples/filters.coax example -->
+<!-- source: protocols/nostr/examples/filters.coax example -->
 ```jai
-#load "../../nostr/relay/filter_read.coax";
-#load "../../coax/lib/nostr/store_policy.coax";
+#load "../relay/filter_read.coax";
+#load "../../../coax/lib/nostr/store_policy.coax";
 #import "Basic";
 
 READ :: [6] string.["ok", "json", "field", "type", "space", "invalid"];
@@ -391,7 +391,7 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run nostr/examples/filters.coax
+coax/bin/coax run protocols/nostr/examples/filters.coax
 ```
 
 The program prints:
@@ -488,14 +488,14 @@ caller's storage, refuses the whole filter. A relay answers such a `REQ` with
 sent.
 
 The book's checks run this program in debug and release builds and compare
-the output with [nostr/fixtures/filters.out](../../nostr/fixtures/filters.out).
+the output with [protocols/nostr/fixtures/filters.out](../../protocols/nostr/fixtures/filters.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/filters.coax](../../nostr/examples/checks/filters.coax),
+[protocols/nostr/examples/checks/filters.coax](../../protocols/nostr/examples/checks/filters.coax),
 which loads the example. They compare the code with values from outside it:
 
 - a second matcher, `nip01_match`, written from NIP-01's filter sentences
@@ -510,7 +510,7 @@ which loads the example. They compare the code with values from outside it:
 - one input for each refusal status, the 2^53 − 1 boundary, and 64 against
   65 kinds.
 
-<!-- source: nostr/examples/checks/filters.coax check -->
+<!-- source: protocols/nostr/examples/checks/filters.coax check -->
 ```jai
 // A second matcher, written from NIP-01's filter sentences over small
 // integers instead of JSON and bytes. It shares no code with filter.coax.
@@ -634,8 +634,8 @@ ETAGS :: [4] string.["[]", TAGS1,
 To run them:
 
 ```shell
-coax/bin/coax test nostr/examples/checks/filters.coax
-coax/bin/coax mutate nostr/examples/checks/filters.coax --root-only
+coax/bin/coax test protocols/nostr/examples/checks/filters.coax
+coax/bin/coax mutate protocols/nostr/examples/checks/filters.coax --root-only
 ```
 
 On 2026-11-01, `coax test` ran 213 checks, including the loaded files' own
@@ -650,7 +650,7 @@ the library were not mutated for this chapter.
 lists, AND across fields and inclusive times, the first tag value with JSON
 escapes, every byte value as a hex digit and as a tag name, the 64-entry and
 256-byte bounds, all 52 tag names, forged tag spans, and a parsed fixture
-event. [filter_read.coax](../../nostr/relay/filter_read.coax) checks the
+event. [filter_read.coax](../../protocols/nostr/relay/filter_read.coax) checks the
 round trip through `nf_write`, every refusal status and the storage limits.
 
 [coax/tests/nostr/FILTER.md](../../coax/tests/nostr/FILTER.md) records, for
@@ -683,8 +683,8 @@ runs were not repeated for this chapter.
 
 ## Sources
 
-- [NIP-01](../../nostr/nips/official/01.md), the filter attributes, the empty-list
+- [NIP-01](../../protocols/nostr/nips/official/01.md), the filter attributes, the empty-list
   rule, the tag index, `since` and `until`, `limit` and the `REQ` message.
-- [NIP-12](../../nostr/nips/official/12.md), where generic tag queries were first
+- [NIP-12](../../protocols/nostr/nips/official/12.md), where generic tag queries were first
   defined (now merged into NIP-01).
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

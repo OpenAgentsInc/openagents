@@ -487,7 +487,7 @@ then it has already read the key in variable time.
 
 ## The example
 
-The example is [bitcoin/examples/base58check.coax](../../bitcoin/examples/base58check.coax).
+The example is [protocols/bitcoin/examples/base58check.coax](../../protocols/bitcoin/examples/base58check.coax).
 It works the two small numbers and the address by hand, prints the version
 table, runs Bitcoin Core's three vector files and BIP-32's extended public
 keys, changes each character of the address in turn, and then shows the
@@ -498,11 +498,11 @@ is copied from the pinned files by
 which refuses a file whose SHA-256 differs from its pin. The WIF keys in
 those files are published test keys.
 
-<!-- source: bitcoin/examples/base58check.coax example -->
+<!-- source: protocols/bitcoin/examples/base58check.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/base58.coax";
-#load "../../coax/lib/nostr/hex.coax";
-#load "../../coax/tests/bitcoin/base58_vectors.coax";
+#load "../../../coax/lib/bitcoin/base58.coax";
+#load "../../../coax/lib/nostr/hex.coax";
+#load "../../../coax/tests/bitcoin/base58_vectors.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -666,7 +666,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run bitcoin/examples/base58check.coax
+coax/bin/coax run protocols/bitcoin/examples/base58check.coax
 ```
 
 The output:
@@ -756,14 +756,14 @@ What the output shows:
   `0x02` and an output buffer one character short.
 
 The book's checks run this program in debug and release builds and compare
-the output with [bitcoin/fixtures/base58check.out](../../bitcoin/fixtures/base58check.out).
+the output with [protocols/bitcoin/fixtures/base58check.out](../../protocols/bitcoin/fixtures/base58check.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/base58check.coax](../../bitcoin/examples/checks/base58check.coax),
+[protocols/bitcoin/examples/checks/base58check.coax](../../protocols/bitcoin/examples/checks/base58check.coax),
 which loads the example:
 
 - every Bitcoin Core Base58 pair, both ways, with nothing written past the
@@ -780,7 +780,7 @@ which loads the example:
 - every byte value after zero to three zero bytes, with exactly one `1` per
   zero byte.
 
-<!-- source: bitcoin/examples/checks/base58check.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/base58check.coax check -->
 ```jai
 // Every pair in Bitcoin Core's base58_encode_decode.json encodes and
 // decodes exactly, and decoding writes nothing past the value.
@@ -887,8 +887,8 @@ expected_kind :: (v: B58Valid, script_bytes: int) -> int {
 To run them:
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/base58check.coax
-coax/bin/coax mutate bitcoin/examples/checks/base58check.coax --root-only
+coax/bin/coax test protocols/bitcoin/examples/checks/base58check.coax
+coax/bin/coax mutate protocols/bitcoin/examples/checks/base58check.coax --root-only
 ```
 
 `coax test` runs 71 checks, including the loaded files' own checks, in

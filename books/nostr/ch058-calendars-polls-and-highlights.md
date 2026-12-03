@@ -683,7 +683,7 @@ n84_read :: (e:NostrEvent)->N84Highlight {
 ## The example
 
 The example is
-[nostr/examples/calendars-polls.coax](../../nostr/examples/calendars-polls.coax). It
+[protocols/nostr/examples/calendars-polls.coax](../../protocols/nostr/examples/calendars-polls.coax). It
 signs 11 events with published test keys: BIP-340 test vectors 0 to 3 as
 Alice, Bob, Carol and Mallory, and the secret keys 1 and 2 as Dave and
 Erin. Alice publishes a date event M (a two-day meetup), a time event T (a
@@ -694,12 +694,12 @@ example, written by `n88_response_tags`. Erin highlights a sentence from a
 web page. Then the example reads every event back and tallies the poll.
 The refusals use unsigned events, because no signer here would write them.
 
-<!-- source: nostr/examples/calendars-polls.coax example -->
+<!-- source: protocols/nostr/examples/calendars-polls.coax example -->
 ```jai
-#load "../../coax/lib/nostr/nip52.coax";
-#load "../../coax/lib/nostr/nip88.coax";
-#load "../../coax/lib/nostr/nip84.coax";
-#load "../../coax/lib/nostr/event_sign.coax";
+#load "../../../coax/lib/nostr/nip52.coax";
+#load "../../../coax/lib/nostr/nip88.coax";
+#load "../../../coax/lib/nostr/nip84.coax";
+#load "../../../coax/lib/nostr/event_sign.coax";
 #import "Basic";
 
 CALENDAR :: [14] string.["ok", "event", "kind", "bad tag", "missing", "bad date", "bad time", "end not after start", "bad time zone", "bad day", "not a calendar event", "unknown status", "unknown fb", "limit"];
@@ -907,10 +907,10 @@ main :: () {
 Run it with:
 
 ```shell
-coax/bin/coax run nostr/examples/calendars-polls.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/calendars-polls.coax --run-steps 250000000
 ```
 
-It prints this transcript, which `nostr/fixtures/calendars-polls.out` holds
+It prints this transcript, which `protocols/nostr/fixtures/calendars-polls.out` holds
 and the book's checks compare in debug and release. It exits with status 0.
 
 ```text
@@ -977,7 +977,7 @@ exact diagnostic:
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/calendars-polls.coax](../../nostr/examples/checks/calendars-polls.coax),
+[protocols/nostr/examples/checks/calendars-polls.coax](../../protocols/nostr/examples/checks/calendars-polls.coax),
 which loads the example, so running the example doesn't run them. They
 compare the code with values that share no code with it:
 
@@ -999,7 +999,7 @@ compare the code with values that share no code with it:
 - NIP-52's time-event and RSVP examples and NIP-84's attribution example,
   with their placeholders filled, each read as the NIP describes.
 
-<!-- source: nostr/examples/checks/calendars-polls.coax check -->
+<!-- source: protocols/nostr/examples/checks/calendars-polls.coax check -->
 ```jai
 // The ids from a Python script written from NIP-01, NIP-52, NIP-88 and
 // NIP-84 (it shares no code with Coax): hashlib.sha256 of
@@ -1122,7 +1122,7 @@ differ only in their first or last byte.
 coax/bin/coax test coax/lib/nostr/nip52.coax
 coax/bin/coax test coax/lib/nostr/nip88.coax
 coax/bin/coax test coax/lib/nostr/nip84.coax
-coax/bin/coax test nostr/examples/checks/calendars-polls.coax --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/calendars-polls.coax --run-steps 250000000
 coax/bin/coax mutate coax/lib/nostr/nip52.coax --root-only
 coax/bin/coax mutate coax/lib/nostr/nip88.coax --root-only
 coax/bin/coax mutate coax/lib/nostr/nip84.coax --root-only
@@ -1154,7 +1154,7 @@ mutation run of the example were not run.
 
 ## Sources
 
-- [NIP-52](../../nostr/nips/official/52.md)
-- [NIP-88](../../nostr/nips/official/88.md)
-- [NIP-84](../../nostr/nips/official/84.md)
+- [NIP-52](../../protocols/nostr/nips/official/52.md)
+- [NIP-88](../../protocols/nostr/nips/official/88.md)
+- [NIP-84](../../protocols/nostr/nips/official/84.md)
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

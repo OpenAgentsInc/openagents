@@ -319,7 +319,7 @@ admission accept the maximum and refuse the next bucket.
 
 ## The example
 
-The example is [nostr/examples/nip44.coax](../../nostr/examples/nip44.coax). It
+The example is [protocols/nostr/examples/nip44.coax](../../protocols/nostr/examples/nip44.coax). It
 prints the padding table, splits a message key, derives row 0's
 conversation key from both sides, encrypts row 0 and row 3 byte for byte,
 decrypts row 0 back, and then shows the refusals: three edits of the row 0
@@ -327,10 +327,10 @@ payload, all 12 `invalid.decrypt` rows and the length limits. All keys are
 published test values from the vector file; never use them for real
 messages.
 
-<!-- source: nostr/examples/nip44.coax example -->
+<!-- source: protocols/nostr/examples/nip44.coax example -->
 ```jai
-#load "../../coax/lib/nostr/nip44-key.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/nostr/nip44-key.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -495,7 +495,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run nostr/examples/nip44.coax
+coax/bin/coax run protocols/nostr/examples/nip44.coax
 ```
 
 It prints:
@@ -581,14 +581,14 @@ first:
   it.
 
 The book's checks run this program in debug and release builds and compare
-the output with [nostr/fixtures/nip44.out](../../nostr/fixtures/nip44.out).
+the output with [protocols/nostr/fixtures/nip44.out](../../protocols/nostr/fixtures/nip44.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/nip44.coax](../../nostr/examples/checks/nip44.coax), which
+[protocols/nostr/examples/checks/nip44.coax](../../protocols/nostr/examples/checks/nip44.coax), which
 loads the example. They compare the code with the vector file, the NIP's
 pseudocode and the NIP's extended-prefix table:
 
@@ -610,7 +610,7 @@ pseudocode and the NIP's extended-prefix table:
   match the NIP's table, with `NIP44_COMPAT` refusing the two longer ones
   both to encrypt and to decrypt.
 
-<!-- source: nostr/examples/checks/nip44.coax check -->
+<!-- source: protocols/nostr/examples/checks/nip44.coax check -->
 ```jai
 // Decode an even number of hex digits into buf; return the byte count.
 hex_into :: (text: string, buf: [] u8) -> int {
@@ -805,8 +805,8 @@ BOUNDARY :: [3] string.[
 To run them:
 
 ```shell
-coax/bin/coax test nostr/examples/checks/nip44.coax
-coax/bin/coax mutate nostr/examples/checks/nip44.coax --root-only
+coax/bin/coax test protocols/nostr/examples/checks/nip44.coax
+coax/bin/coax mutate protocols/nostr/examples/checks/nip44.coax --root-only
 ```
 
 On 2026-11-01, `coax test` ran 225 checks, including the loaded files' own
@@ -879,7 +879,7 @@ invalid) in chapter 14's checks and `nip44_key_vectors.coax`, and
 
 ## Sources
 
-- [NIP-44](../../nostr/nips/official/44.md), and its pinned
+- [NIP-44](../../protocols/nostr/nips/official/44.md), and its pinned
   [nip44.vectors.json](../../coax/tests/vectors/upstream/nip44/nip44.vectors.json)
   (sha256 `269ed0f6...`), listed in
   [coax/tests/vectors/SOURCES.md](../../coax/tests/vectors/SOURCES.md).

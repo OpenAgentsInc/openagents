@@ -180,15 +180,15 @@ a check in `secp_scalar.coax` confirms it equals 18,446,744,073,709,551,615.
 ## The example
 
 The example is
-[bitcoin/examples/big-integers-in-limbs.coax](../../bitcoin/examples/big-integers-in-limbs.coax).
+[protocols/bitcoin/examples/big-integers-in-limbs.coax](../../protocols/bitcoin/examples/big-integers-in-limbs.coax).
 It prints the limbs of the values worked out above, the bound certificate,
 the scalar bound, and four refusals.
 
-<!-- source: bitcoin/examples/big-integers-in-limbs.coax example -->
+<!-- source: protocols/bitcoin/examples/big-integers-in-limbs.coax example -->
 ```jai
-#load "../../coax/lib/crypto/secp_field.coax";
-#load "../../coax/lib/crypto/secp_scalar.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/crypto/secp_field.coax";
+#load "../../../coax/lib/crypto/secp_scalar.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 // Print the ten limbs of a field element, lowest first.
@@ -269,7 +269,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run bitcoin/examples/big-integers-in-limbs.coax
+coax/bin/coax run protocols/bitcoin/examples/big-integers-in-limbs.coax
 ```
 
 ```text
@@ -321,7 +321,7 @@ The last four lines are refusals:
 
 The example adds two checks of its own:
 
-<!-- source: bitcoin/examples/big-integers-in-limbs.coax check -->
+<!-- source: protocols/bitcoin/examples/big-integers-in-limbs.coax check -->
 ```jai
 // The hand-derived values from the chapter, checked against the code.
 #test "hand-derived limbs match the code" {
@@ -367,7 +367,7 @@ The library files carry the main checks:
 The Python harnesses compare the code with Python's arbitrary-precision
 integers, an implementation that shares nothing with the limbs. The
 reference is
-[nostr/coax-nostr/fuzz/oracle.py](../../nostr/coax-nostr/fuzz/oracle.py):
+[protocols/nostr/coax-nostr/fuzz/oracle.py](../../protocols/nostr/coax-nostr/fuzz/oracle.py):
 
 - [coax/tests/nostr/secp_field.py](../../coax/tests/nostr/secp_field.py)
   builds `secp_field.coax` as a native library and as wasm. It checks
@@ -381,7 +381,7 @@ reference is
 To run the checks:
 
 ```shell
-coax/bin/coax test bitcoin/examples/big-integers-in-limbs.coax
+coax/bin/coax test protocols/bitcoin/examples/big-integers-in-limbs.coax
 coax/bin/coax mutate coax/lib/crypto/secp_field.coax
 coax/bin/coax mutate coax/lib/crypto/secp_scalar.coax
 python3 coax/tests/nostr/secp_field.py
@@ -417,7 +417,7 @@ harnesses pass, and the native and wasm builds agree.
   which defines p and n for secp256k1.
 - [SEC 2](https://www.secg.org/sec2-v2.pdf), section 2.4.1, the secp256k1
   domain parameters.
-- [NIP-01](../../nostr/nips/official/01.md), which uses BIP-340 Schnorr signatures on
+- [NIP-01](../../protocols/nostr/nips/official/01.md), which uses BIP-340 Schnorr signatures on
   secp256k1.
 - The verification records:
   [coax-secp-field-2026-10-28.md](../../docs/verification/coax-secp-field-2026-10-28.md)

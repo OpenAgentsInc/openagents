@@ -1,4 +1,4 @@
-// Hold Microcoder's worker lines (proto/coder/microcoder-worker-lines-v1.json, Protocol C11,
+// Hold Microcoder's worker lines (protocols/proto/coder/microcoder-worker-lines-v1.json, Protocol C11,
 // GitHub #13250) to their one codec, mcworker-wire.coax. The profile names every line and its
 // members, and holds runs: the lines a worker and its owner wrote each way, byte for byte. For
 // each line of each run this check
@@ -11,7 +11,7 @@
 // Every kind must be in some run. Every line under "skipped" must read as no line at all.
 // The check never writes a line to compare with itself: every line of a run came from a program
 // that ran.
-//   coax/web/tool.sh coax-libs/agent/engine/mcworker-profile.coax proto/coder/microcoder-worker-lines-v1.json
+//   coax/web/tool.sh coax-libs/agent/engine/mcworker-profile.coax protocols/proto/coder/microcoder-worker-lines-v1.json
 #import "Basic";
 #load "mcworker-wire.coax";
 #load "../../../coax/lib/json/json.coax";
@@ -21,8 +21,8 @@
 
 MP_FILE :: 524288;
 MP_LINE :: 16384;
-MP_PATH :: "proto/coder/microcoder-worker-lines-v1.json";
-MP_CHECK :: "coax/web/tool.sh coax-libs/agent/engine/mcworker-profile.coax proto/coder/microcoder-worker-lines-v1.json";
+MP_PATH :: "protocols/proto/coder/microcoder-worker-lines-v1.json";
+MP_CHECK :: "coax/web/tool.sh coax-libs/agent/engine/mcworker-profile.coax protocols/proto/coder/microcoder-worker-lines-v1.json";
 // The profile's names for the kinds: an owner's line by the member that makes it its kind, a
 // worker's by its kind, except steered and queued, the worker's {"kind":"steer"} and
 // {"kind":"queue"} (named as the codec names them, apart from the owner's steer and queue lines).

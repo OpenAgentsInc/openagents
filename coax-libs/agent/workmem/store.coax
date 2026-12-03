@@ -3,7 +3,7 @@
 // nothing is dropped: a row is only shown or not shown (view.coax).
 //
 // The store is a log. Every change to it is one JSON line (schema
-// openagents.workmem.v1, proto/coder/workmem-v1.json), and the rows in memory
+// openagents.workmem.v1, protocols/proto/coder/workmem-v1.json), and the rows in memory
 // are what applying the lines in order makes. wm_put_* writes a line and
 // applies it; wm_apply applies a line that was written before; so a store
 // reopened from its file (wm_load) is the store that wrote it. This file is

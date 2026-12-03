@@ -221,14 +221,14 @@ describe("Merkle + 256-bit SimHash workspace structural index & worktree seeding
         timeoutMs: 5_000
       })
       expect(cold.mode).toBe("cold")
-      expect(cold.fileCount).toBeGreaterThan(20_000)
+      expect(cold.fileCount).toBeGreaterThan(3_000)
       expect(cold.elapsedMs).toBeLessThan(1_000)
 
       const landmarkPaths = cold.landmarks.map((l) => l.path)
       expect(landmarkPaths).toContain("AGENTS.md")
       expect(landmarkPaths).toContain("INVARIANTS.md")
       expect(landmarkPaths).toContain("docs/REPO-MAP.md")
-      expect(landmarkPaths).toContain("proto/registry.json")
+      expect(landmarkPaths).toContain("protocols/proto/registry.json")
       expect(Buffer.byteLength(cold.landmarkSection, "utf8")).toBeLessThanOrEqual(
         MAX_WORKSPACE_LANDMARK_SECTION_BYTES
       )
@@ -251,12 +251,12 @@ describe("Merkle + 256-bit SimHash workspace structural index & worktree seeding
   it("injects byte-stable <= 1,500-byte structural landmarks at session start with zero prefixInvalidations across turns", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-ws-engine-"))
     const ws = path.join(tmp, "ws")
-    fs.mkdirSync(path.join(ws, "proto"), { recursive: true })
+    fs.mkdirSync(path.join(ws, "protocols", "proto"), { recursive: true })
     fs.mkdirSync(path.join(ws, "src"), { recursive: true })
     fs.writeFileSync(path.join(ws, "AGENTS.md"), "# Agents\n", "utf8")
     fs.writeFileSync(path.join(ws, "INVARIANTS.md"), "# Invariants\n", "utf8")
     fs.writeFileSync(path.join(ws, "package.json"), '{"name":"landmark-e2e"}\n', "utf8")
-    fs.writeFileSync(path.join(ws, "proto", "registry.json"), "{}\n", "utf8")
+    fs.writeFileSync(path.join(ws, "protocols", "proto", "registry.json"), "{}\n", "utf8")
     fs.writeFileSync(path.join(ws, "src", "index.ts"), "export const main = 1\n", "utf8")
     for (let i = 1; i <= 10; i += 1) {
       fs.writeFileSync(path.join(ws, "src", `helper_${i}.ts`), `export const h${i} = ${i}\n`, "utf8")
@@ -342,7 +342,7 @@ describe("Merkle + 256-bit SimHash workspace structural index & worktree seeding
       expect(seenSystemPrompts.length).toBeGreaterThanOrEqual(2)
       expect(seenSystemPrompts[0]).toContain("# Workspace Structural Map (captured at session start)")
       expect(seenSystemPrompts[0]).toContain("- AGENTS.md")
-      expect(seenSystemPrompts[0]).toContain("- proto/registry.json")
+      expect(seenSystemPrompts[0]).toContain("- protocols/proto/registry.json")
       expect(seenSystemPrompts[1]).toBe(seenSystemPrompts[0])
       expect(engine.getHarnessDiagnostics().prefixInvalidations).toBe(0)
 

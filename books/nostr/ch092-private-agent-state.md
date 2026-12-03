@@ -47,10 +47,10 @@ metrics are not built yet; see [What is not built](#what-is-not-built).
 | [nipae.coax](../../coax/lib/nostr/nipae.coax) | `ae_open(text, secret, agent_x, owner_x, as_owner, w, a)` | NIP-AE's five validity rules, in order, for the agent or the owner |
 | [nipae.coax](../../coax/lib/nostr/nipae.coax) | `ae_head(records, d)`, `ae_accept(held, next)` | Head selection, and the same rule as a rollback refusal |
 | [nipae.coax](../../coax/lib/nostr/nipae.coax) | `ae_write_at(now, head)` | The next `created_at`, or a conflict |
-| [nipao.coax](../../nostr/relay/nipao.coax) | `ao_admit(text, pairs, now, scratch)` | The relay's check of one observer frame |
-| [nipao.coax](../../nostr/relay/nipao.coax) | `ps_route(text, pairs, now, scratch, snapshot)` | The relay's entry for private agent state: memory only, refused, or stored |
-| [nipao.coax](../../nostr/relay/nipao.coax) | `ps_log(route, out)` | The audit line, which never names a frame |
-| [nipao.coax](../../nostr/relay/nipao.coax) | `ao_open(text, secret, me_x, agent_x, w, a)` | The client's check and decryption of a frame |
+| [nipao.coax](../../protocols/nostr/relay/nipao.coax) | `ao_admit(text, pairs, now, scratch)` | The relay's check of one observer frame |
+| [nipao.coax](../../protocols/nostr/relay/nipao.coax) | `ps_route(text, pairs, now, scratch, snapshot)` | The relay's entry for private agent state: memory only, refused, or stored |
+| [nipao.coax](../../protocols/nostr/relay/nipao.coax) | `ps_log(route, out)` | The audit line, which never names a frame |
+| [nipao.coax](../../protocols/nostr/relay/nipao.coax) | `ao_open(text, secret, me_x, agent_x, w, a)` | The client's check and decryption of a frame |
 
 Both files are new with this chapter, and both are `#authority` files:
 `nipae.coax` decides who reads and writes an agent's memory and which
@@ -472,7 +472,7 @@ sender and the recipient. A frame has exactly one `p`, one `agent` and one
   by the owner, `p` is the agent, `agent` is the agent. The only control
   type is `cancel_turn`.
 
-<!-- source: nostr/relay/nipao.coax codes -->
+<!-- source: protocols/nostr/relay/nipao.coax codes -->
 ```jai
 AO_FANOUT :: cast(u32)0;    // relay: fan out in memory; client: a frame it reads
 AO_DROP :: cast(u32)1;      // an unknown frame value: OK to the publisher, delivered to nobody
@@ -498,7 +498,7 @@ PS_STORED :: 0; PS_MEMORY :: 1; PS_DROPPED :: 2; PS_REFUSED :: 3; PS_EPHEMERAL :
 AO_REGION :: 131072;
 ```
 
-<!-- source: nostr/relay/nipao.coax record -->
+<!-- source: protocols/nostr/relay/nipao.coax record -->
 ```jai
 // One ownership record, as 64-hex keys.
 AoPair :: struct {agent:string; owner:string;}
@@ -516,7 +516,7 @@ authorization: the relay must find the agent-owner pair in its own
 ownership records. NIP-AO recommends a window of ±5 minutes around the
 relay's clock:
 
-<!-- source: nostr/relay/nipao.coax tags -->
+<!-- source: protocols/nostr/relay/nipao.coax tags -->
 ```jai
 // Exactly one p and one agent (64 hex each, written as plain hex, copied
 // out) and one frame. Returns the frame (AO_TELEMETRY, AO_CONTROL or
@@ -544,7 +544,7 @@ ao_tags :: (tags:string,p:[]u8,agent:[]u8)->int #effects(all) {
 }
 ```
 
-<!-- source: nostr/relay/nipao.coax admit -->
+<!-- source: protocols/nostr/relay/nipao.coax admit -->
 ```jai
 ao_owns :: (pairs:[]AoPair,agent:string,owner:string)->bool #effects(all) {
   for q:pairs {if q.agent==agent && q.owner==owner {return true;}}
@@ -598,7 +598,7 @@ An engram is stored as it was signed: its content is ciphertext.
 The audit line names a stored event's kind, id and size, and a refusal's
 code. It writes nothing for a frame, whatever happened to it:
 
-<!-- source: nostr/relay/nipao.coax route -->
+<!-- source: protocols/nostr/relay/nipao.coax route -->
 ```jai
 // The relay's entry for one EVENT. snapshot receives a stored event's
 // frame; a 24200 never touches it.
@@ -646,7 +646,7 @@ decrypts, `ao_open` checks that the frame is addressed to this client
 (`p`) and comes from the agent it trusts (`agent`). It ignores unknown
 telemetry kinds and control types, as NIP-AO requires:
 
-<!-- source: nostr/relay/nipao.coax open -->
+<!-- source: protocols/nostr/relay/nipao.coax open -->
 ```jai
 ao_done :: (r:AoOpened,error:u32,w:[]AoWork)->AoOpened #effects(all) {
   for i:0..<AO_REGION {w[0].scratch[i]=0;w[0].body[i]=0;w[0].cipher[i]=0;w[0].cipher[AO_REGION+i]=0;}
@@ -765,7 +765,7 @@ canary:
 
 ## The example
 
-[nostr/examples/private-agent-state.coax](../../nostr/examples/private-agent-state.coax)
+[protocols/nostr/examples/private-agent-state.coax](../../protocols/nostr/examples/private-agent-state.coax)
 runs the worked examples at fixed clocks. The engrams are sealed and
 signed by Coax; the frames and the refused engrams were signed by an
 independent NIP-44 and BIP-340 in Python
@@ -773,7 +773,7 @@ independent NIP-44 and BIP-340 in Python
 
 The agent's write and the reader's open:
 
-<!-- source: nostr/examples/private-agent-state.coax write -->
+<!-- source: protocols/nostr/examples/private-agent-state.coax write -->
 ```jai
 // The agent writes body at slug: created_at from the head it holds and its
 // clock, then seal and sign. The signed event goes to out; "" when refused.
@@ -794,7 +794,7 @@ agent_write :: (slug:string,body:string,now:int,head:AeRecord,n:int,w:[]AeWork,o
 }
 ```
 
-<!-- source: nostr/examples/private-agent-state.coax read -->
+<!-- source: protocols/nostr/examples/private-agent-state.coax read -->
 ```jai
 // Opens text as the owner (or the agent, or a stranger by secret).
 open_as :: (text:string,secret_hex:string,as_owner:bool,w:[]AeWork,store:[]u8)->AeRecord {
@@ -811,7 +811,7 @@ show_record :: (who:string,r:AeRecord) {
 
 Two versions, then the owner's view and the rollback:
 
-<!-- source: nostr/examples/private-agent-state.coax versions -->
+<!-- source: protocols/nostr/examples/private-agent-state.coax versions -->
 ```jai
   e1:=agent_write("mem/example",PSV_BODY1,1700000000,none,1,w[..],e1buf[..]);
   v1:=open_as(e1,PSV_AGENT_SECRET,false,w[..],s1[..]);
@@ -820,7 +820,7 @@ Two versions, then the owner's view and the rollback:
   
 ```
 
-<!-- source: nostr/examples/private-agent-state.coax owner -->
+<!-- source: protocols/nostr/examples/private-agent-state.coax owner -->
 ```jai
   r1:=open_as(e1,PSV_OWNER_SECRET,true,w[..],s1[..]);show_record("owner, version 1",r1);
   r2:=open_as(e2,PSV_OWNER_SECRET,true,w[..],s2[..]);show_record("owner, version 2",r2);
@@ -835,7 +835,7 @@ Two versions, then the owner's view and the rollback:
 The relay routes three engrams, three frames, a stranger's frame and the
 NIP-PMA reservation:
 
-<!-- source: nostr/examples/private-agent-state.coax relay -->
+<!-- source: protocols/nostr/examples/private-agent-state.coax relay -->
 ```jai
   canary:=agent_write("mem/canary",PSV_CANARY_BODY,1700000004,none,5,w[..],cbuf[..]);
   pairs:=[1]AoPair.[AoPair.{agent=PSV_AGENT_X,owner=PSV_OWNER_X}];
@@ -855,7 +855,7 @@ NIP-PMA reservation:
 
 And the canary:
 
-<!-- source: nostr/examples/private-agent-state.coax canary -->
+<!-- source: protocols/nostr/examples/private-agent-state.coax canary -->
 ```jai
   aw:[1]AoWork;fs:[4096]u8;fa:=[1]AoText.[AoText.{buf=fs[..]}];osk:=key_of(PSV_OWNER_SECRET);
   mem:=open_as(canary,PSV_OWNER_SECRET,true,w[..],s4[..]);
@@ -870,10 +870,10 @@ And the canary:
 ```
 
 ```shell
-coax/bin/coax run nostr/examples/private-agent-state.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/private-agent-state.coax --run-steps 250000000
 ```
 
-The transcript, [private-agent-state.out](../../nostr/fixtures/private-agent-state.out):
+The transcript, [private-agent-state.out](../../protocols/nostr/fixtures/private-agent-state.out):
 
 ```text
 -- the agent writes mem/example twice
@@ -936,7 +936,7 @@ log.
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/private-agent-state.coax](../../nostr/examples/checks/private-agent-state.coax),
+[protocols/nostr/examples/checks/private-agent-state.coax](../../protocols/nostr/examples/checks/private-agent-state.coax),
 which loads the example:
 
 - NIP-AE's published reference vectors, copied from the NIP and not from
@@ -958,9 +958,9 @@ which loads the example:
   read as printed refuses at the event reader. Its decrypted payloads are
   well formed, and the client reads them.
 
-<!-- source: nostr/examples/checks/private-agent-state.coax check -->
+<!-- source: protocols/nostr/examples/checks/private-agent-state.coax check -->
 ```jai
-// Copied from NIP-AE's "Reference test vectors" (nostr/nips/block/NIP-AE.md),
+// Copied from NIP-AE's "Reference test vectors" (protocols/nostr/nips/block/NIP-AE.md),
 // not from any code: K_c, the three d tags, and events 1 and 3's ids and
 // signatures. coax/tests/nostr/private_state_vectors.py reproduces every one
 // of them with nip59_reference.py's integer secp256k1, ChaCha20 and BIP-340
@@ -1006,7 +1006,7 @@ NIP_AO_WIRE :: "{\"id\":\"a1b2c3d4...\",\"kind\":24200,\"pubkey\":\"agent_pubkey
 ```
 
 ```shell
-coax/bin/coax test nostr/examples/checks/private-agent-state.coax --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/private-agent-state.coax --run-steps 250000000
 ```
 
 `coax test` runs 469 checks, including the loaded files' own checks; all pass.
@@ -1033,8 +1033,8 @@ line never names a frame, and every client refusal and payload field.
 ```shell
 coax/bin/coax test coax/lib/nostr/nipae.coax --library --run-steps 250000000
 coax/bin/coax mutate coax/lib/nostr/nipae.coax --root-only --library --run-steps 250000000
-coax/bin/coax test nostr/relay/nipao.coax --library --run-steps 250000000
-coax/bin/coax mutate nostr/relay/nipao.coax --root-only --library --run-steps 250000000
+coax/bin/coax test protocols/nostr/relay/nipao.coax --library --run-steps 250000000
+coax/bin/coax mutate protocols/nostr/relay/nipao.coax --root-only --library --run-steps 250000000
 ```
 
 On 2026-11-01, each file's checks passed (`coax test` runs the loaded files' checks too: 429 for `nipae.coax`, 353 for `nipao.coax`), and root-only `coax mutate`, run in four shards each, killed every mutant: 389 of 389 in `nipae.coax` and 318 of 318 in `nipao.coax`. None survived and none is marked equivalent. Earlier runs left survivors where a decision could not be observed: an overflow branch whose result equals an empty value's (tag values are now compared as JSON strings, not unescaped into a fixed buffer), initial values that every path overwrites, a type code no test could tell from another, a JSON policy whose larger limit only a body over 65,536 bytes shows, key-length checks that the conversation key repeats, and an author loop whose first byte was never the only difference. The code was simplified so each decision is made once, and tests were added for the rest. The test builders live in `coax/tests/nostr/nipae_fixtures.coax` and `nipao_fixtures.coax`, so root-only mutation mutates the library code. The example matches its transcript in debug and release. The compiler was the cached release build `~/.cache/coax-release/bcefdc7f…`, not rebuilt in the worktree. The full mutation run (`COAX_MUTATION_FULL=1`) and the whole-book example run were not run.
@@ -1064,9 +1064,9 @@ On 2026-11-01, each file's checks passed (`coax test` runs the loaded files' che
 
 ## Sources
 
-- [Block NIP-AE](../../nostr/nips/block/NIP-AE.md)
-- [Block NIP-AP](../../nostr/nips/block/NIP-AP.md)
-- [Block NIP-AO](../../nostr/nips/block/NIP-AO.md)
-- [Block NIP-AM](../../nostr/nips/block/NIP-AM.md)
-- [Block NIP-PMA](../../nostr/nips/block/NIP-PMA.md)
+- [Block NIP-AE](../../protocols/nostr/nips/block/NIP-AE.md)
+- [Block NIP-AP](../../protocols/nostr/nips/block/NIP-AP.md)
+- [Block NIP-AO](../../protocols/nostr/nips/block/NIP-AO.md)
+- [Block NIP-AM](../../protocols/nostr/nips/block/NIP-AM.md)
+- [Block NIP-PMA](../../protocols/nostr/nips/block/NIP-PMA.md)
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

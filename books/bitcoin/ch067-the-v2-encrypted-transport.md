@@ -448,15 +448,15 @@ past the table's end is refused.
 
 ## The example
 
-The example is [bitcoin/examples/v2-transport.coax](../../bitcoin/examples/v2-transport.coax).
+The example is [protocols/bitcoin/examples/v2-transport.coax](../../protocols/bitcoin/examples/v2-transport.coax).
 It runs BIP-324's seven packet vectors from the private key to the
 ciphertext, and has a receiver open each one. Then two peers with keys 1
 and 2 do a handshake in memory, exchange two messages, and cross a rekey.
 
-<!-- source: bitcoin/examples/v2-transport.coax example -->
+<!-- source: protocols/bitcoin/examples/v2-transport.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/v2transport.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/bitcoin/v2transport.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 // Bytes as lowercase hex, at most 256 of them.
@@ -615,7 +615,7 @@ stack than the default 8 MiB. From the repository root:
 
 ```shell
 ulimit -S -s 24576
-coax/bin/coax run bitcoin/examples/v2-transport.coax
+coax/bin/coax run protocols/bitcoin/examples/v2-transport.coax
 ```
 
 The output:
@@ -673,14 +673,14 @@ What the output shows:
 
 The book's checks run this program in debug and release builds and
 compare the output with
-[bitcoin/fixtures/v2-transport.out](../../bitcoin/fixtures/v2-transport.out).
+[protocols/bitcoin/fixtures/v2-transport.out](../../protocols/bitcoin/fixtures/v2-transport.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/v2-transport.coax](../../bitcoin/examples/checks/v2-transport.coax),
+[protocols/bitcoin/examples/checks/v2-transport.coax](../../protocols/bitcoin/examples/checks/v2-transport.coax),
 which loads the example:
 
 - BIP-324's rows 0 and 2 from the private key, every byte of the
@@ -690,7 +690,7 @@ which loads the example:
 - 230 packets, decoys and data in turn, open across the rekey at 224
 - every short ID writes as one byte and reads back
 
-<!-- source: bitcoin/examples/checks/v2-transport.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/v2-transport.coax check -->
 ```jai
 // A sender and a receiver in step, from two fixed keys: no key exchange,
 // so each check starts cheaply.
@@ -747,7 +747,7 @@ pair :: (c: [] V2Cipher, d: [] V2Cipher) {
 ```
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/v2-transport.coax
+coax/bin/coax test protocols/bitcoin/examples/checks/v2-transport.coax
 ```
 
 `coax test` runs 257 checks, including the loaded files' own checks, in

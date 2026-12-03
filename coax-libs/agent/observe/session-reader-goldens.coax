@@ -1,14 +1,14 @@
 // The session reader's goldens (compliance plan step C10, GitHub #13250):
-// proto/coder/session-reader-v1.json holds replies `coder session-read` printed, with the
+// protocols/proto/coder/session-reader-v1.json holds replies `coder session-read` printed, with the
 // transcripts it read. For each reply this check
-//   - holds its keys to the json_names of its message in proto/descriptors/coder-session-reader.pb:
+//   - holds its keys to the json_names of its message in protocols/proto/descriptors/coder-session-reader.pb:
 //     each field once, in field order, in every nested object too;
 //   - for a conversation or a context page, reads the fixture's transcript through the one writer
 //     (claude-history.coax: csr_parse, csr_select, csr_show_mode) and requires the reply's exact bytes;
 //   - for a refusal, writes it again with csr_error; for a list or an ambiguous reference, requires
 //     the writer's opening.
 // The readers of these replies are models and MCP clients, so no reader of ours is held here.
-//   coax/web/tool.sh coax-libs/agent/observe/session-reader-goldens.coax proto/coder/session-reader-v1.json
+//   coax/web/tool.sh coax-libs/agent/observe/session-reader-goldens.coax protocols/proto/coder/session-reader-v1.json
 #import "Basic";
 #load "claude-history.coax";
 #load "../../../coax/lib/proto/importer.coax";
@@ -17,7 +17,7 @@
 #load "../../../coax/lib/sys/args.coax";
 #load "../../../coax/lib/sys/fs.coax";
 
-SG_DESCRIPTOR :: "proto/descriptors/coder-session-reader.pb";
+SG_DESCRIPTOR :: "protocols/proto/descriptors/coder-session-reader.pb";
 SG_N :: 6;
 SG_KINDS :: [SG_N] string.["sessions", "conversation", "context", "ambiguous", "refusal", "refusal_code"];
 SG_MESSAGES :: [SG_N] string.[".openagents.coder.session_reader.v1.Sessions", ".openagents.coder.session_reader.v1.Conversation", ".openagents.coder.session_reader.v1.Context",

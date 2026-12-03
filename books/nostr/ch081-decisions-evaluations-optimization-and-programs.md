@@ -49,8 +49,8 @@ records are described and not built; see [What is not built](#what-is-not-built)
 | [coax/lib/claude/fields.coax](../../coax/lib/claude/fields.coax) | The JSON field reader all three files use, over [json.coax](../../coax/lib/nostr/json.coax) |
 | [coax/tests/nostr/dec_eval_vectors.py](../../coax/tests/nostr/dec_eval_vectors.py) | The Python generator of the bodies, reports, admissions and digests |
 | [coax/tests/nostr/data/decisions/](../../coax/tests/nostr/data/decisions/) | The retired Rust crate's own decision fixtures, kept as an independent check |
-| [nostr/examples/decisions-evals.coax](../../nostr/examples/decisions-evals.coax) | The worked example |
-| [nostr/examples/checks/decisions-evals.coax](../../nostr/examples/checks/decisions-evals.coax) | Its checks |
+| [protocols/nostr/examples/decisions-evals.coax](../../protocols/nostr/examples/decisions-evals.coax) | The worked example |
+| [protocols/nostr/examples/checks/decisions-evals.coax](../../protocols/nostr/examples/checks/decisions-evals.coax) | Its checks |
 
 The repository already had decision code before this chapter:
 `coax/lib/systemone/` builds System One request bodies and reads served
@@ -723,22 +723,22 @@ on c3, a development case, is outside its phase.
 
 ## The example
 
-[nostr/examples/decisions-evals.coax](../../nostr/examples/decisions-evals.coax)
+[protocols/nostr/examples/decisions-evals.coax](../../protocols/nostr/examples/decisions-evals.coax)
 runs the worked example. It computes the decision digests and every
 report's Digest from the bytes at run time.
 
-<!-- source: nostr/examples/decisions-evals.coax example -->
+<!-- source: protocols/nostr/examples/decisions-evals.coax example -->
 ```jai
 // Chapter 81: one decision checked against the question set it answers,
 // then three evaluations of the judge that made it, read by one reader and
 // weighed by one admission, then an optimization study's case split. Keys
 // are the x-only public keys of the scalars 1, 2, 4 and 7: TEST ONLY. The
 // JSON texts and their digests come from coax/tests/nostr/dec_eval_vectors.py.
-#load "../../coax/lib/nostr/dec/answer.coax";
-#load "../../coax/lib/nostr/eval/report.coax";
-#load "../../coax/lib/nostr/opt/plan.coax";
-#load "../../coax/lib/nostr/ctrl/fingerprint.coax";
-#load "../../coax/tests/nostr/dec_eval_vectors.coax";
+#load "../../../coax/lib/nostr/dec/answer.coax";
+#load "../../../coax/lib/nostr/eval/report.coax";
+#load "../../../coax/lib/nostr/opt/plan.coax";
+#load "../../../coax/lib/nostr/ctrl/fingerprint.coax";
+#load "../../../coax/tests/nostr/dec_eval_vectors.coax";
 #import "Basic";
 
 T0 :: 1790000000;
@@ -772,7 +772,7 @@ digest_of :: (text:string,out:[]u8)->string {
 }
 ```
 
-<!-- source: nostr/examples/decisions-evals.coax main -->
+<!-- source: protocols/nostr/examples/decisions-evals.coax main -->
 ```jai
 main :: () {
   print("decision: state and three questions (passed noul, next choice, risk score)\n");
@@ -835,11 +835,11 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run nostr/examples/decisions-evals.coax
+coax/bin/coax run protocols/nostr/examples/decisions-evals.coax
 ```
 
 Its output, in debug and release builds alike
-([nostr/fixtures/decisions-evals.out](../../nostr/fixtures/decisions-evals.out)):
+([protocols/nostr/fixtures/decisions-evals.out](../../protocols/nostr/fixtures/decisions-evals.out)):
 
 ```text
 decision: state and three questions (passed noul, next choice, risk score)
@@ -890,7 +890,7 @@ case and a trial outside its phase.
 
 ### Checks in the example
 
-<!-- source: nostr/examples/checks/decisions-evals.coax check -->
+<!-- source: protocols/nostr/examples/checks/decisions-evals.coax check -->
 ```jai
 // The digests, from coax/tests/nostr/dec_eval_vectors.py: Python's json
 // (sorted keys, compact separators, which is JCS for these number-free
@@ -951,7 +951,7 @@ case and a trial outside its phase.
 To run them:
 
 ```shell
-coax/bin/coax test nostr/examples/checks/decisions-evals.coax
+coax/bin/coax test protocols/nostr/examples/checks/decisions-evals.coax
 ```
 
 `coax test` runs 131 checks, including the loaded files' own checks; all
@@ -1023,7 +1023,7 @@ not done.
 
 The Executor Network extends these evaluation and program contracts with
 registered single-codec protobuf schemas in
-[`proto/openagents/executor/v1alpha1/`](../../proto/openagents/executor/v1alpha1/training.proto)
+[`protocols/proto/openagents/executor/v1alpha1/`](../../protocols/proto/openagents/executor/v1alpha1/training.proto)
 (`CompiledModuleManifest`, `ExecutionTraceReceipt`, `ReplayVerdict`,
 `TrainingWindowClaim`, `TrainingWindowVerdict`, and `CheckpointLineageRecord`),
 binding every promoted checkpoint and compiled weight module to its exact
@@ -1037,9 +1037,9 @@ Live network publication of `NIP-EVAL` scorecards alongside `NIP-REG` and
 
 ## Sources
 
-- [OpenAgents NIP-DEC](../../nostr/nips/openagents/NIP-DEC.md)
-- [OpenAgents NIP-EVAL](../../nostr/nips/openagents/NIP-EVAL.md)
-- [OpenAgents NIP-OPT](../../nostr/nips/openagents/NIP-OPT.md)
-- [OpenAgents NIP-PRG](../../nostr/nips/openagents/NIP-PRG.md)
-- [OpenAgents shared contracts](../../nostr/nips/openagents/contracts.md)
+- [OpenAgents NIP-DEC](../../protocols/nostr/nips/openagents/NIP-DEC.md)
+- [OpenAgents NIP-EVAL](../../protocols/nostr/nips/openagents/NIP-EVAL.md)
+- [OpenAgents NIP-OPT](../../protocols/nostr/nips/openagents/NIP-OPT.md)
+- [OpenAgents NIP-PRG](../../protocols/nostr/nips/openagents/NIP-PRG.md)
+- [OpenAgents shared contracts](../../protocols/nostr/nips/openagents/contracts.md)
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

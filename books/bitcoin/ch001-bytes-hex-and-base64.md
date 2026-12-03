@@ -148,15 +148,15 @@ The decoder refuses these inputs:
 ## The example
 
 The example is
-[bitcoin/examples/bytes-hex-base64.coax](../../bitcoin/examples/bytes-hex-base64.coax). It decodes the key, reads its first word both ways, encodes it
+[protocols/bitcoin/examples/bytes-hex-base64.coax](../../protocols/bitcoin/examples/bytes-hex-base64.coax). It decodes the key, reads its first word both ways, encodes it
 again, and shows the refusals. Then it prints the RFC 4648 base64 vectors
 and decodes four non-canonical strings.
 
-<!-- source: bitcoin/examples/bytes-hex-base64.coax example -->
+<!-- source: protocols/bitcoin/examples/bytes-hex-base64.coax example -->
 ```jai
-#load "../../coax/lib/crypto/bytes.coax";
-#load "../../coax/lib/nostr/hex.coax";
-#load "../../coax/lib/nostr/base64.coax";
+#load "../../../coax/lib/crypto/bytes.coax";
+#load "../../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/nostr/base64.coax";
 #import "Basic";
 
 // Nostr IDs, public keys and signatures are lowercase hex of a fixed size.
@@ -209,7 +209,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run bitcoin/examples/bytes-hex-base64.coax
+coax/bin/coax run protocols/bitcoin/examples/bytes-hex-base64.coax
 ```
 
 The output matches the values worked out by hand above, and the base64
@@ -240,7 +240,7 @@ decode "Z g=": invalid
 
 The book's checks run this program in debug and release builds and compare
 the output with
-[bitcoin/fixtures/bytes-hex-base64.out](../../bitcoin/fixtures/bytes-hex-base64.out).
+[protocols/bitcoin/fixtures/bytes-hex-base64.out](../../protocols/bitcoin/fixtures/bytes-hex-base64.out).
 
 ## How the code is checked
 
@@ -260,7 +260,7 @@ The codec files carry their own checks:
 
 The example adds a round-trip check over every length from 0 to 256 bytes:
 
-<!-- source: bitcoin/examples/bytes-hex-base64.coax roundtrip -->
+<!-- source: protocols/bitcoin/examples/bytes-hex-base64.coax roundtrip -->
 ```jai
 // Round trips for every length from 0 to 256 bytes. Each byte depends on the
 // length and its position, so no two lengths share a pattern.
@@ -288,7 +288,7 @@ and refuse one byte more.
 To run all the checks:
 
 ```shell
-coax/bin/coax test bitcoin/examples/bytes-hex-base64.coax
+coax/bin/coax test protocols/bitcoin/examples/bytes-hex-base64.coax
 coax/bin/coax mutate coax/lib/nostr/hex.coax
 coax/bin/coax mutate coax/lib/nostr/base64.coax
 ```
@@ -318,7 +318,7 @@ survivor. The codec files have zero survivors.
 ## Sources
 
 - [RFC 4648](https://www.rfc-editor.org/rfc/rfc4648), sections 4, 8 and 10.
-- [NIP-01](../../nostr/nips/official/01.md), the event fields `id`, `pubkey` and `sig`.
-- [NIP-44](../../nostr/nips/official/44.md) and [NIP-98](../../nostr/nips/official/98.md), which use base64.
+- [NIP-01](../../protocols/nostr/nips/official/01.md), the event fields `id`, `pubkey` and `sig`.
+- [NIP-44](../../protocols/nostr/nips/official/44.md) and [NIP-98](../../protocols/nostr/nips/official/98.md), which use base64.
 - The pinned vector sources:
   [coax/tests/vectors/SOURCES.md](../../coax/tests/vectors/SOURCES.md).

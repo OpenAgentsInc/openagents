@@ -512,7 +512,7 @@ final class AppAuth: @unchecked Sendable {
         guard loggedIn else { return }
         _ = try await said { try await self.authed("/api/auth/devices/push", ["service": AppAuth.pushService, "token": AppAuth.pushToken(token)]) }
     }
-    /// The page a notice's push names (proto/auth/push-notice-v1.json, oa.open). The app opens its
+    /// The page a notice's push names (protocols/proto/auth/push-notice-v1.json, oa.open). The app opens its
     /// Security screen for that and nothing else, whatever a push says.
     static let noticePage = "/settings/security"
     static func noticeOpens(_ userInfo: [AnyHashable: Any]) -> Bool {

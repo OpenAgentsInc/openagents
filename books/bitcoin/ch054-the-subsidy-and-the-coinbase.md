@@ -317,14 +317,14 @@ height or its claim, or added a block's fees before this chapter.
 ## The example
 
 The example is
-[bitcoin/examples/subsidy-coinbase.coax](../../bitcoin/examples/subsidy-coinbase.coax).
+[protocols/bitcoin/examples/subsidy-coinbase.coax](../../protocols/bitcoin/examples/subsidy-coinbase.coax).
 It prints the subsidy at each halving, the height scripts, the pinned
 coinbases and block 514,999's fees and claim.
 
-<!-- source: bitcoin/examples/subsidy-coinbase.coax example -->
+<!-- source: protocols/bitcoin/examples/subsidy-coinbase.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/subsidy.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/bitcoin/subsidy.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 put_hex :: (b: [] u8) {
@@ -431,14 +431,14 @@ sg_first_end :: (b: [] u8) -> int {
 
 The book's checks run this program in debug and release builds and
 compare the output with
-[bitcoin/fixtures/subsidy-coinbase.out](../../bitcoin/fixtures/subsidy-coinbase.out).
+[protocols/bitcoin/fixtures/subsidy-coinbase.out](../../protocols/bitcoin/fixtures/subsidy-coinbase.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/subsidy-coinbase.coax](../../bitcoin/examples/checks/subsidy-coinbase.coax),
+[protocols/bitcoin/examples/checks/subsidy-coinbase.coax](../../protocols/bitcoin/examples/checks/subsidy-coinbase.coax),
 which loads the example:
 
 - each halving halves the subsidy, and the block before it still pays
@@ -449,7 +449,7 @@ which loads the example:
 - each pinned coinbase passes with exactly the fees its claim needs and
   refuses with one satoshi less.
 
-<!-- source: bitcoin/examples/checks/subsidy-coinbase.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/subsidy-coinbase.coax check -->
 ```jai
 // Core's TestBlockSubsidyHalvings: at every halving the subsidy is half
 // the one before, for mainnet's interval, regtest's 150 and 1,000.
@@ -489,7 +489,7 @@ which loads the example:
 ```
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/subsidy-coinbase.coax
+coax/bin/coax test protocols/bitcoin/examples/checks/subsidy-coinbase.coax
 ```
 
 `coax test` runs 313 checks, including the loaded files' own checks, in about 125 seconds on 2026-11-03.

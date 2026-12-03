@@ -24,19 +24,19 @@ events match.
 
 | File | What it holds |
 | --- | --- |
-| `nostr/relay/store_index.coax` | New in this chapter: `NsiIndex`, `nsi_build`, `nsi_query`, its checks, and the generated check that compares the index with the scan |
-| `nostr/relay/store.coax` | `rsd_query`, the scan: every record, `nf_match`, then `ns_store_insert` |
-| `nostr/relay/store_core.coax` | `ns_store_newer` (the order), `ns_store_insert` (the cut at the limit), `ns_store_visible` |
-| `nostr/relay/relay_server.coax` | `rs_limit`, `rs_cost`, `rs_req` and the limits `RS_MAX_SUBS`, `RS_MAX_FILTERS`, `RS_MAX_LIMIT`, `RS_MAX_COST` |
+| `protocols/nostr/relay/store_index.coax` | New in this chapter: `NsiIndex`, `nsi_build`, `nsi_query`, its checks, and the generated check that compares the index with the scan |
+| `protocols/nostr/relay/store.coax` | `rsd_query`, the scan: every record, `nf_match`, then `ns_store_insert` |
+| `protocols/nostr/relay/store_core.coax` | `ns_store_newer` (the order), `ns_store_insert` (the cut at the limit), `ns_store_visible` |
+| `protocols/nostr/relay/relay_server.coax` | `rs_limit`, `rs_cost`, `rs_req` and the limits `RS_MAX_SUBS`, `RS_MAX_FILTERS`, `RS_MAX_LIMIT`, `RS_MAX_COST` |
 | `coax/lib/nostr/filter.coax` | `nf_match`, chapter 23's matcher |
-| `nostr/examples/match-indexes.coax` | The example |
-| `nostr/examples/checks/match-indexes.coax` | The hand-worked counts as checks |
+| `protocols/nostr/examples/match-indexes.coax` | The example |
+| `protocols/nostr/examples/checks/match-indexes.coax` | The hand-worked counts as checks |
 
 `store_index.coax` is not `#authority`, for the same reason as `store.coax`:
 loading `store.coax` brings the relay's whole graph into every mutation run.
 
-The relay answers REQ through the index: `nostr/relay/relay.coax` keeps it
-beside the store in `nostr/relay/relay_store.coax`. After each admission
+The relay answers REQ through the index: `protocols/nostr/relay/relay.coax` keeps it
+beside the store in `protocols/nostr/relay/relay_store.coax`. After each admission
 `nsi_add` takes the one appended record in place; an admission that may have
 compacted the store (`relay_route.coax`'s `rr_may_compact`) marks it stale,
 and `nsi_build` rebuilds it before the next query.
@@ -134,7 +134,7 @@ neither does one whose `since` is after its `until`, so `nsi_query` returns
 0 without reading. A refused index, one that was never
 built or whose store has changed since, returns `n = -1`.
 
-<!-- source: nostr/relay/store_index.coax query -->
+<!-- source: protocols/nostr/relay/store_index.coax query -->
 ```jai
 // Reads record i as a candidate: inserted into out in query order when it is
 // visible, matches f and is not already there.
@@ -281,7 +281,7 @@ index refuses, and so does every query on that index.
 
 ## The example
 
-The example is [nostr/examples/match-indexes.coax](../../nostr/examples/match-indexes.coax).
+The example is [protocols/nostr/examples/match-indexes.coax](../../protocols/nostr/examples/match-indexes.coax).
 It:
 
 1. prints the relay's limits;
@@ -299,7 +299,7 @@ It:
 
 Each filter goes through `ask`:
 
-<!-- source: nostr/examples/match-indexes.coax query -->
+<!-- source: protocols/nostr/examples/match-indexes.coax query -->
 ```jai
 // One filter, answered through the index and by a full scan.
 ask :: (r: [] Relay, label: string, text: string) {
@@ -321,10 +321,10 @@ ask :: (r: [] Relay, label: string, text: string) {
 
 The whole program:
 
-<!-- source: nostr/examples/match-indexes.coax example -->
+<!-- source: protocols/nostr/examples/match-indexes.coax example -->
 ```jai
-#load "../../nostr/relay/store_index.coax";
-#load "../../coax/lib/nostr/event_sign.coax";
+#load "../relay/store_index.coax";
+#load "../../../coax/lib/nostr/event_sign.coax";
 #import "Basic";
 
 // The relay's clock for the whole run: 2026-11-01T00:00:00Z.
@@ -552,11 +552,11 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run nostr/examples/match-indexes.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/match-indexes.coax --run-steps 250000000
 ```
 
 The full transcript is
-[nostr/fixtures/match-indexes.out](../../nostr/fixtures/match-indexes.out). The
+[protocols/nostr/fixtures/match-indexes.out](../../protocols/nostr/fixtures/match-indexes.out). The
 indexes, filters 3, 5 and 9, the refusals and the recording:
 
 ```text
@@ -611,7 +611,7 @@ one by one, in the recorded order. All five agree, and the scan agrees with
 the index. `coax/tests/nostr/relay_differential.py` makes the same
 comparison through the running relay over a WebSocket.
 
-<!-- source: nostr/examples/match-indexes.coax recording -->
+<!-- source: protocols/nostr/examples/match-indexes.coax recording -->
 ```jai
 // What wss://relay.openagents.com (the production Rust relay) sent for the
 // Coax project page's five REQs, recorded on 2026-10-28 by
@@ -679,11 +679,11 @@ recording :: (b: [] Big, text: string) {
 
 ### The hand-worked counts
 
-`nostr/examples/checks/match-indexes.coax` builds the example's store from
+`protocols/nostr/examples/checks/match-indexes.coax` builds the example's store from
 unsigned records with the same authors, kinds, times and tags, and asserts
 the plans and candidate counts worked out above.
 
-<!-- source: nostr/examples/checks/match-indexes.coax check -->
+<!-- source: protocols/nostr/examples/checks/match-indexes.coax check -->
 ```jai
 // Records with the example's authors, kinds, times and tags, without signatures.
 add :: (r: [] Relay, i: int, author: u8, kind: int, created: int, tags: string) {
@@ -719,12 +719,12 @@ add :: (r: [] Relay, i: int, author: u8, kind: int, created: int, tags: string) 
 ```
 
 ```shell
-coax/bin/coax test nostr/examples/checks/match-indexes.coax --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/match-indexes.coax --run-steps 250000000
 ```
 
 ### The library's checks
 
-`coax/bin/coax test nostr/relay/store_index.coax` runs eight `#test`s.
+`coax/bin/coax test protocols/nostr/relay/store_index.coax` runs eight `#test`s.
 The first is this chapter's worked example again, built from unsigned
 records with the same authors, kinds, times, tags and first two ID bytes
 (`NOW` is 1000). It asserts every entry of the three orders and the nine
@@ -777,7 +777,7 @@ filters themselves.
 
 Run on 2026-11-01: all 310 checks of `store_index.coax` (with the store
 and relay checks it loads) pass, and the checks file passes. `coax mutate
-nostr/relay/store_index.coax --root-only` made 588 mutants and
+protocols/nostr/relay/store_index.coax --root-only` made 588 mutants and
 killed all of them: zero survivors. The file is not `#authority`, and no
 mutant is marked equivalent.
 
@@ -801,8 +801,8 @@ mutant is marked equivalent.
 
 ## Sources
 
-- [NIP-01](../../nostr/nips/official/01.md): filters, `limit`, and "newest first,
+- [NIP-01](../../protocols/nostr/nips/official/01.md): filters, `limit`, and "newest first,
   then lowest id".
-- [NIP-11](../../nostr/nips/official/11.md): `max_subscriptions`, `max_limit` and
+- [NIP-11](../../protocols/nostr/nips/official/11.md): `max_subscriptions`, `max_limit` and
   `default_limit`.
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

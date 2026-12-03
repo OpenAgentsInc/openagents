@@ -7,7 +7,7 @@ unmasked one, writes unmasked frames and closes. Like chapter 26's client,
 the code does no I/O. It reads bytes from a buffer and writes bytes into
 one, so this chapter drives a whole session with byte buffers and opens no
 socket. Chapter 28 covers sockets and TLS, and the Coax relay in
-`nostr/relay/` moves the bytes.
+`protocols/nostr/relay/` moves the bytes.
 
 ## What this chapter teaches
 
@@ -33,12 +33,12 @@ socket. Chapter 28 covers sockets and TLS, and the Coax relay in
 | | `wss_frame_write(op, payload, out)` | one unmasked, final server frame |
 | | `wss_close_write(code, out)` | a server close frame |
 | [ws.coax](../../coax/lib/net/ws.coax) | `ws_accept_of`, `ws_take`, `ws_close_code`, `ws_error_code` | shared with the client: the accept value, message assembly, close payloads and the close code for a refusal |
-| [relay_route.coax](../../nostr/relay/relay_route.coax) | `rr_http`, `rr_frame_read`, `rr_frame_event` | the relay's decision for each status and event |
+| [relay_route.coax](../../protocols/nostr/relay/relay_route.coax) | `rr_http`, `rr_frame_read`, `rr_frame_event` | the relay's decision for each status and event |
 
 `ws_server.coax` is `#authority`: it decides what the relay admits. It
 loads `ws.coax`, so the server and the client share one SHA-1, one accept
 computation, one UTF-8 check and one list of close codes. The relay program
-[nostr/relay/relay.coax](../../nostr/relay/relay.coax) calls these procedures
+[protocols/nostr/relay/relay.coax](../../protocols/nostr/relay/relay.coax) calls these procedures
 from `ry_http` and `ry_frames`; the example below copies that loop without
 the sockets.
 
@@ -218,7 +218,7 @@ the client's answer, because the client has already broken the protocol.
 
 ## The example
 
-The example is [nostr/examples/websocket-server.coax](../../nostr/examples/websocket-server.coax).
+The example is [protocols/nostr/examples/websocket-server.coax](../../protocols/nostr/examples/websocket-server.coax).
 Its `feed` procedure is the relay's loop without the sockets: it appends the
 bytes that arrived to a `Conn`, admits the request head, and then reads
 frames until it needs more bytes, writing what the server sends into a
@@ -238,11 +238,11 @@ The example:
 5. admits 20,000 changed copies of the RFC request and counts any `WSS_OK`
    whose key is not a 24-byte base64 key inside the head.
 
-<!-- source: nostr/examples/websocket-server.coax example -->
+<!-- source: protocols/nostr/examples/websocket-server.coax example -->
 ```jai
-#load "../../coax/lib/net/ws_server.coax";
-#load "../../nostr/relay/relay_route.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/net/ws_server.coax";
+#load "../relay/relay_route.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 // The largest frame payload this example's server admits. The Coax relay
@@ -514,7 +514,7 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run nostr/examples/websocket-server.coax
+coax/bin/coax run protocols/nostr/examples/websocket-server.coax
 ```
 
 The output:
@@ -650,14 +650,14 @@ refused, 9,677 lose their blank line and wait for more, and no admitted
 request has a bad key.
 
 The book's checks run this program in debug and release builds and compare
-the output with [nostr/fixtures/websocket-server.out](../../nostr/fixtures/websocket-server.out).
+the output with [protocols/nostr/fixtures/websocket-server.out](../../protocols/nostr/fixtures/websocket-server.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/websocket-server.coax](../../nostr/examples/checks/websocket-server.coax),
+[protocols/nostr/examples/checks/websocket-server.coax](../../protocols/nostr/examples/checks/websocket-server.coax),
 which loads the example, so running the example doesn't run them:
 
 - the RFC 6455 sample request gets the RFC's accept value, byte for byte;
@@ -677,7 +677,7 @@ which loads the example, so running the example doesn't run them:
 - the example's fuzz loop on 500 requests admits some, refuses some, waits
   on some and admits no bad key.
 
-<!-- source: nostr/examples/checks/websocket-server.coax check -->
+<!-- source: protocols/nostr/examples/checks/websocket-server.coax check -->
 ```jai
 // RFC 6455 section 1.3: the sample request's key gives this accept value.
 #test "the RFC 6455 sample request gets the RFC's accept value" {
@@ -781,7 +781,7 @@ LENGTHS :: [8] int.[0, 1, 125, 126, 127, 255, 65535, 65536];
 To run them:
 
 ```shell
-coax/bin/coax test nostr/examples/checks/websocket-server.coax
+coax/bin/coax test protocols/nostr/examples/checks/websocket-server.coax
 ```
 
 On 2026-11-01 `coax test` ran 55 checks, including the loaded files' own
@@ -814,7 +814,7 @@ The example was built as C under AddressSanitizer and
 UndefinedBehaviorSanitizer on 2026-11-01 (x86_64, GCC 15.2):
 
 ```shell
-coax/bin/coax c nostr/examples/websocket-server.coax > /tmp/wss.c
+coax/bin/coax c protocols/nostr/examples/websocket-server.coax > /tmp/wss.c
 gcc -std=c11 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
   -fno-sanitize-recover=all /tmp/wss.c -o /tmp/wss-asan -lm
 /tmp/wss-asan
@@ -856,7 +856,7 @@ this chapter.
   Protocol: sections 1.2 and 1.3 (the handshake example), 4.2 (the
   server's opening handshake), 5.1 (client frames are masked), 5.2 (the
   frame header), 7.1.1 (closing the connection) and 7.4 (close codes).
-- [NIP-11](../../nostr/nips/official/11.md), Relay Information Document.
+- [NIP-11](../../protocols/nostr/nips/official/11.md), Relay Information Document.
 - [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110), HTTP Semantics:
   header fields and the `Connection` and `Upgrade` headers.
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

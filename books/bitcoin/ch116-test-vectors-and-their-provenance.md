@@ -38,7 +38,7 @@ what an audit of all 316 pins found and fixed.
 | [check-pins.coax](../../coax/tests/vectors/check-pins.coax) | checks the Core target, the inventory, the citations, the chapter index and, with `--regenerate`, every generator |
 | [test_pins.py](../../coax/tests/vectors/test_pins.py) | independently checks the Python reference and shows that `check_pins.py` refuses each kind of disagreement |
 | [make_provenance_vectors.py](../../coax/tests/bitcoin/make_provenance_vectors.py) | copies one pinned file and its entry into the example's table |
-| [provenance.coax](../../bitcoin/examples/provenance.coax) | the example: hash the bytes, compare with the pin, then use the rows |
+| [provenance.coax](../../protocols/bitcoin/examples/provenance.coax) | the example: hash the bytes, compare with the pin, then use the rows |
 
 ## What a pin records
 
@@ -276,11 +276,11 @@ copies the file's bytes and its manifest entry into
 [provenance_vectors.coax](../../coax/tests/bitcoin/provenance_vectors.coax),
 and refuses if the file does not match its entry.
 
-<!-- source: bitcoin/examples/provenance.coax example -->
+<!-- source: protocols/bitcoin/examples/provenance.coax example -->
 ```jai
-#load "../../coax/lib/crypto/schnorr.coax";
-#load "../../coax/lib/nostr/hex.coax";
-#load "../../coax/tests/bitcoin/provenance_vectors.coax";
+#load "../../../coax/lib/crypto/schnorr.coax";
+#load "../../../coax/lib/nostr/hex.coax";
+#load "../../../coax/tests/bitcoin/provenance_vectors.coax";
 #import "Basic";
 
 PV_ROOM :: 8192;
@@ -413,7 +413,7 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run bitcoin/examples/provenance.coax
+coax/bin/coax run protocols/bitcoin/examples/provenance.coax
 ```
 
 ```text
@@ -463,13 +463,13 @@ a broken verifier look correct, and the pin refuses that file too.
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/provenance.coax](../../bitcoin/examples/checks/provenance.coax),
+[protocols/bitcoin/examples/checks/provenance.coax](../../protocols/bitcoin/examples/checks/provenance.coax),
 which loads the example. A changed bit at twelve seeded positions, and a
 missing last byte, must each refuse the pin; the parser must find the
 columns it reads under their published names; and every row must give its
 published result:
 
-<!-- source: bitcoin/examples/checks/provenance.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/provenance.coax check -->
 ```jai
 // Any one changed bit, anywhere in the file, and any missing last byte,
 // refuses the pin.
@@ -504,7 +504,7 @@ published result:
 ```
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/provenance.coax
+coax/bin/coax test protocols/bitcoin/examples/checks/provenance.coax
 ```
 
 `coax test` runs 140 checks, including those of the files it loads, in

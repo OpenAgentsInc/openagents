@@ -1,7 +1,7 @@
 // openagents agent: an owner's agents and their grants (GitHub #13211, docs/auth/identity-and-methods.md#agents),
 // the same routes and messages as openagents.com/settings/agents. Each call is signed with this
 // computer's key (NIP-98), linked to the owner's account by `openagents login`. The messages are
-// agent-wire.coax's (proto/openagents/account/v1alpha1/agents.proto), sent and read as ?as=b64;
+// agent-wire.coax's (protocols/proto/openagents/account/v1alpha1/agents.proto), sent and read as ?as=b64;
 // the words for a grant and the refusals are agent-policy.coax's and the server's.
 //   create NAME [--scope profile:read] [--scope wallet:spend] [--per-day SATS] [--per-payment SATS] [--days N] [--host RANGE]...
 //   list | rotate ACCOUNT | revoke ACCOUNT | revoke-all | resume ACCOUNT

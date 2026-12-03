@@ -569,15 +569,15 @@ onion_record_vartime :: (b: [] u8, type: u64) -> OnionRecord #effects(all) {
 ## The example
 
 The example,
-[bitcoin/examples/lightning-onion.coax](../../bitcoin/examples/lightning-onion.coax),
+[protocols/bitcoin/examples/lightning-onion.coax](../../protocols/bitcoin/examples/lightning-onion.coax),
 runs BOLT 4's onion and error vectors, sends a payment from Alice to Dave
 through Bob and Carol, lets Carol fail it, and then pays Dave through a
 blinded path that starts at Carol.
 
-<!-- source: bitcoin/examples/lightning-onion.coax example -->
+<!-- source: protocols/bitcoin/examples/lightning-onion.coax example -->
 ```jai
-#load "../../coax/lib/lightning/onion.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/lightning/onion.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 // Bytes as lowercase hex.
@@ -747,7 +747,7 @@ main :: () {
 From the repository root:
 
 ```shell
-coax/bin/coax run bitcoin/examples/lightning-onion.coax
+coax/bin/coax run protocols/bitcoin/examples/lightning-onion.coax
 ```
 
 The output:
@@ -808,14 +808,14 @@ What the output shows:
 
 The book's checks run this program in debug and release builds and
 compare the output with
-[bitcoin/fixtures/lightning-onion.out](../../bitcoin/fixtures/lightning-onion.out).
+[protocols/bitcoin/fixtures/lightning-onion.out](../../protocols/bitcoin/fixtures/lightning-onion.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/lightning-onion.coax](../../bitcoin/examples/checks/lightning-onion.coax),
+[protocols/bitcoin/examples/checks/lightning-onion.coax](../../protocols/bitcoin/examples/checks/lightning-onion.coax),
 which loads the example:
 
 - for routes of one to four hops, each hop reads its own payload and only
@@ -824,7 +824,7 @@ which loads the example:
 - on a three-hop blinded path, each blinded secret times G is the hop's
   blinded node ID, and each hop passes on the next hop's path key
 
-<!-- source: bitcoin/examples/checks/lightning-onion.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/lightning-onion.coax check -->
 ```jai
 // For routes of one to four hops, each hop peels exactly its own payload,
 // and only the last hop sees an all-zero next HMAC.
@@ -877,7 +877,7 @@ which loads the example:
 ```
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/lightning-onion.coax
+coax/bin/coax test protocols/bitcoin/examples/checks/lightning-onion.coax
 ```
 
 `coax test` runs 184 checks, including the loaded files' own checks, in about four and a half minutes on 2026-11-03.

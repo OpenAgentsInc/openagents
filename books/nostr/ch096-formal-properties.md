@@ -38,12 +38,12 @@ a count you can work out by hand.
 
 | File | What it holds |
 | --- | --- |
-| [nostr/examples/formal-properties.coax](../../nostr/examples/formal-properties.coax) | The alphabet, the specification, the five property checks with their planted bugs, and the output |
-| [nostr/examples/checks/formal-properties.coax](../../nostr/examples/checks/formal-properties.coax) | The worked table, the domain counts, every property as `#forall` on a slice of its domain, and every counterexample as a regression test |
+| [protocols/nostr/examples/formal-properties.coax](../../protocols/nostr/examples/formal-properties.coax) | The alphabet, the specification, the five property checks with their planted bugs, and the output |
+| [protocols/nostr/examples/checks/formal-properties.coax](../../protocols/nostr/examples/checks/formal-properties.coax) | The worked table, the domain counts, every property as `#forall` on a slice of its domain, and every counterexample as a regression test |
 | [coax/lib/nostr/filter.coax](../../coax/lib/nostr/filter.coax) | `nf_match` and `nf_write` (chapter 23) |
-| [nostr/relay/relay_server.coax](../../nostr/relay/relay_server.coax) | `rs_sub_open` and `rs_sub_matches`: a subscription's filters |
-| [nostr/relay/store_core.coax](../../nostr/relay/store_core.coax) | `ns_store_admit`: replacement (chapter 35) |
-| [nostr/relay/store.coax](../../nostr/relay/store.coax), [store_index.coax](../../nostr/relay/store_index.coax) | `rsd_query`, the scan, and `nsi_query`, the indexed query (chapter 36) |
+| [protocols/nostr/relay/relay_server.coax](../../protocols/nostr/relay/relay_server.coax) | `rs_sub_open` and `rs_sub_matches`: a subscription's filters |
+| [protocols/nostr/relay/store_core.coax](../../protocols/nostr/relay/store_core.coax) | `ns_store_admit`: replacement (chapter 35) |
+| [protocols/nostr/relay/store.coax](../../protocols/nostr/relay/store.coax), [store_index.coax](../../protocols/nostr/relay/store_index.coax) | `rsd_query`, the scan, and `nsi_query`, the indexed query (chapter 36) |
 | [coax/lib/crypto/schnorr.coax](../../coax/lib/crypto/schnorr.coax) | `nostr_verify_vartime` (Bitcoin chapter 23) |
 | [coax/lib/nostr/event_sign.coax](../../coax/lib/nostr/event_sign.coax) | `nostr_event_sign_step` and the event reader's verification (Bitcoin chapter 24) |
 
@@ -70,7 +70,7 @@ that ignores the author list.
 
 ### The alphabet
 
-<!-- source: nostr/examples/formal-properties.coax alphabet -->
+<!-- source: protocols/nostr/examples/formal-properties.coax alphabet -->
 ```jai
 // The tiny alphabet every domain below is built from. Times are T0, T0+1
 // and T0+2. Ids X and Y, authors A and B: only the first byte is not 0.
@@ -121,7 +121,7 @@ two ranges.
 The specification reads NIP-01's filter section literally. It doesn't
 call the library.
 
-<!-- source: nostr/examples/formal-properties.coax spec -->
+<!-- source: protocols/nostr/examples/formal-properties.coax spec -->
 ```jai
 // The specification, read from NIP-01's filter section. A list field
 // matches when it is absent or holds the event's value: "any of them may
@@ -195,7 +195,7 @@ as `#forall` does. Each takes `planted`, which swaps in the bug.
 
 ### 1. Matching is AND across fields, OR within a list
 
-<!-- source: nostr/examples/formal-properties.coax match -->
+<!-- source: protocols/nostr/examples/formal-properties.coax match -->
 ```jai
 // Property 1: nf_match is the conjunction of the field predicates, on
 // every (filter, event) pair of the domain. planted: a matcher that reads
@@ -229,11 +229,11 @@ subscription when any of them matches. The relay stores a subscription's
 filters as JSON text and reads them back when an event arrives
 (`rs_sub_matches`), so this property also checks `nf_write` and
 `filter_read` on every filter of its domain. Each `REQ` goes through
-`rs_req` first, as `nostr/relay/relay.coax` does: `rs_sub_open` trusts its
+`rs_req` first, as `protocols/nostr/relay/relay.coax` does: `rs_sub_open` trusts its
 caller to have admitted the filters, though it refuses a message `ms_read`
 refused, such as an unterminated array, as `RS_FRAME`.
 
-<!-- source: nostr/examples/formal-properties.coax union -->
+<!-- source: protocols/nostr/examples/formal-properties.coax union -->
 ```jai
 // Property 2: a subscription with filters [F, G] sends an event exactly
 // when F or G matches it. F and G range over the 64 filters with no ids,
@@ -288,7 +288,7 @@ arrival orders, the store keeps what NIP-01 keeps". The tag set varies
 too, and the specification doesn't read it, so a store whose choice
 depended on the tags would fail.
 
-<!-- source: nostr/examples/formal-properties.coax replace -->
+<!-- source: protocols/nostr/examples/formal-properties.coax replace -->
 ```jai
 // Property 3: after admitting three events in any order, the store holds
 // exactly the events NIP-01 keeps: every regular one, and for each author's
@@ -375,7 +375,7 @@ Chapter 36 builds an index and checks it against the scan on 500 generated
 stores. Here the comparison runs on every store of at most two events from
 an alphabet of 32 events, and every filter from a set of 256.
 
-<!-- source: nostr/examples/formal-properties.coax index -->
+<!-- source: protocols/nostr/examples/formal-properties.coax index -->
 ```jai
 // Property 4: the indexed query answers exactly what the scan answers,
 // in the same order, for every store of at most two events and every
@@ -452,7 +452,7 @@ property here is narrower and exact: for BIP-340 vector 0 (a 32-byte
 message, so a Nostr id), the verifier accepts the published triple and
 refuses every triple that differs from it in one bit.
 
-<!-- source: nostr/examples/formal-properties.coax signature -->
+<!-- source: protocols/nostr/examples/formal-properties.coax signature -->
 ```jai
 // Property 5: verification never accepts a changed id, key or signature.
 // The domain is every one-bit change of BIP-340 vector 0 (its message is a
@@ -522,11 +522,11 @@ keys can't be enumerated.
 ## The example
 
 The example is
-[nostr/examples/formal-properties.coax](../../nostr/examples/formal-properties.coax).
+[protocols/nostr/examples/formal-properties.coax](../../protocols/nostr/examples/formal-properties.coax).
 For each property it runs the library on the whole domain, then the
 planted variant, and prints the first counterexample.
 
-<!-- source: nostr/examples/formal-properties.coax main -->
+<!-- source: protocols/nostr/examples/formal-properties.coax main -->
 ```jai
 main :: () {
   print("1. nf_match is the AND of the field predicates, OR within each list\n");
@@ -583,12 +583,12 @@ main :: () {
 Run it:
 
 ```shell
-coax/bin/coax run nostr/examples/formal-properties.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/formal-properties.coax --run-steps 250000000
 ```
 
 `--run-steps` raises the compile-time budget for the signing tables that
 `event_sign.coax` builds. The output, which is
-[nostr/fixtures/formal-properties.out](../../nostr/fixtures/formal-properties.out):
+[protocols/nostr/fixtures/formal-properties.out](../../protocols/nostr/fixtures/formal-properties.out):
 
 ```text
 1. nf_match is the AND of the field predicates, OR within each list
@@ -635,9 +635,9 @@ numbers. The program exits with status 0.
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/formal-properties.coax](../../nostr/examples/checks/formal-properties.coax):
+[protocols/nostr/examples/checks/formal-properties.coax](../../protocols/nostr/examples/checks/formal-properties.coax):
 
-<!-- source: nostr/examples/checks/formal-properties.coax check -->
+<!-- source: protocols/nostr/examples/checks/formal-properties.coax check -->
 ```jai
 // The worked example: the kinds field alone, on its whole domain of 4
 // filters times 2 event kinds. The chapter's table, row by row: absent
@@ -861,7 +861,7 @@ IX_SOME :: [4] int.[0, 2, 65, 236];
 - Each counterexample the example found is a `#test`: the library passes
   it and the planted variant fails it.
 
-On 2026-11-01, `coax test nostr/examples/checks/formal-properties.coax
+On 2026-11-01, `coax test protocols/nostr/examples/checks/formal-properties.coax
 --run-steps 250000000` passed 478 of 478 checks in 98 seconds (the file
 loads the libraries' own checks too) with `coax0 0.46.0`. The checks file has no procedures of its own, so `coax mutate --root-only`
 on it finds no sites. To mutate the example's procedures, a scratch file
@@ -921,7 +921,7 @@ each one is caught inside the domain.
 
 ## Sources
 
-- [NIP-01](../../nostr/nips/official/01.md): filters, several filters in one `REQ`,
+- [NIP-01](../../protocols/nostr/nips/official/01.md): filters, several filters in one `REQ`,
   replaceable events and the tie rule.
 - [BIP-340](https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki)
   and its test vectors, pinned in

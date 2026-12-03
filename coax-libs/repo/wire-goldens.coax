@@ -1,17 +1,17 @@
-// openagents.repo.v1alpha1 held to its goldens (#13326): proto/coder/repo-v1alpha1.json names each
+// openagents.repo.v1alpha1 held to its goldens (#13326): protocols/proto/coder/repo-v1alpha1.json names each
 // body of the repo service byte for byte. Every RepoRequest reads through wire.coax's
 // rw_request_read and is written back by rw_request_write to the same bytes; every RepoAnswer
 // the same through rw_answer_read and rw_answer_write. Then the edges: an answer that says ok
 // with no commit is refused, an answer is cut to nothing when its buffer is a byte short, text
 // that is not UTF-8 is not written, and the largest answer the library makes fits RW_ANSWER_MAX.
-//   coax/web/tool.sh coax-libs/repo/wire-goldens.coax [proto/coder/repo-v1alpha1.json]
+//   coax/web/tool.sh coax-libs/repo/wire-goldens.coax [protocols/proto/coder/repo-v1alpha1.json]
 #import "Basic";
 #load "wire.coax";
 #load "../../coax/lib/sys/tool.coax";
 #load "../../coax/lib/sys/args.coax";
 #load "../../coax/lib/sys/fs.coax";
 
-RWG_FIXTURE :: "proto/coder/repo-v1alpha1.json";
+RWG_FIXTURE :: "protocols/proto/coder/repo-v1alpha1.json";
 
 rwg_fail :: (what: string, name: string) -> bool { print("FAIL %: %\n", what, name); return false; }
 

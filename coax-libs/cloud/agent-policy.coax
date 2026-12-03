@@ -2,7 +2,7 @@
 // #13211). auth.c and agents.c gather the facts (the grant's row, the clock, the caller's address,
 // what it spent in the last 24 hours) and move them in; this file decides; they move the answer
 // out and never decide on their own. The grant's wire shape is
-// proto/openagents/account/v1alpha1/agents.proto (agent-wire.coax is its codec).
+// protocols/proto/openagents/account/v1alpha1/agents.proto (agent-wire.coax is its codec).
 //
 //   scopes        a closed set, deny by default: a scope this file doesn't name is refused, and a
 //                 grant holds only the scopes its owner approved

@@ -773,16 +773,16 @@ chapter 33's gap limit. A descriptor that isn't ranged ignores the index.
 
 ## The example
 
-[bitcoin/examples/descriptors.coax](../../bitcoin/examples/descriptors.coax)
+[protocols/bitcoin/examples/descriptors.coax](../../protocols/bitcoin/examples/descriptors.coax)
 computes a checksum and checks two bad ones, expands BIP-84's and
 BIP-86's account keys from chapter 33 as descriptors, lists `combo()`'s
 four outputs, builds a 2-of-3 multisig on mainnet and testnet, and shows
 nine refusals.
 
-<!-- source: bitcoin/examples/descriptors.coax example -->
+<!-- source: protocols/bitcoin/examples/descriptors.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/descriptor.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/bitcoin/descriptor.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 REFUSALS :: [25] string.["bad character", "checksum length", "bad checksum", "syntax", "unknown function",
@@ -882,7 +882,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run bitcoin/examples/descriptors.coax
+coax/bin/coax run protocols/bitcoin/examples/descriptors.coax
 ```
 
 ```text
@@ -943,14 +943,14 @@ What the lines show:
 
 The book's checks run this program in debug and release builds and compare
 the output with
-[bitcoin/fixtures/descriptors.out](../../bitcoin/fixtures/descriptors.out).
+[protocols/bitcoin/fixtures/descriptors.out](../../protocols/bitcoin/fixtures/descriptors.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/descriptors.coax](../../bitcoin/examples/checks/descriptors.coax),
+[protocols/bitcoin/examples/checks/descriptors.coax](../../protocols/bitcoin/examples/checks/descriptors.coax),
 which loads the example and
 [descriptor_vectors.coax](../../coax/tests/bitcoin/descriptor_vectors.coax).
 That file holds the vectors of BIP-380 to BIP-386 and BIP-389, which
@@ -962,7 +962,7 @@ derives: the `xpub` at the last hardened step, which is what Bitcoin Core
 calls the normalized descriptor, or each child key in hex where a hardened
 step follows the multipath step.
 
-<!-- source: bitcoin/examples/checks/descriptors.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/descriptors.coax check -->
 ```jai
 // One script of a descriptor, as hex, or the refusal code.
 dsc_hex :: (text: string, network: int, branch: int, index: int, nth: int, out: [] u8) -> string {
@@ -1031,7 +1031,7 @@ dsc_script_ok :: (i: int) -> bool {
 To run them:
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/descriptors.coax
+coax/bin/coax test protocols/bitcoin/examples/checks/descriptors.coax
 ```
 
 `coax test` runs 262 checks, including the loaded files' own checks, and all pass. On 2026-11-03, on a loaded machine, they took about 7.5 minutes of test time; the published scripts, each derived from its `xpub`s in the evaluator, take most of it. They run in groups so that each check stays inside the evaluator's limits.

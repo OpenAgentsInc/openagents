@@ -35,7 +35,7 @@ relay's whole stored set when the relay sends it in pages. Publishing and
 | [relay_read.coax](../../coax/lib/nostr/relay_read.coax) | `rl_read` | one relay text frame into `RlIn`, with the event's id and signature checked (`#authority`) |
 | [message.coax](../../coax/lib/nostr/message.coax) | `nostr_message_read` | reads `EOSE` with up to 4 trailing values (`NM_MAX_EOSE_EXTRA`), and refuses a fifth |
 | [filter.coax](../../coax/lib/nostr/filter.coax) | `nf_write` | chapter 23's filter writer, for the `since`, `until` and `limit` fields |
-| [subscriptions.coax](../../nostr/examples/subscriptions.coax) | `sx_hint`, `sx_complete` | the NIP-67 hint on an `EOSE` frame, and whether it says the stored set is complete |
+| [subscriptions.coax](../../protocols/nostr/examples/subscriptions.coax) | `sx_hint`, `sx_complete` | the NIP-67 hint on an `EOSE` frame, and whether it says the stored set is complete |
 | | `sx_catch_up` | paging backward with `until` through a relay that caps its pages |
 
 The library has no NIP-67 reader and no pager. `message.coax` accepts the
@@ -145,7 +145,7 @@ hint, an empty array, a string where the array should be, `"FINISH"` in
 capitals, contradictory hints and a frame `message.coax` refuses are all
 "unknown".
 
-<!-- source: nostr/examples/subscriptions.coax hint -->
+<!-- source: protocols/nostr/examples/subscriptions.coax hint -->
 ```jai
 // NIP-67's hints on an EOSE frame: the strings in a third element that is an
 // array. `read` is false when message.coax refuses the frame. Unknown
@@ -280,7 +280,7 @@ The pager opens one subscription per page and unsubscribes it after its
 `rl_subscribe` comes before the `CLOSE` is sent, pages alternate between
 slots 0 and 1: `s0.1`, `s1.1`, `s0.2`, `s1.2`.
 
-<!-- source: nostr/examples/subscriptions.coax pager -->
+<!-- source: protocols/nostr/examples/subscriptions.coax pager -->
 ```jai
 // A model relay's stored events for one filter: created_at per event, in
 // nondecreasing order, so event i's id is rl_id_of(i). The relay sends at
@@ -512,15 +512,15 @@ result says so: a gap at `created_at` 2000.
 ## The example
 
 The example is
-[nostr/examples/subscriptions.coax](../../nostr/examples/subscriptions.coax). It
+[protocols/nostr/examples/subscriptions.coax](../../protocols/nostr/examples/subscriptions.coax). It
 loads `relay_read.coax`, which loads `relay.coax` and `message.coax`, and
 the captured relay transcript. It feeds relay frames as text straight to
 `rl_read`; chapter 29 already showed the WebSocket framing under them.
 
-<!-- source: nostr/examples/subscriptions.coax setup -->
+<!-- source: protocols/nostr/examples/subscriptions.coax setup -->
 ```jai
-#load "../../coax/lib/nostr/relay_read.coax";
-#load "../../coax/lib/nostr/fixtures/coax_relay.coax";
+#load "../../../coax/lib/nostr/relay_read.coax";
+#load "../../../coax/lib/nostr/fixtures/coax_relay.coax";
 #import "Basic";
 
 sx_input_name :: (d: int) -> string {
@@ -542,7 +542,7 @@ notes the slot's state before `rl_input`, and prints the answer with what
 it means: stored or live for a delivery, the hint for an `EOSE`, the new
 state for a `CLOSED`.
 
-<!-- source: nostr/examples/subscriptions.coax session -->
+<!-- source: protocols/nostr/examples/subscriptions.coax session -->
 ```jai
 // What the session decided, for the checks: 'a' + the rl_input answer for
 // each relay frame, and 's' (stored) or 'l' (live) for each delivery.
@@ -665,7 +665,7 @@ sx_session :: (loud: bool) -> SxTrace {
 reads nine `EOSE` frames for their hints, and runs the three page
 scenarios.
 
-<!-- source: nostr/examples/subscriptions.coax main -->
+<!-- source: protocols/nostr/examples/subscriptions.coax main -->
 ```jai
 main :: () {
   t := sx_session(true);
@@ -698,7 +698,7 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run nostr/examples/subscriptions.coax
+coax/bin/coax run protocols/nostr/examples/subscriptions.coax
 ```
 
 The program prints:
@@ -814,7 +814,7 @@ deliberate refusals in it are:
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/subscriptions.coax](../../nostr/examples/checks/subscriptions.coax),
+[protocols/nostr/examples/checks/subscriptions.coax](../../protocols/nostr/examples/checks/subscriptions.coax),
 which loads the example. They compare the code with values from outside it:
 
 - the session's answers and phases against the hand trace above;
@@ -831,7 +831,7 @@ which loads the example. They compare the code with values from outside it:
   all 100 events, and a reported gap, because the pager can't tell that
   nothing is missing.
 
-<!-- source: nostr/examples/checks/subscriptions.coax check -->
+<!-- source: protocols/nostr/examples/checks/subscriptions.coax check -->
 ```jai
 // The session's answers, worked out by hand in the chapter before the
 // program ran: 'a' + the RL_ code (a DELIVER, b DUPLICATE, d UNKNOWN,
@@ -907,7 +907,7 @@ HAND_PHASES :: "ssl";
 To run them:
 
 ```shell
-coax/bin/coax test nostr/examples/checks/subscriptions.coax
+coax/bin/coax test protocols/nostr/examples/checks/subscriptions.coax
 ```
 
 On 2026-11-01 this reported 271 of 271 checks passed, including the checks
@@ -960,9 +960,9 @@ mutated.
 
 ## Sources
 
-- [NIP-01](../../nostr/nips/official/01.md), `REQ`, `CLOSE`, `EOSE`, `CLOSED`, and
+- [NIP-01](../../protocols/nostr/nips/official/01.md), `REQ`, `CLOSE`, `EOSE`, `CLOSED`, and
   `since` and `until`.
-- [NIP-67](../../nostr/nips/official/67.md), the `EOSE` completeness hints and the
+- [NIP-67](../../protocols/nostr/nips/official/67.md), the `EOSE` completeness hints and the
   `created_at` tie rule.
-- [NIP-42](../../nostr/nips/official/42.md), the `auth-required:` prefix.
+- [NIP-42](../../protocols/nostr/nips/official/42.md), the `auth-required:` prefix.
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

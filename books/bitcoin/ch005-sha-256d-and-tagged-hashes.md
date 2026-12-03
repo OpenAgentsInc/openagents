@@ -255,7 +255,7 @@ comes first. The branch hash is the tree's Merkle root, `6c2dc106…`.
 
 ## The example
 
-The example is [bitcoin/examples/sha-256d.coax](../../bitcoin/examples/sha-256d.coax).
+The example is [protocols/bitcoin/examples/sha-256d.coax](../../protocols/bitcoin/examples/sha-256d.coax).
 It loads its vectors from
 [coax/tests/bitcoin/sha256d_vectors.coax](../../coax/tests/bitcoin/sha256d_vectors.coax),
 which `make_sha256d_vectors.py` copies from the pinned files. It hashes the
@@ -264,12 +264,12 @@ txid and three more txids, the empty-payload checksum, the tag hashes and
 one hash for each BIP-341 tag. It then checks BIP-340 vector 0 with a
 challenge this chapter computed, and shows eight broken cases.
 
-<!-- source: bitcoin/examples/sha-256d.coax example -->
+<!-- source: protocols/bitcoin/examples/sha-256d.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/hash.coax";
-#load "../../coax/lib/crypto/schnorr.coax";
-#load "../../coax/lib/nostr/hex.coax";
-#load "../../coax/tests/bitcoin/sha256d_vectors.coax";
+#load "../../../coax/lib/bitcoin/hash.coax";
+#load "../../../coax/lib/crypto/schnorr.coax";
+#load "../../../coax/lib/nostr/hex.coax";
+#load "../../../coax/tests/bitcoin/sha256d_vectors.coax";
 #import "Basic";
 
 // Print bytes as lowercase hex and end the line.
@@ -426,7 +426,7 @@ verifies_with :: (challenge: [] u8, key: [] u8, sig: [] u8) -> bool {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run bitcoin/examples/sha-256d.coax
+coax/bin/coax run protocols/bitcoin/examples/sha-256d.coax
 ```
 
 The output matches the values worked out by hand above:
@@ -494,7 +494,7 @@ Every `matches` line compares a computed value with a published one:
   equation, so a wrong challenge hash makes a valid signature fail.
 
 The book's checks run this program in debug and release builds and compare
-the output with [bitcoin/fixtures/sha-256d.out](../../bitcoin/fixtures/sha-256d.out).
+the output with [protocols/bitcoin/fixtures/sha-256d.out](../../protocols/bitcoin/fixtures/sha-256d.out).
 
 ## Broken cases
 
@@ -554,7 +554,7 @@ survivors in `hash.coax` (102 mutants, run with `--root-only`).
 The check file covers every vector in the pinned files, not only the ones
 the example prints:
 
-<!-- source: bitcoin/examples/checks/sha-256d.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/sha-256d.coax check -->
 ```jai
 // Every pinned mainnet transaction hashes to the txid its tx_valid.json
 // comment names, and the genesis block to chainparams.cpp's values.
@@ -651,7 +651,7 @@ branch :: (a: [] u8, b: [] u8, out: [] u8) {
 To run all the checks:
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/sha-256d.coax
+coax/bin/coax test protocols/bitcoin/examples/checks/sha-256d.coax
 coax/bin/coax test coax/lib/bitcoin/hash.coax
 coax/bin/coax mutate coax/lib/bitcoin/hash.coax --library --root-only
 ```

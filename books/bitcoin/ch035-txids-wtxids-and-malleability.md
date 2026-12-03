@@ -293,21 +293,21 @@ change. Track the outpoints it spends.
 ## The example
 
 The example is
-[bitcoin/examples/malleability.coax](../../bitcoin/examples/malleability.coax). It
+[protocols/bitcoin/examples/malleability.coax](../../protocols/bitcoin/examples/malleability.coax). It
 prints the ten forms of `23b397ed` with their txids and whether each
 signature is strict DER and low-S. It verifies `f5864806`'s signature
 against its BIP-143 digest, replaces `s` with `n − s` and puts `OP_0` in
 its scriptSig. It signs BIP-143's P2SH-P2WPKH example twice and compares
 the IDs.
 
-<!-- source: bitcoin/examples/malleability.coax example -->
+<!-- source: protocols/bitcoin/examples/malleability.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/malleability.coax";
-#load "../../coax/lib/bitcoin/sighash.coax";
-#load "../../coax/lib/bitcoin/hash160.coax";
-#load "../../coax/lib/nostr/hex.coax";
-#load "../../coax/tests/bitcoin/tx_core_vectors.coax";
-#load "../../coax/tests/bitcoin/spent_vectors.coax";
+#load "../../../coax/lib/bitcoin/malleability.coax";
+#load "../../../coax/lib/bitcoin/sighash.coax";
+#load "../../../coax/lib/bitcoin/hash160.coax";
+#load "../../../coax/lib/nostr/hex.coax";
+#load "../../../coax/tests/bitcoin/tx_core_vectors.coax";
+#load "../../../coax/tests/bitcoin/spent_vectors.coax";
 #import "Basic";
 
 show :: (label: string, bytes: [] u8) {
@@ -484,7 +484,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run bitcoin/examples/malleability.coax --run-steps 250000000
+coax/bin/coax run protocols/bitcoin/examples/malleability.coax --run-steps 250000000
 ```
 
 The output:
@@ -561,14 +561,14 @@ What the output shows:
 
 The book's checks run this program in debug and release builds and
 compare the output with
-[bitcoin/fixtures/malleability.out](../../bitcoin/fixtures/malleability.out).
+[protocols/bitcoin/fixtures/malleability.out](../../protocols/bitcoin/fixtures/malleability.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/malleability.coax](../../bitcoin/examples/checks/malleability.coax),
+[protocols/bitcoin/examples/checks/malleability.coax](../../protocols/bitcoin/examples/checks/malleability.coax),
 which loads the example:
 
 - Core's four changed forms, rebuilt from the mined form byte for byte;
@@ -578,7 +578,7 @@ which loads the example:
   high-S form verifies and fails the low-S rule, it moves the wtxid and
   the weight by one, and a scriptSig byte moves the txid.
 
-<!-- source: bitcoin/examples/checks/malleability.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/malleability.coax check -->
 ```jai
 // tx_valid.json's four changed forms of 23b397ed are the mined form with a
 // new scriptSig: a byte before the sighash byte, or another dummy.
@@ -647,7 +647,7 @@ which loads the example:
 ```
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/malleability.coax --run-steps 250000000
+coax/bin/coax test protocols/bitcoin/examples/checks/malleability.coax --run-steps 250000000
 ```
 
 `coax test` runs 356 checks, including the loaded files' own checks, in

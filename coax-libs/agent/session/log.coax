@@ -6,8 +6,8 @@
 // the Metaverse Engine's chat and the agent boards write and read. This file is its one
 // writer and its one reader: every line of every kind is built here (sl_session ...
 // sl_job) and read here (sl_next, sl_read: "the reader" below; C2, #13239), and
-// the shape is pinned by proto/coder/session-log-v1.json (the check:
-// coax/web/tool.sh coax-libs/agent/session/log-profile.coax proto/coder/session-log-v1.json)
+// the shape is pinned by protocols/proto/coder/session-log-v1.json (the check:
+// coax/web/tool.sh coax-libs/agent/session/log-profile.coax protocols/proto/coder/session-log-v1.json)
 // and described by proto/openagents/session/log/v1alpha1/log.proto. A reader
 // that knows only some keys still reads every line: a key it does not know
 // rides along, and a kind it does not know it skips.

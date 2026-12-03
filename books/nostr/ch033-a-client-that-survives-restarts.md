@@ -477,14 +477,14 @@ three; at L = 2117, r3 is the only one left.
 
 ## The example
 
-[nostr/examples/restarts.coax](../../nostr/examples/restarts.coax) signs the four
+[protocols/nostr/examples/restarts.coax](../../protocols/nostr/examples/restarts.coax) signs the four
 events, runs the first session against three scripted relays, kills it at
 2095 bytes, replays, restarts, and then does the same for every L from 0 to
 2117.
 
 The scripted relays answer as a NIP-01 relay does:
 
-<!-- source: nostr/examples/restarts.coax relays -->
+<!-- source: protocols/nostr/examples/restarts.coax relays -->
 ```jai
 // A scripted relay: which of the four events it holds, how many times it
 // was sent your event, and whether it is reachable. It answers EVENT as a
@@ -509,7 +509,7 @@ relay_event :: (s: [] Scripted, r: int) -> int {
 Subscriptions resume from the journal's cursors, and pending publishes are
 sent and their `OK`s journaled:
 
-<!-- source: nostr/examples/restarts.coax deliver -->
+<!-- source: protocols/nostr/examples/restarts.coax deliver -->
 ```jai
 // Relay r answers subscription 0's REQ, with since= from the journal: every
 // event it holds that alice wrote at or after since, oldest first. Each
@@ -530,7 +530,7 @@ resubscribe :: (s: [] Session, sr: [] Scripted, ev: [] Ev, r: int) {
 }
 ```
 
-<!-- source: nostr/examples/restarts.coax publish -->
+<!-- source: protocols/nostr/examples/restarts.coax publish -->
 ```jai
 // Sends your event to each relay where it is pending and journals each OK.
 // The relay stores the event before its OK reaches the journal.
@@ -556,7 +556,7 @@ publish :: (s: [] Session, sr: [] Scripted, ev: [] Ev) {
 The two sessions. The second asks for N again, resumes the subscription on
 every relay and sends what is pending:
 
-<!-- source: nostr/examples/restarts.coax sessions -->
+<!-- source: protocols/nostr/examples/restarts.coax sessions -->
 ```jai
 // The first session, from a new journal: the relays, alice's events from
 // r1 then r2 (r3 is down), then your note. It dies when the journal grows
@@ -590,7 +590,7 @@ second_session :: (s: [] Session, sr: [] Scripted, ev: [] Ev, total: int) -> CjO
 }
 ```
 
-<!-- source: nostr/examples/restarts.coax example -->
+<!-- source: protocols/nostr/examples/restarts.coax example -->
 ```jai
 main :: () {
   ev := sign_events();
@@ -653,7 +653,7 @@ The refusals: a journal opened with alice's key, version 2, a bit flipped in
 a committed record and in the last one, a damaged length, a file that is not
 a journal, and two bad arguments:
 
-<!-- source: nostr/examples/restarts.coax refuse -->
+<!-- source: protocols/nostr/examples/restarts.coax refuse -->
 ```jai
 refuse :: (s: [] Session, ev: [] Ev) {
   end := s[0].j[0].len; k: [1] Cj;
@@ -684,7 +684,7 @@ refuse :: (s: [] Session, ev: [] Ev) {
 To run it:
 
 ```shell
-coax/bin/coax run nostr/examples/restarts.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/restarts.coax --run-steps 250000000
 ```
 
 Output:
@@ -793,7 +793,7 @@ records before it; the same flip in the last record is cut.
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/restarts.coax](../../nostr/examples/checks/restarts.coax),
+[protocols/nostr/examples/checks/restarts.coax](../../protocols/nostr/examples/checks/restarts.coax),
 which loads the example. They compare the code with values from outside it:
 
 - the signers against the published x coordinates of 1G and 2G
@@ -806,7 +806,7 @@ which loads the example. They compare the code with values from outside it:
 - the number of times N is sent against the rule "4 exactly when L is from
   2031 to 2116", at 14 lengths
 
-<!-- source: nostr/examples/checks/restarts.coax check -->
+<!-- source: protocols/nostr/examples/checks/restarts.coax check -->
 ```jai
 // The x coordinates of 1G and 2G on secp256k1, as published (SEC 2 gives
 // G; 2G is its well-known double). Key 1 is you and key 2 is alice.
@@ -901,7 +901,7 @@ hand_open :: (cut: int) -> CjOpen {
 To run them:
 
 ```shell
-coax/bin/coax test nostr/examples/checks/restarts.coax --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/restarts.coax --run-steps 250000000
 ```
 
 On 2026-11-01 this reported 406 of 406 checks passed, including the
@@ -953,6 +953,6 @@ changed.
 
 ## Sources
 
-- [NIP-01](../../nostr/nips/official/01.md)
-- [NIP-09](../../nostr/nips/official/09.md)
+- [NIP-01](../../protocols/nostr/nips/official/01.md)
+- [NIP-09](../../protocols/nostr/nips/official/09.md)
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

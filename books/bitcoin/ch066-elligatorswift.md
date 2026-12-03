@@ -356,16 +356,16 @@ its scratch, and the caller wipes it.
 
 ## The example
 
-The example is [bitcoin/examples/ellswift.coax](../../bitcoin/examples/ellswift.coax).
+The example is [protocols/bitcoin/examples/ellswift.coax](../../protocols/bitcoin/examples/ellswift.coax).
 It decodes all 76 of BIP-324's decoding vectors, runs all eight cases of
 all 32 inversion vectors, checks the key exchange of BIP-324's seven
 packet vectors, and then encodes keys 1 and 2 and lets them agree on a
 secret.
 
-<!-- source: bitcoin/examples/ellswift.coax example -->
+<!-- source: protocols/bitcoin/examples/ellswift.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/ellswift.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/bitcoin/ellswift.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 // Bytes as lowercase hex, at most 256 of them.
@@ -462,7 +462,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run bitcoin/examples/ellswift.coax
+coax/bin/coax run protocols/bitcoin/examples/ellswift.coax
 ```
 
 The output:
@@ -518,14 +518,14 @@ What the output shows:
 
 The book's checks run this program in debug and release builds and
 compare the output with
-[bitcoin/fixtures/ellswift.out](../../bitcoin/fixtures/ellswift.out).
+[protocols/bitcoin/fixtures/ellswift.out](../../protocols/bitcoin/fixtures/ellswift.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/ellswift.coax](../../bitcoin/examples/checks/ellswift.coax),
+[protocols/bitcoin/examples/checks/ellswift.coax](../../protocols/bitcoin/examples/checks/ellswift.coax),
 which loads the example. The example already checks every published
 vector; the checks pick out the rows that reach each special path:
 
@@ -538,7 +538,7 @@ vector; the checks pick out the rows that reach each special path:
 - encodings of the generator from two random strings decode to it
 - keys 1 and 2 reach the same secret, and a swapped role does not
 
-<!-- source: bitcoin/examples/checks/ellswift.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/ellswift.coax check -->
 ```jai
 // Decoding rows that reach each path: u = t = 0, u^3 - t^2 + 7 = 0,
 // u^3 + t^2 + 7 = 0 (where t doubles), each of the three candidates, and
@@ -593,7 +593,7 @@ EB :: "1a1c89a939043a07b4c54d717e77b4d293d4665cd18c8428d2f3ae2ab12a47ae5c698447e
 ```
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/ellswift.coax
+coax/bin/coax test protocols/bitcoin/examples/checks/ellswift.coax
 ```
 
 `coax test` runs 161 checks, including the loaded files' own checks, in

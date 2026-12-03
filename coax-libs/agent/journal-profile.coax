@@ -1,10 +1,10 @@
-// Hold Microcoder's journal profile (proto/coder/microcoder-journal-ajr1.json, Protocol C11, GitHub
+// Hold Microcoder's journal profile (protocols/proto/coder/microcoder-journal-ajr1.json, Protocol C11, GitHub
 // #13250) to the one codec that writes and reads a frame: coax-libs/agent/journal.coax. The profile's
 // frames were made with Python's hashlib, not with this codec. For each, aj_prepare gives exactly
 // its bytes from its values and the chain's state, aj_read gives the values back and the next
 // state, and aj_commit moves the chain on. Every "refused" frame is refused by aj_read. The layout
 // numbers are the codec's.
-//   coax/web/tool.sh coax-libs/agent/journal-profile.coax proto/coder/microcoder-journal-ajr1.json
+//   coax/web/tool.sh coax-libs/agent/journal-profile.coax protocols/proto/coder/microcoder-journal-ajr1.json
 //   coax/web/tool.sh coax-libs/agent/journal-profile.coax --file ~/.openagents/coder/sessions/worker-US.ajr
 // --file walks a journal a worker wrote: every frame reads, chains to the one before and is written
 // back by aj_prepare to the same bytes; it prints how many frames and of which kinds.
@@ -17,7 +17,7 @@
 
 JP_FILE :: 1048576;
 JP_FRAME :: AJ_OVERHEAD + AJ_PAYLOAD;
-JP_PATH :: "proto/coder/microcoder-journal-ajr1.json";
+JP_PATH :: "protocols/proto/coder/microcoder-journal-ajr1.json";
 JP_KINDS :: [11] string.["context", "model_chunk", "model_intent", "model_reply", "model_end", "command_intent", "view_intent", "tool_output", "tool_end", "stop", "decision"];
 
 jp_nibble :: (c: u8) -> int {
@@ -69,7 +69,7 @@ jp_check :: (d: Jv, path: string) -> bool {
   if jv_kind(d, 0) != JV_OBJECT || jp_str(d, jv_get(d, 0, "identity"), tb[..]) != "microcoder-journal-ajr1" { print("identity\n"); return false; }
   file := JP_PATH;
   if path.count < file.count || path[path.count - file.count..<path.count] != file { print("identity: not the file's name\n"); return false; }
-  if jp_str(d, jv_get(d, 0, "check"), tb[..]) != "coax/web/tool.sh coax-libs/agent/journal-profile.coax proto/coder/microcoder-journal-ajr1.json" { print("check: not this program\n"); return false; }
+  if jp_str(d, jv_get(d, 0, "check"), tb[..]) != "coax/web/tool.sh coax-libs/agent/journal-profile.coax protocols/proto/coder/microcoder-journal-ajr1.json" { print("check: not this program\n"); return false; }
   if jp_str(d, jv_get(d, 0, "codec"), tb[..]) != "coax-libs/agent/journal.coax" { print("codec\n"); return false; }
   if jv_int(d, jv_get(d, 0, "header"), -1) != AJ_HEADER || jv_int(d, jv_get(d, 0, "overhead"), -1) != AJ_OVERHEAD || jv_int(d, jv_get(d, 0, "max_payload"), -1) != AJ_PAYLOAD { print("layout numbers\n"); return false; }
   kinds := jv_get(d, 0, "kinds");

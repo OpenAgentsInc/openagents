@@ -356,7 +356,7 @@ cannot be opened here: they belong to a key whose secret is not published.
 
 ## The example
 
-The example is [nostr/examples/lists-sets.coax](../../nostr/examples/lists-sets.coax).
+The example is [protocols/nostr/examples/lists-sets.coax](../../protocols/nostr/examples/lists-sets.coax).
 It prints the tags a few kinds hold and reads NIP-51's yaks and NIP-B0's
 bookmark. It derives key 3's keys, seals the worked mute list, signs it, and
 reads it back first as a stranger and then as the owner. It asks the list
@@ -365,10 +365,10 @@ client wrote (made with `openssl`), refuses it, opens it as legacy, and
 writes it again with NIP-44. Last come NIP-51's own example and seven
 broken lists.
 
-<!-- source: nostr/examples/lists-sets.coax example -->
+<!-- source: protocols/nostr/examples/lists-sets.coax example -->
 ```jai
-#load "../../coax/lib/nostr/nip51-private.coax";
-#load "../../coax/lib/nostr/event_sign.coax";
+#load "../../../coax/lib/nostr/nip51-private.coax";
+#load "../../../coax/lib/nostr/event_sign.coax";
 #import "Basic";
 
 // Test keys, never real ones. Key 3 is BIP-340 test vector 0's secret and
@@ -525,7 +525,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run nostr/examples/lists-sets.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/lists-sets.coax --run-steps 250000000
 ```
 
 It prints this, and exits with status 0:
@@ -636,13 +636,13 @@ Root-only mutation, run on 2026-11-01: `nip51.coax` 398 of 398 killed,
 ### Checks in the example
 
 The checks file is
-[nostr/examples/checks/lists-sets.coax](../../nostr/examples/checks/lists-sets.coax).
+[protocols/nostr/examples/checks/lists-sets.coax](../../protocols/nostr/examples/checks/lists-sets.coax).
 Its values come from a Python script that shares no code with Coax:
 secp256k1 in Python integers, NIP-44 from `hashlib`, `hmac` and a ChaCha20
 written from RFC 8439, NIP-04 from `openssl enc -aes-256-cbc`, and event
 ids from `hashlib` over the NIP-01 serialization.
 
-<!-- source: nostr/examples/checks/lists-sets.coax check -->
+<!-- source: protocols/nostr/examples/checks/lists-sets.coax check -->
 ```jai
 // Values from a Python script that shares no code with Coax: secp256k1 in
 // Python integers, NIP-44 v2 from hashlib, hmac and a ChaCha20 written from
@@ -657,7 +657,7 @@ PY_ID_MOVED :: "8baefb88e1a7cdf398321b797a753276892290fb0c5279df76e6fb0df336eca8
 PY_ID_NIP51 :: "a326f2cc4f9524270a008b99634c4ca5d76e763120dd282bc37b32edb4a2c02c";     // NIP-51's mute list fields
 PY_ID_B0 :: "2453e8020757db78d541c5b34fbbef393ecc9d571f55cf1e229153e8f4f41f8b";        // NIP-B0's bookmark fields
 // The ids the two NIPs print for their examples, copied from
-// nostr/nips/official/51.md and B0.md. Neither is the id of its fields.
+// protocols/nostr/nips/official/51.md and B0.md. Neither is the id of its fields.
 NIP51_CLAIMED :: "a92a316b75e44cfdc19986c634049158d4206fcc0b7b9c7ccbcdabe28beebcd0";
 B0_CLAIMED :: "d7a92714f81d0f712e715556aee69ea6da6bfb287e6baf794a095d301d603ec7";
 B0_EVENT :: "{\"kind\":39701,\"id\":\"d7a92714f81d0f712e715556aee69ea6da6bfb287e6baf794a095d301d603ec7\",\"pubkey\":\"2729620da105979b22acfdfe9585274a78c282869b493abfa4120d3af2061298\",\"created_at\":1738869705,\"tags\":[[\"d\",\"alice.blog/post\"],[\"published_at\",\"1738863000\"],[\"title\",\"Blog insights by Alice\"],[\"t\",\"post\"],[\"t\",\"insight\"]],\"content\":\"A marvelous insight by Alice about the nature of blogs and posts.\",\"sig\":\"36d34e6448fe0223e9999361c39c492a208bc423d2fcdfc2a3404e04df7c22dc65bbbd62dbe8a4373c62e4d29aac285b5aa4bb9b4b8053bd6207a8b45fbd0c98\"}";
@@ -722,7 +722,7 @@ key3 :: (me: [] NlSelf) {
 Run them with:
 
 ```shell
-coax/bin/coax test nostr/examples/checks/lists-sets.coax --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/lists-sets.coax --run-steps 250000000
 ```
 
 ### What is not built
@@ -760,8 +760,8 @@ coax/bin/coax test nostr/examples/checks/lists-sets.coax --run-steps 250000000
 
 ## Sources
 
-- [NIP-51](../../nostr/nips/official/51.md), pinned, with its tables and examples.
-- [NIP-B0](../../nostr/nips/official/B0.md), pinned.
-- [NIP-44](../../nostr/nips/official/44.md) and [NIP-04](../../nostr/nips/official/04.md)
+- [NIP-51](../../protocols/nostr/nips/official/51.md), pinned, with its tables and examples.
+- [NIP-B0](../../protocols/nostr/nips/official/B0.md), pinned.
+- [NIP-44](../../protocols/nostr/nips/official/44.md) and [NIP-04](../../protocols/nostr/nips/official/04.md)
   for the two encryptions.
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

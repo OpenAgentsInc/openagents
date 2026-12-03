@@ -796,7 +796,7 @@ the old procedures; they are unchanged, and its fixture still matches.
 
 ## The example
 
-The example is [bitcoin/examples/hd-keys.coax](../../bitcoin/examples/hd-keys.coax).
+The example is [protocols/bitcoin/examples/hd-keys.coax](../../protocols/bitcoin/examples/hd-keys.coax).
 It derives test vector 1's master by hand and prints its 78 bytes, computes
 the master's public node and fingerprint, derives a hardened and a normal
 child and shows that CKDpub gives the same public child, recovers a parent
@@ -805,11 +805,11 @@ key from its `xpub` and a child key, runs every chain of test vectors 1 to
 31's vectors, runs the two skipped cases, makes the testnet forms, and
 prints the refusals.
 
-<!-- source: bitcoin/examples/hd-keys.coax example -->
+<!-- source: protocols/bitcoin/examples/hd-keys.coax example -->
 ```jai
-#load "../../coax/lib/crypto/bip32.coax";
-#load "../../coax/lib/nostr/hex.coax";
-#load "../../coax/tests/bitcoin/bip32_vectors.coax";
+#load "../../../coax/lib/crypto/bip32.coax";
+#load "../../../coax/lib/nostr/hex.coax";
+#load "../../../coax/tests/bitcoin/bip32_vectors.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -1020,7 +1020,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run bitcoin/examples/hd-keys.coax
+coax/bin/coax run protocols/bitcoin/examples/hd-keys.coax
 ```
 
 The output:
@@ -1127,14 +1127,14 @@ What the output shows:
   buffer zero at the end.
 
 The book's checks run this program in debug and release builds and compare
-the output with [bitcoin/fixtures/hd-keys.out](../../bitcoin/fixtures/hd-keys.out).
+the output with [protocols/bitcoin/fixtures/hd-keys.out](../../protocols/bitcoin/fixtures/hd-keys.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/hd-keys.coax](../../bitcoin/examples/checks/hd-keys.coax),
+[protocols/bitcoin/examples/checks/hd-keys.coax](../../protocols/bitcoin/examples/checks/hd-keys.coax),
 which loads the example:
 
 - every chain of test vectors 1 to 4 from its seed, as its `xprv`, and its
@@ -1146,7 +1146,7 @@ which loads the example:
 - CKDpub from test vector 2's master `xpub` to `m/0`, and a hardened child
   below it refused.
 
-<!-- source: bitcoin/examples/checks/hd-keys.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/hd-keys.coax check -->
 ```jai
 // Test vectors 1 to 4: every chain from its seed, as its xprv, and N of it
 // as its xpub, with the work buffer zero after each call.
@@ -1206,8 +1206,8 @@ which loads the example:
 To run them:
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/hd-keys.coax
-coax/bin/coax mutate bitcoin/examples/checks/hd-keys.coax --root-only
+coax/bin/coax test protocols/bitcoin/examples/checks/hd-keys.coax
+coax/bin/coax mutate protocols/bitcoin/examples/checks/hd-keys.coax --root-only
 ```
 
 `coax test` runs 207 checks, including the loaded files' own checks, in about 5 minutes on 2026-11-02 on a loaded machine. The checks file has no procedures of its own, so root-only mutation finds no site in it; the example's own procedures, such as `parent_key`, were not mutated for this chapter.

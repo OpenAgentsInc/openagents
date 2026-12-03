@@ -35,7 +35,7 @@ requests (28934, 28936).
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [nip86.coax](../../nostr/relay/nip86.coax) | `n86_serve(p, http_method, content_type, authorization, url, body, now, out)` | The whole management endpoint for one request (`#authority`): HTTP status, reply body, and the policy changed only on success |
+| [nip86.coax](../../protocols/nostr/relay/nip86.coax) | `n86_serve(p, http_method, content_type, authorization, url, body, now, out)` | The whole management endpoint for one request (`#authority`): HTTP status, reply body, and the policy changed only on success |
 | | `n86_request`, `n86_dispatch` | Read the body as one request; apply it to the policy and write the reply |
 | | `n86_admit(p, pubkey, id, kind)` | What relay admission asks of the policy for one event |
 | [nip66.coax](../../coax/lib/nostr/nip66.coax) | `n66_read_relay`, `n66_read_monitor`, `n66_write_relay`, `n66_write_monitor` | Read and write kind 30166 and 10166 tags |
@@ -46,7 +46,7 @@ requests (28934, 28936).
 The helpers and data for each file's checks are in
 `coax/tests/nostr/nip86_fixtures.coax`, `nip66_fixtures.coax` and
 `nip43_fixtures.coax`, so that mutation changes the library and not the
-checks. `nostr/relay/relay.coax` serves NIP-86 with `--admin` (see
+checks. `protocols/nostr/relay/relay.coax` serves NIP-86 with `--admin` (see
 [The relay's endpoint](#the-relays-endpoint)); NIP-66 and NIP-43 are not
 wired into it.
 
@@ -62,7 +62,7 @@ holds a `result` and, on failure, an `error`.
 The state is small and fixed in size. Each list holds at most eight
 entries, so a full list is a refusal and never an overwrite.
 
-<!-- source: nostr/relay/nip86.coax policy -->
+<!-- source: protocols/nostr/relay/nip86.coax policy -->
 ```jai
 N86Text :: struct {b:[N86_MAX_TEXT]u8; n:int;}
 N86Entry :: struct {key:[32]u8; reason:N86Text;}
@@ -81,7 +81,7 @@ N86Policy :: struct {
 
 The methods built here, and the shape of the params each takes:
 
-<!-- source: nostr/relay/nip86.coax methods -->
+<!-- source: protocols/nostr/relay/nip86.coax methods -->
 ```jai
 N86_METHODS :: [15]string.["supportedmethods","banpubkey","unbanpubkey","listbannedpubkeys",
   "allowpubkey","unallowpubkey","listallowedpubkeys","banevent","unbanevent","listbannedevents",
@@ -120,7 +120,7 @@ as are an unknown method and params of the wrong shape. The event ID is
 used up even when the body then refuses, because the admin did sign that
 request.
 
-<!-- source: nostr/relay/nip86.coax serve -->
+<!-- source: protocols/nostr/relay/nip86.coax serve -->
 ```jai
 // The whole management endpoint for one HTTP request.
 n86_serve :: (p:[]N86Policy,http_method:string,content_type:string,authorization:string,
@@ -150,7 +150,7 @@ The reader takes one JSON object with a `method` string and a `params`
 array, each once. Other keys, such as a JSON-RPC `id`, are skipped. Each
 param is a string of at most 64 bytes or an integer.
 
-<!-- source: nostr/relay/nip86.coax request -->
+<!-- source: protocols/nostr/relay/nip86.coax request -->
 ```jai
 // The body as one request: the method's index and its params, checked
 // against the method's shape. Other keys are skipped.
@@ -200,7 +200,7 @@ says. `unbanpubkey` does not allow, and `unallowpubkey` does not ban. For
 kinds, `allowkind` and `disallowkind` move a kind between the two lists in
 the same way; NIP-86 doesn't say, so that is this relay's choice.
 
-<!-- source: nostr/relay/nip86.coax dispatch -->
+<!-- source: protocols/nostr/relay/nip86.coax dispatch -->
 ```jai
 // Apply one read request to the policy and write its reply. A refused
 // request changes nothing.
@@ -246,7 +246,7 @@ The relay's `EVENT` path asks the policy one question per event. A banned
 key refuses first. A non-empty allow list admits only its keys, and a
 non-empty allowed-kinds list admits only its kinds.
 
-<!-- source: nostr/relay/nip86.coax admit -->
+<!-- source: protocols/nostr/relay/nip86.coax admit -->
 ```jai
 // What relay admission asks of the policy for one event: N86_ADMIT_OK or
 // the first rule that refuses it. A non-empty allow list admits only its
@@ -563,7 +563,7 @@ Checking the claim against the relay's invite codes, NIP-86's
 ## The example
 
 The example is
-[nostr/examples/relay-management.coax](../../nostr/examples/relay-management.coax).
+[protocols/nostr/examples/relay-management.coax](../../protocols/nostr/examples/relay-management.coax).
 It builds the worked example's header, serves it twice, lists the bans and
 asks admission about Mallory. It then sends one request per refusal. Two
 headers in it, Mallory's and the one without a `payload` tag, are the
@@ -575,13 +575,13 @@ equal bytes, as the library's checks build them. Signing and verifying
 them is chapter 21's and 22's work; this chapter's code decides what a
 verified event means.
 
-<!-- source: nostr/examples/relay-management.coax example -->
+<!-- source: protocols/nostr/examples/relay-management.coax example -->
 ```jai
-#load "../../nostr/relay/nip86.coax";
-#load "../../coax/lib/nostr/nip66.coax";
-#load "../../coax/lib/nostr/nip43.coax";
-#load "../../coax/lib/nostr/event_sign.coax";
-#load "../../coax/lib/nostr/base64.coax";
+#load "../relay/nip86.coax";
+#load "../../../coax/lib/nostr/nip66.coax";
+#load "../../../coax/lib/nostr/nip43.coax";
+#load "../../../coax/lib/nostr/event_sign.coax";
+#load "../../../coax/lib/nostr/base64.coax";
 #import "Basic";
 
 // Decode hex that the program itself supplies; it must be valid.
@@ -731,7 +731,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run nostr/examples/relay-management.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/relay-management.coax --run-steps 250000000
 ```
 
 The output matches the worked values: a 107-byte body, 131 bytes of tags,
@@ -797,14 +797,14 @@ The refusals, one per check:
 
 The book's checks run this program in debug and release builds and compare
 the output with
-[nostr/fixtures/relay-management.out](../../nostr/fixtures/relay-management.out).
+[protocols/nostr/fixtures/relay-management.out](../../protocols/nostr/fixtures/relay-management.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/relay-management.coax](../../nostr/examples/checks/relay-management.coax),
+[protocols/nostr/examples/checks/relay-management.coax](../../protocols/nostr/examples/checks/relay-management.coax),
 which loads the example. The independent values come from
 [nip59_reference.py](../../coax/tests/nostr/nip59_reference.py), a
 pure-Python BIP-340 signer and NIP-01 serializer that shares no code with
@@ -817,7 +817,7 @@ Coax, from Python's `hashlib` and `base64`, and from Python's
   each refusal on a fresh relay leaves no used ID and no ban.
 - The medians 200 and 210 from Python.
 
-<!-- source: nostr/examples/checks/relay-management.coax check -->
+<!-- source: protocols/nostr/examples/checks/relay-management.coax check -->
 ```jai
 #load "../relay-management.coax";
 
@@ -874,7 +874,7 @@ PY_MEDIAN_3 :: 200; PY_MEDIAN_2 :: 210;
 To run them:
 
 ```shell
-coax/bin/coax test nostr/examples/checks/relay-management.coax --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/relay-management.coax --run-steps 250000000
 ```
 
 `coax test` runs 398 checks, including the loaded files' own checks.
@@ -909,7 +909,7 @@ rerun.
 
 ### The relay's endpoint
 
-Since chapter 103's wiring, `nostr/relay/relay.coax` started with
+Since chapter 103's wiring, `protocols/nostr/relay/relay.coax` started with
 `--admin PUBKEY` (64 hex digits; up to 4 keys) serves this endpoint on its
 own URL:
 
@@ -996,8 +996,8 @@ with an unknown method refuses to start and leaves the file unchanged.
 
 ## Sources
 
-- [NIP-66](../../nostr/nips/official/66.md)
-- [NIP-43](../../nostr/nips/official/43.md)
-- [NIP-86](../../nostr/nips/official/86.md)
-- [NIP-98](../../nostr/nips/official/98.md)
+- [NIP-66](../../protocols/nostr/nips/official/66.md)
+- [NIP-43](../../protocols/nostr/nips/official/43.md)
+- [NIP-86](../../protocols/nostr/nips/official/86.md)
+- [NIP-98](../../protocols/nostr/nips/official/98.md)
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

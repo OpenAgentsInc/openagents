@@ -671,7 +671,7 @@ noted for that chapter.
 ## The example
 
 The example is
-[bitcoin/examples/transactions.coax](../../bitcoin/examples/transactions.coax). It
+[protocols/bitcoin/examples/transactions.coax](../../protocols/bitcoin/examples/transactions.coax). It
 reads the legacy transaction field by field, writes and reads each width
 of CompactSize and the forms Core refuses, reads the three segwit mainnet
 transactions with their witness stacks and both IDs, hashes the stripped
@@ -679,11 +679,11 @@ form by hand, shows one refusal of each kind with the byte it is at,
 decodes the bytes that read two ways, and reads and writes back every
 transaction in Core's two test files.
 
-<!-- source: bitcoin/examples/transactions.coax example -->
+<!-- source: protocols/bitcoin/examples/transactions.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/tx.coax";
-#load "../../coax/lib/nostr/hex.coax";
-#load "../../coax/tests/bitcoin/tx_core_vectors.coax";
+#load "../../../coax/lib/bitcoin/tx.coax";
+#load "../../../coax/lib/nostr/hex.coax";
+#load "../../../coax/tests/bitcoin/tx_core_vectors.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -857,7 +857,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run bitcoin/examples/transactions.coax
+coax/bin/coax run protocols/bitcoin/examples/transactions.coax
 ```
 
 The output:
@@ -984,14 +984,14 @@ What the output shows:
 
 The book's checks run this program in debug and release builds and
 compare the output with
-[bitcoin/fixtures/transactions.out](../../bitcoin/fixtures/transactions.out).
+[protocols/bitcoin/fixtures/transactions.out](../../protocols/bitcoin/fixtures/transactions.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/transactions.coax](../../bitcoin/examples/checks/transactions.coax),
+[protocols/bitcoin/examples/checks/transactions.coax](../../protocols/bitcoin/examples/checks/transactions.coax),
 which loads the example:
 
 - each of Core's 215 transactions: read, written back in full and
@@ -1004,7 +1004,7 @@ which loads the example:
 - the example's refusals, with their codes and bytes;
 - what Core keeps for each case of bytes that read two ways.
 
-<!-- source: bitcoin/examples/checks/transactions.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/transactions.coax check -->
 ```jai
 // Every transaction in Bitcoin Core's tx_valid.json and tx_invalid.json
 // reads with witnesses allowed and uses every byte. Written back with
@@ -1082,8 +1082,8 @@ which loads the example:
 To run them:
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/transactions.coax
-coax/bin/coax mutate bitcoin/examples/checks/transactions.coax --root-only
+coax/bin/coax test protocols/bitcoin/examples/checks/transactions.coax
+coax/bin/coax mutate protocols/bitcoin/examples/checks/transactions.coax --root-only
 ```
 
 `coax test` runs 74 checks, including the loaded files' own checks, in about 10 seconds on 2026-11-02. The checks file has no procedures of its own, so root-only mutation finds no site in it; the example's helpers are checked by the output comparison.

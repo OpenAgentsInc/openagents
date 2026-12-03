@@ -45,9 +45,9 @@ BOOKS = {
     # book directory, example programs, project README, least source listings
     "psionic": ("books/psionic", "psionic/examples", "psionic/README.md", 3),
     "aethyr": ("books/metaverse-engine", "metaverse/engine/examples", "metaverse/engine/README.md", 0),
-    "nostr": ("books/nostr", "nostr/examples", "nostr/README.md", 0),
+    "nostr": ("books/nostr", "protocols/nostr/examples", "protocols/nostr/README.md", 0),
     "coder": ("books/coder", "books/coder/examples", None, 1),
-    "bitcoin": ("books/bitcoin", "bitcoin/examples", "bitcoin/README.md", 0),
+    "bitcoin": ("books/bitcoin", "protocols/bitcoin/examples", "protocols/bitcoin/README.md", 0),
     "everglade": ("books/everglade", "metaverse/everglade/examples", "metaverse/everglade/README.md", 0),
     "claude-code": ("books/claude-code", None, None, 0),
 }
@@ -87,16 +87,16 @@ SUPERSEDED = {
 EXCLUDED = {
     "nostr": {
         "table": "coax/lib/nostr/ecash.coax",
-        "readme": "nostr/nips/official/README.md",
+        "readme": "protocols/nostr/nips/official/README.md",
         "nips": ("60", "61", "87"),
         "other": {0: "NIP-01 metadata", 5: "NIP-09 deletion"},
-        "scan": ("coax/lib/nostr", "nostr/examples"),
+        "scan": ("coax/lib/nostr", "protocols/nostr/examples"),
         "allowed": {
             "coax/lib/nostr/ecash.coax": "chapter 74: recognizes the kinds, builds nothing",
             "coax/lib/nostr/nip15.coax": "chapter 66: refuses cashu payment options",
-            "nostr/examples/ecash-excluded.coax": "chapter 74's example",
-            "nostr/examples/checks/ecash-excluded.coax": "chapter 74's checks",
-            "nostr/examples/markets-orders.coax": "chapter 66's example: shows the cashu refusal",
+            "protocols/nostr/examples/ecash-excluded.coax": "chapter 74's example",
+            "protocols/nostr/examples/checks/ecash-excluded.coax": "chapter 74's checks",
+            "protocols/nostr/examples/markets-orders.coax": "chapter 66's example: shows the cashu refusal",
         },
     },
 }

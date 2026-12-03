@@ -288,7 +288,7 @@ slot 0, while slot 1 still records its first attempt's refusal.
 ## The example
 
 The example is
-[nostr/examples/publish-ok.coax](../../nostr/examples/publish-ok.coax). It loads
+[protocols/nostr/examples/publish-ok.coax](../../protocols/nostr/examples/publish-ok.coax). It loads
 `relay_read.coax` (which loads `relay.coax` and `message.coax`),
 `nip42.coax` and `event_sign.coax`, and plays the host:
 
@@ -308,11 +308,11 @@ The example is
 Chapter 29 showed the WebSocket frames around each message; this example
 passes the text messages straight to `rl_read`.
 
-<!-- source: nostr/examples/publish-ok.coax example -->
+<!-- source: protocols/nostr/examples/publish-ok.coax example -->
 ```jai
-#load "../../coax/lib/nostr/relay_read.coax";
-#load "../../coax/lib/nostr/nip42.coax";
-#load "../../coax/lib/nostr/event_sign.coax";
+#load "../../../coax/lib/nostr/relay_read.coax";
+#load "../../../coax/lib/nostr/nip42.coax";
+#load "../../../coax/lib/nostr/event_sign.coax";
 #import "Basic";
 
 // BIP-340 test vector 1's published key and aux, as in chapter 21. Never
@@ -529,7 +529,7 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run nostr/examples/publish-ok.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/publish-ok.coax --run-steps 250000000
 ```
 
 Loading the signer needs a larger compile-time step budget than the default,
@@ -605,7 +605,7 @@ refusals in it are:
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/publish-ok.coax](../../nostr/examples/checks/publish-ok.coax),
+[protocols/nostr/examples/checks/publish-ok.coax](../../protocols/nostr/examples/checks/publish-ok.coax),
 which loads the example. They compare the code with values from outside it:
 
 - the session's decisions, slot states and deadlines against the hand trace
@@ -621,7 +621,7 @@ which loads the example. They compare the code with values from outside it:
   the new connection still settles it, and publishing a timed-out event
   again sends it with a new deadline.
 
-<!-- source: nostr/examples/checks/publish-ok.coax check -->
+<!-- source: protocols/nostr/examples/checks/publish-ok.coax check -->
 ```jai
 // The session's trace, worked out by hand in the chapter before the program
 // ran. Decisions: 'a' + the RL_ code (d UNKNOWN, g ACK, j AUTH, l BAD).
@@ -711,7 +711,7 @@ NIP01_PREFIX :: [11] int.[0, 2, 1, 3, 3, 4, 5, 2, 6, 8, 7];
 To run them:
 
 ```shell
-coax/bin/coax test nostr/examples/checks/publish-ok.coax --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/publish-ok.coax --run-steps 250000000
 ```
 
 On 2026-11-01 this reported 399 of 399 checks passed, including the checks
@@ -764,9 +764,9 @@ mutation sites.
 
 ## Sources
 
-- [NIP-01](../../nostr/nips/official/01.md), the `OK` message, its examples and the
+- [NIP-01](../../protocols/nostr/nips/official/01.md), the `OK` message, its examples and the
   standard prefixes.
-- [NIP-42](../../nostr/nips/official/42.md), the `auth-required:` and `restricted:`
+- [NIP-42](../../protocols/nostr/nips/official/42.md), the `auth-required:` and `restricted:`
   prefixes and the write flow with `AUTH`.
-- [NIP-13](../../nostr/nips/official/13.md), proof of work, for the `pow:` prefix.
+- [NIP-13](../../protocols/nostr/nips/official/13.md), proof of work, for the `pow:` prefix.
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

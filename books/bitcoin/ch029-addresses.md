@@ -447,15 +447,15 @@ because BIP-341 defines the failure; no test can reach it.
 
 ## The example
 
-[bitcoin/examples/addresses.coax](../../bitcoin/examples/addresses.coax) builds
+[protocols/bitcoin/examples/addresses.coax](../../protocols/bitcoin/examples/addresses.coax) builds
 each type from a key or script, prints its address on all three networks,
 works the P2SH-P2WPKH and Taproot examples, shows scripts with no address,
 decodes addresses back and prints one refusal of each common kind.
 
-<!-- source: bitcoin/examples/addresses.coax example -->
+<!-- source: protocols/bitcoin/examples/addresses.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/address.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/bitcoin/address.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -608,7 +608,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run bitcoin/examples/addresses.coax
+coax/bin/coax run protocols/bitcoin/examples/addresses.coax
 ```
 
 ```text
@@ -718,14 +718,14 @@ What the lines show:
   without its prefix byte.
 
 The book's checks run this program in debug and release builds and compare
-the output with [bitcoin/fixtures/addresses.out](../../bitcoin/fixtures/addresses.out).
+the output with [protocols/bitcoin/fixtures/addresses.out](../../protocols/bitcoin/fixtures/addresses.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/addresses.coax](../../bitcoin/examples/checks/addresses.coax),
+[protocols/bitcoin/examples/checks/addresses.coax](../../protocols/bitcoin/examples/checks/addresses.coax),
 which loads the example, chapter 28's
 [bech32m_vectors.coax](../../coax/tests/bitcoin/bech32m_vectors.coax) and
 [address_vectors.coax](../../coax/tests/bitcoin/address_vectors.coax).
@@ -751,7 +751,7 @@ and BIP-49, after checking each file's SHA-256. The checks:
   as P2WPKH and P2SH-P2WPKH, and as P2PKH give a different hash;
 - BIP-49's P2SH-P2WPKH vector, step by step.
 
-<!-- source: bitcoin/examples/checks/addresses.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/addresses.coax check -->
 ```jai
 // Every address in key_io_valid.json decodes on its network to its
 // scriptPubKey and encodes back exactly; a segwit one also decodes in
@@ -855,8 +855,8 @@ and BIP-49, after checking each file's SHA-256. The checks:
 To run them:
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/addresses.coax
-coax/bin/coax mutate bitcoin/examples/checks/addresses.coax --root-only
+coax/bin/coax test protocols/bitcoin/examples/checks/addresses.coax
+coax/bin/coax mutate protocols/bitcoin/examples/checks/addresses.coax --root-only
 ```
 
 `coax test` runs 174 checks, including the loaded files' own checks, in about 46 seconds of CPU time on 2026-11-02; the four Taproot tweaks at compile time take most of it. The checks file has no procedures of its own, so root-only mutation finds no sites in it; the example's procedures were not mutated.

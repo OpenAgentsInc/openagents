@@ -1,5 +1,5 @@
 // What the Coder CLI prints for --json (and --stream-json, the same flag for these verbs), one codec
-// (compliance plan step C8, GitHub #13250; proto/coder/cli-json-v1.json; docs/protocol/coder-cli-json-v1.md):
+// (compliance plan step C8, GitHub #13250; protocols/proto/coder/cli-json-v1.json; docs/protocol/coder-cli-json-v1.md):
 //   coder usage --json                      CJ usage: an array, one object an agent, its plan windows
 //   coder ls --json, coder status ID --json a session row (ls: an array of them, newest first)
 //   coder import claude --json              the new session and its turns
@@ -30,7 +30,7 @@
 // `coder run --json`, `log --json` and `attach --json` print session log lines (openagents.session.v1,
 // coax-libs/agent/session/log.coax); `coder route --json` prints coder.route.v2 (session/stream.coax);
 // `coder agents --json` prints openagents.coder.agents.v1 (coax-libs/local/inventory-wire.coax).
-// proto/coder/cli-json-v1.json holds outputs as the built CLI printed them; cli-json-goldens.coax
+// protocols/proto/coder/cli-json-v1.json holds outputs as the built CLI printed them; cli-json-goldens.coax
 // reads each through this file and writes it back for the same bytes.
 //   coax/bin/coax test coax-libs/agent/cli/json-output.coax --library
 #load "../../../coax/lib/nostr/json.coax";

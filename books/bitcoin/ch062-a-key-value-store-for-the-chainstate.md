@@ -589,15 +589,15 @@ before 0.12 has no key.
 ## The example
 
 The example is
-[bitcoin/examples/chainstate-store.coax](../../bitcoin/examples/chainstate-store.coax).
+[protocols/bitcoin/examples/chainstate-store.coax](../../protocols/bitcoin/examples/chainstate-store.coax).
 It keeps the log in a byte array instead of a file, commits two batches,
 reads and iterates, reopens, crashes at every byte of the second append,
 damages a committed byte and compacts.
 
-<!-- source: bitcoin/examples/chainstate-store.coax example -->
+<!-- source: protocols/bitcoin/examples/chainstate-store.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/kvstore.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/bitcoin/kvstore.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 CODES :: [7] string.["ok", "not found", "full", "too long", "bad batch", "corrupt", "bad header"];
@@ -740,17 +740,17 @@ bytes in little-endian order.
 
 The book's checks run this program in debug and release builds and
 compare the output with
-[bitcoin/fixtures/chainstate-store.out](../../bitcoin/fixtures/chainstate-store.out).
+[protocols/bitcoin/fixtures/chainstate-store.out](../../protocols/bitcoin/fixtures/chainstate-store.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/chainstate-store.coax](../../bitcoin/examples/checks/chainstate-store.coax),
+[protocols/bitcoin/examples/checks/chainstate-store.coax](../../protocols/bitcoin/examples/checks/chainstate-store.coax),
 which loads the example:
 
-<!-- source: bitcoin/examples/checks/chainstate-store.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/chainstate-store.coax check -->
 ```jai
 // A log of `count` batches over eight keys, each batch a seeded mix of puts
 // and deletes. Returns the log's length; the expected value of key k after
@@ -833,7 +833,7 @@ cs_holds :: (table: [] u8, used: int, want: [] u8) -> bool {
 ```
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/chainstate-store.coax
+coax/bin/coax test protocols/bitcoin/examples/checks/chainstate-store.coax
 ```
 
 On 2026-11-03 `coax test` runs 70 checks, including those of the files it

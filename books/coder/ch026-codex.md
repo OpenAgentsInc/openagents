@@ -174,7 +174,7 @@ directory, concatenates them in that order, and does not walk past the root
   a live client still streams.
 - **A protocol with generated schemas** ([chapter 23](ch023-openagents-coder.md)).
   `openagents coder` exposes its verbs with `--json` and as MCP tools. Its
-  proposed shared message types belong in `proto/`, with generated JSON
+  proposed shared message types belong in `protocols/proto/`, with generated JSON
   Schema as Codex provides for its own protocol. Chapter 23 still leaves
   the single shared command catalog open; this is proposed contract work.
 - **`exec` as the shape of `coder run --json`**: one JSONL event per line,

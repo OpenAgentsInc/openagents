@@ -83,7 +83,7 @@ client doesn't track it. Any other value refuses.
 `ncs_decode` regroups the words and checks the padding. `ncs_parse` checks
 the version, `log_n` and the key-security byte, then copies the fields:
 
-<!-- source: nostr/examples/ncryptsec.coax layout -->
+<!-- source: protocols/nostr/examples/ncryptsec.coax layout -->
 ```jai
 // The 91 bytes of a version 2 payload.
 NCS_BYTES :: 91;
@@ -171,7 +171,7 @@ that.
 can spread the `2N` steps over frames and stop between calls. `derive`
 runs them in a loop:
 
-<!-- source: nostr/examples/ncryptsec.coax open -->
+<!-- source: protocols/nostr/examples/ncryptsec.coax open -->
 ```jai
 // Decrypt with the 32-byte scrypt key. The key-security byte is the
 // associated data, so changing it also fails the tag. On a refusal the
@@ -257,7 +257,7 @@ final `poly_reduce` subtracts `p` once with a mask, never with a branch.
 
 ## The example
 
-The example is [nostr/examples/ncryptsec.coax](../../nostr/examples/ncryptsec.coax).
+The example is [protocols/nostr/examples/ncryptsec.coax](../../protocols/nostr/examples/ncryptsec.coax).
 It tags the RFC message, normalizes NIP-49's password, decodes and parses
 the vector, runs scrypt at `log_n = 4`, shows the admission limits, opens
 the vector, and shows ten refusals. Above the listings it defines `show`,
@@ -277,7 +277,7 @@ runs its own scrypt at `log_n = 4`, which needs 16 KiB. "How the code is
 checked" shows the Coax scrypt deriving `KEY_NOSTR` itself, from a C host
 that owns the 64 MiB.
 
-<!-- source: nostr/examples/ncryptsec.coax example -->
+<!-- source: protocols/nostr/examples/ncryptsec.coax example -->
 ```jai
 error_name :: (e: int) -> string {
   if e == NCS_OK { return "ok"; }
@@ -382,7 +382,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run nostr/examples/ncryptsec.coax
+coax/bin/coax run protocols/nostr/examples/ncryptsec.coax
 ```
 
 The output has the hand-worked tag of block 1, the RFC's full tag, the NFKC
@@ -440,7 +440,7 @@ The refusals:
 - **An `npub`.** A valid Bech32 string with the wrong HRP.
 
 The book's checks run this program in debug and release builds and compare
-the output with [nostr/fixtures/ncryptsec.out](../../nostr/fixtures/ncryptsec.out).
+the output with [protocols/nostr/fixtures/ncryptsec.out](../../protocols/nostr/fixtures/ncryptsec.out).
 It runs in about 2 seconds, compile included.
 
 ## How the code is checked
@@ -448,7 +448,7 @@ It runs in about 2 seconds, compile included.
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/ncryptsec.coax](../../nostr/examples/checks/ncryptsec.coax),
+[protocols/nostr/examples/checks/ncryptsec.coax](../../protocols/nostr/examples/checks/ncryptsec.coax),
 which loads the example. They compare the code with values from outside it:
 
 - the payload bytes, decoded from the published string by a separate Python
@@ -469,7 +469,7 @@ which loads the example. They compare the code with values from outside it:
 - NIP-49's NFKC example;
 - the RFC 8439 block-1 accumulator plus `s`, added byte by byte.
 
-<!-- source: nostr/examples/checks/ncryptsec.coax check -->
+<!-- source: protocols/nostr/examples/checks/ncryptsec.coax check -->
 ```jai
 // True when bytes equal the hex text.
 hex_is :: (got: [] u8, want: string) -> bool {
@@ -644,8 +644,8 @@ SCRYPT :: [6] string.[
 To run them:
 
 ```shell
-coax/bin/coax test nostr/examples/checks/ncryptsec.coax
-coax/bin/coax mutate nostr/examples/checks/ncryptsec.coax --root-only
+coax/bin/coax test protocols/nostr/examples/checks/ncryptsec.coax
+coax/bin/coax mutate protocols/nostr/examples/checks/ncryptsec.coax --root-only
 ```
 
 `coax test` runs 125 checks, including the loaded library files' own
@@ -713,7 +713,7 @@ keys.
 
 ## Sources
 
-- [NIP-49](../../nostr/nips/official/49.md)
+- [NIP-49](../../protocols/nostr/nips/official/49.md)
 - [RFC 7914](https://www.rfc-editor.org/rfc/rfc7914), scrypt.
 - [RFC 8439](https://www.rfc-editor.org/rfc/rfc8439), ChaCha20 and
   Poly1305; section 2.5.2 for the worked tag.

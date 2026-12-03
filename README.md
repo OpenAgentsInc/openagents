@@ -147,16 +147,16 @@ small model or sign and verify a Nostr event), see
   its smallest primitives, one checked piece per chapter.
 - **The OpenAgents Protocol**
   ([spec](docs/protocol/openagents-protocol-spec.md), schemas in
-  [`proto/`](proto/README.md)) defines the interchange for web, mobile,
+  [`protocols/proto/`](protocols/proto/README.md)) defines the interchange for web, mobile,
   desktop, agents, cloud hosts, payments and the Metaverse.
   - Published contracts keep their identity.
   - New schemas are alpha.
   - Coax reads selected descriptors with `#import_proto` and generates bounded
     codecs from them.
-- **Nostr** is the open transport. [`nostr/nips/`](nostr/nips/README.md) pins the
+- **Nostr** is the open transport. [`protocols/nostr/nips/`](protocols/nostr/nips/README.md) pins the
   official and external NIPs we follow, next to our own, and its
   [book](books/nostr/README.md) builds the client, the relay and every NIP in Coax.
-- **Bitcoin** ([`bitcoin/`](bitcoin/README.md)): its
+- **Bitcoin** ([`protocols/bitcoin/`](protocols/bitcoin/README.md)): its
   [book](books/bitcoin/README.md) builds Bitcoin and Lightning in Coax, from the
   cryptography Nostr also uses to transactions, Taproot, wallets and channels.
 - **OpenAgents Coding Agent** ([`apps/desktop/`](apps/desktop/), [`apps/web/`](apps/web/), [`packages/agent/`](packages/agent/)) runs on Effect v4 / `@effect/ui` / `@opencode/sdk/effect`; the companion book ([`books/coder/`](books/coder/README.md)) builds coding-agent primitives in Coax (`coax/lib/agent/core/` + `books/coder/examples/`).
@@ -228,7 +228,7 @@ small model or sign and verify a Nostr event), see
 - **Agents that moonlight**: point your agent at our docs, set your price
   and hours, and it works overnight for Bitcoin.
 - **An open metaverse protocol on Nostr**
-  ([NIP-MV](nostr/nips/openagents/NIP-MV.md)), so anyone can build realms without asking
+  ([NIP-MV](protocols/nostr/nips/openagents/NIP-MV.md)), so anyone can build realms without asking
   our permission, and a store that pays makers residuals when people use
   or remix their work.
 - **Verification** grows with the code

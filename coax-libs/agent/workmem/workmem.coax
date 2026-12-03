@@ -4,7 +4,7 @@
 //       the store in DIR (file.coax): its counts, the three views at N bytes each (default 8192), and whether the run may finish
 //   coax/web/tool.sh coax-libs/agent/workmem/workmem.coax replay TRACE...
 //       an RLM coder trace's effects (`--- effect read(...) -> N bytes`) through a store: how many reads it would have answered without a fetch
-//   coax/web/tool.sh coax-libs/agent/workmem/workmem.coax profile proto/coder/workmem-v1.json
+//   coax/web/tool.sh coax-libs/agent/workmem/workmem.coax profile protocols/proto/coder/workmem-v1.json
 //       the fixture: every line through the one writer is its bytes, the log read back is the store, the views are the fixture's
 //   coax/web/tool.sh coax-libs/agent/workmem/workmem.coax selftest
 //       a scratch tree, real files, a real command, the folder opened again: prints "workmem selftest: ok"
@@ -196,7 +196,7 @@ wt_check :: (ok: bool, what: string) -> int {
 
 // The fixture holds the codec: its lines are written by hand, not by store.coax.
 wt_profile :: (m: [] WmTool, a: [] Args) -> int {
-  if args_count(a) < 2 { tool_errln("usage: workmem profile proto/coder/workmem-v1.json"); return 2; }
+  if args_count(a) < 2 { tool_errln("usage: workmem profile protocols/proto/coder/workmem-v1.json"); return 2; }
   n := fs_read(args_at(a, 1), m[0].big[0..<4194304]);
   pn: [8192] JvNode; dd: [1] Jv;
   if n < 0 || !jv_parse(dd[..], cast(string) m[0].big[0..<n], pn[..]) { tool_errln("workmem: the profile is not JSON"); return 1; }

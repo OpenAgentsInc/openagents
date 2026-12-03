@@ -436,18 +436,18 @@ that no two collide: a seed of 15 bytes is `DP_BIP32 + BIP32_BAD_SIZE`,
 
 ## The example
 
-[bitcoin/examples/derivation-paths.coax](../../bitcoin/examples/derivation-paths.coax)
+[protocols/bitcoin/examples/derivation-paths.coax](../../protocols/bitcoin/examples/derivation-paths.coax)
 parses paths and writes them back, makes the first address of account 0
 for each purpose from the `abandon … about` seed, derives BIP-86's
 addresses from the account `xpub`, compares BIP-84's `zpub` with the
 `xpub`, works BIP-49's testnet address, derives NIP-06's key, runs the gap
 scan and prints a refusal of each kind.
 
-<!-- source: bitcoin/examples/derivation-paths.coax example -->
+<!-- source: protocols/bitcoin/examples/derivation-paths.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/path.coax";
-#load "../../coax/lib/crypto/bip39.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/bitcoin/path.coax";
+#load "../../../coax/lib/crypto/bip39.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -605,7 +605,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run bitcoin/examples/derivation-paths.coax
+coax/bin/coax run protocols/bitcoin/examples/derivation-paths.coax
 ```
 
 ```text
@@ -674,20 +674,20 @@ What the lines show:
 
 The book's checks run this program in debug and release builds and compare
 the output with
-[bitcoin/fixtures/derivation-paths.out](../../bitcoin/fixtures/derivation-paths.out).
+[protocols/bitcoin/fixtures/derivation-paths.out](../../protocols/bitcoin/fixtures/derivation-paths.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/derivation-paths.coax](../../bitcoin/examples/checks/derivation-paths.coax),
+[protocols/bitcoin/examples/checks/derivation-paths.coax](../../protocols/bitcoin/examples/checks/derivation-paths.coax),
 which loads the example and [nip06.coax](../../coax/lib/nostr/nip06.coax).
 They copy the published values from BIP-86, BIP-84, BIP-49, BIP-44 and
 NIP-06; [path.py](../../coax/tests/bitcoin/path.py) checks each copy
 against its pinned file.
 
-<!-- source: bitcoin/examples/checks/derivation-paths.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/derivation-paths.coax check -->
 ```jai
 // BIP-86: the account and each address node give the published xprv and
 // xpub, the address nodes give the published addresses, and the account
@@ -768,7 +768,7 @@ against its pinned file.
 To run them:
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/derivation-paths.coax
+coax/bin/coax test protocols/bitcoin/examples/checks/derivation-paths.coax
 ```
 
 `coax test` runs 260 checks, including the loaded files' own checks, and all pass. On 2026-11-03, on a loaded machine, they took about 7.5 minutes of test time; BIP-86's four nodes, each derived from the seed, take most of it.
@@ -879,5 +879,5 @@ Mutation testing was not run for this chapter (owner speed order,
   for coin types 0, 1 and 1237, and
   [SLIP-132](https://github.com/satoshilabs/slips/blob/master/slip-0132.md),
   for the `ypub` and `zpub` versions.
-- [NIP-06](../../nostr/nips/official/06.md), for the Nostr path and its
+- [NIP-06](../../protocols/nostr/nips/official/06.md), for the Nostr path and its
   test vectors.

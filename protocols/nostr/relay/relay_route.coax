@@ -1,0 +1,1137 @@
+// The Coax relay's routing decisions (relay-server-r1, coax/nostr.md section
+// 17): which reply goes to which connection and subscription, and the
+// per-connection NIP-42 state. protocols/nostr/relay/relay.coax moves bytes and calls
+// these; relay_server.coax decides admission and REQ policy; nip42.coax
+// decides whether an AUTH event answers the challenge.
+//
+// This unit loads nothing. It takes the other units' verdicts as integers
+// (ms_read's error and type, wss_request's status, wss_frame_read's status,
+// ws_take's event, nip42_admit's error) so that mutating it never re-mutates
+// event.coax, the Schnorr verifier or the JSON reader. The mirrored codes
+// below are tied to their sources by top-level #asserts in relay.coax, so a
+// change there fails the program's build.
+//
+// NIP-42 policy (Rust relay at 0b401561a0^, gateway/server.rs and auth.rs;
+// coax/nostr.md section 17 "NIP-42 required for writes"):
+// - Every WebSocket connection gets ["AUTH", <challenge>] right after the
+//   101, a fresh challenge of 32 host-random bytes as hex, bound to the
+//   connection's generation. A reconnect is a new generation and a new
+//   challenge; an answer to an old one is refused.
+// - Writes (EVENT) need at least one authenticated key on the connection,
+//   as the Rust relay's auth_required does (is_authenticated: any key, not
+//   necessarily the event's author, so a client can publish events signed
+//   by others, as the differential's import does). Refused with
+//   "auth-required: authenticate before publishing".
+// - Reads (REQ, CLOSE) stay open: relay.openagents.com runs with
+//   auth_required false and openagents.com reads anonymously.
+// - AUTH answers OK true "" or OK false with the Rust relay's texts. A
+//   connection keeps up to RR_KEYS keys (the Rust relay keeps a map; a bound
+//   is ours). The same key again is OK true and not counted twice.
+// - Kind 22242 is never stored or broadcast: relay_server.coax refuses it as
+//   an EVENT (RS_AUTH_KIND) and AUTH never reaches the store or fan-out.
+//
+// Checks: coax test protocols/nostr/relay/relay_route.coax --library (no main of its own).
+#authority;
+
+// ---- mirrored codes (tied to their sources in relay.coax) -----------------
+// message_server.coax
+RR_MS_OK :: 0; RR_MS_VERB :: 3; RR_MS_SUB :: 4; RR_MS_TOO_MANY :: 5;
+RR_MS_EVENT :: 1; RR_MS_REQ :: 2; RR_MS_CLOSE :: 3; RR_MS_AUTH :: 4; RR_MS_COUNT :: 5;
+// relay_server.coax reasons
+RR_RS_ACCEPT :: 0; RR_RS_BAD_EVENT :: 3; RR_RS_BAD_ID :: 4; RR_RS_SUBID :: 12; RR_RS_FILTERS :: 13;
+RR_RS_FILTER :: 19; RR_RS_FRAME :: 21; RR_RS_VERB :: 22; RR_RS_BINARY :: 23; RR_RS_COUNT :: 25;
+// ws_server.coax / ws.coax
+RR_WSS_OK :: 0; RR_WSS_MORE :: 1; RR_WSS_NIP11 :: 9;
+RR_WS_FRAME_OK :: 0; RR_WS_FRAME_MORE :: 1; RR_WS_FRAME_TOO_BIG :: 7;
+RR_WS_OP_TEXT :: 1;
+RR_WS_EV_PART :: 0; RR_WS_EV_MESSAGE :: 1; RR_WS_EV_PING :: 2; RR_WS_EV_PONG :: 3; RR_WS_EV_CLOSE :: 4;
+RR_WS_CLOSE_NORMAL :: 1000; RR_WS_CLOSE_PROTOCOL :: 1002; RR_WS_CLOSE_TOO_BIG :: 1009;
+// nip42.coax
+RR_N42_OK :: 0; RR_N42_STALE :: 3; RR_N42_NO_CHALLENGE :: 4; RR_N42_EVENT :: 5; RR_N42_KIND :: 6;
+RR_N42_TIME :: 7; RR_N42_TAGS :: 8; RR_N42_RELAY :: 9; RR_N42_CHALLENGE :: 10;
+
+// ---- this unit's own codes --------------------------------------------------
+// What to do with one NIP-01 message.
+RR_NOTICE :: 0; RR_CLOSED :: 1; RR_EVENT :: 2; RR_REQ :: 3; RR_CLOSE :: 4; RR_AUTH :: 5; RR_COUNT :: 6;
+// What to do with one frame step.
+RR_F_WAIT :: 0; RR_F_CLOSE :: 1; RR_F_TEXT :: 2; RR_F_BINARY :: 3; RR_F_PONG :: 4; RR_F_NEXT :: 5; RR_F_ERROR :: 6;
+// What to do with the HTTP head.
+RR_H_WAIT :: 0; RR_H_UPGRADE :: 1; RR_H_NIP11 :: 2; RR_H_BAD :: 3;
+// Answers to AUTH.
+RR_A_OK :: 0; RR_A_SIG :: 1; RR_A_KIND :: 2; RR_A_TIME :: 3; RR_A_CHALLENGE :: 4; RR_A_RELAY :: 5;
+RR_A_TAGS :: 6; RR_A_FULL :: 7; RR_A_UNKNOWN :: 8;
+RR_A_REASONS :: 9;
+
+RR_KEYS :: 8;                 // authenticated keys per connection
+RR_CHALLENGE_BYTES :: 32;     // host entropy per challenge, sent as hex
+RR_AUTH_WRITES :: true;       // EVENT needs an authenticated key (see above)
+
+RR_NIP11 :: "{\"name\":\"OpenAgents Relay\",\"description\":\"OpenAgents-owned Nostr relay, written in Coax. Publishing needs NIP-42 AUTH; reading is open.\",\"supported_nips\":[1,9,11,17,40,42,45,50,59,62,65,67,70,77,94],\"software\":\"https://github.com/OpenAgentsInc/openagents\",\"version\":\"r1\",\"limitation\":{\"max_message_length\":131072,\"max_content_length\":65536,\"max_subscriptions\":32,\"max_limit\":127,\"max_subid_length\":64,\"max_event_tags\":256,\"auth_required\":false,\"restricted_writes\":true,\"created_at_upper_limit\":900,\"default_limit\":127}}";
+
+RrRoute :: struct { action: int; reason: int; }
+RrFrame :: struct { action: int; code: int; }
+RrAuth :: struct { keys: [256] u8; n: int; }    // RR_KEYS x 32 bytes
+
+// ---- messages ---------------------------------------------------------------
+
+#test "each message goes to its handler, and each refusal to NOTICE or CLOSED" {
+  r := rr_message(RR_MS_TOO_MANY, 0, true);
+  #assert r.action == RR_CLOSED && r.reason == RR_RS_FILTERS;
+  r = rr_message(RR_MS_SUB, 0, false); #assert r.action == RR_NOTICE && r.reason == RR_RS_SUBID;
+  r = rr_message(RR_MS_SUB, 0, true); #assert r.action == RR_NOTICE && r.reason == RR_RS_SUBID;
+  r = rr_message(RR_MS_VERB, 0, false); #assert r.action == RR_NOTICE && r.reason == RR_RS_VERB;
+  r = rr_message(RR_MS_VERB, 0, true); #assert r.action == RR_NOTICE && r.reason == RR_RS_VERB;
+  r = rr_message(1, 0, true); #assert r.action == RR_CLOSED && r.reason == RR_RS_FRAME;
+  r = rr_message(2, RR_MS_REQ, false); #assert r.action == RR_NOTICE && r.reason == RR_RS_FRAME;
+  r = rr_message(6, 0, true); #assert r.action == RR_CLOSED && r.reason == RR_RS_FRAME;
+  r = rr_message(RR_MS_OK, RR_MS_EVENT, false); #assert r.action == RR_EVENT && r.reason == RR_RS_ACCEPT;
+  r = rr_message(RR_MS_OK, RR_MS_REQ, true); #assert r.action == RR_REQ && r.reason == RR_RS_ACCEPT;
+  r = rr_message(RR_MS_OK, RR_MS_CLOSE, true); #assert r.action == RR_CLOSE;
+  r = rr_message(RR_MS_OK, RR_MS_COUNT, true); #assert r.action == RR_COUNT && r.reason == RR_RS_ACCEPT;
+  r = rr_message(RR_MS_OK, RR_MS_COUNT, false); #assert r.action == RR_COUNT;
+  r = rr_message(RR_MS_OK, RR_MS_AUTH, false); #assert r.action == RR_AUTH && r.reason == RR_RS_ACCEPT;
+  r = rr_message(RR_MS_OK, 9, false); #assert r.action == RR_NOTICE && r.reason == RR_RS_VERB;
+  r = rr_message(RR_MS_OK, 0, false); #assert r.action == RR_NOTICE && r.reason == RR_RS_VERB;
+}
+// One message read by ms_read: error and type are its codes, has_sub whether
+// a subscription id was read (a refusal then names it in CLOSED).
+rr_message :: (error: int, type: int, has_sub: bool) -> RrRoute #effects(all) {
+  if error != RR_MS_OK {
+    if error == RR_MS_TOO_MANY { return RrRoute.{action = RR_CLOSED, reason = RR_RS_FILTERS}; }
+    if error == RR_MS_SUB { return RrRoute.{action = RR_NOTICE, reason = RR_RS_SUBID}; }
+    if error == RR_MS_VERB { return RrRoute.{action = RR_NOTICE, reason = RR_RS_VERB}; }
+    if has_sub { return RrRoute.{action = RR_CLOSED, reason = RR_RS_FRAME}; }
+    return RrRoute.{action = RR_NOTICE, reason = RR_RS_FRAME};
+  }
+  if type == RR_MS_EVENT { return RrRoute.{action = RR_EVENT}; }
+  if type == RR_MS_REQ { return RrRoute.{action = RR_REQ}; }
+  if type == RR_MS_CLOSE { return RrRoute.{action = RR_CLOSE}; }
+  // NIP-45 (chapter 40): nip45.coax's n45_answer reads and answers it
+  if type == RR_MS_COUNT { return RrRoute.{action = RR_COUNT}; }
+  if type == RR_MS_AUTH { return RrRoute.{action = RR_AUTH}; }
+  return RrRoute.{action = RR_NOTICE, reason = RR_RS_VERB};
+}
+#test "a REQ needs at least one filter (the Rust relay's CLOSED invalid)" {
+  #assert rr_req_filters(0) == RR_RS_FILTER && rr_req_filters(-1) == RR_RS_FILTER;
+  #assert rr_req_filters(1) == RR_RS_ACCEPT && rr_req_filters(16) == RR_RS_ACCEPT;
+}
+// A REQ read with `filters` filters: none is refused (CLOSED "invalid: malformed
+// filter"), as the Rust relay refuses ["REQ", sub] (2026-10-30 differential).
+// message_server.coax already caps the count at 16.
+rr_req_filters :: (filters: int) -> int #effects(all) {
+  if filters < 1 { return RR_RS_FILTER; }
+  return RR_RS_ACCEPT;
+}
+
+// ---- HTTP and frames --------------------------------------------------------
+
+#test "the opening request: wait, upgrade, NIP-11 or a plain refusal" {
+  #assert rr_http(RR_WSS_MORE) == RR_H_WAIT && rr_http(RR_WSS_OK) == RR_H_UPGRADE && rr_http(RR_WSS_NIP11) == RR_H_NIP11;
+  #assert rr_http(2) == RR_H_BAD && rr_http(8) == RR_H_BAD && rr_http(10) == RR_H_BAD;
+}
+rr_http :: (status: int) -> int #effects(all) {
+  if status == RR_WSS_MORE { return RR_H_WAIT; }
+  if status == RR_WSS_OK { return RR_H_UPGRADE; }
+  if status == RR_WSS_NIP11 { return RR_H_NIP11; }
+  return RR_H_BAD;
+}
+#test "frame reads: wait, close with the right code, or pass on" {
+  #assert rr_frame_read(RR_WS_FRAME_MORE).action == RR_F_WAIT;
+  f := rr_frame_read(RR_WS_FRAME_TOO_BIG); #assert f.action == RR_F_CLOSE && f.code == RR_WS_CLOSE_TOO_BIG;
+  f = rr_frame_read(2); #assert f.action == RR_F_CLOSE && f.code == RR_WS_CLOSE_PROTOCOL;
+  f = rr_frame_read(6); #assert f.action == RR_F_CLOSE && f.code == RR_WS_CLOSE_PROTOCOL;
+  f = rr_frame_read(8); #assert f.action == RR_F_CLOSE && f.code == RR_WS_CLOSE_PROTOCOL;
+  #assert rr_frame_read(RR_WS_FRAME_OK).action == RR_F_NEXT;
+}
+// wss_frame_read's status.
+rr_frame_read :: (status: int) -> RrFrame #effects(all) {
+  if status == RR_WS_FRAME_MORE { return RrFrame.{action = RR_F_WAIT}; }
+  if status == RR_WS_FRAME_TOO_BIG { return RrFrame.{action = RR_F_CLOSE, code = RR_WS_CLOSE_TOO_BIG}; }
+  if status != RR_WS_FRAME_OK { return RrFrame.{action = RR_F_CLOSE, code = RR_WS_CLOSE_PROTOCOL}; }
+  return RrFrame.{action = RR_F_NEXT};
+}
+#test "frame events: a text message, binary, ping, close, nothing yet, or an error" {
+  #assert rr_frame_event(RR_WS_EV_MESSAGE, RR_WS_OP_TEXT).action == RR_F_TEXT;
+  #assert rr_frame_event(RR_WS_EV_MESSAGE, 2).action == RR_F_BINARY && rr_frame_event(RR_WS_EV_MESSAGE, 0).action == RR_F_BINARY;
+  #assert rr_frame_event(RR_WS_EV_PING, RR_WS_OP_TEXT).action == RR_F_PONG;
+  f := rr_frame_event(RR_WS_EV_CLOSE, RR_WS_OP_TEXT); #assert f.action == RR_F_CLOSE && f.code == RR_WS_CLOSE_NORMAL;
+  #assert rr_frame_event(RR_WS_EV_PART, RR_WS_OP_TEXT).action == RR_F_NEXT && rr_frame_event(RR_WS_EV_PONG, 1).action == RR_F_NEXT;
+  #assert rr_frame_event(5, 1).action == RR_F_ERROR && rr_frame_event(9, 1).action == RR_F_ERROR;
+}
+// ws_take's event, and the assembled message's opcode.
+rr_frame_event :: (ev: int, op: int) -> RrFrame #effects(all) {
+  if ev == RR_WS_EV_MESSAGE { return RrFrame.{action = ifx op == RR_WS_OP_TEXT then RR_F_TEXT else RR_F_BINARY}; }
+  if ev == RR_WS_EV_PING { return RrFrame.{action = RR_F_PONG}; }
+  if ev == RR_WS_EV_CLOSE { return RrFrame.{action = RR_F_CLOSE, code = RR_WS_CLOSE_NORMAL}; }
+  if ev == RR_WS_EV_PART || ev == RR_WS_EV_PONG { return RrFrame.{action = RR_F_NEXT}; }
+  return RrFrame.{action = RR_F_ERROR};
+}
+
+// ---- connections, fan-out and REQ results ----------------------------------
+
+#test "a new connection takes the first free slot, or none" {
+  h := [4] int.[3, -1, 5, -1];
+  #assert rr_free_slot(h[..]) == 1;
+  h[1] = 7; #assert rr_free_slot(h[..]) == 3;
+  h[3] = 0; #assert rr_free_slot(h[..]) == -1;
+  h[0] = -1; #assert rr_free_slot(h[..]) == 0;
+  #assert rr_next_gen(0) == 1 && rr_next_gen(41) == 42;
+}
+// handles[i] < 0 marks a free slot.
+rr_free_slot :: (handles: [] int) -> int #effects(all) {
+  for i: 0..<handles.count { if handles[i] < 0 { return i; } }
+  return -1;
+}
+// Every accepted connection gets its own generation: a NIP-42 answer is
+// bound to it, so a reconnect needs a new challenge.
+rr_next_gen :: (gen: int) -> int #effects(all) { return gen + 1; }
+
+#test "deadlines: a slow HTTP head is dropped, a stalled frame closed, an idle WebSocket kept" {
+  // The head: 10 s from accept, as the Rust relay's HANDSHAKE_TIMEOUT.
+  #assert rr_deadline(false, 0, 100, 109) == RR_T_KEEP && rr_deadline(false, 0, 100, 110) == RR_T_DROP;
+  #assert rr_deadline(false, 5, 100, 109) == RR_T_KEEP && rr_deadline(false, 5, 100, 111) == RR_T_DROP;
+  // A WebSocket with bytes of an unfinished frame: 30 s since the last progress.
+  #assert rr_deadline(true, 1, 100, 129) == RR_T_KEEP && rr_deadline(true, 1, 100, 130) == RR_T_CLOSE;
+  #assert rr_deadline(true, 140000, 100, 131) == RR_T_CLOSE;
+  // An idle WebSocket (nothing buffered) is kept however long it waits.
+  #assert rr_deadline(true, 0, 100, 130) == RR_T_KEEP && rr_deadline(true, 0, 100, 100000) == RR_T_KEEP;
+  // A clock that went back never drops anyone.
+  #assert rr_deadline(false, 0, 100, 50) == RR_T_KEEP && rr_deadline(true, 9, 100, 50) == RR_T_KEEP;
+  #assert RR_CLOSE_SLOW == 1008;
+}
+// Deadlines, so that 16 silent or trickling sockets can't hold every slot.
+// since is when the connection was accepted (before the 101) or when its
+// last complete frame was taken (after). A head not finished in RR_HEAD_S
+// is dropped (the Rust relay: gateway/socket.rs HANDSHAKE_TIMEOUT, 10 s).
+// A WebSocket holding part of a frame with no complete frame for
+// RR_FRAME_S is closed with 1008 (policy). An idle WebSocket with nothing
+// buffered is kept: a Pylon waits for jobs that way.
+RR_HEAD_S :: 10; RR_FRAME_S :: 30; RR_CLOSE_SLOW :: 1008;
+RR_T_KEEP :: 0; RR_T_DROP :: 1; RR_T_CLOSE :: 2;
+rr_deadline :: (ws: bool, used: int, since: int, now: int) -> int #effects(all) {
+  waited := now - since;
+  if !ws {
+    if waited >= RR_HEAD_S { return RR_T_DROP; }
+    return RR_T_KEEP;
+  }
+  if used >= 1 && waited >= RR_FRAME_S { return RR_T_CLOSE; }
+  return RR_T_KEEP;
+}
+
+#test "fan-out: only a newly stored event, only to open WebSocket subscriptions that match" {
+  #assert rr_fanout(RR_RS_ACCEPT) && !rr_fanout(1) && !rr_fanout(2) && !rr_fanout(RR_RS_BAD_EVENT);
+  #assert rr_deliver(true, true, true);
+  #assert !rr_deliver(false, true, true) && !rr_deliver(true, false, true) && !rr_deliver(true, true, false);
+}
+// After admission and the store: duplicates and superseded versions (OK
+// true) are not new, so they are not sent again.
+rr_fanout :: (reason: int) -> bool #effects(all) { return reason == RR_RS_ACCEPT; }
+rr_deliver :: (open: bool, ws: bool, matches: bool) -> bool #effects(all) { return open && ws && matches; }
+
+#test "a REQ sends each stored event once across its filters" {
+  sent: [3] int;
+  n := rr_take(sent[..], 0, 7); #assert n == 1 && sent[0] == 7;
+  #assert rr_take(sent[..], n, 7) == -1;
+  n = rr_take(sent[..], n, 9); #assert n == 2 && sent[1] == 9;
+  #assert rr_take(sent[..], n, 9) == -1 && rr_take(sent[..], n, 7) == -1;
+  n = rr_take(sent[..], n, 0); #assert n == 3 && sent[2] == 0;
+  #assert rr_take(sent[..], n, 4) == -2 && rr_take(sent[..], n, 0) == -1;
+  #assert rr_take(sent[..], 1, 9) == 2;
+}
+// Records store index idx as sent: the new count, -1 when it was already
+// sent (skip it), -2 when the list is full (stop).
+rr_take :: (sent: [] int, n: int, idx: int) -> int #effects(all) {
+  for s: 0..<n { if sent[s] == idx { return -1; } }
+  if n >= sent.count { return -2; }
+  sent[n] = idx;
+  return n + 1;
+}
+
+// ---- NIP-42 -----------------------------------------------------------------
+
+#test "a challenge is the host's bytes as lowercase hex" {
+  b: [RR_CHALLENGE_BYTES] u8; out: [64] u8;
+  for i: 0..<RR_CHALLENGE_BYTES { b[i] = cast(u8) (i * 8 + 7); }
+  b[0] = 0; b[1] = 0xff; b[2] = 0x9a; b[3] = 0x0f; b[4] = 0xa0;
+  #assert rr_challenge(b[..], out[..]) == 64;
+  #assert cast(string) out[0..<10] == "00ff9a0fa0" && cast(string) out[10..<14] == "2f37";
+  #assert cast(string) out[62..<64] == "ff";
+  small: [63] u8; #assert rr_challenge(b[..], small[..]) == -1;
+  #assert rr_challenge(b[0..<31], out[..]) == -1;
+  #assert rr_hex(9) == '9' && rr_hex(10) == 'a' && rr_hex(0) == '0' && rr_hex(15) == 'f';
+}
+rr_hex :: (v: int) -> u8 #effects(all) { return ifx v < 10 then cast(u8) ('0' + v) else cast(u8) ('a' + v - 10); }
+// Writes the challenge for bytes (RR_CHALLENGE_BYTES of host entropy) into
+// out: its length, or -1.
+rr_challenge :: (bytes: [] u8, out: [] u8) -> int #effects(all) {
+  if bytes.count != RR_CHALLENGE_BYTES || out.count < 2 * RR_CHALLENGE_BYTES { return -1; }
+  for i: 0..<RR_CHALLENGE_BYTES {
+    out[2 * i] = rr_hex(cast(int) bytes[i] / 16);
+    out[2 * i + 1] = rr_hex(cast(int) bytes[i] % 16);
+  }
+  return 2 * RR_CHALLENGE_BYTES;
+}
+
+#test "AUTH answers: the texts, accepted only for an admitted key" {
+  for k: 0..<RR_A_REASONS {
+    #assert (k == RR_A_OK) == (rr_auth_prefix(k).count == 0);
+    #assert (k == RR_A_OK) == (rr_auth_text(k).count == 0);
+  }
+  #assert rr_auth_prefix(RR_A_SIG) == "invalid" && rr_auth_text(RR_A_SIG) == "bad signature";
+  #assert rr_auth_text(RR_A_KIND) == "authentication event must have kind 22242";
+  #assert rr_auth_text(RR_A_TIME) == "the authentication event's timestamp is more than 10 minutes from the relay's clock";
+  #assert rr_auth_text(RR_A_CHALLENGE) == "authentication challenge does not match";
+  #assert rr_auth_text(RR_A_RELAY) == "authentication relay URL does not match";
+  #assert rr_auth_prefix(RR_A_FULL) == "restricted" && rr_auth_prefix(RR_A_TAGS) == "invalid" && rr_auth_prefix(RR_A_UNKNOWN) == "error";
+  #assert rr_auth_prefix(-1) == "error" && rr_auth_prefix(RR_A_REASONS) == "error";
+  #assert rr_auth_text(-1) == "authentication failed" && rr_auth_text(RR_A_REASONS) == "authentication failed";
+  #assert rr_auth_answer(RR_N42_EVENT) == RR_A_SIG && rr_auth_answer(RR_N42_KIND) == RR_A_KIND && rr_auth_answer(RR_N42_TIME) == RR_A_TIME;
+  #assert rr_auth_answer(RR_N42_TAGS) == RR_A_TAGS && rr_auth_answer(RR_N42_RELAY) == RR_A_RELAY && rr_auth_answer(RR_N42_CHALLENGE) == RR_A_CHALLENGE;
+  #assert rr_auth_answer(RR_N42_STALE) == RR_A_CHALLENGE && rr_auth_answer(RR_N42_NO_CHALLENGE) == RR_A_CHALLENGE;
+  #assert rr_auth_answer(RR_N42_OK) == RR_A_OK && rr_auth_answer(1) == RR_A_UNKNOWN && rr_auth_answer(11) == RR_A_UNKNOWN;
+}
+rr_auth_prefix :: (k: int) -> string #effects(all) {
+  p := [9] string.["", "invalid", "invalid", "invalid", "invalid", "invalid", "invalid", "restricted", "error"];
+  if k < 0 || k >= RR_A_REASONS { return "error"; }
+  return p[k];
+}
+rr_auth_text :: (k: int) -> string #effects(all) {
+  t := [9] string.["", "bad signature", "authentication event must have kind 22242",
+    "the authentication event's timestamp is more than 10 minutes from the relay's clock",
+    "authentication challenge does not match", "authentication relay URL does not match",
+    "authentication event must have exactly one relay tag and one challenge tag",
+    "too many authenticated keys on this connection", "authentication failed"];
+  if k < 0 || k >= RR_A_REASONS { return "authentication failed"; }
+  return t[k];
+}
+// nip42_admit's error, as an answer. A stale generation or a missing
+// challenge reads as a challenge that does not match, as the Rust relay
+// says for an answer to anything but the current challenge.
+rr_auth_answer :: (n42: int) -> int #effects(all) {
+  if n42 == RR_N42_OK { return RR_A_OK; }
+  if n42 == RR_N42_EVENT { return RR_A_SIG; }
+  if n42 == RR_N42_KIND { return RR_A_KIND; }
+  if n42 == RR_N42_TIME { return RR_A_TIME; }
+  if n42 == RR_N42_TAGS { return RR_A_TAGS; }
+  if n42 == RR_N42_RELAY { return RR_A_RELAY; }
+  if n42 == RR_N42_CHALLENGE || n42 == RR_N42_STALE || n42 == RR_N42_NO_CHALLENGE { return RR_A_CHALLENGE; }
+  return RR_A_UNKNOWN;
+}
+
+#test "a connection's keys: admitted ones only, each once, at most RR_KEYS" {
+  a: [1] RrAuth; k: [32] u8;
+  #assert !rr_authed(a[..]) && !rr_authed_as(a[..], k[..]);
+  #assert rr_auth(a[..], RR_N42_TIME, k[..]) == RR_A_TIME && !rr_authed(a[..]);
+  #assert rr_auth(a[..], RR_N42_OK, k[..]) == RR_A_OK && rr_authed(a[..]) && a[0].n == 1 && rr_authed_as(a[..], k[..]);
+  #assert rr_auth(a[..], RR_N42_OK, k[..]) == RR_A_OK && a[0].n == 1;
+  k[31] = 1; #assert !rr_authed_as(a[..], k[..]);
+  #assert rr_auth(a[..], RR_N42_OK, k[..]) == RR_A_OK && a[0].n == 2 && a[0].keys[63] == 1 && rr_authed_as(a[..], k[..]);
+  k[0] = 1; k[31] = 0; #assert !rr_authed_as(a[..], k[..]);
+  for i: 2..<RR_KEYS { k[1] = cast(u8) i; #assert rr_auth(a[..], RR_N42_OK, k[..]) == RR_A_OK && a[0].n == i + 1; }
+  k[1] = 200; #assert rr_auth(a[..], RR_N42_OK, k[..]) == RR_A_FULL && a[0].n == RR_KEYS && !rr_authed_as(a[..], k[..]);
+  k[1] = 7; #assert rr_auth(a[..], RR_N42_OK, k[..]) == RR_A_OK && a[0].n == RR_KEYS;
+  #assert rr_auth(a[..], RR_N42_OK, k[0..<31]) == RR_A_UNKNOWN && !rr_authed_as(a[..], k[0..<31]);
+  rr_auth_reset(a[..]); #assert !rr_authed(a[..]) && a[0].n == 0 && !rr_authed_as(a[..], k[..]);
+  #assert rr_writes_need_auth(true) && !rr_writes_need_auth(false);
+}
+rr_auth_reset :: (a: [] RrAuth) #effects(all) { a[0].n = 0; }
+rr_authed :: (a: [] RrAuth) -> bool #effects(all) { return a[0].n > 0; }
+rr_authed_as :: (a: [] RrAuth, key: [] u8) -> bool #effects(all) {
+  if key.count != 32 { return false; }
+  for i: 0..<a[0].n {
+    same := true;
+    for b: 0..<32 { if a[0].keys[32 * i + b] != key[b] { same = false; } }
+    if same { return true; }
+  }
+  return false;
+}
+// One AUTH event's outcome: n42 is nip42_admit's error and key its public
+// key (only meaningful on N42_OK). Remembers an admitted key and returns the
+// answer (RR_A_OK is OK true).
+rr_auth :: (a: [] RrAuth, n42: int, key: [] u8) -> int #effects(all) {
+  k := rr_auth_answer(n42);
+  if k != RR_A_OK { return k; }
+  if key.count != 32 { return RR_A_UNKNOWN; }
+  if rr_authed_as(a, key) { return RR_A_OK; }
+  if a[0].n >= RR_KEYS { return RR_A_FULL; }
+  for b: 0..<32 { a[0].keys[32 * a[0].n + b] = key[b]; }
+  a[0].n += 1;
+  return RR_A_OK;
+}
+// Whether an EVENT on this connection must wait for AUTH: rs_admit_read's
+// auth_required. authed is rr_authed's answer.
+rr_writes_need_auth :: (configured: bool) -> bool #effects(all) { return configured && RR_AUTH_WRITES; }
+
+// ---- the store's index (chapter 36) -----------------------------------------
+//
+// The relay answers REQ through store_index.coax's indexes. An admission
+// either leaves the record numbering alone (nothing appended: a duplicate,
+// a refusal, a retirement), appends one record, or compacts the store
+// first, which renumbers records. Compaction happens only when the record
+// table is full or the arena can't take the event's bytes (store_core.coax's
+// ns_store_room), so the relay can tell beforehand whether it might.
+RR_IX_KEEP :: 0; RR_IX_ADD :: 1; RR_IX_STALE :: 2;
+
+#test "the index: kept, one record added, or rebuilt after anything that may have compacted" {
+  #assert !rr_may_compact(0, 8, 10, 100) && !rr_may_compact(7, 8, 100, 100);
+  #assert rr_may_compact(8, 8, 10, 100) && rr_may_compact(9, 8, 10, 100) && rr_may_compact(7, 8, 101, 100);
+  #assert rr_index_step(false, 5, 5) == RR_IX_KEEP && rr_index_step(false, 5, 6) == RR_IX_ADD;
+  #assert rr_index_step(false, 5, 4) == RR_IX_STALE && rr_index_step(false, 5, 7) == RR_IX_STALE;
+  #assert rr_index_step(true, 5, 5) == RR_IX_STALE && rr_index_step(true, 5, 6) == RR_IX_STALE;
+}
+// Whether storing an event of need bytes may compact a store holding n of
+// cap records with free arena bytes.
+rr_may_compact :: (n: int, cap: int, need: int, free: int) -> bool #effects(all) { return n >= cap || need > free; }
+// What the index needs after one admission: before and after are the
+// store's record counts around it.
+rr_index_step :: (may_compact: bool, before: int, after: int) -> int #effects(all) {
+  if may_compact { return RR_IX_STALE; }
+  if after == before { return RR_IX_KEEP; }
+  if after == before + 1 { return RR_IX_ADD; }
+  return RR_IX_STALE;
+}
+
+// ---- NIP-09 and NIP-62 (chapter 39) -----------------------------------------
+//
+// The store admits every event through store_delete.coax: a stored kind 5
+// or kind 62 retires what it covers, and an event a stored request covers
+// is refused. Its two results beyond relay_server.coax's reasons, mirrored
+// (tied to store_delete.coax in relay.coax), and their OK texts.
+RR_NSD_DELETED :: 30; RR_NSD_NO_ROOM :: 31;
+
+#test "deletion refusals: blocked when a request covers the event, error when the table is full" {
+  #assert rr_store_extra(RR_NSD_DELETED) && rr_store_extra(RR_NSD_NO_ROOM);
+  #assert !rr_store_extra(0) && !rr_store_extra(29) && !rr_store_extra(32) && !rr_store_extra(-1);
+  #assert rr_store_prefix(RR_NSD_DELETED) == "blocked" && rr_store_text(RR_NSD_DELETED) == "a deletion request covers this event";
+  #assert rr_store_prefix(RR_NSD_NO_ROOM) == "error" && rr_store_text(RR_NSD_NO_ROOM) == "no room for this request's deletions";
+  #assert rr_store_prefix(5) == "error" && rr_store_text(5) == "unknown";
+}
+// Whether reason is one of these (else it is a relay_server.coax reason).
+rr_store_extra :: (reason: int) -> bool #effects(all) { return reason == RR_NSD_DELETED || reason == RR_NSD_NO_ROOM; }
+rr_store_prefix :: (reason: int) -> string #effects(all) {
+  if reason == RR_NSD_DELETED { return "blocked"; }
+  return "error";
+}
+rr_store_text :: (reason: int) -> string #effects(all) {
+  if reason == RR_NSD_DELETED { return "a deletion request covers this event"; }
+  if reason == RR_NSD_NO_ROOM { return "no room for this request's deletions"; }
+  return "unknown";
+}
+
+// ---- NIP-13 (chapter 56) ------------------------------------------------------
+//
+// An optional minimum proof of work (--pow BITS, 0 to 256, default 0: off).
+// With one, nip13.coax's nip13_admit runs before the signature check, and
+// the NIP-11 document's limitation object (its last field) gains
+// min_pow_difficulty.
+RR_POW_MAX :: 256;
+
+#test "the pow setting: absent is off, 0 to 256 is taken, anything else refuses to start" {
+  #assert rr_pow(-1) == 0 && rr_pow(0) == 0 && rr_pow(1) == 1 && rr_pow(256) == 256;
+  #assert rr_pow(257) == -1 && rr_pow(-2) == -1;
+}
+// --pow's value (-1 when absent): the difficulty to ask for, or -1 to refuse.
+rr_pow :: (flag: int) -> int #effects(all) {
+  if flag == -1 { return 0; }
+  if flag < 0 || flag > RR_POW_MAX { return -1; }
+  return flag;
+}
+#test "min_pow_difficulty goes last in the limitation object, only when asked for" {
+  out: [96] u8;
+  D := "{\"supported_nips\":[1,40],\"limitation\":{\"a\":1}}";   // 46 bytes
+  n := rr_nip11_pow(D, 0, out[..]); #assert n == 46 && cast(string) out[0..<n] == D;
+  n = rr_nip11_pow(D, 21, out[..]); #assert cast(string) out[0..<n] == "{\"supported_nips\":[1,13,40],\"limitation\":{\"a\":1,\"min_pow_difficulty\":21}}";
+  n = rr_nip11_pow(D, 256, out[..]); #assert cast(string) out[0..<n] == "{\"supported_nips\":[1,13,40],\"limitation\":{\"a\":1,\"min_pow_difficulty\":256}}";
+  n = rr_nip11_pow(D, 7, out[..]); #assert cast(string) out[0..<n] == "{\"supported_nips\":[1,13,40],\"limitation\":{\"a\":1,\"min_pow_difficulty\":7}}";
+  n = rr_nip11_pow(D, 1, out[..]); #assert cast(string) out[0..<n] == "{\"supported_nips\":[1,13,40],\"limitation\":{\"a\":1,\"min_pow_difficulty\":1}}";
+  n = rr_nip11_pow(D, 10, out[..]); #assert cast(string) out[0..<n] == "{\"supported_nips\":[1,13,40],\"limitation\":{\"a\":1,\"min_pow_difficulty\":10}}";
+  // exactly enough room, and one byte less
+  #assert rr_nip11_pow(D, 21, out[0..<72]) == -1 && rr_nip11_pow(D, 21, out[0..<73]) == 73;
+  #assert rr_nip11_pow(D, 1, out[0..<71]) == -1 && rr_nip11_pow(D, 1, out[0..<72]) == 72;
+  #assert rr_nip11_pow(D, 0, out[0..<45]) == -1 && rr_nip11_pow(D, 0, out[0..<46]) == 46;
+  n = rr_nip11_pow("}}", 0, out[..]); #assert n == 2 && cast(string) out[0..<2] == "}}";
+  #assert rr_nip11_pow("}}a", 3, out[..]) == -1 && rr_nip11_pow("{\"a\":1}", 3, out[..]) == -1 && rr_nip11_pow("}", 3, out[..]) == -1;
+  #assert rr_nip11_pow("}}a", 0, out[..]) == -1 && rr_nip11_pow("}a}", 0, out[..]) == -1 && rr_nip11_pow("a}}", 0, out[..]) == 3;
+}
+#test "with proof of work on, 13 joins supported_nips before the first larger NIP" {
+  out: [96] u8;
+  n := rr_nip11_pow("{\"supported_nips\":[14]}}", 3, out[..]); #assert cast(string) out[0..<n] == "{\"supported_nips\":[13,14],\"min_pow_difficulty\":3}}";
+  n = rr_nip11_pow("{\"supported_nips\":[1,9,11,99]}}", 3, out[..]); #assert cast(string) out[0..<n] == "{\"supported_nips\":[1,9,11,13,99],\"min_pow_difficulty\":3}}";
+  n = rr_nip11_pow("x\"supported_nips\":[12,130]}}", 3, out[..]); #assert cast(string) out[0..<n] == "x\"supported_nips\":[12,13,130],\"min_pow_difficulty\":3}}";
+  // no larger NIP, 13 already there, no list, or a list that isn't numbers: refused
+  #assert rr_nip11_pow("{\"supported_nips\":[1,12]}}", 3, out[..]) == -1;
+  #assert rr_nip11_pow("{\"supported_nips\":[1,13,40]}}", 3, out[..]) == -1;
+  #assert rr_nip11_pow("{\"supported_nips\":[]}}", 3, out[..]) == -1;
+  #assert rr_nip11_pow("{\"supported_nips\":[1 40]}}", 3, out[..]) == -1;
+  #assert rr_nip11_pow("{\"supported_nips\":[1,,40]}}", 3, out[..]) == -1;
+  #assert rr_nip11_pow("{\"supported_nips\":1,40]}}", 3, out[..]) == -1;
+  #assert rr_nip11_pow("{\"supported_nips\":[1,9}}", 3, out[..]) == -1;
+  #assert rr_nip11_pow("{\"supported_nips\":[1,40]}}", 0, out[..]) == 26;
+  // the list is not searched when the setting is off
+  #assert rr_nip11_pow("{\"supported_nips\":[1,12]}}", 0, out[..]) == 26;
+  #assert rr_nip13_at("\"supported_nips\":[40]") == 18 && rr_nip13_at("\"supported_nips\":[2,40]") == 20;
+  #assert rr_nip13_at("\"supported_nips\":[9,40]") == 20 && rr_nip13_at("\"supported_nips\":[19]") == 18;
+  #assert rr_nip13_at("a\"supported_nips\":[19]") == 19 && rr_nip13_at("\"supported_nips\":[1,9,11,40]") == 25;
+  #assert rr_nip13_at("\"supported_nips\"[40]") == -1 && rr_nip13_at("\"supported_nips\":") == -1;
+  #assert rr_nip13_at("\"supported_nips\":[") == -1 && rr_nip13_at("\"supported_nips\":[1,") == -1 && rr_nip13_at("\"supported_nips\":[1") == -1;
+  #assert rr_nip13_at("\"supported_nips\":[ 40]") == -1 && rr_nip13_at("\"supported_nips\":[a]") == -1;
+  #assert rr_nip13_at("\"supported_nips\":[/]") == -1 && rr_nip13_at("\"supported_nips\":[:]") == -1;
+  #assert rr_nip13_at("\"supported_nips\":[1/40]") == -1 && rr_nip13_at("\"supported_nips\":[1:40]") == -1;
+  #assert rr_nip13_at("\"supported_nips\":[12,13]") == -1 && rr_nip13_at("\"supported_nips\":[0,14]") == 20;
+}
+// Where "13," goes in doc's supported_nips (rr_nip_at).
+rr_nip13_at :: (doc: string) -> int #effects(all) { return rr_nip_at(doc, 13); }
+// Where "nip," goes in doc's supported_nips: the offset of its first entry
+// above nip. -1 when there is no such list, an entry isn't a decimal
+// integer, nip is already listed, or no entry is above nip.
+rr_nip_at :: (doc: string, nip: int) -> int #effects(all) {
+  key := "\"supported_nips\":[";
+  p := doc.count;
+  for i: 0..<doc.count - key.count { if doc[i..<i + key.count] == key { p = i + key.count; } }
+  start := p; v := 0;
+  while p < doc.count {
+    c := doc[p];
+    if c >= '0' && c <= '9' { v = v * 10 + cast(int) (c - '0'); }
+    else {
+      if p == start || v == nip || c != ',' { return -1; }
+      start = p + 1; v = 0;
+    }
+    if v > nip { return start; }
+    p += 1;
+  }
+  return -1;
+}
+// doc (ending in its limitation object) with min_pow_difficulty added when
+// bits is above 0, and 13 in supported_nips (rr_nip13_at), into out: the
+// length, or -1.
+rr_nip11_pow :: (doc: string, bits: int, out: [] u8) -> int #effects(all) {
+  if doc.count < 2 || doc[doc.count - 2] != '}' || doc[doc.count - 1] != '}' { return -1; }
+  at := ifx bits > 0 then rr_nip13_at(doc) else doc.count;
+  if at == -1 { return -1; }
+  k := 0; field := ",\"min_pow_difficulty\":"; nip := "13,";
+  digits: [4] u8; d := 0; p := bits;
+  while d == 0 || p > 0 { digits[d] = cast(u8) ('0' + p % 10); p /= 10; d += 1; }
+  need := doc.count;
+  if bits > 0 { need += nip.count + field.count + d; }
+  if need > out.count { return -1; }
+  for i: 0..<doc.count - 2 {
+    if i == at { for j: 0..<nip.count { out[k] = nip[j]; k += 1; } }
+    out[k] = doc[i]; k += 1;
+  }
+  if bits > 0 {
+    for i: 0..<field.count { out[k] = field[i]; k += 1; }
+    while d > 0 { d -= 1; out[k] = digits[d]; k += 1; }
+  }
+  out[k] = '}'; out[k + 1] = '}';
+  return k + 2;
+}
+
+// ---- store capacity (chapters 35 and 103) ---------------------------------------
+//
+// --store-capacity EVENTS: the records the store holds (absent: 2,048,
+// chapter 35's size; RR_CAP_MIN to RR_CAP_MAX). The host allocates the
+// store's arrays at that size and the arena at 2 KiB a record (rr_arena):
+// 4 MiB at 2,048, and at RR_CAP_MIN still room for the largest original a
+// store file frames (262,144 bytes). Anything else refuses to start.
+RR_CAP_DEFAULT :: 2048; RR_CAP_MIN :: 128; RR_CAP_MAX :: 1048576; RR_ARENA_PER :: 2048;
+
+#test "the store capacity: absent is 2,048, 128 to 1,048,576 is taken, anything else refuses" {
+  #assert rr_capacity(-1) == 2048 && rr_capacity(128) == 128 && rr_capacity(50000) == 50000 && rr_capacity(1048576) == 1048576;
+  #assert rr_capacity(127) == -1 && rr_capacity(0) == -1 && rr_capacity(1048577) == -1 && rr_capacity(-2) == -1;
+}
+#test "the arena: 2 KiB a record" {
+  #assert rr_arena(2048) == 4194304 && rr_arena(128) == 262144 && rr_arena(50000) == 102400000 && rr_arena(1048576) == 2147483648;
+}
+// --store-capacity's value (-1 when absent): the records, or -1 to refuse.
+rr_capacity :: (flag: int) -> int #effects(all) {
+  if flag == -1 { return RR_CAP_DEFAULT; }
+  if flag < RR_CAP_MIN || flag > RR_CAP_MAX { return -1; }
+  return flag;
+}
+// The arena bytes for a store of events records.
+rr_arena :: (events: int) -> int #effects(all) { return events * RR_ARENA_PER; }
+
+// ---- NIP-77 Negentropy sessions (chapter 43) ---------------------------------
+//
+// A NEG-* frame is not a NIP-01 verb: ms_read reads it as RR_MS_VERB, and the
+// relay then reads it with nip77.coax's n77_read; rr_neg_route takes that
+// read's error, verb and subscription id length. Sessions are per connection
+// (bounds of ours where NIP-77 leaves the choice to the relay):
+// - at most RR_NEG_SESSIONS open; one more is NEG-ERR "blocked:". A NEG-OPEN
+//   for an id already open closes it first (NIP-77).
+// - a session keeps its filter (at most RR_NEG_FILTER bytes) and each message
+//   is answered over the store's items matching it then; a filter matching
+//   more than RR_NEG_MAX visible events is NEG-ERR "blocked:" with RR_NEG_MAX
+//   as the fourth element. A filter's limit is not applied.
+// - a session that gets no message for RR_NEG_IDLE_S seconds is closed with
+//   NEG-ERR "closed:".
+// - the relay's own messages stop at RR_NEG_FRAME bytes (nip77.coax's frame
+//   limit: what doesn't fit is one fingerprint the client asks about next),
+//   and the relay reads a client message of up to RR_NEG_IN bytes, the same
+//   bound: 65,536 hex digits, json.coax's longest string, so a Coax client
+//   reads every answer. A longer message is not JSON to n77_read (a NOTICE,
+//   with no id to name); one over a smaller buffer would be NEG-ERR
+//   "blocked:" (RR_NE_FRAME).
+// - NEG-OPEN is charged as a REQ (relay_rate.coax); NEG-MSG and NEG-CLOSE
+//   are not. A NEG-ERR from the client is a NOTICE: a relay never gets one.
+// After any NEG-ERR the session is gone (NIP-77).
+RR_N77_OK :: 0; RR_N77_VERB :: 3; RR_N77_SUB :: 4; RR_N77_FRAME :: 6;
+RR_N77_OPEN :: 1; RR_N77_MSG :: 2; RR_N77_CLOSE :: 3; RR_N77_ERR :: 4;
+RR_NEG_OPEN :: 7; RR_NEG_MSG :: 8; RR_NEG_CLOSE :: 9; RR_NEG_ERR :: 10;   // actions after RR_COUNT
+RR_NEG_SESSIONS :: 4; RR_NEG_IDLE_S :: 60; RR_NEG_MAX :: 100000;
+RR_NEG_FRAME :: 32768; RR_NEG_IN :: 32768; RR_NEG_FILTER :: 4096;
+// NEG-ERR reasons.
+RR_NE_OK :: 0; RR_NE_INVALID :: 1; RR_NE_FRAME :: 2; RR_NE_SESSIONS :: 3; RR_NE_BIG :: 4;
+RR_NE_IDLE :: 5; RR_NE_UNKNOWN :: 6; RR_NE_FILTER :: 7; RR_NE_NEG :: 8; RR_NE_LONG :: 9;
+RR_NE_REASONS :: 10;
+
+// One open sync: its id, its filter's bytes and when it last got a message.
+RrNeg :: struct { live: bool; sub: [256] u8; sub_n: int; filter: [RR_NEG_FILTER] u8; filter_n: int; since: int; }
+
+#test "NEG frames: each verb to its handler, a broken one to NEG-ERR or NOTICE" {
+  r := rr_neg_route(RR_N77_VERB, 0, 0); #assert r.action == RR_NOTICE && r.reason == RR_RS_VERB;
+  r = rr_neg_route(RR_N77_VERB, RR_N77_OPEN, 3); #assert r.action == RR_NOTICE && r.reason == RR_RS_VERB;
+  r = rr_neg_route(RR_N77_OK, RR_N77_OPEN, 1); #assert r.action == RR_NEG_OPEN && r.reason == RR_NE_OK;
+  r = rr_neg_route(RR_N77_OK, RR_N77_MSG, 64); #assert r.action == RR_NEG_MSG && r.reason == RR_NE_OK;
+  r = rr_neg_route(RR_N77_OK, RR_N77_CLOSE, 2); #assert r.action == RR_NEG_CLOSE;
+  // a NEG-ERR from a client, read or not
+  r = rr_neg_route(RR_N77_OK, RR_N77_ERR, 2); #assert r.action == RR_NOTICE && r.reason == RR_RS_FRAME;
+  r = rr_neg_route(5, RR_N77_ERR, 2); #assert r.action == RR_NOTICE && r.reason == RR_RS_FRAME;
+  // no id read, or one out of bounds: nothing to name in a NEG-ERR
+  r = rr_neg_route(2, RR_N77_MSG, 0); #assert r.action == RR_NOTICE && r.reason == RR_RS_FRAME;
+  r = rr_neg_route(1, 0, 0); #assert r.action == RR_NOTICE && r.reason == RR_RS_FRAME;
+  r = rr_neg_route(RR_N77_SUB, RR_N77_MSG, 65); #assert r.action == RR_NOTICE && r.reason == RR_RS_FRAME;
+  r = rr_neg_route(RR_N77_OK, RR_N77_MSG, 0); #assert r.action == RR_NOTICE && r.reason == RR_RS_FRAME;
+  // an id read, then a refusal: NEG-ERR naming it
+  r = rr_neg_route(RR_N77_FRAME, RR_N77_MSG, 1); #assert r.action == RR_NEG_ERR && r.reason == RR_NE_FRAME;
+  r = rr_neg_route(RR_N77_FRAME, RR_N77_OPEN, 1); #assert r.action == RR_NEG_ERR && r.reason == RR_NE_FRAME;
+  r = rr_neg_route(5, RR_N77_OPEN, 1); #assert r.action == RR_NEG_ERR && r.reason == RR_NE_INVALID;
+  r = rr_neg_route(7, RR_N77_OPEN, 1); #assert r.action == RR_NEG_ERR && r.reason == RR_NE_INVALID;
+  r = rr_neg_route(2, RR_N77_CLOSE, 1); #assert r.action == RR_NEG_ERR && r.reason == RR_NE_INVALID;
+}
+// n77_read's error and verb, and the length of the id it read.
+rr_neg_route :: (error: int, verb: int, sub_n: int) -> RrRoute #effects(all) {
+  if error == RR_N77_VERB { return RrRoute.{action = RR_NOTICE, reason = RR_RS_VERB}; }
+  if verb == RR_N77_ERR || sub_n < 1 || error == RR_N77_SUB { return RrRoute.{action = RR_NOTICE, reason = RR_RS_FRAME}; }
+  if error == RR_N77_FRAME { return RrRoute.{action = RR_NEG_ERR, reason = RR_NE_FRAME}; }
+  if error != RR_N77_OK { return RrRoute.{action = RR_NEG_ERR, reason = RR_NE_INVALID}; }
+  if verb == RR_N77_OPEN { return RrRoute.{action = RR_NEG_OPEN}; }
+  if verb == RR_N77_MSG { return RrRoute.{action = RR_NEG_MSG}; }
+  return RrRoute.{action = RR_NEG_CLOSE};
+}
+
+#test "NEG sessions: opened in free slots, replaced by id, closed, at most RR_NEG_SESSIONS" {
+  s: [RR_NEG_SESSIONS] RrNeg;
+  #assert rr_neg_find(s[..], "a") == -1 && rr_neg_close(s[..], "a") == false;
+  #assert rr_neg_open(s[..], "a", "{}", 100) == 0 && s[0].live && s[0].since == 100 && s[0].sub_n == 1 && s[0].sub[0] == 'a';
+  #assert s[0].filter_n == 2 && s[0].filter[0] == '{' && s[0].filter[1] == '}';
+  #assert rr_neg_find(s[..], "a") == 0 && rr_neg_find(s[..], "b") == -1 && rr_neg_find(s[..], "ab") == -1 && rr_neg_find(s[..], "") == -1;
+  #assert rr_neg_open(s[..], "ab", "{\"kinds\":[1]}", 101) == 1 && rr_neg_find(s[..], "ab") == 1 && rr_neg_find(s[..], "ac") == -1;
+  #assert cast(string) s[1].filter[0..<s[1].filter_n] == "{\"kinds\":[1]}" && cast(string) s[1].sub[0..<s[1].sub_n] == "ab";
+  // the same id again replaces it in its slot
+  #assert rr_neg_open(s[..], "a", "{\"kinds\":[7]}", 105) == 0 && s[0].since == 105 && cast(string) s[0].filter[0..<s[0].filter_n] == "{\"kinds\":[7]}";
+  #assert rr_neg_open(s[..], "c", "{}", 106) == 2 && rr_neg_open(s[..], "d", "{}", 107) == 3;
+  #assert rr_neg_open(s[..], "e", "{}", 108) == -RR_NE_SESSIONS && rr_neg_find(s[..], "e") == -1;
+  #assert rr_neg_open(s[..], "d", "{}", 109) == 3;
+  // a replaced id keeps its slot even when an earlier one is free
+  #assert rr_neg_close(s[..], "a") && rr_neg_open(s[..], "c", "{}", 109) == 2 && rr_neg_open(s[..], "a", "{}", 109) == 0;
+  // a closed slot is free again
+  #assert rr_neg_close(s[..], "ab") && !s[1].live && rr_neg_find(s[..], "ab") == -1 && !rr_neg_close(s[..], "ab");
+  #assert rr_neg_open(s[..], "e", "{}", 110) == 1;
+  // a filter over RR_NEG_FILTER bytes is refused, and closes the id it reused
+  long: [RR_NEG_FILTER + 1] u8;
+  #assert rr_neg_open(s[..], "a", cast(string) long[..], 111) == -RR_NE_LONG && rr_neg_find(s[..], "a") == -1 && rr_neg_open(s[..], "a", "{}", 111) == 0;
+  #assert rr_neg_open(s[..], "e", cast(string) long[..], 111) == -RR_NE_LONG && rr_neg_find(s[..], "e") == -1;
+  #assert rr_neg_open(s[..], "e", cast(string) long[0..<RR_NEG_FILTER], 111) == 1 && s[1].filter_n == RR_NEG_FILTER;
+  // an id longer than the slot holds (n77_read never reads one) is refused
+  big: [257] u8; for i: 0..<257 { big[i] = 'x'; }
+  #assert rr_neg_close(s[..], "e") && rr_neg_open(s[..], cast(string) big[..], "{}", 1) == -RR_NE_INVALID;
+  #assert rr_neg_open(s[..], cast(string) big[0..<256], "{}", 1) == 1 && s[1].sub_n == 256;
+  rr_neg_reset(s[..]); for i: 0..<RR_NEG_SESSIONS { #assert !s[i].live; }
+}
+rr_neg_same :: (s: RrNeg, sub: string) -> bool #effects(all) {
+  if !s.live || s.sub_n != sub.count { return false; }
+  for i: 0..<sub.count { if s.sub[i] != sub[i] { return false; } }
+  return true;
+}
+// The open session with this id, or -1.
+rr_neg_find :: (s: [] RrNeg, sub: string) -> int #effects(all) {
+  for i: 0..<s.count { if rr_neg_same(s[i], sub) { return i; } }
+  return -1;
+}
+// NEG-OPEN: closes an open session with this id, then opens one with the
+// filter at now, in the slot it had or else the first free one: the slot,
+// or -reason.
+rr_neg_open :: (s: [] RrNeg, sub: string, filter: string, now: int) -> int #effects(all) {
+  k := rr_neg_find(s, sub);
+  if k >= 0 { s[k].live = false; }
+  if sub.count > 256 { return -RR_NE_INVALID; }
+  if filter.count > RR_NEG_FILTER { return -RR_NE_LONG; }
+  for i: 0..<s.count { if k < 0 && !s[i].live { k = i; } }
+  if k < 0 { return -RR_NE_SESSIONS; }
+  for i: 0..<sub.count { s[k].sub[i] = sub[i]; }
+  for i: 0..<filter.count { s[k].filter[i] = filter[i]; }
+  s[k].sub_n = sub.count; s[k].filter_n = filter.count; s[k].since = now; s[k].live = true;
+  return k;
+}
+// NEG-CLOSE: whether a session with this id was open.
+rr_neg_close :: (s: [] RrNeg, sub: string) -> bool #effects(all) {
+  k := rr_neg_find(s, sub);
+  if k < 0 { return false; }
+  s[k].live = false;
+  return true;
+}
+rr_neg_reset :: (s: [] RrNeg) #effects(all) { for i: 0..<s.count { s[i].live = false; } }
+
+#test "an idle session: none until RR_NEG_IDLE_S seconds pass with no message" {
+  s: [RR_NEG_SESSIONS] RrNeg;
+  #assert rr_neg_idle(s[..], 1000000) == -1;
+  k := rr_neg_open(s[..], "a", "{}", 100); k = rr_neg_open(s[..], "b", "{}", 130);
+  #assert rr_neg_idle(s[..], 159) == -1 && rr_neg_idle(s[..], 160) == 0 && rr_neg_idle(s[..], 50) == -1;
+  rr_neg_touch(s[..], 0, 150);
+  #assert rr_neg_idle(s[..], 189) == -1 && rr_neg_idle(s[..], 190) == 1 && rr_neg_idle(s[..], 210) == 0;
+  #assert rr_neg_close(s[..], "a") && rr_neg_idle(s[..], 1000) == 1;
+}
+// The first open session with no message for RR_NEG_IDLE_S seconds at now, or -1.
+rr_neg_idle :: (s: [] RrNeg, now: int) -> int #effects(all) {
+  for i: 0..<s.count { if s[i].live && now - s[i].since >= RR_NEG_IDLE_S { return i; } }
+  return -1;
+}
+rr_neg_touch :: (s: [] RrNeg, k: int, now: int) #effects(all) { s[k].since = now; }
+
+#test "the items a session is answered over: a count, too many, or a filter that doesn't read" {
+  #assert rr_neg_items(0) == RR_NE_OK && rr_neg_items(RR_NEG_MAX) == RR_NE_OK;
+  #assert rr_neg_items(-1) == RR_NE_BIG && rr_neg_items(-2) == RR_NE_FILTER && rr_neg_items(-3) == RR_NE_FILTER;
+}
+// relay_store.coax's rd_neg_items: a count, -1 over its RR_NEG_MAX items, -2
+// for a filter that does not read.
+rr_neg_items :: (n: int) -> int #effects(all) {
+  if n == -1 { return RR_NE_BIG; }
+  if n < 0 { return RR_NE_FILTER; }
+  return RR_NE_OK;
+}
+
+#test "NEG-ERR texts: a NIP-01 prefix, and the record limit only when too big" {
+  for k: 0..<RR_NE_REASONS {
+    #assert (k == RR_NE_OK) == (rr_neg_prefix(k).count == 0) && (k == RR_NE_OK) == (rr_neg_text(k).count == 0);
+    #assert (k == RR_NE_BIG) == (rr_neg_records(k) == RR_NEG_MAX) && (k == RR_NE_BIG) != (rr_neg_records(k) == -1);
+  }
+  #assert rr_neg_prefix(RR_NE_INVALID) == "invalid" && rr_neg_text(RR_NE_INVALID) == "the NEG frame does not read";
+  #assert rr_neg_prefix(RR_NE_FRAME) == "blocked" && rr_neg_text(RR_NE_FRAME) == "the Negentropy message is over 32768 bytes";
+  #assert rr_neg_prefix(RR_NE_SESSIONS) == "blocked" && rr_neg_text(RR_NE_SESSIONS) == "4 syncs are already open on this connection";
+  #assert rr_neg_prefix(RR_NE_BIG) == "blocked" && rr_neg_text(RR_NE_BIG) == "this query matches more than 100000 events";
+  #assert rr_neg_prefix(RR_NE_IDLE) == "closed" && rr_neg_text(RR_NE_IDLE) == "no message for 60 seconds";
+  #assert rr_neg_prefix(RR_NE_UNKNOWN) == "closed" && rr_neg_text(RR_NE_UNKNOWN) == "no sync is open with this id";
+  #assert rr_neg_prefix(RR_NE_FILTER) == "invalid" && rr_neg_text(RR_NE_FILTER) == "malformed filter";
+  #assert rr_neg_prefix(RR_NE_NEG) == "invalid" && rr_neg_text(RR_NE_NEG) == "the Negentropy message does not read";
+  #assert rr_neg_prefix(RR_NE_LONG) == "blocked" && rr_neg_text(RR_NE_LONG) == "the filter is over 4096 bytes";
+  #assert rr_neg_prefix(-1) == "error" && rr_neg_prefix(RR_NE_REASONS) == "error";
+  #assert rr_neg_text(-1) == "sync failed" && rr_neg_text(RR_NE_REASONS) == "sync failed";
+  #assert RR_NEG_IN == 32768 && RR_NEG_FRAME == 32768 && RR_NEG_FILTER == 4096 && RR_NEG_SESSIONS == 4 && RR_NEG_MAX == 100000 && RR_NEG_IDLE_S == 60;
+}
+rr_neg_prefix :: (k: int) -> string #effects(all) {
+  p := [10] string.["", "invalid", "blocked", "blocked", "blocked", "closed", "closed", "invalid", "invalid", "blocked"];
+  if k < 0 || k >= RR_NE_REASONS { return "error"; }
+  return p[k];
+}
+rr_neg_text :: (k: int) -> string #effects(all) {
+  t := [10] string.["", "the NEG frame does not read", "the Negentropy message is over 32768 bytes",
+    "4 syncs are already open on this connection", "this query matches more than 100000 events",
+    "no message for 60 seconds", "no sync is open with this id", "malformed filter",
+    "the Negentropy message does not read", "the filter is over 4096 bytes"];
+  if k < 0 || k >= RR_NE_REASONS { return "sync failed"; }
+  return t[k];
+}
+// The NEG-ERR's fourth element (NIP-77's record limit), or -1 for none.
+rr_neg_records :: (k: int) -> int #effects(all) { return ifx k == RR_NE_BIG then RR_NEG_MAX else -1; }
+
+// ---- NIP-86 management (chapter 67) -------------------------------------------
+//
+// With --admin KEY (a 64-digit hex public key; the flag may repeat, up to
+// RR_ADMINS keys) the relay answers NIP-86 on its own URL: a POST that
+// rr_post reads goes to nip86.coax's n86_serve, which checks the NIP-98
+// Authorization (u is the relay URL, the NIP-42 one; the payload tag is
+// required) and that the signer is an admin key, then changes the policy.
+// Every EVENT is then put to n86_admit after its signature and the rate
+// limit: a banned key or event, a key off a non-empty allow list, a
+// disallowed kind or one off a non-empty allowed-kinds list is refused.
+// Without --admin a POST is a 400, as before, and NIP-11 doesn't list 86.
+// Without --store the policy is in memory: a restart starts with empty
+// lists (with it, see rr_admin_saves).
+//
+// nip86.coax remembers RR_SEEN NIP-98 event ids so none is used twice; an
+// event is good for 60 s either side of its created_at, so one accepted at
+// time t is dead by t + 120. rr_admin_forget empties the list once
+// RR_ADMIN_FORGET_S seconds have passed since the last id was added; until
+// then a ninth request is a 503.
+RR_ADMINS :: 4; RR_SEEN :: 8; RR_ADMIN_FORGET_S :: 121;
+RR_POST_HEAD :: 8192; RR_POST_BODY :: 4096;
+RR_P_WAIT :: 0; RR_P_OK :: 1; RR_P_BAD :: 2; RR_P_BIG :: 3; RR_P_NOT :: 4;
+// n86_admit's answers, mirrored (tied to nip86.coax in relay.coax).
+RR_N86_OK :: 0; RR_N86_BANNED :: 1; RR_N86_NOT_ALLOWED :: 2; RR_N86_EVENT :: 3; RR_N86_KIND :: 4; RR_N86_KIND_NOT_ALLOWED :: 5;
+RR_N86_ANSWERS :: 6;
+
+// One POST as read: the spans of its Content-Type and Authorization values
+// and of its body, in the bytes given (from = to = 0 when a header is absent).
+RrPost :: struct { status: int; type_from: int; type_to: int; auth_from: int; auth_to: int; body_from: int; body_to: int; }
+
+#test "a POST: read whole, waited for, or refused" {
+  T := "POST / HTTP/1.1\r\nHost: h\r\nContent-Type: application/nostr+json+rpc\r\nAuthorization: Nostr abc=\r\nContent-Length: 5\r\n\r\nhello";
+  p := rr_post(T);
+  #assert p.status == RR_P_OK && T[p.type_from..<p.type_to] == "application/nostr+json+rpc" && T[p.auth_from..<p.auth_to] == "Nostr abc=";
+  #assert T[p.body_from..<p.body_to] == "hello" && p.body_to == T.count;
+  // bytes past the body are not part of it; names in any case; spaces and tabs trimmed
+  q := "POST /x HTTP/1.1\r\ncontent-length:  2 \r\nAUTHORIZATION:\tN \t\r\n\r\nabcd";
+  p = rr_post(q); #assert p.status == RR_P_OK && q[p.body_from..<p.body_to] == "ab" && q[p.auth_from..<p.auth_to] == "N" && p.type_from == 0 && p.type_to == 0;
+  q = "POST /x HTTP/1.1\r\nContent-Length:2\r\nContent-Type:t\r\nAuthorization:   \r\n\r\nab";
+  p = rr_post(q); #assert p.status == RR_P_OK && q[p.type_from..<p.type_to] == "t" && p.auth_from == p.auth_to && p.auth_to == q.count - 6;
+  // a body of nothing
+  p = rr_post("POST / HTTP/1.1\r\nContent-Length: 0\r\n\r\n"); #assert p.status == RR_P_OK && p.body_from == p.body_to && p.body_to == 38;
+  // waiting: for the start, the head, the body
+  #assert rr_post("").status == RR_P_WAIT && rr_post("P").status == RR_P_WAIT && rr_post("POST").status == RR_P_WAIT;
+  #assert rr_post("POST / HTTP/1.1\r\nContent-Length: 5\r\n\r").status == RR_P_WAIT && rr_post("POST / HTTP/1.1").status == RR_P_WAIT;
+  #assert rr_post(T[0..<T.count - 1]).status == RR_P_WAIT && rr_post("POST / HTTP/1.1\r\nContent-Length: 4096\r\n\r\n").status == RR_P_WAIT;
+  // not a POST: the WebSocket and NIP-11 path takes it
+  #assert rr_post("GET / HTTP/1.1\r\n\r\n").status == RR_P_NOT && rr_post("G").status == RR_P_NOT && rr_post("POS ").status == RR_P_NOT;
+  #assert rr_post("PUT / HTTP/1.1\r\n\r\n").status == RR_P_NOT && rr_post("post / HTTP/1.1\r\n\r\n").status == RR_P_NOT;
+  // refused: the request line, a header line, the length
+  bad := [22] string.["POST / HTTP/1.0\r\nContent-Length: 0\r\n\r\n", "POST  HTTP/1.1\r\nContent-Length: 0\r\n\r\n",
+    "POST /a b HTTP/1.1\r\nContent-Length: 0\r\n\r\n", "POST / HTTP/1.1 \r\nContent-Length: 0\r\n\r\n",
+    "POST / HTTP/1.1\r\n\r\n", "POST / HTTP/1.1\r\nContent-Length: \r\n\r\n", "POST / HTTP/1.1\r\nContent-Length: 1x\r\n\r\nab",
+    "POST / HTTP/1.1\r\nContent-Length: -1\r\n\r\n", "POST / HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 1\r\n\r\na",
+    "POST / HTTP/1.1\r\nContent-Length: 0\r\nContent-Length: 0\r\n\r\n", "POST / HTTP/1.1\r\nContent-Length: 1:\r\n\r\na",
+    "POST / HTTP/1.1\r\nContent-Length: /\r\n\r\na",
+    "POST / HTTP/1.1\r\nnocolon\r\nContent-Length: 0\r\n\r\n", "POST / HTTP/1.1\r\n: v\r\nContent-Length: 0\r\n\r\n",
+    "POST / HTTP/1.1\r\nContent-Type: a\r\nContent-Type: b\r\nContent-Length: 0\r\n\r\n",
+    "POST / HTTP/1.1\r\nAuthorization: a\r\nAuthorization: b\r\nContent-Length: 0\r\n\r\n",
+    "POST /\r\nContent-Length: 0\r\n\r\n", "POST / HTTP/1.1\r\nContent-Length: 1 2\r\n\r\nab", "POST / HTTP/1.1\nContent-Length: 0\r\n\r\n",
+    "POST \r\n\r\n", "POST / HTTP/1.1\r\nContent-Length: 0\n\r\n", "POST / HTTP/1.1\r\nX: a\nContent-Length: 0\r\n\r\n"];
+  for b: bad { #assert rr_post(b).status == RR_P_BAD; }
+  // too big: a body over RR_POST_BODY, a line past RR_POST_HEAD bytes
+  #assert rr_post("POST / HTTP/1.1\r\nContent-Length: 4097\r\n\r\n").status == RR_P_BIG && rr_post("POST / HTTP/1.1\r\nContent-Length: 40960\r\n\r\n").status == RR_P_BIG;
+  #assert rr_post("POST / HTTP/1.1\r\nContent-Length: 99999999999999999999\r\n\r\n").status == RR_P_BIG;
+  long: [RR_POST_HEAD + 4] u8; pre := "POST / HTTP/1.1\r\nX: ";
+  for i: 0..<long.count { long[i] = ifx i < pre.count then pre[i] else 'a'; }
+  #assert rr_post(cast(string) long[0..<RR_POST_HEAD - 1]).status == RR_P_WAIT && rr_post(cast(string) long[0..<RR_POST_HEAD]).status == RR_P_BIG;
+  #assert rr_post(cast(string) long[0..<RR_POST_HEAD + 1]).status == RR_P_BIG;
+  // a head whose last newline is the last of RR_POST_HEAD bytes is read; one byte later is too big
+  for i: 0..<4 { long[RR_POST_HEAD - 4 + i] = "\r\n\r\n"[i]; }
+  #assert rr_post(cast(string) long[0..<RR_POST_HEAD]).status == RR_P_BAD;
+  long[RR_POST_HEAD - 4] = 'a'; for i: 0..<4 { long[RR_POST_HEAD - 3 + i] = "\r\n\r\n"[i]; }
+  #assert rr_post(cast(string) long[0..<RR_POST_HEAD + 1]).status == RR_P_BIG;
+  #assert rr_same_fold("Content-Length", "content-length") && !rr_same_fold("Content-Lengt", "content-length") && !rr_same_fold("content-lengtx", "content-length");
+  #assert rr_same_fold("AZ", "az") && !rr_same_fold("@", "`") && !rr_same_fold("[", "{") && rr_same_fold("", "") && !rr_same_fold("az", "AZ");
+}
+// a, ASCII case folded, is b (lowercase).
+rr_same_fold :: (a: string, b: string) -> bool #effects(all) {
+  if a.count != b.count { return false; }
+  for i: 0..<a.count {
+    x := a[i];
+    if x >= 'A' && x <= 'Z' { x += 32; }
+    if x != b[i] { return false; }
+  }
+  return true;
+}
+// The request line POST TARGET HTTP/1.1, TARGET without spaces.
+rr_post_line :: (line: string) -> bool #effects(all) {
+  pre := "POST "; tail := " HTTP/1.1";
+  if line.count < pre.count + 1 + tail.count || line[line.count - tail.count..<line.count] != tail { return false; }
+  for k: pre.count..<line.count - tail.count { if line[k] == ' ' { return false; } }
+  return true;
+}
+// The HTTP request in b, when it is a POST: RR_P_OK with its spans once the
+// head (lines ending CRLF, then a blank line, all within RR_POST_HEAD
+// bytes) and the body (exactly Content-Length bytes, at most RR_POST_BODY)
+// are in; RR_P_WAIT until then; RR_P_BAD for a request line other than
+// POST TARGET HTTP/1.1, a line ending in a bare LF, a header line without a
+// name and a colon, a missing, repeated or non-digit Content-Length, or a
+// repeated Content-Type or Authorization; RR_P_BIG; and RR_P_NOT for
+// anything that isn't a POST.
+rr_post :: (b: string) -> RrPost #effects(all) {
+  p: RrPost;
+  pre := "POST ";
+  for i: 0..<pre.count { if i < b.count && b[i] != pre[i] { p.status = RR_P_NOT; return p; } }
+  length := 0; has_length := false; has_type := false; has_auth := false; at := 0;
+  while true {
+    e := at;
+    while e < b.count && e < RR_POST_HEAD && b[e] != '\n' { e += 1; }
+    if e == RR_POST_HEAD { p.status = RR_P_BIG; return p; }
+    if e == b.count { p.status = RR_P_WAIT; return p; }
+    p.status = RR_P_BAD;
+    if b[e - 1] != '\r' { return p; }
+    ls := at; le := e - 1; at = e + 1;
+    if le == ls { break; }
+    if ls == 0 {
+      if !rr_post_line(b[0..<le]) { return p; }
+      continue;
+    }
+    colon := ls;
+    while colon < le && b[colon] != ':' { colon += 1; }
+    if colon == ls || colon == le { return p; }
+    from := colon + 1; to := le;
+    while b[from] == ' ' || b[from] == '\t' { from += 1; }
+    while to > from && (b[to - 1] == ' ' || b[to - 1] == '\t') { to -= 1; }
+    name := b[ls..<colon];
+    if rr_same_fold(name, "content-length") {
+      if has_length || from == to { return p; }
+      has_length = true;
+      for k: from..<to {
+        if b[k] < '0' || b[k] > '9' { return p; }
+        length = length * 10 + cast(int) (b[k] - '0');
+        if length > RR_POST_BODY { p.status = RR_P_BIG; return p; }
+      }
+    } else if rr_same_fold(name, "content-type") {
+      if has_type { return p; }
+      has_type = true; p.type_from = from; p.type_to = to;
+    } else if rr_same_fold(name, "authorization") {
+      if has_auth { return p; }
+      has_auth = true; p.auth_from = from; p.auth_to = to;
+    }
+  }
+  if !has_length { return p; }
+  p.body_from = at; p.body_to = at + length;
+  p.status = ifx b.count < p.body_to then RR_P_WAIT else RR_P_OK;
+  return p;
+}
+
+#test "an admin key: 64 hex digits, either case" {
+  k: [32] u8;
+  #assert rr_admin_key("00ff9A0fa0000000000000000000000000000000000000000000000000000001", k[..]);
+  #assert k[0] == 0 && k[1] == 0xff && k[2] == 0x9a && k[3] == 0x0f && k[4] == 0xa0 && k[31] == 1;
+  #assert !rr_admin_key("00ff9a0fa000000000000000000000000000000000000000000000000000000", k[..]);
+  #assert !rr_admin_key("00ff9a0fa00000000000000000000000000000000000000000000000000000011", k[..]);
+  #assert !rr_admin_key("g0ff9a0fa0000000000000000000000000000000000000000000000000000001", k[..]);
+  #assert !rr_admin_key("00ff9a0fa000000000000000000000000000000000000000000000000000000G", k[..]);
+  #assert !rr_admin_key("/0ff9a0fa0000000000000000000000000000000000000000000000000000001", k[..]);
+  #assert !rr_admin_key(":0ff9a0fa0000000000000000000000000000000000000000000000000000001", k[..]);
+  #assert !rr_admin_key("@0ff9a0fa0000000000000000000000000000000000000000000000000000001", k[..]);
+  #assert !rr_admin_key("`0ff9a0fa0000000000000000000000000000000000000000000000000000001", k[..]);
+  #assert rr_admin_key("AFaf000000000000000000000000000000000000000000000000000000000000", k[..]) && k[0] == 0xaf && k[1] == 0xaf && k[2] == 0;
+  #assert !rr_admin_key("00ff9a0fa0000000000000000000000000000000000000000000000000000001", k[0..<31]);
+  #assert rr_nibble('0') == 0 && rr_nibble('9') == 9 && rr_nibble('a') == 10 && rr_nibble('f') == 15 && rr_nibble('A') == 10 && rr_nibble('F') == 15;
+  #assert rr_nibble('g') == -1 && rr_nibble('G') == -1 && rr_nibble('/') == -1 && rr_nibble(':') == -1 && rr_nibble('@') == -1 && rr_nibble('`') == -1;
+}
+rr_nibble :: (c: u8) -> int #effects(all) {
+  if c >= '0' && c <= '9' { return cast(int) (c - '0'); }
+  if c >= 'a' && c <= 'f' { return cast(int) (c - 'a') + 10; }
+  if c >= 'A' && c <= 'F' { return cast(int) (c - 'A') + 10; }
+  return -1;
+}
+// --admin's value as 32 bytes into out: whether it is 64 hex digits.
+rr_admin_key :: (hex: string, out: [] u8) -> bool #effects(all) {
+  if hex.count != 64 || out.count != 32 { return false; }
+  for i: 0..<32 {
+    hi := rr_nibble(hex[2 * i]); lo := rr_nibble(hex[2 * i + 1]);
+    if hi < 0 || lo < 0 { return false; }
+    out[i] = cast(u8) (hi * 16 + lo);
+  }
+  return true;
+}
+
+#test "used NIP-98 ids are forgotten only once every one of them is dead" {
+  #assert !rr_admin_forget(0, 0, 1000000);
+  #assert !rr_admin_forget(3, 1000, 1121) && rr_admin_forget(3, 1000, 1122) && rr_admin_forget(1, 1000, 5000);
+  #assert !rr_admin_forget(8, 1000, 1000) && !rr_admin_forget(8, 1000, 900);
+}
+// Whether the n used ids, the last added at last, may all be forgotten at now.
+rr_admin_forget :: (n: int, last: int, now: int) -> bool #effects(all) { return n > 0 && now - last > RR_ADMIN_FORGET_S; }
+
+// With --store the policy survives a restart: every management request that
+// changes it (n86_serve answered N86_OK, and its method takes params:
+// nip86.coax's N86_SHAPES above 0) has its body appended to FILE.nip86 and
+// synced before the change is kept and answered, framed as the store file
+// is (store_file.coax: a 4-byte big-endian length, then the bytes). On
+// start the relay replays FILE.nip86 in order through n86_dispatch, without
+// NIP-98 (each request was authorized when it was made); store_recover.coax
+// decides each frame's fate, so a crash's partial last append is cut and
+// other damage refuses to start. A replayed frame continues only when it is
+// one the relay would have saved. A body that holds a zero byte is never
+// saved (recovery reads zeros as a crash's unwritten tail), nor is one over
+// RR_POST_BODY. When the append fails the change is not kept, and the answer
+// is a 500.
+#test "a management request's body is saved only when it changed the policy" {
+  #assert rr_admin_saves(1, 0, "{\"method\":\"banpubkey\"}") && rr_admin_saves(3, 0, "x") && rr_admin_saves(2, 0, "x");
+  #assert !rr_admin_saves(0, 0, "{\"method\":\"listbannedpubkeys\"}") && !rr_admin_saves(1, 11, "x") && !rr_admin_saves(1, 1, "x");
+  #assert !rr_admin_saves(1, -1, "x") && !rr_admin_saves(-1, 0, "x");
+  #assert !rr_admin_saves(1, 0, "") && !rr_admin_saves(1, 0, "a\0b") && !rr_admin_saves(1, 0, "\0") && !rr_admin_saves(1, 0, "ab\0");
+  big: [RR_POST_BODY + 1] u8; for i: 0..<big.count { big[i] = 'a'; }
+  #assert rr_admin_saves(1, 0, cast(string) big[0..<RR_POST_BODY]) && !rr_admin_saves(1, 0, cast(string) big[..]);
+}
+// Whether a management request with params of shape (N86_SHAPES of its
+// method), answered code, and body is saved; on replay, whether a frame
+// continues.
+rr_admin_saves :: (shape: int, code: int, body: string) -> bool #effects(all) {
+  if code != RR_N86_OK || shape <= 0 || body.count == 0 || body.count > RR_POST_BODY { return false; }
+  for b: body { if b == 0 { return false; } }
+  return true;
+}
+
+#test "NIP-86 answers: an HTTP status line, and the OK texts of admission" {
+  #assert rr_http_status(200) == "200 OK" && rr_http_status(400) == "400 Bad Request" && rr_http_status(401) == "401 Unauthorized";
+  #assert rr_http_status(403) == "403 Forbidden" && rr_http_status(405) == "405 Method Not Allowed" && rr_http_status(413) == "413 Content Too Large";
+  #assert rr_http_status(415) == "415 Unsupported Media Type" && rr_http_status(503) == "503 Service Unavailable";
+  #assert rr_http_status(500) == "500 Internal Server Error" && rr_http_status(201) == "500 Internal Server Error" && rr_http_status(0) == "500 Internal Server Error";
+  for k: 0..<RR_N86_ANSWERS { #assert (k == RR_N86_OK) == (rr_admin_prefix(k).count == 0) && (k == RR_N86_OK) == (rr_admin_text(k).count == 0); }
+  #assert rr_admin_prefix(RR_N86_BANNED) == "blocked" && rr_admin_text(RR_N86_BANNED) == "this key is banned on this relay";
+  #assert rr_admin_prefix(RR_N86_NOT_ALLOWED) == "restricted" && rr_admin_text(RR_N86_NOT_ALLOWED) == "this key is not on this relay's allow list";
+  #assert rr_admin_prefix(RR_N86_EVENT) == "blocked" && rr_admin_text(RR_N86_EVENT) == "this event is banned on this relay";
+  #assert rr_admin_prefix(RR_N86_KIND) == "blocked" && rr_admin_text(RR_N86_KIND) == "this relay does not accept this kind";
+  #assert rr_admin_prefix(RR_N86_KIND_NOT_ALLOWED) == "restricted" && rr_admin_text(RR_N86_KIND_NOT_ALLOWED) == "this kind is not on this relay's allowed list";
+  #assert rr_admin_prefix(-1) == "error" && rr_admin_prefix(RR_N86_ANSWERS) == "error";
+  #assert rr_admin_text(-1) == "refused by this relay's policy" && rr_admin_text(RR_N86_ANSWERS) == "refused by this relay's policy";
+}
+rr_http_status :: (code: int) -> string #effects(all) {
+  codes := [8] int.[200, 400, 401, 403, 405, 413, 415, 503];
+  lines := [8] string.["200 OK", "400 Bad Request", "401 Unauthorized", "403 Forbidden", "405 Method Not Allowed",
+    "413 Content Too Large", "415 Unsupported Media Type", "503 Service Unavailable"];
+  for i: 0..<8 { if codes[i] == code { return lines[i]; } }
+  return "500 Internal Server Error";
+}
+rr_admin_prefix :: (k: int) -> string #effects(all) {
+  p := [6] string.["", "blocked", "restricted", "blocked", "blocked", "restricted"];
+  if k < 0 || k >= RR_N86_ANSWERS { return "error"; }
+  return p[k];
+}
+rr_admin_text :: (k: int) -> string #effects(all) {
+  t := [6] string.["", "this key is banned on this relay", "this key is not on this relay's allow list",
+    "this event is banned on this relay", "this relay does not accept this kind", "this kind is not on this relay's allowed list"];
+  if k < 0 || k >= RR_N86_ANSWERS { return "refused by this relay's policy"; }
+  return t[k];
+}
+
+// The served document with --admin: RR_NIP11 with 86 after 77.
+RR_NIP11_ADMIN :: "{\"name\":\"OpenAgents Relay\",\"description\":\"OpenAgents-owned Nostr relay, written in Coax. Publishing needs NIP-42 AUTH; reading is open.\",\"supported_nips\":[1,9,11,17,40,42,45,50,59,62,65,67,70,77,86,94,98],\"software\":\"https://github.com/OpenAgentsInc/openagents\",\"version\":\"r1\",\"limitation\":{\"max_message_length\":131072,\"max_content_length\":65536,\"max_subscriptions\":32,\"max_limit\":127,\"max_subid_length\":64,\"max_event_tags\":256,\"auth_required\":false,\"restricted_writes\":true,\"created_at_upper_limit\":900,\"default_limit\":127}}";
+#test "with --admin the document adds NIP-86 and NIP-98" {
+  #assert rr_nip11_base(false) == RR_NIP11 && rr_nip11_base(true) == RR_NIP11_ADMIN;
+  one: [2048] u8; n := rr_nip11_nip(RR_NIP11, 86, one[..]); #assert n > 0;
+  // Removing the last NIP-98 entry leaves exactly the base with NIP-86.
+  at := -1;
+  for i: 0..<RR_NIP11_ADMIN.count - 3 { if RR_NIP11_ADMIN[i..<i + 4] == ",98]" { at = i; } }
+  #assert at > 0 && RR_NIP11_ADMIN.count == n + 3;
+  #assert cast(string) one[0..<at] == RR_NIP11_ADMIN[0..<at];
+  #assert cast(string) one[at..<n] == RR_NIP11_ADMIN[at + 3..<RR_NIP11_ADMIN.count];
+}
+// The document before rt_nip11 and rr_nip11_pow: with 86 when admin keys are set.
+rr_nip11_base :: (admin: bool) -> string #effects(all) { return ifx admin then RR_NIP11_ADMIN else RR_NIP11; }
+
+// ---- NIP-29 groups (chapter 59) ------------------------------------------------
+//
+// With --groups the relay keeps up to RR_GROUPS groups and puts every EVENT
+// to nip29.coax's g29_admit after its signature, the rate limit and
+// n86_admit: an event with an h tag must be admitted by its group, and the
+// group's state (members, roles, flags, invites, recent ids) changes only
+// when the store then takes the event. A create-group (9007) takes a free
+// slot; the RR_GROUPS + 1st is refused. The relay has no key of its own, so
+// it publishes no 39000 to 39003 events, and any such event (signed by
+// anyone but the relay) is refused. Without --store the groups are in
+// memory and a restart starts with none (with it, see rr_group_keep). Without --groups the relay doesn't look at h tags, and
+// NIP-11 doesn't list 29.
+RR_GROUPS :: 64;
+// g29_admit's answers, mirrored (tied to nip29.coax in relay.coax), and
+// one of ours: no free slot for a new group.
+RR_G29_OK :: 0; RR_G29_PASS :: 4; RR_G29_FULL :: 15; RR_G29_REASONS :: 16;
+
+#test "a group's slot: its own, a free one for a create, or none" {
+  live := [4] bool.[true, false, true, false]; same := [4] bool.[false, false, true, false];
+  #assert rr_group_slot(live[..], same[..], false) == 2 && rr_group_slot(live[..], same[..], true) == 2;
+  same[2] = false;
+  #assert rr_group_slot(live[..], same[..], false) == -1 && rr_group_slot(live[..], same[..], true) == 1;
+  // a free slot's stale id never matches
+  same[1] = true; #assert rr_group_slot(live[..], same[..], false) == -1 && rr_group_slot(live[..], same[..], true) == 1;
+  live[1] = true; live[3] = true; same[1] = false;
+  #assert rr_group_slot(live[..], same[..], true) == -2 && rr_group_slot(live[..], same[..], false) == -1;
+  same[3] = true; #assert rr_group_slot(live[..], same[..], true) == 3;
+  // slot 0, matching or free
+  live[0] = true; same[0] = true; #assert rr_group_slot(live[..], same[..], false) == 0;
+  live[0] = false; same[3] = false; #assert rr_group_slot(live[..], same[..], true) == 0 && rr_group_slot(live[..], same[..], false) == -1;
+}
+// The slot for an event's group: the live one whose id matches (same[i]),
+// else for a create the first free one; -1 when there is none (the event
+// is then put to an empty group, which refuses it), -2 when a create finds
+// no free slot.
+rr_group_slot :: (live: [] bool, same: [] bool, create: bool) -> int #effects(all) {
+  for i: 0..<live.count { if live[i] && same[i] { return i; } }
+  if !create { return -1; }
+  for i: 0..<live.count { if !live[i] { return i; } }
+  return -2;
+}
+
+// With --store the groups survive a restart the way deletions do: the
+// moderation events are in the store file, so after the store's replay the
+// relay reads the file again in order and puts each event with an h tag
+// through the same steps as a live EVENT (rr_group_slot, g29_admit), keeping
+// the state each admitted. Every event in the file was stored, so each
+// counts as taken.
+#test "a group keeps an event's change only when the group admitted it and the store took it" {
+  #assert rr_group_keep(RR_G29_OK, 0, true) && rr_group_keep(RR_G29_OK, RR_GROUPS - 1, true);
+  #assert !rr_group_keep(RR_G29_OK, 0, false) && !rr_group_keep(RR_G29_OK, -1, true) && !rr_group_keep(RR_G29_OK, -2, true);
+  #assert !rr_group_keep(RR_G29_PASS, 0, true) && !rr_group_keep(RR_G29_FULL, 0, true) && !rr_group_keep(5, 3, true) && !rr_group_keep(1, 0, true);
+}
+rr_group_keep :: (g: int, slot: int, stored: bool) -> bool #effects(all) { return stored && slot >= 0 && g == RR_G29_OK; }
+
+#test "group refusals: a NIP-01 prefix and a text for each" {
+  #assert rr_group_prefix(RR_G29_OK) == "" && rr_group_text(RR_G29_OK) == "" && rr_group_prefix(RR_G29_PASS) == "" && rr_group_text(RR_G29_PASS) == "";
+  for k: 0..<RR_G29_REASONS {
+    if k != RR_G29_OK && k != RR_G29_PASS { #assert rr_group_prefix(k).count > 0 && rr_group_text(k).count > 0; }
+  }
+  #assert rr_group_prefix(1) == "invalid" && rr_group_text(1) == "the event does not read";
+  #assert rr_group_prefix(2) == "invalid" && rr_group_text(2) == "malformed group tags";
+  #assert rr_group_prefix(3) == "invalid" && rr_group_text(3) == "too many group tags or values";
+  #assert rr_group_prefix(5) == "invalid" && rr_group_text(5) == "no such group";
+  #assert rr_group_prefix(6) == "duplicate" && rr_group_text(6) == "the group already exists";
+  #assert rr_group_prefix(7) == "invalid" && rr_group_text(7) == "a previous tag names an event this group doesn't have";
+  #assert rr_group_prefix(8) == "restricted" && rr_group_text(8) == "only members may post to this group";
+  #assert rr_group_prefix(9) == "restricted" && rr_group_text(9) == "your roles in this group don't allow this";
+  #assert rr_group_prefix(10) == "restricted" && rr_group_text(10) == "the invite code does not match";
+  #assert rr_group_prefix(11) == "restricted" && rr_group_text(11) == "this group is closed: join with an invite code";
+  #assert rr_group_prefix(12) == "duplicate" && rr_group_text(12) == "already a member";
+  #assert rr_group_prefix(13) == "invalid" && rr_group_text(13) == "this group action is not supported";
+  #assert rr_group_prefix(14) == "restricted" && rr_group_text(14) == "group metadata is signed only by the relay";
+  #assert rr_group_prefix(RR_G29_FULL) == "restricted" && rr_group_text(RR_G29_FULL) == "this relay holds no more groups";
+  #assert rr_group_prefix(-1) == "error" && rr_group_prefix(RR_G29_REASONS) == "error";
+  #assert rr_group_text(-1) == "refused by the group" && rr_group_text(RR_G29_REASONS) == "refused by the group";
+}
+rr_group_prefix :: (k: int) -> string #effects(all) {
+  p := [16] string.["", "invalid", "invalid", "invalid", "", "invalid", "duplicate", "invalid", "restricted",
+    "restricted", "restricted", "restricted", "duplicate", "invalid", "restricted", "restricted"];
+  if k < 0 || k >= RR_G29_REASONS { return "error"; }
+  return p[k];
+}
+rr_group_text :: (k: int) -> string #effects(all) {
+  t := [16] string.["", "the event does not read", "malformed group tags", "too many group tags or values", "",
+    "no such group", "the group already exists", "a previous tag names an event this group doesn't have",
+    "only members may post to this group", "your roles in this group don't allow this", "the invite code does not match",
+    "this group is closed: join with an invite code", "already a member", "this group action is not supported",
+    "group metadata is signed only by the relay", "this relay holds no more groups"];
+  if k < 0 || k >= RR_G29_REASONS { return "refused by the group"; }
+  return t[k];
+}
+
+#test "a NIP joins supported_nips before the first larger one" {
+  out: [96] u8;
+  n := rr_nip11_nip("{\"supported_nips\":[1,9,11,40]}}", 29, out[..]); #assert cast(string) out[0..<n] == "{\"supported_nips\":[1,9,11,29,40]}}";
+  n = rr_nip11_nip("{\"supported_nips\":[30]}", 29, out[..]); #assert cast(string) out[0..<n] == "{\"supported_nips\":[29,30]}";
+  #assert rr_nip11_nip("{\"supported_nips\":[30]}", 29, out[0..<26]) == 26 && rr_nip11_nip("{\"supported_nips\":[30]}", 29, out[0..<25]) == -1;
+  #assert rr_nip11_nip("{\"supported_nips\":[1,29,40]}", 29, out[..]) == -1 && rr_nip11_nip("{\"supported_nips\":[1,28]}", 29, out[..]) == -1;
+  n = rr_nip11_nip("{\"supported_nips\":[1,290]}", 29, out[..]); #assert cast(string) out[0..<n] == "{\"supported_nips\":[1,29,290]}";
+  n = rr_nip11_nip("{\"supported_nips\":[1,290]}", 110, out[..]); #assert cast(string) out[0..<n] == "{\"supported_nips\":[1,110,290]}";
+  n = rr_nip11_nip("{\"supported_nips\":[1,40]}", 13, out[..]); #assert cast(string) out[0..<n] == "{\"supported_nips\":[1,13,40]}";
+  #assert rr_nip_at("\"supported_nips\":[1,9,11,40]", 29) == 25 && rr_nip_at("\"supported_nips\":[300]", 29) == 18;
+  #assert rr_nip_at("\"supported_nips\":[29]", 29) == -1 && rr_nip_at("\"supported_nips\":[2,9]", 29) == -1;
+  #assert rr_nip_at("\"supported_nips\":[1,9,11,40]", 13) == rr_nip13_at("\"supported_nips\":[1,9,11,40]");
+}
+// doc with nip (above 0) in its supported_nips before the first larger
+// entry (rr_nip_at), into out: the length, or -1.
+rr_nip11_nip :: (doc: string, nip: int, out: [] u8) -> int #effects(all) {
+  at := rr_nip_at(doc, nip);
+  if at == -1 { return -1; }
+  digits: [8] u8; d := 0; q := nip;
+  while q > 0 { digits[d] = cast(u8) ('0' + q % 10); q /= 10; d += 1; }
+  if doc.count + d + 1 > out.count { return -1; }
+  k := 0;
+  for i: 0..<doc.count {
+    if i == at { while d > 0 { d -= 1; out[k] = digits[d]; k += 1; } out[k] = ','; k += 1; }
+    out[k] = doc[i]; k += 1;
+  }
+  return k;
+}

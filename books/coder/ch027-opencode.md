@@ -154,7 +154,7 @@ skills and automatic compaction are all turned off.
 
 - **One API, generated clients** ([chapter 23](ch023-openagents-coder.md)).
   The proposed Coder contract puts verbs, `--json` output and MCP tools in
-  one definition in `proto/`, with a drift check as `check:generated` does.
+  one definition in `protocols/proto/`, with a drift check as `check:generated` does.
   Chapter 23's shared-catalog work remains open; the existing MCP dispatch
   running CLI verbs is not that generated definition.
 - **Admission before execution** ([chapter 2](ch002-model-visible-means-logged.md),

@@ -250,17 +250,17 @@ chapter 41 used, and is now the extended hash with no annex and no leaf.
 ## The example
 
 The example is
-[bitcoin/examples/taproot-sighash.coax](../../bitcoin/examples/taproot-sighash.coax).
+[protocols/bitcoin/examples/taproot-sighash.coax](../../protocols/bitcoin/examples/taproot-sighash.coax).
 It computes the messages of BIP-341's seven key-path inputs, takes one
 apart field by field, compares SIGHASH_DEFAULT with ALL, builds the four
 spend types and every hash type of a script-path spend with an annex,
 checks 30 messages against Bitcoin Core's, and tries what BIP-341
 refuses.
 
-<!-- source: bitcoin/examples/taproot-sighash.coax example -->
+<!-- source: protocols/bitcoin/examples/taproot-sighash.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/taproot.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/bitcoin/taproot.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -400,7 +400,7 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run bitcoin/examples/taproot-sighash.coax --run-steps 250000000
+coax/bin/coax run protocols/bitcoin/examples/taproot-sighash.coax --run-steps 250000000
 ```
 
 It prints:
@@ -481,17 +481,17 @@ What the output shows:
 
 The book's checks run this program in debug and release builds and
 compare the output with
-[bitcoin/fixtures/taproot-sighash.out](../../bitcoin/fixtures/taproot-sighash.out).
+[protocols/bitcoin/fixtures/taproot-sighash.out](../../protocols/bitcoin/fixtures/taproot-sighash.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/taproot-sighash.coax](../../bitcoin/examples/checks/taproot-sighash.coax),
+[protocols/bitcoin/examples/checks/taproot-sighash.coax](../../protocols/bitcoin/examples/checks/taproot-sighash.coax),
 which loads the example.
 
-<!-- source: bitcoin/examples/checks/taproot-sighash.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/taproot-sighash.coax check -->
 ```jai
 // What each hash type leaves out can change without changing the hash:
 // ANYONECANPAY drops the other inputs, NONE drops every output, SINGLE
@@ -538,7 +538,7 @@ which loads the example.
 To run them:
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/taproot-sighash.coax --run-steps 250000000 --only sighash:
+coax/bin/coax test protocols/bitcoin/examples/checks/taproot-sighash.coax --run-steps 250000000 --only sighash:
 ```
 
 On 2026-11-03 both checks pass.
@@ -581,7 +581,7 @@ writes the example's output from Core's function and recomputes those
 
 ```shell
 python3 coax/tests/bitcoin/taproot_reference.py
-python3 coax/tests/bitcoin/taproot_examples.py sighash bitcoin/fixtures/taproot-sighash.out
+python3 coax/tests/bitcoin/taproot_examples.py sighash protocols/bitcoin/fixtures/taproot-sighash.out
 ```
 
 Core's test framework signs SINGLE past the outputs with 32 zero bytes,

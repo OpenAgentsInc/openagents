@@ -1,10 +1,10 @@
-// Hold the simulator helper's lines (proto/coder/sim-host-lines-v1.json, GitHub #13811) to their
+// Hold the simulator helper's lines (protocols/proto/coder/sim-host-lines-v1.json, GitHub #13811) to their
 // one codec, sim-wire.coax. The profile names every op and event, and holds runs: the lines a helper
 // and its clients wrote, byte for byte, captured by coder/tui/simhost-check.coax. For each line
 // this check reads it through the codec and writes it again from what was read, and requires the
 // same bytes. Every op and event the profile names must be in some run; every line under
 // "skipped" must be refused.
-//   coax/web/tool.sh coax-libs/agent/device/sim-wire-checks.coax proto/coder/sim-host-lines-v1.json
+//   coax/web/tool.sh coax-libs/agent/device/sim-wire-checks.coax protocols/proto/coder/sim-host-lines-v1.json
 #import "Basic";
 #load "sim-wire.coax";
 #load "../../../coax/lib/sys/tool.coax";
@@ -85,7 +85,7 @@ sc_run :: (w: [] ScWork, path: string) -> int {
 }
 tool_main :: () -> int #export_c #effects(all) {
   a: [1] Args;
-  path := "proto/coder/sim-host-lines-v1.json";
+  path := "protocols/proto/coder/sim-host-lines-v1.json";
   if args_load(a[..]) && args_count(a[..]) > 0 { path = args_at(a[..], 0); }
   w: [1] ScWork;
   return sc_run(w[..], path);

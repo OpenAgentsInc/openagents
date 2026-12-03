@@ -765,16 +765,16 @@ cs_choose :: (pool: [] CsGroup, target: int, p: CsParams, max_tx_weight: int, r:
 
 ## The example
 
-[bitcoin/examples/coinselect.coax](../../bitcoin/examples/coinselect.coax) gives a
+[protocols/bitcoin/examples/coinselect.coax](../../protocols/bitcoin/examples/coinselect.coax) gives a
 wallet ten coins, prints their effective values at three feerates and
 the dust thresholds, and makes four payments to a P2TR address. Each
 payment prints its parameters, what every algorithm chose, the winner
 and the transaction it pays for. Last, it runs all of Core's cases.
 
-<!-- source: bitcoin/examples/coinselect.coax example -->
+<!-- source: protocols/bitcoin/examples/coinselect.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/coinselect.coax";
-#load "../../coax/tests/bitcoin/coinselect_cases.coax";
+#load "../../../coax/lib/bitcoin/coinselect.coax";
+#load "../../../coax/tests/bitcoin/coinselect_cases.coax";
 #import "Basic";
 
 // The wallet: ten coins, each with what spending it costs in virtual
@@ -874,7 +874,7 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run bitcoin/examples/coinselect.coax
+coax/bin/coax run protocols/bitcoin/examples/coinselect.coax
 ```
 
 The output:
@@ -962,7 +962,7 @@ excess is below what a change output would return.
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/coinselect.coax](../../bitcoin/examples/checks/coinselect.coax),
+[protocols/bitcoin/examples/checks/coinselect.coax](../../protocols/bitcoin/examples/checks/coinselect.coax),
 which loads the example. For 300 random pools of ten coins at a low and
 a high feerate, they try all 1,023 nonempty subsets:
 
@@ -971,7 +971,7 @@ a high feerate, they try all 1,023 nonempty subsets:
 - CoinGrinder finds a selection exactly when one covers the target and
   the change target, and none is lighter than its result.
 
-<!-- source: bitcoin/examples/checks/coinselect.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/coinselect.coax check -->
 ```jai
 // Ten random coins and a random target, at a feerate above or below the
 // long-term feerate.
@@ -1031,7 +1031,7 @@ random_pool :: (s: int, pool: [] CsGroup) -> [2] int {
 ```
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/coinselect.coax
+coax/bin/coax test protocols/bitcoin/examples/checks/coinselect.coax
 ```
 
 `coax test` runs 86 checks, including the loaded files' own checks, on 2026-11-03.

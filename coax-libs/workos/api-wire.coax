@@ -1,5 +1,5 @@
 // The API's refusal body, one writer (Protocol E11, GitHub #13250):
-// proto/openagents/api/v1alpha1/error.proto's ErrorReply, {"error":"WORDS"}, as the routes have
+// protocols/proto/openagents/api/v1alpha1/error.proto's ErrorReply, {"error":"WORDS"}, as the routes have
 // always answered a refusal or a failure. A route file's own codec loads this file
 // (service-wire.coax, seat-wire.coax) and exports the writer its C calls; no C file builds the
 // body itself. Goldens: proto/verse/service-health-v1alpha1.json ("errors"), checked by

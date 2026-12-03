@@ -328,7 +328,7 @@ the one script runs before it calls this verifier.
 
 ## The example
 
-The example is [bitcoin/examples/ecdsa-verify.coax](../../bitcoin/examples/ecdsa-verify.coax).
+The example is [protocols/bitcoin/examples/ecdsa-verify.coax](../../protocols/bitcoin/examples/ecdsa-verify.coax).
 It works the toy curve, walks the real signature one step at a time, runs
 all 464 Wycheproof cases and says which stage decides each one, and then
 shows eleven refusals. Its vector table,
@@ -337,12 +337,12 @@ is copied from the pinned Wycheproof file by
 [make_ecdsa_vectors.py](../../coax/tests/bitcoin/make_ecdsa_vectors.py),
 which refuses a file whose SHA-256 differs from its pin.
 
-<!-- source: bitcoin/examples/ecdsa-verify.coax example -->
+<!-- source: protocols/bitcoin/examples/ecdsa-verify.coax example -->
 ```jai
-#load "../../coax/lib/crypto/ecdsa_verify.coax";
-#load "../../coax/lib/crypto/sha256.coax";
-#load "../../coax/lib/nostr/hex.coax";
-#load "../../coax/tests/bitcoin/ecdsa_vectors.coax";
+#load "../../../coax/lib/crypto/ecdsa_verify.coax";
+#load "../../../coax/lib/crypto/sha256.coax";
+#load "../../../coax/lib/nostr/hex.coax";
+#load "../../../coax/tests/bitcoin/ecdsa_vectors.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -511,7 +511,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run bitcoin/examples/ecdsa-verify.coax
+coax/bin/coax run protocols/bitcoin/examples/ecdsa-verify.coax
 ```
 
 The output shows the toy numbers worked out by hand, the real
@@ -601,14 +601,14 @@ The refusals, each a change to the real signature:
   the reader refuses it.
 
 The book's checks run this program in debug and release builds and compare
-the output with [bitcoin/fixtures/ecdsa-verify.out](../../bitcoin/fixtures/ecdsa-verify.out).
+the output with [protocols/bitcoin/fixtures/ecdsa-verify.out](../../protocols/bitcoin/fixtures/ecdsa-verify.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/ecdsa-verify.coax](../../bitcoin/examples/checks/ecdsa-verify.coax),
+[protocols/bitcoin/examples/checks/ecdsa-verify.coax](../../protocols/bitcoin/examples/checks/ecdsa-verify.coax),
 which loads the example:
 
 - on the toy curve, for every key and every nonce, the signature verifies,
@@ -625,7 +625,7 @@ which loads the example:
   libsecp256k1's, verify under compressed keys and refuse under another
   key.
 
-<!-- source: bitcoin/examples/checks/ecdsa-verify.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/ecdsa-verify.coax check -->
 ```jai
 // On the toy curve, every key d and nonce k give a signature that
 // verifies; its other half (r, n - s) verifies only without the low-S rule
@@ -716,8 +716,8 @@ SIGNED :: [12] string.[
 To run them:
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/ecdsa-verify.coax
-coax/bin/coax mutate bitcoin/examples/checks/ecdsa-verify.coax --root-only
+coax/bin/coax test protocols/bitcoin/examples/checks/ecdsa-verify.coax
+coax/bin/coax mutate protocols/bitcoin/examples/checks/ecdsa-verify.coax --root-only
 ```
 
 `coax test` runs 130 checks, including the loaded files' own checks and
@@ -767,7 +767,7 @@ On 2026-11-03, after chapter 77 moved the equation to the endomorphism
 path, the same run agreed on every case again.
 
 ```shell
-python3 nostr/coax-nostr/fuzz/build_oracle.py --fetch --reviewed   # once: libsecp256k1 v0.8.0
+python3 protocols/nostr/coax-nostr/fuzz/build_oracle.py --fetch --reviewed   # once: libsecp256k1 v0.8.0
 python3 coax/tests/bitcoin/ecdsa_verify.py
 ```
 
@@ -807,4 +807,4 @@ python3 coax/tests/bitcoin/ecdsa_verify.py
   listed in [SOURCES.md](../../coax/tests/vectors/SOURCES.md).
 - [libsecp256k1](https://github.com/bitcoin-core/secp256k1), release
   `v0.8.0`, pinned in
-  [UPSTREAM.json](../../nostr/coax-nostr/fuzz/UPSTREAM.json); tests only.
+  [UPSTREAM.json](../../protocols/nostr/coax-nostr/fuzz/UPSTREAM.json); tests only.

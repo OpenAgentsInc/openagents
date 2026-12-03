@@ -372,7 +372,7 @@ D is three replies deep.
 
 ## The example
 
-The example is [nostr/examples/threads.coax](../../nostr/examples/threads.coax). It
+The example is [protocols/nostr/examples/threads.coax](../../protocols/nostr/examples/threads.coax). It
 signs the thread with the BIP-340 test vector keys 0, 1 and 2 as Alice, Bob
 and Carol. B, C and D take their tags from `n10_reply_tags`; C adds a
 content warning; P has positional tags. It then reads each note back,
@@ -380,10 +380,10 @@ rebuilds the tree from the shuffled set, reads D's thread in the positional
 form, and shows the refusals. The refusals use unsigned events, because no
 signer here would write them.
 
-<!-- source: nostr/examples/threads.coax example -->
+<!-- source: protocols/nostr/examples/threads.coax example -->
 ```jai
-#load "../../coax/lib/nostr/nip10.coax";
-#load "../../coax/lib/nostr/event_sign.coax";
+#load "../../../coax/lib/nostr/nip10.coax";
+#load "../../../coax/lib/nostr/event_sign.coax";
 #import "Basic";
 
 STATUS :: [9] string.["ok", "event", "kind", "tag", "two roots", "two replies", "itself", "limit", "output"];
@@ -585,7 +585,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run nostr/examples/threads.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/threads.coax --run-steps 250000000
 ```
 
 The output:
@@ -663,14 +663,14 @@ Two cases are read, not refused: a lone `"reply"` marker names the parent
 and the root, and a lone `"mention"` marker is not a reply.
 
 The book's checks run this program in debug and release builds and compare
-the output with [nostr/fixtures/threads.out](../../nostr/fixtures/threads.out).
+the output with [protocols/nostr/fixtures/threads.out](../../protocols/nostr/fixtures/threads.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/threads.coax](../../nostr/examples/checks/threads.coax),
+[protocols/nostr/examples/checks/threads.coax](../../protocols/nostr/examples/checks/threads.coax),
 which loads the example, so running the example doesn't run them. They
 compare the code with values that share no code with it:
 
@@ -686,7 +686,7 @@ compare the code with values that share no code with it:
 - NIP-10's own `p` example: `a1` with `p1`, `p2`, `p3` gives `a1`, `p1`,
   `p2`, `p3`.
 
-<!-- source: nostr/examples/checks/threads.coax check -->
+<!-- source: protocols/nostr/examples/checks/threads.coax check -->
 ```jai
 // The thread's tags and ids from a Python script written from NIP-10 and
 // NIP-14 (it shares no code with Coax): a reply gets the parent's root tag
@@ -810,7 +810,7 @@ py_note :: (i: int, out: [] u8, scratch: [] u8) -> NostrEvent {
 To run them:
 
 ```shell
-coax/bin/coax test nostr/examples/checks/threads.coax --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/threads.coax --run-steps 250000000
 ```
 
 `coax test` runs 358 checks, including the loaded files' own checks;
@@ -854,9 +854,9 @@ and none marked equivalent.
 
 ## Sources
 
-- [NIP-10](../../nostr/nips/official/10.md)
-- [NIP-14](../../nostr/nips/official/14.md)
-- [NIP-36](../../nostr/nips/official/36.md)
+- [NIP-10](../../protocols/nostr/nips/official/10.md)
+- [NIP-14](../../protocols/nostr/nips/official/14.md)
+- [NIP-36](../../protocols/nostr/nips/official/36.md)
 - [BIP-340](https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki)
   test vectors 0, 1 and 2, for the example's keys.
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

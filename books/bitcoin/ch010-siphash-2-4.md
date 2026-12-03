@@ -250,15 +250,15 @@ chapter 3's scope.
 
 ## The example
 
-The example is [bitcoin/examples/siphash.coax](../../bitcoin/examples/siphash.coax).
+The example is [protocols/bitcoin/examples/siphash.coax](../../protocols/bitcoin/examples/siphash.coax).
 It prints the key words, the initial state and the steps worked out above,
 the state after the first SipRound, six reference tags and Bitcoin Core's
 salted-hash case. Then it flips one key bit and shows four refusals.
 
-<!-- source: bitcoin/examples/siphash.coax example -->
+<!-- source: protocols/bitcoin/examples/siphash.coax example -->
 ```jai
-#load "../../coax/lib/crypto/siphash.coax";
-#load "../../coax/lib/bitcoin/hash.coax";
+#load "../../../coax/lib/crypto/siphash.coax";
+#load "../../../coax/lib/bitcoin/hash.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -347,7 +347,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run bitcoin/examples/siphash.coax
+coax/bin/coax run protocols/bitcoin/examples/siphash.coax
 ```
 
 The output matches the values worked out by hand above:
@@ -414,7 +414,7 @@ overlaps the input and an input of 1 MiB + 1 byte. Each returns its status
 before it writes anything, so the output stays all zeros.
 
 The book's checks run this program in debug and release builds and compare
-the output with [bitcoin/fixtures/siphash.out](../../bitcoin/fixtures/siphash.out).
+the output with [protocols/bitcoin/fixtures/siphash.out](../../protocols/bitcoin/fixtures/siphash.out).
 
 ## How the code is checked
 
@@ -458,10 +458,10 @@ wasm release: 565 cases in Node v24.13.1
 tag, the last word for lengths 0, 3, 15, 16 and 259, and that every
 refusal leaves the output unchanged.
 
-[bitcoin/examples/checks/siphash.coax](../../bitcoin/examples/checks/siphash.coax)
+[protocols/bitcoin/examples/checks/siphash.coax](../../protocols/bitcoin/examples/checks/siphash.coax)
 checks all 64 reference vectors through the byte interface:
 
-<!-- source: bitcoin/examples/checks/siphash.coax vectors -->
+<!-- source: protocols/bitcoin/examples/checks/siphash.coax vectors -->
 ```jai
 // The 64 SipHash-2-4 tags of the reference implementation's vectors.h
 // (vectors_sip64), read as little-endian 64-bit words. The same table is
@@ -497,7 +497,7 @@ To run all the checks:
 
 ```shell
 coax/bin/coax test coax/lib/crypto/siphash.coax
-coax/bin/coax test bitcoin/examples/checks/siphash.coax
+coax/bin/coax test protocols/bitcoin/examples/checks/siphash.coax
 coax/bin/coax mutate coax/lib/crypto/siphash.coax --root-only
 ```
 

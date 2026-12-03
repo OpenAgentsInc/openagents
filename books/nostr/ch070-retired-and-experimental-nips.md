@@ -56,7 +56,7 @@ the top of its file:
 > __Warning__  `unrecommended`: <reason>
 ```
 
-Thirteen pinned files under `nostr/nips/official/` carry it. The table
+Thirteen pinned files under `protocols/nostr/nips/official/` carry it. The table
 copies each reason as written, with each Markdown link written as its label:
 
 <!-- source: coax/lib/nostr/retired.coax table -->
@@ -447,7 +447,7 @@ publishes both secret keys): kind 1, `created_at` 1677426298, content
 ## The example
 
 The example is
-[nostr/examples/retired-nips.coax](../../nostr/examples/retired-nips.coax). It
+[protocols/nostr/examples/retired-nips.coax](../../protocols/nostr/examples/retired-nips.coax). It
 prints the table, signs E1, E2 and E3 with test keys (NIP-26's two
 published keys and BIP-340 test vector 0's), reads each back with its id
 and signature checked, and classifies them. Then it signs E4, a delegated
@@ -459,12 +459,12 @@ the token doesn't verify); an `alt` with a newline; a request to make a
 delegation; and `rt_write` on a kind 4 message, a delegation tag, an `alt`
 tag and a `#[0]` mention.
 
-<!-- source: nostr/examples/retired-nips.coax example -->
+<!-- source: protocols/nostr/examples/retired-nips.coax example -->
 ```jai
-#load "../../coax/lib/nostr/nip26.coax";
-#load "../../coax/lib/nostr/nip31.coax";
-#load "../../coax/lib/nostr/retired.coax";
-#load "../../coax/lib/nostr/event_sign.coax";
+#load "../../../coax/lib/nostr/nip26.coax";
+#load "../../../coax/lib/nostr/nip31.coax";
+#load "../../../coax/lib/nostr/retired.coax";
+#load "../../../coax/lib/nostr/event_sign.coax";
 #import "Basic";
 
 CLAIM :: [11] string.["token verifies, conditions hold", "event", "no delegation tag", "repeated delegation tag",
@@ -594,7 +594,7 @@ main :: () {
 Run it:
 
 ```shell
-coax/bin/coax run nostr/examples/retired-nips.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/retired-nips.coax --run-steps 250000000
 ```
 
 The signer's fixed-base tables are built at compile time, so the program
@@ -657,14 +657,14 @@ author is still the delegatee.
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/retired-nips.coax](../../nostr/examples/checks/retired-nips.coax),
+[protocols/nostr/examples/checks/retired-nips.coax](../../protocols/nostr/examples/checks/retired-nips.coax),
 which loads the example, so running the example doesn't run them. They
 compare the code with values that share no code with it:
 
 - The first line of each of the 13 pinned files, copied by hand: the
   table's reasons must equal them after the warning prefix, with each link
   written as its label. A Python script
-  read every pinned file under `nostr/nips/official/` on 2026-11-01 and
+  read every pinned file under `protocols/nostr/nips/official/` on 2026-11-01 and
   found these 13 warning lines and no others.
 - NIP-26's published token: Python's `hashlib.sha256` of the delegation
   string equals the claim's hash, and the token verifies.
@@ -677,7 +677,7 @@ compare the code with values that share no code with it:
 - NIP-26's three example condition strings, and E1's 62 seconds by hand.
 - E1, E2 and E3 classified as the worked example says.
 
-<!-- source: nostr/examples/checks/retired-nips.coax check -->
+<!-- source: protocols/nostr/examples/checks/retired-nips.coax check -->
 ```jai
 PREFIX :: "> __Warning__  `unrecommended`: ";
 // A Markdown line with each link, a [label] then its (target), written as
@@ -790,7 +790,7 @@ coax/bin/coax test coax/lib/nostr/retired.coax
 coax/bin/coax mutate coax/lib/nostr/nip26.coax --root-only
 coax/bin/coax mutate coax/lib/nostr/nip31.coax --root-only
 coax/bin/coax mutate coax/lib/nostr/retired.coax --root-only
-coax/bin/coax test nostr/examples/checks/retired-nips.coax --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/retired-nips.coax --run-steps 250000000
 ```
 
 On 2026-11-01, `coax test` passed all 240, 236 and 238 checks of the three
@@ -834,14 +834,14 @@ run of the example were not run.
 
 ## Sources
 
-- [NIP-26](../../nostr/nips/official/26.md)
-- [NIP-31](../../nostr/nips/official/31.md)
-- [NIP-BE](../../nostr/nips/official/BE.md)
-- The other unrecommended NIPs: [03](../../nostr/nips/official/03.md),
-  [04](../../nostr/nips/official/04.md), [06](../../nostr/nips/official/06.md),
-  [08](../../nostr/nips/official/08.md), [15](../../nostr/nips/official/15.md),
-  [28](../../nostr/nips/official/28.md), [72](../../nostr/nips/official/72.md),
-  [90](../../nostr/nips/official/90.md), [96](../../nostr/nips/official/96.md) and
-  [EE](../../nostr/nips/official/EE.md), and the [NIP index](../../nostr/nips/official/README.md)
+- [NIP-26](../../protocols/nostr/nips/official/26.md)
+- [NIP-31](../../protocols/nostr/nips/official/31.md)
+- [NIP-BE](../../protocols/nostr/nips/official/BE.md)
+- The other unrecommended NIPs: [03](../../protocols/nostr/nips/official/03.md),
+  [04](../../protocols/nostr/nips/official/04.md), [06](../../protocols/nostr/nips/official/06.md),
+  [08](../../protocols/nostr/nips/official/08.md), [15](../../protocols/nostr/nips/official/15.md),
+  [28](../../protocols/nostr/nips/official/28.md), [72](../../protocols/nostr/nips/official/72.md),
+  [90](../../protocols/nostr/nips/official/90.md), [96](../../protocols/nostr/nips/official/96.md) and
+  [EE](../../protocols/nostr/nips/official/EE.md), and the [NIP index](../../protocols/nostr/nips/official/README.md)
 - [BIP-340](https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki), for the delegation token
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

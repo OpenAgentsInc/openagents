@@ -7,11 +7,11 @@
 #load "../../../coax/lib/sys/tool.coax";
 #load "../../../coax/lib/sys/fs.coax";
 tool_main :: ()->int #export_c #effects(all) {
- pb:[65536]u8;n:=fs_read("proto/descriptors/environment-execution.pb",pb[..]);g:[1]PkDescriptor;
+ pb:[65536]u8;n:=fs_read("protocols/proto/descriptors/environment-execution.pb",pb[..]);g:[1]PkDescriptor;
  if n<1 || pk_load(g[..],cast(string)pb[0..<n])!="" {return 2;}
- file:[16384]u8;fn:=fs_read("proto/coder/environment-preparation-v1alpha1.json",file[..]);d:[1]Jv;nodes:[256]JvNode;
+ file:[16384]u8;fn:=fs_read("protocols/proto/coder/environment-preparation-v1alpha1.json",file[..]);d:[1]Jv;nodes:[256]JvNode;
  if fn<1 || !jv_parse(d[..],cast(string)file[0..<fn],nodes[..]) {return 2;}v:=d[0];
- source:[16384]u8;sn:=fs_read("proto/coder/environment-execution-v1alpha1.json",source[..]);sd:[1]Jv;sns:[256]JvNode;
+ source:[16384]u8;sn:=fs_read("protocols/proto/coder/environment-execution-v1alpha1.json",source[..]);sd:[1]Jv;sns:[256]JvNode;
  if sn<1 || !jv_parse(sd[..],cast(string)source[0..<sn],sns[..]) {return 2;}
  chunk_bytes:[16384]u8;o:[1]Jo;jo_start(o[..],chunk_bytes[..]);jv_write(sd[0],jv_get(sd[0],0,"chunk"),o[..]);hash:[64]u8;
  if o[0].bad || !S_hex(S_hash(jo_text(o[..])),hash[..]) {return 1;}

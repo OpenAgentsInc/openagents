@@ -34,7 +34,7 @@ two layers of `#authority` discipline:
    `coder/tui/memory.coax`, backed by `coax-libs/agent/engine/memory.coax`):**
    - Persists `~/.openagents/coder/memory/events.jsonl` via one canonical codec
      (`mem_line` / `mem_unline`, checked by `ledger-profile.coax` against
-     [`proto/coder/consent-memory-ledgers-v1.json`](../../proto/coder/consent-memory-ledgers-v1.json)).
+     [`protocols/proto/coder/consent-memory-ledgers-v1.json`](../../protocols/proto/coder/consent-memory-ledgers-v1.json)).
    - Links every fact to either a cited document span (`MmSource.cite`) or a
      session event digest (`MmSource.event`).
    - Detects conflicting writes on the same key (`MmServe.conflict`) until
@@ -159,7 +159,7 @@ Codex, Cursor, or Antigravity).
 - [x] `coax-libs/agent/core/memory.coax` trust, truncation, fork-sandbox, Auto-Dream,
   and secret-scanning gates pass `#authority` checks and run in `oa-worker.coax`.
 - [x] `memory-log.coax` and `coder/tui/memory.coax` pass `ledger-profile.coax`
-  against `proto/coder/consent-memory-ledgers-v1.json`.
+  against `protocols/proto/coder/consent-memory-ledgers-v1.json`.
 - [x] `books/coder/examples/memory-lifecycle.coax` matches
   `books/coder/examples/memory-lifecycle.out` in debug and release.
 - [ ] Desktop UI exposes live memory inspection, revision, and forgetting.

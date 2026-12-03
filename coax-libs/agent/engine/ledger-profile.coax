@@ -1,10 +1,10 @@
-// Hold the consent ledger's and the memory log's fixtures (proto/coder/consent-memory-ledgers-v1.json,
+// Hold the consent ledger's and the memory log's fixtures (protocols/proto/coder/consent-memory-ledgers-v1.json,
 // Protocol C12, GitHub #13250) to their codecs: consent-gate.coax (gt_line, gt_unline) and
 // memory-log.coax (mem_line, mem_unline). The fixture's ledgers are files the Coder CLI wrote
 // (coder consent grant and revoke, a gated send and a refused one; coder remember, revise and
 // forget). For each, every line reads through the codec and is written back to the same bytes,
 // and the whole chain replays (cs_replay) or verifies (mm_verify). Every "refused" line is refused.
-//   coax/web/tool.sh coax-libs/agent/engine/ledger-profile.coax proto/coder/consent-memory-ledgers-v1.json
+//   coax/web/tool.sh coax-libs/agent/engine/ledger-profile.coax protocols/proto/coder/consent-memory-ledgers-v1.json
 //   coax/web/tool.sh coax-libs/agent/engine/ledger-profile.coax --gate LEDGER TEXT
 // --gate sends TEXT through the gate on System One with the ledger at LEDGER, as Coder does before a
 // task leaves the machine: it appends the send or the refusal and says which. It sends nothing.
@@ -16,8 +16,8 @@
 #load "../../../coax/lib/sys/fs.coax";
 
 LP_FILE :: 262144;
-LP_PATH :: "proto/coder/consent-memory-ledgers-v1.json";
-LP_CHECK :: "coax/web/tool.sh coax-libs/agent/engine/ledger-profile.coax proto/coder/consent-memory-ledgers-v1.json";
+LP_PATH :: "protocols/proto/coder/consent-memory-ledgers-v1.json";
+LP_CHECK :: "coax/web/tool.sh coax-libs/agent/engine/ledger-profile.coax protocols/proto/coder/consent-memory-ledgers-v1.json";
 LP_EVENTS :: 64;
 LpWork :: struct { file: [LP_FILE] u8; line: [8192] u8; back: [8192] u8; gs: [1] GtStore; mev: [LP_EVENTS] MmEvent; mbytes: [65536] u8; facts: [LP_EVENTS] MmFact; }
 

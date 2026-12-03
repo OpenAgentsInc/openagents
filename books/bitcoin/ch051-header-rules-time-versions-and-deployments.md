@@ -452,15 +452,15 @@ this chapter.
 ## The example
 
 The example is
-[bitcoin/examples/header-rules.coax](../../bitcoin/examples/header-rules.coax). It
+[protocols/bitcoin/examples/header-rules.coax](../../protocols/bitcoin/examples/header-rules.coax). It
 checks mainnet block 840,113 and changed copies of it, prints the minimum
 versions at each deployment's height, checks testnet4's first retarget and
 the timewarp counterexample, and runs version bits over the mainnet
 headers and a made-up history.
 
-<!-- source: bitcoin/examples/header-rules.coax example -->
+<!-- source: protocols/bitcoin/examples/header-rules.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/header.coax";
+#load "../../../coax/lib/bitcoin/header.coax";
 #import "Basic";
 
 // A 32-bit word as 0x and eight hex places; a negative version as its
@@ -591,14 +591,14 @@ Its output for mainnet:
 
 The book's checks run this program in debug and release builds and
 compare the output with
-[bitcoin/fixtures/header-rules.out](../../bitcoin/fixtures/header-rules.out).
+[protocols/bitcoin/fixtures/header-rules.out](../../protocols/bitcoin/fixtures/header-rules.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/header-rules.coax](../../bitcoin/examples/checks/header-rules.coax),
+[protocols/bitcoin/examples/checks/header-rules.coax](../../protocols/bitcoin/examples/checks/header-rules.coax),
 which loads the example:
 
 - the header rule's median is chapter 39's lock-time cutoff, at 80 times
@@ -611,7 +611,7 @@ which loads the example:
 - a mined version signals exactly while the deployment is started or
   locked in.
 
-<!-- source: bitcoin/examples/checks/header-rules.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/header-rules.coax check -->
 ```jai
 // The median time past is chapter 39's BIP-113 cutoff: a time passes the
 // header rule exactly when it is past that cutoff.
@@ -698,7 +698,7 @@ core_state :: (d: Bip9Deployment, periods: [] Bip9Period) -> int {
 ```
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/header-rules.coax
+coax/bin/coax test protocols/bitcoin/examples/checks/header-rules.coax
 ```
 
 `coax test` runs 295 checks, including the loaded files' own checks, in

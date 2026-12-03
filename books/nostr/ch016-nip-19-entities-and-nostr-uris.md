@@ -263,15 +263,15 @@ does a second `nostr:` after the first.
 
 ## The example
 
-The example is [nostr/examples/nip19.coax](../../nostr/examples/nip19.coax). It
+The example is [protocols/nostr/examples/nip19.coax](../../protocols/nostr/examples/nip19.coax). It
 decodes NIP-19's three examples and re-encodes them, walks the nprofile's
 records, decodes NIP-21's npub, nevent and naddr URIs, and shows the
 refusals.
 
-<!-- source: nostr/examples/nip19.coax example -->
+<!-- source: protocols/nostr/examples/nip19.coax example -->
 ```jai
-#load "../../coax/lib/nostr/nip19-core.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/nostr/nip19-core.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -408,7 +408,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run nostr/examples/nip19.coax
+coax/bin/coax run protocols/nostr/examples/nip19.coax
 ```
 
 The keys are the ones NIP-19 states, and the nprofile's words, bytes and
@@ -480,14 +480,14 @@ The refusals and the one accepted edit:
   `naddr` needs a kind.
 
 The book's checks run this program in debug and release builds and compare
-the output with [nostr/fixtures/nip19.out](../../nostr/fixtures/nip19.out).
+the output with [protocols/nostr/fixtures/nip19.out](../../protocols/nostr/fixtures/nip19.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/nip19.coax](../../nostr/examples/checks/nip19.coax), which
+[protocols/nostr/examples/checks/nip19.coax](../../protocols/nostr/examples/checks/nip19.coax), which
 loads the example, so running the example doesn't run them. They compare
 the code with the published examples and the hand values:
 
@@ -505,7 +505,7 @@ the code with the published examples and the hand values:
 - the encoder refuses each broken TLV payload from the example, accepts the
   record of unknown type, and accepts relay byte `0x7f`.
 
-<!-- source: nostr/examples/checks/nip19.coax check -->
+<!-- source: protocols/nostr/examples/checks/nip19.coax check -->
 ```jai
 // True when bytes equal the hex text.
 is_hex :: (bytes: [] u8, hex: string) -> bool {
@@ -520,7 +520,7 @@ is_hex :: (bytes: [] u8, hex: string) -> bool {
   #assert is_hex(two[..], "0100") && !is_hex(two[0..<0], "zz") && !is_hex(two[0..<1], "0100");
   #assert !is_hex(two[..], "0000") && !is_hex(two[..], "0101");
 }
-// NIP-19's two bare examples, from the pinned nostr/nips/official/19.md,
+// NIP-19's two bare examples, from the pinned protocols/nostr/nips/official/19.md,
 // decode to their stated hex "and vice-versa".
 BARE :: [4] string.[
     "npub10elfcs4fr0l0r8af98jlmgdh9c8tcxjvz9qkw038js35mp4dma8qzvjptg",
@@ -628,8 +628,8 @@ RELAYS :: [5] int.[0, 2, 2, 1, 2];
 To run them:
 
 ```shell
-coax/bin/coax test nostr/examples/checks/nip19.coax
-coax/bin/coax mutate nostr/examples/checks/nip19.coax --root-only
+coax/bin/coax test protocols/nostr/examples/checks/nip19.coax
+coax/bin/coax mutate protocols/nostr/examples/checks/nip19.coax --root-only
 ```
 
 `coax test` runs 20 checks, including the loaded files' own checks, in
@@ -682,7 +682,7 @@ repeated.
 
 ## Sources
 
-- [NIP-19](../../nostr/nips/official/19.md), also pinned in
+- [NIP-19](../../protocols/nostr/nips/official/19.md), also pinned in
   [coax/tests/vectors/upstream/nips/19.md](../../coax/tests/vectors/upstream/nips/19.md).
-- [NIP-21](../../nostr/nips/official/21.md)
+- [NIP-21](../../protocols/nostr/nips/official/21.md)
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

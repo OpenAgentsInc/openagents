@@ -454,14 +454,14 @@ revision is the restore, `30a81354…`.
 
 ## The example
 
-[nostr/examples/artifacts.coax](../../nostr/examples/artifacts.coax) runs the
+[protocols/nostr/examples/artifacts.coax](../../protocols/nostr/examples/artifacts.coax) runs the
 worked example. The NIP-AR and NIP-ER events were signed and encrypted by
 an independent BIP-340 and NIP-44 in Python
 ([artifacts_vectors.py](../../coax/tests/nostr/artifacts_vectors.py)); the
 NIP-IA events are NIP-IA's own test vectors. The example verifies every
 event before using it.
 
-<!-- source: nostr/examples/artifacts.coax keys -->
+<!-- source: protocols/nostr/examples/artifacts.coax keys -->
 ```jai
 key_of :: (hex:string)->[32]u8 {k:[32]u8;ok:=ne_lower_hex(hex,k[..]);return k;}
 // A signed event, read and verified (chapter 21).
@@ -472,7 +472,7 @@ uuid :: (s:string)->ArText {t:ArText;for i:0..<s.count {t.b[i]=s[i];}t.n=s.count
 
 The artifact's eight submissions:
 
-<!-- source: nostr/examples/artifacts.coax artifacts -->
+<!-- source: protocols/nostr/examples/artifacts.coax artifacts -->
 ```jai
 part_ar :: () {
   print("NIP-AR: a task in channel 9b353519…\n");
@@ -499,7 +499,7 @@ part_ar :: () {
 
 The archive and unarchive chain from NIP-IA's vectors:
 
-<!-- source: nostr/examples/artifacts.coax archive -->
+<!-- source: protocols/nostr/examples/artifacts.coax archive -->
 ```jai
 show_tags :: (label:string,mine:string,published:string) {
   print("%: equal to the published tags %\n",label,mine==published);
@@ -532,7 +532,7 @@ part_ia :: (relay:[32]u8) {
 
 The three reminders at the clock:
 
-<!-- source: nostr/examples/artifacts.coax reminders -->
+<!-- source: protocols/nostr/examples/artifacts.coax reminders -->
 ```jai
 ER_WORD :: (s:int)->string {
   words:=[6]string.["fire","wait","terminal","bookmark","held","discard"];
@@ -582,7 +582,7 @@ part_er :: () {
 The output:
 
 ```shell
-coax/bin/coax run nostr/examples/artifacts.coax
+coax/bin/coax run protocols/nostr/examples/artifacts.coax
 ```
 
 Output:
@@ -650,7 +650,7 @@ attempt to open Alice's reminder (`not the owner`).
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/artifacts.coax](../../nostr/examples/checks/artifacts.coax),
+[protocols/nostr/examples/checks/artifacts.coax](../../protocols/nostr/examples/checks/artifacts.coax),
 which loads the example:
 
 - The artifact's ids and outcomes from
@@ -673,7 +673,7 @@ which loads the example:
   say, and NIP-ER's create, snooze and complete replace each other in
   order.
 
-<!-- source: nostr/examples/checks/artifacts.coax check -->
+<!-- source: protocols/nostr/examples/checks/artifacts.coax check -->
 ```jai
 // From coax/tests/nostr/artifacts_vectors.py, which signs with
 // nip59_reference.py's integer secp256k1, BIP-340 and NIP-44 (no code
@@ -811,9 +811,9 @@ run.
 
 ## Sources
 
-- [Block NIP-AR](../../nostr/nips/block/NIP-AR.md)
-- [Block NIP-IA](../../nostr/nips/block/NIP-IA.md)
-- [Block NIP-ER](../../nostr/nips/block/NIP-ER.md)
-- [Block NIP-OA](../../nostr/nips/block/NIP-OA.md), [NIP-44](../../nostr/nips/official/44.md)
-  and [NIP-01](../../nostr/nips/official/01.md)
+- [Block NIP-AR](../../protocols/nostr/nips/block/NIP-AR.md)
+- [Block NIP-IA](../../protocols/nostr/nips/block/NIP-IA.md)
+- [Block NIP-ER](../../protocols/nostr/nips/block/NIP-ER.md)
+- [Block NIP-OA](../../protocols/nostr/nips/block/NIP-OA.md), [NIP-44](../../protocols/nostr/nips/official/44.md)
+  and [NIP-01](../../protocols/nostr/nips/official/01.md)
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

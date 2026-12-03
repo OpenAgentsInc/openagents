@@ -847,17 +847,17 @@ gossip_reply_range_vartime :: (g: [] GspGraph, first: u64, number: u64, options:
 ## The example
 
 The example,
-[bitcoin/examples/lightning-gossip.coax](../../bitcoin/examples/lightning-gossip.coax),
+[protocols/bitcoin/examples/lightning-gossip.coax](../../protocols/bitcoin/examples/lightning-gossip.coax),
 reads BOLT 7's vectors, then builds the graph of three nodes, Alice, Bob
 and Carol, with two channels, and changes each kind of message to show
 what refuses. BOLT 7 has no vectors for `channel_announcement` or
 `channel_update`, so the example makes them with keys of its own, on
 regtest, and the cross-check below computes every line again in Python.
 
-<!-- source: bitcoin/examples/lightning-gossip.coax example -->
+<!-- source: protocols/bitcoin/examples/lightning-gossip.coax example -->
 ```jai
-#load "../../coax/lib/lightning/gossip.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/lightning/gossip.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 // Bytes as lowercase hex.
@@ -1115,14 +1115,14 @@ catching up
 
 The book's checks run this program in debug and release builds and
 compare the output with
-[bitcoin/fixtures/lightning-gossip.out](../../bitcoin/fixtures/lightning-gossip.out).
+[protocols/bitcoin/fixtures/lightning-gossip.out](../../protocols/bitcoin/fixtures/lightning-gossip.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/lightning-gossip.coax](../../bitcoin/examples/checks/lightning-gossip.coax),
+[protocols/bitcoin/examples/checks/lightning-gossip.coax](../../protocols/bitcoin/examples/checks/lightning-gossip.coax),
 which loads the example:
 
 - a changed byte in each 8-byte stretch of a signed update refuses
@@ -1135,7 +1135,7 @@ which loads the example:
 - a range reply holds exactly the channels in its blocks
 - query flags come back one per ID, and any other count refuses
 
-<!-- source: bitcoin/examples/checks/lightning-gossip.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/lightning-gossip.coax check -->
 ```jai
 // One signed update, made once for the checks below.
 update :: (out: [] u8) -> int {
@@ -1231,7 +1231,7 @@ update :: (out: [] u8) -> int {
 ```
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/lightning-gossip.coax --run-steps 250000000
+coax/bin/coax test protocols/bitcoin/examples/checks/lightning-gossip.coax --run-steps 250000000
 ```
 
 `coax test` runs 229 checks, including the loaded files' own checks, in

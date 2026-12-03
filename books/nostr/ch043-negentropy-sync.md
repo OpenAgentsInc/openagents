@@ -21,7 +21,7 @@ Part V, A relay. Result: NIP-77's `NEG-OPEN`, `NEG-MSG`, `NEG-CLOSE` and
 - One round for either side, and rounds repeated until the client knows
   the IDs it has and the server lacks (`have`) and the reverse (`need`).
 - The frame limit, and how a message that would pass it ends early.
-- The relay process (`nostr/relay/relay.coax`) answers `NEG-OPEN`,
+- The relay process (`protocols/nostr/relay/relay.coax`) answers `NEG-OPEN`,
   `NEG-MSG` and `NEG-CLOSE` with this file's server side, since chapter
   103's wiring; see [The relay's sessions](#the-relays-sessions).
   Replication between Coax relays is not built; see
@@ -617,17 +617,17 @@ n77_write_err :: (out: [] u8, sub: string, reason: string) -> int {
 ## The example
 
 The example is
-[nostr/examples/negentropy-sync.coax](../../nostr/examples/negentropy-sync.coax). It
+[protocols/nostr/examples/negentropy-sync.coax](../../protocols/nostr/examples/negentropy-sync.coax). It
 runs offline: two relays are stores with chapter 36's index, and frames pass
 between the client side of relay X and the server side of relay Y as
 strings. Each side selects its items with the sync's filter through
 `nsi_query_limit`; the server reads the filter from the `NEG-OPEN` frame.
 
-<!-- source: nostr/examples/negentropy-sync.coax example -->
+<!-- source: protocols/nostr/examples/negentropy-sync.coax example -->
 ```jai
-#load "../../coax/lib/nostr/nip77.coax";
-#load "../../nostr/relay/store_index.coax";
-#load "../../coax/lib/nostr/event_sign.coax";
+#load "../../../coax/lib/nostr/nip77.coax";
+#load "../relay/store_index.coax";
+#load "../../../coax/lib/nostr/event_sign.coax";
 #import "Basic";
 
 // The relays' clock for the whole run: 2026-11-01T00:00:00Z.
@@ -990,7 +990,7 @@ limit, here a relay that takes messages of at most 4 bytes.
 To run it:
 
 ```shell
-coax/bin/coax run nostr/examples/negentropy-sync.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/negentropy-sync.coax --run-steps 250000000
 ```
 
 The output:
@@ -1122,7 +1122,7 @@ On 2026-11-01, `coax test` ran 78 checks, including the loaded files' own, in ab
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/negentropy-sync.coax](../../nostr/examples/checks/negentropy-sync.coax),
+[protocols/nostr/examples/checks/negentropy-sync.coax](../../protocols/nostr/examples/checks/negentropy-sync.coax),
 which loads the example, so running the example doesn't run them. No
 published Negentropy test vectors are pinned in this repository, and NIP-77
 gives none. The independent check is
@@ -1134,7 +1134,7 @@ syncs over up to 1,200 items it prints the SHA-256 of every message in
 order and of the sorted `have` and `need` IDs; the Coax code must match
 each one.
 
-<!-- source: nostr/examples/checks/negentropy-sync.coax check -->
+<!-- source: protocols/nostr/examples/checks/negentropy-sync.coax check -->
 ```jai
 // Values printed by coax/tests/nostr/negentropy_ref.py, a Python
 // transcription of NIP-77's appendix and of the reference implementation's
@@ -1219,14 +1219,14 @@ Run :: struct { a: [1200] NegItem; b: [1200] NegItem; have: [600] NegId; need: [
 
 ```shell
 python3 -I coax/tests/nostr/negentropy_ref.py
-coax/bin/coax test nostr/examples/checks/negentropy-sync.coax --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/negentropy-sync.coax --run-steps 250000000
 ```
 
 On 2026-11-01, `coax test` ran 477 checks, including the loaded files' own, in about 33 seconds, and the Python script ran in under a second. Root-only mutation of the checks file killed 58 of 58 mutants. Mutation of the example's own `main` was not run; its output is pinned by the fixture.
 
 ### The relay's sessions
 
-`nostr/relay/relay.coax` answers the frames with this file's server side.
+`protocols/nostr/relay/relay.coax` answers the frames with this file's server side.
 The decisions are `relay_route.coax`'s (`#authority`, root-only mutation
 573 of 573 on 2026-11-01); the items are `relay_store.coax`'s
 `rd_neg_items`:
@@ -1283,7 +1283,7 @@ record limit and the idle timeout, which `relay_route.coax`'s and
 
 ## Sources
 
-- [NIP-77](../../nostr/nips/official/77.md), pinned, with its appendix, Negentropy
+- [NIP-77](../../protocols/nostr/nips/official/77.md), pinned, with its appendix, Negentropy
   Protocol V1.
 - [Range-Based Set Reconciliation](https://logperiodic.com/rbsr.html), the
   technique NIP-77 cites.

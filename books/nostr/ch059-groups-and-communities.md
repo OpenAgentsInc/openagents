@@ -618,7 +618,7 @@ with R1 under it, and decides for itself what to do with R2.
 ## The example
 
 The example is
-[nostr/examples/groups-communities.coax](../../nostr/examples/groups-communities.coax).
+[protocols/nostr/examples/groups-communities.coax](../../protocols/nostr/examples/groups-communities.coax).
 It signs every event with BIP-340 test keys, verifies each one, runs the
 group through `g29_admit` and prints each verdict and the members after
 every moderation event. Then it sends a copy of P1 with one changed
@@ -626,10 +626,10 @@ signature digit, publishes the relay's state, and checks three NIP-72
 approvals. Every approval carries Carol's post as JSON in its content, as
 NIP-72 asks.
 
-<!-- source: nostr/examples/groups-communities.coax example -->
+<!-- source: protocols/nostr/examples/groups-communities.coax example -->
 ```jai
-#load "../../coax/lib/nostr/nip72.coax";
-#load "../../coax/lib/nostr/event_sign.coax";
+#load "../../../coax/lib/nostr/nip72.coax";
+#load "../../../coax/lib/nostr/event_sign.coax";
 #import "Basic";
 
 STATUS :: [15] string.["admitted", "refused: event does not verify", "refused: bad tags", "refused: over a limit",
@@ -813,7 +813,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run nostr/examples/groups-communities.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/groups-communities.coax --run-steps 250000000
 ```
 
 The output matches the hand values: P1 admitted, P2 refused as not a
@@ -896,22 +896,22 @@ The refusals:
 
 The book's checks run this program in debug and release builds and compare
 the output with
-[nostr/fixtures/groups-communities.out](../../nostr/fixtures/groups-communities.out).
+[protocols/nostr/fixtures/groups-communities.out](../../protocols/nostr/fixtures/groups-communities.out).
 
 ### The chats and threads example
 
 A second example,
-[nostr/examples/chats-threads.coax](../../nostr/examples/chats-threads.coax), signs
+[protocols/nostr/examples/chats-threads.coax](../../protocols/nostr/examples/chats-threads.coax), signs
 the five events of the worked example with the same test keys, verifies
 each one, reads them with `nc7_chat`, `n7d_thread` and `n7d_reply`, and
 then reads seven events that refuse.
 
-<!-- source: nostr/examples/chats-threads.coax example -->
+<!-- source: protocols/nostr/examples/chats-threads.coax example -->
 ```jai
-#load "../../coax/lib/nostr/nip34-event.coax";
-#load "../../coax/lib/nostr/nipc7.coax";
-#load "../../coax/lib/nostr/nip7d.coax";
-#load "../../coax/lib/nostr/event_sign.coax";
+#load "../../../coax/lib/nostr/nip34-event.coax";
+#load "../../../coax/lib/nostr/nipc7.coax";
+#load "../../../coax/lib/nostr/nip7d.coax";
+#load "../../../coax/lib/nostr/event_sign.coax";
 #import "Basic";
 
 // The statuses of nip34.coax, then nip22.coax's 6 and nip7d.coax's 7 and 8.
@@ -1058,7 +1058,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run nostr/examples/chats-threads.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/chats-threads.coax --run-steps 250000000
 ```
 
 The output matches the hand values: C2 is a reply to C1, R1 is a reply to
@@ -1109,14 +1109,14 @@ The refusals:
 
 The book's checks run this program in debug and release builds and compare
 the output with
-[nostr/fixtures/chats-threads.out](../../nostr/fixtures/chats-threads.out).
+[protocols/nostr/fixtures/chats-threads.out](../../protocols/nostr/fixtures/chats-threads.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/groups-communities.coax](../../nostr/examples/checks/groups-communities.coax),
+[protocols/nostr/examples/checks/groups-communities.coax](../../protocols/nostr/examples/checks/groups-communities.coax),
 which loads the example. They compare the code with values it did not
 produce:
 
@@ -1134,7 +1134,7 @@ produce:
 - the three NIP-72 approvals against the hand values, and a fourth by
   Carol, who is not listed.
 
-<!-- source: nostr/examples/checks/groups-communities.coax check -->
+<!-- source: protocols/nostr/examples/checks/groups-communities.coax check -->
 ```jai
 // The ids from a Python script written from NIP-01 (it shares no code with
 // Coax): hashlib.sha256 of json.dumps([0, pubkey, created_at, kind, tags,
@@ -1278,7 +1278,7 @@ mutation changes the library and not the checks.
 
 ```shell
 coax/bin/coax test coax/lib/nostr/nip72.coax
-coax/bin/coax test nostr/examples/checks/groups-communities.coax --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/groups-communities.coax --run-steps 250000000
 coax/bin/coax mutate coax/lib/nostr/nip29.coax --root-only
 coax/bin/coax mutate coax/lib/nostr/nip72.coax --root-only
 ```
@@ -1298,7 +1298,7 @@ release compiler in `~/.cache/coax-release`. The full mutation run
 ### Checks of chats and threads
 
 The checks are in
-[nostr/examples/checks/chats-threads.coax](../../nostr/examples/checks/chats-threads.coax),
+[protocols/nostr/examples/checks/chats-threads.coax](../../protocols/nostr/examples/checks/chats-threads.coax),
 which loads the example. They compare the code with values it did not
 produce:
 
@@ -1309,7 +1309,7 @@ produce:
 - NIP-C7's and NIP-7D's own examples, with an id, a relay and a key where
   the NIPs write placeholders.
 
-<!-- source: nostr/examples/checks/chats-threads.coax check -->
+<!-- source: protocols/nostr/examples/checks/chats-threads.coax check -->
 ```jai
 // The ids and tags from a Python script written from NIP-01, NIP-C7, NIP-7D
 // and NIP-22 (it shares no code with Coax): the ids are hashlib.sha256 of
@@ -1408,7 +1408,7 @@ NIP-7D's short example, and what NIP-22 refuses.
 ```shell
 coax/bin/coax test coax/lib/nostr/nipc7.coax
 coax/bin/coax test coax/lib/nostr/nip7d.coax
-coax/bin/coax test nostr/examples/checks/chats-threads.coax --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/chats-threads.coax --run-steps 250000000
 coax/bin/coax mutate coax/lib/nostr/nipc7.coax --root-only
 coax/bin/coax mutate coax/lib/nostr/nip7d.coax --root-only
 ```
@@ -1424,7 +1424,7 @@ run (`COAX_MUTATION_FULL=1`) was not run.
 
 ### The relay's groups
 
-Since chapter 103's wiring, `nostr/relay/relay.coax` started with
+Since chapter 103's wiring, `protocols/nostr/relay/relay.coax` started with
 `--groups` puts every `EVENT` to `g29_admit` after its signature, the rate
 limit and NIP-86's `n86_admit`:
 
@@ -1523,9 +1523,9 @@ and chapter 63's tag readers ([63. Git on Nostr](ch063-git-on-nostr.md)).
 
 ## Sources
 
-- [NIP-29](../../nostr/nips/official/29.md)
-- [NIP-72](../../nostr/nips/official/72.md)
-- [NIP-7D](../../nostr/nips/official/7D.md)
-- [NIP-C7](../../nostr/nips/official/C7.md)
-- [NIP-28](../../nostr/nips/official/28.md)
+- [NIP-29](../../protocols/nostr/nips/official/29.md)
+- [NIP-72](../../protocols/nostr/nips/official/72.md)
+- [NIP-7D](../../protocols/nostr/nips/official/7D.md)
+- [NIP-C7](../../protocols/nostr/nips/official/C7.md)
+- [NIP-28](../../protocols/nostr/nips/official/28.md)
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

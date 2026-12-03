@@ -417,7 +417,7 @@ messages and public key recovery.
 
 ## The example
 
-The example is [bitcoin/examples/ecdsa-sign.coax](../../bitcoin/examples/ecdsa-sign.coax).
+The example is [protocols/bitcoin/examples/ecdsa-sign.coax](../../protocols/bitcoin/examples/ecdsa-sign.coax).
 It recovers the key from a reused nonce on the toy curve, runs RFC 6979 one
 step at a time for the worked example, recovers a key on secp256k1 from a
 reused nonce and from a 12-bit nonce, signs all 2,020 pinned rows, and
@@ -433,13 +433,13 @@ example may print intermediate secrets.
 and exists only to show the attacks. A signer must never take `k` from
 anywhere but its nonce rule.
 
-<!-- source: bitcoin/examples/ecdsa-sign.coax example -->
+<!-- source: protocols/bitcoin/examples/ecdsa-sign.coax example -->
 ```jai
-#load "../../coax/lib/crypto/ecdsa_sign.coax";
-#load "../../coax/lib/crypto/ecdsa_verify.coax";
-#load "../../coax/lib/crypto/sha256.coax";
-#load "../../coax/lib/nostr/hex.coax";
-#load "../../coax/tests/bitcoin/ecdsa_sign_vectors.coax";
+#load "../../../coax/lib/crypto/ecdsa_sign.coax";
+#load "../../../coax/lib/crypto/ecdsa_verify.coax";
+#load "../../../coax/lib/crypto/sha256.coax";
+#load "../../../coax/lib/nostr/hex.coax";
+#load "../../../coax/tests/bitcoin/ecdsa_sign_vectors.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -627,7 +627,7 @@ computed at compile time and need more than the default compile-time
 budget:
 
 ```shell
-coax/bin/coax run bitcoin/examples/ecdsa-sign.coax --run-steps 250000000
+coax/bin/coax run protocols/bitcoin/examples/ecdsa-sign.coax --run-steps 250000000
 ```
 
 The output shows the toy key recovered, the generator's `K` and `V` after
@@ -688,14 +688,14 @@ The refusals:
   or a workspace of two: `ec_views` refuses before any work.
 
 The book's checks run this program in debug and release builds and compare
-the output with [bitcoin/fixtures/ecdsa-sign.out](../../bitcoin/fixtures/ecdsa-sign.out).
+the output with [protocols/bitcoin/fixtures/ecdsa-sign.out](../../protocols/bitcoin/fixtures/ecdsa-sign.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/ecdsa-sign.coax](../../bitcoin/examples/checks/ecdsa-sign.coax),
+[protocols/bitcoin/examples/checks/ecdsa-sign.coax](../../protocols/bitcoin/examples/checks/ecdsa-sign.coax),
 which loads the example:
 
 - on the toy curve, for every key and every nonce, a reused nonce gives
@@ -708,7 +708,7 @@ which loads the example:
   and `n - 1`, the hashes 0, `2^256 - 1` and `n`, which reduce mod `n`;
 - the four bad keys refuse and leave `out` unwritten.
 
-<!-- source: bitcoin/examples/checks/ecdsa-sign.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/ecdsa-sign.coax check -->
 ```jai
 // On the toy curve, for every key d and nonce k, two hashes signed with
 // the same k give the key back, and a known k gives it back from one
@@ -791,8 +791,8 @@ scalar_hex :: (s: ScScalar, text: string) -> bool {
 To run them:
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/ecdsa-sign.coax --run-steps 250000000
-coax/bin/coax mutate bitcoin/examples/checks/ecdsa-sign.coax --root-only --run-steps 250000000
+coax/bin/coax test protocols/bitcoin/examples/checks/ecdsa-sign.coax --run-steps 250000000
+coax/bin/coax mutate protocols/bitcoin/examples/checks/ecdsa-sign.coax --root-only --run-steps 250000000
 ```
 
 On 2026-11-02, `coax test` ran 185 checks, including the loaded files'
@@ -842,7 +842,7 @@ RFC 6979 written in Python with `hmac` gives `k`, and `r` must equal
 rows and the four bad keys again in Node.
 
 ```shell
-python3 nostr/coax-nostr/fuzz/build_oracle.py --fetch --reviewed   # once: libsecp256k1 v0.8.0
+python3 protocols/nostr/coax-nostr/fuzz/build_oracle.py --fetch --reviewed   # once: libsecp256k1 v0.8.0
 python3 coax/tests/bitcoin/ecdsa_sign.py
 ```
 
@@ -884,7 +884,7 @@ failed, as it must. Valgrind 3.26.0's default suppressions file doesn't
 parse, so the probe runs with `--default-suppressions=no`.
 
 The source-level secret audit of chapter 24
-(`nostr/coax-nostr/large-source-audit/`) doesn't run on this signer: on
+(`protocols/nostr/coax-nostr/large-source-audit/`) doesn't run on this signer: on
 2026-11-02 the audit tool itself no longer compiles with the current
 compiler (`secret_aggregate.coax`, error E0381), for chapter 24's signer
 too. The Memcheck probe is this chapter's secret-flow evidence. It checks
@@ -934,7 +934,7 @@ owner approves real keys, the same rule as chapter 24's.
   rows are libsecp256k1 signatures; the bitcoinjs project generated them.
 - [libsecp256k1](https://github.com/bitcoin-core/secp256k1), release
   `v0.8.0`, pinned in
-  [UPSTREAM.json](../../nostr/coax-nostr/fuzz/UPSTREAM.json); tests only.
+  [UPSTREAM.json](../../protocols/nostr/coax-nostr/fuzz/UPSTREAM.json); tests only.
 - Joachim Breitner and Nadia Heninger, "Biased Nonce Sense: Lattice
   Attacks against Weak ECDSA Signatures in Cryptocurrencies" (Financial
   Cryptography 2019), on the hidden number problem and keys recovered from

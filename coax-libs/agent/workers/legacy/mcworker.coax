@@ -66,7 +66,7 @@
 // is, and the run's next step takes the steer.
 //
 // Every line each way is written and read by coax-libs/agent/engine/mcworker-wire.coax, the one
-// codec the owners load too (Protocol C11, GitHub #13250; proto/coder/microcoder-worker-lines-v1.json).
+// codec the owners load too (Protocol C11, GitHub #13250; protocols/proto/coder/microcoder-worker-lines-v1.json).
 //
 // Each run's facts carry the earlier turns as "conversation". A command's long output is saved whole
 // in the folder beside the journal (worker-N.out/RUN-STEP-K.txt), which the run's views may read. Credentials as

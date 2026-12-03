@@ -10,7 +10,7 @@ Its batch concatenator is [chainbatch.coax](../../coax/lib/bitcoin/chainbatch.co
 
 ## Walk backward, then forward
 
-The [runnable example](../../bitcoin/examples/validated-reorg.coax) uses independently
+The [runnable example](../../protocols/bitcoin/examples/validated-reorg.coax) uses independently
 mined regtest blocks:
 
 ```text
@@ -130,14 +130,14 @@ coax/bin/coax test coax/lib/bitcoin/chainreorg.coax
 coax/bin/coax mutate coax/lib/bitcoin/chainreorg.coax --root-only --jobs 256 --shard 1/1
 python3 coax/tests/bitcoin/chainreorg.py --shared coax/bin/chainreorg-native.dylib --core-dir coax/bin/validation-core --cut-dir /tmp/reorg-cuts
 python3 coax/tests/bitcoin/chainreorg.py --shared coax/bin/chainreorg-native.dylib --cuts /tmp/reorg-cuts/105.json --shard 1/8
-coax/bin/coax run bitcoin/examples/validated-reorg.coax
+coax/bin/coax run protocols/bitcoin/examples/validated-reorg.coax
 ```
 
 Run all eight cut shards for each exported target, 102, 105 and 109. Each
 receipt names the exact case digest, frame digest, shard and cut count.
 
-The earlier [light example](../../bitcoin/examples/light-chain.coax) and
-[file adapter](../../bitcoin/examples/live/light-chain.coax) remain explicitly
+The earlier [light example](../../protocols/bitcoin/examples/light-chain.coax) and
+[file adapter](../../protocols/bitcoin/examples/live/light-chain.coax) remain explicitly
 proof-of-work-only. Their `L` table cannot become this chapter's `V` table.
 The validated path is qualified on native CPU; this chapter does not claim
 a mainnet sync, an unbounded archive, serving policy or money admission.

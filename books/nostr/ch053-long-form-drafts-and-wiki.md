@@ -610,19 +610,19 @@ didn't check out.
 
 ## The example
 
-The example is [nostr/examples/long-form.coax](../../nostr/examples/long-form.coax).
+The example is [protocols/nostr/examples/long-form.coax](../../protocols/nostr/examples/long-form.coax).
 It runs offline. It prints NIP-54's examples and the three hand-worked
 titles, signs a NIP-23 article with key 1 and reads it back, prints its `a`
 coordinate, signs two more versions and picks the current one, seals a
 draft to key 1, signs the wrap, opens it as key 1 and as key 3, and shows
 the refusals.
 
-<!-- source: nostr/examples/long-form.coax example -->
+<!-- source: protocols/nostr/examples/long-form.coax example -->
 ```jai
-#load "../../coax/lib/nostr/event_sign.coax";
-#load "../../coax/lib/nostr/nip23.coax";
-#load "../../coax/lib/nostr/nip37.coax";
-#load "../../coax/lib/nostr/nip54.coax";
+#load "../../../coax/lib/nostr/event_sign.coax";
+#load "../../../coax/lib/nostr/nip23.coax";
+#load "../../../coax/lib/nostr/nip37.coax";
+#load "../../../coax/lib/nostr/nip54.coax";
 #import "Basic";
 
 // Test keys, never real ones. Key 1 is the scalar 1 (public key x(G));
@@ -772,10 +772,10 @@ main :: () {
 Run it with:
 
 ```shell
-coax/bin/coax run nostr/examples/long-form.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/long-form.coax --run-steps 250000000
 ```
 
-Its output, the same as [the fixture](../../nostr/fixtures/long-form.out):
+Its output, the same as [the fixture](../../protocols/nostr/fixtures/long-form.out):
 
 ```text
 == 1. NIP-54 d values
@@ -920,7 +920,7 @@ files' own, in about 5, 5 and 24 seconds. Root-only mutation killed 250 of
 The example's checks compare the code with values computed outside Coax,
 with text copied from NIP-54 and with the hand work above.
 
-<!-- source: nostr/examples/checks/long-form.coax check -->
+<!-- source: protocols/nostr/examples/checks/long-form.coax check -->
 ```jai
 // NIP-54's normalization examples and wikilink targets, copied from
 // nostr/nips/official/54.md.
@@ -1022,8 +1022,8 @@ d_of :: (title: string, out: [] u8) -> string {
   3's conversation key fails NIP-44's MAC check on the payload.
 
 ```shell
-coax/bin/coax test nostr/examples/checks/long-form.coax --run-steps 250000000
-coax/bin/coax mutate nostr/examples/checks/long-form.coax --root-only --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/long-form.coax --run-steps 250000000
+coax/bin/coax mutate protocols/nostr/examples/checks/long-form.coax --root-only --run-steps 250000000
 ```
 
 On 2026-11-01, `coax test` ran 482 checks in about 68 seconds. Root-only mutation killed 9 of 9 mutants in the checks file.
@@ -1069,10 +1069,10 @@ the fixture.
 
 ## Sources
 
-- [NIP-23](../../nostr/nips/official/23.md), pinned, with its example event.
-- [NIP-37](../../nostr/nips/official/37.md).
-- [NIP-54](../../nostr/nips/official/54.md), with its normalization and wikilink
+- [NIP-23](../../protocols/nostr/nips/official/23.md), pinned, with its example event.
+- [NIP-37](../../protocols/nostr/nips/official/37.md).
+- [NIP-54](../../protocols/nostr/nips/official/54.md), with its normalization and wikilink
   examples.
-- [NIP-44](../../nostr/nips/official/44.md) for the conversation key.
-- [NIP-01](../../nostr/nips/official/01.md) for addressable events and replacement.
+- [NIP-44](../../protocols/nostr/nips/official/44.md) for the conversation key.
+- [NIP-01](../../protocols/nostr/nips/official/01.md) for addressable events and replacement.
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

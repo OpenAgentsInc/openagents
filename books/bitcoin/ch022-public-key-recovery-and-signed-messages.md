@@ -521,7 +521,7 @@ version bytes are the same.
 ## The example
 
 The example is
-[bitcoin/examples/signed-messages.coax](../../bitcoin/examples/signed-messages.coax).
+[protocols/bitcoin/examples/signed-messages.coax](../../protocols/bitcoin/examples/signed-messages.coax).
 It recovers every key on the toy curve, recovers chapter 20's worked
 example by hand with each ID, checks every 20th pinned row, shows the
 refusals and libsecp256k1's edge cases, and runs Bitcoin Core's
@@ -532,12 +532,12 @@ is copied from the pinned tiny-secp256k1 and Bitcoin Core files by
 which refuses a file whose SHA-256 differs from its pin. The keys are
 published test keys.
 
-<!-- source: bitcoin/examples/signed-messages.coax example -->
+<!-- source: protocols/bitcoin/examples/signed-messages.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/signmessage.coax";
-#load "../../coax/lib/nostr/hex.coax";
-#load "../../coax/tests/bitcoin/ecdsa_sign_vectors.coax";
-#load "../../coax/tests/bitcoin/ecdsa_recover_vectors.coax";
+#load "../../../coax/lib/bitcoin/signmessage.coax";
+#load "../../../coax/lib/nostr/hex.coax";
+#load "../../../coax/tests/bitcoin/ecdsa_sign_vectors.coax";
+#load "../../../coax/tests/bitcoin/ecdsa_recover_vectors.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -764,7 +764,7 @@ computed at compile time and need more than the default compile-time
 budget:
 
 ```shell
-coax/bin/coax run bitcoin/examples/signed-messages.coax --run-steps 250000000
+coax/bin/coax run protocols/bitcoin/examples/signed-messages.coax --run-steps 250000000
 ```
 
 The output:
@@ -837,14 +837,14 @@ header 35: bad header byte
 
 The book's checks run this program in debug and release builds and compare
 the output with
-[bitcoin/fixtures/signed-messages.out](../../bitcoin/fixtures/signed-messages.out).
+[protocols/bitcoin/fixtures/signed-messages.out](../../protocols/bitcoin/fixtures/signed-messages.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/signed-messages.coax](../../bitcoin/examples/checks/signed-messages.coax),
+[protocols/bitcoin/examples/checks/signed-messages.coax](../../protocols/bitcoin/examples/checks/signed-messages.coax),
 which loads the example:
 
 - on the toy curve, for every key and nonce, the right ID recovers the key
@@ -855,7 +855,7 @@ which loads the example:
 - Bitcoin Core's `message_sign` and `message_verify` cases and the
   functional test's WIF key, signature and addresses.
 
-<!-- source: bitcoin/examples/checks/signed-messages.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/signed-messages.coax check -->
 ```jai
 // On the toy curve, for every key d and nonce k, the signature and its ID
 // recover d·G, and every other ID recovers another point or none. Pairs
@@ -929,8 +929,8 @@ which loads the example:
 ```
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/signed-messages.coax --run-steps 250000000
-coax/bin/coax mutate bitcoin/examples/checks/signed-messages.coax --root-only --run-steps 250000000
+coax/bin/coax test protocols/bitcoin/examples/checks/signed-messages.coax --run-steps 250000000
+coax/bin/coax mutate protocols/bitcoin/examples/checks/signed-messages.coax --root-only --run-steps 250000000
 ```
 
 On 2026-11-02, `coax test` ran 228 checks, including the loaded files'
@@ -997,7 +997,7 @@ libsecp256k1 with its recovery module, which `build_oracle.py` now
 enables:
 
 ```shell
-python3 nostr/coax-nostr/fuzz/build_oracle.py --fetch --reviewed   # once: libsecp256k1 v0.8.0
+python3 protocols/nostr/coax-nostr/fuzz/build_oracle.py --fetch --reviewed   # once: libsecp256k1 v0.8.0
 python3 coax/tests/bitcoin/ecdsa_recover.py
 ```
 
@@ -1076,7 +1076,7 @@ probed.
   `src/modules/recovery/tests_impl.h`, pinned in
   [coax/tests/vectors/upstream/secp256k1/](../../coax/tests/vectors/upstream/secp256k1/recovery/tests_impl.h);
   the library itself, pinned in
-  [UPSTREAM.json](../../nostr/coax-nostr/fuzz/UPSTREAM.json), in tests only.
+  [UPSTREAM.json](../../protocols/nostr/coax-nostr/fuzz/UPSTREAM.json), in tests only.
 - tiny-secp256k1's `tests/fixtures/ecdsa.json` (MIT), pinned at revision
   `e1fd7a77` in
   [coax/tests/vectors/upstream/tiny-secp256k1/](../../coax/tests/vectors/upstream/tiny-secp256k1/ecdsa.json).

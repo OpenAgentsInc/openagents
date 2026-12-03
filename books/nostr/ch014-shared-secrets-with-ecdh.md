@@ -158,17 +158,17 @@ are described in [chapter 20](ch020-nip-44-encrypted-payloads.md#secret-storage-
 
 ## The example
 
-The example is [nostr/examples/ecdh.coax](../../nostr/examples/ecdh.coax). It works
+The example is [protocols/nostr/examples/ecdh.coax](../../protocols/nostr/examples/ecdh.coax). It works
 the `a = 3`, `b = 5` exchange, derives a shared x and a NIP-44 conversation
 key from two NIP-44 test keys, and shows the refusals. The two keys are
 `sec1` and `sec2` of the third `encrypt_decrypt` vector in the pinned
 `nip44.vectors.json`. They are published test values; never use them for
 real messages.
 
-<!-- source: nostr/examples/ecdh.coax example -->
+<!-- source: protocols/nostr/examples/ecdh.coax example -->
 ```jai
-#load "../../coax/lib/nostr/nip44-key.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/nostr/nip44-key.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -289,7 +289,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run nostr/examples/ecdh.coax
+coax/bin/coax run protocols/nostr/examples/ecdh.coax
 ```
 
 The first six lines are the worked example: both sides reach the x of
@@ -336,7 +336,7 @@ The refusals:
   previous bytes.
 
 The book's checks run this program in debug and release builds and compare
-the output with [nostr/fixtures/ecdh.out](../../nostr/fixtures/ecdh.out).
+the output with [protocols/nostr/fixtures/ecdh.out](../../protocols/nostr/fixtures/ecdh.out).
 
 ## How the code is checked
 
@@ -367,7 +367,7 @@ point refuses**: all 16.
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/ecdh.coax](../../nostr/examples/checks/ecdh.coax), which loads
+[protocols/nostr/examples/checks/ecdh.coax](../../protocols/nostr/examples/checks/ecdh.coax), which loads
 the example. They compare the code with published values:
 
 - six NIP-44 `get_conversation_key` rows, including `sec1 = n - 2` and
@@ -382,7 +382,7 @@ the example. They compare the code with published values:
 - a peer with odd y (`17G`), whose x-only key names `-17G`, against the
   ladder on the true `17G`.
 
-<!-- source: nostr/examples/checks/ecdh.coax check -->
+<!-- source: protocols/nostr/examples/checks/ecdh.coax check -->
 ```jai
 // Run ECDH from hex; return the status and the staged raw x.
 EcdhRun :: struct { code: u32; x: [32] u8; }
@@ -524,8 +524,8 @@ PAIRS :: [6] u8.[2, 3, 3, 5, 4, 7];
 To run them:
 
 ```shell
-coax/bin/coax test nostr/examples/checks/ecdh.coax
-coax/bin/coax mutate nostr/examples/checks/ecdh.coax --root-only
+coax/bin/coax test protocols/nostr/examples/checks/ecdh.coax
+coax/bin/coax mutate protocols/nostr/examples/checks/ecdh.coax --root-only
 ```
 
 On 2026-11-01, `coax test` ran 222 checks, including the loaded files' own
@@ -589,12 +589,12 @@ production secrets.
 
 ## Sources
 
-- [NIP-44](../../nostr/nips/official/44.md), `get_conversation_key`, and its pinned
+- [NIP-44](../../protocols/nostr/nips/official/44.md), `get_conversation_key`, and its pinned
   [nip44.vectors.json](../../coax/tests/vectors/upstream/nip44/nip44.vectors.json).
 - Wycheproof
   [ecdh_secp256k1_test.json](../../coax/tests/vectors/upstream/wycheproof/ecdh_secp256k1_test.json),
   pinned in [coax/tests/vectors/SOURCES.md](../../coax/tests/vectors/SOURCES.md).
 - [libsecp256k1](https://github.com/bitcoin-core/secp256k1), release
   `v0.8.0`, pinned in
-  [UPSTREAM.json](../../nostr/coax-nostr/fuzz/UPSTREAM.json).
+  [UPSTREAM.json](../../protocols/nostr/coax-nostr/fuzz/UPSTREAM.json).
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

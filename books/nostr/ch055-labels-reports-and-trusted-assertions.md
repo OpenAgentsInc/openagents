@@ -665,7 +665,7 @@ providers through their kind 0 profiles is not built either.
 ## The example
 
 The example is
-[nostr/examples/labels-reports.coax](../../nostr/examples/labels-reports.coax). It
+[protocols/nostr/examples/labels-reports.coax](../../protocols/nostr/examples/labels-reports.coax). It
 signs 11 events with published test keys: BIP-340 test vectors 0 to 3 as
 Alice, Bob, Carol and Mallory, and the secret keys 1 and 2 as Dave and
 Erin. Dave posts N, which labels itself as English. Bob, Carol and Mallory
@@ -675,11 +675,11 @@ groups the labels and checks the assertions, trusting Bob and Carol and
 Alice's provider list. The refusals use unsigned events, because no signer
 here would write them.
 
-<!-- source: nostr/examples/labels-reports.coax example -->
+<!-- source: protocols/nostr/examples/labels-reports.coax example -->
 ```jai
-#load "../../coax/lib/nostr/nip56.coax";
-#load "../../coax/lib/nostr/nip85.coax";
-#load "../../coax/lib/nostr/event_sign.coax";
+#load "../../../coax/lib/nostr/nip56.coax";
+#load "../../../coax/lib/nostr/nip85.coax";
+#load "../../../coax/lib/nostr/event_sign.coax";
 #import "Basic";
 
 LABEL :: [8] string.["ok", "event", "tag", "shape", "no matching L", "label on nothing", "no label", "limit"];
@@ -873,10 +873,10 @@ main :: () {
 Run it with:
 
 ```shell
-coax/bin/coax run nostr/examples/labels-reports.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/labels-reports.coax --run-steps 250000000
 ```
 
-It prints this transcript, which `nostr/fixtures/labels-reports.out` holds
+It prints this transcript, which `protocols/nostr/fixtures/labels-reports.out` holds
 and the book's checks compare in debug and release. It exits with status 0.
 
 ```text
@@ -947,7 +947,7 @@ each broken input and its exact diagnostic:
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/labels-reports.coax](../../nostr/examples/checks/labels-reports.coax),
+[protocols/nostr/examples/checks/labels-reports.coax](../../protocols/nostr/examples/checks/labels-reports.coax),
 which loads the example, so running the example doesn't run them. They
 compare the code with values that share no code with it:
 
@@ -965,7 +965,7 @@ compare the code with values that share no code with it:
 - NIP-32's six examples, NIP-56's four examples and NIP-85's two examples,
   with their placeholders filled, each read as the NIP describes.
 
-<!-- source: nostr/examples/checks/labels-reports.coax check -->
+<!-- source: protocols/nostr/examples/checks/labels-reports.coax check -->
 ```jai
 // The ids from a Python script written from NIP-01, NIP-32, NIP-56 and
 // NIP-85 (it shares no code with Coax): hashlib.sha256 of
@@ -1106,7 +1106,7 @@ read_all :: (ev: [] NostrEvent, buf: [][2048] u8) {
 ```
 
 ```shell
-coax/bin/coax test nostr/examples/checks/labels-reports.coax --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/labels-reports.coax --run-steps 250000000
 ```
 
 `coax test` runs 367 checks, including the loaded files' own checks; all
@@ -1153,7 +1153,7 @@ none surviving and none marked equivalent. The full mutation run
 
 ## Sources
 
-- [NIP-32](../../nostr/nips/official/32.md)
-- [NIP-56](../../nostr/nips/official/56.md)
-- [NIP-85](../../nostr/nips/official/85.md)
+- [NIP-32](../../protocols/nostr/nips/official/32.md)
+- [NIP-56](../../protocols/nostr/nips/official/56.md)
+- [NIP-85](../../protocols/nostr/nips/official/85.md)
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

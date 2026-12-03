@@ -75,15 +75,15 @@ NIP's text that names the kind.
 
 | Kind | README name | NIP | Source line in the NIP |
 | --- | --- | --- | --- |
-| 7374 | Reserved Cashu Wallet Tokens | [60](../../nostr/nips/official/60.md) | line 183: `"kind": 7374,` (the quote event, "Redeeming a quote (optional)") |
-| 7375 | Cashu Wallet Tokens | [60](../../nostr/nips/official/60.md) | line 21: "A user has `kind:7375` events that represent the unspent proofs of the wallet." |
-| 7376 | Cashu Wallet History | [60](../../nostr/nips/official/60.md) | line 22: "A user has `kind:7376` events that represent the spending history of the wallet" |
-| 9321 | Nutzap | [61](../../nostr/nips/official/61.md) | line 17: "She publishes a `kind:9321` event to the relays Bob indicated with the proofs she minted." |
-| 10019 | Nutzap Mint Recommendation | [61](../../nostr/nips/official/61.md) | line 15: "Alice fetches event `kind:10019` from Bob to see the mints Bob trusts." |
-| 17375 | Cashu Wallet Event | [60](../../nostr/nips/official/60.md) | line 20: "A user has a `kind:17375` event that represents a wallet." |
-| 38000 | Mint Recommendation | [87](../../nostr/nips/official/87.md) | line 9: "This NIP describes `kind:38173`, `kind:38172` and `kind:38000`" |
-| 38172 | Cashu Mint Announcement | [87](../../nostr/nips/official/87.md) | line 61: "Cashu mints SHOULD publish `kind:38172` events" |
-| 38173 | Fedimint Announcement | [87](../../nostr/nips/official/87.md) | line 83: "Fedimints SHOULD publish `kind:38173` events" |
+| 7374 | Reserved Cashu Wallet Tokens | [60](../../protocols/nostr/nips/official/60.md) | line 183: `"kind": 7374,` (the quote event, "Redeeming a quote (optional)") |
+| 7375 | Cashu Wallet Tokens | [60](../../protocols/nostr/nips/official/60.md) | line 21: "A user has `kind:7375` events that represent the unspent proofs of the wallet." |
+| 7376 | Cashu Wallet History | [60](../../protocols/nostr/nips/official/60.md) | line 22: "A user has `kind:7376` events that represent the spending history of the wallet" |
+| 9321 | Nutzap | [61](../../protocols/nostr/nips/official/61.md) | line 17: "She publishes a `kind:9321` event to the relays Bob indicated with the proofs she minted." |
+| 10019 | Nutzap Mint Recommendation | [61](../../protocols/nostr/nips/official/61.md) | line 15: "Alice fetches event `kind:10019` from Bob to see the mints Bob trusts." |
+| 17375 | Cashu Wallet Event | [60](../../protocols/nostr/nips/official/60.md) | line 20: "A user has a `kind:17375` event that represents a wallet." |
+| 38000 | Mint Recommendation | [87](../../protocols/nostr/nips/official/87.md) | line 9: "This NIP describes `kind:38173`, `kind:38172` and `kind:38000`" |
+| 38172 | Cashu Mint Announcement | [87](../../protocols/nostr/nips/official/87.md) | line 61: "Cashu mints SHOULD publish `kind:38172` events" |
+| 38173 | Fedimint Announcement | [87](../../protocols/nostr/nips/official/87.md) | line 83: "Fedimints SHOULD publish `kind:38173` events" |
 
 What each kind carries:
 
@@ -228,16 +228,16 @@ order 7374, 7375, 7376, 9321, 10019, 17375, 38000, 38172, 38173, so row 0 is
 ## The example
 
 The example is
-[nostr/examples/ecash-excluded.coax](../../nostr/examples/ecash-excluded.coax). It
+[protocols/nostr/examples/ecash-excluded.coax](../../protocols/nostr/examples/ecash-excluded.coax). It
 prints the table, classifies E1 to E4 and a reaction to a Fedimint
 announcement, checks five payment options, then tries to build three
 excluded kinds and accept two ecash values. Events are built from their
 tags with `n32_event`; a client reads them from relays and verifies them
 first (chapter 21).
 
-<!-- source: nostr/examples/ecash-excluded.coax example -->
+<!-- source: protocols/nostr/examples/ecash-excluded.coax example -->
 ```jai
-#load "../../coax/lib/nostr/ecash.coax";
+#load "../../../coax/lib/nostr/ecash.coax";
 #import "Basic";
 
 STATUS :: [4] string.["not ecash", "excluded: not built", "refers to an excluded kind", "tags don't read"];
@@ -303,11 +303,11 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run nostr/examples/ecash-excluded.coax
+coax/bin/coax run protocols/nostr/examples/ecash-excluded.coax
 ```
 
 The output, checked byte for byte in debug and release, is
-[nostr/fixtures/ecash-excluded.out](../../nostr/fixtures/ecash-excluded.out):
+[protocols/nostr/fixtures/ecash-excluded.out](../../protocols/nostr/fixtures/ecash-excluded.out):
 
 ```text
 excluded kinds
@@ -376,7 +376,7 @@ The checks below confirm both, next to `ec_option`.
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/ecash-excluded.coax](../../nostr/examples/checks/ecash-excluded.coax),
+[protocols/nostr/examples/checks/ecash-excluded.coax](../../protocols/nostr/examples/checks/ecash-excluded.coax),
 which loads the example, `nip15.coax` and `nipa3.coax`. They compare the
 code with values it did not produce:
 
@@ -392,7 +392,7 @@ The first of these, the README rows, sits above the listing below: its
 strings are Markdown table rows, quoted exactly as the pinned file has
 them, with each cell trimmed and compared with the table.
 
-<!-- source: nostr/examples/checks/ecash-excluded.coax check -->
+<!-- source: protocols/nostr/examples/checks/ecash-excluded.coax check -->
 ```jai
 // The four events the chapter classifies by hand.
 #test "the hand classification of E1 to E4" {
@@ -439,12 +439,12 @@ in the book's tooling, which runs on every structure check
 reads the table from `ecash.coax` and:
 
 1. compares it with the rows of the pinned
-   [README](../../nostr/nips/official/README.md) whose NIP column is 60, 61 or 87,
+   [README](../../protocols/nostr/nips/official/README.md) whose NIP column is 60, 61 or 87,
    in order, with the same names;
 2. reads every `kind:N` and `"kind": N` in the pinned NIP-60, NIP-61 and
    NIP-87 texts, and fails on a kind that is in neither the table nor the
    two other-NIP kinds (0 and 5), or on a table kind its NIP never names;
-3. scans every `.coax` file under `coax/lib/nostr/` and `nostr/examples/`
+3. scans every `.coax` file under `coax/lib/nostr/` and `protocols/nostr/examples/`
    for an excluded kind as a whole number or for `cashu`, `ecash`,
    `fedimint` or `nutzap` in any case, and fails on any file not in its
    list of allowed files.
@@ -471,7 +471,7 @@ case, with a letter changed at the start and the end.
 
 ```shell
 coax/bin/coax test coax/lib/nostr/ecash.coax
-coax/bin/coax test nostr/examples/checks/ecash-excluded.coax
+coax/bin/coax test protocols/nostr/examples/checks/ecash-excluded.coax
 coax/bin/coax mutate coax/lib/nostr/ecash.coax --root-only
 python3 psionic/tests/book.py --book nostr
 ```
@@ -522,10 +522,10 @@ By rule, nothing of NIP-60, NIP-61 or NIP-87 beyond recognition:
 
 ## Sources
 
-- [NIP-60](../../nostr/nips/official/60.md), Cashu wallets.
-- [NIP-61](../../nostr/nips/official/61.md), nutzaps.
-- [NIP-87](../../nostr/nips/official/87.md), Cashu and Fedimint discoverability.
-- The pinned official [README](../../nostr/nips/official/README.md), its kind
+- [NIP-60](../../protocols/nostr/nips/official/60.md), Cashu wallets.
+- [NIP-61](../../protocols/nostr/nips/official/61.md), nutzaps.
+- [NIP-87](../../protocols/nostr/nips/official/87.md), Cashu and Fedimint discoverability.
+- The pinned official [README](../../protocols/nostr/nips/official/README.md), its kind
   table.
 - [AGENTS.md](../../AGENTS.md), "Bitcoin-only money".
 - [NUT-00](https://github.com/cashubtc/nuts/blob/main/00.md), the Cashu

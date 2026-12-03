@@ -731,15 +731,15 @@ in v1 and 1 + 9 + 20 = 30 in v2.
 
 ## The example
 
-The example is [bitcoin/examples/handshake.coax](../../bitcoin/examples/handshake.coax).
+The example is [protocols/bitcoin/examples/handshake.coax](../../protocols/bitcoin/examples/handshake.coax).
 Two nodes, A (outbound) and B (inbound), handshake over four pairings of
 transports, with every byte passed through memory. Then single messages
 test the version checks, the messages around `verack` and the timeouts.
 
-<!-- source: bitcoin/examples/handshake.coax example -->
+<!-- source: protocols/bitcoin/examples/handshake.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/handshake.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/bitcoin/handshake.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 show :: (b: [] u8) {
@@ -980,7 +980,7 @@ v2: both sides speak BIP-324
 ```
 
 The full output is in
-[bitcoin/fixtures/handshake.out](../../bitcoin/fixtures/handshake.out). What it shows:
+[protocols/bitcoin/fixtures/handshake.out](../../protocols/bitcoin/fixtures/handshake.out). What it shows:
 
 - In v1, B answers A's `version` with four messages, and A answers B's
   with four of its own. Each side's connection is up when it reads the
@@ -1017,7 +1017,7 @@ compare the output with the fixture.
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/handshake.coax](../../bitcoin/examples/checks/handshake.coax),
+[protocols/bitcoin/examples/checks/handshake.coax](../../protocols/bitcoin/examples/checks/handshake.coax),
 which loads the example:
 
 - the v1 handshake and the v1 fallback at a v2 responder finish with both
@@ -1029,7 +1029,7 @@ which loads the example:
 - `wtxidrelay`, `sendaddrv2` and `feature` are accepted before `verack`
   and disconnect after it
 
-<!-- source: bitcoin/examples/checks/handshake.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/handshake.coax check -->
 ```jai
 // The example's pump without its printing: every event of me's bytes.
 quiet :: (me: [] Side, them: [] Side) -> bool {
@@ -1101,7 +1101,7 @@ quiet :: (me: [] Side, them: [] Side) -> bool {
 ```
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/handshake.coax
+coax/bin/coax test protocols/bitcoin/examples/checks/handshake.coax
 ```
 
 `coax test` runs 270 checks, including the loaded files' own checks, in

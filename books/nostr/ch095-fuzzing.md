@@ -27,15 +27,15 @@ counts as a finding, and turns each finding into a short regression input.
 
 | File | What it holds |
 | --- | --- |
-| [nostr/examples/fuzzing.coax](../../nostr/examples/fuzzing.coax) | The generator, the mutator, one target per reader, the toy reader with two planted bugs, the guided fuzzer and the shrinker |
-| [nostr/examples/checks/fuzzing.coax](../../nostr/examples/checks/fuzzing.coax) | Checks against Python integers and hand-derived values |
+| [protocols/nostr/examples/fuzzing.coax](../../protocols/nostr/examples/fuzzing.coax) | The generator, the mutator, one target per reader, the toy reader with two planted bugs, the guided fuzzer and the shrinker |
+| [protocols/nostr/examples/checks/fuzzing.coax](../../protocols/nostr/examples/checks/fuzzing.coax) | Checks against Python integers and hand-derived values |
 | [coax/lib/nostr/json.coax](../../coax/lib/nostr/json.coax) | The JSON reader (chapter 17) |
-| [nostr/relay/filter_read.coax](../../nostr/relay/filter_read.coax) | The filter reader (chapter 23) |
+| [protocols/nostr/relay/filter_read.coax](../../protocols/nostr/relay/filter_read.coax) | The filter reader (chapter 23) |
 | [coax/lib/nostr/event.coax](../../coax/lib/nostr/event.coax) | The event reader (chapter 21) |
 | [coax/lib/net/ws.coax](../../coax/lib/net/ws.coax) | The frame reader (chapter 26) |
 | [coax/lib/nostr/nip19-core.coax](../../coax/lib/nostr/nip19-core.coax) | NIP-19 TLV encoding and decoding (chapter 16) |
 | [coax/lib/nostr/nip44.coax](../../coax/lib/nostr/nip44.coax) | NIP-44 decryption (chapter 20) |
-| [nostr/coax-nostr/fuzz/](../../nostr/coax-nostr/fuzz/README.md) | The secp256k1 differential harness, whose records this chapter cites |
+| [protocols/nostr/coax-nostr/fuzz/](../../protocols/nostr/coax-nostr/fuzz/README.md) | The secp256k1 differential harness, whose records this chapter cites |
 
 The fuzzer is in the example, not in the library. No library code changed
 for this chapter.
@@ -48,7 +48,7 @@ never find it again. This fuzzer draws every choice from xorshift64
 step applies three shift-and-xor operations; `<<` discards the high bits,
 as Coax defines it:
 
-<!-- source: nostr/examples/fuzzing.coax prng -->
+<!-- source: protocols/nostr/examples/fuzzing.coax prng -->
 ```jai
 // xorshift64 (Marsaglia 2003, shifts 13, 7, 17). The state is never 0.
 // The same seed gives the same inputs on every machine and in every build.
@@ -97,7 +97,7 @@ backslashes, brackets, braces, commas, colons, `0`, `-`, `e`, `u`, and the
 bytes `0x00`, `0x7f`, `0x80` and `0xff`. `mutate` copies a seed and applies
 one to four edits; bits 62 and 63 of the first output say how many.
 
-<!-- source: nostr/examples/fuzzing.coax mutate -->
+<!-- source: protocols/nostr/examples/fuzzing.coax mutate -->
 ```jai
 // Bytes that JSON, frames and TLVs give meaning to.
 DICT :: [16] u8.[0x00, 0xff, '"', '\\', '[', ']', '{', '}', ',', ':', '0', '-', 'e', 'u', 0x7f, 0x80];
@@ -170,7 +170,7 @@ JSON invariant bounds the token count for that reason.
 
 The JSON target:
 
-<!-- source: nostr/examples/fuzzing.coax json -->
+<!-- source: protocols/nostr/examples/fuzzing.coax json -->
 ```jai
 // JSON (chapter 17): every token's bytes lie inside the input, the reader
 // stops within n + 1 tokens, and an accepted text stays accepted with a
@@ -208,7 +208,7 @@ The filter target reads, writes, reads again and writes again. The second
 write must equal the first. The first write need not equal the input:
 `nf_write` writes one spelling, and the input may use another.
 
-<!-- source: nostr/examples/fuzzing.coax filter -->
+<!-- source: protocols/nostr/examples/fuzzing.coax filter -->
 ```jai
 // Filters (chapter 23): what filter_read accepts, nf_write writes, and the
 // written text reads back and writes again to the same bytes.
@@ -240,7 +240,7 @@ fuzz_filter :: (seed_text: string, seed: u64, inputs: int) -> Run {
 
 The event, frame, NIP-19 and NIP-44 targets follow the same shape:
 
-<!-- source: nostr/examples/fuzzing.coax event -->
+<!-- source: protocols/nostr/examples/fuzzing.coax event -->
 ```jai
 // Events (chapter 21): an event ne_parse accepts serializes to valid JSON,
 // and nostr_event_read accepts only when the hash of that serialization is
@@ -265,7 +265,7 @@ fuzz_event :: (seed_text: string, seed: u64, inputs: int) -> Run {
 }
 ```
 
-<!-- source: nostr/examples/fuzzing.coax frames -->
+<!-- source: protocols/nostr/examples/fuzzing.coax frames -->
 ```jai
 // WebSocket frames (chapter 26): a frame ws_frame_read accepts never ends
 // past the bytes it was given, and its header is inside the frame. An input
@@ -290,7 +290,7 @@ fuzz_frames :: (seed_hex: [] u8, seed: u64, inputs: int) -> Run {
 }
 ```
 
-<!-- source: nostr/examples/fuzzing.coax nip19 -->
+<!-- source: protocols/nostr/examples/fuzzing.coax nip19 -->
 ```jai
 // NIP-19 TLVs (chapter 16): TLV bytes that nprofile encoding accepts decode
 // back to the same bytes.
@@ -309,7 +309,7 @@ fuzz_nip19 :: (seed_bytes: [] u8, seed: u64, inputs: int) -> Run {
 }
 ```
 
-<!-- source: nostr/examples/fuzzing.coax nip44 -->
+<!-- source: protocols/nostr/examples/fuzzing.coax nip44 -->
 ```jai
 // NIP-44 payloads (chapter 20): a changed payload either is refused or
 // decrypts to the original plaintext. The MAC allows nothing else.
@@ -368,7 +368,7 @@ loop gives up after `n + 1` records, which no valid input needs, and reports
 a hang. Each branch marks one of ten slots in `hits`; those are the
 coverage counters a compiler would insert.
 
-<!-- source: nostr/examples/fuzzing.coax planted -->
+<!-- source: protocols/nostr/examples/fuzzing.coax planted -->
 ```jai
 // A toy TLV reader with two planted bugs. Each byte is read through peek,
 // which records an out-of-bounds index the way AddressSanitizer reports
@@ -431,7 +431,7 @@ finding, joins the corpus. The first input of each kind of finding is kept.
 With `keep` false the corpus never grows, which is blind fuzzing with the
 same generator.
 
-<!-- source: nostr/examples/fuzzing.coax guided -->
+<!-- source: protocols/nostr/examples/fuzzing.coax guided -->
 ```jai
 // Coverage-guided fuzzing of the TLV reader. The corpus starts with one
 // seed; an input that reaches a branch no earlier input reached joins it.
@@ -485,7 +485,7 @@ repeats until a full pass changes nothing. The result is 1-minimal: no
 single deletion or zeroing keeps the finding. libFuzzer's
 `-minimize_crash=1` and AFL's `afl-tmin` do the same job with more edits.
 
-<!-- source: nostr/examples/fuzzing.coax shrink -->
+<!-- source: protocols/nostr/examples/fuzzing.coax shrink -->
 ```jai
 // Shrink an input while it still gives the same finding: try deleting
 // each byte, then setting each byte to 0, until neither helps. The result
@@ -548,12 +548,12 @@ second. With `fixed` true, the same guided run reaches 9 of the 10 slots
 
 ## The example
 
-The example is [nostr/examples/fuzzing.coax](../../nostr/examples/fuzzing.coax). It
+The example is [protocols/nostr/examples/fuzzing.coax](../../protocols/nostr/examples/fuzzing.coax). It
 prints the generator's first outputs and the worked mutation, runs every
 target for a fixed budget with its seed, then fuzzes the toy reader, shrinks
 both findings and runs the fixed reader.
 
-<!-- source: nostr/examples/fuzzing.coax main -->
+<!-- source: protocols/nostr/examples/fuzzing.coax main -->
 ```jai
 main :: () {
   // The generator's first outputs from seed 1, and one mutation of "[1]".
@@ -651,7 +651,7 @@ Read the output this way:
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/fuzzing.coax](../../nostr/examples/checks/fuzzing.coax). They
+[protocols/nostr/examples/checks/fuzzing.coax](../../protocols/nostr/examples/checks/fuzzing.coax). They
 compare the fuzzer's parts with independent values:
 
 - four xorshift64 outputs from seed 1, and the 1000th output from seed
@@ -664,7 +664,7 @@ compare the fuzzer's parts with independent values:
   hand-derived length (4 and 2 bytes), and the result is 1-minimal;
 - for seeds 1 to 5, the fixed reader gives no finding in 20,000 inputs.
 
-<!-- source: nostr/examples/checks/fuzzing.coax check -->
+<!-- source: protocols/nostr/examples/checks/fuzzing.coax check -->
 ```jai
 // xorshift64 outputs computed with Python's integers, masking each left
 // shift to 64 bits: the first four from seed 1, and the 1000th from the
@@ -756,9 +756,9 @@ TSEED :: [8] u8.[0, 1, 'a', 1, 3, 'w', 's', 's'];
 }
 ```
 
-`coax test nostr/examples/checks/fuzzing.coax` passed all 315 checks on
+`coax test protocols/nostr/examples/checks/fuzzing.coax` passed all 315 checks on
 2026-11-01 (the file loads the libraries' own checks too).
-`coax mutate nostr/examples/checks/fuzzing.coax --root-only` killed 11 of
+`coax mutate protocols/nostr/examples/checks/fuzzing.coax --root-only` killed 11 of
 11 mutants.
 
 ### AddressSanitizer and UndefinedBehaviorSanitizer
@@ -768,7 +768,7 @@ under AddressSanitizer and UndefinedBehaviorSanitizer on 2026-11-01
 (x86_64, GCC 15.2, `coax0 0.46.0`):
 
 ```shell
-coax/bin/coax c nostr/examples/fuzzing.coax > /tmp/fuzz.c
+coax/bin/coax c protocols/nostr/examples/fuzzing.coax > /tmp/fuzz.c
 gcc -std=c11 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
   -fno-sanitize-recover=all /tmp/fuzz.c -o /tmp/fuzz-asan -lm
 /tmp/fuzz-asan
@@ -789,13 +789,13 @@ These records exist in the repository. None was rerun for this chapter.
   UTC, seed 202610290340, 1,743,107 generated cases (102,536 of them Nostr
   events), 0 failures. It covers verification correctness, not signing or
   constant time.
-- [oracle-smoke-2026-10-28.json](../../nostr/coax-nostr/fuzz/evidence/oracle-smoke-2026-10-28.json):
+- [oracle-smoke-2026-10-28.json](../../protocols/nostr/coax-nostr/fuzz/evidence/oracle-smoke-2026-10-28.json):
   the secp256k1 differential harness, seed 20261028, 411 generated cases,
   438 comparisons, 0 failures. It checks the oracles and the comparison
   plumbing, not Coax code.
-- [seeded-carry-2026-10-28.json](../../nostr/coax-nostr/fuzz/evidence/seeded-carry-2026-10-28.json)
+- [seeded-carry-2026-10-28.json](../../protocols/nostr/coax-nostr/fuzz/evidence/seeded-carry-2026-10-28.json)
   and
-  [seeded-default-hash-2026-10-28.json](../../nostr/coax-nostr/fuzz/evidence/seeded-default-hash-2026-10-28.json):
+  [seeded-default-hash-2026-10-28.json](../../protocols/nostr/coax-nostr/fuzz/evidence/seeded-default-hash-2026-10-28.json):
   the same harness with a planted lost carry and a planted wrong ECDH hash.
   Each run records exactly one mismatch, so the harness catches the bugs
   planted in it. Chapter 94 explains the comparison itself.
@@ -845,7 +845,7 @@ library parser needs a clang build of the emitted C with
 - [libFuzzer](https://llvm.org/docs/LibFuzzer.html) and
   [AFL++](https://aflplus.plus/docs/), for corpus, coverage and
   minimization.
-- [NIP-19](../../nostr/nips/official/19.md) for the `nprofile` seed and
-  [NIP-44](../../nostr/nips/official/44.md) for the payload seed; the vectors are
+- [NIP-19](../../protocols/nostr/nips/official/19.md) for the `nprofile` seed and
+  [NIP-44](../../protocols/nostr/nips/official/44.md) for the payload seed; the vectors are
   pinned in [coax/tests/vectors/SOURCES.md](../../coax/tests/vectors/SOURCES.md).
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

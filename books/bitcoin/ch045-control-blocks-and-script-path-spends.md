@@ -154,19 +154,19 @@ as false.
 ## The example
 
 The example is
-[bitcoin/examples/script-path-spend.coax](../../bitcoin/examples/script-path-spend.coax).
+[protocols/bitcoin/examples/script-path-spend.coax](../../protocols/bitcoin/examples/script-path-spend.coax).
 It spends every leaf of BIP-341's script trees, builds a tree of three
 leaves with keys it holds, spends it by each leaf with a hash type and
 an annex, tries what a verifier refuses, and spends the same output by
 its key path. Every spend completes one unsigned transaction: one input
 of 100,000 satoshis from the output under test, one output of 90,000.
 
-<!-- source: bitcoin/examples/script-path-spend.coax example -->
+<!-- source: protocols/bitcoin/examples/script-path-spend.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/script.coax";
-#load "../../coax/lib/bitcoin/malleability.coax";
-#load "../../coax/lib/crypto/bip32.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/bitcoin/script.coax";
+#load "../../../coax/lib/bitcoin/malleability.coax";
+#load "../../../coax/lib/crypto/bip32.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 // The unsigned transaction every spend here completes: version 2, one
@@ -380,7 +380,7 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run bitcoin/examples/script-path-spend.coax --run-steps 250000000
+coax/bin/coax run protocols/bitcoin/examples/script-path-spend.coax --run-steps 250000000
 ```
 
 It prints:
@@ -462,17 +462,17 @@ What the output shows:
 
 The book's checks run this program in debug and release builds and
 compare the output with
-[bitcoin/fixtures/script-path-spend.out](../../bitcoin/fixtures/script-path-spend.out).
+[protocols/bitcoin/fixtures/script-path-spend.out](../../protocols/bitcoin/fixtures/script-path-spend.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/script-path-spend.coax](../../bitcoin/examples/checks/script-path-spend.coax),
+[protocols/bitcoin/examples/checks/script-path-spend.coax](../../protocols/bitcoin/examples/checks/script-path-spend.coax),
 which loads the example.
 
-<!-- source: bitcoin/examples/checks/script-path-spend.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/script-path-spend.coax check -->
 ```jai
 // Each of BIP-341's leaves, with the control block this code builds,
 // passes the commitment check: a keyed leaf stops at its empty signature
@@ -520,7 +520,7 @@ which loads the example.
 To run them:
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/script-path-spend.coax --run-steps 250000000 --only "script path:"
+coax/bin/coax test protocols/bitcoin/examples/checks/script-path-spend.coax --run-steps 250000000 --only "script path:"
 ```
 
 On 2026-11-03 both checks pass.
@@ -558,7 +558,7 @@ with chapter 44's Taproot rules, verifies each spend. It compares the
 result with the fixture line by line.
 
 ```shell
-python3 coax/tests/bitcoin/script_path_examples.py bitcoin/fixtures/script-path-spend.out
+python3 coax/tests/bitcoin/script_path_examples.py protocols/bitcoin/fixtures/script-path-spend.out
 ```
 
 On 2026-11-03 all 42 lines agree, the 167-byte witness included, so the

@@ -292,11 +292,11 @@ Two signed transactions from the BIP then run through chapter 36's
 ## The example
 
 The example is
-[bitcoin/examples/segwit-sighash.coax](../../bitcoin/examples/segwit-sighash.coax).
+[protocols/bitcoin/examples/segwit-sighash.coax](../../protocols/bitcoin/examples/segwit-sighash.coax).
 
-<!-- source: bitcoin/examples/segwit-sighash.coax example -->
+<!-- source: protocols/bitcoin/examples/segwit-sighash.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/script.coax";
+#load "../../../coax/lib/bitcoin/script.coax";
 #import "Basic";
 
 // A transaction read into fixed room, with witnesses.
@@ -472,7 +472,7 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run bitcoin/examples/segwit-sighash.coax --run-steps 250000000
+coax/bin/coax run protocols/bitcoin/examples/segwit-sighash.coax --run-steps 250000000
 ```
 
 It prints:
@@ -586,17 +586,17 @@ What the output shows:
 
 The book's checks run this program in debug and release builds and
 compare the output with
-[bitcoin/fixtures/segwit-sighash.out](../../bitcoin/fixtures/segwit-sighash.out).
+[protocols/bitcoin/fixtures/segwit-sighash.out](../../protocols/bitcoin/fixtures/segwit-sighash.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/segwit-sighash.coax](../../bitcoin/examples/checks/segwit-sighash.coax),
+[protocols/bitcoin/examples/checks/segwit-sighash.coax](../../protocols/bitcoin/examples/checks/segwit-sighash.coax),
 which loads the example.
 
-<!-- source: bitcoin/examples/checks/segwit-sighash.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/segwit-sighash.coax check -->
 ```jai
 // Every published BIP-143 signature hash, from the three hashes computed
 // once, and the same hash computed alone.
@@ -687,7 +687,7 @@ which loads the example.
 To run them:
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/segwit-sighash.coax --run-steps 250000000
+coax/bin/coax test protocols/bitcoin/examples/checks/segwit-sighash.coax --run-steps 250000000
 ```
 
 `coax test` runs 180 checks, including the loaded files' own checks, in about
@@ -720,7 +720,7 @@ example copies from BIP-143, and every non-zero intermediate hash it
 prints, appears in the pinned BIP text.
 
 ```shell
-python3 coax/tests/bitcoin/sighash_examples.py v0 bitcoin/fixtures/segwit-sighash.out
+python3 coax/tests/bitcoin/sighash_examples.py v0 protocols/bitcoin/fixtures/segwit-sighash.out
 ```
 
 On 2026-11-03 it reports 104 values that agree with the reference.

@@ -151,11 +151,11 @@ genesis coinbase to the spendable UTXO set.
 
 ## Run the example
 
-The [example](../../bitcoin/examples/script-flags.coax) prints the worked boundaries
+The [example](../../protocols/bitcoin/examples/script-flags.coax) prints the worked boundaries
 and the historical exemptions:
 
 ```shell
-coax/bin/coax run bitcoin/examples/script-flags.coax
+coax/bin/coax run protocols/bitcoin/examples/script-flags.coax
 ```
 
 ```text
@@ -186,11 +186,11 @@ BIP30 (1 checks, 0 skips):
 
 ### Deliberately break the context
 
-The [refused example](../../bitcoin/examples/script-flags-refused.coax) supplies a
+The [refused example](../../protocols/bitcoin/examples/script-flags-refused.coax) supplies a
 31-byte block hash:
 
 ```shell
-coax/bin/coax run bitcoin/examples/script-flags-refused.coax
+coax/bin/coax run protocols/bitcoin/examples/script-flags-refused.coax
 ```
 
 ```text

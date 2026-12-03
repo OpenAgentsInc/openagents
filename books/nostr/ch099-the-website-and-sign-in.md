@@ -46,7 +46,7 @@ and `openagents login` joins a computer's key to an account.
 | [agent-policy.coax](../../coax-libs/cloud/agent-policy.coax) | `ag_link` | Whether a logged-in person may link a new key (`#authority`) |
 | 0098_cli_callers.sql, 0147_auth_agents.sql | `auth.device_start`, `auth.device_poll`, `auth.device_look`; `auth.device_link` | The device request's table and its rules |
 | `private.coax` | `pv_device_due`, `pv_device_approve` | The `/login/device` page: the computer's name, and APPROVE |
-| [nip01-verify.coax](../../nostr/nip/nip01-verify.coax) | `nv_run` | The `/nip/01` page's verifier: the shared event reader and BIP-340 on the page's captured event and its edited copies |
+| [nip01-verify.coax](../../protocols/nostr/nip/nip01-verify.coax) | `nv_run` | The `/nip/01` page's verifier: the shared event reader and BIP-340 on the page's captured event and its edited copies |
 
 The design is [docs/auth](../../docs/auth/README.md):
 [identity-and-methods.md](../../docs/auth/identity-and-methods.md) for the
@@ -354,7 +354,7 @@ server's clock fails at step 3 and records nothing.
 
 ## The example
 
-The example is [nostr/examples/web-sign-in.coax](../../nostr/examples/web-sign-in.coax).
+The example is [protocols/nostr/examples/web-sign-in.coax](../../protocols/nostr/examples/web-sign-in.coax).
 It loads the signer, the API's NIP-98 check, the API's two policy files and
 the CLI's rules, and calls them as `auth.c`, `agents.c` and the CLI do. What
 the API keeps in Postgres (challenges, used event IDs, keys, sessions and
@@ -365,18 +365,18 @@ random. The rate limits, agents and app tokens are not modelled.
 
 The client. `sign` makes a header the way the CLI's `acct_call` does:
 
-<!-- source: nostr/examples/web-sign-in.coax client -->
+<!-- source: protocols/nostr/examples/web-sign-in.coax client -->
 ```jai
-#load "../../coax/lib/nostr/nip06.coax";
-#load "../../coax/lib/nostr/nip98_sign.coax";
-#load "../../coax-libs/cloud/nip98.coax";
-#load "../../coax-libs/cloud/auth-policy.coax";
-#load "../../coax-libs/cloud/agent-policy.coax";
-#load "../../coax/lib/nostr/account_rules.coax";
+#load "../../../coax/lib/nostr/nip06.coax";
+#load "../../../coax/lib/nostr/nip98_sign.coax";
+#load "../../../coax-libs/cloud/nip98.coax";
+#load "../../../coax-libs/cloud/auth-policy.coax";
+#load "../../../coax-libs/cloud/agent-policy.coax";
+#load "../../../coax/lib/nostr/account_rules.coax";
 #import "Basic";
 
 ORIGIN :: "https://openagents.com";
-// NIP-06's two published vectors (nostr/nips/official/06.md). Published test
+// NIP-06's two published vectors (protocols/nostr/nips/official/06.md). Published test
 // words: never sign with them, or with words you use anywhere else, outside
 // an example.
 PERSON_WORDS :: "leader monkey parrot ring guide accident before fence cannon height naive bean";
@@ -405,7 +405,7 @@ sign :: (key: [] u8, nonce: u8, now_s: int, url: string, method: string, body: s
 The server: who is asking, the gate, the challenge, the login and logout,
 in `auth.c`'s order:
 
-<!-- source: nostr/examples/web-sign-in.coax server -->
+<!-- source: protocols/nostr/examples/web-sign-in.coax server -->
 ```jai
 // The server's rows. A challenge and a session token are kept only as their
 // SHA-256 (auth.pending, auth.sessions); an event ID is kept until its window
@@ -566,7 +566,7 @@ logout :: (s: [] Server, cookie: [] u8, now_ms: int) {
 
 The device login's three routes:
 
-<!-- source: nostr/examples/web-sign-in.coax device -->
+<!-- source: protocols/nostr/examples/web-sign-in.coax device -->
 ```jai
 // `openagents login` on the server (agents.c's device, and the SQL of
 // migrations 0098 and 0147): a request the CLI's new key starts and polls,
@@ -649,7 +649,7 @@ The run: one login, each refusal of the login route, the session's life,
 the device login with each refusal of its approval, and the CLI's signed
 requests afterwards.
 
-<!-- source: nostr/examples/web-sign-in.coax main -->
+<!-- source: protocols/nostr/examples/web-sign-in.coax main -->
 ```jai
 main :: () {
   ms := T0 * 1000;
@@ -766,7 +766,7 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run nostr/examples/web-sign-in.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/web-sign-in.coax --run-steps 250000000
 ```
 
 It prints:
@@ -875,7 +875,7 @@ login.
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/web-sign-in.coax](../../nostr/examples/checks/web-sign-in.coax),
+[protocols/nostr/examples/checks/web-sign-in.coax](../../protocols/nostr/examples/checks/web-sign-in.coax),
 which loads the example. The independent values:
 
 - NIP-06's published private keys, public keys and `npub` for both sets of
@@ -894,7 +894,7 @@ login: an empty machine name, the code's last millisecond, an email-only
 account approving at L1 and then being limited, and a key that is already
 one account's refused for another.
 
-<!-- source: nostr/examples/checks/web-sign-in.coax check -->
+<!-- source: protocols/nostr/examples/checks/web-sign-in.coax check -->
 ```jai
 // NIP-06's two vectors, as published in nostr/nips/official/06.md.
 NIP06_KEY :: "7f7ff03d123792d6ac594bfa67bf6d0c0ab55b6b1fdb6249303fe861f1ccba9a";
@@ -1014,8 +1014,8 @@ once :: (s: [] Server, now_ms: int, age_ms: int) -> Answer {
 ```
 
 ```shell
-coax/bin/coax test nostr/examples/checks/web-sign-in.coax --run-steps 250000000
-coax/bin/coax mutate nostr/examples/checks/web-sign-in.coax --root-only --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/web-sign-in.coax --run-steps 250000000
+coax/bin/coax mutate protocols/nostr/examples/checks/web-sign-in.coax --root-only --run-steps 250000000
 ```
 
 On 2026-11-12 this ran 526 checks, the loaded files' own included, in about
@@ -1089,9 +1089,9 @@ taught in this chapter (`#14097`–`#14103`,
 
 ## Sources
 
-- [NIP-98](../../nostr/nips/official/98.md)
-- [NIP-06](../../nostr/nips/official/06.md)
-- [NIP-07](../../nostr/nips/official/07.md)
+- [NIP-98](../../protocols/nostr/nips/official/98.md)
+- [NIP-06](../../protocols/nostr/nips/official/06.md)
+- [NIP-07](../../protocols/nostr/nips/official/07.md)
 - [docs/auth](../../docs/auth/README.md) and
   [docs/auth/2026-11-26-workos-coax-sdk.md](../../docs/auth/2026-11-26-workos-coax-sdk.md),
   OpenAgents' authentication design and hybrid WorkOS Coax SDK specification.

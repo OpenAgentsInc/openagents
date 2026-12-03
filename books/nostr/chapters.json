@@ -159,8 +159,8 @@
         "coax/lib/crypto/ecdh.coax",
         "coax/lib/crypto/ecdh_fast.coax",
         "coax/lib/crypto/ecdh_lifecycle.coax",
-        "nostr/examples/ecdh.coax",
-        "nostr/examples/checks/ecdh.coax"
+        "protocols/nostr/examples/ecdh.coax",
+        "protocols/nostr/examples/checks/ecdh.coax"
       ],
       "qualified_targets": [
         "cpu",
@@ -192,8 +192,8 @@
       ],
       "source": [
         "coax/lib/nostr/nip19-core.coax",
-        "nostr/examples/nip19.coax",
-        "nostr/examples/checks/nip19.coax"
+        "protocols/nostr/examples/nip19.coax",
+        "protocols/nostr/examples/checks/nip19.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -218,8 +218,8 @@
         "coax/lib/nostr/adapters/json-admission.coax",
         "coax/lib/nostr/jcs.coax",
         "coax/lib/nostr/json.coax",
-        "nostr/examples/checks/signable-json.coax",
-        "nostr/examples/signable-json.coax",
+        "protocols/nostr/examples/checks/signable-json.coax",
+        "protocols/nostr/examples/signable-json.coax",
         "coax/lib/encoding/json.coax"
       ],
       "qualified_targets": [
@@ -255,8 +255,8 @@
       "source": [
         "coax/lib/crypto/aes.coax",
         "coax/lib/nostr/nip04.coax",
-        "nostr/examples/nip04.coax",
-        "nostr/examples/checks/nip04.coax"
+        "protocols/nostr/examples/nip04.coax",
+        "protocols/nostr/examples/checks/nip04.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -279,8 +279,8 @@
       "source": [
         "coax/lib/nostr/nip44-key.coax",
         "coax/lib/nostr/nip44.coax",
-        "nostr/examples/nip44.coax",
-        "nostr/examples/checks/nip44.coax"
+        "protocols/nostr/examples/nip44.coax",
+        "protocols/nostr/examples/checks/nip44.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -306,8 +306,8 @@
       "source": [
         "coax/lib/nostr/event.coax",
         "coax/lib/nostr/event_sign.coax",
-        "nostr/examples/checks/events.coax",
-        "nostr/examples/events.coax"
+        "protocols/nostr/examples/checks/events.coax",
+        "protocols/nostr/examples/events.coax"
       ],
       "qualified_targets": [
         "cpu",
@@ -332,8 +332,8 @@
         "coax/lib/nostr/metadata.coax",
         "coax/lib/nostr/store_policy.coax",
         "coax/lib/nostr/tags.coax",
-        "nostr/examples/checks/kinds-tags.coax",
-        "nostr/examples/kinds-tags.coax"
+        "protocols/nostr/examples/checks/kinds-tags.coax",
+        "protocols/nostr/examples/kinds-tags.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -351,9 +351,9 @@
       ],
       "source": [
         "coax/lib/nostr/filter.coax",
-        "nostr/relay/filter_read.coax",
-        "nostr/examples/checks/filters.coax",
-        "nostr/examples/filters.coax"
+        "protocols/nostr/relay/filter_read.coax",
+        "protocols/nostr/examples/checks/filters.coax",
+        "protocols/nostr/examples/filters.coax"
       ],
       "qualified_targets": [
         "cpu",
@@ -375,16 +375,16 @@
       ],
       "source": [
         "coax/lib/nostr/message.coax",
-        "nostr/relay/message_agree.coax",
-        "nostr/relay/message_server.coax",
-        "nostr/examples/relay-messages.coax",
-        "nostr/examples/checks/relay-messages.coax"
+        "protocols/nostr/relay/message_agree.coax",
+        "protocols/nostr/relay/message_server.coax",
+        "protocols/nostr/examples/relay-messages.coax",
+        "protocols/nostr/examples/checks/relay-messages.coax"
       ],
       "qualified_targets": [
         "cpu"
       ],
       "adopted_by": [
-        "nostr/relay/relay.coax",
+        "protocols/nostr/relay/relay.coax",
         "coax-libs/project/landing-nostr.coax"
       ]
     },
@@ -401,8 +401,8 @@
       ],
       "source": [
         "coax/lib/nostr/nip59.coax",
-        "nostr/examples/checks/gift-wrap.coax",
-        "nostr/examples/gift-wrap.coax"
+        "protocols/nostr/examples/checks/gift-wrap.coax",
+        "protocols/nostr/examples/gift-wrap.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -422,8 +422,8 @@
       "source": [
         "coax/lib/crypto/sha1.coax",
         "coax/lib/net/ws.coax",
-        "nostr/examples/websocket-frames.coax",
-        "nostr/examples/checks/websocket-frames.coax"
+        "protocols/nostr/examples/websocket-frames.coax",
+        "protocols/nostr/examples/checks/websocket-frames.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -443,14 +443,14 @@
       ],
       "source": [
         "coax/lib/net/ws_server.coax",
-        "nostr/examples/websocket-server.coax",
-        "nostr/examples/checks/websocket-server.coax"
+        "protocols/nostr/examples/websocket-server.coax",
+        "protocols/nostr/examples/checks/websocket-server.coax"
       ],
       "qualified_targets": [
         "cpu"
       ],
       "adopted_by": [
-        "nostr/relay/relay_server.coax"
+        "protocols/nostr/relay/relay_server.coax"
       ]
     },
     {
@@ -469,8 +469,8 @@
         "coax/lib/net/relay_uri.coax",
         "coax/lib/net/uri.coax",
         "coax/platform/tls-native.c",
-        "nostr/examples/relay-urls.coax",
-        "nostr/examples/checks/relay-urls.coax"
+        "protocols/nostr/examples/relay-urls.coax",
+        "protocols/nostr/examples/checks/relay-urls.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -494,8 +494,8 @@
       "source": [
         "coax/lib/nostr/relay.coax",
         "coax/lib/nostr/relay_read.coax",
-        "nostr/examples/relay-connection.coax",
-        "nostr/examples/checks/relay-connection.coax"
+        "protocols/nostr/examples/relay-connection.coax",
+        "protocols/nostr/examples/checks/relay-connection.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -518,8 +518,8 @@
       "source": [
         "coax/lib/nostr/relay.coax",
         "coax/lib/nostr/relay_read.coax",
-        "nostr/examples/subscriptions.coax",
-        "nostr/examples/checks/subscriptions.coax"
+        "protocols/nostr/examples/subscriptions.coax",
+        "protocols/nostr/examples/checks/subscriptions.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -542,8 +542,8 @@
       "source": [
         "coax/lib/nostr/relay.coax",
         "coax/lib/nostr/relay_read.coax",
-        "nostr/examples/publish-ok.coax",
-        "nostr/examples/checks/publish-ok.coax"
+        "protocols/nostr/examples/publish-ok.coax",
+        "protocols/nostr/examples/checks/publish-ok.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -566,8 +566,8 @@
       "source": [
         "coax/lib/nostr/nip65.coax",
         "coax/lib/nostr/outbox.coax",
-        "nostr/examples/outbox.coax",
-        "nostr/examples/checks/outbox.coax"
+        "protocols/nostr/examples/outbox.coax",
+        "protocols/nostr/examples/checks/outbox.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -586,8 +586,8 @@
       ],
       "source": [
         "coax/lib/nostr/client_journal.coax",
-        "nostr/examples/restarts.coax",
-        "nostr/examples/checks/restarts.coax"
+        "protocols/nostr/examples/restarts.coax",
+        "protocols/nostr/examples/checks/restarts.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -607,18 +607,18 @@
         "coax:24"
       ],
       "source": [
-        "nostr/relay/relay_route.coax",
-        "nostr/relay/relay_server.coax",
-        "nostr/relay/store_admit.coax",
-        "nostr/relay/relay.coax",
-        "nostr/examples/relay-admit.coax",
-        "nostr/examples/checks/relay-admit.coax"
+        "protocols/nostr/relay/relay_route.coax",
+        "protocols/nostr/relay/relay_server.coax",
+        "protocols/nostr/relay/store_admit.coax",
+        "protocols/nostr/relay/relay.coax",
+        "protocols/nostr/examples/relay-admit.coax",
+        "protocols/nostr/examples/checks/relay-admit.coax"
       ],
       "qualified_targets": [
         "cpu"
       ],
       "adopted_by": [
-        "nostr/relay/relay.coax"
+        "protocols/nostr/relay/relay.coax"
       ]
     },
     {
@@ -632,21 +632,21 @@
         22
       ],
       "source": [
-        "nostr/relay/store.coax",
-        "nostr/relay/store_core.coax",
-        "nostr/relay/store_dedup_policy.coax",
-        "nostr/relay/store_dedup_rewrite.coax",
-        "nostr/relay/store_file.coax",
-        "nostr/relay/store_recover.coax",
-        "nostr/relay/store_snapshot.coax",
-        "nostr/examples/store-events.coax",
-        "nostr/examples/checks/store-events.coax"
+        "protocols/nostr/relay/store.coax",
+        "protocols/nostr/relay/store_core.coax",
+        "protocols/nostr/relay/store_dedup_policy.coax",
+        "protocols/nostr/relay/store_dedup_rewrite.coax",
+        "protocols/nostr/relay/store_file.coax",
+        "protocols/nostr/relay/store_recover.coax",
+        "protocols/nostr/relay/store_snapshot.coax",
+        "protocols/nostr/examples/store-events.coax",
+        "protocols/nostr/examples/checks/store-events.coax"
       ],
       "qualified_targets": [
         "cpu"
       ],
       "adopted_by": [
-        "nostr/relay/store_saved.coax"
+        "protocols/nostr/relay/store_saved.coax"
       ]
     },
     {
@@ -661,16 +661,16 @@
       ],
       "source": [
         "coax/lib/nostr/filter.coax",
-        "nostr/relay/store.coax",
-        "nostr/relay/store_index.coax",
-        "nostr/examples/match-indexes.coax",
-        "nostr/examples/checks/match-indexes.coax"
+        "protocols/nostr/relay/store.coax",
+        "protocols/nostr/relay/store_index.coax",
+        "protocols/nostr/examples/match-indexes.coax",
+        "protocols/nostr/examples/checks/match-indexes.coax"
       ],
       "qualified_targets": [
         "cpu"
       ],
       "adopted_by": [
-        "nostr/relay/relay_store.coax"
+        "protocols/nostr/relay/relay_store.coax"
       ]
     },
     {
@@ -683,16 +683,16 @@
         34
       ],
       "source": [
-        "nostr/relay/relay_route.coax",
-        "nostr/relay/relay_server.coax",
-        "nostr/examples/relay-info.coax",
-        "nostr/examples/checks/relay-info.coax"
+        "protocols/nostr/relay/relay_route.coax",
+        "protocols/nostr/relay/relay_server.coax",
+        "protocols/nostr/examples/relay-info.coax",
+        "protocols/nostr/examples/checks/relay-info.coax"
       ],
       "qualified_targets": [
         "cpu"
       ],
       "adopted_by": [
-        "nostr/relay/relay.coax"
+        "protocols/nostr/relay/relay.coax"
       ]
     },
     {
@@ -709,15 +709,15 @@
       "source": [
         "coax/lib/nostr/nip42-event.coax",
         "coax/lib/nostr/nip42.coax",
-        "nostr/examples/checks/nip42-auth.coax",
-        "nostr/examples/nip42-auth.coax"
+        "protocols/nostr/examples/checks/nip42-auth.coax",
+        "protocols/nostr/examples/nip42-auth.coax"
       ],
       "qualified_targets": [
         "cpu"
       ],
       "adopted_by": [
         "apps/cli/relay.coax",
-        "nostr/relay/relay.coax",
+        "protocols/nostr/relay/relay.coax",
         "psionic/lib/pylon/run.coax"
       ]
     },
@@ -731,18 +731,18 @@
         35
       ],
       "source": [
-        "nostr/relay/relay_server.coax",
-        "nostr/relay/store_core.coax",
+        "protocols/nostr/relay/relay_server.coax",
+        "protocols/nostr/relay/store_core.coax",
         "coax/lib/nostr/store_policy.coax",
-        "nostr/relay/store_delete.coax",
-        "nostr/examples/delete-expire-vanish.coax",
-        "nostr/examples/checks/delete-expire-vanish.coax"
+        "protocols/nostr/relay/store_delete.coax",
+        "protocols/nostr/examples/delete-expire-vanish.coax",
+        "protocols/nostr/examples/checks/delete-expire-vanish.coax"
       ],
       "qualified_targets": [
         "cpu"
       ],
       "adopted_by": [
-        "nostr/relay/store_saved.coax"
+        "protocols/nostr/relay/store_saved.coax"
       ]
     },
     {
@@ -755,17 +755,17 @@
         36
       ],
       "source": [
-        "nostr/relay/nip45.coax",
-        "nostr/relay/store_index.coax",
-        "nostr/relay/message_server.coax",
-        "nostr/examples/count-events.coax",
-        "nostr/examples/checks/count-events.coax"
+        "protocols/nostr/relay/nip45.coax",
+        "protocols/nostr/relay/store_index.coax",
+        "protocols/nostr/relay/message_server.coax",
+        "protocols/nostr/examples/count-events.coax",
+        "protocols/nostr/examples/checks/count-events.coax"
       ],
       "qualified_targets": [
         "cpu"
       ],
       "adopted_by": [
-        "nostr/relay/relay_store.coax"
+        "protocols/nostr/relay/relay_store.coax"
       ]
     },
     {
@@ -778,17 +778,17 @@
         36
       ],
       "source": [
-        "nostr/relay/nip50.coax",
-        "nostr/relay/filter_read.coax",
-        "nostr/relay/store_index.coax",
-        "nostr/examples/search.coax",
-        "nostr/examples/checks/search.coax"
+        "protocols/nostr/relay/nip50.coax",
+        "protocols/nostr/relay/filter_read.coax",
+        "protocols/nostr/relay/store_index.coax",
+        "protocols/nostr/examples/search.coax",
+        "protocols/nostr/examples/checks/search.coax"
       ],
       "qualified_targets": [
         "cpu"
       ],
       "adopted_by": [
-        "nostr/relay/relay_store.coax"
+        "protocols/nostr/relay/relay_store.coax"
       ]
     },
     {
@@ -801,16 +801,16 @@
         38
       ],
       "source": [
-        "nostr/relay/nip70.coax",
+        "protocols/nostr/relay/nip70.coax",
         "coax/tests/nostr/nip70_fixtures.coax",
-        "nostr/examples/protected-events.coax",
-        "nostr/examples/checks/protected-events.coax"
+        "protocols/nostr/examples/protected-events.coax",
+        "protocols/nostr/examples/checks/protected-events.coax"
       ],
       "qualified_targets": [
         "cpu"
       ],
       "adopted_by": [
-        "nostr/relay/relay.coax"
+        "protocols/nostr/relay/relay.coax"
       ]
     },
     {
@@ -827,8 +827,8 @@
         "coax/lib/nostr/nip77.coax",
         "coax/tests/nostr/nip77_fixtures.coax",
         "coax/tests/nostr/negentropy_ref.py",
-        "nostr/examples/negentropy-sync.coax",
-        "nostr/examples/checks/negentropy-sync.coax"
+        "protocols/nostr/examples/negentropy-sync.coax",
+        "protocols/nostr/examples/checks/negentropy-sync.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -847,18 +847,18 @@
       ],
       "source": [
         "coax/lib/net/relay_poll_budget.coax",
-        "nostr/relay/relay_server.coax",
-        "nostr/relay/relay_rate.coax",
-        "nostr/relay/relay_route.coax",
-        "nostr/relay/store_core.coax",
-        "nostr/examples/relay-limits.coax",
-        "nostr/examples/checks/relay-limits.coax"
+        "protocols/nostr/relay/relay_server.coax",
+        "protocols/nostr/relay/relay_rate.coax",
+        "protocols/nostr/relay/relay_route.coax",
+        "protocols/nostr/relay/store_core.coax",
+        "protocols/nostr/examples/relay-limits.coax",
+        "protocols/nostr/examples/checks/relay-limits.coax"
       ],
       "qualified_targets": [
         "cpu"
       ],
       "adopted_by": [
-        "nostr/relay/relay.coax"
+        "protocols/nostr/relay/relay.coax"
       ]
     },
     {
@@ -876,11 +876,11 @@
         "coax/lib/nostr/metadata.coax",
         "coax/lib/nostr/nip05.coax",
         "coax/lib/nostr/nip39.coax",
-        "nostr/relay/store_core.coax",
-        "nostr/examples/checks/external-identities.coax",
-        "nostr/examples/external-identities.coax",
-        "nostr/examples/checks/profiles-follows.coax",
-        "nostr/examples/profiles-follows.coax"
+        "protocols/nostr/relay/store_core.coax",
+        "protocols/nostr/examples/checks/external-identities.coax",
+        "protocols/nostr/examples/external-identities.coax",
+        "protocols/nostr/examples/checks/profiles-follows.coax",
+        "protocols/nostr/examples/profiles-follows.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -903,8 +903,8 @@
         "coax/lib/crypto/pbkdf2.coax",
         "coax/lib/crypto/sha512.coax",
         "coax/lib/nostr/nip06.coax",
-        "nostr/examples/seed-phrase.coax",
-        "nostr/examples/checks/seed-phrase.coax"
+        "protocols/nostr/examples/seed-phrase.coax",
+        "protocols/nostr/examples/checks/seed-phrase.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -929,8 +929,8 @@
         "coax/lib/crypto/scrypt_nip49.coax",
         "coax/lib/crypto/xchacha20_poly1305.coax",
         "coax/lib/text/nfkc.coax",
-        "nostr/examples/ncryptsec.coax",
-        "nostr/examples/checks/ncryptsec.coax"
+        "protocols/nostr/examples/ncryptsec.coax",
+        "protocols/nostr/examples/checks/ncryptsec.coax"
       ],
       "qualified_targets": [
         "cpu",
@@ -952,8 +952,8 @@
       "source": [
         "coax/lib/nostr/nip46.coax",
         "coax/tests/nostr/nip46_fixtures.coax",
-        "nostr/examples/remote-signer.coax",
-        "nostr/examples/checks/remote-signer.coax"
+        "protocols/nostr/examples/remote-signer.coax",
+        "protocols/nostr/examples/checks/remote-signer.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -975,8 +975,8 @@
         "coax/lib/nostr/nip98-tags.coax",
         "coax/lib/nostr/nip98_sign.coax",
         "coax-libs/cloud/nip98.coax",
-        "nostr/examples/checks/http-auth.coax",
-        "nostr/examples/http-auth.coax"
+        "protocols/nostr/examples/checks/http-auth.coax",
+        "protocols/nostr/examples/http-auth.coax"
       ],
       "qualified_targets": [
         "cpu",
@@ -998,8 +998,8 @@
       "source": [
         "coax/lib/nostr/tags.coax",
         "coax/lib/nostr/nip10.coax",
-        "nostr/examples/threads.coax",
-        "nostr/examples/checks/threads.coax"
+        "protocols/nostr/examples/threads.coax",
+        "protocols/nostr/examples/checks/threads.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -1019,8 +1019,8 @@
       "source": [
         "coax/lib/nostr/nip19-core.coax",
         "coax/lib/nostr/nip27.coax",
-        "nostr/examples/references.coax",
-        "nostr/examples/checks/references.coax"
+        "protocols/nostr/examples/references.coax",
+        "protocols/nostr/examples/checks/references.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -1041,8 +1041,8 @@
         "coax/lib/nostr/nip22.coax",
         "coax/lib/nostr/nip18.coax",
         "coax/lib/nostr/nip25.coax",
-        "nostr/examples/responses.coax",
-        "nostr/examples/checks/responses.coax"
+        "protocols/nostr/examples/responses.coax",
+        "protocols/nostr/examples/checks/responses.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -1068,8 +1068,8 @@
         "coax/tests/nostr/nip23_fixtures.coax",
         "coax/tests/nostr/nip37_fixtures.coax",
         "coax/tests/nostr/nip54_fixtures.coax",
-        "nostr/examples/long-form.coax",
-        "nostr/examples/checks/long-form.coax"
+        "protocols/nostr/examples/long-form.coax",
+        "protocols/nostr/examples/checks/long-form.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -1089,8 +1089,8 @@
       "source": [
         "coax/lib/nostr/nip51.coax",
         "coax/lib/nostr/nip51-private.coax",
-        "nostr/examples/lists-sets.coax",
-        "nostr/examples/checks/lists-sets.coax"
+        "protocols/nostr/examples/lists-sets.coax",
+        "protocols/nostr/examples/checks/lists-sets.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -1110,8 +1110,8 @@
         "coax/lib/nostr/nip32.coax",
         "coax/lib/nostr/nip56.coax",
         "coax/lib/nostr/nip85.coax",
-        "nostr/examples/labels-reports.coax",
-        "nostr/examples/checks/labels-reports.coax"
+        "protocols/nostr/examples/labels-reports.coax",
+        "protocols/nostr/examples/checks/labels-reports.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -1129,14 +1129,14 @@
       ],
       "source": [
         "coax/lib/nostr/nip13.coax",
-        "nostr/examples/proof-of-work.coax",
-        "nostr/examples/checks/proof-of-work.coax"
+        "protocols/nostr/examples/proof-of-work.coax",
+        "protocols/nostr/examples/checks/proof-of-work.coax"
       ],
       "qualified_targets": [
         "cpu"
       ],
       "adopted_by": [
-        "nostr/relay/relay.coax"
+        "protocols/nostr/relay/relay.coax"
       ]
     },
     {
@@ -1152,8 +1152,8 @@
       "source": [
         "coax/lib/nostr/nip94.coax",
         "coax/lib/nostr/nipb7.coax",
-        "nostr/examples/media-files.coax",
-        "nostr/examples/checks/media-files.coax"
+        "protocols/nostr/examples/media-files.coax",
+        "protocols/nostr/examples/checks/media-files.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -1173,8 +1173,8 @@
         "coax/lib/nostr/nip52.coax",
         "coax/lib/nostr/nip88.coax",
         "coax/lib/nostr/nip84.coax",
-        "nostr/examples/calendars-polls.coax",
-        "nostr/examples/checks/calendars-polls.coax"
+        "protocols/nostr/examples/calendars-polls.coax",
+        "protocols/nostr/examples/checks/calendars-polls.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -1197,10 +1197,10 @@
         "coax/lib/nostr/nip7d.coax",
         "coax/lib/nostr/nip72.coax",
         "coax/lib/nostr/nipc7.coax",
-        "nostr/examples/chats-threads.coax",
-        "nostr/examples/checks/chats-threads.coax",
-        "nostr/examples/groups-communities.coax",
-        "nostr/examples/checks/groups-communities.coax"
+        "protocols/nostr/examples/chats-threads.coax",
+        "protocols/nostr/examples/checks/chats-threads.coax",
+        "protocols/nostr/examples/groups-communities.coax",
+        "protocols/nostr/examples/checks/groups-communities.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -1223,10 +1223,10 @@
         "coax/lib/nostr/nip17-message.coax",
         "coax/lib/nostr/nipa4.coax",
         "coax/tests/nostr/nip17_reference.py",
-        "nostr/examples/checks/public-messages.coax",
-        "nostr/examples/checks/private-messages.coax",
-        "nostr/examples/public-messages.coax",
-        "nostr/examples/private-messages.coax"
+        "protocols/nostr/examples/checks/public-messages.coax",
+        "protocols/nostr/examples/checks/private-messages.coax",
+        "protocols/nostr/examples/public-messages.coax",
+        "protocols/nostr/examples/private-messages.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -1244,8 +1244,8 @@
       ],
       "source": [
         "coax/lib/nostr/nip53.coax",
-        "nostr/examples/live-activities.coax",
-        "nostr/examples/checks/live-activities.coax"
+        "protocols/nostr/examples/live-activities.coax",
+        "protocols/nostr/examples/checks/live-activities.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -1264,8 +1264,8 @@
       "source": [
         "coax/lib/nostr/nip58.coax",
         "coax/lib/nostr/nip38.coax",
-        "nostr/examples/badges-statuses.coax",
-        "nostr/examples/checks/badges-statuses.coax"
+        "protocols/nostr/examples/badges-statuses.coax",
+        "protocols/nostr/examples/checks/badges-statuses.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -1288,10 +1288,10 @@
         "coax/lib/nostr/nip34-pr.coax",
         "coax/lib/nostr/nip34.coax",
         "coax/lib/nostr/nipc0.coax",
-        "nostr/examples/checks/repositories.coax",
-        "nostr/examples/checks/snippets-pull-requests.coax",
-        "nostr/examples/repositories.coax",
-        "nostr/examples/snippets-pull-requests.coax"
+        "protocols/nostr/examples/checks/repositories.coax",
+        "protocols/nostr/examples/checks/snippets-pull-requests.coax",
+        "protocols/nostr/examples/repositories.coax",
+        "protocols/nostr/examples/snippets-pull-requests.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -1311,8 +1311,8 @@
         "coax/lib/nostr/nip78.coax",
         "coax/lib/nostr/nip89.coax",
         "coax/lib/nostr/nip5a.coax",
-        "nostr/examples/app-handlers.coax",
-        "nostr/examples/checks/app-handlers.coax"
+        "protocols/nostr/examples/app-handlers.coax",
+        "protocols/nostr/examples/checks/app-handlers.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -1332,8 +1332,8 @@
       "source": [
         "coax/lib/nostr/nip90.coax",
         "coax/tests/nostr/nip90_fixtures.coax",
-        "nostr/examples/data-vending.coax",
-        "nostr/examples/checks/data-vending.coax"
+        "protocols/nostr/examples/data-vending.coax",
+        "protocols/nostr/examples/checks/data-vending.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -1353,8 +1353,8 @@
         "coax/lib/nostr/nip99.coax",
         "coax/lib/nostr/nip69.coax",
         "coax/lib/nostr/nip15.coax",
-        "nostr/examples/markets-orders.coax",
-        "nostr/examples/checks/markets-orders.coax"
+        "protocols/nostr/examples/markets-orders.coax",
+        "protocols/nostr/examples/checks/markets-orders.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -1373,11 +1373,11 @@
         49
       ],
       "source": [
-        "nostr/relay/nip86.coax",
+        "protocols/nostr/relay/nip86.coax",
         "coax/lib/nostr/nip66.coax",
         "coax/lib/nostr/nip43.coax",
-        "nostr/examples/relay-management.coax",
-        "nostr/examples/checks/relay-management.coax"
+        "protocols/nostr/examples/relay-management.coax",
+        "protocols/nostr/examples/checks/relay-management.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -1398,8 +1398,8 @@
         "coax/lib/nostr/nip73.coax",
         "coax/lib/nostr/nip48.coax",
         "coax/lib/nostr/nip03.coax",
-        "nostr/examples/bridges-timestamps.coax",
-        "nostr/examples/checks/bridges-timestamps.coax"
+        "protocols/nostr/examples/bridges-timestamps.coax",
+        "protocols/nostr/examples/checks/bridges-timestamps.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -1420,8 +1420,8 @@
         "coax/lib/nostr/nip64.coax",
         "coax/lib/nostr/nipcc.coax",
         "coax/lib/nostr/nipf4.coax",
-        "nostr/examples/small-content.coax",
-        "nostr/examples/checks/small-content.coax"
+        "protocols/nostr/examples/small-content.coax",
+        "protocols/nostr/examples/checks/small-content.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -1441,8 +1441,8 @@
         "coax/lib/nostr/nip26.coax",
         "coax/lib/nostr/nip31.coax",
         "coax/lib/nostr/retired.coax",
-        "nostr/examples/retired-nips.coax",
-        "nostr/examples/checks/retired-nips.coax"
+        "protocols/nostr/examples/retired-nips.coax",
+        "protocols/nostr/examples/checks/retired-nips.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -1463,8 +1463,8 @@
         "coax/lib/nostr/nip57.coax",
         "coax/lib/nostr/nip75.coax",
         "coax/tests/nostr/nip57_fixtures.coax",
-        "nostr/examples/lightning-zaps.coax",
-        "nostr/examples/checks/lightning-zaps.coax"
+        "protocols/nostr/examples/lightning-zaps.coax",
+        "protocols/nostr/examples/checks/lightning-zaps.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -1484,8 +1484,8 @@
       "source": [
         "coax/lib/nostr/nip47.coax",
         "coax/tests/nostr/nip47_fixtures.coax",
-        "nostr/examples/wallet-connect.coax",
-        "nostr/examples/checks/wallet-connect.coax"
+        "protocols/nostr/examples/wallet-connect.coax",
+        "protocols/nostr/examples/checks/wallet-connect.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -1505,8 +1505,8 @@
       ],
       "source": [
         "coax/lib/nostr/nipa3.coax",
-        "nostr/examples/payment-targets.coax",
-        "nostr/examples/checks/payment-targets.coax"
+        "protocols/nostr/examples/payment-targets.coax",
+        "protocols/nostr/examples/checks/payment-targets.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -1526,8 +1526,8 @@
       ],
       "source": [
         "coax/lib/nostr/ecash.coax",
-        "nostr/examples/ecash-excluded.coax",
-        "nostr/examples/checks/ecash-excluded.coax"
+        "protocols/nostr/examples/ecash-excluded.coax",
+        "protocols/nostr/examples/checks/ecash-excluded.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -1549,8 +1549,8 @@
         "coax/lib/nostr/host/admit.coax",
         "coax/lib/nostr/host/grant.coax",
         "coax/lib/nostr/reach/fresh.coax",
-        "nostr/examples/checks/hosts-reach.coax",
-        "nostr/examples/hosts-reach.coax"
+        "protocols/nostr/examples/checks/hosts-reach.coax",
+        "protocols/nostr/examples/hosts-reach.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -1570,8 +1570,8 @@
         "coax/lib/nostr/coord/claim.coax",
         "coax/lib/nostr/ctrl/command.coax",
         "coax/lib/nostr/ctrl/fingerprint.coax",
-        "nostr/examples/checks/work-control.coax",
-        "nostr/examples/work-control.coax"
+        "protocols/nostr/examples/checks/work-control.coax",
+        "protocols/nostr/examples/work-control.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -1592,8 +1592,8 @@
         "coax/lib/nostr/pol/approve.coax",
         "coax/lib/nostr/ext/install.coax",
         "coax/tests/nostr/ext_release_vectors.coax",
-        "nostr/examples/capabilities-policy.coax",
-        "nostr/examples/checks/capabilities-policy.coax"
+        "protocols/nostr/examples/capabilities-policy.coax",
+        "protocols/nostr/examples/checks/capabilities-policy.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -1614,8 +1614,8 @@
         "coax/lib/nostr/atif/chunks.coax",
         "coax/lib/nostr/run/journal.coax",
         "coax/lib/nostr/term/frames.coax",
-        "nostr/examples/checks/run-journal.coax",
-        "nostr/examples/run-journal.coax"
+        "protocols/nostr/examples/checks/run-journal.coax",
+        "protocols/nostr/examples/run-journal.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -1640,8 +1640,8 @@
         "coax/tests/nostr/agent_definition_fixtures.coax",
         "coax/tests/nostr/agent_carriage_fixtures.coax",
         "coax/tests/nostr/auto_schedule_fixtures.coax",
-        "nostr/examples/agents-automation.coax",
-        "nostr/examples/checks/agents-automation.coax"
+        "protocols/nostr/examples/agents-automation.coax",
+        "protocols/nostr/examples/checks/agents-automation.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -1661,8 +1661,8 @@
       "source": [
         "coax/lib/nostr/cj/result.coax",
         "coax/lib/nostr/mkt/order.coax",
-        "nostr/examples/checks/labor-market.coax",
-        "nostr/examples/labor-market.coax"
+        "protocols/nostr/examples/checks/labor-market.coax",
+        "protocols/nostr/examples/labor-market.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -1682,8 +1682,8 @@
         "coax/lib/nostr/dec/answer.coax",
         "coax/lib/nostr/eval/report.coax",
         "coax/lib/nostr/opt/plan.coax",
-        "nostr/examples/checks/decisions-evals.coax",
-        "nostr/examples/decisions-evals.coax"
+        "protocols/nostr/examples/checks/decisions-evals.coax",
+        "protocols/nostr/examples/decisions-evals.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -1704,8 +1704,8 @@
         "psionic/lib/mesh/receipt.coax",
         "psionic/lib/pylon/beacon.coax",
         "psionic/lib/pylon/host.coax",
-        "nostr/examples/pylon-receipts.coax",
-        "nostr/examples/checks/pylon-receipts.coax"
+        "protocols/nostr/examples/pylon-receipts.coax",
+        "protocols/nostr/examples/checks/pylon-receipts.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -1730,8 +1730,8 @@
         "coax/lib/nostr/att.coax",
         "coax/lib/nostr/vault.coax",
         "coax/lib/crypto/aes_gcm.coax",
-        "nostr/examples/attested-vault.coax",
-        "nostr/examples/checks/attested-vault.coax"
+        "protocols/nostr/examples/attested-vault.coax",
+        "protocols/nostr/examples/checks/attested-vault.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -1755,8 +1755,8 @@
         "coax/tests/nostr/kb_entry_fixtures.coax",
         "coax/tests/nostr/kb_current_fixtures.coax",
         "coax/tests/nostr/ws_change_fixtures.coax",
-        "nostr/examples/knowledge-workspaces.coax",
-        "nostr/examples/checks/knowledge-workspaces.coax"
+        "protocols/nostr/examples/knowledge-workspaces.coax",
+        "protocols/nostr/examples/checks/knowledge-workspaces.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -1776,8 +1776,8 @@
       "source": [
         "coax/lib/nostr/nipmv.coax",
         "coax/lib/nostr/xp_ledger.coax",
-        "nostr/examples/checks/worlds-and-xp.coax",
-        "nostr/examples/worlds-and-xp.coax"
+        "protocols/nostr/examples/checks/worlds-and-xp.coax",
+        "protocols/nostr/examples/worlds-and-xp.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -1797,8 +1797,8 @@
       "source": [
         "coax/lib/x402/settle.coax",
         "coax/lib/x402/x402.coax",
-        "nostr/examples/checks/lightning-requests.coax",
-        "nostr/examples/lightning-requests.coax"
+        "protocols/nostr/examples/checks/lightning-requests.coax",
+        "protocols/nostr/examples/lightning-requests.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -1819,8 +1819,8 @@
       "source": [
         "coax/lib/nostr/nipoa.coax",
         "coax/lib/nostr/nipaa.coax",
-        "nostr/examples/agent-auth.coax",
-        "nostr/examples/checks/agent-auth.coax"
+        "protocols/nostr/examples/agent-auth.coax",
+        "protocols/nostr/examples/checks/agent-auth.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -1844,8 +1844,8 @@
         "coax/lib/nostr/block/fi-jwks.coax",
         "coax/lib/nostr/block/fi-policy.coax",
         "coax/lib/nostr/block/fi-local-jws-candidate.coax",
-        "nostr/examples/federated-identity.coax",
-        "nostr/examples/checks/federated-identity.coax"
+        "protocols/nostr/examples/federated-identity.coax",
+        "protocols/nostr/examples/checks/federated-identity.coax"
       ],
       "qualified_targets": [
         "cpu",
@@ -1871,8 +1871,8 @@
         "coax/tests/nostr/nipcw_fixtures.coax",
         "coax/tests/nostr/nipdv_fixtures.coax",
         "coax/tests/nostr/channels_vectors.coax",
-        "nostr/examples/channels.coax",
-        "nostr/examples/checks/channels.coax"
+        "protocols/nostr/examples/channels.coax",
+        "protocols/nostr/examples/checks/channels.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -1898,8 +1898,8 @@
         "coax/tests/nostr/nipia_fixtures.coax",
         "coax/tests/nostr/niper_fixtures.coax",
         "coax/tests/nostr/artifacts_vectors.coax",
-        "nostr/examples/artifacts.coax",
-        "nostr/examples/checks/artifacts.coax"
+        "protocols/nostr/examples/artifacts.coax",
+        "protocols/nostr/examples/checks/artifacts.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -1921,8 +1921,8 @@
         "coax/lib/nostr/adapters/mp-projection.coax",
         "coax/lib/nostr/adapters/pl-projection.coax",
         "coax/lib/nostr/adapters/rs-projection.coax",
-        "nostr/examples/dev-nips.coax",
-        "nostr/examples/checks/dev-nips.coax"
+        "protocols/nostr/examples/dev-nips.coax",
+        "protocols/nostr/examples/checks/dev-nips.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -1941,13 +1941,13 @@
       ],
       "source": [
         "coax/lib/nostr/nipae.coax",
-        "nostr/relay/nipao.coax",
+        "protocols/nostr/relay/nipao.coax",
         "coax/tests/nostr/private_state_vectors.py",
         "coax/tests/nostr/private_state_vectors.coax",
         "coax/tests/nostr/nipae_fixtures.coax",
         "coax/tests/nostr/nipao_fixtures.coax",
-        "nostr/examples/private-agent-state.coax",
-        "nostr/examples/checks/private-agent-state.coax"
+        "protocols/nostr/examples/private-agent-state.coax",
+        "protocols/nostr/examples/checks/private-agent-state.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -1970,8 +1970,8 @@
         "coax/tests/vectors/check_vectors.py",
         "coax/tests/vectors/test_integrity.py",
         "coax/tests/vectors/manifest.json",
-        "nostr/examples/vector-provenance.coax",
-        "nostr/examples/checks/vector-provenance.coax"
+        "protocols/nostr/examples/vector-provenance.coax",
+        "protocols/nostr/examples/checks/vector-provenance.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -1989,12 +1989,12 @@
         93
       ],
       "source": [
-        "nostr/relay/filter_read.coax",
-        "nostr/relay/store.coax",
+        "protocols/nostr/relay/filter_read.coax",
+        "protocols/nostr/relay/store.coax",
         "coax/tests/nostr/relay_differential.py",
         "coax/tests/nostr/relay_rust_differential.py",
-        "nostr/examples/differential.coax",
-        "nostr/examples/checks/differential.coax"
+        "protocols/nostr/examples/differential.coax",
+        "protocols/nostr/examples/checks/differential.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -2014,11 +2014,11 @@
         93
       ],
       "source": [
-        "nostr/coax-nostr/fuzz/differential.py",
-        "nostr/coax-nostr/fuzz/oracle.py",
-        "nostr/coax-nostr/fuzz/run.sh",
-        "nostr/examples/fuzzing.coax",
-        "nostr/examples/checks/fuzzing.coax"
+        "protocols/nostr/coax-nostr/fuzz/differential.py",
+        "protocols/nostr/coax-nostr/fuzz/oracle.py",
+        "protocols/nostr/coax-nostr/fuzz/run.sh",
+        "protocols/nostr/examples/fuzzing.coax",
+        "protocols/nostr/examples/checks/fuzzing.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -2037,8 +2037,8 @@
         36
       ],
       "source": [
-        "nostr/examples/formal-properties.coax",
-        "nostr/examples/checks/formal-properties.coax"
+        "protocols/nostr/examples/formal-properties.coax",
+        "protocols/nostr/examples/checks/formal-properties.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -2060,8 +2060,8 @@
         "coax/lib/nostr/profiles.json",
         "coax/tests/nostr/profiles.py",
         "coax/tests/nostr/profile_matrix.coax",
-        "nostr/examples/conformance.coax",
-        "nostr/examples/checks/conformance.coax"
+        "protocols/nostr/examples/conformance.coax",
+        "protocols/nostr/examples/checks/conformance.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -2083,8 +2083,8 @@
         "coax-libs/project/project-fold.coax",
         "coax-libs/project/project-live.coax",
         "coax-libs/project/landing-fold.coax",
-        "nostr/examples/projects.coax",
-        "nostr/examples/checks/projects.coax"
+        "protocols/nostr/examples/projects.coax",
+        "protocols/nostr/examples/checks/projects.coax"
       ],
       "qualified_targets": [
         "cpu",
@@ -2107,14 +2107,14 @@
       ],
       "source": [
         "coax/lib/nostr/account_rules.coax",
-        "nostr/nip/nip01-verify.coax",
+        "protocols/nostr/nip/nip01-verify.coax",
         "coax/lib/nostr/nip06.coax",
         "coax/lib/nostr/nip98_sign.coax",
         "coax-libs/cloud/agent-policy.coax",
         "coax-libs/cloud/auth-policy.coax",
         "coax-libs/cloud/nip98.coax",
-        "nostr/examples/web-sign-in.coax",
-        "nostr/examples/checks/web-sign-in.coax"
+        "protocols/nostr/examples/web-sign-in.coax",
+        "protocols/nostr/examples/checks/web-sign-in.coax"
       ],
       "qualified_targets": [
         "cpu",
@@ -2140,8 +2140,8 @@
         "psionic/lib/mesh/opening.coax",
         "psionic/lib/pylon/queue.coax",
         "psionic/lib/pylon/run.coax",
-        "nostr/examples/pylon-mesh.coax",
-        "nostr/examples/checks/pylon-mesh.coax"
+        "protocols/nostr/examples/pylon-mesh.coax",
+        "protocols/nostr/examples/checks/pylon-mesh.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -2169,8 +2169,8 @@
         "coax/lib/nostr/nip75.coax",
         "coax/lib/nostr/nip47.coax",
         "coax/tests/nostr/verse_wallet_vectors.py",
-        "nostr/examples/verse-and-wallet.coax",
-        "nostr/examples/checks/verse-and-wallet.coax"
+        "protocols/nostr/examples/verse-and-wallet.coax",
+        "protocols/nostr/examples/checks/verse-and-wallet.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -2198,8 +2198,8 @@
         "coax/lib/nostr/coord/claim.coax",
         "coax/lib/nostr/run/journal.coax",
         "coax/tests/nostr/agents_on_nostr_vectors.py",
-        "nostr/examples/agents-on-nostr.coax",
-        "nostr/examples/checks/agents-on-nostr.coax"
+        "protocols/nostr/examples/agents-on-nostr.coax",
+        "protocols/nostr/examples/checks/agents-on-nostr.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -2226,14 +2226,14 @@
         94
       ],
       "source": [
-        "nostr/relay/relay_import.coax",
-        "nostr/relay/relay_import_run.coax",
-        "nostr/relay/relay_equal.coax",
-        "nostr/relay/relay_shadow.coax",
+        "protocols/nostr/relay/relay_import.coax",
+        "protocols/nostr/relay/relay_import_run.coax",
+        "protocols/nostr/relay/relay_equal.coax",
+        "protocols/nostr/relay/relay_shadow.coax",
         "coax/lib/nostr/fixtures/relay_export.coax",
         "coax/tests/nostr/relay_export_fixture.py",
-        "nostr/examples/relay-cutover.coax",
-        "nostr/examples/checks/relay-cutover.coax",
+        "protocols/nostr/examples/relay-cutover.coax",
+        "protocols/nostr/examples/checks/relay-cutover.coax",
         "coax/tests/nostr/relay_live_cutover.py",
         "coax/tests/nostr/relay_rollback_rehearsal.py"
       ],
@@ -2268,10 +2268,10 @@
         "coax/tests/bitcoin/support.coax",
         "coax/tests/bitcoin/support_tx.coax",
         "coax/tests/bitcoin/sighash_vectors.coax",
-        "nostr/examples/agent-treasury.coax",
-        "nostr/examples/checks/agent-treasury.coax",
+        "protocols/nostr/examples/agent-treasury.coax",
+        "protocols/nostr/examples/checks/agent-treasury.coax",
         "coax/lib/nostr/nipkeys_carry.coax",
-        "nostr/tools/treasury.coax",
+        "protocols/nostr/tools/treasury.coax",
         "coax/tests/nostr/treasury_regtest.py"
       ],
       "qualified_targets": [

@@ -531,16 +531,16 @@ differ.
 ## The example
 
 The example is
-[nostr/examples/agent-auth.coax](../../nostr/examples/agent-auth.coax). It computes
+[protocols/nostr/examples/agent-auth.coax](../../protocols/nostr/examples/agent-auth.coax). It computes
 the worked values, verifies NIP-OA's published signature and signed event,
 and signs every other event itself: the refusals, the AUTH events and the
 revocation. Each refused event is signed by the agent, so its own id and
 signature verify and only the `auth` tag is wrong.
 
-<!-- source: nostr/examples/agent-auth.coax example -->
+<!-- source: protocols/nostr/examples/agent-auth.coax example -->
 ```jai
-#load "../../coax/lib/nostr/nipaa.coax";
-#load "../../coax/lib/nostr/event_sign.coax";
+#load "../../../coax/lib/nostr/nipaa.coax";
+#load "../../../coax/lib/nostr/event_sign.coax";
 #import "Basic";
 
 // Decode hex that the program itself supplies; it must be valid.
@@ -712,7 +712,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run nostr/examples/agent-auth.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/agent-auth.coax --run-steps 250000000
 ```
 
 The output matches the worked values: a 110-byte preimage with hash
@@ -789,14 +789,14 @@ The refusals, one per check:
 
 The book's checks run this program in debug and release builds and compare
 the output with
-[nostr/fixtures/agent-auth.out](../../nostr/fixtures/agent-auth.out).
+[protocols/nostr/fixtures/agent-auth.out](../../protocols/nostr/fixtures/agent-auth.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/agent-auth.coax](../../nostr/examples/checks/agent-auth.coax),
+[protocols/nostr/examples/checks/agent-auth.coax](../../protocols/nostr/examples/checks/agent-auth.coax),
 which loads the example. The independent values come from
 [nipoa_reference.py](../../coax/tests/nostr/nipoa_reference.py), which uses
 the pure-Python BIP-340 signer and NIP-01 serializer of
@@ -809,7 +809,7 @@ the pure-Python BIP-340 signer and NIP-01 serializer of
 - The relay on the Python-signed AUTH event: virtual membership, then a
   refusal at step 5 after the owner is removed.
 
-<!-- source: nostr/examples/checks/agent-auth.coax check -->
+<!-- source: protocols/nostr/examples/checks/agent-auth.coax check -->
 ```jai
 #load "../agent-auth.coax";
 
@@ -863,7 +863,7 @@ PY_OTHER_SIG :: "c3e7657e3886b13a00b61f97549aeff0fee7df532fab8ed9d3f6769e9f1defd
 To run them:
 
 ```shell
-coax/bin/coax test nostr/examples/checks/agent-auth.coax --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/agent-auth.coax --run-steps 250000000
 ```
 
 `coax test` runs 436 checks, including the loaded files' own checks.
@@ -933,6 +933,6 @@ rerun.
 
 ## Sources
 
-- [Block NIP-OA](../../nostr/nips/block/NIP-OA.md)
-- [Block NIP-AA](../../nostr/nips/block/NIP-AA.md)
+- [Block NIP-OA](../../protocols/nostr/nips/block/NIP-OA.md)
+- [Block NIP-AA](../../protocols/nostr/nips/block/NIP-AA.md)
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

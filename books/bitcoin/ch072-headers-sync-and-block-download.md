@@ -751,15 +751,15 @@ sy_check_block_vartime :: (b: [] u8, want: [] u8, ins: [] TxIn, outs: [] TxOut, 
 
 ## The example
 
-[bitcoin/examples/headers-sync.coax](../../bitcoin/examples/headers-sync.coax)
+[protocols/bitcoin/examples/headers-sync.coax](../../protocols/bitcoin/examples/headers-sync.coax)
 syncs simulated peers, replays Core's `headers_sync_chainwork_tests` at
 full size and Core's `p2p_ibd_stalling.py` scenario, runs four peers of
 different speeds through the window, and checks blocks against their
 headers:
 
-<!-- source: bitcoin/examples/headers-sync.coax example -->
+<!-- source: protocols/bitcoin/examples/headers-sync.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/sync.coax";
+#load "../../../coax/lib/bitcoin/sync.coax";
 #import "Basic";
 
 SALT :: [3] u64.[0x0123456789abcdef, 0xfedcba9876543210, 7];   // Core draws these at random
@@ -1003,7 +1003,7 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run bitcoin/examples/headers-sync.coax
+coax/bin/coax run protocols/bitcoin/examples/headers-sync.coax
 ```
 
 ```text
@@ -1055,7 +1055,7 @@ blocks against their headers
 ```
 
 Its output, 45 lines, is
-[bitcoin/fixtures/headers-sync.out](../../bitcoin/fixtures/headers-sync.out). Some
+[protocols/bitcoin/fixtures/headers-sync.out](../../protocols/bitcoin/fixtures/headers-sync.out). Some
 things to read in it:
 
 - The honest peer's 2,500 headers arrive twice: 4,500 headers in four
@@ -1083,7 +1083,7 @@ things to read in it:
 
 ## Syncing from Bitcoin Core
 
-[bitcoin/examples/live/sync-node.coax](../../bitcoin/examples/live/sync-node.coax)
+[protocols/bitcoin/examples/live/sync-node.coax](../../protocols/bitcoin/examples/live/sync-node.coax)
 is the same code with sockets. It opens v1 connections to Bitcoin Core
 peers, does the version handshake, syncs headers from the first peer
 that answers, and then downloads blocks from every peer with
@@ -1244,14 +1244,14 @@ live acceptance: passed
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/headers-sync.coax](../../bitcoin/examples/checks/headers-sync.coax),
+[protocols/bitcoin/examples/checks/headers-sync.coax](../../protocols/bitcoin/examples/checks/headers-sync.coax),
 which loads the example. Whatever the salt and the commitment offset, an
 honest chain passes PRESYNC and REDOWNLOAD and comes out whole and in
 order. Whichever block a peer withholds, no request goes more than the
 window past the last block in common, and the rest of the window
 arrives:
 
-<!-- source: bitcoin/examples/checks/headers-sync.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/headers-sync.coax check -->
 ```jai
 // Whatever the salt and the commitment offset, an honest chain passes
 // PRESYNC and REDOWNLOAD and comes out whole, in order.
@@ -1284,7 +1284,7 @@ arrives:
 ```
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/headers-sync.coax
+coax/bin/coax test protocols/bitcoin/examples/checks/headers-sync.coax
 ```
 
 `coax test` runs 652 checks, including the loaded files' own checks, in about 4 minutes on 2026-11-03.

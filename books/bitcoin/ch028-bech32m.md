@@ -334,16 +334,16 @@ address it is given here is at most 76 characters.
 
 ## The example
 
-The example is [bitcoin/examples/bech32m.coax](../../bitcoin/examples/bech32m.coax). It
+The example is [protocols/bitcoin/examples/bech32m.coax](../../protocols/bitcoin/examples/bech32m.coax). It
 builds the Taproot address by hand, encodes and decodes it with the
 library, decodes BIP-350's P2WPKH address, shows the `q` insertion on a
 Bech32 string and a Bech32m string that both end in `p`, and gives one
 refusal for each code.
 
-<!-- source: bitcoin/examples/bech32m.coax example -->
+<!-- source: protocols/bitcoin/examples/bech32m.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/segwit.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/bitcoin/segwit.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -507,7 +507,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run bitcoin/examples/bech32m.coax
+coax/bin/coax run protocols/bitcoin/examples/bech32m.coax
 ```
 
 The states, checksums and address are the ones worked out by hand above,
@@ -583,14 +583,14 @@ What the lines show:
   15 `q`s added.
 
 The book's checks run this program in debug and release builds and compare
-the output with [bitcoin/fixtures/bech32m.out](../../bitcoin/fixtures/bech32m.out).
+the output with [protocols/bitcoin/fixtures/bech32m.out](../../protocols/bitcoin/fixtures/bech32m.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/bech32m.coax](../../bitcoin/examples/checks/bech32m.coax),
+[protocols/bitcoin/examples/checks/bech32m.coax](../../protocols/bitcoin/examples/checks/bech32m.coax),
 which loads the example and
 [bech32m_vectors.coax](../../coax/tests/bitcoin/bech32m_vectors.coax).
 [make_bech32m_vectors.py](../../coax/tests/bitcoin/make_bech32m_vectors.py)
@@ -618,7 +618,7 @@ and `key_io_invalid.json`, after checking each file's SHA-256. The checks:
   string valid and break the Bech32m one;
 - the worked example's states, from the pinned `segwit_addr.py`.
 
-<!-- source: bitcoin/examples/checks/bech32m.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/bech32m.coax check -->
 ```jai
 // BIP-350's valid Bech32m strings decode as Bech32m, re-encode in
 // lowercase, and refuse as Bech32.
@@ -726,8 +726,8 @@ and `key_io_invalid.json`, after checking each file's SHA-256. The checks:
 To run them:
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/bech32m.coax
-coax/bin/coax mutate bitcoin/examples/checks/bech32m.coax --root-only
+coax/bin/coax test protocols/bitcoin/examples/checks/bech32m.coax
+coax/bin/coax mutate protocols/bitcoin/examples/checks/bech32m.coax --root-only
 ```
 
 `coax test` runs 29 checks, including the loaded files' own checks, in

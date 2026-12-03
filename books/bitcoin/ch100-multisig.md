@@ -330,14 +330,14 @@ multisig_a_check_vartime :: (s: [] u8, items: [] [] u8, sighashes: [] [32] u8, h
 ## The example
 
 The example is
-[bitcoin/examples/multisig.coax](../../bitcoin/examples/multisig.coax). It builds
+[protocols/bitcoin/examples/multisig.coax](../../protocols/bitcoin/examples/multisig.coax). It builds
 BIP-67's vectors and asks Core's solver about twenty scripts. Its keys
 A, B and C have secret keys `0x11...11`, `0x22...22` and `0x33...33`.
 
-<!-- source: bitcoin/examples/multisig.coax example -->
+<!-- source: protocols/bitcoin/examples/multisig.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/multisig.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/bitcoin/multisig.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 put_hex :: (b: [] u8) {
@@ -411,7 +411,7 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run bitcoin/examples/multisig.coax
+coax/bin/coax run protocols/bitcoin/examples/multisig.coax
 ```
 
 ```text
@@ -455,7 +455,7 @@ transaction. The Updater gives each input its UTXO and its scripts. A
 signs every input, then C does. The Input Finalizer builds each
 scriptSig and witness, and chapter 36's interpreter checks each input.
 
-<!-- source: bitcoin/examples/multisig.coax four -->
+<!-- source: protocols/bitcoin/examples/multisig.coax four -->
 ```jai
 // One 2-of-3 of keys A, B and C, sorted, locked four ways, then spent in
 // one transaction through a PSBT: A and C sign each input.
@@ -554,7 +554,7 @@ P2SH-P2WSH input adds only the 35-byte push of the P2WSH program.
 The last part builds a `sortedmulti_a` 2-of-3 of the same keys' x-only
 halves under BIP-341's H, and spends its one coin on the script path.
 
-<!-- source: bitcoin/examples/multisig.coax tapscript -->
+<!-- source: protocols/bitcoin/examples/multisig.coax tapscript -->
 ```jai
 // The same 2-of-3 as a Taproot leaf, multi_a sorted, under BIP-341's
 // unspendable internal key H: no key can spend the key path, so only the
@@ -657,7 +657,7 @@ n-of-n to one key-path signature.
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/multisig.coax](../../bitcoin/examples/checks/multisig.coax),
+[protocols/bitcoin/examples/checks/multisig.coax](../../protocols/bitcoin/examples/checks/multisig.coax),
 which loads the example:
 
 - `sortedmulti` and `sortedmulti_a` give the same script for every order
@@ -665,7 +665,7 @@ which loads the example:
 - every script the builder writes for m of n up to 20, bare and
   `multi_a`, matches with its m and n.
 
-<!-- source: bitcoin/examples/checks/multisig.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/multisig.coax check -->
 ```jai
 // The six orders of three keys, three entries each.
 ORDERS :: [18] int.[0,1,2, 0,2,1, 1,0,2, 1,2,0, 2,0,1, 2,1,0];
@@ -711,7 +711,7 @@ ORDERS :: [18] int.[0,1,2, 0,2,1, 1,0,2, 1,2,0, 2,0,1, 2,1,0];
 ```
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/multisig.coax
+coax/bin/coax test protocols/bitcoin/examples/checks/multisig.coax
 ```
 
 `coax test` runs 485 checks, including the loaded files' own checks, on 2026-11-03.

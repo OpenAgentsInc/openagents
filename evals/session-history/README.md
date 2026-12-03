@@ -4,7 +4,7 @@ This directory holds the Session History Evals extraction pipeline, schemas, and
 
 ## Overview
 
-Real engineering trajectories from local agent harnesses (**Claude Code**, **Codex**, **OpenAgents Desktop**, **Antigravity**, and **OpenCode**) are converted read-only into canonical Harbor **`ATIF-v1.8`** (`.atif.jsonl` logs + `openagents.atif-manifest.v1` manifests, per [`NIP-ATIF`](../../nostr/nips/openagents/NIP-ATIF.md)) using the shared library in `coax/lib/nostr/atif/`.
+Real engineering trajectories from local agent harnesses (**Claude Code**, **Codex**, **OpenAgents Desktop**, **Antigravity**, and **OpenCode**) are converted read-only into canonical Harbor **`ATIF-v1.8`** (`.atif.jsonl` logs + `openagents.atif-manifest.v1` manifests, per [`NIP-ATIF`](../../protocols/nostr/nips/openagents/NIP-ATIF.md)) using the shared library in `coax/lib/nostr/atif/`.
 
 Raw histories and converted `.atif.jsonl` caches stay private on disk under `~/.openagents/evals/session-history/` and are **never** committed to git.
 

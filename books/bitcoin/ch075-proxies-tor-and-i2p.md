@@ -998,15 +998,15 @@ px_route :: (n: PxNet, a: AmAddr) -> int #effects(all) {
 ## The example
 
 The example,
-[bitcoin/examples/proxy.coax](../../bitcoin/examples/proxy.coax), reads the three
+[protocols/bitcoin/examples/proxy.coax](../../protocols/bitcoin/examples/proxy.coax), reads the three
 onion addresses of Tor's rend-spec and Core's I2P test destinations,
 connects to onion services through the test proxy with stream
 isolation, runs a SAM session with replies from Core's tests and the SAM
 specification, and sets up nine combinations of network options.
 
-<!-- source: bitcoin/examples/proxy.coax example -->
+<!-- source: protocols/bitcoin/examples/proxy.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/proxy.coax";
+#load "../../../coax/lib/bitcoin/proxy.coax";
 #import "Basic";
 
 hex :: (b: [] u8) { for x: b { print("%", "0123456789abcdef"[cast(int) (x >> 4)..<cast(int) (x >> 4) + 1]); print("%", "0123456789abcdef"[cast(int) (x & 15)..<cast(int) (x & 15) + 1]); } }
@@ -1284,14 +1284,14 @@ Reachable networks
 
 The book's checks run this program in debug and release builds and
 compare the output with
-[bitcoin/fixtures/proxy.out](../../bitcoin/fixtures/proxy.out).
+[protocols/bitcoin/fixtures/proxy.out](../../protocols/bitcoin/fixtures/proxy.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/proxy.coax](../../bitcoin/examples/checks/proxy.coax),
+[protocols/bitcoin/examples/checks/proxy.coax](../../protocols/bitcoin/examples/checks/proxy.coax),
 which loads the example:
 
 - an onion name made from any key reads back to the key, and changing
@@ -1306,7 +1306,7 @@ which loads the example:
   reachable, Tor is reachable only with a proxy, I2P only with a bridge,
   and the only refusal is `-onlynet=i2p` without a bridge
 
-<!-- source: bitcoin/examples/checks/proxy.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/proxy.coax check -->
 ```jai
 // Any key's onion name reads back to the key, and changing any one of its
 // 56 characters to another is refused: the checksum or the version
@@ -1372,7 +1372,7 @@ which loads the example:
 ```
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/proxy.coax --run-steps 250000000
+coax/bin/coax test protocols/bitcoin/examples/checks/proxy.coax --run-steps 250000000
 ```
 
 `coax test` runs 312 checks, including the loaded files' own checks, on

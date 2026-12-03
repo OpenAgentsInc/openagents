@@ -338,16 +338,16 @@ the preimage above.
 ## The example
 
 The example is
-[nostr/examples/lightning-requests.coax](../../nostr/examples/lightning-requests.coax).
+[protocols/nostr/examples/lightning-requests.coax](../../protocols/nostr/examples/lightning-requests.coax).
 It builds the worked example's challenge and reads it, checks the invoice's
 amount and `p` field, checks the preimage, writes the retry, and settles it
 three ways. Then it settles five records that refuse, and reads challenges
 with one changed term each.
 
-<!-- source: nostr/examples/lightning-requests.coax example -->
+<!-- source: protocols/nostr/examples/lightning-requests.coax example -->
 ```jai
-#load "../../coax/lib/x402/x402.coax";
-#load "../../coax/lib/x402/settle.coax";
+#load "../../../coax/lib/x402/x402.coax";
+#load "../../../coax/lib/x402/settle.coax";
 #import "Basic";
 
 // Fixture values only: no real invoice, payment or wallet. The preimage is
@@ -487,7 +487,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run nostr/examples/lightning-requests.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/lightning-requests.coax --run-steps 250000000
 ```
 
 The output matches the worked values: a 425-byte entry, a 736-byte
@@ -552,7 +552,7 @@ the invoice, but `x402_check_invoice` and `x402_settle` refuse them.
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/lightning-requests.coax](../../nostr/examples/checks/lightning-requests.coax),
+[protocols/nostr/examples/checks/lightning-requests.coax](../../protocols/nostr/examples/checks/lightning-requests.coax),
 which loads the example, so running the example doesn't run them. The
 independent values come from Python's `hashlib`, `base64` and `json`
 modules, and from BOLT #11's example invoices.
@@ -568,7 +568,7 @@ modules, and from BOLT #11's example invoices.
 - The worked example's arithmetic: `500 × 100`, `(550 + 2) / 3 × 4`,
   `(625 + 2) / 3 × 4`, and the expiry boundary.
 
-<!-- source: nostr/examples/checks/lightning-requests.coax check -->
+<!-- source: protocols/nostr/examples/checks/lightning-requests.coax check -->
 ```jai
 // Values from Python's hashlib, base64 and json modules, which share no code
 // with Coax. The challenge and the retry are the example's JSON, built in
@@ -637,8 +637,8 @@ sha_hex :: (text: string, out: [] u8) -> string {
 To run them:
 
 ```shell
-coax/bin/coax test nostr/examples/checks/lightning-requests.coax --run-steps 250000000
-coax/bin/coax mutate nostr/examples/checks/lightning-requests.coax --root-only --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/lightning-requests.coax --run-steps 250000000
+coax/bin/coax mutate protocols/nostr/examples/checks/lightning-requests.coax --root-only --run-steps 250000000
 ```
 
 `coax test` runs 74 checks, including the loaded files' own checks. On
@@ -688,7 +688,7 @@ they were not run for this chapter.
 
 ## Sources
 
-- [OpenAgents NIP-X402](../../nostr/nips/openagents/NIP-X402.md)
+- [OpenAgents NIP-X402](../../protocols/nostr/nips/openagents/NIP-X402.md)
 - [x402 `exact` scheme on Lightning](https://github.com/x402-foundation/x402/blob/4fcf836cc393174130e1358577ce5d37356da1c3/specs/schemes/exact/scheme_exact_lnbtc.md),
   at the commit the NIP pins.
 - [BOLT #11: Invoice Protocol for Lightning Payments](https://github.com/lightning/bolts/blob/master/11-payment-encoding.md)

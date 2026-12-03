@@ -35,18 +35,18 @@ before `OK`, and crash recovery that cuts only a partial last write.
 | File | Procedure | What it does |
 | --- | --- | --- |
 | [store_policy.coax](../../coax/lib/nostr/store_policy.coax) | `ns_class`, `ns_before`, `ns_expired` | chapter 22's kind classes, the byte order of two IDs, and NIP-40 expiry (`#authority`) |
-| [store_core.coax](../../nostr/relay/store_core.coax) | `ns_store_plan`, `ns_store_apply`, `ns_store_admit` | every decision: verified only, one record per ID, replacement, ephemeral, room; split into a plan and its application so a file can record the plan first (`#authority`) |
+| [store_core.coax](../../protocols/nostr/relay/store_core.coax) | `ns_store_plan`, `ns_store_apply`, `ns_store_admit` | every decision: verified only, one record per ID, replacement, ephemeral, room; split into a plan and its application so a file can record the plan first (`#authority`) |
 | | `ns_store_duplicate`, `ns_store_compact`, `ns_store_room` | the same ID again; dropping replaced records and expired regular events when the table or arena is full |
-| [store_dedup_policy.coax](../../nostr/relay/store_dedup_policy.coax) | `ns_original_before` | the order of two exact originals: byte by byte, then the shorter first (`#authority`) |
-| [store.coax](../../nostr/relay/store.coax) | `rsd_rec`, `rsd_verified`, `rsd_admit`, `rsd_query` | the relay's face: copies chapter 34's `RsAdmit` into a record and calls store_core |
-| [store_file.coax](../../nostr/relay/store_file.coax) | `ns_file_header`, `ns_file_next`, `ns_file_replay_reason` | the file's framing and replay's reading rule (`#authority`) |
-| [store_recover.coax](../../nostr/relay/store_recover.coax) | `nsr_region`, `nsr_frame`, `nsr_replayed` | what replay does at each frame: read on, stop, cut or refuse (`#authority`) |
-| [store_saved.coax](../../nostr/relay/store_saved.coax) | `rsd_admit_saved`, `rsd_replay` | the glue: save before apply, and the replay loop over the host's file |
+| [store_dedup_policy.coax](../../protocols/nostr/relay/store_dedup_policy.coax) | `ns_original_before` | the order of two exact originals: byte by byte, then the shorter first (`#authority`) |
+| [store.coax](../../protocols/nostr/relay/store.coax) | `rsd_rec`, `rsd_verified`, `rsd_admit`, `rsd_query` | the relay's face: copies chapter 34's `RsAdmit` into a record and calls store_core |
+| [store_file.coax](../../protocols/nostr/relay/store_file.coax) | `ns_file_header`, `ns_file_next`, `ns_file_replay_reason` | the file's framing and replay's reading rule (`#authority`) |
+| [store_recover.coax](../../protocols/nostr/relay/store_recover.coax) | `nsr_region`, `nsr_frame`, `nsr_replayed` | what replay does at each frame: read on, stop, cut or refuse (`#authority`) |
+| [store_saved.coax](../../protocols/nostr/relay/store_saved.coax) | `rsd_admit_saved`, `rsd_replay` | the glue: save before apply, and the replay loop over the host's file |
 | [store-file-native.c](../../coax/platform/store-file-native.c) | `cxstore_load`, `cxstore_commit`, `cxstore_truncate` | the C host: read, append with `pwrite` and `fsync`, truncate |
 
 The registry also lists
-[store_snapshot.coax](../../nostr/relay/store_snapshot.coax) and
-[store_dedup_rewrite.coax](../../nostr/relay/store_dedup_rewrite.coax).
+[store_snapshot.coax](../../protocols/nostr/relay/store_snapshot.coax) and
+[store_dedup_rewrite.coax](../../protocols/nostr/relay/store_dedup_rewrite.coax).
 They frame and rewrite a bounded snapshot (an `NSLG` header, a count, then
 length-prefixed originals) from the store's first ingress work. The relay
 doesn't use them: its file is the append-only log below.
@@ -116,7 +116,7 @@ host's `cxstore_commit` writes with `pwrite` and calls `fsync`. A new file is
 created with `O_EXCL` and its directory is synced, so the first acknowledged
 events can't vanish with the file's directory entry after a power loss.
 
-<!-- source: nostr/examples/store-events.coax save -->
+<!-- source: protocols/nostr/examples/store-events.coax save -->
 ```jai
 // store_saved.coax's rsd_save and rsd_admit_saved, with the file in memory:
 // decide, append the frame (4-byte big-endian length, then the exact
@@ -182,7 +182,7 @@ bring back a version it replaced, so the operator decides. A cut truncates
 the file at the frame. That frame's `OK` was never sent, because the sync
 didn't finish.
 
-<!-- source: nostr/examples/store-events.coax replay -->
+<!-- source: protocols/nostr/examples/store-events.coax replay -->
 ```jai
 // store_saved.coax's rsd_replay line for line, with cxstore_byte and
 // cxstore_truncate replaced by the buffer. Each frame's fate is
@@ -331,7 +331,7 @@ the file. Note c's frame starts at 3270: a 4-byte header and 348 bytes.
 
 ## The example
 
-The example is [nostr/examples/store-events.coax](../../nostr/examples/store-events.coax).
+The example is [protocols/nostr/examples/store-events.coax](../../protocols/nostr/examples/store-events.coax).
 It loads the store, the file and recovery units and chapter 21's signer. It:
 
 1. signs 14 events, rewrites the note with its `content` member first, and
@@ -346,13 +346,13 @@ It loads the store, the file and recovery units and chapter 21's signer. It:
 
 The whole program:
 
-<!-- source: nostr/examples/store-events.coax example -->
+<!-- source: protocols/nostr/examples/store-events.coax example -->
 ```jai
-#load "../../nostr/relay/store.coax";
-#load "../../nostr/relay/store_file.coax";
-#load "../../nostr/relay/store_recover.coax";
-#load "../../coax/lib/nostr/event_sign.coax";
-#load "../../coax/lib/nostr/event_verify_fast.coax";
+#load "../relay/store.coax";
+#load "../relay/store_file.coax";
+#load "../relay/store_recover.coax";
+#load "../../../coax/lib/nostr/event_sign.coax";
+#load "../../../coax/lib/nostr/event_verify_fast.coax";
 #import "Basic";
 
 // The relay's clock for the whole run: 2026-11-01T00:00:00Z.
@@ -366,7 +366,7 @@ REASON :: [12] string.["accepted", "duplicate", "superseded", "bad event", "bad 
   "auth kind", "tags", "time", "expired", "auth required", "full"];
 
 // A store with room for six records, and its file. The file is a byte
-// buffer here: nostr/relay/relay.coax keeps it on disk through
+// buffer here: protocols/nostr/relay/relay.coax keeps it on disk through
 // coax/platform/store-file-native.c, which `coax run` doesn't link.
 Store :: struct {
   arena: [4096] u8; recs: [6] RsdRec;
@@ -647,11 +647,11 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run nostr/examples/store-events.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/store-events.coax --run-steps 250000000
 ```
 
 The output has the store's records after every step; the full transcript is
-[nostr/fixtures/store-events.out](../../nostr/fixtures/store-events.out). Steps 3,
+[protocols/nostr/fixtures/store-events.out](../../protocols/nostr/fixtures/store-events.out). Steps 3,
 10, 14, 15 and 19, the file and the replays:
 
 ```text
@@ -735,7 +735,7 @@ record is now #2.
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/store-events.coax](../../nostr/examples/checks/store-events.coax),
+[protocols/nostr/examples/checks/store-events.coax](../../protocols/nostr/examples/checks/store-events.coax),
 which loads the example, so running the example doesn't run them:
 
 - the note and the two tie events signed by Coax are byte for byte the
@@ -755,7 +755,7 @@ which loads the example, so running the example doesn't run them:
 Python's events are constants at the top of the checks file, above the
 listing.
 
-<!-- source: nostr/examples/checks/store-events.coax check -->
+<!-- source: protocols/nostr/examples/checks/store-events.coax check -->
 ```jai
 // The 19 insertions of the example, as Python's events, and the verdict
 // worked out by hand for each from NIP-01 and Python's ids.
@@ -857,7 +857,7 @@ holds_all :: (st: [] Store) -> bool {
 To run them:
 
 ```shell
-coax/bin/coax test nostr/examples/checks/store-events.coax --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/store-events.coax --run-steps 250000000
 ```
 
 On 2026-11-01 `coax test` ran 471 checks, including the loaded units' own
@@ -865,7 +865,7 @@ checks, and all passed in 151 s. The interpreter has a fixed limit on
 aggregate traversal per check, and one BIP-340 verification uses a large
 share of it, so the replays are split into one check each: the 19
 insertions take 1.5 billion steps and about 57 s. `coax mutate
-nostr/examples/checks/store-events.coax --root-only` killed 41 of 41
+protocols/nostr/examples/checks/store-events.coax --root-only` killed 41 of 41
 mutants in the checks' own procedures. A first run left 6 survivors: the
 hand file wrote the two zero header bytes into a reused store (now each
 damage case gets a new, zeroed store), and `holds_all` was only ever asked
@@ -942,8 +942,8 @@ and are replayed on every start.
 
 ## Sources
 
-- [NIP-01](../../nostr/nips/official/01.md): replaceable, ephemeral and addressable
+- [NIP-01](../../protocols/nostr/nips/official/01.md): replaceable, ephemeral and addressable
   kinds, the same-timestamp lowest-ID rule, and `OK` with `duplicate:` and
   `error:`.
-- [NIP-40](../../nostr/nips/official/40.md), Expiration Timestamp.
+- [NIP-40](../../protocols/nostr/nips/official/40.md), Expiration Timestamp.
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

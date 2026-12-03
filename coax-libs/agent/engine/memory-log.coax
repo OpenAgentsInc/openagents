@@ -5,7 +5,7 @@
 //   mem_line     event i of a log as its line
 //   mem_unline   a line read back as the log's next event
 // The consent ledger beside it is consent-gate.coax's (gt_line, gt_unline); the hex and field
-// readers both use are there. Fixtures: proto/coder/consent-memory-ledgers-v1.json, lines the Coder
+// readers both use are there. Fixtures: protocols/proto/coder/consent-memory-ledgers-v1.json, lines the Coder
 // CLI wrote, checked by ledger-profile.coax.
 #load "memory.coax";
 #load "consent-gate.coax";

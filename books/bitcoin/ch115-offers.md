@@ -1021,17 +1021,17 @@ offer_proof_vartime :: (invoice: [] Bolt12, preimage: [] u8, keep: [] u64, payer
 ## The example
 
 The example,
-[bitcoin/examples/lightning-offers.coax](../../bitcoin/examples/lightning-offers.coax),
+[protocols/bitcoin/examples/lightning-offers.coax](../../protocols/bitcoin/examples/lightning-offers.coax),
 reads BOLT 12's vectors, takes apart one of its offers and its signed
 invoice request, then follows Dave, a seller hiding behind a blinded path
 from Carol, and Erin, who buys three. Dave's offer leads to Erin's
 request, Dave's invoice and Erin's payer proof, and then each is changed.
 
-<!-- source: bitcoin/examples/lightning-offers.coax example -->
+<!-- source: protocols/bitcoin/examples/lightning-offers.coax example -->
 ```jai
-#load "../../coax/lib/lightning/offers.coax";
-#load "../../coax/lib/lightning/onion.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/lightning/offers.coax";
+#load "../../../coax/lib/lightning/onion.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 // Bytes as lowercase hex.
@@ -1363,14 +1363,14 @@ changing them
 
 The book's checks run this program in debug and release builds and
 compare the output with
-[bitcoin/fixtures/lightning-offers.out](../../bitcoin/fixtures/lightning-offers.out).
+[protocols/bitcoin/fixtures/lightning-offers.out](../../protocols/bitcoin/fixtures/lightning-offers.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/lightning-offers.coax](../../bitcoin/examples/checks/lightning-offers.coax),
+[protocols/bitcoin/examples/checks/lightning-offers.coax](../../protocols/bitcoin/examples/checks/lightning-offers.coax),
 which loads the example:
 
 - each of the 291 characters of BOLT 12's signed request, changed,
@@ -1383,7 +1383,7 @@ which loads the example:
 - a payer proof of BOLT 12's invoice that keeps any of 16 choices of
   fields checks, with one marker per hidden field after the first
 
-<!-- source: bitcoin/examples/checks/lightning-offers.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/lightning-offers.coax check -->
 ```jai
 // Without a checksum, a changed character of a signed invoice request
 // still refuses: the prefix, the separator, the padding, the framing or
@@ -1457,7 +1457,7 @@ proves :: (mask: int) -> bool {
 ```
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/lightning-offers.coax --run-steps 250000000
+coax/bin/coax test protocols/bitcoin/examples/checks/lightning-offers.coax --run-steps 250000000
 ```
 
 `coax test` runs 342 checks, including the loaded files' own checks, in

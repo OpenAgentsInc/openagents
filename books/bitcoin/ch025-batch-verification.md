@@ -327,17 +327,17 @@ probability about `1/n`.
 
 ## The example
 
-The example, [bitcoin/examples/schnorr-batch.coax](../../bitcoin/examples/schnorr-batch.coax),
+The example, [protocols/bitcoin/examples/schnorr-batch.coax](../../protocols/bitcoin/examples/schnorr-batch.coax),
 verifies BIP-340's valid test vectors as one batch, puts each invalid
 vector in a batch with two valid ones, changes one bit of one signature
 among five, builds two wrong signatures that cancel without randomizers,
 and counts point operations per signature as the batch grows from 1 to
 64.
 
-<!-- source: bitcoin/examples/schnorr-batch.coax example -->
+<!-- source: protocols/bitcoin/examples/schnorr-batch.coax example -->
 ```jai
-#load "../../coax/lib/crypto/schnorr_batch.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/crypto/schnorr_batch.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 show :: (label: string, bytes: [] u8) {
@@ -523,7 +523,7 @@ Point operations per signature as the batch grows (the valid vectors, repeated)
 
 The book's checks run this program in debug and release builds and
 compare the output with
-[bitcoin/fixtures/schnorr-batch.out](../../bitcoin/fixtures/schnorr-batch.out).
+[protocols/bitcoin/fixtures/schnorr-batch.out](../../protocols/bitcoin/fixtures/schnorr-batch.out).
 
 ## Measured speed
 
@@ -591,7 +591,7 @@ way of batching:
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/schnorr-batch.coax](../../bitcoin/examples/checks/schnorr-batch.coax),
+[protocols/bitcoin/examples/checks/schnorr-batch.coax](../../protocols/bitcoin/examples/checks/schnorr-batch.coax),
 which loads the example:
 
 - seeded batches of two to four valid vectors, some with one bit of one
@@ -599,7 +599,7 @@ which loads the example:
   verifies alone
 - for 64 seeds, the 16 randomizers are in `1 .. n-1` and differ
 
-<!-- source: bitcoin/examples/checks/schnorr-batch.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/schnorr-batch.coax check -->
 ```jai
 // Seeded batches of the valid vectors, some with one bit of one signature
 // changed: the batch accepts exactly when every signature alone does.
@@ -631,7 +631,7 @@ which loads the example:
 ```
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/schnorr-batch.coax --run-steps 250000000
+coax/bin/coax test protocols/bitcoin/examples/checks/schnorr-batch.coax --run-steps 250000000
 ```
 
 `coax test` runs 151 checks, including the loaded files' own checks, on

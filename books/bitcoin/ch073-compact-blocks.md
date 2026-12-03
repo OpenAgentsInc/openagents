@@ -739,16 +739,16 @@ cmpct_getblocktxn_reply :: (count: int, have: bool, height: int, tip: int) -> in
 ## The example
 
 The example is
-[bitcoin/examples/compact-blocks.coax](../../bitcoin/examples/compact-blocks.coax).
+[protocols/bitcoin/examples/compact-blocks.coax](../../protocols/bitcoin/examples/compact-blocks.coax).
 It computes block 413,567's short IDs, rebuilds mainnet block 514,999
 from a mempool with three transactions missing, sends prefilled
 transactions, tries four collisions and two malformed messages, and runs
 the high-bandwidth peer choice and the replies.
 
-<!-- source: bitcoin/examples/compact-blocks.coax example -->
+<!-- source: protocols/bitcoin/examples/compact-blocks.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/cmpctblock.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/bitcoin/cmpctblock.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -991,7 +991,7 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run bitcoin/examples/compact-blocks.coax
+coax/bin/coax run protocols/bitcoin/examples/compact-blocks.coax
 ```
 
 It prints:
@@ -1072,13 +1072,13 @@ out the oldest peer, which is now peer 1.
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/compact-blocks.coax](../../bitcoin/examples/checks/compact-blocks.coax),
+[protocols/bitcoin/examples/checks/compact-blocks.coax](../../protocols/bitcoin/examples/checks/compact-blocks.coax),
 which loads the example. They rebuild block 514,999 with each of its
 transactions prefilled beside the coinbase, round-trip `getblocktxn` for
 every subset of six indexes, and check that short IDs fit 48 bits and
 change with the nonce:
 
-<!-- source: bitcoin/examples/checks/compact-blocks.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/compact-blocks.coax check -->
 ```jai
 // Any prefilled set rebuilds block 514,999 byte for byte from a mempool
 // that holds every other transaction: the coinbase and transaction i are
@@ -1128,7 +1128,7 @@ change with the nonce:
 ```
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/compact-blocks.coax
+coax/bin/coax test protocols/bitcoin/examples/checks/compact-blocks.coax
 ```
 
 `coax test` runs 137 checks, including the loaded files' own checks, on

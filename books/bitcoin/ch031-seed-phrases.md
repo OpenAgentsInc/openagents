@@ -617,18 +617,18 @@ old procedures; they are unchanged, and its fixture still matches.
 ## The example
 
 The example is
-[bitcoin/examples/seed-phrases.coax](../../bitcoin/examples/seed-phrases.coax). It
+[protocols/bitcoin/examples/seed-phrases.coax](../../protocols/bitcoin/examples/seed-phrases.coax). It
 works the all-zero checksum by hand, shows each size, reads the hamster
 vector's first words as indexes, runs all 24 English reference vectors both
 ways with their seeds, shows the passphrase and PBKDF2's rounds, counts the
 last words that pass a checksum, tries the first vector of every other
 language in the file, and prints each refusal.
 
-<!-- source: bitcoin/examples/seed-phrases.coax example -->
+<!-- source: protocols/bitcoin/examples/seed-phrases.coax example -->
 ```jai
-#load "../../coax/lib/crypto/bip39.coax";
-#load "../../coax/lib/nostr/hex.coax";
-#load "../../coax/tests/bitcoin/bip39_vectors.coax";
+#load "../../../coax/lib/crypto/bip39.coax";
+#load "../../../coax/lib/nostr/hex.coax";
+#load "../../../coax/tests/bitcoin/bip39_vectors.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -780,7 +780,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run bitcoin/examples/seed-phrases.coax
+coax/bin/coax run protocols/bitcoin/examples/seed-phrases.coax
 ```
 
 The output:
@@ -863,14 +863,14 @@ What the output shows:
   accepted.
 
 The book's checks run this program in debug and release builds and compare
-the output with [bitcoin/fixtures/seed-phrases.out](../../bitcoin/fixtures/seed-phrases.out).
+the output with [protocols/bitcoin/fixtures/seed-phrases.out](../../protocols/bitcoin/fixtures/seed-phrases.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/seed-phrases.coax](../../bitcoin/examples/checks/seed-phrases.coax),
+[protocols/bitcoin/examples/checks/seed-phrases.coax](../../protocols/bitcoin/examples/checks/seed-phrases.coax),
 which loads the example:
 
 - all 24 English vectors both ways, with the work buffer zero after each
@@ -885,7 +885,7 @@ which loads the example:
   checksum bit away fails;
 - a passphrase with a trailing space, against `hashlib`.
 
-<!-- source: bitcoin/examples/checks/seed-phrases.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/seed-phrases.coax check -->
 ```jai
 // Every English vector in trezor/python-mnemonic's vectors.json, both ways,
 // with the work buffer zero after each call and nothing written past the
@@ -965,8 +965,8 @@ which loads the example:
 To run them:
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/seed-phrases.coax
-coax/bin/coax mutate bitcoin/examples/checks/seed-phrases.coax --root-only
+coax/bin/coax test protocols/bitcoin/examples/checks/seed-phrases.coax
+coax/bin/coax mutate protocols/bitcoin/examples/checks/seed-phrases.coax --root-only
 ```
 
 `coax test` runs 85 checks, including the loaded files' own checks, in about 100 seconds on 2026-11-02 on a loaded machine. The checks file has no procedures of its own, so root-only mutation finds no site in it; the example's own procedures were not mutated for this chapter.

@@ -548,16 +548,16 @@ lnc_htlc_signed_vartime :: (ch: LncChannel, cm: LncCommit, htlcs: [] LncHtlc, in
 ## The example
 
 The example,
-[bitcoin/examples/lightning-commitment.coax](../../bitcoin/examples/lightning-commitment.coax),
+[protocols/bitcoin/examples/lightning-commitment.coax](../../protocols/bitcoin/examples/lightning-commitment.coax),
 builds Appendix B's funding output, then every commitment of Appendices
 C and F with all their HTLC transactions, each signed by both peers and
 compared with BOLT 3. It lists one commitment's outputs with and
 without anchors, then spends the outputs under chapter 36's interpreter.
 
-<!-- source: bitcoin/examples/lightning-commitment.coax example -->
+<!-- source: protocols/bitcoin/examples/lightning-commitment.coax example -->
 ```jai
-#load "../../coax/lib/lightning/commitment.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/lightning/commitment.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 // Bytes as lowercase hex.
@@ -805,14 +805,14 @@ What the output shows:
 
 The book's checks run this program in debug and release builds and
 compare the output with
-[bitcoin/fixtures/lightning-commitment.out](../../bitcoin/fixtures/lightning-commitment.out).
+[protocols/bitcoin/fixtures/lightning-commitment.out](../../protocols/bitcoin/fixtures/lightning-commitment.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/lightning-commitment.coax](../../bitcoin/examples/checks/lightning-commitment.coax),
+[protocols/bitcoin/examples/checks/lightning-commitment.coax](../../protocols/bitcoin/examples/checks/lightning-commitment.coax),
 which loads the example:
 
 - for Appendix C's five HTLCs at twelve feerates, with and without
@@ -823,7 +823,7 @@ which loads the example:
 - the commitment number comes back from the locktime and sequence for
   numbers from 0 to 2^48 - 1
 
-<!-- source: bitcoin/examples/checks/lightning-commitment.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/lightning-commitment.coax check -->
 ```jai
 // For Appendix C's five HTLCs at twelve feerates, with and without
 // anchors: the outputs are in BIP-69 order, the HTLC outputs are the
@@ -878,7 +878,7 @@ FEERATES :: [12] int.[0, 253, 647, 648, 2069, 2070, 2194, 3702, 3703, 4914, 9651
 ```
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/lightning-commitment.coax
+coax/bin/coax test protocols/bitcoin/examples/checks/lightning-commitment.coax
 ```
 
 `coax test` runs 501 checks, including the loaded files' own checks, in

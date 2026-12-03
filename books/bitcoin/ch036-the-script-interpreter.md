@@ -1249,17 +1249,17 @@ encoding rules on their own.
 ## The example
 
 The example is
-[bitcoin/examples/script-interpreter.coax](../../bitcoin/examples/script-interpreter.coax).
+[protocols/bitcoin/examples/script-interpreter.coax](../../protocols/bitcoin/examples/script-interpreter.coax).
 It writes CScriptNums, runs sixteen library cases and the three signed
 spends with a lock time byte changed, then runs every runnable row of
 `script_tests.json`, every input of every script transaction in
 `tx_valid.json` and `tx_invalid.json` under the first flag set Core's
 test gives it, and every row of `sighash.json`.
 
-<!-- source: bitcoin/examples/script-interpreter.coax example -->
+<!-- source: protocols/bitcoin/examples/script-interpreter.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/script.coax";
-#load "../../coax/tests/bitcoin/script_vectors.coax";
+#load "../../../coax/lib/bitcoin/script.coax";
+#load "../../../coax/tests/bitcoin/script_vectors.coax";
 #import "Basic";
 
 // The transaction, its inputs, outputs and witness items, and the bytes of
@@ -1382,7 +1382,7 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run bitcoin/examples/script-interpreter.coax --run-steps 250000000
+coax/bin/coax run protocols/bitcoin/examples/script-interpreter.coax --run-steps 250000000
 ```
 
 It prints:
@@ -1502,21 +1502,21 @@ What the output shows:
 
 The book's checks run this program in debug and release builds and
 compare the output with
-[bitcoin/fixtures/script-interpreter.out](../../bitcoin/fixtures/script-interpreter.out).
+[protocols/bitcoin/fixtures/script-interpreter.out](../../protocols/bitcoin/fixtures/script-interpreter.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/script-interpreter.coax](../../bitcoin/examples/checks/script-interpreter.coax),
+[protocols/bitcoin/examples/checks/script-interpreter.coax](../../protocols/bitcoin/examples/checks/script-interpreter.coax),
 which loads the example. In the checking interpreter one ECDSA
 verification takes tens of millions of steps, so the checks run every
 row that never reaches the curve, one in sixteen of the rows that verify
 one or two signatures, and every row of `sighash.json`. The example and
 `script.py` run every row natively.
 
-<!-- source: bitcoin/examples/checks/script-interpreter.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/script-interpreter.coax check -->
 ```jai
 // Every row of script_tests.json whose signatures, if any, never reach the
 // curve gives exactly the error Core's test expects. The rows that verify
@@ -1566,8 +1566,8 @@ one or two signatures, and every row of `sighash.json`. The example and
 To run them:
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/script-interpreter.coax
-coax/bin/coax mutate bitcoin/examples/checks/script-interpreter.coax --root-only
+coax/bin/coax test protocols/bitcoin/examples/checks/script-interpreter.coax
+coax/bin/coax mutate protocols/bitcoin/examples/checks/script-interpreter.coax --root-only
 ```
 
 `coax test` runs 179 checks, including the loaded files' own checks, in about 45 seconds of CPU time on 2026-11-03. The checks file has no procedures of its own, so root-only mutation finds no site in it; the example's helpers are checked by the output comparison.

@@ -186,7 +186,7 @@ duplicate key: a signed rumor is `NIP59_RUMOR`, as NIP-59 requires.
 
 ## The example
 
-The example is [nostr/examples/gift-wrap.coax](../../nostr/examples/gift-wrap.coax).
+The example is [protocols/nostr/examples/gift-wrap.coax](../../protocols/nostr/examples/gift-wrap.coax).
 It wraps Alice's message for Bob with the fixed entropy, peels the wrap and
 the seal one at a time with Bob's key, and opens the wrap with
 `nip59_unwrap_checked`. It then shows nine refusals:
@@ -204,9 +204,9 @@ Last, it opens the wrap printed in NIP-59's own example with the recipient
 key the NIP publishes. The NIP's two long constants are at the end of the
 file, outside the listing.
 
-<!-- source: nostr/examples/gift-wrap.coax example -->
+<!-- source: protocols/nostr/examples/gift-wrap.coax example -->
 ```jai
-#load "../../coax/lib/nostr/nip59.coax";
+#load "../../../coax/lib/nostr/nip59.coax";
 #import "Basic";
 
 print_hex :: (label: string, bytes: [] u8) {
@@ -390,7 +390,7 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run nostr/examples/gift-wrap.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/gift-wrap.coax --run-steps 250000000
 ```
 
 The secp256k1 tables are built at compile time and need more than the
@@ -468,14 +468,14 @@ What the output shows:
   the content is the NIP's sentence.
 
 The book's checks run this program in debug and release builds and compare
-the output with [nostr/fixtures/gift-wrap.out](../../nostr/fixtures/gift-wrap.out).
+the output with [protocols/nostr/fixtures/gift-wrap.out](../../protocols/nostr/fixtures/gift-wrap.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/gift-wrap.coax](../../nostr/examples/checks/gift-wrap.coax),
+[protocols/nostr/examples/checks/gift-wrap.coax](../../protocols/nostr/examples/checks/gift-wrap.coax),
 which loads the example. The independent values come from
 [nip59_reference.py](../../coax/tests/nostr/nip59_reference.py), a
 pure-Python NIP-59 written for this chapter from NIP-01, NIP-44, NIP-59,
@@ -497,7 +497,7 @@ The checks compare:
 - the `forge` wrap of Alice's rumor sealed by Carol refused as
   `NIP59_IDENTITY`, with `out` cleared.
 
-<!-- source: nostr/examples/checks/gift-wrap.coax check -->
+<!-- source: protocols/nostr/examples/checks/gift-wrap.coax check -->
 ```jai
 // Chapter 25's rumor, seal and wrap as written by
 // coax/tests/nostr/nip59_reference.py: a pure-Python NIP-59 (integers,
@@ -578,8 +578,8 @@ To run them:
 
 ```shell
 python3 coax/tests/nostr/nip59_reference.py
-coax/bin/coax test nostr/examples/checks/gift-wrap.coax --run-steps 250000000
-coax/bin/coax mutate nostr/examples/checks/gift-wrap.coax --root-only --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/gift-wrap.coax --run-steps 250000000
+coax/bin/coax mutate protocols/nostr/examples/checks/gift-wrap.coax --root-only --run-steps 250000000
 ```
 
 On 2026-11-01, `coax test` ran 434 checks, including the loaded files' own
@@ -642,9 +642,9 @@ verification record for them yet.
 
 ## Sources
 
-- [NIP-59](../../nostr/nips/official/59.md), the three layers, the timestamp rule
+- [NIP-59](../../protocols/nostr/nips/official/59.md), the three layers, the timestamp rule
   and the example the chapter opens.
-- [NIP-44](../../nostr/nips/official/44.md), the encryption of the seal and the
+- [NIP-44](../../protocols/nostr/nips/official/44.md), the encryption of the seal and the
   wrap.
-- [NIP-01](../../nostr/nips/official/01.md), the event and its ID.
+- [NIP-01](../../protocols/nostr/nips/official/01.md), the event and its ID.
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

@@ -473,15 +473,15 @@ bf_basic_vartime :: (block: [] u8, prevouts: [] u8, prev_header: [] u8, ins: [] 
 ## The example
 
 The example is
-[bitcoin/examples/block-filters.coax](../../bitcoin/examples/block-filters.coax).
+[protocols/bitcoin/examples/block-filters.coax](../../protocols/bitcoin/examples/block-filters.coax).
 It builds a small set, then the basic filter of testnet block 49,291 from
 BIP-158's test vectors, matches scripts against it, shows the decode
 check, and chains the genesis filter header.
 
-<!-- source: bitcoin/examples/block-filters.coax example -->
+<!-- source: protocols/bitcoin/examples/block-filters.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/blockfilter.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/bitcoin/blockfilter.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 CODES :: [5] string.["ok", "buffer too small", "bad block", "bad spent scripts", "bad filter"];
@@ -589,17 +589,17 @@ coinbase output, in 4 bytes.
 
 The book's checks run this program in debug and release builds and
 compare the output with
-[bitcoin/fixtures/block-filters.out](../../bitcoin/fixtures/block-filters.out).
+[protocols/bitcoin/fixtures/block-filters.out](../../protocols/bitcoin/fixtures/block-filters.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/block-filters.coax](../../bitcoin/examples/checks/block-filters.coax),
+[protocols/bitcoin/examples/checks/block-filters.coax](../../protocols/bitcoin/examples/checks/block-filters.coax),
 which loads the example:
 
-<!-- source: bitcoin/examples/checks/block-filters.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/block-filters.coax check -->
 ```jai
 // Every element of each BIP-158 block is in that block's filter: a filter
 // has no false negatives. And every cut of the filter is refused.
@@ -638,7 +638,7 @@ which loads the example:
 ```
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/block-filters.coax
+coax/bin/coax test protocols/bitcoin/examples/checks/block-filters.coax
 ```
 
 On 2026-11-03 `coax test` runs 88 checks, including those of the files it

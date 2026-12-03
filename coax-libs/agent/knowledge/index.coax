@@ -1,7 +1,7 @@
 // OpenAgents Shared Knowledge Base — Workspace Index, Disk Cache & Hybrid Retrieval (#14058).
 //
 // Indexes Markdown documents across `docs/`, `*/book/`, `docs/transcripts/`,
-// `nostr/nips/openagents/`, and workspace root docs (`AGENTS.md`, `INVARIANTS.md`, `README.md`):
+// `protocols/nostr/nips/openagents/`, and workspace root docs (`AGENTS.md`, `INVARIANTS.md`, `README.md`):
 //   - Heading-aware + bounded-window chunking with exact 1-based line ranges & byte offsets
 //   - Inverted BM25 lexical index reusing `bs_bm25` (psionic/lib/book-search/rank.coax)
 //   - Reader-computed 64-dim unit dense semantic embeddings (quantized s16 in memory & cache)
@@ -443,7 +443,7 @@ kb_walk_subdir_ex :: (
 //   1. Workspace root docs (`AGENTS.md`, `INVARIANTS.md`, `README.md`, ...)
 //   2. All `*/book/` directories (all 9+ repo books)
 //   3. `docs/transcripts/` (all podcast/session transcripts)
-//   4. `nostr/nips/openagents/` (NIP-KB and OpenAgents NIPs)
+//   4. `protocols/nostr/nips/openagents/` (NIP-KB and OpenAgents NIPs)
 //   5. Remaining `docs/` subtrees (skipping `docs/transcripts/` already added and `archive/`)
 //   6. Optional workspace `knowledge/` or `notes/` directories
 //   7. Project `.library/` docs, `.openagents/handoffs/`, `.library/handoffs/`, and `OA_HANDOFF_PATHS` (#14176)
@@ -478,8 +478,8 @@ kb_scan_corpus_ex :: (idx: [] KbIndex, root: string, dry_run: bool, out_nfiles: 
   // 3. `docs/transcripts/` first so transcripts are prioritized ahead of ephemeral verification/audit dumps.
   kb_walk_subdir_ex(idx, root, "docs/transcripts", -1, false, dry_run, w[..], nfiles_io[..], fp_lo[..], fp_hi[..]);
 
-  // 4. `nostr/nips/openagents/` (NIP-KB and OpenAgents NIPs).
-  kb_walk_subdir_ex(idx, root, "nostr/nips/openagents", -1, false, dry_run, w[..], nfiles_io[..], fp_lo[..], fp_hi[..]);
+  // 4. `protocols/nostr/nips/openagents/` (NIP-KB and OpenAgents NIPs).
+  kb_walk_subdir_ex(idx, root, "protocols/nostr/nips/openagents", -1, false, dry_run, w[..], nfiles_io[..], fp_lo[..], fp_hi[..]);
 
   // 5. Remaining `docs/` files first (top-level `docs/*.md`), then subdirectories (avoiding duplicating `docs/transcripts`).
   docs_full_b: [FS_PATH_MAX] u8;
@@ -1308,7 +1308,7 @@ kb_search :: (idx: [] KbIndex, query: string, limit: int, kind_filter: string, r
       lex_scores[c] *= 0.65;
     } else if idx[0].files[fi].kind == KB_KIND_BOOK || idx[0].files[fi].kind == KB_KIND_TRANSCRIPT ||
               idx[0].files[fi].kind == KB_KIND_LIBRARY || idx[0].files[fi].kind == KB_KIND_HANDOFF ||
-              kb_rec_starts(rel, "nostr/nips/") {
+              kb_rec_starts(rel, "protocols/nostr/nips/") {
       lex_scores[c] *= 1.20;
     }
     if ep_file.count > 0 && rel == ep_file {

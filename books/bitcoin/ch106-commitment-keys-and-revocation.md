@@ -226,16 +226,16 @@ lnk_revocation_privkey :: (revocation_secret: [] u8, commitment_secret: [] u8, o
 ## The example
 
 The example,
-[bitcoin/examples/lightning-keys.coax](../../bitcoin/examples/lightning-keys.coax),
+[protocols/bitcoin/examples/lightning-keys.coax](../../protocols/bitcoin/examples/lightning-keys.coax),
 runs BOLT 3's Appendix E, derives every key of one of Bob's commitments,
 and then revokes it: Alice stores Bob's per-commitment secrets with
 chapter 107's shachain and makes the revocation private key.
 
-<!-- source: bitcoin/examples/lightning-keys.coax example -->
+<!-- source: protocols/bitcoin/examples/lightning-keys.coax example -->
 ```jai
-#load "../../coax/lib/lightning/keys.coax";
-#load "../../coax/lib/lightning/shachain.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/lightning/keys.coax";
+#load "../../../coax/lib/lightning/shachain.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 // Bytes as lowercase hex.
@@ -333,7 +333,7 @@ main :: () {
 From the repository root:
 
 ```shell
-coax/bin/coax run bitcoin/examples/lightning-keys.coax
+coax/bin/coax run protocols/bitcoin/examples/lightning-keys.coax
 ```
 
 The output:
@@ -383,14 +383,14 @@ What the output shows:
 
 The book's checks run this program in debug and release builds and
 compare the output with
-[bitcoin/fixtures/lightning-keys.out](../../bitcoin/fixtures/lightning-keys.out).
+[protocols/bitcoin/fixtures/lightning-keys.out](../../protocols/bitcoin/fixtures/lightning-keys.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/lightning-keys.coax](../../bitcoin/examples/checks/lightning-keys.coax),
+[protocols/bitcoin/examples/checks/lightning-keys.coax](../../protocols/bitcoin/examples/checks/lightning-keys.coax),
 which loads the example:
 
 - for four basepoints and four commitments, the derived private key
@@ -400,7 +400,7 @@ which loads the example:
 - two commitments from one revocation basepoint get different revocation
   keys, and neither secret alone is either
 
-<!-- source: bitcoin/examples/checks/lightning-keys.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/lightning-keys.coax check -->
 ```jai
 // For four basepoint secrets and four commitments of one seed, the
 // derived private key times G is the derived public key.
@@ -433,7 +433,7 @@ which loads the example:
 ```
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/lightning-keys.coax
+coax/bin/coax test protocols/bitcoin/examples/checks/lightning-keys.coax
 ```
 
 `coax test` runs 153 checks, including the loaded files' own checks, in

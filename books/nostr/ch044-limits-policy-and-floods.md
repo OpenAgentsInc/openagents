@@ -30,15 +30,15 @@ once and shows what the relay does when each budget runs out.
 
 | File | Procedure | What it does |
 | --- | --- | --- |
-| [relay_rate.coax](../../nostr/relay/relay_rate.coax) | `rt_take` | one message against one fixed window (`#authority`, new in this chapter) |
+| [relay_rate.coax](../../protocols/nostr/relay/relay_rate.coax) | `rt_take` | one message against one fixed window (`#authority`, new in this chapter) |
 | | `rt_event`, `rt_req`, `rt_key_slot` | an `EVENT`'s connection and key windows, a `REQ`'s connection window, and the table of keys |
 | | `RtConfig`, `rt_default`, `rt_config_ok` | the configurable limits: 120 `EVENT`s and 120 `REQ`s per connection and 60 `EVENT`s per key, a minute each |
 | | `rt_prefix`, `rt_text`, `rt_nip11` | the `rate-limited:` reasons, and the limits written into the NIP-11 document |
-| [relay_server.coax](../../nostr/relay/relay_server.coax) | `RS_MAX_*`, `rs_req`, `rs_sub_open`, `rs_admit_policy` | the R1 limits: frames, subscriptions, filters, query cost, tags, `created_at` (`#authority`) |
-| [relay_route.coax](../../nostr/relay/relay_route.coax) | `rr_free_slot`, `rr_deadline`, `rr_frame_read`, `rr_message` | connection slots, deadlines, frame refusals and the `NOTICE` or `CLOSED` choice (`#authority`) |
-| [store_core.coax](../../nostr/relay/store_core.coax) | `RSD_MAX`, `RSD_ARENA`, `ns_store_admit` | the store's record and byte caps (`#authority`) |
+| [relay_server.coax](../../protocols/nostr/relay/relay_server.coax) | `RS_MAX_*`, `rs_req`, `rs_sub_open`, `rs_admit_policy` | the R1 limits: frames, subscriptions, filters, query cost, tags, `created_at` (`#authority`) |
+| [relay_route.coax](../../protocols/nostr/relay/relay_route.coax) | `rr_free_slot`, `rr_deadline`, `rr_frame_read`, `rr_message` | connection slots, deadlines, frame refusals and the `NOTICE` or `CLOSED` choice (`#authority`) |
+| [store_core.coax](../../protocols/nostr/relay/store_core.coax) | `RSD_MAX`, `RSD_ARENA`, `ns_store_admit` | the store's record and byte caps (`#authority`) |
 | [relay_poll_budget.coax](../../coax/lib/net/relay_poll_budget.coax) | `rcp_step` | the client side: a bound on the work one poll may do (`#authority`) |
-| [relay.coax](../../nostr/relay/relay.coax) | `ry_serve`, `ry_req`, `ry_event` | the R1 relay program, which calls the procedures above |
+| [relay.coax](../../protocols/nostr/relay/relay.coax) | `ry_serve`, `ry_req`, `ry_event` | the R1 relay program, which calls the procedures above |
 
 `relay.coax` calls `relay_rate.coax`: each connection has an `RtConn`, the
 relay one `RtKeys`, `ry_event` charges an EVENT once its signature holds
@@ -99,7 +99,7 @@ counter has a start time and a count:
 window, so a corrected clock never locks a client out for longer than a
 minute.
 
-<!-- source: nostr/relay/relay_rate.coax take -->
+<!-- source: protocols/nostr/relay/relay_rate.coax take -->
 ```jai
 // Whether w no longer counts at now: never opened, RT_WINDOW seconds old,
 // or opened after now (the clock went back).
@@ -337,7 +337,7 @@ don't know, so `rt_nip11` adds three of this relay's own to the
 document and the decisions together. A configuration with a limit below 1
 or above 1,000,000 is refused, and no document is written:
 
-<!-- source: nostr/relay/relay_rate.coax nip11 -->
+<!-- source: protocols/nostr/relay/relay_rate.coax nip11 -->
 ```jai
 // The relay's document base with cfg's three limits added to its
 // limitation object: the length written, or -1. The limitation object must
@@ -377,7 +377,7 @@ step 4 closes.
 ## The example
 
 The example is
-[nostr/examples/relay-limits.coax](../../nostr/examples/relay-limits.coax). It loads
+[protocols/nostr/examples/relay-limits.coax](../../protocols/nostr/examples/relay-limits.coax). It loads
 `relay_server.coax`, `relay_route.coax`, `relay_rate.coax`,
 `store_core.coax` and `relay_poll_budget.coax`, with no sockets and no
 signer. It:
@@ -394,7 +394,7 @@ signer. It:
 
 The trace:
 
-<!-- source: nostr/examples/relay-limits.coax trace -->
+<!-- source: protocols/nostr/examples/relay-limits.coax trace -->
 ```jai
 // The chapter's hand trace: a configuration of 3 EVENTs and 2 REQs per
 // connection and 2 EVENTs per key, a minute each, and eleven messages on
@@ -435,7 +435,7 @@ trace :: () {
 
 The `EVENT` floods:
 
-<!-- source: nostr/examples/relay-limits.coax event_flood -->
+<!-- source: protocols/nostr/examples/relay-limits.coax event_flood -->
 ```jai
 // EVENT floods at the relay's defaults (120 a minute per connection, 60 per
 // key). Each EVENT is charged before its signature is checked, so a flood
@@ -485,7 +485,7 @@ event_flood :: () {
 
 The `REQ` flood, in the relay's order:
 
-<!-- source: nostr/examples/relay-limits.coax req_flood -->
+<!-- source: protocols/nostr/examples/relay-limits.coax req_flood -->
 ```jai
 // 125 REQs in one second on one connection, each with a new subscription
 // id, through the relay's order: the REQ rate first, then rs_req's filter
@@ -522,7 +522,7 @@ req_flood :: (subs: [] RsSub) {
 
 The document, and the deliberately broken configurations:
 
-<!-- source: nostr/examples/relay-limits.coax nip11 -->
+<!-- source: protocols/nostr/examples/relay-limits.coax nip11 -->
 ```jai
 // The relay's document with the rate limits added from the same RtConfig
 // the decisions use, and a configuration that is refused.
@@ -542,12 +542,12 @@ advertise :: () {
 Run it:
 
 ```shell
-coax/bin/coax run nostr/examples/relay-limits.coax
+coax/bin/coax run protocols/nostr/examples/relay-limits.coax
 ```
 
 Its output after the trace, in full (the book's checks compare it in debug
 and release with
-[nostr/fixtures/relay-limits.out](../../nostr/fixtures/relay-limits.out)):
+[protocols/nostr/fixtures/relay-limits.out](../../protocols/nostr/fixtures/relay-limits.out)):
 
 ```text
 == EVENT floods at the defaults: 120 per connection, 60 per key, 120 REQs, a minute each
@@ -615,7 +615,7 @@ enforce. The program exits with status 0.
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/relay-limits.coax](../../nostr/examples/checks/relay-limits.coax),
+[protocols/nostr/examples/checks/relay-limits.coax](../../protocols/nostr/examples/checks/relay-limits.coax),
 which loads the example:
 
 - `rt_take` gives the same verdict as a transliteration of the Rust
@@ -631,7 +631,7 @@ which loads the example:
 - the defaults are the Rust relay's, and the R1 constants are the values
   in `relay_server.coax`'s header and the flood record.
 
-<!-- source: nostr/examples/checks/relay-limits.coax check -->
+<!-- source: protocols/nostr/examples/checks/relay-limits.coax check -->
 ```jai
 // The Rust relay's counter (crates/nostr-relay at 0b401561a0^,
 // gateway/rate.rs), transliterated: a counter is created at a key's first
@@ -716,7 +716,7 @@ HAND_DOC :: "{\"name\":\"OpenAgents Relay\",\"description\":\"OpenAgents-owned N
 To run them:
 
 ```shell
-coax/bin/coax test nostr/examples/checks/relay-limits.coax
+coax/bin/coax test protocols/nostr/examples/checks/relay-limits.coax
 ```
 
 On 2026-11-01 `coax test` ran 323 checks, including the loaded units' own
@@ -727,11 +727,11 @@ killed them).
 
 ### The library change
 
-`nostr/relay/relay_rate.coax` is new, `#authority`, and loads nothing.
+`protocols/nostr/relay/relay_rate.coax` is new, `#authority`, and loads nothing.
 Its seven checks were written first. On 2026-11-01:
 
-- `coax test nostr/relay/relay_rate.coax --library`: 7 of 7 pass.
-- `coax mutate nostr/relay/relay_rate.coax --library`: 215 mutants,
+- `coax test protocols/nostr/relay/relay_rate.coax --library`: 7 of 7 pass.
+- `coax mutate protocols/nostr/relay/relay_rate.coax --library`: 215 mutants,
   215 killed, 0 survived, with no mutant marked equivalent. The first runs
   left 9 and then 4 alive; each was killed by a new check or by restating
   code whose mutants could not be observed (the document search became a
@@ -786,9 +786,9 @@ this chapter, because `relay.coax`, `relay_route.coax` and
 
 ## Sources
 
-- [NIP-01](../../nostr/nips/official/01.md): `OK`, `CLOSED` and `NOTICE`, and the
+- [NIP-01](../../protocols/nostr/nips/official/01.md): `OK`, `CLOSED` and `NOTICE`, and the
   `rate-limited:`, `restricted:`, `invalid:` and `error:` prefixes.
-- [NIP-11](../../nostr/nips/official/11.md): the `limitation` object, and clients
+- [NIP-11](../../protocols/nostr/nips/official/11.md): the `limitation` object, and clients
   ignoring unknown fields.
 - The Rust relay at `0b401561a0^`: `crates/nostr-relay/src/gateway/rate.rs`
   (`allow_counter`, `MAX_RATE_KEYS`) and `gateway/config.rs` (the default

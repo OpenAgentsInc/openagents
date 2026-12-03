@@ -808,7 +808,7 @@ doesn't, he would not, because only the newest list counts.
 ## The example
 
 The example is
-[nostr/examples/small-content.coax](../../nostr/examples/small-content.coax). It
+[protocols/nostr/examples/small-content.coax](../../protocols/nostr/examples/small-content.coax). It
 signs 14 events with BIP-340 test keys: the torrent TOR, the
 games G1 (NIP-64's Ruy Lopez example) and G2, the listing L, the proofs PB
 and PD, the found logs FB, FD and FC, the locked listing LK, the curation
@@ -818,13 +818,13 @@ serialized, read, and its values printed from the reading. Then it reads
 each with this chapter's code. The refusals use unsigned events, because
 no signer here would write them.
 
-<!-- source: nostr/examples/small-content.coax example -->
+<!-- source: protocols/nostr/examples/small-content.coax example -->
 ```jai
-#load "../../coax/lib/nostr/nip35.coax";
-#load "../../coax/lib/nostr/nip64.coax";
-#load "../../coax/lib/nostr/nipcc.coax";
-#load "../../coax/lib/nostr/nipf4.coax";
-#load "../../coax/lib/nostr/event_sign.coax";
+#load "../../../coax/lib/nostr/nip35.coax";
+#load "../../../coax/lib/nostr/nip64.coax";
+#load "../../../coax/lib/nostr/nipcc.coax";
+#load "../../../coax/lib/nostr/nipf4.coax";
+#load "../../../coax/lib/nostr/event_sign.coax";
 #import "Basic";
 
 TORRENT :: [10] string.["ok", "event", "kind", "missing x", "bad hash", "bad file size", "empty value", "bad i prefix", "limit", "repeated x"];
@@ -1102,11 +1102,11 @@ NCC_PROOF_NIP :: "{\"kind\":7517,\"content\":\"Geocache verification for npub1qc
 Run it:
 
 ```shell
-coax/bin/coax run nostr/examples/small-content.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/small-content.coax --run-steps 250000000
 ```
 
 It prints this transcript, which is kept in
-[nostr/fixtures/small-content.out](../../nostr/fixtures/small-content.out) and which
+[protocols/nostr/fixtures/small-content.out](../../protocols/nostr/fixtures/small-content.out) and which
 the book's checks compare in debug and release. It exits with status 0.
 
 ```text
@@ -1185,7 +1185,7 @@ diagnostic:
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/small-content.coax](../../nostr/examples/checks/small-content.coax),
+[protocols/nostr/examples/checks/small-content.coax](../../protocols/nostr/examples/checks/small-content.coax),
 which loads the example, so running the example doesn't run them. They
 compare the code with values that share no code with it:
 
@@ -1204,7 +1204,7 @@ compare the code with values that share no code with it:
 - The geocaching verdicts and winners by hand, in two orders and without
   Dave's log; the podcast credits by hand.
 
-<!-- source: nostr/examples/checks/small-content.coax check -->
+<!-- source: protocols/nostr/examples/checks/small-content.coax check -->
 ```jai
 // The ids from a Python script written from NIP-01, NIP-19, BIP-340,
 // NIP-35, NIP-CC and NIP-F4 (it shares no code with Coax): hashlib.sha256
@@ -1341,7 +1341,7 @@ py :: (k: int, out: [] u8, scratch: [] u8) -> NostrEvent {
 ```
 
 ```shell
-coax/bin/coax test nostr/examples/checks/small-content.coax --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/small-content.coax --run-steps 250000000
 ```
 
 `coax test` runs 391 checks, including the loaded files' own checks; all
@@ -1433,10 +1433,10 @@ mutation run of the example were not run.
 
 ## Sources
 
-- [NIP-35](../../nostr/nips/official/35.md)
-- [NIP-64](../../nostr/nips/official/64.md)
-- [NIP-CC](../../nostr/nips/official/CC.md)
-- [NIP-F4](../../nostr/nips/official/F4.md)
+- [NIP-35](../../protocols/nostr/nips/official/35.md)
+- [NIP-64](../../protocols/nostr/nips/official/64.md)
+- [NIP-CC](../../protocols/nostr/nips/official/CC.md)
+- [NIP-F4](../../protocols/nostr/nips/official/F4.md)
 - [BIP-340](https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki), for the signatures in the checks
 - [RFC 3986](https://www.rfc-editor.org/rfc/rfc3986), for the magnet link's percent-encoding
 - The PGN specification: [pgn-spec-commented](https://github.com/mliebelt/pgn-spec-commented/blob/main/pgn-specification.md)

@@ -1,6 +1,6 @@
 // The one codec for agent accounts and their grants (GitHub #13211): the messages of
-// proto/openagents/account/v1alpha1/agents.proto, read and written with the codec Coax generates
-// from proto/descriptors/account-agents.pb, never by hand. The API (agents.c, through C), the
+// protocols/proto/openagents/account/v1alpha1/agents.proto, read and written with the codec Coax generates
+// from protocols/proto/descriptors/account-agents.pb, never by hand. The API (agents.c, through C), the
 // /settings/agents and /login/device page (metaverse/web/agents.coax) and the `openagents`
 // CLI all use these functions, so the three can't drift.
 //
@@ -9,7 +9,7 @@
 // the first refusal. Writing never decides anything.
 //   coax/bin/coax test coax-libs/cloud/agent-wire.coax
 #load "agent-policy.coax";
-#import_proto "../../proto/descriptors/account-agents.pb" as AW;
+#import_proto "../../protocols/proto/descriptors/account-agents.pb" as AW;
 
 AW_HOSTS :: 8;
 AW_KEYS :: 16;

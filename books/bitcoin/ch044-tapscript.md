@@ -448,16 +448,16 @@ calls it.
 
 ## The example
 
-The example is [bitcoin/examples/tapscript.coax](../../bitcoin/examples/tapscript.coax).
+The example is [protocols/bitcoin/examples/tapscript.coax](../../protocols/bitcoin/examples/tapscript.coax).
 It runs the seven Taproot rows of `script_tests.json`, then a selection of
 the library's Taproot cases by group: the key path, the script path,
 signatures, the budget and the rest of tapscript. Then it runs all 83
 cases and counts the `OP_SUCCESSx` opcodes.
 
-<!-- source: bitcoin/examples/tapscript.coax example -->
+<!-- source: protocols/bitcoin/examples/tapscript.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/script.coax";
-#load "../../coax/tests/bitcoin/script_vectors.coax";
+#load "../../../coax/lib/bitcoin/script.coax";
+#load "../../../coax/tests/bitcoin/script_vectors.coax";
 #import "Basic";
 
 // The transaction, its inputs, outputs and witness items, and the bytes of
@@ -539,7 +539,7 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run bitcoin/examples/tapscript.coax --run-steps 250000000
+coax/bin/coax run protocols/bitcoin/examples/tapscript.coax --run-steps 250000000
 ```
 
 It prints:
@@ -629,17 +629,17 @@ What the output shows:
 
 The book's checks run this program in debug and release builds and
 compare the output with
-[bitcoin/fixtures/tapscript.out](../../bitcoin/fixtures/tapscript.out).
+[protocols/bitcoin/fixtures/tapscript.out](../../protocols/bitcoin/fixtures/tapscript.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/tapscript.coax](../../bitcoin/examples/checks/tapscript.coax),
+[protocols/bitcoin/examples/checks/tapscript.coax](../../protocols/bitcoin/examples/checks/tapscript.coax),
 which loads the example.
 
-<!-- source: bitcoin/examples/checks/tapscript.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/tapscript.coax check -->
 ```jai
 // The seven Taproot rows of script_tests.json give Core's results.
 #test "tapscript: script_tests.json's Taproot rows" #steps 2000000000 {
@@ -672,7 +672,7 @@ which loads the example.
 To run them:
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/tapscript.coax --run-steps 250000000 --only tapscript:
+coax/bin/coax test protocols/bitcoin/examples/checks/tapscript.coax --run-steps 250000000 --only tapscript:
 ```
 
 On 2026-11-03 both checks pass.

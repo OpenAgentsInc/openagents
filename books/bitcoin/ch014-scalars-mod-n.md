@@ -151,15 +151,15 @@ gives a number that ends in `...20a1`:
 
 ## The example
 
-The example is [bitcoin/examples/scalars.coax](../../bitcoin/examples/scalars.coax). It
+The example is [protocols/bitcoin/examples/scalars.coax](../../protocols/bitcoin/examples/scalars.coax). It
 prints `n`'s limbs, reduces `2^256 - 1`, wraps addition and multiplication
 at `n`, inverts 2, checks the Montgomery constants, admits four secret keys
 and shows three refusals.
 
-<!-- source: bitcoin/examples/scalars.coax example -->
+<!-- source: protocols/bitcoin/examples/scalars.coax example -->
 ```jai
-#load "../../coax/lib/crypto/secp_scalar.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/crypto/secp_scalar.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -234,7 +234,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run bitcoin/examples/scalars.coax
+coax/bin/coax run protocols/bitcoin/examples/scalars.coax
 ```
 
 The output matches the values worked out by hand: `2^256 - 1` reduces to
@@ -276,7 +276,7 @@ The refusals:
 - The inverse of 0 is refused.
 
 The book's checks run this program in debug and release builds and compare
-the output with [bitcoin/fixtures/scalars.out](../../bitcoin/fixtures/scalars.out).
+the output with [protocols/bitcoin/fixtures/scalars.out](../../protocols/bitcoin/fixtures/scalars.out).
 
 ## How the code is checked
 
@@ -307,7 +307,7 @@ python3 coax/tests/nostr/scalar.py
   that multiplying by `k` equals `k` additions and that every edge value
   times its inverse is 1:
 
-<!-- source: bitcoin/examples/scalars.coax check -->
+<!-- source: protocols/bitcoin/examples/scalars.coax check -->
 ```jai
 // R^2 mod n by doubling only: start from R = 2^256 mod n and add it to
 // itself 256 times, which multiplies by 2^256. The result is the
@@ -353,7 +353,7 @@ EDGES :: [6] string.[
 To run all the checks:
 
 ```shell
-coax/bin/coax test bitcoin/examples/scalars.coax
+coax/bin/coax test protocols/bitcoin/examples/scalars.coax
 coax/bin/coax mutate coax/lib/crypto/secp_scalar.coax
 ```
 

@@ -35,9 +35,9 @@ NIP-59.
 
 | File | What it does |
 | --- | --- |
-| [nostr/examples/differential.coax](../../nostr/examples/differential.coax) | The method in Coax: the relay's query against NIP-01's filter text over 500 generated cases, a seeded fault and its minimization |
-| [nostr/relay/store.coax](../../nostr/relay/store.coax) | `rsd_query`, the query that `nostr/relay/relay.coax` answers a REQ with |
-| [nostr/relay/filter_read.coax](../../nostr/relay/filter_read.coax), [filter.coax](../../coax/lib/nostr/filter.coax) | The REQ filter reader and `nf_match` (chapter 23) |
+| [protocols/nostr/examples/differential.coax](../../protocols/nostr/examples/differential.coax) | The method in Coax: the relay's query against NIP-01's filter text over 500 generated cases, a seeded fault and its minimization |
+| [protocols/nostr/relay/store.coax](../../protocols/nostr/relay/store.coax) | `rsd_query`, the query that `protocols/nostr/relay/relay.coax` answers a REQ with |
+| [protocols/nostr/relay/filter_read.coax](../../protocols/nostr/relay/filter_read.coax), [filter.coax](../../coax/lib/nostr/filter.coax) | The REQ filter reader and `nf_match` (chapter 23) |
 | [coax/tests/nostr/relay_rust_differential.py](../../coax/tests/nostr/relay_rust_differential.py) | The Coax relay against the Rust relay, 114 observations, run by `rust_relay_differential.sh` in the sandbox `rust_relay_sandbox.sh` builds |
 | [coax/tests/nostr/relay_differential.py](../../coax/tests/nostr/relay_differential.py) | The Coax relay against relay.openagents.com's recorded answers to the project page's five REQs |
 
@@ -92,7 +92,7 @@ The example in this chapter uses three classes: match, explained (one of
 three known rules) and unexplained. Its known rules are the relay rules
 that NIP-01's filter section alone doesn't state:
 
-<!-- source: nostr/examples/differential.coax known -->
+<!-- source: protocols/nostr/examples/differential.coax known -->
 ```jai
 // The known differences: each a rule the relay follows that the filter
 // section alone does not state, with its reason.
@@ -122,12 +122,12 @@ known_rule :: (c: Case, i: int) -> int {
 ## Two implementations of one query
 
 The example compares the query the relay serves with a reference written
-from the filter section of [NIP-01](../../nostr/nips/official/01.md).
+from the filter section of [NIP-01](../../protocols/nostr/nips/official/01.md).
 
 A generated case is a list of up to six events, published in order, and one
 filter. The events and the filter are plain values, not JSON:
 
-<!-- source: nostr/examples/differential.coax model -->
+<!-- source: protocols/nostr/examples/differential.coax model -->
 ```jai
 // One generated event. author 0 is A (df00...00), 1 is B (dd00...00). id is
 // the id's first byte; the other 31 bytes are 0. tag 0 is none, 1 t=nostr,
@@ -150,7 +150,7 @@ Case :: struct { n: int; ev: [6] Ev; f: Flt; }
 The generator is xorshift32 from seed 94. Each draw is the new state mod the
 size of the value set:
 
-<!-- source: nostr/examples/differential.coax generate -->
+<!-- source: protocols/nostr/examples/differential.coax generate -->
 ```jai
 // xorshift32 from a fixed seed: the same cases on every run and every target.
 Rng :: struct { s: u32; }
@@ -195,16 +195,16 @@ code. Each event goes into a fresh store through `ns_store_admit`, so
 replacement and ephemeral kinds behave as in the relay. The filter is
 written as REQ JSON and read with `filter_read`. `rsd_query` answers at
 `ASK`, one minute after the events were admitted, as
-`nostr/relay/relay.coax` does. Signatures and ids are not part of this
+`protocols/nostr/relay/relay.coax` does. Signatures and ids are not part of this
 differential; chapter 34 covers admission, and the records hold the fields
 admission reads.
 
-<!-- source: nostr/examples/differential.coax relay -->
+<!-- source: protocols/nostr/examples/differential.coax relay -->
 ```jai
 // Implementation 1: the relay. Each event goes into a fresh store through
 // ns_store_admit (replacement, ephemeral kinds); the filter goes through
 // filter_read, as a REQ does; rsd_query answers at ASK, exactly as
-// nostr/relay/relay.coax does. The answer is event numbers, in the relay's
+// protocols/nostr/relay/relay.coax does. The answer is event numbers, in the relay's
 // order. fault plants one bug: until compared with >= instead of >.
 Relay :: struct { arena: [4096] u8; recs: [8] RsdRec; s: [1] RsdStore; }
 relay_answer :: (c: Case, fault: bool, out: [] int) -> int {
@@ -241,7 +241,7 @@ first, and in the case of ties the event with the lowest id (first in
 lexical order) should be first". It compares ids as hex text. It doesn't
 load `filter.coax` or the store.
 
-<!-- source: nostr/examples/differential.coax reference -->
+<!-- source: protocols/nostr/examples/differential.coax reference -->
 ```jai
 // Implementation 2: NIP-01's filter section read literally, over the model.
 // "All of the conditions of a filter that are specified must match";
@@ -290,7 +290,7 @@ known rule explains, counting the rule, and then applies the filter's
 limit. (The relay's `rs_limit` caps a limit at 127, more than the six events
 a case can hold.) The two lists must then be equal, in order.
 
-<!-- source: nostr/examples/differential.coax compare -->
+<!-- source: protocols/nostr/examples/differential.coax compare -->
 ```jai
 MATCH :: 0; EXPLAINED :: 1; UNEXPLAINED :: 2;
 Verdict :: struct {
@@ -339,7 +339,7 @@ The result is 1-minimal: removing any one remaining part makes the
 difference go away. A fuller minimizer would also shrink values, such as
 moving a time towards `NOW`; this one removes parts only.
 
-<!-- source: nostr/examples/differential.coax minimize -->
+<!-- source: protocols/nostr/examples/differential.coax minimize -->
 ```jai
 // Remove event i (later events keep their names) or filter field k.
 without_event :: (c: Case, i: int) -> Case {
@@ -432,12 +432,12 @@ Without the fault, the relay returns e4 and the case matches.
 ## The example
 
 The example is
-[nostr/examples/differential.coax](../../nostr/examples/differential.coax). It
+[protocols/nostr/examples/differential.coax](../../protocols/nostr/examples/differential.coax). It
 prints the known rules and case 0, runs the 500 cases against the relay as
 built and against the seeded fault, then prints the first unexplained case
 and its minimization. Its main part:
 
-<!-- source: nostr/examples/differential.coax main -->
+<!-- source: protocols/nostr/examples/differential.coax main -->
 ```jai
 CASES :: 500;
 SEED :: 94;
@@ -496,7 +496,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run nostr/examples/differential.coax
+coax/bin/coax run protocols/nostr/examples/differential.coax
 ```
 
 The output (the same in debug and release):
@@ -561,7 +561,7 @@ What it shows:
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/differential.coax](../../nostr/examples/checks/differential.coax),
+[protocols/nostr/examples/checks/differential.coax](../../protocols/nostr/examples/checks/differential.coax),
 which loads the example. They compare the example's parts with values
 worked out by hand:
 
@@ -599,7 +599,7 @@ worked out by hand:
 - the REQ JSON for an empty filter, for every field at once and for single
   authors.
 
-<!-- source: nostr/examples/checks/differential.coax check -->
+<!-- source: protocols/nostr/examples/checks/differential.coax check -->
 ```jai
 dv_ev :: (name: int, author: int, kind: int, created: int, id: int, tag: int, expiry: int) -> Ev {
   return Ev.{name = name, author = author, kind = kind, created = created, id = id, tag = tag, expiry = expiry};
@@ -828,7 +828,7 @@ RULE_WANT :: [12] int.[1, 0, 0, -1, 1, 1, -1, -1, -1, 1, 1, -1];
 Run them:
 
 ```shell
-coax/bin/coax test nostr/examples/checks/differential.coax
+coax/bin/coax test protocols/nostr/examples/checks/differential.coax
 ```
 
 All 17 of this file's checks pass, with the 302 library checks the file
@@ -920,9 +920,9 @@ versions, and nothing ships them.
 
 ## Sources
 
-- [NIP-01](../../nostr/nips/official/01.md): filters, `since` and `until`, `limit`
+- [NIP-01](../../protocols/nostr/nips/official/01.md): filters, `since` and `until`, `limit`
   and order, replaceable and ephemeral kinds.
-- [NIP-40](../../nostr/nips/official/40.md): "Relays SHOULD NOT send expired events
+- [NIP-40](../../protocols/nostr/nips/official/40.md): "Relays SHOULD NOT send expired events
   to clients, even if they are stored."
 - The records:
   [2026-10-30-coax-relay-r1-rust-differential.md](../../docs/verification/2026-10-30-coax-relay-r1-rust-differential.md)

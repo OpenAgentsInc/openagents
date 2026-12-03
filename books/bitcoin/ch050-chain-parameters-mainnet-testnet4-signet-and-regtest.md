@@ -866,16 +866,16 @@ checked a signet block before this chapter.
 ## The example
 
 The example is
-[bitcoin/examples/chain-params.coax](../../bitcoin/examples/chain-params.coax). It
+[protocols/bitcoin/examples/chain-params.coax](../../protocols/bitcoin/examples/chain-params.coax). It
 prints each network's parameters with its genesis block built and checked,
 the mainnet genesis coinbase, signet's challenge and magic, the solutions
 of signet blocks 1 and 19,990, five changed copies of block 1, the
 network for each magic, and the BIP-30 blocks.
 
-<!-- source: bitcoin/examples/chain-params.coax example -->
+<!-- source: protocols/bitcoin/examples/chain-params.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/chainparams.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/bitcoin/chainparams.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 put_hex :: (b: [] u8) {
@@ -1043,14 +1043,14 @@ signed or not.
 
 The book's checks run this program in debug and release builds and
 compare the output with
-[bitcoin/fixtures/chain-params.out](../../bitcoin/fixtures/chain-params.out).
+[protocols/bitcoin/fixtures/chain-params.out](../../protocols/bitcoin/fixtures/chain-params.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/chain-params.coax](../../bitcoin/examples/checks/chain-params.coax),
+[protocols/bitcoin/examples/checks/chain-params.coax](../../protocols/bitcoin/examples/checks/chain-params.coax),
 which loads the example:
 
 - each network's Base58, bech32 and BIP-32 prefixes against chapters 26,
@@ -1062,7 +1062,7 @@ which loads the example:
   genesis block, and its genesis `nBits` against `powLimit`;
 - signet block 1, a changed signature, and custom challenges.
 
-<!-- source: bitcoin/examples/checks/chain-params.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/chain-params.coax check -->
 ```jai
 // Each network's prefixes are the ones chapters 26, 28, 29 and 32 encode:
 // Base58 versions, the bech32 human-readable part, and the BIP-32
@@ -1113,7 +1113,7 @@ which loads the example:
 ```
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/chain-params.coax
+coax/bin/coax test protocols/bitcoin/examples/checks/chain-params.coax
 ```
 
 `coax test` runs 346 checks, including the loaded files' own checks, in

@@ -1,5 +1,5 @@
 // Microcoder's worker lines, one codec for both ends (compliance plan step C11, GitHub #13250;
-// proto/coder/microcoder-worker-lines-v1.json). The worker (coder/tui/mcworker.coax) and its
+// protocols/proto/coder/microcoder-worker-lines-v1.json). The worker (coder/tui/mcworker.coax) and its
 // owners (mcworker-client.coax for Coder's terminal and the turn runner, coder/tui/memory.coax for
 // embeddings) speak one JSON object a line each way. Every line is written and read here.
 //
@@ -55,7 +55,7 @@
 // not fit. The readers look members up by name, in any order, and take what the two ends always
 // took: a member of another type reads as absent.
 //   coax/bin/coax test coax-libs/agent/engine/mcworker-wire.coax --library
-//   coax/web/tool.sh coax-libs/agent/engine/mcworker-profile.coax proto/coder/microcoder-worker-lines-v1.json
+//   coax/web/tool.sh coax-libs/agent/engine/mcworker-profile.coax protocols/proto/coder/microcoder-worker-lines-v1.json
 #load "../../../coax/lib/claude/fields.coax";
 #load "../session/stream.coax";
 

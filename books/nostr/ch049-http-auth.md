@@ -183,16 +183,16 @@ is in the list, so the answer is 401.
 
 ## The example
 
-The example is [nostr/examples/http-auth.coax](../../nostr/examples/http-auth.coax).
+The example is [protocols/nostr/examples/http-auth.coax](../../protocols/nostr/examples/http-auth.coax).
 It builds the header of the worked example and serves it twice. It signs a
 second event one second later and sends it with one field wrong at a time,
 then accepts and replays it. Last, it checks NIP-98's own example header.
 
-<!-- source: nostr/examples/http-auth.coax example -->
+<!-- source: protocols/nostr/examples/http-auth.coax example -->
 ```jai
-#load "../../coax/lib/nostr/event_sign.coax";
-#load "../../coax/lib/nostr/base64.coax";
-#load "../../coax-libs/cloud/nip98.coax";
+#load "../../../coax/lib/nostr/event_sign.coax";
+#load "../../../coax/lib/nostr/base64.coax";
+#load "../../../coax-libs/cloud/nip98.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -365,7 +365,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run nostr/examples/http-auth.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/http-auth.coax --run-steps 250000000
 ```
 
 The output matches the worked values: 144 bytes of tags, a 488-byte event
@@ -431,14 +431,14 @@ were changed. A server that skipped the ID check and verified the signature
 over the claimed ID would accept it.
 
 The book's checks run this program in debug and release builds and compare
-the output with [nostr/fixtures/http-auth.out](../../nostr/fixtures/http-auth.out).
+the output with [protocols/nostr/fixtures/http-auth.out](../../protocols/nostr/fixtures/http-auth.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/http-auth.coax](../../nostr/examples/checks/http-auth.coax),
+[protocols/nostr/examples/checks/http-auth.coax](../../protocols/nostr/examples/checks/http-auth.coax),
 which loads the example, so running the example doesn't run them. The
 independent values come from
 [nip59_reference.py](../../coax/tests/nostr/nip59_reference.py), a
@@ -456,7 +456,7 @@ They also check every refusal code, the inclusive time bounds, and replay:
 the same ID refuses the second time, a refused request leaves its ID unused,
 and a full list refuses.
 
-<!-- source: nostr/examples/checks/http-auth.coax check -->
+<!-- source: protocols/nostr/examples/checks/http-auth.coax check -->
 ```jai
 // The example's request signed by coax/tests/nostr/nip59_reference.py, a
 // pure-Python BIP-340 signer and NIP-01 serializer that shares no code with
@@ -568,8 +568,8 @@ b64_len :: (n: int) -> int { return (n + 2) / 3 * 4; }
 To run them:
 
 ```shell
-coax/bin/coax test nostr/examples/checks/http-auth.coax --run-steps 250000000
-coax/bin/coax mutate nostr/examples/checks/http-auth.coax --root-only --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/http-auth.coax --run-steps 250000000
+coax/bin/coax mutate protocols/nostr/examples/checks/http-auth.coax --root-only --run-steps 250000000
 ```
 
 `coax test` runs 368 checks, including the loaded files' own checks, in
@@ -619,6 +619,6 @@ These were not rerun today.
 
 ## Sources
 
-- [NIP-98](../../nostr/nips/official/98.md)
+- [NIP-98](../../protocols/nostr/nips/official/98.md)
 - [RFC 4648](https://www.rfc-editor.org/rfc/rfc4648), base64.
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

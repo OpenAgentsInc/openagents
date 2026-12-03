@@ -26,9 +26,9 @@ other side sends and writes what its own side sends.
 | [message.coax](../../coax/lib/nostr/message.coax) | `nostr_message_read(text)` | The client's reader: one relay frame (`EVENT`, `OK`, `EOSE`, `CLOSED`, `NOTICE`) into a `NostrMessage` of spans into `text`, or a refusal (`#authority`) |
 | | `nostr_message_event_verify_vartime(text, out, overlap)` | Reads an `EVENT` frame and verifies the event it carries with chapter 21's verifier |
 | | `nostr_message_write_event`, `_req`, `_close` | The client's writers: `["EVENT",<event>]`, `["REQ",<sub>,<filter>...]` and `["CLOSE",<sub>]`; each returns the frame's length or -1 |
-| [message_server.coax](../../nostr/relay/message_server.coax) | `ms_read(text)` | The relay's reader: one client frame (`EVENT`, `REQ`, `CLOSE`, `AUTH`, `COUNT`) into an `MsMsg` with the decoded subscription id and the byte ranges of the event or filters (`#authority`) |
+| [message_server.coax](../../protocols/nostr/relay/message_server.coax) | `ms_read(text)` | The relay's reader: one client frame (`EVENT`, `REQ`, `CLOSE`, `AUTH`, `COUNT`) into an `MsMsg` with the decoded subscription id and the byte ranges of the event or filters (`#authority`) |
 | | `ms_write_event`, `ms_write_ok`, `ms_write_eose`, `ms_write_closed`, `ms_write_notice` | The relay's writers; each returns the frame's length or -1 |
-| [message_agree.coax](../../nostr/relay/message_agree.coax) | `ma_prefixes`, `ma_sub`, `ma_relay_frames`, `ma_client_frames` | Ties the two codecs together: the same bounds, the same prefixes, and each side reads what the other writes. The relay doesn't build when they disagree |
+| [message_agree.coax](../../protocols/nostr/relay/message_agree.coax) | `ma_prefixes`, `ma_sub`, `ma_relay_frames`, `ma_client_frames` | Ties the two codecs together: the same bounds, the same prefixes, and each side reads what the other writes. The relay doesn't build when they disagree |
 
 `message.coax` loads chapter 23's `filter.coax`, so the client writes `REQ`
 filters with `nf_write`. `message_server.coax` loads only `json.coax`: the
@@ -206,7 +206,7 @@ The frame is 1 + 4 + 1 + 66 + 1 + 5 + 1 + 24 + 1 = 104 bytes.
 ## The example
 
 The example is
-[nostr/examples/relay-messages.coax](../../nostr/examples/relay-messages.coax). It
+[protocols/nostr/examples/relay-messages.coax](../../protocols/nostr/examples/relay-messages.coax). It
 loads `message_agree.coax`, which loads both codecs, and chapter 23's
 `filter_read.coax`. It:
 
@@ -225,10 +225,10 @@ the type, the subscription id, and the byte ranges or the message. The
 events are the library's `NE_FIXTURE`, an event with escapes in its tags and
 content, so the example shows that the bytes are copied, not rewritten.
 
-<!-- source: nostr/examples/relay-messages.coax example -->
+<!-- source: protocols/nostr/examples/relay-messages.coax example -->
 ```jai
-#load "../../nostr/relay/message_agree.coax";
-#load "../../nostr/relay/filter_read.coax";
+#load "../relay/message_agree.coax";
+#load "../relay/filter_read.coax";
 #import "Basic";
 
 // Status names, in the order of each file's constants.
@@ -433,7 +433,7 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run nostr/examples/relay-messages.coax
+coax/bin/coax run protocols/nostr/examples/relay-messages.coax
 ```
 
 The program prints:
@@ -578,14 +578,14 @@ What the output shows:
 
 The book's checks run this program in debug and release builds and compare
 the output with
-[nostr/fixtures/relay-messages.out](../../nostr/fixtures/relay-messages.out).
+[protocols/nostr/fixtures/relay-messages.out](../../protocols/nostr/fixtures/relay-messages.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/relay-messages.coax](../../nostr/examples/checks/relay-messages.coax),
+[protocols/nostr/examples/checks/relay-messages.coax](../../protocols/nostr/examples/checks/relay-messages.coax),
 which loads the example. They compare the code with values from outside it:
 
 - NIP-01's own eleven `OK` examples and three `CLOSED` examples, each with
@@ -599,7 +599,7 @@ which loads the example. They compare the code with values from outside it:
   same id, and the client must read the relay's `EOSE` for it. An empty id
   and a 65-character id must refuse in the writer and in the reader.
 
-<!-- source: nostr/examples/checks/relay-messages.coax check -->
+<!-- source: protocols/nostr/examples/checks/relay-messages.coax check -->
 ```jai
 // NIP-01's own OK and CLOSED examples, with each verdict and prefix read by
 // hand from the NIP's list. NIP-01 shortens the id to "b1a649ebe8..."; the
@@ -695,8 +695,8 @@ SUB_JSON :: [4] string.["a", "\\\"", "\\\\", "é"];
 To run them:
 
 ```shell
-coax/bin/coax test nostr/examples/checks/relay-messages.coax
-coax/bin/coax mutate nostr/examples/checks/relay-messages.coax --root-only
+coax/bin/coax test protocols/nostr/examples/checks/relay-messages.coax
+coax/bin/coax mutate protocols/nostr/examples/checks/relay-messages.coax --root-only
 ```
 
 On 2026-11-01, `coax test` ran 223 checks, including the loaded files' own
@@ -711,9 +711,9 @@ chapter.
 of the captured transcript, every prefix word and a `#forall` over all 256
 byte values as a prefix character, every refusal status, the string and
 frame bounds, a tampered id reaching the verifier, and the client writers'
-exact bytes. [message_server.coax](../../nostr/relay/message_server.coax)
+exact bytes. [message_server.coax](../../protocols/nostr/relay/message_server.coax)
 checks every client frame and refusal, the 16-filter and frame bounds, and
-the relay writers' exact bytes. [message_agree.coax](../../nostr/relay/message_agree.coax)
+the relay writers' exact bytes. [message_agree.coax](../../protocols/nostr/relay/message_agree.coax)
 fails the build when the two codecs' bounds or prefixes drift, and checks
 that each side reads what the other writes.
 
@@ -746,10 +746,10 @@ chapter.
 
 ## Sources
 
-- [NIP-01](../../nostr/nips/official/01.md), the client and relay messages, the
+- [NIP-01](../../protocols/nostr/nips/official/01.md), the client and relay messages, the
   subscription id, and the `OK` and `CLOSED` messages with their prefixes.
-- [NIP-20](../../nostr/nips/official/20.md), the command results, now moved into
+- [NIP-20](../../protocols/nostr/nips/official/20.md), the command results, now moved into
   NIP-01.
-- [NIP-42](../../nostr/nips/official/42.md), the `AUTH` frame and the
+- [NIP-42](../../protocols/nostr/nips/official/42.md), the `AUTH` frame and the
   `auth-required` prefix.
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

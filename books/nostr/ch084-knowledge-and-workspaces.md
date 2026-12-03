@@ -636,7 +636,7 @@ refuses.
 
 ## The example
 
-[nostr/examples/knowledge-workspaces.coax](../../nostr/examples/knowledge-workspaces.coax)
+[protocols/nostr/examples/knowledge-workspaces.coax](../../protocols/nostr/examples/knowledge-workspaces.coax)
 runs the worked example at a fixed clock. The workspace digests are
 computed by Coax's SHA-256; the KB events were signed by an independent
 BIP-340 in Python
@@ -644,7 +644,7 @@ BIP-340 in Python
 
 The digest helper and the host's workspace:
 
-<!-- source: nostr/examples/knowledge-workspaces.coax digest -->
+<!-- source: protocols/nostr/examples/knowledge-workspaces.coax digest -->
 ```jai
 // The SHA-256 of a text, as lowercase hex: the observation's digest and the x tag.
 digest_of :: (text:string,out:[]u8)->string {
@@ -654,7 +654,7 @@ digest_of :: (text:string,out:[]u8)->string {
 }
 ```
 
-<!-- source: nostr/examples/knowledge-workspaces.coax workspace -->
+<!-- source: protocols/nostr/examples/knowledge-workspaces.coax workspace -->
 ```jai
 // The host's workspace: one binding, the entry's file at version 4, and
 // the grants it established. Carol is in the room with no grant; Bob also
@@ -681,7 +681,7 @@ show_change :: (label:string,r:WsResult) {
 
 The reader's side:
 
-<!-- source: nostr/examples/knowledge-workspaces.coax knowledge -->
+<!-- source: protocols/nostr/examples/knowledge-workspaces.coax knowledge -->
 ```jai
 show_current :: (label:string,rs:[]KbRecord) {
   c:=kb_current(rs,KBV_AUTHOR,"statistics.mmd-estimators");
@@ -695,7 +695,7 @@ show_read :: (label:string,text:string,out:[]u8,store:[]u8) {
 }
 ```
 
-<!-- source: nostr/examples/knowledge-workspaces.coax main -->
+<!-- source: protocols/nostr/examples/knowledge-workspaces.coax main -->
 ```jai
 main :: () {
   h:[64]u8;
@@ -759,11 +759,11 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run nostr/examples/knowledge-workspaces.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/knowledge-workspaces.coax --run-steps 250000000
 ```
 
 Its output, in debug and release builds alike
-([nostr/fixtures/knowledge-workspaces.out](../../nostr/fixtures/knowledge-workspaces.out)):
+([protocols/nostr/fixtures/knowledge-workspaces.out](../../protocols/nostr/fixtures/knowledge-workspaces.out)):
 
 ```text
 WS: mmd.md is at version 4; Alice and Bob both read it
@@ -829,7 +829,7 @@ workspace (generation 2) is a `conflict`. A request issued at T0 with a
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/knowledge-workspaces.coax](../../nostr/examples/checks/knowledge-workspaces.coax),
+[protocols/nostr/examples/checks/knowledge-workspaces.coax](../../protocols/nostr/examples/checks/knowledge-workspaces.coax),
 which loads the example:
 
 - The event ids and document digests from
@@ -845,7 +845,7 @@ which loads the example:
   each refuses.
 - The worked example's versions and decisions by hand.
 
-<!-- source: nostr/examples/checks/knowledge-workspaces.coax check -->
+<!-- source: protocols/nostr/examples/checks/knowledge-workspaces.coax check -->
 ```jai
 // From coax/tests/nostr/kb_vectors.py, which signs with nip59_reference.py's
 // integer secp256k1 and BIP-340 (no code shared with Coax): each event id as
@@ -903,7 +903,7 @@ kbh_w :: ()->KbRecord {r:=kbh_v(2,KBV_WITHDRAW2_ID,"");r.type=KB_WITHDRAWAL;r.en
 ```
 
 ```shell
-coax/bin/coax test nostr/examples/checks/knowledge-workspaces.coax --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/knowledge-workspaces.coax --run-steps 250000000
 ```
 
 `coax test` runs 208 checks, including the loaded files' own checks; all
@@ -960,7 +960,7 @@ On 2026-11-01, each file's checks passed (`coax test` runs the loaded files' che
 
 ## Sources
 
-- [OpenAgents NIP-KB](../../nostr/nips/openagents/NIP-KB.md)
-- [OpenAgents NIP-WS](../../nostr/nips/openagents/NIP-WS.md)
-- [OpenAgents shared contracts](../../nostr/nips/openagents/contracts.md)
+- [OpenAgents NIP-KB](../../protocols/nostr/nips/openagents/NIP-KB.md)
+- [OpenAgents NIP-WS](../../protocols/nostr/nips/openagents/NIP-WS.md)
+- [OpenAgents shared contracts](../../protocols/nostr/nips/openagents/contracts.md)
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

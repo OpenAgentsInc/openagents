@@ -362,15 +362,15 @@ erase the state and the SHA-256 intermediate afterwards (chapter 3).
 
 ## The example
 
-The example is [bitcoin/examples/ripemd160.coax](../../bitcoin/examples/ripemd160.coax).
+The example is [protocols/bitcoin/examples/ripemd160.coax](../../protocols/bitcoin/examples/ripemd160.coax).
 It prints the padding and step 0 worked out above, compresses the `abc`
 block, hashes the paper's test values, streams one million `a` bytes in
 1,000 updates, checks every split of a 1,000-byte message, computes the
 BIP-32 fingerprint, shows a broken key and shows five refusals.
 
-<!-- source: bitcoin/examples/ripemd160.coax example -->
+<!-- source: protocols/bitcoin/examples/ripemd160.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/hash160.coax";
+#load "../../../coax/lib/bitcoin/hash160.coax";
 #import "Basic";
 
 // Print a label and a 20-byte digest as lowercase hex.
@@ -513,7 +513,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run bitcoin/examples/ripemd160.coax
+coax/bin/coax run protocols/bitcoin/examples/ripemd160.coax
 ```
 
 The output matches the values worked out by hand above:
@@ -573,7 +573,7 @@ update of 1 MiB + 1 byte, a 99-byte state and a state whose buffered count
 anything.
 
 The book's checks run this program in debug and release builds and compare
-the output with [bitcoin/fixtures/ripemd160.out](../../bitcoin/fixtures/ripemd160.out).
+the output with [protocols/bitcoin/fixtures/ripemd160.out](../../protocols/bitcoin/fixtures/ripemd160.out).
 
 ## How the code is checked
 
@@ -618,10 +618,10 @@ If the local Python has no RIPEMD-160 in `hashlib`, the script skips the
 - `hash160.coax` checks the BIP-32 vector 1 fingerprint and HASH160 of the
   empty input.
 
-[bitcoin/examples/checks/ripemd160.coax](../../bitcoin/examples/checks/ripemd160.coax)
+[protocols/bitcoin/examples/checks/ripemd160.coax](../../protocols/bitcoin/examples/checks/ripemd160.coax)
 checks the 11 BIP-32 fingerprints in Coax:
 
-<!-- source: bitcoin/examples/checks/ripemd160.coax fingerprints -->
+<!-- source: protocols/bitcoin/examples/checks/ripemd160.coax fingerprints -->
 ```jai
 // Every parent/child step of BIP-32 test vectors 1-3. The parent's public
 // key and the child's parent fingerprint are decoded from the extended keys
@@ -654,7 +654,7 @@ nibble :: (c: u8) -> u8 { if c <= '9' { return c - '0'; } return c - 'a' + 10; }
 It also checks every split of a 130-byte message against a digest computed
 by Python's `hashlib`:
 
-<!-- source: bitcoin/examples/checks/ripemd160.coax splits -->
+<!-- source: protocols/bitcoin/examples/checks/ripemd160.coax splits -->
 ```jai
 // Every split of a 130-byte message into two updates gives the digest that
 // Python's hashlib computes. 130 bytes cross two block boundaries, so the
@@ -678,7 +678,7 @@ To run all the checks:
 ```shell
 coax/bin/coax test coax/lib/crypto/ripemd160.coax
 coax/bin/coax test coax/lib/bitcoin/hash160.coax
-coax/bin/coax test bitcoin/examples/checks/ripemd160.coax
+coax/bin/coax test protocols/bitcoin/examples/checks/ripemd160.coax
 coax/bin/coax mutate coax/lib/crypto/ripemd160.coax --root-only
 coax/bin/coax mutate coax/lib/bitcoin/hash160.coax --root-only
 ```

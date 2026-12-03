@@ -5,7 +5,7 @@
 #load "../../../coax/lib/sys/tool.coax";
 #load "store-oracle.coax";
 tool_main :: ()->int #export_c #effects(all) {
- o:[1]ExpOracle;fixture:[16384]u8;fn:=fs_read("proto/coder/environment-execution-v1alpha1.json",fixture[..]);d:[1]Jv;nodes:[256]JvNode;
+ o:[1]ExpOracle;fixture:[16384]u8;fn:=fs_read("protocols/proto/coder/environment-execution-v1alpha1.json",fixture[..]);d:[1]Jv;nodes:[256]JvNode;
  if fn<1 || !jv_parse(d[..],cast(string)fixture[0..<fn],nodes[..]) {return 2;}
  bytes:[32768]u8;writer:[1]Jo;jo_start(writer[..],bytes[..]);jv_write(d[0],jv_get(d[0],0,"binding"),writer[..]);binding:[1]ExBinding;ba:[1024]u8;
  if !ex_binding_read(jo_text(writer[..]),binding[..],ba[..]) {return 2;}b:=binding[0];

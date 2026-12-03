@@ -25,7 +25,7 @@ stack asks a signer for a signature without ever holding the key.
 | [entropy.js](../../coax/web/entropy.js) and [entropy-wasm.c](../../coax/platform/entropy-wasm.c) | The browser host effect: WebCrypto `getRandomValues` in chunks of 65,536 bytes |
 | [secp_scalar.coax](../../coax/lib/crypto/secp_scalar.coax) | `sc_load`, which refuses 32 bytes that are `n` or more, and `sc_is_zero` (chapter 14) |
 | [keys.coax](../../coax/lib/nostr/keys.coax) | Signer requests: one lifecycle for the local slot, a NIP-07 browser signer and, later, a phone over NIP-46 (`#authority`) |
-| [bitcoin/examples/keys.coax](../../bitcoin/examples/keys.coax) | This chapter's test host, `draw_key` and `derive_public_key` |
+| [protocols/bitcoin/examples/keys.coax](../../protocols/bitcoin/examples/keys.coax) | This chapter's test host, `draw_key` and `derive_public_key` |
 
 The library has no `draw_key`: each app draws through its host and checks
 the result with `sc_load`, as the example does. The example's version shows
@@ -221,7 +221,7 @@ signer's.
 
 ## The example
 
-The example is [bitcoin/examples/keys.coax](../../bitcoin/examples/keys.coax). It
+The example is [protocols/bitcoin/examples/keys.coax](../../protocols/bitcoin/examples/keys.coax). It
 classifies five 32-byte values, draws a key from a test host whose first
 three draws are refused, derives its x-only public key, and shows three
 hosts that fail. It then asks for a signature for that identity, sends
@@ -232,11 +232,11 @@ The drawn key is BIP-340 test vector 1's secret, a published test key. The
 example prints whether the draw equals it, not the key itself. Real keys
 come from the host and are never printed.
 
-<!-- source: bitcoin/examples/keys.coax example -->
+<!-- source: protocols/bitcoin/examples/keys.coax example -->
 ```jai
-#load "../../coax/lib/crypto/entropy.coax";
-#load "../../coax/lib/crypto/secp_mult_base_native.coax";
-#load "../../coax/lib/nostr/keys.coax";
+#load "../../../coax/lib/crypto/entropy.coax";
+#load "../../../coax/lib/crypto/secp_mult_base_native.coax";
+#load "../../../coax/lib/nostr/keys.coax";
 #import "Basic";
 
 // A test host. It hands out fixed 32-byte draws in order, through the same
@@ -483,13 +483,13 @@ BIP-340 signing is deterministic for a fixed key, message and auxiliary
 input.
 
 The book's checks run this program in debug and release builds and compare
-the output with [bitcoin/fixtures/keys.out](../../bitcoin/fixtures/keys.out).
+the output with [protocols/bitcoin/fixtures/keys.out](../../protocols/bitcoin/fixtures/keys.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
-The checks are in [bitcoin/examples/checks/keys.coax](../../bitcoin/examples/checks/keys.coax),
+The checks are in [protocols/bitcoin/examples/checks/keys.coax](../../protocols/bitcoin/examples/checks/keys.coax),
 which loads the example, so running the example doesn't run them. They
 compare the key draw with independent values:
 
@@ -509,7 +509,7 @@ compare the key draw with independent values:
   produces a valid signature for the wrong key, which `signer_reply` refuses
   as `SR_IDENTITY`, wiping the output and leaving the request approved.
 
-<!-- source: bitcoin/examples/checks/keys.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/keys.coax check -->
 ```jai
 // The BIP-340 test vectors 0 to 3 as (secret key, public key x). Each secret,
 // drawn from a test host, is accepted on the first draw and gives the
@@ -628,7 +628,7 @@ bytes_of :: (limbs: [8] u32, out: [] u8) {
 To run them:
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/keys.coax --run-steps 250000000
+coax/bin/coax test protocols/bitcoin/examples/checks/keys.coax --run-steps 250000000
 ```
 
 `coax test` runs 353 checks, including the loaded files' own checks, in
@@ -718,8 +718,8 @@ and NIP-01's event serialization from the Nostr book.
   and its pinned
   [test-vectors.csv](../../coax/tests/vectors/upstream/bip340/test-vectors.csv),
   for the keys and public keys.
-- [NIP-01](../../nostr/nips/official/01.md), for the event ID, and
-  [NIP-07](../../nostr/nips/official/07.md), for the browser signer.
+- [NIP-01](../../protocols/nostr/nips/official/01.md), for the event ID, and
+  [NIP-07](../../protocols/nostr/nips/official/07.md), for the browser signer.
 - [Linux getrandom](https://man7.org/linux/man-pages/man2/getrandom.2.html),
   [Apple SecRandomCopyBytes](https://developer.apple.com/documentation/security/secrandomcopybytes(_:_:_:))
   and [Web Cryptography getRandomValues](https://www.w3.org/TR/webcrypto/#Crypto-method-getRandomValues).

@@ -1,6 +1,6 @@
 // Boat's v1 HTTP API (https://boat.dev/api/v1, docs.boat.dev/openapi/boat-v1.yaml,
 // read 2026-11-13, sha256 dde41dbe...): the one codec for its bodies
-// (proto/registry.json, boat.v1). This file writes every request body and
+// (protocols/proto/registry.json, boat.v1). This file writes every request body and
 // path the SDK sends, refusing before any byte leaves what boat would refuse
 // or what must never be sent (a secret in a path or an argument, a per-box
 // `env`), and reads every answer into our own records (BtSandbox, BtLimits,

@@ -492,16 +492,16 @@ na4_tags :: (receivers:[]string,relays:[]string,expiration:int,out:[]u8)->int #e
 
 ## The example
 
-[nostr/examples/private-messages.coax](../../nostr/examples/private-messages.coax)
+[protocols/nostr/examples/private-messages.coax](../../protocols/nostr/examples/private-messages.coax)
 signs three kind 10050 lists (Dave has none), sends Alice's message, Bob's
 reply and Alice's message to Bob alone, opens copies as their addressees,
 lists Bob's two rooms, then shows the refusals and opens NIP-17's own
 example.
 
-<!-- source: nostr/examples/private-messages.coax example -->
+<!-- source: protocols/nostr/examples/private-messages.coax example -->
 ```jai
-#load "../../coax/lib/nostr/nip17.coax";
-#load "../../coax/lib/nostr/nip04.coax";
+#load "../../../coax/lib/nostr/nip17.coax";
+#load "../../../coax/lib/nostr/nip04.coax";
 #import "Basic";
 
 print_hex :: (label: string, bytes: [] u8) {
@@ -740,7 +740,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run nostr/examples/private-messages.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/private-messages.coax --run-steps 250000000
 ```
 
 Output (the wrap's middle is shortened here; the fixture has it in full):
@@ -877,21 +877,21 @@ What the output shows:
 
 The book's checks run this program in debug and release builds and compare
 the output with
-[nostr/fixtures/private-messages.out](../../nostr/fixtures/private-messages.out).
+[protocols/nostr/fixtures/private-messages.out](../../protocols/nostr/fixtures/private-messages.out).
 
 ### The public messages example
 
 A second example,
-[nostr/examples/public-messages.coax](../../nostr/examples/public-messages.coax),
+[protocols/nostr/examples/public-messages.coax](../../protocols/nostr/examples/public-messages.coax),
 signs M1, M2, X1 and X2 with BIP-340's test keys, verifies each one, reads
 them with `na4_message` and `na4_about`, and then reads six events that
 refuse.
 
-<!-- source: nostr/examples/public-messages.coax example -->
+<!-- source: protocols/nostr/examples/public-messages.coax example -->
 ```jai
-#load "../../coax/lib/nostr/nip34-event.coax";
-#load "../../coax/lib/nostr/nipa4.coax";
-#load "../../coax/lib/nostr/event_sign.coax";
+#load "../../../coax/lib/nostr/nip34-event.coax";
+#load "../../../coax/lib/nostr/nipa4.coax";
+#load "../../../coax/lib/nostr/event_sign.coax";
 #import "Basic";
 
 // The statuses of nip34.coax, then nipa4.coax's 6.
@@ -1033,7 +1033,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run nostr/examples/public-messages.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/public-messages.coax --run-steps 250000000
 ```
 
 The output matches the hand values:
@@ -1076,14 +1076,14 @@ The refusals:
 
 The book's checks run this program in debug and release builds and compare
 the output with
-[nostr/fixtures/public-messages.out](../../nostr/fixtures/public-messages.out).
+[protocols/nostr/fixtures/public-messages.out](../../protocols/nostr/fixtures/public-messages.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/private-messages.coax](../../nostr/examples/checks/private-messages.coax),
+[protocols/nostr/examples/checks/private-messages.coax](../../protocols/nostr/examples/checks/private-messages.coax),
 which loads the example. The independent values come from
 [nip17_reference.py](../../coax/tests/nostr/nip17_reference.py), a
 pure-Python NIP-17 written for this chapter on top of chapter 25's
@@ -1108,7 +1108,7 @@ The checks compare:
 - Alice's rumor sealed by Carol refused as `NIP59_IDENTITY`, with `out`
   cleared.
 
-<!-- source: nostr/examples/checks/private-messages.coax check -->
+<!-- source: protocols/nostr/examples/checks/private-messages.coax check -->
 ```jai
 // What coax/tests/nostr/nip17_reference.py prints: a pure-Python NIP-17 on
 // top of chapter 25's nip59_reference.py (integers, hashlib, hmac and
@@ -1269,7 +1269,7 @@ run for this chapter, and no wrap was published to a live relay.
 ### Checks of public messages
 
 The checks are in
-[nostr/examples/checks/public-messages.coax](../../nostr/examples/checks/public-messages.coax),
+[protocols/nostr/examples/checks/public-messages.coax](../../protocols/nostr/examples/checks/public-messages.coax),
 which loads the example. They compare the code with values it did not
 produce:
 
@@ -1280,7 +1280,7 @@ produce:
 - NIP-A4's own example message and its `q` tag layout, with a key, an id
   and a relay where the NIP writes placeholders.
 
-<!-- source: nostr/examples/checks/public-messages.coax check -->
+<!-- source: protocols/nostr/examples/checks/public-messages.coax check -->
 ```jai
 // The ids and tags from a Python script written from NIP-01, NIP-A4 and NIP-25
 // (it shares no code with Coax): the ids are hashlib.sha256 of
@@ -1370,7 +1370,7 @@ no receiver, uneven lists, a bad key and a short buffer.
 
 ```shell
 coax/bin/coax test coax/lib/nostr/nipa4.coax
-coax/bin/coax test nostr/examples/checks/public-messages.coax --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/public-messages.coax --run-steps 250000000
 coax/bin/coax mutate coax/lib/nostr/nipa4.coax --root-only
 ```
 
@@ -1426,8 +1426,8 @@ decides a result of its own. The full mutation run
 
 ## Sources
 
-- [NIP-17](../../nostr/nips/official/17.md)
-- [NIP-59](../../nostr/nips/official/59.md)
-- [NIP-A4](../../nostr/nips/official/A4.md)
-- [NIP-EE](../../nostr/nips/official/EE.md)
+- [NIP-17](../../protocols/nostr/nips/official/17.md)
+- [NIP-59](../../protocols/nostr/nips/official/59.md)
+- [NIP-A4](../../protocols/nostr/nips/official/A4.md)
+- [NIP-EE](../../protocols/nostr/nips/official/EE.md)
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

@@ -214,15 +214,15 @@ shachain_index :: (commitment: u64) -> u64 #effects(all) { return SHACHAIN_MAX_I
 ## The example
 
 The example,
-[bitcoin/examples/lightning-shachain.coax](../../bitcoin/examples/lightning-shachain.coax),
+[protocols/bitcoin/examples/lightning-shachain.coax](../../protocols/bitcoin/examples/lightning-shachain.coax),
 runs every generation and storage vector in BOLT 3, shows one flip and
 one hash, then keeps the secrets of a 10,000-commitment channel and
 catches a peer that sends a wrong one.
 
-<!-- source: bitcoin/examples/lightning-shachain.coax example -->
+<!-- source: protocols/bitcoin/examples/lightning-shachain.coax example -->
 ```jai
-#load "../../coax/lib/lightning/shachain.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/lightning/shachain.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 // Bytes as lowercase hex.
@@ -301,7 +301,7 @@ main :: () {
 From the repository root:
 
 ```shell
-coax/bin/coax run bitcoin/examples/lightning-shachain.coax
+coax/bin/coax run protocols/bitcoin/examples/lightning-shachain.coax
 ```
 
 The output:
@@ -358,14 +358,14 @@ What the output shows:
 
 The book's checks run this program in debug and release builds and
 compare the output with
-[bitcoin/fixtures/lightning-shachain.out](../../bitcoin/fixtures/lightning-shachain.out).
+[protocols/bitcoin/fixtures/lightning-shachain.out](../../protocols/bitcoin/fixtures/lightning-shachain.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/lightning-shachain.coax](../../bitcoin/examples/checks/lightning-shachain.coax),
+[protocols/bitcoin/examples/checks/lightning-shachain.coax](../../protocols/bitcoin/examples/checks/lightning-shachain.coax),
 which loads the example:
 
 - for 64 indices, the secret of a prefix derives the index's secret
@@ -374,7 +374,7 @@ which loads the example:
 - all 300 secrets of a 300-commitment store look up to the sender's, in 9
   slots
 
-<!-- source: bitcoin/examples/checks/lightning-shachain.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/lightning-shachain.coax check -->
 ```jai
 CHECK_SEED :: "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
 // A secret derives every index that shares its prefix: the secret of I
@@ -423,7 +423,7 @@ CHECK_SEED :: "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
 ```
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/lightning-shachain.coax
+coax/bin/coax test protocols/bitcoin/examples/checks/lightning-shachain.coax
 ```
 
 `coax test` runs 51 checks, including the loaded files' own checks, in

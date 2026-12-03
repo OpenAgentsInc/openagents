@@ -86,10 +86,10 @@ checked, for the `tr` wallets that come next.
 | [coax/tests/nostr/keys_sign_fixtures.coax](../../coax/tests/nostr/keys_sign_fixtures.coax) | The treasury's signed spend, written by [keys_sign_reference.py](../../coax/tests/nostr/keys_sign_reference.py) |
 | [coax/tests/bitcoin/sighash_vectors.coax](../../coax/tests/bitcoin/sighash_vectors.coax) | BIP-143's examples and BIP-341's wallet vectors, copied by [make_sighash_vectors.py](../../coax/tests/bitcoin/make_sighash_vectors.py) |
 | [coax/lib/nostr/nipkeys_carry.coax](../../coax/lib/nostr/nipkeys_carry.coax) | KEYS records sealed into, and opened from, 3188 private artifacts. `#authority` |
-| [nostr/tools/treasury.coax](../../nostr/tools/treasury.coax) | The key agent and the coordinator as a command-line tool over a relay |
+| [protocols/nostr/tools/treasury.coax](../../protocols/nostr/tools/treasury.coax) | The key agent and the coordinator as a command-line tool over a relay |
 | [coax/tests/nostr/treasury_regtest.py](../../coax/tests/nostr/treasury_regtest.py) | The network run against Bitcoin Core, in regtest or on a private signet, and the public signet path through Esplora |
-| [nostr/examples/agent-treasury.coax](../../nostr/examples/agent-treasury.coax) | The example |
-| [nostr/examples/checks/agent-treasury.coax](../../nostr/examples/checks/agent-treasury.coax) | Its independent checks |
+| [protocols/nostr/examples/agent-treasury.coax](../../protocols/nostr/examples/agent-treasury.coax) | The example |
+| [protocols/nostr/examples/checks/agent-treasury.coax](../../protocols/nostr/examples/checks/agent-treasury.coax) | Its independent checks |
 
 The file reuses `json.coax` for parsing, `nipa3.coax` (chapter 73) to decode
 segwit addresses, `bip32.coax` and `secp_mult.coax` (Bitcoin chapter 16 and chapter 46) for
@@ -97,7 +97,7 @@ the curve, and `sha256.coax` and `sha512.coax` for hashing.
 
 ## From an approval rule to a script
 
-[NIP-SOV](../../nostr/nips/openagents/NIP-SOV.md) lets guardians stop an agent: a
+[NIP-SOV](../../protocols/nostr/nips/openagents/NIP-SOV.md) lets guardians stop an agent: a
 quorum approves an exact action, and the host enforces it. A host that
 ignores the quorum, or a wallet host that fails, still loses the coins.
 NIP-KEYS moves the quorum into the coins: a spend needs *m* signatures from
@@ -1259,7 +1259,7 @@ back the record. A PSBT is binary, so it doesn't ride inline: the request's
 `psbt` ArtifactRef names its SHA-256, and the receiver fetches the bytes from
 the artifact store and checks the digest before reading them.
 
-`nostr/tools/treasury.coax` is the network half:
+`protocols/nostr/tools/treasury.coax` is the network half:
 
 ```shell
 treasury agent alice --relay ws://127.0.0.1:PORT --dir STORE --now T --count 2
@@ -1383,7 +1383,7 @@ A rehearsal is not the public signet: what is left is the one command in
 ## The example
 
 The example is
-[nostr/examples/agent-treasury.coax](../../nostr/examples/agent-treasury.coax). It
+[protocols/nostr/examples/agent-treasury.coax](../../protocols/nostr/examples/agent-treasury.coax). It
 reads the three enrollments and the wallet, recomputes the descriptor,
 verifies each possession proof and admits the wallet, makes alice's proof
 again from her account key, tries two bad proofs and the two broken
@@ -1395,7 +1395,7 @@ with its account key (test keys from `keys_sign_fixtures.coax`), the
 coordinator combines alice's and keyco's signatures, and alice is asked to
 sign the PSBT with the other payee.
 
-<!-- source: nostr/examples/agent-treasury.coax example -->
+<!-- source: protocols/nostr/examples/agent-treasury.coax example -->
 ```jai
 KY_WORDS :: [44]string.["ok","json","version","field","wallet","holder","revision","network","descriptor","checksum","family","paths",
   "threshold","timelock","primary","enrollment","key_order","xpub","recipient","times","attestation","operator","sovereign","recovery",
@@ -1418,7 +1418,7 @@ sign_all :: (w:KyWallet,wd:[32]u8,sc:KyScripts,request:string,psbt:[]u8,now:int)
 }
 ```
 
-<!-- source: nostr/examples/agent-treasury.coax main -->
+<!-- source: protocols/nostr/examples/agent-treasury.coax main -->
 ```jai
 main :: () {
   print("enrollments\n");
@@ -1739,7 +1739,7 @@ arrays and loops, so it was not run on these files.
 ### Independent checks
 
 The checks in
-[nostr/examples/checks/agent-treasury.coax](../../nostr/examples/checks/agent-treasury.coax)
+[protocols/nostr/examples/checks/agent-treasury.coax](../../protocols/nostr/examples/checks/agent-treasury.coax)
 compare the code with values it didn't produce:
 
 - BIP-380's published checksum `raw(deadbeef)#89f8spxm`;
@@ -1781,7 +1781,7 @@ RFC 6979 itself has no secp256k1 vectors (its appendix covers the NIST and
 binary curves), so the nonce is checked against an independent Python
 HMAC-DRBG and through the libsecp256k1 equality above.
 
-<!-- source: nostr/examples/checks/agent-treasury.coax check -->
+<!-- source: protocols/nostr/examples/checks/agent-treasury.coax check -->
 ```jai
 // BIP-380's published checksum, and two descriptors whose checksums an
 // independent Python implementation of BIP-380's polymod computed.
@@ -1813,7 +1813,7 @@ HMAC-DRBG and through the libsecp256k1 equality above.
 The possession proofs are checked in both directions, and the verifier
 against a vector neither side wrote:
 
-<!-- source: nostr/examples/checks/agent-treasury.coax possession_check -->
+<!-- source: protocols/nostr/examples/checks/agent-treasury.coax possession_check -->
 ```jai
 // Possession proofs in both directions. Python (keys_reference.py with
 // bip322_reference.py, pure integers) signed the proofs in the fixtures;
@@ -1863,7 +1863,7 @@ come from the Python reference.
   with Bitcoin Core:
 
   ```shell
-  nostr/relay/build.sh && { coax/web/tool.sh nostr/tools/treasury.coax >/dev/null 2>&1; nix shell nixpkgs#bitcoind -c env CHAIN=public-signet OUT=$HOME/.openagents/ch104-public-signet python3 coax/tests/nostr/treasury_regtest.py; }
+  protocols/nostr/relay/build.sh && { coax/web/tool.sh protocols/nostr/tools/treasury.coax >/dev/null 2>&1; nix shell nixpkgs#bitcoind -c env CHAIN=public-signet OUT=$HOME/.openagents/ch104-public-signet python3 coax/tests/nostr/treasury_regtest.py; }
   ```
 - **Miniscript spends.** Wallets with a recovery path are admitted (their
   descriptor is recomputed), but the signer refuses their spends as
@@ -1924,9 +1924,9 @@ is re-pinned; this chapter doesn't re-pin it.
 
 ## Sources
 
-- [OpenAgents NIP-KEYS](../../nostr/nips/openagents/NIP-KEYS.md)
-- [OpenAgents NIP-SOV](../../nostr/nips/openagents/NIP-SOV.md)
-- [OpenAgents NIP-ATT](../../nostr/nips/openagents/NIP-ATT.md)
+- [OpenAgents NIP-KEYS](../../protocols/nostr/nips/openagents/NIP-KEYS.md)
+- [OpenAgents NIP-SOV](../../protocols/nostr/nips/openagents/NIP-SOV.md)
+- [OpenAgents NIP-ATT](../../protocols/nostr/nips/openagents/NIP-ATT.md)
 - [BIP-32](https://github.com/bitcoin/bips/blob/master/bip-0032.mediawiki),
   [BIP-66](https://github.com/bitcoin/bips/blob/master/bip-0066.mediawiki),
   [BIP-143](https://github.com/bitcoin/bips/blob/master/bip-0143.mediawiki),

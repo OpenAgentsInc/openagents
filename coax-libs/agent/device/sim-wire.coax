@@ -1,5 +1,5 @@
 // The simulator helper's wire, simhost-lines-v1 (docs/desktop/ios-simulator-spec.md section 7.4;
-// proto/coder/sim-host-lines-v1.json; GitHub #13811): one JSON object a line each way between the
+// protocols/proto/coder/sim-host-lines-v1.json; GitHub #13811): one JSON object a line each way between the
 // helper (`oasim serve`, sim-host.coax) and its clients (the app's pane, `oasim` commands, `oasim mcp`).
 // This file is its one codec: every request, reply and event is read and written here, and the
 // helper's stored files (its grants, a build's state) are lines of the same shape.

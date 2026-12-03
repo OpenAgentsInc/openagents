@@ -241,15 +241,15 @@ and the stack the script starts with.
 ## The example
 
 The example is
-[bitcoin/examples/taproot-script-trees.coax](../../bitcoin/examples/taproot-script-trees.coax).
+[protocols/bitcoin/examples/taproot-script-trees.coax](../../protocols/bitcoin/examples/taproot-script-trees.coax).
 It builds the six script trees of BIP-341's vectors, makes and checks
 every control block, takes vector 5 apart step by step, changes one part
 of a control block at a time, and tries depths that make no tree.
 
-<!-- source: bitcoin/examples/taproot-script-trees.coax example -->
+<!-- source: protocols/bitcoin/examples/taproot-script-trees.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/taproot.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/bitcoin/taproot.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -357,7 +357,7 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run bitcoin/examples/taproot-script-trees.coax --run-steps 250000000
+coax/bin/coax run protocols/bitcoin/examples/taproot-script-trees.coax --run-steps 250000000
 ```
 
 It prints:
@@ -428,17 +428,17 @@ What the output shows:
 
 The book's checks run this program in debug and release builds and
 compare the output with
-[bitcoin/fixtures/taproot-script-trees.out](../../bitcoin/fixtures/taproot-script-trees.out).
+[protocols/bitcoin/fixtures/taproot-script-trees.out](../../protocols/bitcoin/fixtures/taproot-script-trees.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/taproot-script-trees.coax](../../bitcoin/examples/checks/taproot-script-trees.coax),
+[protocols/bitcoin/examples/checks/taproot-script-trees.coax](../../protocols/bitcoin/examples/checks/taproot-script-trees.coax),
 which loads the example.
 
-<!-- source: bitcoin/examples/checks/taproot-script-trees.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/taproot-script-trees.coax check -->
 ```jai
 // BIP-341's figure: five leaves, AB = (A, B) and CDE = ((C, D), E), so the
 // depths are 2 2 3 3 2. D's control block lists C, E and AB, in that
@@ -478,7 +478,7 @@ which loads the example.
 To run them:
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/taproot-script-trees.coax --run-steps 250000000 --only script-trees:
+coax/bin/coax test protocols/bitcoin/examples/checks/taproot-script-trees.coax --run-steps 250000000 --only script-trees:
 ```
 
 On 2026-11-03 both checks pass.
@@ -512,7 +512,7 @@ make a tree by reading them recursively instead of with a stack.
 
 ```shell
 python3 coax/tests/bitcoin/taproot_reference.py
-python3 coax/tests/bitcoin/taproot_examples.py script-trees bitcoin/fixtures/taproot-script-trees.out
+python3 coax/tests/bitcoin/taproot_examples.py script-trees protocols/bitcoin/fixtures/taproot-script-trees.out
 ```
 
 On 2026-11-03 all 48 lines agree. Mutation testing was not run for this

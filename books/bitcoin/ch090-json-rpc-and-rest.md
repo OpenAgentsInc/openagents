@@ -14,13 +14,13 @@ indexers are comparison sources, never HTTP backends for the product.
 ## Start with the contract
 
 The source contract is
-[`explorer.proto`](../../proto/openagents/bitcoin/explorer/v1alpha1/explorer.proto),
+[`explorer.proto`](../../protocols/proto/openagents/bitcoin/explorer/v1alpha1/explorer.proto),
 in a new alpha namespace, and the
 [HTTP v1 specification](../../docs/protocol/bitcoin-explorer-v1.md).
 No published OpenAgents contract changes. This is a hand-authored JSON
 projection, not protobuf JSON and not Bitcoin Core RPC compatibility.
 
-The [service](../../bitcoin/examples/live/explorer-api.coax) accepts GET requests for:
+The [service](../../protocols/bitcoin/examples/live/explorer-api.coax) accepts GET requests for:
 
 | Route | Answer |
 | --- | --- |
@@ -78,7 +78,7 @@ not appear in error responses.
 First create and populate a chapter-125 indexed state. Then:
 
 ```shell
-coax/web/tool.sh bitcoin/examples/live/explorer-api.coax regtest STATE BLOCKFILE 8822
+coax/web/tool.sh protocols/bitcoin/examples/live/explorer-api.coax regtest STATE BLOCKFILE 8822
 ```
 
 Use `signet` for signet state. `BLOCKFILE` may instead be a directory of
@@ -87,9 +87,9 @@ integer limits accepted connections for a bounded test run. Every response
 sets `Cache-Control: no-store` and closes its connection. Requests have
 overall receive/send deadlines and size bounds.
 
-The optional next argument enables the [Coax explorer interface](../../bitcoin/explorer/README.md)
+The optional next argument enables the [Coax explorer interface](../../protocols/bitcoin/explorer/README.md)
 and its exact static asset allowlist. Build it first, then append
-`0 bitcoin/explorer` after the port for an unlimited local page service.
+`0 protocols/bitcoin/explorer` after the port for an unlimited local page service.
 
 This adapter retains a 64 MiB table and reads a state log up to 256 MiB.
 Address responses require at most 16,384 output/history rows and all JSON
@@ -107,9 +107,9 @@ and stored-data admission. Together their root mutation gates kill 549
 mutants with zero survivors. [explorer-json.coax](../../coax/lib/bitcoin/explorer-json.coax)
 formats those admitted values into caller-owned buffers.
 
-The [worked program](../../bitcoin/examples/explorer-api.coax) prints the genesis tip
+The [worked program](../../protocols/bitcoin/examples/explorer-api.coax) prints the genesis tip
 and block, then refuses a changed expected header hash. Its
-[exact transcript](../../bitcoin/fixtures/explorer-api.out) is the golden result.
+[exact transcript](../../protocols/bitcoin/fixtures/explorer-api.out) is the golden result.
 [explorer.py](../../coax/tests/bitcoin/explorer.py) drives the real HTTP
 process and the real durable writer. Independent raw-transaction replay
 computes every expected block, transaction, address balance and spend link.
@@ -118,7 +118,7 @@ spends, genesis, RPC errors, torn state, corrupt block storage and a missing
 state file. The same journey runs with both processes under ASan/UBSan.
 See the [verification record](../../docs/verification/bitcoin-explorer-api-2026-11-03.md).
 
-The [native service](../../bitcoin/explorer/README.md) removes the teaching adapter's
+The [native service](../../protocols/bitcoin/explorer/README.md) removes the teaching adapter's
 whole-log limit with bounded replay and caller-owned indexed storage.
 [Core/Electrs reference checks](../../docs/verification/bitcoin-explorer-reference-2026-11-03.md)
 compare independent raw-block, output and address answers through both

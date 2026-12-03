@@ -659,14 +659,14 @@ recorded once and never run, and slot 4 runs once.
 
 ## The example
 
-[nostr/examples/agents-automation.coax](../../nostr/examples/agents-automation.coax)
+[protocols/nostr/examples/agents-automation.coax](../../protocols/nostr/examples/agents-automation.coax)
 runs the chapter at a fixed clock. The host opens the owner's 3188
 (sealed in Python), seals the same payload itself and opens that, checks
 its authority, and then runs the worked example and more refusals.
 
 The host's side of the carriage, and the plans:
 
-<!-- source: nostr/examples/agents-automation.coax open -->
+<!-- source: protocols/nostr/examples/agents-automation.coax open -->
 ```jai
 // The host's side: its own secret, and the pin it chose when the owner
 // assigned the agent: signer, definition id, revision 3 and that digest.
@@ -683,7 +683,7 @@ show_open :: (label:string,text:string,work:[]AgentWork,store:[]u8) {
 }
 ```
 
-<!-- source: nostr/examples/agents-automation.coax plans -->
+<!-- source: protocols/nostr/examples/agents-automation.coax plans -->
 ```jai
 // Three automations of the saved agent, all admitted at T0.
 hourly :: ()->AutoPlan {
@@ -712,7 +712,7 @@ host_authority :: (revoked:bool,now:int)->u32 {
 }
 ```
 
-<!-- source: nostr/examples/agents-automation.coax main -->
+<!-- source: protocols/nostr/examples/agents-automation.coax main -->
 ```jai
 main :: () {
   work:[1]AgentWork;store:[8192]u8;
@@ -786,11 +786,11 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run nostr/examples/agents-automation.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/agents-automation.coax --run-steps 250000000
 ```
 
 Its output, in debug and release builds alike
-([nostr/fixtures/agents-automation.out](../../nostr/fixtures/agents-automation.out)):
+([protocols/nostr/fixtures/agents-automation.out](../../protocols/nostr/fixtures/agents-automation.out)):
 
 ```text
 AGENT: the host opens the owner's 3188
@@ -855,7 +855,7 @@ so its slot is recorded as `expired`, never run.
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/agents-automation.coax](../../nostr/examples/checks/agents-automation.coax),
+[protocols/nostr/examples/checks/agents-automation.coax](../../protocols/nostr/examples/checks/agents-automation.coax),
 which loads the example:
 
 - The 3188 ids and the artifact digest from
@@ -873,7 +873,7 @@ NIP-AGENT and NIP-AUTO publish no event examples or vectors, so there are
 no published ids to compare with (and none to record as wrong); the Python
 artifacts are the independent check of the wire.
 
-<!-- source: nostr/examples/checks/agents-automation.coax check -->
+<!-- source: protocols/nostr/examples/checks/agents-automation.coax check -->
 ```jai
 // From coax/tests/nostr/agent_carriage_vectors.py, which seals with
 // nip59_reference.py's integer secp256k1, BIP-340 and NIP-44 v2 (no code
@@ -923,7 +923,7 @@ PY_R4_ID :: "a60a0df3982dade89941117468d9c858568202d31286bf28704a01330882dc0d";
 ```
 
 ```shell
-coax/bin/coax test nostr/examples/checks/agents-automation.coax --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/agents-automation.coax --run-steps 250000000
 ```
 
 `coax test` runs 498 checks, including the loaded files' own checks; all pass.
@@ -983,9 +983,9 @@ On 2026-11-01, `definition.coax` passed its 13 checks and root-only `coax mutate
 
 ## Sources
 
-- [OpenAgents NIP-AGENT](../../nostr/nips/openagents/NIP-AGENT.md)
-- [OpenAgents NIP-SKILL](../../nostr/nips/openagents/NIP-SKILL.md)
-- [OpenAgents NIP-SOV](../../nostr/nips/openagents/NIP-SOV.md)
-- [OpenAgents NIP-AUTO](../../nostr/nips/openagents/NIP-AUTO.md)
-- [OpenAgents shared contracts](../../nostr/nips/openagents/contracts.md)
+- [OpenAgents NIP-AGENT](../../protocols/nostr/nips/openagents/NIP-AGENT.md)
+- [OpenAgents NIP-SKILL](../../protocols/nostr/nips/openagents/NIP-SKILL.md)
+- [OpenAgents NIP-SOV](../../protocols/nostr/nips/openagents/NIP-SOV.md)
+- [OpenAgents NIP-AUTO](../../protocols/nostr/nips/openagents/NIP-AUTO.md)
+- [OpenAgents shared contracts](../../protocols/nostr/nips/openagents/contracts.md)
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

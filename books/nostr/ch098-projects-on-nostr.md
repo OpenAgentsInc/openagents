@@ -337,7 +337,7 @@ capture. It does not verify signatures itself yet; see
 
 ## The example
 
-[nostr/examples/projects.coax](../../nostr/examples/projects.coax) holds the
+[protocols/nostr/examples/projects.coax](../../protocols/nostr/examples/projects.coax) holds the
 thirteen signed events of the worked example as a relay sends them. It
 verifies and admits each one, prints what happened to it, folds `tea` and
 prints the state and three of the page's tables, and folds `coffee`. Then it
@@ -355,7 +355,7 @@ The events and their signatures are constants. The signer still uses
 load beside the fold; the events were signed once by a separate program
 with `nostr_event_sign_step` and copied in.
 
-<!-- source: nostr/examples/projects.coax example -->
+<!-- source: protocols/nostr/examples/projects.coax example -->
 ```jai
 LABEL :: [13] string.["project tea", "issue timer", "issue scale", "order", "claim timer (w1)", "plan timer",
   "note scale (w2)", "done timer", "status timer resolved", "status scale closed", "status scale closed, another key",
@@ -488,11 +488,11 @@ main :: () {
 Run it with a larger stack:
 
 ```shell
-(ulimit -s 32768 && coax/bin/coax run nostr/examples/projects.coax)
+(ulimit -s 32768 && coax/bin/coax run protocols/nostr/examples/projects.coax)
 ```
 
 Its output, in debug and release builds alike
-([nostr/fixtures/projects.out](../../nostr/fixtures/projects.out)):
+([protocols/nostr/fixtures/projects.out](../../protocols/nostr/fixtures/projects.out)):
 
 ```text
 a small project, event by event
@@ -559,7 +559,7 @@ five tables is byte for byte the one the TypeScript model recorded.
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/projects.coax](../../nostr/examples/checks/projects.coax),
+[protocols/nostr/examples/checks/projects.coax](../../protocols/nostr/examples/checks/projects.coax),
 which loads the example. They compare the code with values that share no
 code with it:
 
@@ -574,7 +574,7 @@ The fold of the captured relay is checked in the example itself against
 the tables recorded from the TypeScript model, which is an independent
 implementation of the same fold.
 
-<!-- source: nostr/examples/checks/projects.coax check -->
+<!-- source: protocols/nostr/examples/checks/projects.coax check -->
 ```jai
 // The ids from a Python script written from NIP-01 (it shares no code with
 // Coax): hashlib.sha256 of json.dumps([0, pubkey, created_at, kind, tags,
@@ -657,7 +657,7 @@ check_admit :: (s: [] Store, text: string) -> int {
 ```
 
 ```shell
-coax/bin/coax test nostr/examples/checks/projects.coax --steps 4000000000
+coax/bin/coax test protocols/nostr/examples/checks/projects.coax --steps 4000000000
 ```
 
 The checks verify BIP-340 signatures in the interpreter, so they need a
@@ -712,9 +712,9 @@ was not run.
 
 ## Sources
 
-- [NIP-34](../../nostr/nips/official/34.md)
-- [NIP-22](../../nostr/nips/official/22.md)
-- [NIP-01](../../nostr/nips/official/01.md)
+- [NIP-34](../../protocols/nostr/nips/official/34.md)
+- [NIP-22](../../protocols/nostr/nips/official/22.md)
+- [NIP-01](../../protocols/nostr/nips/official/01.md)
 - [BIP-340](https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki)
 - Record:
   [2026-10-30-newland-coax-nostr.md](../../docs/verification/2026-10-30-newland-coax-nostr.md).

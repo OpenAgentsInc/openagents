@@ -32,7 +32,7 @@ platforms, with the URL where each claim's proof is published.
 | [metadata.coax](../../coax/lib/nostr/metadata.coax) | `nostr_metadata_parse`, `nostr_metadata_read` | Reads kind 0 `name`, `about` and `picture` (chapter 22) |
 | [nip05.coax](../../coax/lib/nostr/nip05.coax) | `nip05_parse`, `nip05_url`, `nip05_from_metadata`, `nip05_check` | Splits an identifier, writes its URL, reads `nip05` from kind 0 content, checks a response |
 | [follows.coax](../../coax/lib/nostr/follows.coax) | `nostr_follow` | Reads one tag of a kind 3 event as a follow |
-| [store_core.coax](../../nostr/relay/store_core.coax) | `ns_store_admit` | Stores verified events and replaces replaceable ones by chapter 22's rule |
+| [store_core.coax](../../protocols/nostr/relay/store_core.coax) | `ns_store_admit` | Stores verified events and replaces replaceable ones by chapter 22's rule |
 | [nip39.coax](../../coax/lib/nostr/nip39.coax) | `n39_claims(e, out)` | Reads the `i` tags of a kind 10011 event as platform, identity and proof |
 | [nip39.coax](../../coax/lib/nostr/nip39.coax) | `n39_proof_url(e, c, out)` | The URL where a claim's proof is published, for the six platforms NIP-39 defines |
 | [nip39.coax](../../coax/lib/nostr/nip39.coax) | `n39_text(npub, out)`, `n39_proves(body, npub)` | The verification text, and whether a fetched proof holds the key's `npub` |
@@ -407,18 +407,18 @@ Then four fetched texts, checked for Alice's `npub`:
 ## The example
 
 The example is
-[nostr/examples/profiles-follows.coax](../../nostr/examples/profiles-follows.coax).
+[protocols/nostr/examples/profiles-follows.coax](../../protocols/nostr/examples/profiles-follows.coax).
 It reads NIP-05's example profile, splits its identifier and writes the
 URL, checks the two example responses, signs and reads a follow list, admits
 the three lists to a store, and shows fifteen refusals.
 
-<!-- source: nostr/examples/profiles-follows.coax example -->
+<!-- source: protocols/nostr/examples/profiles-follows.coax example -->
 ```jai
-#load "../../coax/lib/nostr/metadata.coax";
-#load "../../coax/lib/nostr/follows.coax";
-#load "../../coax/lib/nostr/nip05.coax";
-#load "../../coax/lib/nostr/event_sign.coax";
-#load "../../nostr/relay/store_core.coax";
+#load "../../../coax/lib/nostr/metadata.coax";
+#load "../../../coax/lib/nostr/follows.coax";
+#load "../../../coax/lib/nostr/nip05.coax";
+#load "../../../coax/lib/nostr/event_sign.coax";
+#load "../relay/store_core.coax";
 #import "Basic";
 
 META :: [8] string.["ok", "event", "kind", "json", "shape", "duplicate key", "field", "output"];
@@ -568,7 +568,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run nostr/examples/profiles-follows.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/profiles-follows.coax --run-steps 250000000
 ```
 
 Signing needs more compile-time steps than the default, as in chapter 25.
@@ -634,23 +634,23 @@ The refusals:
 
 The book's checks run this program in debug and release builds and compare
 the output with
-[nostr/fixtures/profiles-follows.out](../../nostr/fixtures/profiles-follows.out).
+[protocols/nostr/fixtures/profiles-follows.out](../../protocols/nostr/fixtures/profiles-follows.out).
 
 ### The external identities example
 
 A second example,
-[nostr/examples/external-identities.coax](../../nostr/examples/external-identities.coax),
+[protocols/nostr/examples/external-identities.coax](../../protocols/nostr/examples/external-identities.coax),
 signs Alice's kind 10011 event, reads its claims and their proof URLs,
 writes the verification text for her `npub`, checks the four fetched texts
 (fixed strings: the example fetches nothing), signs a newer list with one
 claim, and then shows the refusals.
 
-<!-- source: nostr/examples/external-identities.coax example -->
+<!-- source: protocols/nostr/examples/external-identities.coax example -->
 ```jai
-#load "../../coax/lib/nostr/nip34-event.coax";
-#load "../../coax/lib/nostr/nip39.coax";
-#load "../../coax/lib/nostr/nip19-core.coax";
-#load "../../coax/lib/nostr/event_sign.coax";
+#load "../../../coax/lib/nostr/nip34-event.coax";
+#load "../../../coax/lib/nostr/nip39.coax";
+#load "../../../coax/lib/nostr/nip19-core.coax";
+#load "../../../coax/lib/nostr/event_sign.coax";
 #import "Basic";
 
 // The statuses of nip34.coax, then nip39.coax's 6.
@@ -774,7 +774,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run nostr/examples/external-identities.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/external-identities.coax --run-steps 250000000
 ```
 
 The output matches the hand values:
@@ -835,14 +835,14 @@ The refusals:
 
 The book's checks run this program in debug and release builds and compare
 the output with
-[nostr/fixtures/external-identities.out](../../nostr/fixtures/external-identities.out).
+[protocols/nostr/fixtures/external-identities.out](../../protocols/nostr/fixtures/external-identities.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/profiles-follows.coax](../../nostr/examples/checks/profiles-follows.coax),
+[protocols/nostr/examples/checks/profiles-follows.coax](../../protocols/nostr/examples/checks/profiles-follows.coax),
 which loads the example. They compare the code with values from outside it:
 
 - NIP-05's example as the NIP prints it: the content, the URL and both
@@ -859,7 +859,7 @@ which loads the example. They compare the code with values from outside it:
   lists: the newer list is always the one live record, a list older than it
   is `superseded`, and an unverified list is never stored.
 
-<!-- source: nostr/examples/checks/profiles-follows.coax check -->
+<!-- source: protocols/nostr/examples/checks/profiles-follows.coax check -->
 ```jai
 // NIP-05's example, as the NIP prints it: the kind 0 content, the URL the
 // client must GET, and both example responses, whitespace and all.
@@ -962,7 +962,7 @@ same_hex :: (bytes: [32] u8, text: string) -> bool {
 To run them:
 
 ```shell
-coax/bin/coax test nostr/examples/checks/profiles-follows.coax --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/profiles-follows.coax --run-steps 250000000
 ```
 
 `coax test` runs 419 checks, including the loaded files' own checks, in
@@ -992,7 +992,7 @@ made.
 ### Checks of external identities
 
 The checks are in
-[nostr/examples/checks/external-identities.coax](../../nostr/examples/checks/external-identities.coax),
+[protocols/nostr/examples/checks/external-identities.coax](../../protocols/nostr/examples/checks/external-identities.coax),
 which loads the example. They compare the code with values from outside
 it:
 
@@ -1003,7 +1003,7 @@ it:
 - NIP-39's own example event, verbatim, and the four URLs its claim types
   give for it.
 
-<!-- source: nostr/examples/checks/external-identities.coax check -->
+<!-- source: protocols/nostr/examples/checks/external-identities.coax check -->
 ```jai
 // The ids and tags from a Python script written from NIP-01, NIP-19 and NIP-39
 // (it shares no code with Coax): the ids are hashlib.sha256 of
@@ -1090,7 +1090,7 @@ the `npub` first, last, cut short by one character and absent.
 
 ```shell
 coax/bin/coax test coax/lib/nostr/nip39.coax
-coax/bin/coax test nostr/examples/checks/external-identities.coax --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/external-identities.coax --run-steps 250000000
 coax/bin/coax mutate coax/lib/nostr/nip39.coax --root-only
 ```
 
@@ -1129,9 +1129,9 @@ root-only) mutation run and no Wasm or iOS run of the file was made.
 
 ## Sources
 
-- [NIP-01](../../nostr/nips/official/01.md), kind 0 and replaceable events.
-- [NIP-02](../../nostr/nips/official/02.md), follow lists and petnames.
-- [NIP-05](../../nostr/nips/official/05.md), DNS-based identifiers.
-- [NIP-24](../../nostr/nips/official/24.md), the extra kind 0 fields (not read yet).
-- [NIP-39](../../nostr/nips/official/39.md), external identities.
+- [NIP-01](../../protocols/nostr/nips/official/01.md), kind 0 and replaceable events.
+- [NIP-02](../../protocols/nostr/nips/official/02.md), follow lists and petnames.
+- [NIP-05](../../protocols/nostr/nips/official/05.md), DNS-based identifiers.
+- [NIP-24](../../protocols/nostr/nips/official/24.md), the extra kind 0 fields (not read yet).
+- [NIP-39](../../protocols/nostr/nips/official/39.md), external identities.
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

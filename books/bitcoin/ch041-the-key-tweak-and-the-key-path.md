@@ -311,17 +311,17 @@ G + (n − 1)G, which is infinity.
 ## The example
 
 The example is
-[bitcoin/examples/taproot-key-path.coax](../../bitcoin/examples/taproot-key-path.coax).
+[protocols/bitcoin/examples/taproot-key-path.coax](../../protocols/bitcoin/examples/taproot-key-path.coax).
 It tweaks BIP-86's first key, builds the scriptPubKey and address of each
 of BIP-341's seven vectors from their roots, flips one bit of a root,
 tweaks the seven key-path inputs' secret keys, signs each input of
 BIP-341's transaction and checks each signature against Q and P, and
 shows the refusals.
 
-<!-- source: bitcoin/examples/taproot-key-path.coax example -->
+<!-- source: protocols/bitcoin/examples/taproot-key-path.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/taproot.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/bitcoin/taproot.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -451,7 +451,7 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run bitcoin/examples/taproot-key-path.coax --run-steps 250000000
+coax/bin/coax run protocols/bitcoin/examples/taproot-key-path.coax --run-steps 250000000
 ```
 
 It prints:
@@ -519,17 +519,17 @@ What the output shows:
 
 The book's checks run this program in debug and release builds and
 compare the output with
-[bitcoin/fixtures/taproot-key-path.out](../../bitcoin/fixtures/taproot-key-path.out).
+[protocols/bitcoin/fixtures/taproot-key-path.out](../../protocols/bitcoin/fixtures/taproot-key-path.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/taproot-key-path.coax](../../bitcoin/examples/checks/taproot-key-path.coax),
+[protocols/bitcoin/examples/checks/taproot-key-path.coax](../../protocols/bitcoin/examples/checks/taproot-key-path.coax),
 which loads the example.
 
-<!-- source: bitcoin/examples/checks/taproot-key-path.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/taproot-key-path.coax check -->
 ```jai
 // The secret and public tweaks agree: d' = d + t (with d negated for an odd
 // y) has d'G = Q, the output key the public tweak gives, for every key-path
@@ -567,7 +567,7 @@ which loads the example.
 To run them:
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/taproot-key-path.coax --run-steps 250000000 --only key-path:
+coax/bin/coax test protocols/bitcoin/examples/checks/taproot-key-path.coax --run-steps 250000000 --only key-path:
 ```
 
 On 2026-11-03 the three checks pass: 7 tweaked keys whose public key is
@@ -604,7 +604,7 @@ fixture:
 
 ```shell
 python3 coax/tests/bitcoin/taproot_reference.py
-python3 coax/tests/bitcoin/taproot_examples.py key-path bitcoin/fixtures/taproot-key-path.out
+python3 coax/tests/bitcoin/taproot_examples.py key-path protocols/bitcoin/fixtures/taproot-key-path.out
 ```
 
 On 2026-11-03 all 46 lines agree. Mutation testing was not run for this

@@ -30,7 +30,7 @@ effects**:
   `WalletPay` always requires explicit interactive owner approval.
 
 ```shell
-coax/bin/coax run bitcoin/examples/paying-for-requests.coax
+coax/bin/coax run protocols/bitcoin/examples/paying-for-requests.coax
 coax/bin/coax test psionic/lib/peer/executor-settlement.coax
 coax/bin/coax mutate psionic/lib/peer/executor-settlement.coax --root-only
 ```
@@ -192,11 +192,11 @@ es_receipt_truthful :: (real_bitcoin_moved: bool, settled_sat: int, has_payment_
 
 ## Runnable example and expected transcript
 
-[`bitcoin/examples/paying-for-requests.coax`](../../bitcoin/examples/paying-for-requests.coax)
+[`protocols/bitcoin/examples/paying-for-requests.coax`](../../protocols/bitcoin/examples/paying-for-requests.coax)
 runs the three-leg settlement trace (worker, validator, and module author with
 the 25% royalty cap check), all guarded refusals, the rolling UTC day reset,
 and the truthful receipt gate, matching
-[`bitcoin/fixtures/paying-for-requests.out`](../../bitcoin/fixtures/paying-for-requests.out)
+[`protocols/bitcoin/fixtures/paying-for-requests.out`](../../protocols/bitcoin/fixtures/paying-for-requests.out)
 byte for byte in debug and release builds:
 
 ```text
@@ -234,4 +234,4 @@ receipt real+id: true real+no_id: false dry_run: true
   [Psionic chapter 238](../../vendor/psionic/books/psionic/ch238-pay-for-verified-work.md), and
   [Nostr chapter 82](../../books/nostr/ch082-pylons-environments-and-deploys.md).
 - **Protocol schema:** `VerifiedPayoutIntent` and `SettlementReceipt` in
-  [`proto/openagents/executor/v1alpha1/settlement.proto`](../../proto/openagents/executor/v1alpha1/settlement.proto).
+  [`protocols/proto/openagents/executor/v1alpha1/settlement.proto`](../../protocols/proto/openagents/executor/v1alpha1/settlement.proto).

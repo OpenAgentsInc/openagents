@@ -446,15 +446,15 @@ likely means a short-ID collision rather than a dishonest peer.
 ## The example
 
 The example is
-[bitcoin/examples/witness-commitment.coax](../../bitcoin/examples/witness-commitment.coax).
+[protocols/bitcoin/examples/witness-commitment.coax](../../protocols/bitcoin/examples/witness-commitment.coax).
 It shows block 514,999's commitment and recomputes it, runs
 `CheckWitnessMalleation` on every case, compares a block with one witness
 byte changed against the original, and runs `IsBlockMutated`.
 
-<!-- source: bitcoin/examples/witness-commitment.coax example -->
+<!-- source: protocols/bitcoin/examples/witness-commitment.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/witness.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/bitcoin/witness.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -571,11 +571,11 @@ main :: () {
 Run it:
 
 ```shell
-coax/bin/coax run bitcoin/examples/witness-commitment.coax
+coax/bin/coax run protocols/bitcoin/examples/witness-commitment.coax
 ```
 
 The output, which the example's fixture
-[bitcoin/fixtures/witness-commitment.out](../../bitcoin/fixtures/witness-commitment.out)
+[protocols/bitcoin/fixtures/witness-commitment.out](../../protocols/bitcoin/fixtures/witness-commitment.out)
 holds, is the worked examples above in order: 39 lines.
 
 ## How the code is checked
@@ -583,7 +583,7 @@ holds, is the worked examples above in order: 39 lines.
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/witness-commitment.coax](../../bitcoin/examples/checks/witness-commitment.coax),
+[protocols/bitcoin/examples/checks/witness-commitment.coax](../../protocols/bitcoin/examples/checks/witness-commitment.coax),
 which loads the example:
 
 - on every case, `IsBlockMutated` says what `CheckWitnessMalleation`
@@ -593,7 +593,7 @@ which loads the example:
 - the coinbase's wtxid never enters the witness root: a changed reserved
   value moves the coinbase's wtxid but not the root, and fails the match
 
-<!-- source: bitcoin/examples/checks/witness-commitment.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/witness-commitment.coax check -->
 ```jai
 // Every case: IsBlockMutated says what CheckWitnessMalleation says, since
 // each case's header carries its own root and starts with a coinbase.
@@ -642,7 +642,7 @@ which loads the example:
 ```
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/witness-commitment.coax
+coax/bin/coax test protocols/bitcoin/examples/checks/witness-commitment.coax
 ```
 
 `coax test` runs 93 checks, including the loaded files' own checks, in

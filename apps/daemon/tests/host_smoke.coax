@@ -25,7 +25,7 @@
 // A host to point a browser or another harness at, by hand (a relay URL
 // names a host, never an IP literal: relay_uri.coax refuses ws://127.0.0.1):
 //
-//   nostr/relay/build.sh /tmp/relay && /tmp/relay --listen 127.0.0.1 --port 7777 --url ws://localhost:7777
+//   protocols/nostr/relay/build.sh /tmp/relay && /tmp/relay --listen 127.0.0.1 --port 7777 --url ws://localhost:7777
 //   OPENAGENTS_NIP_HOST_RELAY=ws://localhost:7777 CODER_HOME=/tmp/host-home coder/tui/coder.sh host --engine echo
 //   CODER_HOME=/tmp/host-home coder/tui/coder.sh host allow ID    # when the browser's request shows
 
@@ -49,9 +49,9 @@ tool_main :: () -> int #export_c #effects(all) {
   // the relay, built into the temporary folder, on a port picked from the clock
   relay_b: [1100] u8; relay_bin := sm_in_tmp(s, "relay", relay_b[..]);
   rp_b: [1] Rp; rp := rp_b[..];
-  build := [2] string.["nostr/relay/build.sh", relay_bin];
+  build := [2] string.["protocols/nostr/relay/build.sh", relay_bin];
   sm_exec(s, rp, build[..], 600000);
-  if rp[0].status != 0 { tool_errln("host_smoke: nostr/relay/build.sh failed"); tool_errln(sm_text(rp)); return 1; }
+  if rp[0].status != 0 { tool_errln("host_smoke: protocols/nostr/relay/build.sh failed"); tool_errln(sm_text(rp)); return 1; }
   port := 20000 + (proc_now_ms() / 7) % 30000;
   pb: [16] u8; ports := sm_itoa(port, pb[..]);
   un := sm_cat(s[0].url[..], 0, "ws://localhost:"); s[0].nurl = sm_cat(s[0].url[..], un, ports);   // a host name: relay URLs never take an IP literal
@@ -127,7 +127,7 @@ tool_main :: () -> int #export_c #effects(all) {
   // The routed input profile has real HOST admission and durable file ownership.
   // Its preparation methods never invoke an agent, even when the binding names Codex.
   sm_host(s,rp,la[..]);device_buf:[64]u8;device:=rp_s(rp,"browsers.0.key",device_buf[..]);
-  fixture:[16384]u8;fixture_n:=fs_read("proto/coder/environment-execution-v1alpha1.json",fixture[..]);fixture_doc:[1]Jv;fixture_nodes:[256]JvNode;
+  fixture:[16384]u8;fixture_n:=fs_read("protocols/proto/coder/environment-execution-v1alpha1.json",fixture[..]);fixture_doc:[1]Jv;fixture_nodes:[256]JvNode;
   if fixture_n<1 || !jv_parse(fixture_doc[..],cast(string)fixture[0..<fixture_n],fixture_nodes[..]) {return 2;}
   packet_bytes:[32768]u8;json:[1]Jo;jo_start(json[..],packet_bytes[..]);jv_write(fixture_doc[0],jv_get(fixture_doc[0],0,"binding"),json[..]);binding:[1]ExBinding;binding_arena:[1024]u8;
   if !ex_binding_read(jo_text(json[..]),binding[..],binding_arena[..]) {return 2;}binding[0].host=sm_key(s);binding[0].issued=cxproc_wall_us()/1000;binding[0].expires=ea_deadline(binding[0].issued);binding[0].report_at=binding[0].issued;

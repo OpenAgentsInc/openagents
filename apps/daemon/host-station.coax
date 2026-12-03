@@ -8,7 +8,7 @@
 // enrolled workspace.
 //
 // The params are openagents.router.describe.v1alpha1 and the reply's payload
-// openagents.router.station.v1alpha1 (proto/openagents/router/v1alpha1/router.proto).
+// openagents.router.station.v1alpha1 (protocols/proto/openagents/router/v1alpha1/router.proto).
 // Reading the computer runs a few short commands, so a report under
 // ST_FRESH_MS old is answered again unless the params ask to refresh.
 #load "../../coax-libs/agent/router/station.coax";

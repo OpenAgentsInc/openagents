@@ -12,7 +12,7 @@ observed parents. The confirmed address balance remains confirmed-only.
 ## Keep the contract explicit
 
 The new [mempool projection](../../docs/protocol/bitcoin-mempool-v1.md)
-and [protobuf source](../../proto/openagents/bitcoin/mempool/v1alpha1/mempool.proto)
+and [protobuf source](../../protocols/proto/openagents/bitcoin/mempool/v1alpha1/mempool.proto)
 have their own identity. They preserve the published confirmed explorer API.
 Every reply labels validation as unvalidated and completeness as false.
 The observation time, received count and omitted count are visible.
@@ -37,20 +37,20 @@ duplicates, `S + outpoint` for conflicts, and `C + outpoint` for parent coins.
 A refusal leaves that table unchanged. These keys are never durable chain
 state. The native adapter excludes already-confirmed IDs before addition.
 
-The [worked program](../../bitcoin/examples/mempool-observations.coax) shows the real
+The [worked program](../../protocols/bitcoin/examples/mempool-observations.coax) shows the real
 P2WPKH example's 5,806-sat fee, duplicate refusal and a child's 78-sat fee.
-Its [exact output](../../bitcoin/fixtures/mempool-observations.out) is retained.
+Its [exact output](../../protocols/bitcoin/fixtures/mempool-observations.out) is retained.
 
 ## Observe a peer and follow the chain
 
-The [Coax peer collector](../../bitcoin/examples/live/mempool-peer.coax) negotiates
+The [Coax peer collector](../../protocols/bitcoin/examples/live/mempool-peer.coax) negotiates
 transaction announcements, requests witness transaction bodies, verifies
 frame checksums and matches returned txids to requests. It handles fragmented
 frames, ping/pong and duplicate announcements. It atomically replaces a
 bounded local feed; it neither submits nor relays transactions:
 
 ```shell
-coax/web/tool.sh bitcoin/examples/live/mempool-peer.coax signet HOST PORT UNIX_SECONDS STATE.mempool 660
+coax/web/tool.sh protocols/bitcoin/examples/live/mempool-peer.coax signet HOST PORT UNIX_SECONDS STATE.mempool 660
 ```
 
 This records new announcements during a bounded interval; it does not ask a
@@ -62,7 +62,7 @@ feed is unavailable data, not a successful empty mempool.
 The node rebuilds observations after a feed replacement or a confirmed tip
 change. Mining removes confirmed IDs. A conflicting branch can remove a
 descendant, and a return reorg can make the same observed descendant eligible
-again. The [explorer](../../bitcoin/explorer/README.md) exposes the MEMPOOL page, exact
+again. The [explorer](../../protocols/bitcoin/explorer/README.md) exposes the MEMPOOL page, exact
 fees and rates, full copyable txids, observation counts and desktop/mobile
 layout. It refreshes even when the confirmed hash is unchanged.
 

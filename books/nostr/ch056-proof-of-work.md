@@ -307,17 +307,17 @@ bits difficulty".
 
 ## The example
 
-The example is [nostr/examples/proof-of-work.coax](../../nostr/examples/proof-of-work.coax).
+The example is [protocols/nostr/examples/proof-of-work.coax](../../protocols/nostr/examples/proof-of-work.coax).
 It counts the zero bits of NIP-13's three IDs, mines the test key's note to
 8 and 16 bits, shows the miner stopping at its limit, signs the mined notes
 with chapter 21's signer and verifies one, then asks a relay that requires
 8 bits about each note. It shows five refusals, NIP-13's note at three
 requirements, a bad requirement and an edited note.
 
-<!-- source: nostr/examples/proof-of-work.coax example -->
+<!-- source: protocols/nostr/examples/proof-of-work.coax example -->
 ```jai
-#load "../../coax/lib/nostr/event_sign.coax";
-#load "../../coax/lib/nostr/nip13.coax";
+#load "../../../coax/lib/nostr/event_sign.coax";
+#load "../../../coax/lib/nostr/nip13.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -443,12 +443,12 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run nostr/examples/proof-of-work.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/proof-of-work.coax --run-steps 250000000
 ```
 
 Signing loads Bitcoin chapter 16's comb tables, so the program compiles with
 `--run-steps 250000000`. The output, which the book's checks compare in
-debug and release ([proof-of-work.out](../../nostr/fixtures/proof-of-work.out)):
+debug and release ([proof-of-work.out](../../protocols/nostr/fixtures/proof-of-work.out)):
 
 ```text
 difficulty by hand
@@ -532,7 +532,7 @@ are read from the raw token, so no unescape length is compared).
 
 The example's checks compare the code with values computed outside Coax.
 
-<!-- source: nostr/examples/checks/proof-of-work.coax check -->
+<!-- source: protocols/nostr/examples/checks/proof-of-work.coax check -->
 ```jai
 // IDs that Python's hashlib computed from
 // json.dumps([0, pubkey, created_at, 1, tags, content], separators=(",", ":"),
@@ -624,8 +624,8 @@ IDS_BITS :: [9] int.[0, 36, 10, 21, 0, 1, 256, 255, 16];
   values on nine IDs.
 
 ```shell
-coax/bin/coax test nostr/examples/checks/proof-of-work.coax --run-steps 250000000
-coax/bin/coax mutate nostr/examples/checks/proof-of-work.coax --root-only --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/proof-of-work.coax --run-steps 250000000
+coax/bin/coax mutate protocols/nostr/examples/checks/proof-of-work.coax --root-only --run-steps 250000000
 ```
 
 On 2026-11-01, `coax test` ran 358 checks in about 50 seconds, and root-only
@@ -639,7 +639,7 @@ example's own `main` was not run; its output is pinned by the fixture.
 - Delegated proof of work: a service that mines for a client. The miner
   already needs only the public key; the service and its payment are not
   built.
-- A per-kind or per-key difficulty. `nostr/relay/relay.coax` takes one
+- A per-kind or per-key difficulty. `protocols/nostr/relay/relay.coax` takes one
   difficulty for every EVENT (`--pow BITS`, default 0, off), checks it with
   `nip13_admit` before the signature, and advertises it as NIP-11's
   `limitation.min_pow_difficulty`
@@ -662,8 +662,8 @@ example's own `main` was not run; its output is pinned by the fixture.
 
 ## Sources
 
-- [NIP-13](../../nostr/nips/official/13.md), pinned, with its example note and
+- [NIP-13](../../protocols/nostr/nips/official/13.md), pinned, with its example note and
   reference counters.
-- [NIP-01](../../nostr/nips/official/01.md) for the ID preimage and the `pow:`
+- [NIP-01](../../protocols/nostr/nips/official/01.md) for the ID preimage and the `pow:`
   prefix of `OK` messages.
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

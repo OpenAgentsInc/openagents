@@ -162,7 +162,7 @@ expired beacon contributes no capacity: the pylon may have stopped, and the
 reader can't tell. The example's `capacity_at` states the rule for one
 beacon at the reader's time:
 
-<!-- source: nostr/examples/pylon-receipts.coax capacity -->
+<!-- source: protocols/nostr/examples/pylon-receipts.coax capacity -->
 ```jai
 // What one verified beacon adds to a pool's capacity at the reader's time
 // now: its slots while it is fresh and not offline, nothing otherwise. The
@@ -258,7 +258,7 @@ whose key and slug its `p` and `a` tags name. `mr_read` has already bound
 `p` and `a` to the body's `provider` and `pylon`, so the example compares
 those with the beacon:
 
-<!-- source: nostr/examples/pylon-receipts.coax attach -->
+<!-- source: protocols/nostr/examples/pylon-receipts.coax attach -->
 ```jai
 // A receipt counts for a beacon only when its p and a tags (which mr_read
 // has already bound to the body) name the beacon's signer and pylon.
@@ -325,7 +325,7 @@ job.
 
 ## The example
 
-[nostr/examples/pylon-receipts.coax](../../nostr/examples/pylon-receipts.coax) reads
+[protocols/nostr/examples/pylon-receipts.coax](../../protocols/nostr/examples/pylon-receipts.coax) reads
 seven signed events with the test keys 1 (the buyer), 2 (another key) and
 3 (the pylon). The events were signed once with `event_sign.coax` and aux
 0, from what `pb_content` and `mr_body`/`mr_tags` write, and are copied
@@ -335,7 +335,7 @@ the writers still produce the signed content. It then verifies every event
 freshness boundaries, asks what the beacon adds to the pool at three times,
 and runs the refusals.
 
-<!-- source: nostr/examples/pylon-receipts.coax example -->
+<!-- source: protocols/nostr/examples/pylon-receipts.coax example -->
 ```jai
 T0 :: 1791400000;   // the beacon's observed_at (chapter 24's fixture)
 BUYER :: "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";   // scalar 1
@@ -372,7 +372,7 @@ the_receipt :: ()->MrReceipt {
 altered :: (text:string,i:int,c:u8,out:[]u8)->string {for k:0..<text.count {out[k]=text[k];}out[i]=c;return cast(string)out[0..<text.count];}
 ```
 
-<!-- source: nostr/examples/pylon-receipts.coax main -->
+<!-- source: protocols/nostr/examples/pylon-receipts.coax main -->
 ```jai
 main :: () {
   print("the pylon's beacon (key 3)\n");
@@ -439,7 +439,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run nostr/examples/pylon-receipts.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/pylon-receipts.coax --run-steps 250000000
 ```
 
 It prints this, in debug and release, and exits with status 0:
@@ -495,7 +495,7 @@ The refusals:
 
 ### Checks in the example
 
-[checks/pylon-receipts.coax](../../nostr/examples/checks/pylon-receipts.coax) holds
+[checks/pylon-receipts.coax](../../protocols/nostr/examples/checks/pylon-receipts.coax) holds
 the independent values. A Python script written from NIP-01 and BIP-340
 (hashlib, and the integer BIP-340 in
 [nip59_reference.py](../../coax/tests/nostr/nip59_reference.py), which
@@ -504,7 +504,7 @@ reproduced every signature with aux 0, and verified each one. The checks
 compare those values with Coax's, and assert the hand values of the worked
 examples and both Done-means rules:
 
-<!-- source: nostr/examples/checks/pylon-receipts.coax check -->
+<!-- source: protocols/nostr/examples/checks/pylon-receipts.coax check -->
 ```jai
 // From a Python script written from NIP-01 and BIP-340 that shares no code
 // with Coax (hashlib, plus coax/tests/nostr/nip59_reference.py's integer
@@ -590,8 +590,8 @@ read_only :: (event:string,b:[]Bufs)->Opened {
 ```
 
 ```shell
-coax/bin/coax test nostr/examples/checks/pylon-receipts.coax --run-steps 250000000
-coax/bin/coax mutate nostr/examples/checks/pylon-receipts.coax --root-only --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/pylon-receipts.coax --run-steps 250000000
+coax/bin/coax mutate protocols/nostr/examples/checks/pylon-receipts.coax --root-only --run-steps 250000000
 ```
 
 Run on 2026-11-01: the example in debug and release matches its
@@ -636,9 +636,9 @@ signatures.
 
 ## Sources
 
-- [OpenAgents NIP-PYLON](../../nostr/nips/openagents/NIP-PYLON.md)
-- [OpenAgents NIP-ENV](../../nostr/nips/openagents/NIP-ENV.md)
-- [OpenAgents NIP-DEPLOY](../../nostr/nips/openagents/NIP-DEPLOY.md)
-- [OpenAgents NIP-REACH](../../nostr/nips/openagents/NIP-REACH.md), for freshness.
-- [NIP-01](../../nostr/nips/official/01.md) and [BIP-340](https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki).
+- [OpenAgents NIP-PYLON](../../protocols/nostr/nips/openagents/NIP-PYLON.md)
+- [OpenAgents NIP-ENV](../../protocols/nostr/nips/openagents/NIP-ENV.md)
+- [OpenAgents NIP-DEPLOY](../../protocols/nostr/nips/openagents/NIP-DEPLOY.md)
+- [OpenAgents NIP-REACH](../../protocols/nostr/nips/openagents/NIP-REACH.md), for freshness.
+- [NIP-01](../../protocols/nostr/nips/official/01.md) and [BIP-340](https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki).
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

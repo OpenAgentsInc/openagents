@@ -455,7 +455,7 @@ there.
 
 ## The example
 
-The example is [bitcoin/examples/strict-der.coax](../../bitcoin/examples/strict-der.coax).
+The example is [protocols/bitcoin/examples/strict-der.coax](../../protocols/bitcoin/examples/strict-der.coax).
 It reads a script signature field by field, encodes small and large
 values, shows one signature for each refusal code, reads six encodings
 that only the lax parser accepts, applies the low-S and sighash-type
@@ -482,12 +482,12 @@ enough to run these rows: the encoding check, `STRICTENC`'s key shapes,
 verification, `NULLFAIL` and `NULLDUMMY`. The full interpreter is chapter
 36's.
 
-<!-- source: bitcoin/examples/strict-der.coax example -->
+<!-- source: protocols/bitcoin/examples/strict-der.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/der.coax";
-#load "../../coax/lib/crypto/ecdsa_sign.coax";
-#load "../../coax/lib/nostr/hex.coax";
-#load "../../coax/tests/bitcoin/der_vectors.coax";
+#load "../../../coax/lib/bitcoin/der.coax";
+#load "../../../coax/lib/crypto/ecdsa_sign.coax";
+#load "../../../coax/lib/nostr/hex.coax";
+#load "../../../coax/tests/bitcoin/der_vectors.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -715,7 +715,7 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run bitcoin/examples/strict-der.coax --run-steps 250000000
+coax/bin/coax run protocols/bitcoin/examples/strict-der.coax --run-steps 250000000
 ```
 
 The output:
@@ -810,14 +810,14 @@ The refusals:
 - 33 nonzero bytes of `r` read laxly as `r = s = 0`, which never verifies.
 
 The book's checks run this program in debug and release builds and compare
-the output with [bitcoin/fixtures/strict-der.out](../../bitcoin/fixtures/strict-der.out).
+the output with [protocols/bitcoin/fixtures/strict-der.out](../../protocols/bitcoin/fixtures/strict-der.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/strict-der.coax](../../bitcoin/examples/checks/strict-der.coax),
+[protocols/bitcoin/examples/checks/strict-der.coax](../../protocols/bitcoin/examples/checks/strict-der.coax),
 which loads the example:
 
 - the encoder's output, for 256 combinations of lengths and top bits,
@@ -833,7 +833,7 @@ which loads the example:
   `run_row` with their expected result; the other 21 need the curve, and
   the example and the native harness run them.
 
-<!-- source: bitcoin/examples/checks/strict-der.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/strict-der.coax check -->
 ```jai
 // The encoder's output, with a sighash byte, passes every BIP-66 rule and
 // reads back the same r || s through chapter 19's strict reader and the lax
@@ -939,8 +939,8 @@ CHEAP :: [68] int.[0, 1, 2, 3, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 1
 To run them:
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/strict-der.coax --run-steps 250000000
-coax/bin/coax mutate bitcoin/examples/checks/strict-der.coax --root-only --run-steps 250000000
+coax/bin/coax test protocols/bitcoin/examples/checks/strict-der.coax --run-steps 250000000
+coax/bin/coax mutate protocols/bitcoin/examples/checks/strict-der.coax --root-only --run-steps 250000000
 ```
 
 On 2026-11-02, `coax test` ran 195 checks, including the loaded files' own
@@ -1020,7 +1020,7 @@ built for `wasm32-wasip1` and run in Node, agrees on all 38,095 inputs in
 both builds. The run takes about 4 minutes.
 
 ```shell
-python3 nostr/coax-nostr/fuzz/build_oracle.py --fetch --reviewed   # once: libsecp256k1 v0.8.0
+python3 protocols/nostr/coax-nostr/fuzz/build_oracle.py --fetch --reviewed   # once: libsecp256k1 v0.8.0
 python3 coax/tests/bitcoin/der.py
 ```
 
@@ -1063,6 +1063,6 @@ python3 coax/tests/bitcoin/der.py
   [coax/tests/vectors/upstream/bip66/](../../coax/tests/vectors/upstream/bip66/fixtures.json).
 - [libsecp256k1](https://github.com/bitcoin-core/secp256k1), release
   `v0.8.0`, and its `contrib/lax_der_parsing.c`, pinned in
-  [UPSTREAM.json](../../nostr/coax-nostr/fuzz/UPSTREAM.json); tests only.
+  [UPSTREAM.json](../../protocols/nostr/coax-nostr/fuzz/UPSTREAM.json); tests only.
 - [CVE-2014-8275](https://www.openssl.org/news/secadv/20150108.txt), the
   OpenSSL change that refused non-DER encodings.

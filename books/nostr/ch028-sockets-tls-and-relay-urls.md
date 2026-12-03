@@ -270,7 +270,7 @@ ignores ASCII case, so `Relay.Example` matches a certificate for
 
 ## The example
 
-The example is [nostr/examples/relay-urls.coax](../../nostr/examples/relay-urls.coax).
+The example is [protocols/nostr/examples/relay-urls.coax](../../protocols/nostr/examples/relay-urls.coax).
 It needs no network. It runs `relay_uri` and `nip42_url` on accepted and
 refused URLs, prints the opening request for the worked URL, and replays a
 scripted relay through the same `rc_scan` and `rc_read` decisions that
@@ -285,11 +285,11 @@ from 1 to 51 bytes and checks that each gives the same events and text, and
 replays it cut after 20 bytes. Then it shows six frames that the rules
 refuse, the meaning of every read code, and `rc_wait`.
 
-<!-- source: nostr/examples/relay-urls.coax example -->
+<!-- source: protocols/nostr/examples/relay-urls.coax example -->
 ```jai
-#load "../../coax/lib/net/relay_uri.coax";
-#load "../../coax/lib/net/relay_conn_rules.coax";
-#load "../../coax/lib/nostr/nip42.coax";
+#load "../../../coax/lib/net/relay_uri.coax";
+#load "../../../coax/lib/net/relay_conn_rules.coax";
+#load "../../../coax/lib/nostr/nip42.coax";
 #import "Basic";
 
 // The name of a nip42_url result.
@@ -503,7 +503,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run nostr/examples/relay-urls.coax
+coax/bin/coax run protocols/nostr/examples/relay-urls.coax
 ```
 
 The output matches the values worked out by hand: `Relay.Example`, port
@@ -619,14 +619,14 @@ What the output shows:
   there are 0.
 
 The book's checks run this program in debug and release builds and compare
-the output with [nostr/fixtures/relay-urls.out](../../nostr/fixtures/relay-urls.out).
+the output with [protocols/nostr/fixtures/relay-urls.out](../../protocols/nostr/fixtures/relay-urls.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/relay-urls.coax](../../nostr/examples/checks/relay-urls.coax),
+[protocols/nostr/examples/checks/relay-urls.coax](../../protocols/nostr/examples/checks/relay-urls.coax),
 which loads the example, so running the example doesn't run them:
 
 - 12 relay URLs against Python's `urllib.parse.urlsplit`, which shares no
@@ -640,7 +640,7 @@ which loads the example, so running the example doesn't run them:
   bytes and an echo of 1000, and the script cut after any byte gives
   `RC_NONE` and at most four events.
 
-<!-- source: nostr/examples/checks/relay-urls.coax check -->
+<!-- source: protocols/nostr/examples/checks/relay-urls.coax check -->
 ```jai
 // URL, host and request target, and the port, from Python's
 // urllib.parse.urlsplit, which shares no code with uri.coax or relay_uri.coax:
@@ -724,7 +724,7 @@ PORTS :: [12] int.[443, 443, 443, 8443, 7777, 80, 443, 443, 443, 7777, 443, 443]
 To run them:
 
 ```shell
-coax/bin/coax test nostr/examples/checks/relay-urls.coax
+coax/bin/coax test protocols/nostr/examples/checks/relay-urls.coax
 ```
 
 On 2026-11-01 `coax test` ran 94 checks, including the loaded files' own
@@ -825,5 +825,5 @@ was rerun for this chapter.
   certificate against a DNS name.
 - [RFC 5891](https://www.rfc-editor.org/rfc/rfc5891): internationalized
   names and A-labels.
-- [NIP-01](../../nostr/nips/official/01.md) and [NIP-42](../../nostr/nips/official/42.md).
+- [NIP-01](../../protocols/nostr/nips/official/01.md) and [NIP-42](../../protocols/nostr/nips/official/42.md).
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

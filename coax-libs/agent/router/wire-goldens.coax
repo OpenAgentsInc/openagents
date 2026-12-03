@@ -1,5 +1,5 @@
 // openagents.router.v1alpha1 held to its goldens (docs/router/README.md):
-// proto/coder/router-v1alpha1.json names each body byte for byte. Every
+// protocols/proto/coder/router-v1alpha1.json names each body byte for byte. Every
 // record goes through the generated JSON mapper and comes back as the same
 // bytes, and every RouteRequest also reads through wire.coax's
 // rtr_request_read and is written back by rtr_request_write to the same bytes. Then the reader's refusals, the decision writer against
@@ -8,14 +8,14 @@
 //
 // This is a tool, not #test blocks: generated proto code asks whether its
 // buffers overlap, which can't run at compile time.
-//   coax/web/tool.sh coax-libs/agent/router/wire-goldens.coax [proto/coder/router-v1alpha1.json]
+//   coax/web/tool.sh coax-libs/agent/router/wire-goldens.coax [protocols/proto/coder/router-v1alpha1.json]
 #import "Basic";
 #load "decide.coax";
 #load "../../../coax/lib/sys/tool.coax";
 #load "../../../coax/lib/sys/args.coax";
 #load "../../../coax/lib/sys/fs.coax";
 
-RTRG_FIXTURE :: "proto/coder/router-v1alpha1.json";
+RTRG_FIXTURE :: "protocols/proto/coder/router-v1alpha1.json";
 RTRG_OPEN :: "{\"schema\":\"openagents.router.request.v1alpha1\",";
 
 rtrg_fail :: (what: string, name: string) -> bool { print("FAIL %: %\n", what, name); return false; }

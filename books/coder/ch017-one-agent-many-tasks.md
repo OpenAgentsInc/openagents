@@ -41,7 +41,7 @@ the harness, and the agent they talk to is the same agent in every channel.
     internally; the Router does not see them.
 - **Triggers.** The agent's input is events from its environment: chat
   messages, issue and review comments, CI results, calendar items and mail.
-  Each Trigger is a typed record from `proto/` with a stable ID, a source, a
+  Each Trigger is a typed record from `protocols/proto/` with a stable ID, a source, a
   Thread and a summary.
 - **Two-stage filtering.** A fast path and a slow path, as in a network stack:
   - Fast path: code admits or drops events on bounded fields only (source,

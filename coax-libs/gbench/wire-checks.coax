@@ -1,9 +1,9 @@
 // Golden byte checker for gBench Gym & Inkling Hillclimbing wire shapes
-// (proto/coder/gbench-gym-v1.json).
+// (protocols/proto/coder/gbench-gym-v1.json).
 // Reads every golden record in the profile through coax-libs/gbench/wire.coax,
 // re-serializes it byte-for-byte, and verifies every malformed record in "refused" is rejected.
 //
-//   coax/web/tool.sh coax-libs/gbench/wire-checks.coax proto/coder/gbench-gym-v1.json
+//   coax/web/tool.sh coax-libs/gbench/wire-checks.coax protocols/proto/coder/gbench-gym-v1.json
 #import "Basic";
 #load "wire.coax";
 #load "../../coax/lib/sys/tool.coax";
@@ -69,7 +69,7 @@ gbwc_accepts_any :: (w: [] GbwcWork, line: string) -> bool #effects(all) {
 tool_main :: () -> int #export_c #effects(all) {
   args: [1] Args; _ = args_load(args[..]);
   path := args_at(args[..], 0);
-  if path.count == 0 { path = "proto/coder/gbench-gym-v1.json"; }
+  if path.count == 0 { path = "protocols/proto/coder/gbench-gym-v1.json"; }
   w: [1] GbwcWork;
   n := fs_read(path, w[0].file[..]);
   if n <= 0 { tool_errln("gbench wire-checks: cannot read profile"); return 1; }

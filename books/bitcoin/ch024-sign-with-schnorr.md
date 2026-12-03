@@ -191,7 +191,7 @@ as a publication. Only then does it copy the signature to `out`.
 
 ## The example
 
-The example is [bitcoin/examples/schnorr-sign.coax](../../bitcoin/examples/schnorr-sign.coax).
+The example is [protocols/bitcoin/examples/schnorr-sign.coax](../../protocols/bitcoin/examples/schnorr-sign.coax).
 It runs the small-number equations, signs vector 0 one call at a time and
 prints the workspace after each stage, signs vectors 0 to 3 byte for byte
 and checks each with chapter 23's verifier, and then shows eight refusals.
@@ -199,10 +199,10 @@ The vector table is at the end of the file, outside the listing. Its secret
 keys are BIP-340's published test keys; the example prints intermediate
 values only because of that.
 
-<!-- source: bitcoin/examples/schnorr-sign.coax example -->
+<!-- source: protocols/bitcoin/examples/schnorr-sign.coax example -->
 ```jai
-#load "../../coax/lib/crypto/schnorr_sign.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/crypto/schnorr_sign.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -394,7 +394,7 @@ Run it from the repository root. The signer's fixed-base tables are computed
 at compile time and need more than the default compile-time budget:
 
 ```shell
-coax/bin/coax run bitcoin/examples/schnorr-sign.coax --run-steps 250000000
+coax/bin/coax run protocols/bitcoin/examples/schnorr-sign.coax --run-steps 250000000
 ```
 
 The output shows the values worked out by hand: `s = 11`, `n - 7` and `6`
@@ -466,14 +466,14 @@ message, and it also verifies. BIP-340 signatures aren't unique; only the
 key and message are fixed.
 
 The book's checks run this program in debug and release builds and compare
-the output with [bitcoin/fixtures/schnorr-sign.out](../../bitcoin/fixtures/schnorr-sign.out).
+the output with [protocols/bitcoin/fixtures/schnorr-sign.out](../../protocols/bitcoin/fixtures/schnorr-sign.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/schnorr-sign.coax](../../bitcoin/examples/checks/schnorr-sign.coax),
+[protocols/bitcoin/examples/checks/schnorr-sign.coax](../../protocols/bitcoin/examples/checks/schnorr-sign.coax),
 which loads the example. They compare the signer with independent values:
 
 - the small-number signatures with the hand values above;
@@ -482,7 +482,7 @@ which loads the example. They compare the signer with independent values:
   with the Python transcription's values;
 - one whole signature in the interpreter, vector 3, whose key is negated.
 
-<!-- source: bitcoin/examples/checks/schnorr-sign.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/schnorr-sign.coax check -->
 ```jai
 // The small-number equations against values worked by hand: 5 + 2·3 = 11,
 // 5 + 2·(n - 6) = n - 7, (n - 6) + 4·3 = 6, and (17 - 11) / (4 - 2) = 3.
@@ -540,8 +540,8 @@ matches_hex :: (bytes: [] u8, text: string) -> bool {
 To run them:
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/schnorr-sign.coax --run-steps 250000000
-coax/bin/coax mutate bitcoin/examples/checks/schnorr-sign.coax --root-only --run-steps 250000000
+coax/bin/coax test protocols/bitcoin/examples/checks/schnorr-sign.coax --run-steps 250000000
+coax/bin/coax mutate protocols/bitcoin/examples/checks/schnorr-sign.coax --root-only --run-steps 250000000
 ```
 
 On 2026-11-01, `coax test` ran 263 checks, including the loaded files' own
@@ -581,7 +581,7 @@ random Nostr events, each under a fresh random key, in the release build.
 The [2026-10-30 event-sign record](../../docs/verification/2026-10-30-event-sign.md)
 reports that all 10,000 verify (230 seconds). The verifier there is the
 pure-Python BIP-340 verifier in
-[oracle.py](../../nostr/coax-nostr/fuzz/oracle.py), written from the BIP and
+[oracle.py](../../protocols/nostr/coax-nostr/fuzz/oracle.py), written from the BIP and
 sharing no code with Coax. These runs were not repeated for this chapter.
 
 ### libsecp256k1 on the signer's output
@@ -656,5 +656,5 @@ the owner approves real keys.
   its default signing algorithm, and its pinned
   [test-vectors.csv](../../coax/tests/vectors/upstream/bip340/test-vectors.csv),
   listed in [SOURCES.md](../../coax/tests/vectors/SOURCES.md).
-- [NIP-01](../../nostr/nips/official/01.md), which requires the `sig` to be a
+- [NIP-01](../../protocols/nostr/nips/official/01.md), which requires the `sig` to be a
   BIP-340 signature of the event ID.

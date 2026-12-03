@@ -610,7 +610,7 @@ ik_fmt_outline :: (content: string, path: string, filter: string, out: [] u8) ->
         if lang == IK_LANG_COAX {
           if d_before == 0 && (t == "#authority;" || ik_fmt_starts(t, "#authority")) { has_auth = true; }
           if d_before == 0 && ik_fmt_starts(t, "#load ") && ndep < 24 {
-            // Extract quoted path inside #load "..."
+            / Extract quoted path inside #load "..."
             q0 := 6;
             while q0 < t.count && t[q0] != '"' { q0 += 1; }
             q1 := q0 + 1;

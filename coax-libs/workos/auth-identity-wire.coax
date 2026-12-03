@@ -1,5 +1,5 @@
 // The one codec for account identity metadata and its sealed scalar store.
-// proto/openagents/account/identity/v1/identity.proto; no secret in Identity.
+// protocols/proto/openagents/account/identity/v1/identity.proto; no secret in Identity.
 #load "api-wire.coax";
 #load "../../coax/lib/json/shape.coax";
 AIW_SCHEMA :: "openagents.account.identity.v1";

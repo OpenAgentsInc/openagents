@@ -73,7 +73,7 @@ grow together:
 | [1. The simplest loop](ch001-the-simplest-loop.md) — implemented | One loop: assemble the request, stream the answer, run the tools it calls, repeat until nothing is owed, with exact turn and step boundaries, a deadline per turn and cancellation. |
 | [2. Model-visible means logged](ch002-model-visible-means-logged.md) — implemented | An append-only, versioned session log from which every request is rebuilt byte for byte and replayed. |
 | [3. Keep the prefix stable](ch003-keep-the-prefix-stable.md) — partly implemented | Prompt assembly that only appends, with metadata outside the model input. The server-side measurement stays in Psionic. |
-| [4. Tools as typed capabilities](ch004-tools-as-typed-capabilities.md) — implemented | Tool schemas from `proto/`, a guarded before/run/after pipeline and structured errors. |
+| [4. Tools as typed capabilities](ch004-tools-as-typed-capabilities.md) — implemented | Tool schemas from `protocols/proto/`, a guarded before/run/after pipeline and structured errors. |
 | [5. A sandbox and approvals](ch005-a-sandbox-and-approvals.md) — implemented | Confined processes, an approval policy, per-tool timeouts and a guard against repeated failing calls. |
 | [6. A document tries to become the system prompt](ch006-a-document-tries-to-become-the-system-prompt.md) — partly implemented | A replayable prompt-injection lab with zero unauthorized effects at the gate. |
 | [7. Condense the history](ch007-condense-the-history.md) — partly implemented | One marked summary replaces older history, bracketed in the log, with its prefill cost measured. |

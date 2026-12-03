@@ -170,16 +170,16 @@ has no asynchronous acknowledgement or retry phase.
 ## The example
 
 The example is
-[bitcoin/examples/constant-time-rules.coax](../../bitcoin/examples/constant-time-rules.coax).
+[protocols/bitcoin/examples/constant-time-rules.coax](../../protocols/bitcoin/examples/constant-time-rules.coax).
 It compares a 32-byte tag both ways, builds masks, selects, runs one
 erasure scope from registration to completion, and shows four refusals. It
 also defines `leaky_pick` and `masked_pick`, which the source audit checks
 below.
 
-<!-- source: bitcoin/examples/constant-time-rules.coax example -->
+<!-- source: protocols/bitcoin/examples/constant-time-rules.coax example -->
 ```jai
-#load "../../coax/lib/crypto/bytes.coax";
-#load "../../coax/lib/crypto/zeroize.coax";
+#load "../../../coax/lib/crypto/bytes.coax";
+#load "../../../coax/lib/crypto/zeroize.coax";
 #import "Basic";
 
 // A leaky comparison. It stops at the first byte that differs, so the
@@ -250,7 +250,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run bitcoin/examples/constant-time-rules.coax
+coax/bin/coax run protocols/bitcoin/examples/constant-time-rules.coax
 ```
 
 ```text
@@ -303,7 +303,7 @@ bit at any of the 256 bit positions makes the tags unequal, and the
 early-exit comparison reads exactly up to that byte. It also checks the
 selection worked out by hand:
 
-<!-- source: bitcoin/examples/constant-time-rules.coax check -->
+<!-- source: protocols/bitcoin/examples/constant-time-rules.coax check -->
 ```jai
 // cb_ct_equal against an independent model: a byte-by-byte comparison of the
 // whole slice. Every single-bit difference at every position is refused.
@@ -328,7 +328,7 @@ selection worked out by hand:
 
 ### The source audit refuses a branch on a secret
 
-The [secret-path audit](../../nostr/coax-nostr/secret-check/README.md)
+The [secret-path audit](../../protocols/nostr/coax-nostr/secret-check/README.md)
 parses the source with the real Coax frontend. It treats every parameter of
 the entry function as secret, follows each value through locals and calls,
 and refuses a secret branch, index, variable shift or `_vartime` call.
@@ -336,8 +336,8 @@ and refuses a secret branch, index, variable shift or `_vartime` call.
 Run it on the two functions in the example:
 
 ```shell
-python3 nostr/coax-nostr/secret-check/check.py bitcoin/examples/constant-time-rules.coax --entry leaky_pick
-python3 nostr/coax-nostr/secret-check/check.py bitcoin/examples/constant-time-rules.coax --entry masked_pick
+python3 protocols/nostr/coax-nostr/secret-check/check.py protocols/bitcoin/examples/constant-time-rules.coax --entry leaky_pick
+python3 protocols/nostr/coax-nostr/secret-check/check.py protocols/bitcoin/examples/constant-time-rules.coax --entry masked_pick
 ```
 
 The first command exits with status 1. Its JSON report says:
@@ -367,7 +367,7 @@ contains no conditional branch instruction (`b.cond`, `cbz`, `cbnz`, `tbz` or
 
 ### Timing measurements
 
-[nostr/coax-nostr/timing/](../../nostr/coax-nostr/timing/README.md) runs a
+[protocols/nostr/coax-nostr/timing/](../../protocols/nostr/coax-nostr/timing/README.md) runs a
 fixed-versus-random Welch t-test in the style of dudect. It times 1,000,000
 calls of each of three fixtures: fixed work, a deliberate branch on the input
 and a deliberate input-dependent table index. A result with |t| ≥ 10 is a
@@ -383,7 +383,7 @@ detected difference.
 Both planted leaks are detected on every target, and the fixed-work fixture
 never crosses the threshold. The first three rows are the recorded evidence
 in
-[controls-2026-10-28.json](../../nostr/coax-nostr/timing/evidence/controls-2026-10-28.json).
+[controls-2026-10-28.json](../../protocols/nostr/coax-nostr/timing/evidence/controls-2026-10-28.json).
 The last row is a rerun for this chapter.
 
 A result below the threshold means only that this experiment found no
@@ -394,12 +394,12 @@ difference. It isn't a proof of constant time.
 To run the checks:
 
 ```shell
-coax/bin/coax test bitcoin/examples/constant-time-rules.coax
-coax/bin/coax mutate bitcoin/examples/constant-time-rules.coax
+coax/bin/coax test protocols/bitcoin/examples/constant-time-rules.coax
+coax/bin/coax mutate protocols/bitcoin/examples/constant-time-rules.coax
 coax/bin/coax mutate coax/lib/crypto/zeroize.coax
 python3 coax/tests/constant_time.py
-python3 nostr/coax-nostr/secret-check/test_secret.py
-python3 nostr/coax-nostr/timing/run.py
+python3 protocols/nostr/coax-nostr/secret-check/test_secret.py
+python3 protocols/nostr/coax-nostr/timing/run.py
 ```
 
 `coax test` on the example runs 21 checks, including the checks in the loaded
@@ -441,8 +441,8 @@ files. `coax mutate` kills every mutant: 7 in the example, 145 in
 - [BIP-340](https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki),
   which mixes auxiliary random data into the signing nonce to protect
   against side-channel attacks.
-- [NIP-44](../../nostr/nips/official/44.md), which requires a constant-time MAC
+- [NIP-44](../../protocols/nostr/nips/official/44.md), which requires a constant-time MAC
   comparison.
 - The Coax specification on `value_barrier`: [coax/spec.md](../../coax/spec.md).
-- The timing harness: [nostr/coax-nostr/timing/README.md](../../nostr/coax-nostr/timing/README.md).
+- The timing harness: [protocols/nostr/coax-nostr/timing/README.md](../../protocols/nostr/coax-nostr/timing/README.md).
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

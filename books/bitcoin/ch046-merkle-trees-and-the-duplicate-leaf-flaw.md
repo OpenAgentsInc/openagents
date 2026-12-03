@@ -669,18 +669,18 @@ on chapter 5's SHA-256d and chapter 34's transaction reader and IDs.
 ## The example
 
 The example is
-[bitcoin/examples/merkle-trees.coax](../../bitcoin/examples/merkle-trees.coax). It
+[protocols/bitcoin/examples/merkle-trees.coax](../../protocols/bitcoin/examples/merkle-trees.coax). It
 prints the levels of blocks 100,000 and 514,999 and checks their roots,
 computes block 514,999's witness root and its commitment, rebuilds the
 root of block 413,567's 1,557 txids, runs the CVE-2012-2459 construction
 and a mutated mainnet block, builds and verifies branches, and shows the
 64-byte transaction, a forged proof and BIP-54's rule.
 
-<!-- source: bitcoin/examples/merkle-trees.coax example -->
+<!-- source: protocols/bitcoin/examples/merkle-trees.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/merkle.coax";
-#load "../../coax/lib/nostr/hex.coax";
-#load "../../coax/tests/bitcoin/merkle_block413567.coax";
+#load "../../../coax/lib/bitcoin/merkle.coax";
+#load "../../../coax/lib/nostr/hex.coax";
+#load "../../../coax/tests/bitcoin/merkle_block413567.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -918,14 +918,14 @@ a 64-byte transaction
 
 The book's checks run this program in debug and release builds and
 compare the output with
-[bitcoin/fixtures/merkle-trees.out](../../bitcoin/fixtures/merkle-trees.out).
+[protocols/bitcoin/fixtures/merkle-trees.out](../../protocols/bitcoin/fixtures/merkle-trees.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/merkle-trees.coax](../../bitcoin/examples/checks/merkle-trees.coax),
+[protocols/bitcoin/examples/checks/merkle-trees.coax](../../protocols/bitcoin/examples/checks/merkle-trees.coax),
 which loads the example:
 
 - `merkle_tests.cpp`'s `merkle_test` for 0 to 16 transactions, with Core's
@@ -941,7 +941,7 @@ which loads the example:
 - the example's verdicts: the branch, the 64-byte block and the forged
   proof.
 
-<!-- source: bitcoin/examples/checks/merkle-trees.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/merkle-trees.coax check -->
 ```jai
 // The txids of merkle_tests.cpp's blocks: transaction j (below 256) has
 // version 2, no inputs, no outputs and locktime j.
@@ -1075,8 +1075,8 @@ ROUNDS :: [17] int.[0, 0, 0, 1, 0, 2, 1, 1, 0, 3, 2, 2, 1, 2, 1, 1, 0];
 To run them:
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/merkle-trees.coax
-coax/bin/coax mutate bitcoin/examples/checks/merkle-trees.coax --root-only
+coax/bin/coax test protocols/bitcoin/examples/checks/merkle-trees.coax
+coax/bin/coax mutate protocols/bitcoin/examples/checks/merkle-trees.coax --root-only
 ```
 
 `coax test` runs 91 checks, including those of the files it loads, in about 50 seconds on 2026-11-02. Root-only mutation on 2026-11-02 makes 27 mutants and kills all 27.

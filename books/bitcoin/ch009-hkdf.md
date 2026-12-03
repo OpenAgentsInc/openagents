@@ -139,16 +139,16 @@ are done (chapter 3).
 
 ## The example
 
-The example is [bitcoin/examples/hkdf.coax](../../bitcoin/examples/hkdf.coax). It counts
+The example is [protocols/bitcoin/examples/hkdf.coax](../../protocols/bitcoin/examples/hkdf.coax). It counts
 blocks, runs RFC 5869 test case 1 and builds its two expand blocks by hand,
 shows that an empty salt equals 32 zero bytes, expands the NIP-44
 conversation key from the official vector into its three keys, and shows
 five refusals.
 
-<!-- source: bitcoin/examples/hkdf.coax example -->
+<!-- source: protocols/bitcoin/examples/hkdf.coax example -->
 ```jai
-#load "../../coax/lib/crypto/hkdf.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/crypto/hkdf.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -251,7 +251,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run bitcoin/examples/hkdf.coax
+coax/bin/coax run protocols/bitcoin/examples/hkdf.coax
 ```
 
 The output matches the block count worked out by hand, the PRK and output
@@ -293,7 +293,7 @@ overlaps the PRK. Each returns its status before it writes anything, so
 the output still holds its `0xa5` fill.
 
 The book's checks run this program in debug and release builds and compare
-the output with [bitcoin/fixtures/hkdf.out](../../bitcoin/fixtures/hkdf.out).
+the output with [protocols/bitcoin/fixtures/hkdf.out](../../protocols/bitcoin/fixtures/hkdf.out).
 
 ## How the code is checked
 
@@ -327,7 +327,7 @@ python3 coax/tests/nostr/hmac_hkdf.py
   for lengths on both sides of 32 and 64 bytes, and that a shorter output
   is a prefix of a longer one:
 
-<!-- source: bitcoin/examples/hkdf.coax check -->
+<!-- source: protocols/bitcoin/examples/hkdf.coax check -->
 ```jai
 // The library's expand equals the block-by-block construction for lengths
 // around the block size, and a shorter output is a prefix of a longer one.
@@ -355,7 +355,7 @@ python3 coax/tests/nostr/hmac_hkdf.py
 To run all the checks:
 
 ```shell
-coax/bin/coax test bitcoin/examples/hkdf.coax
+coax/bin/coax test protocols/bitcoin/examples/hkdf.coax
 coax/bin/coax mutate coax/lib/crypto/hkdf.coax
 ```
 
@@ -382,5 +382,5 @@ on the example runs 61 checks.
 - [RFC 5869](https://www.rfc-editor.org/rfc/rfc5869), sections 2.2, 2.3
   and appendix A, pinned in
   [coax/tests/vectors/SOURCES.md](../../coax/tests/vectors/SOURCES.md).
-- [NIP-44](../../nostr/nips/official/44.md), which derives its conversation key and
+- [NIP-44](../../protocols/nostr/nips/official/44.md), which derives its conversation key and
   message keys with HKDF.

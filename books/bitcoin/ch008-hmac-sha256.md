@@ -118,15 +118,15 @@ choice. NIP-44 uses the full 32 bytes.
 
 ## The example
 
-The example is [bitcoin/examples/hmac-sha256.coax](../../bitcoin/examples/hmac-sha256.coax).
+The example is [protocols/bitcoin/examples/hmac-sha256.coax](../../protocols/bitcoin/examples/hmac-sha256.coax).
 It builds the `Jefe` tag by hand from two SHA-256 hashes, computes it with
 the library, streams it in two updates, runs RFC 4231 test cases 5 and 6,
 refuses a tag with one flipped bit, and shows four refusals.
 
-<!-- source: bitcoin/examples/hmac-sha256.coax example -->
+<!-- source: protocols/bitcoin/examples/hmac-sha256.coax example -->
 ```jai
-#load "../../coax/lib/crypto/hmac.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/crypto/hmac.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -223,7 +223,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run bitcoin/examples/hmac-sha256.coax
+coax/bin/coax run protocols/bitcoin/examples/hmac-sha256.coax
 ```
 
 The output matches the pads worked out by hand and the RFC 4231 tags for
@@ -256,7 +256,7 @@ key of 1 MiB + 1 byte and a SHA-256 state passed as an HMAC state. Each
 returns its status before it writes anything.
 
 The book's checks run this program in debug and release builds and compare
-the output with [bitcoin/fixtures/hmac-sha256.out](../../bitcoin/fixtures/hmac-sha256.out).
+the output with [protocols/bitcoin/fixtures/hmac-sha256.out](../../protocols/bitcoin/fixtures/hmac-sha256.out).
 
 ## How the code is checked
 
@@ -282,7 +282,7 @@ python3 coax/tests/nostr/hmac_hkdf.py
 - The example checks the library against the construction built by hand from
   SHA-256, for key lengths on both sides of 32 and 64 bytes:
 
-<!-- source: bitcoin/examples/hmac-sha256.coax check -->
+<!-- source: protocols/bitcoin/examples/hmac-sha256.coax check -->
 ```jai
 // The tag built by hand from SHA-256 equals the library's tag for key
 // lengths on both sides of 32 and 64 bytes: short keys are padded, and keys
@@ -315,7 +315,7 @@ python3 coax/tests/nostr/hmac_hkdf.py
 To run all the checks:
 
 ```shell
-coax/bin/coax test bitcoin/examples/hmac-sha256.coax
+coax/bin/coax test protocols/bitcoin/examples/hmac-sha256.coax
 coax/bin/coax mutate coax/lib/crypto/hmac.coax
 ```
 
@@ -340,5 +340,5 @@ on the example runs 55 checks.
 - [RFC 2104](https://www.rfc-editor.org/rfc/rfc2104), section 2.
 - [RFC 4231](https://www.rfc-editor.org/rfc/rfc4231), section 4, pinned in
   [coax/tests/vectors/SOURCES.md](../../coax/tests/vectors/SOURCES.md).
-- [NIP-44](../../nostr/nips/official/44.md), which authenticates payloads with
+- [NIP-44](../../protocols/nostr/nips/official/44.md), which authenticates payloads with
   HMAC-SHA256.

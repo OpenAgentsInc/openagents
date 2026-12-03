@@ -1,6 +1,6 @@
 // Single canonical wire codec for Lean 4 Gym & Riemann Hypothesis Workbench shapes
 // (Epic #13943, #13944, #13945, #13946; docs/lean/wire-and-artifacts.md;
-// proto/coder/lean-gym-v1.json).
+// protocols/proto/coder/lean-gym-v1.json).
 //
 // Owns all six registered schema IDs so every producer and consumer shares one codec:
 //   - lean-doctor.v1       environment & corpus health report (`lean-run doctor --json`)

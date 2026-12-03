@@ -110,7 +110,7 @@ ap_call :: (t: [] Ap, method: string, path: string, body: string, headers: [] st
   return t[0].code;
 }
 // API_CAPTURE=DIR: a call's request and answer appended to DIR/FILE, one JSON object a line, for
-// the wire fixtures under proto/ (Protocol, #13250). Bodies past 60,000 bytes are left out.
+// the wire fixtures under protocols/proto/ (Protocol, #13250). Bodies past 60,000 bytes are left out.
 ap_capture :: (file: string, method: string, path: string, body: string, status: int, kind: string, route: string, answer: string) {
   db: [1024] u8; dir := proc_getenv("API_CAPTURE", db[..]);
   if dir.count == 0 || body.count + answer.count > 60000 { return; }

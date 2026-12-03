@@ -1054,15 +1054,15 @@ pay_balance :: (net: [] PayNet, l: int, s: int) -> int #effects(all) { return ln
 ## The example
 
 The example,
-[bitcoin/examples/lightning-pay.coax](../../bitcoin/examples/lightning-pay.coax),
+[protocols/bitcoin/examples/lightning-pay.coax](../../protocols/bitcoin/examples/lightning-pay.coax),
 opens five channels between Alice, Bob, Carol, Dave and Erin. The
 channel from Dave to Erin is private. Alice builds her map from the
 gossip of the other four and pays five invoices.
 
-<!-- source: bitcoin/examples/lightning-pay.coax example -->
+<!-- source: protocols/bitcoin/examples/lightning-pay.coax example -->
 ```jai
-#load "../../coax/lib/lightning/pay.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/lightning/pay.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 // Bytes as lowercase hex.
@@ -1284,14 +1284,14 @@ balances, msat, as each side's commitment says
 
 The book's checks run this program in debug and release builds and
 compare the output with
-[bitcoin/fixtures/lightning-pay.out](../../bitcoin/fixtures/lightning-pay.out).
+[protocols/bitcoin/fixtures/lightning-pay.out](../../protocols/bitcoin/fixtures/lightning-pay.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/lightning-pay.coax](../../bitcoin/examples/checks/lightning-pay.coax),
+[protocols/bitcoin/examples/checks/lightning-pay.coax](../../protocols/bitcoin/examples/checks/lightning-pay.coax),
 which loads the example:
 
 - for 36 amounts from 1,000,000 msat to 1,226,000,000 msat, the search
@@ -1301,7 +1301,7 @@ which loads the example:
 - after a `temporary_channel_failure` for an amount, the payer's search
   sends that amount another way
 
-<!-- source: bitcoin/examples/checks/lightning-pay.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/lightning-pay.coax check -->
 ```jai
 // Four nodes: the payer 0, the payee 3, and the paths
 // 0 > 1 > 3 (1,000 msat + 100 ppm, 40 blocks) and 0 > 2 > 3 (500 msat +
@@ -1374,7 +1374,7 @@ learned :: (k: int) {
 ```
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/lightning-pay.coax --run-steps 250000000
+coax/bin/coax test protocols/bitcoin/examples/checks/lightning-pay.coax --run-steps 250000000
 ```
 
 `coax test` runs 594 checks, including the loaded files' own checks,

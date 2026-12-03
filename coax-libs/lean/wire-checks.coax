@@ -1,8 +1,8 @@
-// Golden byte checker for Lean 4 Gym & RH Workbench wire shapes (proto/coder/lean-gym-v1.json;
+// Golden byte checker for Lean 4 Gym & RH Workbench wire shapes (protocols/proto/coder/lean-gym-v1.json;
 // Epic #13943, #13944). Reads every golden record in the profile through coax-libs/lean/wire.coax,
 // re-serializes it byte-for-byte, and verifies every malformed record in "refused" is rejected.
 //
-//   coax/web/tool.sh coax-libs/lean/wire-checks.coax proto/coder/lean-gym-v1.json
+//   coax/web/tool.sh coax-libs/lean/wire-checks.coax protocols/proto/coder/lean-gym-v1.json
 #import "Basic";
 #load "wire.coax";
 #load "atif.coax";
@@ -74,7 +74,7 @@ lwc_accepts_any :: (w: [] LwcWork, line: string) -> bool {
 tool_main :: () -> int #export_c #effects(all) {
   args: [1] Args; _ = args_load(args[..]);
   path := args_at(args[..], 0);
-  if path.count == 0 { path = "proto/coder/lean-gym-v1.json"; }
+  if path.count == 0 { path = "protocols/proto/coder/lean-gym-v1.json"; }
   w: [1] LwcWork;
   n := fs_read(path, w[0].file[..]);
   if n <= 0 { tool_errln("lean wire-checks: cannot read profile"); return 1; }

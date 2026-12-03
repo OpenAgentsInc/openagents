@@ -768,7 +768,7 @@ scripts, outpoints, A, input_hash, the tweak and the output keys.
 
 ## The example
 
-[bitcoin/examples/silent.coax](../../bitcoin/examples/silent.coax) makes three
+[protocols/bitcoin/examples/silent.coax](../../protocols/bitcoin/examples/silent.coax) makes three
 wallets from seeds. It prints the receiver's address, its signet form
 and its label 1 address, and the sender's change address. It takes the
 inputs of one BIP-352 vector, a P2TR key whose point has an odd y and a
@@ -776,10 +776,10 @@ P2PKH key, and pays the receiver twice, to its address and to its label
 1 address, with change to the sender's own label 0. Each wallet then
 scans the three outputs. Last, it runs every vector.
 
-<!-- source: bitcoin/examples/silent.coax example -->
+<!-- source: protocols/bitcoin/examples/silent.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/silent.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/bitcoin/silent.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 put_hex :: (b: [] u8) {
@@ -913,7 +913,7 @@ main :: () {
 ```
 
 ```shell
-coax/bin/coax run bitcoin/examples/silent.coax
+coax/bin/coax run protocols/bitcoin/examples/silent.coax
 ```
 
 It prints:
@@ -962,7 +962,7 @@ stops after 2,323.
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/silent.coax](../../bitcoin/examples/checks/silent.coax),
+[protocols/bitcoin/examples/checks/silent.coax](../../protocols/bitcoin/examples/checks/silent.coax),
 which loads the example. For six seeds, two inputs pay a wallet's
 address and its label 1 address. With a P2TR first input whose point has
 an odd y for three seeds and an even y for one, the receiver still
@@ -970,7 +970,7 @@ finds both outputs. Each found key is its output's secret key, another
 wallet finds nothing, and the inputs in the other order make the same
 outputs.
 
-<!-- source: bitcoin/examples/checks/silent.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/silent.coax check -->
 ```jai
 // A wallet whose two keys hash from seed: the chapter's BIP-32 paths cost
 // more than these checks need.
@@ -1037,7 +1037,7 @@ pays :: (s: int, taproot: bool) -> bool {
 ```
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/silent.coax
+coax/bin/coax test protocols/bitcoin/examples/checks/silent.coax
 ```
 
 `coax test` runs 446 checks, including the loaded files' own checks, on 2026-11-03.

@@ -458,17 +458,17 @@ noise_used :: (key: [] u8, ck: [] u8, n: [] u64) #effects(all) {
 ## The example
 
 The example,
-[bitcoin/examples/lightning-noise.coax](../../bitcoin/examples/lightning-noise.coax),
+[protocols/bitcoin/examples/lightning-noise.coax](../../protocols/bitcoin/examples/lightning-noise.coax),
 runs every handshake vector in BOLT 8 from the side it names, shows the
 initiator's side of the successful handshake step by step, and runs the
 message vectors across two rotations. Then two Coax nodes complete a
 handshake and send chapter 104's `init` over the transport.
 
-<!-- source: bitcoin/examples/lightning-noise.coax example -->
+<!-- source: protocols/bitcoin/examples/lightning-noise.coax example -->
 ```jai
-#load "../../coax/lib/lightning/noise.coax";
-#load "../../coax/lib/lightning/bolt1.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/lightning/noise.coax";
+#load "../../../coax/lib/lightning/bolt1.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 // Bytes as lowercase hex, at most 256 of them.
@@ -576,7 +576,7 @@ CODES :: [9] string.["ok", "truncated", "not minimal", "order", "unknown even", 
 From the repository root:
 
 ```shell
-coax/bin/coax run bitcoin/examples/lightning-noise.coax
+coax/bin/coax run protocols/bitcoin/examples/lightning-noise.coax
 ```
 
 The output:
@@ -647,14 +647,14 @@ What the output shows:
 
 The book's checks run this program in debug and release builds and
 compare the output with
-[bitcoin/fixtures/lightning-noise.out](../../bitcoin/fixtures/lightning-noise.out).
+[protocols/bitcoin/fixtures/lightning-noise.out](../../protocols/bitcoin/fixtures/lightning-noise.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/lightning-noise.coax](../../bitcoin/examples/checks/lightning-noise.coax),
+[protocols/bitcoin/examples/checks/lightning-noise.coax](../../protocols/bitcoin/examples/checks/lightning-noise.coax),
 which loads the example:
 
 - each of the 312 single-bit changes to a 39-byte message is refused, in
@@ -665,7 +665,7 @@ which loads the example:
 - a changed byte in each part of act one, the version, the key's prefix,
   its x-coordinate and the tag, fails the responder's read
 
-<!-- source: bitcoin/examples/checks/lightning-noise.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/lightning-noise.coax check -->
 ```jai
 // Two transports in step from BOLT 8's message keys: no handshake, so
 // each check starts cheaply.
@@ -715,7 +715,7 @@ ACT_ONE_BYTES :: [8] int.[0, 1, 2, 17, 33, 34, 41, 49];
 ```
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/lightning-noise.coax
+coax/bin/coax test protocols/bitcoin/examples/checks/lightning-noise.coax
 ```
 
 `coax test` runs 187 checks, including the loaded files' own

@@ -1,7 +1,7 @@
 // Registered wire & stored JSON codecs for gBench Gym & Inkling Hillclimbing
-// (proto/coder/gbench-gym-v1.json).
+// (protocols/proto/coder/gbench-gym-v1.json).
 //
-// Shapes owned here (single writer/reader in repo per proto/registry.json):
+// Shapes owned here (single writer/reader in repo per protocols/proto/registry.json):
 //   - gbench-doctor.v1      Host readiness & dependency check report
 //   - gbench-policy.v1      Inkling variant + serving configuration manifest
 //   - gbench-item.v1        Normalized Golden case, Perf run, or Eval suite result row

@@ -233,7 +233,7 @@ that is not four bytes, or a buffer that is too small.
 
 ## The example
 
-The example is [nostr/examples/websocket-frames.coax](../../nostr/examples/websocket-frames.coax).
+The example is [protocols/nostr/examples/websocket-frames.coax](../../protocols/nostr/examples/websocket-frames.coax).
 It computes the RFC 6455 section 1.3 key and accept value, writes the
 opening request and admits the RFC's response, writes and unmasks the
 masked "Hello", reads server frames in each length form, assembles a
@@ -247,10 +247,10 @@ connection does. It counts any admitted frame whose end lies past the bytes
 it was given. The generator is a fixed linear congruential generator, so
 every run reads the same streams.
 
-<!-- source: nostr/examples/websocket-frames.coax example -->
+<!-- source: protocols/nostr/examples/websocket-frames.coax example -->
 ```jai
-#load "../../coax/lib/net/ws.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/net/ws.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -434,7 +434,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run nostr/examples/websocket-frames.coax
+coax/bin/coax run protocols/nostr/examples/websocket-frames.coax
 ```
 
 The output matches the values worked out by hand: the key
@@ -518,14 +518,14 @@ In the fuzz run, 4,123 streams ended waiting for more bytes, 15,877 were
 refused, and the 35,570 admitted frames all lay inside their buffers.
 
 The book's checks run this program in debug and release builds and compare
-the output with [nostr/fixtures/websocket-frames.out](../../nostr/fixtures/websocket-frames.out).
+the output with [protocols/nostr/fixtures/websocket-frames.out](../../protocols/nostr/fixtures/websocket-frames.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/websocket-frames.coax](../../nostr/examples/checks/websocket-frames.coax),
+[protocols/nostr/examples/checks/websocket-frames.coax](../../protocols/nostr/examples/checks/websocket-frames.coax),
 which loads the example, so running the example doesn't run them:
 
 - every example frame in RFC 6455 section 5.7: the masked and unmasked
@@ -541,7 +541,7 @@ which loads the example, so running the example doesn't run them:
 - the example's fuzz loop on 500 streams admits frames, refuses some, waits
   on some and reads nothing past its buffer.
 
-<!-- source: nostr/examples/checks/websocket-frames.coax check -->
+<!-- source: protocols/nostr/examples/checks/websocket-frames.coax check -->
 ```jai
 // True when bytes equal the hex text.
 is_hex :: (bytes: [] u8, hex: string) -> bool {
@@ -634,7 +634,7 @@ LENGTHS :: [8] int.[0, 1, 125, 126, 127, 255, 65535, 65536];
 To run them:
 
 ```shell
-coax/bin/coax test nostr/examples/checks/websocket-frames.coax
+coax/bin/coax test protocols/nostr/examples/checks/websocket-frames.coax
 ```
 
 On 2026-11-01 `coax test` ran 31 checks, including the loaded files' own
@@ -665,7 +665,7 @@ UndefinedBehaviorSanitizer on 2026-11-01 (x86_64, GCC 15.2,
 `-O1 -fsanitize=address,undefined -fno-sanitize-recover=all`):
 
 ```shell
-coax/bin/coax c nostr/examples/websocket-frames.coax > /tmp/ws.c
+coax/bin/coax c protocols/nostr/examples/websocket-frames.coax > /tmp/ws.c
 gcc -std=c11 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
   -fno-sanitize-recover=all /tmp/ws.c -o /tmp/ws-asan -lm
 /tmp/ws-asan

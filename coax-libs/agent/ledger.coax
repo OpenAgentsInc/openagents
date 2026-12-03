@@ -1,7 +1,7 @@
 // ledger.coax: Golemancy's two stored records, written and read here and nowhere else
 // (compliance plan step C6, GitHub #13243). Schema:
-// proto/openagents/coder/golemancy/v1alpha1/records.proto; golden lines:
-// proto/coder/golemancy-v1alpha1.json, checked by ledger-goldens.coax.
+// protocols/proto/openagents/coder/golemancy/v1alpha1/records.proto; golden lines:
+// protocols/proto/coder/golemancy-v1alpha1.json, checked by ledger-goldens.coax.
 //
 //   openagents.ai-call.v1              ~/.openagents/usage/ai-calls.jsonl, one model call a line
 //   openagents.next-issue.decision.v1  ~/.openagents/everglade/next-issue/decisions.jsonl
@@ -20,7 +20,7 @@
 //   c := gy_read_call(text, nodes[..], strings[..]);              // c.ok false: not an AI-call line
 //   d := gy_write_decision(GyDecision.{...}, out[..]);
 
-#import_proto "../../proto/descriptors/golemancy.pb" as GY;
+#import_proto "../../protocols/proto/descriptors/golemancy.pb" as GY;
 #load "../../coax/lib/proto/json.coax";
 #load "../../coax/lib/json/json.coax";
 #load "../../coax/lib/sys/fs.coax";

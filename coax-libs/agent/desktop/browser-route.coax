@@ -4,11 +4,11 @@
 // Spec: docs/browser/desktop-browser-pane-spec.md (§1.4, §6, §9).
 // Issues: #14105 (master), #14106 (Phase 0).
 //
-// Wire shapes owned by this file (registered in proto/registry.json):
-//   - openagents.desktop.browser-route.v1     (proto/coder/desktop-browser-route-v1.json)
-//   - openagents.desktop.browser-selection.v1 (proto/coder/desktop-browser-selection-v1.json)
-//   - openagents.desktop.browser-tab-state.v1 (proto/coder/desktop-browser-tab-state-v1.json)
-//   - openagents.desktop.browser-cmd.v1       (proto/coder/desktop-browser-cmd-v1.json)
+// Wire shapes owned by this file (registered in protocols/proto/registry.json):
+//   - openagents.desktop.browser-route.v1     (protocols/proto/coder/desktop-browser-route-v1.json)
+//   - openagents.desktop.browser-selection.v1 (protocols/proto/coder/desktop-browser-selection-v1.json)
+//   - openagents.desktop.browser-tab-state.v1 (protocols/proto/coder/desktop-browser-tab-state-v1.json)
+//   - openagents.desktop.browser-cmd.v1       (protocols/proto/coder/desktop-browser-cmd-v1.json)
 //
 //   coax/bin/coax test coax-libs/agent/desktop/browser-route.coax --library
 //   coax/bin/coax mutate coax-libs/agent/desktop/browser-route.coax --library

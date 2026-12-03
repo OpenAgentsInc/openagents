@@ -544,17 +544,17 @@ this chapter's whole-period cases too.
 ## The example
 
 The example is
-[bitcoin/examples/retargeting.coax](../../bitcoin/examples/retargeting.coax). It
+[protocols/bitcoin/examples/retargeting.coax](../../protocols/bitcoin/examples/retargeting.coax). It
 explains eight pinned boundaries step by step, checks every mainnet
 retarget to block 973,728, adds the chainwork to block 966,143, shows the
 off-by-one, simulates the time warp with and without BIP-54's rule, runs
 testnet's rules, tests the permitted range at block 68,544 and shows the
 refusals.
 
-<!-- source: bitcoin/examples/retargeting.coax example -->
+<!-- source: protocols/bitcoin/examples/retargeting.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/retarget.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/bitcoin/retarget.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 // A 256-bit number as 64 hex digits, most significant first, the way
@@ -814,14 +814,14 @@ refusals
 
 The book's checks run this program in debug and release builds and
 compare the output with
-[bitcoin/fixtures/retargeting.out](../../bitcoin/fixtures/retargeting.out).
+[protocols/bitcoin/fixtures/retargeting.out](../../protocols/bitcoin/fixtures/retargeting.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/retargeting.coax](../../bitcoin/examples/checks/retargeting.coax),
+[protocols/bitcoin/examples/checks/retargeting.coax](../../protocols/bitcoin/examples/checks/retargeting.coax),
 which loads the example:
 
 - `pow_tests.cpp`'s six `CalculateNextWorkRequired` cases, each also
@@ -833,7 +833,7 @@ which loads the example:
   the chainwork to it;
 - the example's verdicts.
 
-<!-- source: bitcoin/examples/checks/retargeting.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/retargeting.coax check -->
 ```jai
 // A number from 64 hex digits, most significant first.
 number :: (text: string) -> U256 {
@@ -923,7 +923,7 @@ stamp_first :: (k: int) -> BlockStamp { return BlockStamp.{time=cast(u32) RT_FIR
 To run them:
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/retargeting.coax
+coax/bin/coax test protocols/bitcoin/examples/checks/retargeting.coax
 ```
 
 `coax test` runs 88 checks, including those of the files it loads, in about 13 seconds on 2026-11-03. Mutation of this file was not run (owner speed order).

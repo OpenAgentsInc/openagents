@@ -431,17 +431,17 @@ words are restored.
 
 ## The example
 
-[bitcoin/examples/one-seed.coax](../../bitcoin/examples/one-seed.coax) prints the
+[protocols/bitcoin/examples/one-seed.coax](../../protocols/bitcoin/examples/one-seed.coax) prints the
 card of NIP-06's first phrase and the addresses its descriptors give,
 restores it four ways, prints the card of the BIP-84 and BIP-86 phrase
 with their published addresses, the `TREZOR` seed and card, the testnet
 card, and the raw signature request:
 
-<!-- source: bitcoin/examples/one-seed.coax example -->
+<!-- source: protocols/bitcoin/examples/one-seed.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/oneseed.coax";
-#load "../../coax/lib/crypto/schnorr_sign.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/bitcoin/oneseed.coax";
+#load "../../../coax/lib/crypto/schnorr_sign.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -577,7 +577,7 @@ main :: () {
 Run it:
 
 ```shell
-coax/bin/coax run bitcoin/examples/one-seed.coax --run-steps 250000000
+coax/bin/coax run protocols/bitcoin/examples/one-seed.coax --run-steps 250000000
 ```
 
 It prints:
@@ -634,14 +634,14 @@ valid under the wallet key's output key: false
 ```
 
 The expected output is in
-[bitcoin/fixtures/one-seed.out](../../bitcoin/fixtures/one-seed.out).
+[protocols/bitcoin/fixtures/one-seed.out](../../protocols/bitcoin/fixtures/one-seed.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/one-seed.coax](../../bitcoin/examples/checks/one-seed.coax),
+[protocols/bitcoin/examples/checks/one-seed.coax](../../protocols/bitcoin/examples/checks/one-seed.coax),
 which loads the example:
 
 - the Nostr key of accounts 0, 1 and 2 is chapter 33's key at
@@ -652,7 +652,7 @@ which loads the example:
 - a signature by the Nostr key verifies under the Nostr key and never
   under a BIP-84 or BIP-86 wallet key or its output key.
 
-<!-- source: bitcoin/examples/checks/one-seed.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/one-seed.coax check -->
 ```jai
 #load "../one-seed.coax";
 
@@ -714,7 +714,7 @@ descriptor_is_path :: (purpose: int, branch: int, index: int) -> bool {
 ```
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/one-seed.coax --run-steps 250000000
+coax/bin/coax test protocols/bitcoin/examples/checks/one-seed.coax --run-steps 250000000
 ```
 
 `coax test` runs 403 checks, including the loaded files' own checks, in
@@ -796,7 +796,7 @@ example prints them in debug and release builds.
   [coax/tests/vectors/upstream/bip84/](../../coax/tests/vectors/upstream/bip84/bip-0084.mediawiki)
   and
   [coax/tests/vectors/upstream/bip86/](../../coax/tests/vectors/upstream/bip86/bip-0086.mediawiki).
-- [NIP-06](../../nostr/nips/official/06.md) (basic key derivation from
+- [NIP-06](../../protocols/nostr/nips/official/06.md) (basic key derivation from
   mnemonic seed phrase).
 - [BIP-380](https://github.com/bitcoin/bips/blob/master/bip-0380.mediawiki)
   (descriptors) and

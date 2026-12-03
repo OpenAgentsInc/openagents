@@ -747,13 +747,13 @@ block holds 80,000.
 
 ## The example
 
-[bitcoin/examples/standardness.coax](../../bitcoin/examples/standardness.coax)
+[protocols/bitcoin/examples/standardness.coax](../../protocols/bitcoin/examples/standardness.coax)
 prints each output type with its dust threshold, then checks each
 transaction both ways:
 
-<!-- source: bitcoin/examples/standardness.coax example -->
+<!-- source: protocols/bitcoin/examples/standardness.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/policy.coax";
+#load "../../../coax/lib/bitcoin/policy.coax";
 #import "Basic";
 
 hex_digit :: (x: int) -> string { return "0123456789abcdef"[x..<x + 1]; }
@@ -818,7 +818,7 @@ main :: () { outputs(); cases(); }
 ```
 
 ```shell
-coax/bin/coax run bitcoin/examples/standardness.coax
+coax/bin/coax run protocols/bitcoin/examples/standardness.coax
 ```
 
 ```text
@@ -907,13 +907,13 @@ one transaction per rule: the reason Bitcoin Core refuses it, then what a block 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/standardness.coax](../../bitcoin/examples/checks/standardness.coax),
+[protocols/bitcoin/examples/checks/standardness.coax](../../protocols/bitcoin/examples/checks/standardness.coax),
 which loads the example. For 240 seeds a P2WSH spend gets a version, an
 output value, an `OP_RETURN` size and a `-datacarriersize`. The policy
 must give the first reason that applies in `IsStandardTx`'s order, and a
 block must take every one of the transactions:
 
-<!-- source: bitcoin/examples/checks/standardness.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/standardness.coax check -->
 ```jai
 // Policy only adds refusals. A P2WSH spend pays a P2WPKH output, one of
 // 0 sat (dust, which one output may be) and an OP_RETURN, with the
@@ -953,7 +953,7 @@ block must take every one of the transactions:
 ```
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/standardness.coax
+coax/bin/coax test protocols/bitcoin/examples/checks/standardness.coax
 ```
 
 `coax test` runs 312 checks, including the loaded files' own checks, in about 30 seconds on 2026-11-03.

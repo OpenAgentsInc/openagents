@@ -9,7 +9,7 @@ secp256k1, BIP-340 Schnorr signatures and Bech32 are built in its companion,
 there with x-only ECDH, NIP-19, the JSON that an event ID hashes and NIP-44,
 and then builds the event model, a WebSocket transport, a client and a relay
 on them. Part VI examines the NIP families in
-[`nostr/nips/`](../../nostr/nips/README.md): the official set, the OpenAgents set and
+[`protocols/nostr/nips/`](../../protocols/nostr/nips/README.md): the official set, the OpenAgents set and
 Block's Buzz set. Chapter 104 adds NIP-KEYS; its source-pin review remains
 pending. Part VII checks the stack against published vectors and
 other implementations, and Part VIII separates OpenAgents' current consumers
@@ -53,7 +53,7 @@ The work to implement every chapter is tracked in [issue #12612](https://github.
   [Chapter 102](ch102-agents-on-nostr.md) runs one agent through all of it,
   offline.
 - **Two protocols.** The OpenAgents Protocol is a set of protobuf schemas
-  ([`proto/`](../../proto/README.md)) for messages between OpenAgents'
+  ([`protocols/proto/`](../../protocols/proto/README.md)) for messages between OpenAgents'
   own surfaces. The NIPs are the public form: signed events that anyone can
   read, verify and write without asking OpenAgents.
 - **Where this book sits.** See [the OpenAgents books](../../docs/books/README.md) for the whole library.
@@ -123,7 +123,7 @@ when it has all four of the following:
 
 1. **A worked calculation or trace.** A small input whose result the chapter
    works out by hand, step by step, before the program runs.
-2. **Runnable source.** The code and an example in `nostr/examples/`, listed
+2. **Runnable source.** The code and an example in `protocols/nostr/examples/`, listed
    in [examples.json](examples.json), with an exact transcript that the
    book's checks compare in debug and release.
 3. **A deliberately broken case and its diagnostic.** An input or an edit
@@ -166,7 +166,7 @@ python3 psionic/tests/book.py --book nostr --coax coax/bin/coax
 The first checks structure: chapter files and headings, the contents, local
 links, status markers, the chapter registry and the example inventory in
 [examples.json](examples.json). The second also runs every example in
-`nostr/examples/` in debug and release and compares its output and exit
+`protocols/nostr/examples/` in debug and release and compares its output and exit
 status. It is the same checker as the Psionic and Metaverse Engine books'; build the
 compiler once with `coax/build.sh`.
 
@@ -257,7 +257,7 @@ negentropy, and limits.
 
 ### Part VI. Every NIP (chapters 45–92)
 
-Every other official NIP pinned in `nostr/nips/official/`, every OpenAgents
+Every other official NIP pinned in `protocols/nostr/nips/official/`, every OpenAgents
 NIP and every Block (Buzz) NIP, grouped by subject and ordered by dependency.
 
 | Chapter | Status | Result |

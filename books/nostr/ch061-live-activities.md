@@ -458,7 +458,7 @@ n53_chat_tags :: (author:[32]u8,d:string,relay:string,has_parent:bool,parent:[32
 ## The example
 
 The example is
-[nostr/examples/live-activities.coax](../../nostr/examples/live-activities.coax).
+[protocols/nostr/examples/live-activities.coax](../../protocols/nostr/examples/live-activities.coax).
 It signs eight events with the secret keys 1, 2 and 3 as Alice, Bob and
 Carol: Alice's three versions of `coax-weekly`, written by `n53_tags`;
 Bob's chat message and Carol's reply to it, written by `n53_chat_tags`;
@@ -467,10 +467,10 @@ It reads every event back, decides the stream's state at the worked
 example's clock times, binds the chat to V2, and then shows each refusal
 on an unsigned event, because no signer here would write one.
 
-<!-- source: nostr/examples/live-activities.coax example -->
+<!-- source: protocols/nostr/examples/live-activities.coax example -->
 ```jai
-#load "../../coax/lib/nostr/nip53.coax";
-#load "../../coax/lib/nostr/event_sign.coax";
+#load "../../../coax/lib/nostr/nip53.coax";
+#load "../../../coax/lib/nostr/event_sign.coax";
 #import "Basic";
 
 ERROR :: [13] string.["ok", "event", "kind", "no d", "bad status", "bad time", "bad tag", "missing field",
@@ -653,10 +653,10 @@ main :: () {
 Run it with:
 
 ```shell
-coax/bin/coax run nostr/examples/live-activities.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/live-activities.coax --run-steps 250000000
 ```
 
-It prints this transcript, which `nostr/fixtures/live-activities.out`
+It prints this transcript, which `protocols/nostr/fixtures/live-activities.out`
 holds and the book's checks compare in debug and release. It exits with
 status 0.
 
@@ -751,7 +751,7 @@ and its exact diagnostic:
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/live-activities.coax](../../nostr/examples/checks/live-activities.coax),
+[protocols/nostr/examples/checks/live-activities.coax](../../protocols/nostr/examples/checks/live-activities.coax),
 which loads the example, so running the example doesn't run them. They
 compare the code with values that share no code with it:
 
@@ -773,7 +773,7 @@ compare the code with values that share no code with it:
   require that `nostr_event_read` refuses it with `NE_ID` and computes
   Python's id, and then read its fields.
 
-<!-- source: nostr/examples/checks/live-activities.coax check -->
+<!-- source: protocols/nostr/examples/checks/live-activities.coax check -->
 ```jai
 // The ids from a Python script written from NIP-01 and NIP-53 (it shares no
 // code with Coax): hashlib.sha256 of json.dumps([0, pubkey, created_at,
@@ -880,7 +880,7 @@ HAND_STATE :: [4] int.[N53_PLANNED, N53_LIVE, N53_ENDED, N53_ENDED];
 ```
 
 ```shell
-coax/bin/coax test nostr/examples/checks/live-activities.coax --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/live-activities.coax --run-steps 250000000
 ```
 
 `coax test` runs 394 checks, including the loaded files' own checks; all
@@ -925,5 +925,5 @@ none surviving and none marked equivalent. The full mutation run
 
 ## Sources
 
-- [NIP-53](../../nostr/nips/official/53.md)
+- [NIP-53](../../protocols/nostr/nips/official/53.md)
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

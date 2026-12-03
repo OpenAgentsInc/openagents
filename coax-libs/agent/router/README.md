@@ -138,7 +138,7 @@ what runs differs from the answer.
 
 | File | What |
 | --- | --- |
-| `wire.coax` | The one codec of `openagents.router.v1alpha1` ([schema](../../../../proto/openagents/router/v1alpha1/router.proto)): reads and writes a `RouteRequest`, writes a `RouteDecision`, through the generated JSON mapper. |
+| `wire.coax` | The one codec of `openagents.router.v1alpha1` ([schema](../../../../protocols/proto/openagents/router/v1alpha1/router.proto)): reads and writes a `RouteRequest`, writes a `RouteDecision`, through the generated JSON mapper. |
 | `policy.coax` | Eligibility and the pick. Pure. |
 | `station.coax` | This computer's report: what each fact is read from, pure parsers, and the collector. It reads no token, no Keychain item and no process arguments. A computer's resident service answers `DescribeStation` with it (`coder/tui/host-station.coax`); `wire.coax` writes and reads the `StationReport`. |
 | `ask.coax` | The request for the decision model, and reading its answer. |
@@ -146,7 +146,7 @@ what runs differs from the answer.
 | `decide.coax` | One decision end to end: `rtr_begin`, a door, `rtr_finish`. |
 | `words.coax` | What a decision says to a person: the one line, each reason and why nothing runs, and the note the chat's model gets. Pure; the phone loads it. |
 | `router.coax` | The command line. |
-| `wire-goldens.coax` | The codec against `proto/coder/router-v1alpha1.json`, and 2,048 fuzzed decisions written and read back. |
+| `wire-goldens.coax` | The codec against `protocols/proto/coder/router-v1alpha1.json`, and 2,048 fuzzed decisions written and read back. |
 | `eval.coax` | The labelled sets: reading `fixtures/labels.tsv`, scoring a decision want by want, and deciding a task from a recorded exchange. |
 | `replay-check.coax` | Both labelled sets against the exchanges recorded with Google on 2026-11-14 (`fixtures/google/`, `fixtures/google-held/`): the request bytes, the answer check and the score. |
 

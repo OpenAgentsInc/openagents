@@ -61,10 +61,10 @@ and refuses to stand in for the others.
 
 | NIP | Owns | Does not own |
 | --- | --- | --- |
-| [NIP-WORK](../../nostr/nips/openagents/NIP-WORK.md) | The tracked objective, its accountable principal, planning relations, evidence links and the disposition (accepted, rejected, cancelled) | Execution, resource locks, payment |
-| [NIP-COORD](../../nostr/nips/openagents/NIP-COORD.md) | Execution tasks, dependencies, resource claims, fencing tokens and leases, findings and proposed integration | Who is accountable, what the user asked |
-| [NIP-CTRL](../../nostr/nips/openagents/NIP-CTRL.md) | Which extra clients may observe, steer or cancel one task, and the receipts of their commands | Approval, spending, a resource claim |
-| [NIP-CTX](../../nostr/nips/openagents/NIP-CTX.md) | The task frame (objective, constraints, corrections), source snapshots and context-selection receipts | The run's journal (that is NIP-RUN) |
+| [NIP-WORK](../../protocols/nostr/nips/openagents/NIP-WORK.md) | The tracked objective, its accountable principal, planning relations, evidence links and the disposition (accepted, rejected, cancelled) | Execution, resource locks, payment |
+| [NIP-COORD](../../protocols/nostr/nips/openagents/NIP-COORD.md) | Execution tasks, dependencies, resource claims, fencing tokens and leases, findings and proposed integration | Who is accountable, what the user asked |
+| [NIP-CTRL](../../protocols/nostr/nips/openagents/NIP-CTRL.md) | Which extra clients may observe, steer or cancel one task, and the receipts of their commands | Approval, spending, a resource claim |
+| [NIP-CTX](../../protocols/nostr/nips/openagents/NIP-CTX.md) | The task frame (objective, constraints, corrections), source snapshots and context-selection receipts | The run's journal (that is NIP-RUN) |
 
 Three rules hold across all four:
 
@@ -622,14 +622,14 @@ as WORK evidence, and only a disposer's `accepted` resolves the item.
 
 ## The example
 
-[nostr/examples/work-control.coax](../../nostr/examples/work-control.coax) runs the
+[protocols/nostr/examples/work-control.coax](../../protocols/nostr/examples/work-control.coax) runs the
 two worked examples at a fixed clock. The coordinator part makes the claims,
 writes, renewals, the release and the second claim of the first table. The
 control part fingerprints the cancel command three ways (as sent, in JCS
 form, and with a changed reason) and one malformed command, then pairs
 client 3 and admits the commands of the second table.
 
-<!-- source: nostr/examples/work-control.coax example -->
+<!-- source: protocols/nostr/examples/work-control.coax example -->
 ```jai
 // Chapter 76: one task's lease from claim to release, and a client's
 // control from pairing to revocation, at a fixed clock.
@@ -637,9 +637,9 @@ client 3 and admits the commands of the second table.
 // and 7 race for one document. The controller (key 1) pairs client 3 and
 // admits its commands; client 7 was never paired. Keys are the x-only
 // public keys of the scalars 1, 2, 3 and 7: TEST ONLY.
-#load "../../coax/lib/nostr/coord/claim.coax";
-#load "../../coax/lib/nostr/ctrl/command.coax";
-#load "../../coax/lib/nostr/ctrl/fingerprint.coax";
+#load "../../../coax/lib/nostr/coord/claim.coax";
+#load "../../../coax/lib/nostr/ctrl/command.coax";
+#load "../../../coax/lib/nostr/ctrl/fingerprint.coax";
 #import "Basic";
 
 T0 :: 1790000000;
@@ -690,7 +690,7 @@ make_command :: (id:string,signer:string,print_:string,revision:int,action:int,a
 }
 ```
 
-<!-- source: nostr/examples/work-control.coax main -->
+<!-- source: protocols/nostr/examples/work-control.coax main -->
 ```jai
 main :: () {
   print("COORD: one document, two workers; the coordinator's epoch is 2, revision 10, longest lease 600 s\n");
@@ -777,11 +777,11 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run nostr/examples/work-control.coax
+coax/bin/coax run protocols/nostr/examples/work-control.coax
 ```
 
 Its output, in debug and release builds alike
-([nostr/fixtures/work-control.out](../../nostr/fixtures/work-control.out)):
+([protocols/nostr/fixtures/work-control.out](../../protocols/nostr/fixtures/work-control.out)):
 
 ```text
 COORD: one document, two workers; the coordinator's epoch is 2, revision 10, longest lease 600 s
@@ -848,7 +848,7 @@ command with a duplicate key before any fingerprint exists.
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/work-control.coax](../../nostr/examples/checks/work-control.coax),
+[protocols/nostr/examples/checks/work-control.coax](../../protocols/nostr/examples/checks/work-control.coax),
 which loads the example, so running the example doesn't run them. They
 compare the code with values that share no code with it:
 
@@ -863,7 +863,7 @@ compare the code with values that share no code with it:
   for client 7, the owner and the controller key alike.
 - The arithmetic of the worked examples.
 
-<!-- source: nostr/examples/checks/work-control.coax check -->
+<!-- source: protocols/nostr/examples/checks/work-control.coax check -->
 ```jai
 // The fingerprints, from Python's json.dumps(sort_keys=True,
 // separators=(",", ":"), ensure_ascii=False) and hashlib.sha256 over the
@@ -931,7 +931,7 @@ PY_JCS_BYTES :: 612;
 To run them:
 
 ```shell
-coax/bin/coax test nostr/examples/checks/work-control.coax
+coax/bin/coax test protocols/nostr/examples/checks/work-control.coax
 ```
 
 `coax test` runs 123 checks, including the loaded files' own checks; all
@@ -1000,10 +1000,10 @@ none marked equivalent. `kept.coax`'s own run killed all 173.
 
 ## Sources
 
-- [OpenAgents NIP-WORK](../../nostr/nips/openagents/NIP-WORK.md)
-- [OpenAgents NIP-COORD](../../nostr/nips/openagents/NIP-COORD.md)
-- [OpenAgents NIP-CTRL](../../nostr/nips/openagents/NIP-CTRL.md)
-- [OpenAgents NIP-CTX](../../nostr/nips/openagents/NIP-CTX.md)
-- [OpenAgents shared contracts](../../nostr/nips/openagents/contracts.md)
+- [OpenAgents NIP-WORK](../../protocols/nostr/nips/openagents/NIP-WORK.md)
+- [OpenAgents NIP-COORD](../../protocols/nostr/nips/openagents/NIP-COORD.md)
+- [OpenAgents NIP-CTRL](../../protocols/nostr/nips/openagents/NIP-CTRL.md)
+- [OpenAgents NIP-CTX](../../protocols/nostr/nips/openagents/NIP-CTX.md)
+- [OpenAgents shared contracts](../../protocols/nostr/nips/openagents/contracts.md)
 - [RFC 8785, JSON Canonicalization Scheme](https://www.rfc-editor.org/rfc/rfc8785)
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

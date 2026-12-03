@@ -703,16 +703,16 @@ arithmetic, so `pow.coax` is new. It builds on chapter 5's SHA-256d.
 ## The example
 
 The example is
-[bitcoin/examples/block-headers.coax](../../bitcoin/examples/block-headers.coax). It
+[protocols/bitcoin/examples/block-headers.coax](../../protocols/bitcoin/examples/block-headers.coax). It
 reads the genesis header field by field, hashes it and checks it, decodes
 and encodes Core's compact cases, shows the check's refusals, follows
 eleven headers across the first retarget and adds their work, and checks
 three later mainnet headers.
 
-<!-- source: bitcoin/examples/block-headers.coax example -->
+<!-- source: protocols/bitcoin/examples/block-headers.coax example -->
 ```jai
-#load "../../coax/lib/bitcoin/pow.coax";
-#load "../../coax/lib/nostr/hex.coax";
+#load "../../../coax/lib/bitcoin/pow.coax";
+#load "../../../coax/lib/nostr/hex.coax";
 #import "Basic";
 
 // Print a label and bytes as lowercase hex.
@@ -945,14 +945,14 @@ block 900000 nBits 17023774: ok
 
 The book's checks run this program in debug and release builds and
 compare the output with
-[bitcoin/fixtures/block-headers.out](../../bitcoin/fixtures/block-headers.out).
+[protocols/bitcoin/fixtures/block-headers.out](../../protocols/bitcoin/fixtures/block-headers.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[bitcoin/examples/checks/block-headers.coax](../../bitcoin/examples/checks/block-headers.coax),
+[protocols/bitcoin/examples/checks/block-headers.coax](../../protocols/bitcoin/examples/checks/block-headers.coax),
 which loads the example:
 
 - `arith_uint256_tests.cpp`'s `bignum_SetCompact`, every case: the
@@ -964,7 +964,7 @@ which loads the example:
 - each of the 640 bits of block 900,000's header, flipped in turn;
 - the example's verdicts.
 
-<!-- source: bitcoin/examples/checks/block-headers.coax check -->
+<!-- source: protocols/bitcoin/examples/checks/block-headers.coax check -->
 ```jai
 // A number from 64 hex digits, most significant first.
 number :: (text: string) -> U256 {
@@ -1071,8 +1071,8 @@ id_text_is :: (digest: [] u8, text: string) -> bool {
 To run them:
 
 ```shell
-coax/bin/coax test bitcoin/examples/checks/block-headers.coax
-coax/bin/coax mutate bitcoin/examples/checks/block-headers.coax --root-only
+coax/bin/coax test protocols/bitcoin/examples/checks/block-headers.coax
+coax/bin/coax mutate protocols/bitcoin/examples/checks/block-headers.coax --root-only
 ```
 
 `coax test` runs 75 checks, including those of the files it loads, in about 9 seconds on 2026-11-02. Root-only mutation on 2026-11-02 makes 14 mutants and kills all 14.

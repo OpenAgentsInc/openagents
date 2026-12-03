@@ -356,7 +356,7 @@
         16
       ],
       "source": [
-        "proto/openagents/router/v2alpha1/router.proto",
+        "protocols/proto/openagents/router/v2alpha1/router.proto",
         "coax-libs/agent/router/decide.coax",
         "coax-libs/agent/router/policy.coax",
         "coax-libs/agent/router/wire.coax",
@@ -484,7 +484,7 @@
         "coax-libs/agent/engine/ledger-profile.coax",
         "coax-libs/agent/core/members.coax",
         "coax/lib/consent.coax",
-        "proto/coder/consent-memory-ledgers-v1.json"
+        "protocols/proto/coder/consent-memory-ledgers-v1.json"
       ],
       "qualified_targets": [
         "cpu"
@@ -511,7 +511,7 @@
         "coax-libs/agent/engine/memory-log.coax",
         "coax-libs/agent/engine/ledger-profile.coax",
         "coax-libs/agent/engine/memory.coax",
-        "proto/coder/consent-memory-ledgers-v1.json"
+        "protocols/proto/coder/consent-memory-ledgers-v1.json"
       ],
       "qualified_targets": [
         "cpu"

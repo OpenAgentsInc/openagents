@@ -441,7 +441,7 @@ reads `e` first.
 
 ## The example
 
-The example is [nostr/examples/responses.coax](../../nostr/examples/responses.coax).
+The example is [protocols/nostr/examples/responses.coax](../../protocols/nostr/examples/responses.coax).
 It signs Alice's note N and article R with the BIP-340 test vector keys 0, 1
 and 2 as Alice, Bob and Carol. Bob reposts N and Carol reposts R, with tags
 from `n18_repost_tags`. Bob, Carol and Alice react to N with tags written as
@@ -450,11 +450,11 @@ Then it reads everything back, tallies the reactions and shows the
 refusals. The refusals use unsigned events, because no signer here would
 write them.
 
-<!-- source: nostr/examples/responses.coax example -->
+<!-- source: protocols/nostr/examples/responses.coax example -->
 ```jai
-#load "../../coax/lib/nostr/nip25.coax";
-#load "../../coax/lib/nostr/nip34-event.coax";
-#load "../../coax/lib/nostr/event_sign.coax";
+#load "../../../coax/lib/nostr/nip25.coax";
+#load "../../../coax/lib/nostr/nip34-event.coax";
+#load "../../../coax/lib/nostr/event_sign.coax";
 #import "Basic";
 
 REPOST :: [10] string.["ok", "event", "kind", "tag", "missing e", "no relay", "content is no event", "embedded kind", "mismatch", "output"];
@@ -753,7 +753,7 @@ n18_tags_named :: (target: NostrEvent, out: [] u8) -> string {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run nostr/examples/responses.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/responses.coax --run-steps 250000000
 ```
 
 The output:
@@ -831,14 +831,14 @@ Two cases are read, not refused: a kind 17 star for a website, and a kind 6
 with empty content, which names its target and embeds nothing.
 
 The book's checks run this program in debug and release builds and compare
-the output with [nostr/fixtures/responses.out](../../nostr/fixtures/responses.out).
+the output with [protocols/nostr/fixtures/responses.out](../../protocols/nostr/fixtures/responses.out).
 
 ## How the code is checked
 
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/responses.coax](../../nostr/examples/checks/responses.coax),
+[protocols/nostr/examples/checks/responses.coax](../../protocols/nostr/examples/checks/responses.coax),
 which loads the example, so running the example doesn't run them. They
 compare the code with values that share no code with it:
 
@@ -855,7 +855,7 @@ compare the code with values that share no code with it:
   The NIP prints the custom emoji example without an `e` tag; the check adds
   one, because NIP-25 says there must always be one.
 
-<!-- source: nostr/examples/checks/responses.coax check -->
+<!-- source: protocols/nostr/examples/checks/responses.coax check -->
 ```jai
 // The ids and tags from a Python script written from NIP-01, NIP-18,
 // NIP-22 and NIP-25 (it shares no code with Coax): the ids are
@@ -988,7 +988,7 @@ NIP22_PODCAST_REPLY :: "[[\"I\",\"podcast:item:guid:d98d189b-dc7b-45b1-8720-d4b9
 To run them:
 
 ```shell
-coax/bin/coax test nostr/examples/checks/responses.coax --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/responses.coax --run-steps 250000000
 ```
 
 `coax test` runs 401 checks, including the loaded files' own checks; all
@@ -1039,10 +1039,10 @@ also pass. The full mutation run (`COAX_MUTATION_FULL=1`) was not run.
 
 ## Sources
 
-- [NIP-18](../../nostr/nips/official/18.md)
-- [NIP-25](../../nostr/nips/official/25.md)
-- [NIP-22](../../nostr/nips/official/22.md)
-- [NIP-30](../../nostr/nips/official/30.md)
-- [NIP-73](../../nostr/nips/official/73.md)
+- [NIP-18](../../protocols/nostr/nips/official/18.md)
+- [NIP-25](../../protocols/nostr/nips/official/25.md)
+- [NIP-22](../../protocols/nostr/nips/official/22.md)
+- [NIP-30](../../protocols/nostr/nips/official/30.md)
+- [NIP-73](../../protocols/nostr/nips/official/73.md)
 - [BIP-340](https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki)
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

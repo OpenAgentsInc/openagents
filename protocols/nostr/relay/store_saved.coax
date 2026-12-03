@@ -1,0 +1,152 @@
+// The verified store with its append-only file (nostr-event-store #8eb5).
+// rsd_admit_saved decides an admission (store_core's ns_store_plan), writes
+// the original to the file and syncs it when the decision stores bytes, and
+// only then applies it, so the file holds everything the store holds. A
+// failed write applies nothing and answers RS_FULL ("error: ..."). On start,
+// rsd_replay reads the file, re-reads and re-verifies every original exactly
+// as live admission does (except that an event expired since it was stored
+// is kept, store_file.coax), re-admits it, and cuts a crash's partial last
+// append off the file. The framing and replay rules are store_file.coax's (#authority);
+// this file is the glue to the C effects in coax/platform/store-file-native.c
+// (the host calls cxstore_set_path first, and holds an exclusive lock on the
+// file). Crash recovery is store_recover.coax's (#966b, the relay's part): a
+// partial last append is cut, any other damage refuses to start. Freshness
+// is not decided here: by itself an older copy of the file replays as a
+// valid, older store. The relay's --checkpoint (store_fresh.coax) refuses one.
+#load "store.coax";
+#load "store_file.coax";
+#load "store_recover.coax";
+#load "store_fresh.coax";
+#load "store_delete.coax";
+#load "../../../coax/lib/nostr/event_verify_fast.coax";
+
+cxstore_load :: () -> int #foreign #effects(all);
+cxstore_byte :: (i: int) -> int #foreign #effects(all);
+cxstore_put :: (b: int) -> int #foreign #effects(all);
+cxstore_commit :: () -> int #foreign #effects(all);
+cxstore_truncate :: (n: int) -> int #foreign #effects(all);
+
+// A replay: ok, how many frames it read, stored and kept (a duplicate or a
+// replaced version), whether it cut a partial append, and when refused, the
+// frame's offset and why (an admission reason, or -1 - its frame status).
+RsdReplay :: struct { ok: bool; frames: int; stored: int; kept: int; cut: bool; refused: bool; at: int; reason: int; }
+
+#test "the file's reasons are the relay's" {
+  #assert NSF_RS_ACCEPT == RS_ACCEPT && NSF_RS_EXPIRED == RS_EXPIRED;
+  #assert NSR_RS_ACCEPT == RS_ACCEPT && NSR_RS_DUP == RS_DUP && NSR_RS_SUPERSEDED == RS_SUPERSEDED;
+  #assert NSR_F_OK == NSF_OK && NSR_F_END == NSF_END && NSR_F_TORN == NSF_TORN && NSR_F_BAD == NSF_BAD;
+}
+#test "replay reads like admission, but keeps events expired since" {
+  scratch: [4096] u8;
+  #assert rsd_replay_read(RST_EXPIRED, 1000, scratch[..]).reason == RS_ACCEPT;
+  #assert rsd_replay_read(RST_EXPIRED, 1000, scratch[..]).expiration == 1000;
+  #assert rsd_replay_read(RST_PLAIN, 1000, scratch[..]).reason == RS_ACCEPT;
+  #assert rsd_replay_read(RST_FUTURE, 1000, scratch[..]).reason == RS_TIME;
+  #assert rsd_replay_read(RST_AUTH, 1000, scratch[..]).reason == RS_AUTH_KIND;
+  #assert rsd_replay_read("{}", 1000, scratch[..]).reason == RS_BAD_EVENT;
+}
+#test "a saved admission frames exactly the original" {
+  out: [16] u8;
+  #assert rsd_frame("abc", out[..]) == 7 && out[3] == 3 && cast(string) out[4..<7] == "abc";
+  #assert rsd_frame("", out[..]) == -1 && rsd_frame("abcdefghijklm", out[..]) == -1;
+}
+
+// Reads text as admission does, at time now, mapping its reason by replay's
+// rule. The caller still verifies the signature.
+rsd_replay_read :: (text: string, now: int, scratch: [] u8) -> RsAdmit {
+  r := rs_admit_read(text, now, false, false, scratch);
+  r.reason = ns_file_replay_reason(r.reason);
+  return r;
+}
+// text's frame (header and bytes) in out: its length, or -1.
+rsd_frame :: (text: string, out: [] u8) -> int {
+  if out.count < 4 + text.count || !ns_file_header(text.count, out[0..<4]) { return -1; }
+  for i: 0..<text.count { out[4 + i] = text[i]; }
+  return 4 + text.count;
+}
+// Appends text's frame to the file and syncs it: whether it is there.
+rsd_save :: (text: string) -> bool {
+  head: [4] u8;
+  if !ns_file_header(text.count, head[..]) { return false; }
+  for i: 0..<4 { if cxstore_put(cast(int) head[i]) != 0 { return false; } }
+  for i: 0..<text.count { if cxstore_put(cast(int) text[i]) != 0 { return false; } }
+  return cxstore_commit() == 0;
+}
+// rsd_admit, saving what it stores to the file before storing it.
+rsd_admit_saved :: (s: [] RsdStore, r: RsAdmit, text: string) -> int {
+  c := rsd_rec(r);
+  p := ns_store_plan(s, c, text, rsd_verified(r, text));
+  if p.write != NS_W_NONE && !rsd_save(text) { return RS_FULL; }
+  return ns_store_apply(s, p, c, text);
+}
+// rsd_admit_saved with NIP-09 deletion and NIP-62 vanish (store_delete.coax's
+// nsd_plan and nsd_apply_plan): what a stored request's tombstones cover is
+// retired, and an event a tombstone covers is refused (NSD_DELETED). relay
+// is this relay's URL (a kind 62 must name it or ALL_RELAYS); out is room
+// for one request's tombstones. With save, a write goes to the file first.
+rsd_admit_deleting :: (s: [] RsdStore, tb: [] NsdTombs, r: RsAdmit, text: string, relay: string, out: [] NsdTomb, save: bool) -> int {
+  c := rsd_rec(r);
+  p := nsd_plan(s, tb, c, text, rsd_verified(r, text), relay, out);
+  if save && p.store.write != NS_W_NONE && !rsd_save(text) { return RS_FULL; }
+  return nsd_apply_plan(s, tb, p, c, text, out);
+}
+// Rebuilds s from the file at time now. text holds one original
+// (NS_FRAME_MAX_ORIGINAL bytes); scratch is the verifier's (the relay's
+// 262144). Each frame's fate is store_recover.coax's: a crash's partial
+// last append is cut off; any other damage refuses the whole replay
+// (refused, with the frame's offset and its frame status or admission
+// reason) and leaves the file as it is. ok is false when the file cannot be
+// read or cut, or the replay is refused.
+rsd_replay :: (s: [] RsdStore, now: int, text: [] u8, scratch: [] u8) -> RsdReplay {
+  tb: [1] NsdTombs; none: [1] NsdTomb;
+  return rsd_replay_deleting(s, tb[..], "", none[0..<0], now, text, scratch, false);
+}
+// rsd_replay, re-admitting each frame through nsd_admit when deleting is set,
+// so the stored deletion and vanish requests' tombstones come back in tb in
+// file order (relay and out as rsd_admit_deleting's).
+rsd_replay_deleting :: (s: [] RsdStore, tb: [] NsdTombs, relay: string, work: [] NsdTomb, now: int, text: [] u8, scratch: [] u8, deleting: bool) -> RsdReplay {
+  return rsd_replay_prefix(s, tb, relay, work, now, text, scratch, deleting, 0);
+}
+// Private replay integration: verified_prefix is zero unless durable.coax
+// has hashed and matched the checkpoint on this exact locked file. It is
+// evidence of earlier signature verification, not caller event authority.
+// Full audit (--check-store), import and uncheckpointed starts pass zero.
+rsd_replay_prefix :: (s: [] RsdStore, tb: [] NsdTombs, relay: string, work: [] NsdTomb, now: int, text: [] u8, scratch: [] u8, deleting: bool, verified_prefix: int) -> RsdReplay {
+  out: RsdReplay;
+  total := cxstore_load();
+  if total < 0 { return out; }
+  at := 0;
+  while true {
+    head: [4] u8; k := 0;
+    while k < 4 && at + k < total { head[k] = cast(u8) cxstore_byte(at + k); k += 1; }
+    f := ns_file_next(head[0..<k], at, total);
+    // a whole frame's body is [from, to); a torn or bad one has none
+    to := ifx f.status == NSF_OK then f.to else at;
+    p := nsr_region(f.status, at, f.from, to, total);
+    zero := p; while zero < total && cxstore_byte(zero) != 0 { zero += 1; }
+    nonzero := zero; while nonzero < total && cxstore_byte(nonzero) == 0 { nonzero += 1; }
+    d := nsr_frame(NsrFrame.{status = f.status, at = at, from = f.from, to = to, total = total, zero = zero, nonzero = nonzero});
+    if d == NSR_DONE { break; }
+    if d == NSR_CUT {
+      out.cut = true;
+      if cxstore_truncate(at) != 0 { return out; }
+      break;
+    }
+    if d != NSR_NEXT || f.to - f.from > text.count { out.refused = true; out.at = at; out.reason = -1 - f.status; return out; }
+    for i: f.from..<f.to { text[i - f.from] = cast(u8) cxstore_byte(i); }
+    t := cast(string) text[0..<f.to - f.from];
+    out.frames += 1;
+    r := rsd_replay_read(t, now, scratch);
+    if r.reason == RS_ACCEPT {
+      if nfc_frame_verified(verified_prefix, at, f.from, f.to, total) { r.e.verified = true; }
+      else { r = rs_admit_verified(r, ne_signed_fast(r.e)); }
+    }
+    reason := r.reason;
+    if reason == RS_ACCEPT { reason = ifx deleting then rsd_admit_deleting(s, tb, r, t, relay, work, false) else rsd_admit(s, r, t); }
+    if nsr_replayed(reason) != NSR_NEXT { out.refused = true; out.at = at; out.reason = reason; return out; }
+    if reason == RS_ACCEPT { out.stored += 1; } else { out.kept += 1; }
+    at = f.to;
+  }
+  out.ok = true;
+  return out;
+}

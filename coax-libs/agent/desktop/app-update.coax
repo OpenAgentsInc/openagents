@@ -2,7 +2,7 @@
 // Pure, I/O-free, zero heap allocation; loaded by apps/desktop/core.coax and exported over C ABI
 // to macOS, Linux, and Windows desktop hosts.
 //
-// Pinned fixture: proto/coder/app-update-v2.json
+// Pinned fixture: protocols/proto/coder/app-update-v2.json
 // Checks: coax/bin/coax test coax-libs/agent/desktop/app-update.coax --library
 // Mutate: coax/bin/coax mutate coax-libs/agent/desktop/app-update.coax --root-only
 #authority;

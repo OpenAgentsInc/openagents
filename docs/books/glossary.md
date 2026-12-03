@@ -44,7 +44,7 @@ that already touches the file (#13267 to #13269, #13280).
 | Creature template | A stat block by content ID | Rules | Monsters addressed by index today |
 | Content ID | Stable ID of an ability, spell, template or spawn | Rules | #13286 |
 | Combat profile | A world's declared departures from the SRD (`world-profile.coax`) | Rules | "Profile" has seven meanings across wire, combat, timing, checkpoint, execution, compat and books |
-| Wire profile | A JSON file pinning a hand-packed frame's bytes (`proto/verse/*.json`) | Protocol | Shares "profile" with six other uses |
+| Wire profile | A JSON file pinning a hand-packed frame's bytes (`protocols/proto/verse/*.json`) | Protocol | Shares "profile" with six other uses |
 | Checkpoint | A durable save of a character or a realm's simulation | Room session | Two different things today (character checkpoint vs simulation checkpoint); always qualify it |
 | Item | A game object in the ledger. Never money | Items | |
 | Operation ID | A caller-chosen key that makes a write idempotent | Items, Room session | `OperationId` (`metaverse/engine/core/ids.coax`) in Coax; `text`, 1 to 80 bytes, on the wire and in SQL ([0006](../decisions/0006-item-ledger-rules-in-coax.md)) |
@@ -131,7 +131,7 @@ that already touches the file (#13267 to #13269, #13280).
 | Event | A signed Nostr record with an ID that is the hash of its contents. | Nostr 21 |
 | Relay | A server that stores and forwards events. | Nostr Part V |
 | NIP | A Nostr protocol document. OpenAgents follows the official set and adds its own. | Nostr Part VI |
-| The OpenAgents Protocol | The protobuf schemas in [`proto/`](../../proto/README.md) that every OpenAgents surface speaks. Nostr is one transport for it. | Coax 18 |
+| The OpenAgents Protocol | The protobuf schemas in [`protocols/proto/`](../../protocols/proto/README.md) that every OpenAgents surface speaks. Nostr is one transport for it. | Coax 18 |
 | Treasury | Keys and rules that let an agent hold and spend Bitcoin. | Bitcoin 122, Nostr 104 |
 | Receipt | A signed record that work was done or paid for. | Nostr 82, Psionic 238 |
 | Referral | An attribution linking an invited account to the inviter whose referral code or vanity link it redeemed (`referral.attributions`), distinct from realm invites (`access.c`, `/invite#code=`). | Payments (`coax-libs/pay/referral-policy.coax`, [spec](../business/2026-11-27-referrals-and-promo-credit-spec.md)) |

@@ -492,7 +492,7 @@ relays, as do 20-29 and 35-39 (15): 22 in all. The other 26 of 0-47 have 1.
 
 ## The example
 
-The example is [nostr/examples/outbox.coax](../../nostr/examples/outbox.coax). It
+The example is [protocols/nostr/examples/outbox.coax](../../protocols/nostr/examples/outbox.coax). It
 loads `outbox.coax` (which loads `nip65.coax`) and chapter 21's signer:
 
 - `read_lists` signs each of the five lists with secret key 1 to 5 and zero
@@ -508,7 +508,7 @@ loads `outbox.coax` (which loads `nip65.coax`) and chapter 21's signer:
   marker, an IPv6 literal, 17 relays, a kind 3 event, a refused list given
   to `ob_author` and a follow index past the table.
 
-<!-- source: nostr/examples/outbox.coax example -->
+<!-- source: protocols/nostr/examples/outbox.coax example -->
 ```jai
 main :: () {
   o: [1] Outbox;
@@ -581,7 +581,7 @@ main :: () {
 Run it from the repository root:
 
 ```shell
-coax/bin/coax run nostr/examples/outbox.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/outbox.coax --run-steps 250000000
 ```
 
 The output, identical in debug and release:
@@ -703,7 +703,7 @@ the tag it stopped at.
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/outbox.coax](../../nostr/examples/checks/outbox.coax), which
+[protocols/nostr/examples/checks/outbox.coax](../../protocols/nostr/examples/checks/outbox.coax), which
 loads the example. They compare the code with values from outside it:
 
 - each signed list is recorded under the x coordinate of `k·G` for k = 1
@@ -717,7 +717,7 @@ loads the example. They compare the code with values from outside it:
 - the merge trace against the hand trace, and the new and duplicate counts
   against a recount of distinct ids in the script
 
-<!-- source: nostr/examples/checks/outbox.coax check -->
+<!-- source: protocols/nostr/examples/checks/outbox.coax check -->
 ```jai
 // The x coordinates of 1G to 5G on secp256k1, as published (SEC 2 gives G;
 // 2G to 5G are the well-known small multiples). Keys 1 to 5 sign the lists,
@@ -827,7 +827,7 @@ HAND_TRACE :: "n.n.n.e.d.e.d.n.e.n.e.0.1c-cdcnc";
 To run them:
 
 ```shell
-coax/bin/coax test nostr/examples/checks/outbox.coax --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/outbox.coax --run-steps 250000000
 ```
 
 On 2026-11-01 this reported 383 of 383 checks passed, including the
@@ -877,8 +877,8 @@ was not rerun: none of them changed.
 
 ## Sources
 
-- [NIP-65](../../nostr/nips/official/65.md), relay list metadata: the kind, the
+- [NIP-65](../../protocols/nostr/nips/official/65.md), relay list metadata: the kind, the
   markers, where to read and where to publish.
-- [NIP-01](../../nostr/nips/official/01.md), `REQ`, `EOSE`, `CLOSED` and replaceable
+- [NIP-01](../../protocols/nostr/nips/official/01.md), `REQ`, `EOSE`, `CLOSED` and replaceable
   events.
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

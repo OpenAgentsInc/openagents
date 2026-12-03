@@ -1,7 +1,7 @@
 // Registered wire & stored JSON codecs for Terminal-Bench Gym & Hillclimbing
-// (Epic #13950, Phase 1 #13951, Phase 3 #13953; proto/coder/tbench-gym-v1.json).
+// (Epic #13950, Phase 1 #13951, Phase 3 #13953; protocols/proto/coder/tbench-gym-v1.json).
 //
-// Shapes owned here (single writer/reader in repo per proto/registry.json):
+// Shapes owned here (single writer/reader in repo per protocols/proto/registry.json):
 //   - tbench-policy.v1      Microcoder + Executor Network policy manifest
 //   - tbench-trial.v1       Single Harbor-verified Terminal-Bench trial record
 //   - tbench-compare.v1     Side-by-side Arm A vs Arm B comparison snapshot (~/.openagents/gym/last-tbench.json)

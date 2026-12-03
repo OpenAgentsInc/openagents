@@ -502,7 +502,7 @@ Bob signs three statuses, with times as seconds after T0 = 1761686400:
 ## The example
 
 The example is
-[nostr/examples/badges-statuses.coax](../../nostr/examples/badges-statuses.coax). It
+[protocols/nostr/examples/badges-statuses.coax](../../protocols/nostr/examples/badges-statuses.coax). It
 signs 10 events with the published test keys: Alice's three definitions,
 the three awards, Bob's profile badges and Bob's three statuses. It reads
 each one back with its id and signature checked, then judges Bob's pairs
@@ -510,11 +510,11 @@ with the awards fetched and with none fetched, and reads the statuses at
 the three clocks. The refusals use unsigned events, because no signer here
 would write them.
 
-<!-- source: nostr/examples/badges-statuses.coax example -->
+<!-- source: protocols/nostr/examples/badges-statuses.coax example -->
 ```jai
-#load "../../coax/lib/nostr/nip58.coax";
-#load "../../coax/lib/nostr/nip38.coax";
-#load "../../coax/lib/nostr/event_sign.coax";
+#load "../../../coax/lib/nostr/nip58.coax";
+#load "../../../coax/lib/nostr/nip38.coax";
+#load "../../../coax/lib/nostr/event_sign.coax";
 #import "Basic";
 
 STATUS58 :: [9] string.["ok", "event", "kind", "bad tag", "missing tag", "a is not a definition", "second a", "signer is not the issuer", "limit"];
@@ -714,11 +714,11 @@ main :: () {
 Run it:
 
 ```shell
-coax/bin/coax run nostr/examples/badges-statuses.coax --run-steps 250000000
+coax/bin/coax run protocols/nostr/examples/badges-statuses.coax --run-steps 250000000
 ```
 
 It prints this transcript, which is kept in
-[nostr/fixtures/badges-statuses.out](../../nostr/fixtures/badges-statuses.out) and
+[protocols/nostr/fixtures/badges-statuses.out](../../protocols/nostr/fixtures/badges-statuses.out) and
 which the book's checks compare in debug and release. It exits with
 status 0.
 
@@ -800,7 +800,7 @@ each broken input and its exact diagnostic:
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/badges-statuses.coax](../../nostr/examples/checks/badges-statuses.coax),
+[protocols/nostr/examples/checks/badges-statuses.coax](../../protocols/nostr/examples/checks/badges-statuses.coax),
 which loads the example, so running the example doesn't run them. They
 compare the code with values that share no code with it:
 
@@ -820,7 +820,7 @@ compare the code with values that share no code with it:
 - NIP-38's two examples: the music status is live one second before
   1692845589 and expired at that second.
 
-<!-- source: nostr/examples/checks/badges-statuses.coax check -->
+<!-- source: protocols/nostr/examples/checks/badges-statuses.coax check -->
 ```jai
 // The ids from a Python script written from NIP-01, NIP-58 and NIP-38 (it
 // shares no code with Coax): hashlib.sha256 of
@@ -960,7 +960,7 @@ signed_by :: (who: int, kind: int, tags: string, out: [] u8) -> NostrEvent {
 ```
 
 ```shell
-coax/bin/coax test nostr/examples/checks/badges-statuses.coax --run-steps 250000000
+coax/bin/coax test protocols/nostr/examples/checks/badges-statuses.coax --run-steps 250000000
 ```
 
 `coax test` runs 372 checks, including the loaded files' own
@@ -1019,7 +1019,7 @@ mutation run of the example were not run.
 
 ## Sources
 
-- [NIP-58](../../nostr/nips/official/58.md)
-- [NIP-38](../../nostr/nips/official/38.md)
-- [NIP-40](../../nostr/nips/official/40.md)
+- [NIP-58](../../protocols/nostr/nips/official/58.md)
+- [NIP-38](../../protocols/nostr/nips/official/38.md)
+- [NIP-40](../../protocols/nostr/nips/official/40.md)
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).

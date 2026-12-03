@@ -1,9 +1,9 @@
 // Golden byte checker for Terminal-Bench Gym & Hillclimbing wire shapes
-// (proto/coder/tbench-gym-v1.json; Epic #13950, #13951, #13953).
+// (protocols/proto/coder/tbench-gym-v1.json; Epic #13950, #13951, #13953).
 // Reads every golden record in the profile through coax-libs/tbench/wire.coax,
 // re-serializes it byte-for-byte, and verifies every malformed record in "refused" is rejected.
 //
-//   coax/web/tool.sh coax-libs/tbench/wire-checks.coax proto/coder/tbench-gym-v1.json
+//   coax/web/tool.sh coax-libs/tbench/wire-checks.coax protocols/proto/coder/tbench-gym-v1.json
 #import "Basic";
 #load "wire.coax";
 #load "../../coax/lib/sys/tool.coax";
@@ -63,7 +63,7 @@ tbwc_accepts_any :: (w: [] TbwcWork, line: string) -> bool #effects(all) {
 tool_main :: () -> int #export_c #effects(all) {
   args: [1] Args; _ = args_load(args[..]);
   path := args_at(args[..], 0);
-  if path.count == 0 { path = "proto/coder/tbench-gym-v1.json"; }
+  if path.count == 0 { path = "protocols/proto/coder/tbench-gym-v1.json"; }
   w: [1] TbwcWork;
   n := fs_read(path, w[0].file[..]);
   if n <= 0 { tool_errln("tbench wire-checks: cannot read profile"); return 1; }

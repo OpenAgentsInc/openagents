@@ -629,21 +629,21 @@ price plus the fee limit: 50,000 + 1,000 = 51,000 msat.
 
 ## The example
 
-[nostr/examples/labor-market.coax](../../nostr/examples/labor-market.coax) runs the
+[protocols/nostr/examples/labor-market.coax](../../protocols/nostr/examples/labor-market.coax) runs the
 worked example at the fixed clock. It verifies every CJ event's id and
 BIP-340 signature at run time with `nostr_event_verify_vartime`, then
 changes one byte of worker 3's encrypted result to show the event
 refusing before `cj_answer` reads any tag.
 
-<!-- source: nostr/examples/labor-market.coax example -->
+<!-- source: protocols/nostr/examples/labor-market.coax example -->
 ```jai
 // Chapter 80: one labor order from request for quote to paid, at a fixed
 // clock, amounts in millisatoshis. The buyer is key 1, the provider key 2,
 // the worker key 3, the reviewer key 4; key 7 belongs to none of them. Keys
 // are the x-only public keys of those scalars: TEST ONLY. The CJ events were
 // signed and encrypted by coax/tests/nostr/cj_result_vectors.py.
-#load "../../coax/lib/nostr/cj/result.coax";
-#load "../../coax/lib/nostr/mkt/order.coax";
+#load "../../../coax/lib/nostr/cj/result.coax";
+#load "../../../coax/lib/nostr/mkt/order.coax";
 #import "Basic";
 
 T0 :: 1790000000;
@@ -687,7 +687,7 @@ show_answer :: (request:NostrEvent,what:string,text:string) {
 }
 ```
 
-<!-- source: nostr/examples/labor-market.coax main -->
+<!-- source: protocols/nostr/examples/labor-market.coax main -->
 ```jai
 main :: () {
   print("offering: provider key 2, Lightning on bitcoin, valid until T0 + 86400\n");
@@ -749,11 +749,11 @@ main :: () {
 To run it:
 
 ```shell
-coax/bin/coax run nostr/examples/labor-market.coax
+coax/bin/coax run protocols/nostr/examples/labor-market.coax
 ```
 
 Its output, in debug and release builds alike
-([nostr/fixtures/labor-market.out](../../nostr/fixtures/labor-market.out)):
+([protocols/nostr/fixtures/labor-market.out](../../protocols/nostr/fixtures/labor-market.out)):
 
 ```text
 offering: provider key 2, Lightning on bitcoin, valid until T0 + 86400
@@ -812,7 +812,7 @@ two rails that are not Lightning, a wrong preimage and a paid obligation.
 ### Checks in the example
 
 The checks are in
-[nostr/examples/checks/labor-market.coax](../../nostr/examples/checks/labor-market.coax),
+[protocols/nostr/examples/checks/labor-market.coax](../../protocols/nostr/examples/checks/labor-market.coax),
 which loads the example, so running the example doesn't run them. They
 compare the code with values that share no code with it:
 
@@ -827,7 +827,7 @@ compare the code with values that share no code with it:
   event and at the LAB submission, and an order settles only with a
   Lightning proof.
 
-<!-- source: nostr/examples/checks/labor-market.coax check -->
+<!-- source: protocols/nostr/examples/checks/labor-market.coax check -->
 ```jai
 // The ids, from coax/tests/nostr/cj_result_vectors.py: Python's json.dumps
 // and hashlib.sha256 over [0, pubkey, created_at, kind, tags, content], with
@@ -897,7 +897,7 @@ lm_read :: (text:string)->NostrEvent {scratch:[4096]u8;e:=nostr_event_read(text,
 To run them:
 
 ```shell
-coax/bin/coax test nostr/examples/checks/labor-market.coax
+coax/bin/coax test protocols/nostr/examples/checks/labor-market.coax
 ```
 
 `coax test` runs 233 checks, including the loaded files' own checks; all
@@ -974,9 +974,9 @@ runs were not done.
 
 ## Sources
 
-- [OpenAgents NIP-CJ](../../nostr/nips/openagents/NIP-CJ.md)
-- [OpenAgents NIP-LAB](../../nostr/nips/openagents/NIP-LAB.md)
-- [OpenAgents NIP-MKT](../../nostr/nips/openagents/NIP-MKT.md)
-- [OpenAgents shared contracts](../../nostr/nips/openagents/contracts.md)
+- [OpenAgents NIP-CJ](../../protocols/nostr/nips/openagents/NIP-CJ.md)
+- [OpenAgents NIP-LAB](../../protocols/nostr/nips/openagents/NIP-LAB.md)
+- [OpenAgents NIP-MKT](../../protocols/nostr/nips/openagents/NIP-MKT.md)
+- [OpenAgents shared contracts](../../protocols/nostr/nips/openagents/contracts.md)
 - [BOLT 11, invoice protocol for Lightning payments](https://github.com/lightning/bolts/blob/master/11-payment-encoding.md)
 - The Coax Nostr plan: [coax/nostr.md](../../coax/nostr.md).
