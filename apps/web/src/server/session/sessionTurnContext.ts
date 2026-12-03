@@ -77,6 +77,7 @@ export const createSessionTurnContextHelpers = (deps: SessionHubDeps) => {
     ghPrServiceOpt,
     mcpVaultOpt,
     mcpGatewayOpt,
+    scopedConnectorsOpt,
     memoryLedgerStoreOpt,
     providerAccountServiceOpt,
     goalVerifier,
@@ -220,13 +221,95 @@ export const createSessionTurnContextHelpers = (deps: SessionHubDeps) => {
     }>
   ) =>
     Effect.gen(function*() {
+      const resolveScopedLiveConnectors = () =>
+        Effect.gen(function*() {
+          if (!scopedConnectorsOpt || scopedConnectorsOpt._tag !== "Some") {
+            return [] as Array<{
+              readonly id: string
+              readonly name: string
+              readonly category: string
+              readonly tools: ReadonlyArray<{
+                readonly qualifiedName: string
+                readonly description?: string | undefined
+              }>
+            }>
+          }
+          let teamId: string | null = null
+          let teamName: string | undefined = undefined
+          if (teamProjectStore._tag === "Some") {
+            const proj = yield* teamProjectStore.value
+              .getProject(accountId, projectId)
+              .pipe(Effect.orElseSucceed(() => null))
+            if (proj?.teamId) {
+              teamId = proj.teamId
+              const details = yield* teamProjectStore.value
+                .getTeam(accountId, proj.teamId)
+                .pipe(Effect.orElseSucceed(() => null))
+              if (details) teamName = details.team.name
+            }
+          }
+          const resolved = yield* scopedConnectorsOpt.value
+            .resolveEffectiveProjectConnectors({
+              callerAccountId: accountId,
+              projectId,
+              teamId,
+              ...(teamName ? { teamName } : {}),
+              isTeamMember: true
+            })
+            .pipe(Effect.orElseSucceed(() => null))
+          if (!resolved) return []
+          return resolved.effectiveMounts.map((m) => {
+            const folderLabel =
+              m.resourceFilter.kind === "google_drive"
+                ? m.resourceFilter.rootFolderName
+                : m.resourceFilter.resourceName ?? m.alias
+            const inh = m.inheritedFromTeamName ? `, inherited from ${m.inheritedFromTeamName}` : ""
+            const tools =
+              m.provider === "google_drive" || m.provider === "google_workspace"
+                ? [
+                    {
+                      qualifiedName: "openagents.drive.list_files",
+                      description: `List files in Google Drive mount_id="${m.mountId}" (${folderLabel})`
+                    },
+                    {
+                      qualifiedName: "openagents.drive.search_files",
+                      description: `Search files in Google Drive mount_id="${m.mountId}" (${folderLabel})`
+                    },
+                    {
+                      qualifiedName: "openagents.drive.read_file",
+                      description: `Read or export a file from Google Drive mount_id="${m.mountId}"`
+                    },
+                    {
+                      qualifiedName: "openagents.drive.create_or_update_file",
+                      description: `Create or update a file in Google Drive mount_id="${m.mountId}" (${m.accessMode})`
+                    },
+                    {
+                      qualifiedName: "openagents.drive.sync_now",
+                      description: `Sync Google Drive mount_id="${m.mountId}"`
+                    }
+                  ]
+                : []
+            return {
+              id: m.mountId,
+              name: `${m.displayName} [mount_id=${m.mountId}, folder="${folderLabel}", ${m.accessMode}${inh}]`,
+              category: m.provider === "google_drive" || m.provider === "google_workspace" ? "Google Drive" : "OAuth",
+              tools
+            }
+          })
+        })
+
+      const scopedLive = yield* resolveScopedLiveConnectors()
+
       if (mcpVaultOpt._tag !== "Some" || mcpGatewayOpt._tag !== "Some") {
         const baseLive = filterLiveMountedConnectors(wsConnectors).map((c) => ({
           id: c.connectorSlug,
           name: c.name,
           category: c.category
         }))
-        return { liveConnectors: baseLive, mcpProxyAvailable: false }
+        return {
+          liveConnectors: [...scopedLive, ...baseLive],
+          mcpProxyAvailable: scopedLive.length > 0
+        }
       }
 
       const vault = mcpVaultOpt.value
@@ -249,7 +332,10 @@ export const createSessionTurnContextHelpers = (deps: SessionHubDeps) => {
           name: c.name,
           category: c.category
         }))
-        return { liveConnectors: baseLive, mcpProxyAvailable: false }
+        return {
+          liveConnectors: [...scopedLive, ...baseLive],
+          mcpProxyAvailable: scopedLive.length > 0
+        }
       }
 
       const listed = yield* gateway
@@ -266,7 +352,10 @@ export const createSessionTurnContextHelpers = (deps: SessionHubDeps) => {
           name: c.name,
           category: c.category
         }))
-        return { liveConnectors: baseLive, mcpProxyAvailable: false }
+        return {
+          liveConnectors: [...scopedLive, ...baseLive],
+          mcpProxyAvailable: scopedLive.length > 0
+        }
       }
 
       const blockedIds = new Set<string>([
@@ -350,8 +439,8 @@ export const createSessionTurnContextHelpers = (deps: SessionHubDeps) => {
       }
 
       return {
-        liveConnectors: mergedLive,
-        mcpProxyAvailable: liveVault.length > 0
+        liveConnectors: [...scopedLive, ...mergedLive],
+        mcpProxyAvailable: scopedLive.length > 0 || liveVault.length > 0
       }
     })
 

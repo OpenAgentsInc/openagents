@@ -30,6 +30,7 @@ import type {
 } from "@openagentsinc/shared/wire.ts"
 import type { McpCredentialVault } from "../../mcp/CredentialVault.ts"
 import type { McpGateway } from "../../mcp/Gateway.ts"
+import type { ScopedConnectorService } from "../connectors/ScopedConnectorService.ts"
 import type { AgentRuntimeStore } from "../AgentRuntimeStore.ts"
 import type { CreditLedgerService } from "../CreditLedgerService.ts"
 import type { DesktopHostHub } from "../DesktopHostHub.ts"
@@ -245,6 +246,7 @@ export interface SessionHubDeps {
   readonly ghPrServiceOpt: Option.Option<Context.Service.Shape<typeof GitHubPrService>>
   readonly mcpVaultOpt: Option.Option<Context.Service.Shape<typeof McpCredentialVault>>
   readonly mcpGatewayOpt: Option.Option<Context.Service.Shape<typeof McpGateway>>
+  readonly scopedConnectorsOpt?: Option.Option<Context.Service.Shape<typeof ScopedConnectorService>> | undefined
   readonly memoryLedgerStoreOpt: Option.Option<Context.Service.Shape<typeof MemoryLedgerStore>>
   readonly providerAccountServiceOpt: Option.Option<
     Context.Service.Shape<typeof ProviderAccountService>

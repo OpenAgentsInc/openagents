@@ -266,6 +266,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
         CoreStoresWithGitHub,
         AgentRuntimeStoreLive,
         FireLoopMonitorLive,
+        ScopedConnectorServiceLive,
         WorkspaceService.layerFromEnv
       )
     )

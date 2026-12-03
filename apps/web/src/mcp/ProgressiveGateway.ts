@@ -59,6 +59,11 @@ import {
   PersonalConnectorsMcpToolkit
 } from "./PersonalConnectorsControlPlane.ts"
 import {
+  makeScopedConnectorsToolkitHandlers,
+  ScopedConnectorsMcpToolkit
+} from "./ScopedConnectorsControlPlane.ts"
+import { ScopedConnectorService } from "../server/connectors/ScopedConnectorService.ts"
+import {
   makePreviewToolkitHandlers,
   PreviewMcpToolkit
 } from "./PreviewControlPlane.ts"
@@ -103,145 +108,12 @@ export const PROGRESSIVE_GATEWAY_LIMITS = {
   maxOutputBytes: 65_536
 } as const
 
-/**
- * Canonical Executor-style dotted path mapping for all 45 built-in OpenAgents tools.
- */
-export const OPENAGENTS_TOOL_PATHS: Readonly<Record<string, string>> = {
-  // Conversations
-  list_conversations: "openagents.conversations.list",
-  create_conversation: "openagents.conversations.create",
-  send_message: "openagents.conversations.send_message",
-  get_conversation: "openagents.conversations.get",
-  steer_or_stop: "openagents.conversations.steer_or_stop",
-  // Desktop Hosts
-  list_desktop_hosts: "openagents.desktop.list_hosts",
-  desktop_exec: "openagents.desktop.exec",
-  revoke_desktop_host: "openagents.desktop.revoke_host",
-  // Projects & Workspace
-  list_projects: "openagents.projects.list",
-  create_project: "openagents.projects.create",
-  update_project: "openagents.projects.update",
-  delete_project: "openagents.projects.delete",
-  get_project_workspace: "openagents.projects.workspace",
-  // Coordinator & Threads
-  project_coordinator_message: "openagents.threads.coordinator_message",
-  project_launch_plan: "openagents.threads.launch_plan",
-  list_project_threads: "openagents.threads.list",
-  answer_project_thread: "openagents.threads.answer",
-  update_project_thread: "openagents.threads.update",
-  // Pull Requests
-  list_project_prs: "openagents.prs.list",
-  sync_project_prs: "openagents.prs.sync",
-  merge_project_pr: "openagents.prs.merge",
-  // Library & Artifacts
-  list_project_library: "openagents.library.list",
-  add_project_library_item: "openagents.library.add",
-  comment_project_library_item: "openagents.library.comment",
-  delete_project_library_item: "openagents.library.delete",
-  // Routines
-  list_project_routines: "openagents.routines.list",
-  create_project_routine: "openagents.routines.create",
-  update_project_routine: "openagents.routines.update",
-  run_project_routine: "openagents.routines.run",
-  delete_project_routine: "openagents.routines.delete",
-  // Memory & Hash-Chained Ledger (#14172)
-  get_project_memory: "openagents.memory.get",
-  update_project_memory: "openagents.memory.update",
-  list_memory_facts: "openagents.memory.list_facts",
-  upsert_memory_fact: "openagents.memory.upsert_fact",
-  delete_memory_fact: "openagents.memory.delete_fact",
-  verify_memory_ledger: "openagents.memory.verify_ledger",
-  // Project MCP Connectors
-  list_project_connectors: "openagents.connectors.list",
-  list_project_connector_tools: "openagents.connectors.list_tools",
-  call_project_connector_tool: "openagents.connectors.call_tool",
-  list_traces: "openagents.traces.list",
-  search_traces: "openagents.traces.search",
-  get_trace: "openagents.traces.get",
-  get_trace_steps: "openagents.traces.get_steps",
-  trace_stats: "openagents.traces.stats",
-  delete_trace: "openagents.traces.delete",
-  import_trace_conversation: "openagents.traces.import_conversation",
-  // Live App Previews & Inline Visual Replies (#35)
-  preview_discover_servers: "openagents.preview.discover_servers",
-  preview_navigate: "openagents.preview.navigate",
-  preview_screenshot: "openagents.preview.screenshot",
-  preview_click: "openagents.preview.click",
-  preview_type: "openagents.preview.type",
-  preview_console: "openagents.preview.console",
-  preview_pick: "openagents.preview.pick",
-  preview_control: "openagents.preview.control",
-  html_render: "openagents.preview.html_render",
-  // Conversational Agent Runtimes & Official ACP Registry (#45 / ACP-4)
-  runtimes_search_registry: "openagents.runtimes.search_registry",
-  runtimes_list: "openagents.runtimes.list",
-  runtimes_probe_host: "openagents.runtimes.probe_host",
-  runtimes_register: "openagents.runtimes.register",
-  runtimes_install: "openagents.runtimes.install",
-  runtimes_authenticate: "openagents.runtimes.authenticate",
-  runtimes_health_check: "openagents.runtimes.health_check",
-  runtimes_disconnect: "openagents.runtimes.disconnect",
-  runtimes_import_sessions: "openagents.runtimes.import_sessions",
-  runtimes_configure_offload: "openagents.runtimes.configure_offload",
-  runtimes_attach_model_endpoint: "openagents.runtimes.attach_model_endpoint",
-  runtimes_registry_whats_new: "openagents.runtimes.registry_whats_new",
-  // Test-Time Capabilities & NIP-CAP Separated Authority Grants (ADE-5 / #53)
-  capabilities_draft: "openagents.capabilities.draft",
-  capabilities_run_evals: "openagents.capabilities.run_evals",
-  capabilities_request_admission: "openagents.capabilities.request_admission",
-  capabilities_list: "openagents.capabilities.list",
-  capabilities_revoke: "openagents.capabilities.revoke",
-  capabilities_export_manifest: "openagents.capabilities.export_manifest",
-  // Authenticated Browser Session Vault (#50 / ADE-2)
-  browser_open_signin: "openagents.browser.open_signin",
-  browser_sessions_list: "openagents.browser.sessions_list",
-  browser_revoke_session: "openagents.browser.revoke_session",
-  browser_navigate: "openagents.browser.navigate",
-  browser_act: "openagents.browser.act",
-  // Metered Web Search & URL/PDF Reader (#49 / ADE-1)
-  web_search: "openagents.web.search",
-  web_fetch: "openagents.web.fetch",
-  reader_ingest_url: "openagents.reader.ingest_url",
-  // 1-Click Consumer OAuth Personal Connectors (#51 / ADE-3)
-  mail_list_inbox: "openagents.mail.list_inbox",
-  mail_read_thread: "openagents.mail.read_thread",
-  mail_create_draft: "openagents.mail.create_draft",
-  mail_send_draft: "openagents.mail.send_draft",
-  calendar_list_events: "openagents.calendar.list_events",
-  calendar_create_event: "openagents.calendar.create_event",
-  notes_search: "openagents.notes.search",
-  notes_read: "openagents.notes.read",
-  notes_append: "openagents.notes.append",
-  // Signal-over-Slop Daily Briefings (#52 / ADE-4)
-  briefings_subscribe: "openagents.briefings.subscribe",
-  briefings_list_sources: "openagents.briefings.list_sources",
-  briefings_mute: "openagents.briefings.mute",
-  briefings_run_now: "openagents.briefings.run_now",
-  briefings_mark_read: "openagents.briefings.mark_read"
-}
+import {
+  OPENAGENTS_NAMESPACES,
+  OPENAGENTS_TOOL_PATHS
+} from "./ProgressiveGatewayPaths.ts"
 
-export const OPENAGENTS_NAMESPACES = [
-  "openagents.projects",
-  "openagents.threads",
-  "openagents.prs",
-  "openagents.library",
-  "openagents.routines",
-  "openagents.memory",
-  "openagents.conversations",
-  "openagents.desktop",
-  "openagents.connectors",
-  "openagents.traces",
-  "openagents.preview",
-  "openagents.runtimes",
-  "openagents.capabilities",
-  "openagents.browser",
-  "openagents.web",
-  "openagents.reader",
-  "openagents.mail",
-  "openagents.calendar",
-  "openagents.notes",
-  "openagents.briefings"
-] as const
+export { OPENAGENTS_NAMESPACES, OPENAGENTS_TOOL_PATHS }
 
 export const ALL_OPENAGENTS_TOOLS: ReadonlyArray<string> = Object.keys(OPENAGENTS_TOOL_PATHS)
 
@@ -836,6 +708,7 @@ const buildBuiltinCatalog = (): ReadonlyArray<IndexedGatewayTool> => {
     ...Object.values(BrowserMcpToolkit.tools),
     ...Object.values(WebMcpToolkit.tools),
     ...Object.values(PersonalConnectorsMcpToolkit.tools),
+    ...Object.values(ScopedConnectorsMcpToolkit.tools),
     ...Object.values(BriefingsMcpToolkit.tools)
   ]
   return allTools.map((tool) => {
@@ -1015,6 +888,11 @@ export class ProgressiveGateway extends Context.Service<
           : ConsumerOAuthService.makeMemory({
               mobilePush: Option.getOrUndefined(mobilePushOpt)
             })
+      const scopedConnectorsOpt = yield* Effect.serviceOption(ScopedConnectorService)
+      const scopedConnectors =
+        scopedConnectorsOpt._tag === "Some"
+          ? scopedConnectorsOpt.value
+          : ScopedConnectorService.makeMemory()
       const briefingServiceOpt = yield* Effect.serviceOption(BriefingService)
       const briefingService =
         briefingServiceOpt._tag === "Some"
@@ -1060,6 +938,10 @@ export class ProgressiveGateway extends Context.Service<
       const personalConnectorsHandlersLayer = makePersonalConnectorsToolkitHandlers({
         consumerOAuth
       })
+      const scopedConnectorsHandlersLayer = makeScopedConnectorsToolkitHandlers({
+        scopedConnectors,
+        teamProjectStoreOpt
+      })
       const briefingsHandlersLayer = makeBriefingsToolkitHandlers({
         briefings: briefingService
       })
@@ -1083,6 +965,9 @@ export class ProgressiveGateway extends Context.Service<
       const webWithHandler = yield* WebMcpToolkit.pipe(Effect.provide(webHandlersLayer))
       const personalConnectorsWithHandler = yield* PersonalConnectorsMcpToolkit.pipe(
         Effect.provide(personalConnectorsHandlersLayer)
+      )
+      const scopedConnectorsWithHandler = yield* ScopedConnectorsMcpToolkit.pipe(
+        Effect.provide(scopedConnectorsHandlersLayer)
       )
       const briefingsWithHandler = yield* BriefingsMcpToolkit.pipe(
         Effect.provide(briefingsHandlersLayer)
@@ -1241,6 +1126,10 @@ export class ProgressiveGateway extends Context.Service<
               PersonalConnectorsMcpToolkit.tools,
               found.flatName
             )
+            const isScopedConnectors = Object.prototype.hasOwnProperty.call(
+              ScopedConnectorsMcpToolkit.tools,
+              found.flatName
+            )
             const isBriefings = Object.prototype.hasOwnProperty.call(
               BriefingsMcpToolkit.tools,
               found.flatName
@@ -1280,7 +1169,12 @@ export class ProgressiveGateway extends Context.Service<
                               found.flatName,
                               argsObj
                             )
-                          : isBriefings
+                          : isScopedConnectors
+                            ? (scopedConnectorsWithHandler.handle as (n: string, a: unknown) => Effect.Effect<Stream.Stream<any, any, McpCurrentAccount>, any, McpCurrentAccount>)(
+                                found.flatName,
+                                argsObj
+                              )
+                            : isBriefings
                             ? (briefingsWithHandler.handle as (n: string, a: unknown) => Effect.Effect<Stream.Stream<any, any, McpCurrentAccount>, any, McpCurrentAccount>)(
                                 found.flatName,
                                 argsObj

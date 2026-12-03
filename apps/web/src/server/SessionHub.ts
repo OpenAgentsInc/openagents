@@ -26,6 +26,7 @@ import type {
 } from "@openagentsinc/shared/wire.ts"
 import { McpCredentialVault } from "../mcp/CredentialVault.ts"
 import { McpGateway } from "../mcp/Gateway.ts"
+import { ScopedConnectorService } from "./connectors/ScopedConnectorService.ts"
 import { AgentRuntimeStore } from "./AgentRuntimeStore.ts"
 import { CreditLedgerService } from "./CreditLedgerService.ts"
 import { DesktopHostHub } from "./DesktopHostHub.ts"
@@ -264,6 +265,7 @@ export class SessionHub extends Context.Service<
       const ghPrServiceOpt = yield* Effect.serviceOption(GitHubPrService)
       const mcpVaultOpt = yield* Effect.serviceOption(McpCredentialVault)
       const mcpGatewayOpt = yield* Effect.serviceOption(McpGateway)
+      const scopedConnectorsOpt = yield* Effect.serviceOption(ScopedConnectorService)
       const memoryLedgerStoreOpt = yield* Effect.serviceOption(MemoryLedgerStore)
       const providerAccountServiceOpt = yield* Effect.serviceOption(ProviderAccountService)
       const agentRuntimeStoreOpt = yield* Effect.serviceOption(AgentRuntimeStore)
@@ -299,6 +301,7 @@ export class SessionHub extends Context.Service<
         ghPrServiceOpt,
         mcpVaultOpt,
         mcpGatewayOpt,
+        scopedConnectorsOpt,
         memoryLedgerStoreOpt,
         providerAccountServiceOpt,
         agentRuntimeStoreOpt,
